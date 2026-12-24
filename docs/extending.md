@@ -283,6 +283,10 @@ way; the app shows that as the visualization not fitting. Every Herceg
 mark of a chart has an `id`: one drawn of the result's rows is in `marks`
 with its table; any other (a goal line, values written on marks, a
 donut's total) is named in `annotations`, since it stands for no row.
+One that says something of the whole chart (a goal) also gives its words
+in `lines`, and is left out of both where the chart cannot show it: the
+description, the keyboard's reading, a picture, and a report say what
+`lines` holds and nothing else.
 
 **`variations(columns, stats)`** (optional) lists settings worth drawing
 a result with besides the panel's choices and toggles, which the
@@ -652,7 +656,7 @@ For all that, a definition declares:
 
 | Declare | So the suite can |
 | --- | --- |
-| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations` | Read what each mark draws, and of which rows; any other mark fails |
+| Each Herceg mark's `id`, and in `marks[id]` its `table`, `dimensions`, and `measures`; other marks in `annotations`, and the words of those across the chart in `lines` | Read what each mark draws, and of which rows; any other mark fails, and any words on the chart that are not a value, a name, or a line's |
 | Rows left out, in `issues` (`IssueList`) | Count them, and find them in the description, the export, and the picture |
 | `truncated` from the result | See a result cut short said |
 | Column pickers in `panel`, with what each `owns` | Move each, save each chosen column with a title and each series with a name, then take the column away |

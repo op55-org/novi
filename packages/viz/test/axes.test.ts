@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
   type ChartDrawing,
+  chartToSVG,
   drawPicture,
   english,
   membersOf,
+  noticeTexts,
   omissionNotices,
   resultStats,
   type StoredSettings,
@@ -343,164 +345,390 @@ describe("a measure on its own axis", () => {
   // Revenue reads on the left, Orders on the right, Conversion on an axis of
   // its own: their sizes are each more than tenfold apart.
   const three = ["revenue", "orders", "rate"];
+  /** Charts whose measures can read on axes apart, and those whose always share one. */
+  const APART = ["line", "combo"];
+  const SHARED = ["area", "bar", "row"];
   const goals: {
     name: string;
-    type?: string;
+    types: string[];
     y: string[];
     goal: number;
     goalFor?: string;
     series?: Record<string, { axis: string }>;
+    stack?: string;
     /** The measure the goal is drawn for (none where all share one axis), and the axis it reads on. */
     reads: [measure: string | null, axis: "left" | "right" | "Conversion"];
-    /** The goal as the picture's description writes it. */
+    /** What is written on its line. */
+    label: string;
+    /** Its value, in its measure's own format. */
     written: string;
+    /** Whether the axis would write that value otherwise, so the line brings its own words. */
+    otherwise?: boolean;
     /** Said where the goal was set for a measure the chart does not draw. */
-    said?: string;
+    moved?: string;
   }[] = [
     {
       name: "one measure",
+      types: ["line", ...SHARED, "scatter"],
       y: ["revenue"],
       goal: 600000,
       reads: ["revenue", "left"],
+      label: "Target",
       written: "600,000",
     },
     {
       name: "one measure, another stored",
+      types: ["line", ...SHARED, "scatter"],
       y: ["revenue"],
       goal: 600000,
-      goalFor: "orders",
+      goalFor: "rate",
       reads: ["revenue", "left"],
+      label: "Target",
       written: "600,000",
-      said: "The goal was set for Orders; it is drawn for Revenue.",
+      moved: "The goal was set for Conversion; it is drawn for Revenue.",
     },
     {
       name: "two, unset",
+      types: APART,
       y: ["revenue", "rate"],
       goal: 600000,
       reads: ["revenue", "left"],
+      label: "Target for Revenue: 600,000",
       written: "600,000",
     },
     {
       name: "two, the second's",
+      types: APART,
       y: ["revenue", "rate"],
       goal: 0.15,
       goalFor: "rate",
       reads: ["rate", "right"],
+      label: "Target for Conversion: 15.0%",
       written: "15.0%",
     },
     {
       name: "two, unset, the first on the right",
+      types: APART,
       y: ["rate", "revenue"],
       goal: 0.15,
       reads: ["rate", "right"],
+      label: "Target for Conversion: 15.0%",
       written: "15.0%",
     },
     {
       name: "two on the shared axes by choice, the first on the right",
+      types: APART,
       y: ["orders", "revenue"],
       goal: 350,
       series: { orders: { axis: "right" } },
       reads: ["orders", "right"],
+      label: "Target for Orders: 350",
       written: "350",
     },
     {
       name: "three, unset",
+      types: APART,
       y: three,
       goal: 600000,
       reads: ["revenue", "left"],
+      label: "Target for Revenue: 600,000",
       written: "600,000",
     },
     {
       name: "three, the left's",
+      types: APART,
       y: three,
       goal: 600000,
       goalFor: "revenue",
       reads: ["revenue", "left"],
+      label: "Target for Revenue: 600,000",
       written: "600,000",
     },
     {
       name: "three, the right's",
+      types: APART,
       y: three,
       goal: 350,
       goalFor: "orders",
       reads: ["orders", "right"],
+      label: "Target for Orders: 350",
       written: "350",
     },
     {
       name: "three, the own axis'",
+      types: APART,
       y: three,
       goal: 0.15,
       goalFor: "rate",
       reads: ["rate", "Conversion"],
+      label: "Target for Conversion: 15.0%",
       written: "15.0%",
     },
     {
       name: "three, unset, the first on its own axis",
+      types: APART,
       y: ["rate", "orders", "revenue"],
       goal: 0.15,
       reads: ["rate", "Conversion"],
+      label: "Target for Conversion: 15.0%",
       written: "15.0%",
     },
     {
+      name: "a share on one axis with an amount",
+      types: APART,
+      y: three,
+      goal: 0.15,
+      goalFor: "rate",
+      series: { orders: { axis: "right" }, rate: { axis: "left" } },
+      reads: ["rate", "left"],
+      label: "Target for Conversion: 15.0%",
+      written: "15.0%",
+      otherwise: true,
+    },
+    {
       name: "a measure the chart no longer draws",
+      types: APART,
       y: ["revenue", "rate"],
       goal: 350,
       goalFor: "orders",
       reads: ["revenue", "left"],
+      label: "Target for Revenue: 350",
       written: "350",
-      said: "The goal was set for Orders; it is drawn for Revenue.",
+      moved: "The goal was set for Orders; it is drawn for Revenue.",
     },
     {
       name: "a measure the results no longer have",
+      types: APART,
       y: three,
       goal: 350,
       goalFor: "items",
       reads: ["revenue", "left"],
+      label: "Target for Revenue: 350",
       written: "350",
-      said: "The goal was set for items; it is drawn for Revenue.",
+      moved: "The goal was set for items; it is drawn for Revenue.",
     },
     {
-      name: "bars share one axis",
-      type: "bar",
+      name: "measures that share one axis",
+      types: SHARED,
       y: ["revenue", "orders"],
       goal: 350,
       goalFor: "orders",
       reads: [null, "left"],
+      label: "Target",
       written: "350",
     },
+    {
+      name: "a stack to 100%",
+      types: SHARED,
+      y: ["revenue", "orders"],
+      goal: 0.5,
+      stack: "normalized",
+      reads: [null, "left"],
+      label: "Target",
+      written: "50%",
+      otherwise: true,
+    },
   ];
-  for (const { name, type = "line", y, goal, goalFor, series, reads, written, said } of goals) {
-    it(`draws a goal for its measure, on that measure's axis: ${name}`, async () => {
+  /** What a chart of `type` stores to draw `y`. */
+  const measured = (type: string, y: readonly string[]): StoredSettings =>
+    type === "scatter" ? { x: "orders", y: y[0] ?? null } : { y: [...y] };
+  const cases = goals.flatMap(({ types, ...one }) => types.map((type) => ({ type, ...one })));
+
+  it.each(cases)(
+    "draws a goal for its measure, on that measure's axis: $type, $name",
+    async ({ type, y, goal, goalFor, series, stack, reads, label, written, otherwise, moved }) => {
       const result = sales("names");
       const stored = {
-        y,
+        ...measured(type, y),
         goal,
         goalLabel: "Target",
         ...(goalFor === undefined ? {} : { goalFor }),
         ...(series === undefined ? {} : { seriesSettings: series }),
+        ...(stack === undefined ? {} : { stack }),
       };
       const drawn = await draw(type, result, stored);
       const drawing = drawn.drawing as ChartDrawing;
       const [measure, axis] = reads;
-      expect((drawn.settings as { goalFor: string | null }).goalFor).toBe(measure);
-      const rule = drawing.options.marks.find((mark) => mark.spec?.id === "goal")?.spec;
-      expect((rule as { axis?: string } | undefined)?.axis ?? "left").toBe(axis);
+      expect((drawn.settings as { goalFor: string | null }).goalFor).toBe(
+        APART.includes(type) ? measure : null,
+      );
+      const mark = drawing.options.marks.find((each) => each.spec?.id === "goal")?.spec;
+      expect((mark as { axis?: string } | undefined)?.axis ?? "left").toBe(axis);
       // The line stands at the goal against the ticks of that axis, and no other.
       const svg = render(drawing, result);
       const read = readDrawing(svg);
-      const map = axisMap(read, axis === "Conversion" ? 1 : axis);
+      const along = type === "row" ? "x" : axis === "Conversion" ? 1 : axis;
+      const map = axisMap(read, along);
       if (!map) throw new Error(`No ticks on ${axis}`);
-      const at = read.writings.find((word) => word.text === "Target")?.y;
-      if (at === undefined) throw new Error("The goal's name is not written");
+      const name = read.writings.find((word) => word.text === label);
+      if (name === undefined) throw new Error("The goal's name is not written");
       const pixel = (goal - map(0)) / (map(1) - map(0));
-      expect(Math.abs(at - pixel)).toBeLessThan(20);
-      // Its value is written as that axis writes its measure's.
-      expect(svg).toContain(`Rule: Target (y ${written}).`);
-      expect(
-        drawn.changed.filter((issue) => issue.key === "goalFor").map((issue) => issue.message),
-      ).toEqual(said === undefined ? [] : [said]);
-    });
-  }
+      expect(Math.abs((type === "row" ? name.x : name.y) - pixel)).toBeLessThan(20);
+      // Everything said of it says the measure, among several, and the value as that measure's.
+      const whole = label.includes(":") ? label : `${label}: ${written}`;
+      expect(drawing.lines).toEqual([{ id: "goal", label, words: whole, described: true }]);
+      expect(read.description).toContain(
+        otherwise ? `${whole}.` : `Rule: ${label} (${type === "row" ? "x" : "y"} ${written}).`,
+      );
+      if (otherwise) expect(read.description).not.toContain("Rule:");
+      const picture = drawPicture(await registry.load(type), type, result, stored, {
+        title: "Sales",
+        theme: "light",
+        locale: "en-US",
+      });
+      expect(picture.description).toContain(`${whole}.`);
+      expect(drawn.changed.map((issue) => issue.message)).toEqual(moved ? [moved] : []);
+      expect(noticeTexts(drawn.notices)).toEqual(moved ? [moved] : []);
+    },
+  );
+
+  const outside: { name: string; type: string; stored: StoredSettings; said: RegExp }[] = [
+    {
+      name: "below zero on a logarithmic axis",
+      type: "line",
+      stored: { y: ["revenue"], yScale: "log", goal: -15 },
+      said: /^Target \([-\u2212]15\) is outside what the chart shows\.$/,
+    },
+    {
+      name: "below zero on a logarithmic axis of one of several measures",
+      type: "combo",
+      stored: {
+        y: ["revenue", "orders"],
+        seriesSettings: { revenue: { display: "line" } },
+        yScale: "log",
+        goal: -15,
+      },
+      said: /^Target for Revenue \([-\u2212]15\) is outside what the chart shows\.$/,
+    },
+    ...["line", "scatter", ...SHARED].map((type) => ({
+      name: "past an end a person set",
+      type,
+      stored: { ...measured(type, ["revenue"]), yMax: 900000, goal: 1500000 },
+      said: /^Target \(1,500,000\) is outside what the chart shows\.$/,
+    })),
+    {
+      name: "past an end a person set, for one of several measures",
+      type: "combo",
+      stored: { y: ["revenue", "orders"], yMax: 900000, goal: 1500000 },
+      said: /^Target for Revenue \(1,500,000\) is outside what the chart shows\.$/,
+    },
+    {
+      name: "before an end a person set",
+      type: "line",
+      stored: { y: ["revenue"], yMin: 100000, goal: 50 },
+      said: /^Target \(50\) is outside what the chart shows\.$/,
+    },
+    ...SHARED.map((type) => ({
+      name: "more than the whole of a stack to 100%",
+      type,
+      stored: { y: ["revenue", "orders"], stack: "normalized", goal: 6 },
+      said: /^Target \(600%\) is outside what the chart shows\.$/,
+    })),
+  ];
+  it.each(outside)(
+    "says of a goal its axis cannot show that it is outside, and nothing else: $type, $name",
+    async ({ type, stored: own, said }) => {
+      const result = sales("names");
+      const stored = { ...own, goalLabel: "Target" };
+      const drawn = await draw(type, result, stored);
+      const drawing = drawn.drawing as ChartDrawing;
+      expect(drawn.changed).toEqual([]);
+      const texts = noticeTexts(drawn.notices);
+      expect(texts).toEqual([expect.stringMatching(said)]);
+      expect(drawing.lines).toBeUndefined();
+      expect(drawing.annotations ?? []).not.toContain("goal");
+      expect(drawing.options.marks.some((mark) => mark.spec?.id === "goal")).toBe(false);
+      const read = readDrawing(render(drawing, result));
+      expect(read.description).toContain(texts[0]);
+      expect(read.description).not.toContain("Rule");
+      const picture = drawPicture(await registry.load(type), type, result, stored, {
+        title: "Sales",
+        theme: "light",
+        locale: "en-US",
+      });
+      expect(picture.description).toContain(texts[0]);
+      expect(picture.description.split("Target")).toHaveLength(2);
+      expect(picture.svg).not.toContain("Rule");
+    },
+  );
+
+  it.each(["line", "combo", "scatter", ...SHARED])(
+    "%s: an axis with one end set grows at the other to hold the goal",
+    async (type) => {
+      const result = sales("names");
+      const y = type === "combo" ? ["revenue", "orders"] : ["revenue"];
+      const stored = { ...measured(type, y), yMin: 0, goal: 1500000, goalLabel: "Target" };
+      const drawn = await draw(type, result, stored);
+      expect(noticeTexts(drawn.notices)).toEqual([]);
+      const drawing = drawn.drawing as ChartDrawing;
+      const axis = type === "row" ? drawing.options.x : drawing.options.y;
+      expect((axis as { domain?: unknown }).domain).toEqual([0, 1500000]);
+      const name = readDrawing(render(drawing, result)).writings.find((word) =>
+        word.text.startsWith("Target"),
+      );
+      expect(name?.plot).toBeDefined();
+    },
+  );
+
+  it("writes a goal's name alone on a chart with no room for its measure, and says the measure", async () => {
+    const size = { width: 320, height: 200 };
+    const result = sales("names");
+    const stored = { y: ["revenue", "rate"], goal: 0.15, goalFor: "rate", goalLabel: "Target" };
+    const drawing = (await draw("line", result, stored, { ...staticContext(), ...size }))
+      .drawing as ChartDrawing;
+    expect(drawing.lines).toEqual([
+      { id: "goal", label: "Target", words: "Target for Conversion: 15.0%", described: false },
+    ]);
+    const read = readDrawing(chartToSVG(drawing, size));
+    expect(read.texts).toContain("Target");
+    expect(read.description).toContain("Target for Conversion: 15.0%.");
+  });
+
+  it("puts a goal back for its measure once the chart draws it again", async () => {
+    const result = sales("names");
+    const stored = { goal: 0.15, goalFor: "rate" };
+    const without = await draw("line", result, { ...stored, y: ["revenue"] });
+    expect(noticeTexts(without.notices)).toEqual([
+      "The goal was set for Conversion; it is drawn for Revenue.",
+    ]);
+    const restored = await draw("line", result, { ...stored, y: ["revenue", "rate"] });
+    expect(noticeTexts(restored.notices)).toEqual([]);
+    expect((restored.drawing as ChartDrawing).lines?.[0]?.words).toBe("Goal for Conversion: 15.0%");
+  });
+
+  it("tells two measures of one name apart in a goal's words as their axes do", async () => {
+    const result = sales("names");
+    const stored = {
+      y: three,
+      goal: 0.15,
+      goalFor: "rate",
+      columns: { orders: { title: "Sales" }, rate: { title: "Sales" } },
+    };
+    const drawing = (await draw("line", result, stored)).drawing as ChartDrawing;
+    expect(drawing.lines?.[0]?.words).toBe("Goal for Sales (2): 15.0%");
+    expect(drawing.options.yAxes?.map((axis) => axis.name)).toEqual(["Sales (2)"]);
+    const moved = await draw("line", result, { ...stored, y: ["revenue", "orders"] });
+    expect(noticeTexts(moved.notices)).toEqual([
+      "The goal was set for Sales (2); it is drawn for Revenue.",
+    ]);
+  });
+
+  it("keeps a goal with its measure through a new name for it", async () => {
+    const result = sales("names");
+    for (const named of [
+      { columns: { rate: { title: "Win rate" } } },
+      { seriesSettings: { rate: { title: "Win rate" } } },
+    ]) {
+      const drawn = await draw("line", result, {
+        y: ["revenue", "rate"],
+        goal: 0.15,
+        goalFor: "rate",
+        ...named,
+      });
+      expect(drawn.changed).toEqual([]);
+      expect((drawn.drawing as ChartDrawing).lines?.[0]?.words).toBe("Goal for Win rate: 15.0%");
+    }
+  });
 
   it("says nothing of a stored measure while there is no goal, and keeps it stored", async () => {
     const result = sales("names");

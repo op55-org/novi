@@ -4754,7 +4754,7 @@ says how.
 | `panel` | The settings panel as sections of controls: column pickers, choices, toggles, numbers, colors, formats, and settings repeated per series or per column. Every panel shows its sections in one order, read from what each holds (`orderedSections`): names and colors, then the data mapping (closed while the automatic mapping stands), then the rest. |
 | `settingsVersion`, `upgrades` | The version of the shape its settings are stored in (1 where left out), and a step from each older version, with settings stored at it for the tests. |
 | `resolve(columns, stats, stored)` | Complete settings: what the person set, filled in from the result, with an issue for each stored setting it could not keep and why (`gone`, `dropped`, `unfit`, `invalid`, `unmet`). |
-| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation. |
+| `build(input)` | What to draw, and how to read a click on it. A chart names each mark drawn of the result's rows, with its table, and each other mark (a goal, values written on marks, a total) as an annotation, and gives the words of a line that says something of the whole chart (`lines`: its goal). |
 | `variations(columns, stats)` | Settings worth drawing a result with besides the panel's choices and toggles, for the suite every visualization is held to. |
 
 - **Settings are stored sparse.** A question stores only what someone
@@ -4880,22 +4880,37 @@ says how.
   stands outside the shared right axis. Each stands alone, in measure
   order. `valueAxes` groups the marks and their labels. An axis is named
   by its measure, and measures of one name are numbered in the chart's
-  order ("Sales", "Sales (2)", `measureNames`), as they are where a
-  goal's measure is chosen. A goal is one
-  measure's (`goalFor`; the first where none is stored) and reads on
-  that measure's axis, whichever it is, written as that axis writes its
-  values. One set for a measure the chart does not draw stays stored: it
-  is drawn for the first, a notice names both, and it is drawn for its
-  own again once the chart draws that. Where measures always share one axis (bars, areas, a chart
-  split by a grouping) there is no measure to choose and the goal is
-  that axis'. Each linear scale runs through zero on a chart with
-  several axes. Only the left can be logarithmic or have set ends
-  (`yMin`, `yMax`), and only its values count towards rows cut off.
+  order ("Sales", "Sales (2)", `measureNames`), as they are wherever a
+  goal's measure is chosen or named. Each linear scale runs through zero
+  on a chart with several axes. Only the left can be logarithmic or have
+  set ends (`yMin`, `yMax`), and only its values count towards rows cut
+  off.
   An axis holding one measure takes its title and format. With named axes
   it takes its color too. Small cards leave off titles. Each axis too
   wide to fit is named in the notices. The measure stays in the plot,
   tooltips, keyboard readings and exports. `test/axes.test.ts` checks
   the choices and reads the scales and marks from the drawing.
+- **A goal is one measure's** (`goalFor`; the first where none is
+  stored) and reads on that measure's axis, whichever it is. Where
+  measures always share one axis (bars, areas, a chart split by a
+  grouping) there is no measure to choose, and the goal is that axis'.
+  One set for a measure the chart does not draw stays stored: it is
+  drawn for the first, a notice names both, and it is drawn for its own
+  again once the chart draws that. Every chart with a goal draws it with
+  `goalOf` (`charts/goal.ts`), which decides the rest:
+  - *Whether it is drawn.* The axis must be able to show it: a
+    logarithmic one has no zero or below, the ends a person set hold
+    still, and a stack to 100% shows shares of its places. An end left
+    open grows to hold the goal. One the axis cannot show is not drawn or
+    described as drawn, and a notice says so with its value: "Goal
+    (1,500,000) is outside what the chart shows."
+  - *What is said of it*, once, in the drawing's `lines`: its name, whose
+    it is where the chart draws several measures, and its value in that
+    measure's format, a share on a stack to 100% ("Goal for Conversion:
+    15.0%"). The line's label says it all where there is room, and the
+    goal's name alone where there is not. The chart's description, the
+    keyboard's reading of a place (`i`), a picture's description, and a
+    report's text say it whole.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts

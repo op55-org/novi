@@ -63,6 +63,7 @@ export type {
   DrawingElement,
   DrawingIssue,
   DrawingIssueReason,
+  DrawnLine,
   ElementClickReport,
   ElementDrawing,
   ElementInput,
@@ -143,7 +144,7 @@ export {
   rowsMeeting,
 } from "./issues.ts";
 export { measureNames } from "./names.ts";
-export { noticesOf, noticeTexts } from "./notices.ts";
+export { linesText, noticesOf, noticeTexts } from "./notices.ts";
 export { omissionNotices } from "./omissions.ts";
 export { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "./pairs.ts";
 export type {

@@ -571,6 +571,13 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { goal: -1 },
   },
   {
+    source: "{goal} ({value}) is outside what the chart shows.",
+    where: "beside",
+    type: "bar",
+    result: byTeam,
+    settings: { goal: 40, yMax: 20 },
+  },
+  {
     source: "The goal was set for {column}; it is drawn for {instead}.",
     where: "beside",
     type: "bar",

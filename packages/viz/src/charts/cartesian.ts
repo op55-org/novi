@@ -18,7 +18,6 @@ import {
   type Format,
   line,
   type NamedYAxisOptions,
-  rule,
   table,
   text,
   time,
@@ -100,6 +99,7 @@ import {
   withNames,
   withSeriesTitles,
 } from "./common.ts";
+import { type GoalAxis, goalOf, reaching } from "./goal.ts";
 
 /**
  * Charts along x and y axes that share their settings and most of their
@@ -1114,6 +1114,18 @@ export function buildCartesian(
     paired,
   );
   const span = extentOf(extents);
+  // A goal reads where its measure reads, whichever axis that is. Only the
+  // left one takes fixed ends, a logarithmic scale, and stacks to 100%.
+  const goalSide = axes.of(settings.goalFor ?? "");
+  const goalAxis: GoalAxis = {
+    side: goalSide,
+    along: kind === "row" ? "x" : "y",
+    measures: axes.groups.find(([side]) => side === goalSide)?.[1] ?? [],
+    ...(goalSide === "left"
+      ? { scale: settings.yScale, min: settings.yMin, max: settings.yMax }
+      : { scale: "linear", min: null, max: null }),
+    shares: settings.stack === "normalized" ? (span ?? [0, 1]) : undefined,
+  };
   const valueFormat =
     settings.stack === "normalized"
       ? { style: "percent" as const, maximumFractionDigits: 0 }
@@ -1313,41 +1325,20 @@ export function buildCartesian(
     }
   }
 
-  if (settings.goal !== null) {
-    // The goal's name keeps off the values written beside it (the panel's
-    // labels, bars' among them), moved to the nearest free place or left
-    // out where there is none, as a small card's bars may leave it.
-    const goal = settings.goalLabel.trim();
-    // A goal reads where its measure reads, whichever axis that is.
-    const goalAxis = axes.of(settings.goalFor ?? "");
-    const along = kind === "row" ? { x: settings.goal } : { y: settings.goal };
-    drawn.marks.push(
-      rule({
-        id: "goal",
-        ...(goalAxis === "left" ? {} : { axis: goalAxis }),
-        ...along,
-        dash: "--",
-        contributeDomain: true,
-        pick: false,
-        ...(goal !== ""
-          ? {
-              label: {
-                text: goal,
-                place: { attachment: "start" as const },
-                overlap: "move" as const,
-                ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
-              },
-            }
-          : {}),
-      }),
-    );
-  }
+  // The goal's name keeps off the values written beside it, a combined
+  // chart's bars' and lines' among them.
+  const goal = goalOf(input, settings, goalAxis, measureNames(yNames, measureName), issues, {
+    place: { attachment: "start" },
+    overlap: "move",
+    ...(kind === "combo" ? { overlapGroup: VALUES } : {}),
+  });
+  if (goal) drawn.marks.push(goal.mark);
 
   let domain: [number, number] | undefined;
   if (settings.yMin !== null || settings.yMax !== null) {
     const set = boundedDomain(
       { min: settings.yMin, max: settings.yMax },
-      span,
+      goalSide === "left" ? reaching(span, settings.goal, goalAxis) : span,
       settings.yScale,
       true,
     );
@@ -1466,6 +1457,7 @@ export function buildCartesian(
       const id = "spec" in mark ? mark.spec.id : undefined;
       return typeof id === "string" && drawn.info[id] === undefined ? [id] : [];
     }),
+    ...(goal ? { lines: [goal.line] } : {}),
     // Brushing a time axis selects a range of periods.
     ...(timeX && kind !== "row" ? { brush: x.name } : {}),
     truncated: result.truncated,

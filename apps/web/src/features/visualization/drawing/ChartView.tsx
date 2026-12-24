@@ -1,6 +1,6 @@
 import { Chart } from "@herceg/react";
 import type { ResultSet } from "@novi/core";
-import { type ChartDrawing, type Notice, omissionNotices } from "@novi/viz";
+import { type ChartDrawing, linesText, type Notice, omissionNotices } from "@novi/viz";
 import type { ChartEvents, ClickablePredicate, Chart as HercegChart } from "herceg";
 import { type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -45,6 +45,10 @@ export function ChartView({
 }: ChartViewProps) {
   const chart = useRef<HercegChart | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
+  // How often `i` was pressed: Herceg then reads every series at the cursor's place, and the
+  // lines across the chart (a goal), which are at every place, are read after them.
+  const [readings, setReadings] = useState(0);
+  const lines = linesText(drawing.lines ?? []);
   // A keyboard brush's range, reported once Shift is let go.
   const pendingRange = useRef<(() => void) | null>(null);
   const { marks, ...options } = drawing.options;
@@ -181,6 +185,11 @@ export function ChartView({
     }
   };
 
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== "i" || event.ctrlKey || event.altKey || event.metaKey) return;
+    if (event.target === chart.current?.root) setReadings((count) => count + 1);
+  };
+
   const handleKeyUp = (event: KeyboardEvent) => {
     if (event.key !== "Shift") return;
     const report = pendingRange.current;
@@ -189,8 +198,13 @@ export function ChartView({
   };
 
   return (
-    // biome-ignore lint/a11y/noStaticElementInteractions: the keys are the chart's (its figure has the focus); this only hears Shift let go after a keyboard brush.
-    <div ref={box} className="viz-chart" onKeyUp={brushes ? handleKeyUp : undefined}>
+    // biome-ignore lint/a11y/noStaticElementInteractions: the keys are the chart's (its figure has the focus); this only hears `i`, and Shift let go after a keyboard brush.
+    <div
+      ref={box}
+      className="viz-chart"
+      onKeyDown={lines.length > 0 ? handleKeyDown : undefined}
+      onKeyUp={brushes ? handleKeyUp : undefined}
+    >
       <Chart
         // A viewport belongs to its projection. Refit when changing layers.
         key={options.basemap ? "tiles" : "plain"}
@@ -218,6 +232,12 @@ export function ChartView({
           onFailure(error, drawing);
         }}
       />
+      {lines.length > 0 ? (
+        <div className="visually-hidden" aria-live="polite">
+          {/* Put there afresh for each press, so each is heard. */}
+          {readings > 0 ? <span key={readings}>{lines.join(" ")}</span> : null}
+        </div>
+      ) : null}
     </div>
   );
 }

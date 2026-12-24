@@ -1,5 +1,5 @@
 import { SERIES_SETTINGS_KEY } from "@novi/core";
-import { type ChartConfig, type ChartMark, point, rule } from "herceg";
+import { type ChartConfig, type ChartMark, point } from "herceg";
 import { boundedDomain, passes, usableBounds } from "../../charts/bounds.ts";
 import {
   axisTitle,
@@ -12,6 +12,7 @@ import {
   wholeTicks,
   withSeriesTitles,
 } from "../../charts/common.ts";
+import { type GoalAxis, goalOf, reaching } from "../../charts/goal.ts";
 import { chosenColor, colorScale } from "../../colors.ts";
 import {
   columnNamed,
@@ -28,6 +29,7 @@ import type {
   VisualizationImplementation,
 } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
+import { measureNames } from "../../names.ts";
 import { recordByName } from "../../records.ts";
 import {
   type AxesSettings,
@@ -320,18 +322,21 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         ...(names.length > 0 ? { tooltip: { fields: names.map((column) => column.name) } } : {}),
       }),
     ];
-    if (settings.goal !== null) {
-      marks.push(
-        rule({
-          id: "goal",
-          y: settings.goal,
-          dash: "--",
-          contributeDomain: true,
-          pick: false,
-          ...(settings.goalLabel.trim() ? { label: settings.goalLabel } : {}),
-        }),
-      );
-    }
+    const goalAxis: GoalAxis = {
+      side: "left",
+      measures: [y],
+      scale: settings.yScale,
+      min: settings.yMin,
+      max: settings.yMax,
+    };
+    const goal = goalOf(
+      input,
+      settings,
+      goalAxis,
+      measureNames([y.name], (name) => columnTitle(result.columns, settings.columns, name)),
+      issues,
+    );
+    if (goal) marks.push(goal.mark);
     // Ends a person set for the y axis: points past them are not drawn, and counted.
     let yDomain: [number, number] | undefined;
     if (settings.yMin !== null || settings.yMax !== null) {
@@ -346,7 +351,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       }
       yDomain = boundedDomain(
         { min: settings.yMin, max: settings.yMax },
-        Number.isFinite(low) ? [low, high] : undefined,
+        reaching(Number.isFinite(low) ? [low, high] : undefined, settings.goal, goalAxis),
         settings.yScale,
         false,
       );
@@ -392,7 +397,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       kind: "chart",
       options,
       series,
-      ...(settings.goal !== null ? { annotations: ["goal"] } : {}),
+      ...(goal ? { annotations: [goal.line.id], lines: [goal.line] } : {}),
       marks: {
         points: {
           table: rows,

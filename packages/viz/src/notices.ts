@@ -6,7 +6,14 @@ import {
   someRowsOf,
 } from "@novi/core";
 import { columnNamed, isMeasure, type VizColumn } from "./columns.ts";
-import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
+import type {
+  Drawing,
+  DrawingIssue,
+  DrawnLine,
+  Notice,
+  SettingIssue,
+  StoredSettings,
+} from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
 import { measureNames } from "./names.ts";
 import { pairName, pairOf } from "./pairs.ts";
@@ -323,6 +330,11 @@ export function noticesOf(
     });
   }
   return notices;
+}
+
+/** The lines drawn across a chart (its goal), a sentence each. */
+export function linesText(lines: readonly DrawnLine[]): string[] {
+  return lines.map((line) => `${line.words}.`);
 }
 
 /** The notices' words in order, a line of several followed by each of them. */
