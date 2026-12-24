@@ -427,9 +427,12 @@ export function useFormSave(): FormSave {
         );
         if ("result" in end) ends.take(end.result);
         else if (isAbort(end.error)) return;
+        if (!signal.aborted) {
+          if ("result" in end) return ends.saved(end.result);
+          await ends.failed(end.error, signal);
+        }
+        // They left before the answer, or while the form was still finding out why it failed.
         if (signal.aborted) say(ends.left, end);
-        else if ("result" in end) ends.saved(end.result);
-        else await ends.failed(end.error, signal);
       } finally {
         running.current = false;
         setSaving(false);

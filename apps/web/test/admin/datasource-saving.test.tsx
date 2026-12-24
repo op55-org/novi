@@ -145,9 +145,13 @@ describe("a change someone else saved first", () => {
 });
 
 describe("connecting", () => {
-  it("creates nothing when the person leaves while the test is on its way", async () => {
+  it.each([
+    ["once the page they chose is shown", "shown"],
+    ["before the page they chose is shown", "asked for"],
+  ])("creates nothing when the person left and its test passes %s", async (_when, by) => {
     const user = userEvent.setup();
     const api = new FakeNovi();
+    api.test = () => ok({ version: "SQLite 3.50" });
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
@@ -158,12 +162,19 @@ describe("connecting", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));
 
-    // Leave for the list of sources, and say yes to leaving.
+    // Leave for the groups, and say yes to leaving.
     act(() => {
-      void app.router.navigate({ to: "/admin/datasources" });
+      void app.router.navigate({ to: "/admin/groups" });
     });
-    await user.click(await screen.findByRole("button", { name: "Leave" }));
-    await screen.findByRole("heading", { name: "Data sources", level: 1 });
+    const leave = await screen.findByRole("button", { name: "Leave" });
+    if (by === "asked for") {
+      const stop = app.router.history.subscribe(() => {
+        stop();
+        held.end();
+      });
+    }
+    await user.click(leave);
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
 
     held.end();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));

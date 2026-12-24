@@ -188,7 +188,7 @@ describe("a form's save", () => {
   const lost = new Error("Novi's server could not be reached.");
 
   /** A form on a page of the app, saving with every request held until the test answers it. */
-  function page() {
+  function page(failed: () => void | Promise<void> = () => {}) {
     const requests: ReturnType<typeof heldAnswer>[] = [];
     const did: string[] = [];
     const held: { form: FormSave | null } = { form: null };
@@ -221,6 +221,7 @@ describe("a form's save", () => {
             saved: (made) => did.push(`said ${made}`),
             failed: (error) => {
               did.push(`showed ${(error as Error).message}`);
+              return failed();
             },
             left: {
               saved: (made) => `Saved ${made}`,
@@ -283,6 +284,18 @@ describe("a form's save", () => {
     expect(did).toEqual([]);
     await user.click(screen.getByRole("button", { name: "Open" }));
     expect(did).toEqual(["went back"]);
+  });
+
+  it("is said to have failed when they leave while the form still reads why", async () => {
+    const reading = heldAnswer();
+    const { requests, form, press, go } = page(() => reading.promise.then(() => undefined));
+    await press();
+    await act(async () => requests[0]?.reject(refused));
+    // Still on its way: what someone else saved is being read.
+    expect(form().saving).toBe(true);
+    act(go);
+    await act(async () => reading.resolve("theirs"));
+    expect(await screen.findByText(toastSaying("Novi could not save “Sales”"))).toBeTruthy();
   });
 
   it("is a save again after one that was left, and its answer is the form's", async () => {
