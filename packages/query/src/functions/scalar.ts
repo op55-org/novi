@@ -1,11 +1,16 @@
 import type { BaseType } from "@novi/core";
 import { commonType, familyOf } from "../types.ts";
-import { commonOf, define, firstType, options, param } from "./define.ts";
-import type { CallInfo, FunctionDef } from "./registry.ts";
+import { commonOf, define, firstType, NON_FINITE, onText, options, param } from "./define.ts";
+import type { CallInfo, FunctionDef, NonFiniteRule } from "./registry.ts";
 
 /** Text, arithmetic, conditional, and cast functions. */
 
-function textMatch(name: string, displayName: string, label: string): FunctionDef {
+function textMatch(
+  name: string,
+  displayName: string,
+  label: string,
+  listedAt: number,
+): FunctionDef {
   return define({
     name,
     category: "text",
@@ -15,15 +20,19 @@ function textMatch(name: string, displayName: string, label: string): FunctionDe
     options: options.textMatch,
     returns: "boolean",
     missing: "never",
-    operator: { families: ["string"], label, values: "one" },
+    operator: { families: ["string"], label, values: "one", listedAt: { string: listedAt } },
+    textRules: (call) =>
+      call.options.caseSensitive === true
+        ? onText("text-equality")(call)
+        : onText("text-equality", "case")(call),
     format: ([a, b]) => `${a} ${label} ${b}`,
   });
 }
 
 export const TEXT_FUNCTIONS: FunctionDef[] = [
-  textMatch("contains", "Contains", "contains"),
-  textMatch("starts-with", "Starts with", "starts with"),
-  textMatch("ends-with", "Ends with", "ends with"),
+  textMatch("contains", "Contains", "contains", 3),
+  textMatch("starts-with", "Starts with", "starts with", 4),
+  textMatch("ends-with", "Ends with", "ends with", 5),
   define({
     name: "concat",
     category: "text",
@@ -32,6 +41,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     params: [param("values", "any", { variadic: true, minRepeat: 1 })],
     returns: "string",
     missing: "never",
+    textRules: onText(),
     format: (args) => args.join(" + "),
   }),
   define({
@@ -40,6 +50,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     displayName: "Lowercase",
     params: [param("text", "string")],
     returns: "string",
+    textRules: () => ["case"],
     format: ([a]) => `lowercase ${a}`,
   }),
   define({
@@ -48,6 +59,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     displayName: "Uppercase",
     params: [param("text", "string")],
     returns: "string",
+    textRules: () => ["case"],
     format: ([a]) => `uppercase ${a}`,
   }),
   define({
@@ -57,6 +69,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     description: "Text without spaces at either end.",
     params: [param("text", "string")],
     returns: "string",
+    textRules: onText("text-equality"),
     format: ([a]) => `trimmed ${a}`,
   }),
   define({
@@ -66,6 +79,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     description: "The number of characters in text.",
     params: [param("text", "string")],
     returns: "integer",
+    textRules: onText("text-equality"),
     format: ([a]) => `length of ${a}`,
   }),
   define({
@@ -81,6 +95,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     returns: "string",
     check: (call) =>
       positiveInteger(call, 1, "The start") ?? nonNegativeInteger(call, 2, "The length"),
+    textRules: onText("text-equality"),
     format: ([a, start, length]) =>
       length === undefined ? `${a} from ${start}` : `${length} characters of ${a} from ${start}`,
   }),
@@ -91,6 +106,7 @@ export const TEXT_FUNCTIONS: FunctionDef[] = [
     description: "Text with every occurrence of one piece replaced by another.",
     params: [param("text", "string"), param("find", "string"), param("replacement", "string")],
     returns: "string",
+    textRules: onText("text-equality"),
     format: ([a, find, by]) => `${a} with ${find} replaced by ${by}`,
   }),
 ];
@@ -114,19 +130,18 @@ function nonNegativeInteger(call: CallInfo, index: number, what: string): string
     : undefined;
 }
 
+/** A sum or a product of two numbers or more. */
 function arithmetic(
   name: string,
   displayName: string,
   symbol: string,
-  variadic: boolean,
+  own: Pick<FunctionDef, "additive"> = {},
 ): FunctionDef {
   return define({
     name,
     category: "math",
     displayName,
-    params: variadic
-      ? [param("values", "number", { variadic: true, minRepeat: 2 })]
-      : [param("value", "number"), param("other", "number")],
+    params: [param("values", "number", { variadic: true, minRepeat: 2 })],
     returns: (call) => {
       const type = commonOf(
         call,
@@ -134,7 +149,11 @@ function arithmetic(
       );
       return type === "unknown" ? "float" : type;
     },
+    nonFinite: NON_FINITE.arithmetic,
+    pairwise: true,
+    ...own,
     format: (args) => args.join(` ${symbol} `),
+    infix: true,
   });
 }
 
@@ -143,6 +162,7 @@ const mathFunction = (
   displayName: string,
   description: string,
   returns: FunctionDef["returns"],
+  nonFinite: NonFiniteRule,
 ): FunctionDef =>
   define({
     name,
@@ -151,11 +171,12 @@ const mathFunction = (
     description,
     params: [param("value", "number")],
     returns,
+    nonFinite,
     format: ([a]) => `${displayName.toLowerCase()} of ${a}`,
   });
 
 export const MATH_FUNCTIONS: FunctionDef[] = [
-  arithmetic("+", "Add", "+", true),
+  arithmetic("+", "Add", "+", { additive: true }),
   define({
     name: "-",
     category: "math",
@@ -166,9 +187,12 @@ export const MATH_FUNCTIONS: FunctionDef[] = [
       const type = commonOf(call, [0, 1]);
       return type === "unknown" ? "float" : type;
     },
+    nonFinite: NON_FINITE.arithmetic,
+    additive: true,
     format: (args) => (args.length === 1 ? `-${args[0]}` : args.join(" − ")),
+    infix: true,
   }),
-  arithmetic("*", "Multiply", "×", true),
+  arithmetic("*", "Multiply", "×"),
   define({
     name: "/",
     category: "math",
@@ -176,9 +200,18 @@ export const MATH_FUNCTIONS: FunctionDef[] = [
     description: "True division; missing when dividing by zero.",
     params: [param("value", "number"), param("divisor", "number")],
     returns: "float",
+    // A divisor that is not finite makes the quotient missing.
+    nonFinite: { ...NON_FINITE.arithmetic, carries: [0] },
     format: ([a, b]) => `${a} ÷ ${b}`,
+    infix: true,
   }),
-  mathFunction("abs", "Absolute value", "The number without its sign.", "same"),
+  mathFunction(
+    "abs",
+    "Absolute value",
+    "The number without its sign.",
+    "same",
+    NON_FINITE.carrying,
+  ),
   define({
     name: "round",
     category: "math",
@@ -201,11 +234,24 @@ export const MATH_FUNCTIONS: FunctionDef[] = [
         ? "Round to a whole number of digits from -10 to 10."
         : undefined;
     },
+    nonFinite: NON_FINITE.finite,
     format: ([a, digits]) =>
       digits === undefined ? `rounded ${a}` : `${a} rounded to ${digits} digits`,
   }),
-  mathFunction("floor", "Round down", "The largest whole number not above the number.", "integer"),
-  mathFunction("ceil", "Round up", "The smallest whole number not below the number.", "integer"),
+  mathFunction(
+    "floor",
+    "Round down",
+    "The largest whole number not above the number.",
+    "integer",
+    NON_FINITE.carrying,
+  ),
+  mathFunction(
+    "ceil",
+    "Round up",
+    "The smallest whole number not below the number.",
+    "integer",
+    NON_FINITE.carrying,
+  ),
   define({
     name: "power",
     category: "math",
@@ -213,16 +259,30 @@ export const MATH_FUNCTIONS: FunctionDef[] = [
     description: "A number raised to a power; missing where the result is not a real number.",
     params: [param("base", "number"), param("exponent", "number")],
     returns: "float",
+    nonFinite: NON_FINITE.overflowing,
     format: ([a, b]) => `${a} to the power ${b}`,
   }),
-  mathFunction("sqrt", "Square root", "The square root; missing for negative numbers.", "float"),
+  mathFunction(
+    "sqrt",
+    "Square root",
+    "The square root; missing for negative numbers.",
+    "float",
+    NON_FINITE.finite,
+  ),
   mathFunction(
     "log",
     "Logarithm",
     "The base-10 logarithm; missing for zero and negative numbers.",
     "float",
+    NON_FINITE.finite,
   ),
-  mathFunction("exp", "Exponential", "e raised to the number.", "float"),
+  mathFunction(
+    "exp",
+    "Exponential",
+    "e raised to the number.",
+    "float",
+    NON_FINITE.overflowing,
+  ),
 ];
 
 /** `case`: conditions and values in turn, then an optional value for when none holds. */
@@ -245,6 +305,13 @@ function checkCase(call: CallInfo): string | undefined {
   return undefined;
 }
 
+/** The positions of a case's conditions: each before the value it gives. */
+const caseConditions = (call: CallInfo): number[] => {
+  const indexes: number[] = [];
+  for (let index = 0; index + 1 < call.args.length; index += 2) indexes.push(index);
+  return indexes;
+};
+
 const caseValues = (call: CallInfo): number[] => {
   const indexes: number[] = [];
   for (let index = 1; index < call.args.length; index += 2) indexes.push(index);
@@ -256,6 +323,7 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
   define({
     name: "case",
     valueArguments: caseValues,
+    conditionArguments: caseConditions,
     category: "conditional",
     displayName: "Case",
     description:
@@ -264,6 +332,8 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
     returns: (call) => commonOf(call, caseValues(call)),
     missing: "described",
     check: checkCase,
+    nonFinite: NON_FINITE.finite,
+    textRules: onText(),
     format: (args) => {
       const parts: string[] = [];
       for (let index = 0; index + 1 < args.length; index += 2) {
@@ -286,6 +356,8 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
         call,
         call.args.map((_, index) => index),
       ),
+    nonFinite: NON_FINITE.finite,
+    textRules: onText(),
     format: (args) => args.join(", else "),
   }),
 ];
@@ -305,6 +377,8 @@ export const CAST_FUNCTIONS: FunctionDef[] = [
         ? undefined
         : "As a number reads text or numbers only: give it a column of text or of numbers.";
     },
+    nonFinite: NON_FINITE.arithmetic,
+    textRules: onText(),
     format: ([a]) => `${a} as a number`,
   }),
   define({
@@ -314,6 +388,7 @@ export const CAST_FUNCTIONS: FunctionDef[] = [
     description: "A value written as text, the way the database writes it.",
     params: [param("value", "any")],
     returns: "string",
+    textRules: onText(),
     format: ([a]) => `${a} as text`,
   }),
 ];

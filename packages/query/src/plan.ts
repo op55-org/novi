@@ -9,8 +9,9 @@ import type {
   StructuredQuery,
   TextDeparture,
 } from "@novi/core";
-import { mapExpr } from "@novi/core";
+import { mapExpr, TEXT_DEPARTURES } from "@novi/core";
 import type {
+  ResolvedCall,
   ResolvedExpr,
   ResolvedJoin,
   ResolvedQuery,
@@ -254,31 +255,20 @@ interface InputDraft {
 
 const RANK: Readonly<Record<ColumnUse, number>> = { passed: 0, floored: 1, exact: 2 };
 
-/** Functions whose arguments a time floored to a microsecond answers alike. */
-const FLOORED = new Set(["time-bucket", "time-part", "min", "max"]);
-/** Functions that ask only whether a value is missing. */
-const NULLNESS = new Set(["is-null", "not-null", "is-empty", "not-empty", "count"]);
-/** Comparisons: alike after flooring against constants, which are whole milliseconds. */
-const COMPARISONS = new Set(["=", "!=", "<", "<=", ">", ">=", "between", "in", "not-in"]);
-/** Comparisons whose answer on text depends on the order of text. */
-const ORDERING = new Set(["<", "<=", ">", ">=", "between"]);
-/** Functions whose answer on text depends on text being equal character for character. */
-const EQUALITY = new Set([
-  "=",
-  "!=",
-  "in",
-  "not-in",
-  "is-empty",
-  "not-empty",
-  "contains",
-  "starts-with",
-  "ends-with",
-  "length",
-  "replace",
-  "trim",
-  "substring",
-]);
-const TEXT_MATCH = new Set(["contains", "starts-with", "ends-with"]);
+/** How a call uses the columns it reads, as its function declares (`FunctionDef.timeDetail`). */
+function columnUseOf(call: ResolvedCall): ColumnUse {
+  switch (call.fn.timeDetail) {
+    case "presence":
+      return "passed";
+    case "microsecond":
+      return "floored";
+    case "constants":
+      // Constants are whole milliseconds, so a floored time compares with them alike.
+      return call.args.filter((arg) => arg.kind !== "literal").length <= 1 ? "floored" : "exact";
+    default:
+      return "exact";
+  }
+}
 
 class Planner {
   readonly graph: PlanGraph;
@@ -764,13 +754,7 @@ class Planner {
           mark(traceOf(expr.column), "exact");
           return;
         case "call": {
-          const name = expr.fn.name;
-          const literalsBeside = expr.args.filter((arg) => arg.kind !== "literal").length <= 1;
-          const columnUse: ColumnUse = NULLNESS.has(name)
-            ? "passed"
-            : FLOORED.has(name) || (COMPARISONS.has(name) && literalsBeside)
-              ? "floored"
-              : "exact";
+          const columnUse = columnUseOf(expr);
           for (const arg of expr.args) {
             if (arg.kind === "column") mark(traceOf(arg.column), columnUse);
             else visit(arg);
@@ -803,13 +787,14 @@ class Planner {
       top(order.expr, "exact");
     }
 
-    // What each output is: a column passed on, or the least or greatest of one.
+    // What each output is: a column passed on, or one of its values (the least or greatest of it).
     const outputs = stage.outputs.map((output): readonly Traced[] => {
       const expr = output.expr;
       if (expr.kind === "column") return traceOf(expr.column);
       if (
         expr.kind === "call" &&
-        (expr.fn.name === "min" || expr.fn.name === "max") &&
+        expr.fn.kind === "aggregate" &&
+        expr.fn.valueArguments === "all" &&
         expr.args[0]?.kind === "column"
       ) {
         return traceOf(expr.args[0].column);
@@ -892,17 +877,10 @@ function walk(expr: ResolvedExpr, visit: (expr: ResolvedExpr) => void): void {
   if (expr.kind === "call") for (const arg of expr.args) walk(arg, visit);
 }
 
-/** What a call's answer on text depends on beyond the shared rules. */
-function dependsOn(call: Extract<ResolvedExpr, { kind: "call" }>): TextDeparture[] {
-  const name = call.fn.name;
-  const text = call.args.some((arg) => arg.type === "string");
-  const out: TextDeparture[] = [];
-  if (name === "lower" || name === "upper") out.push("case");
-  if (!text) return out;
-  if (ORDERING.has(name)) out.push("text-order");
-  if (EQUALITY.has(name)) out.push("text-equality");
-  if (TEXT_MATCH.has(name) && call.options.caseSensitive !== true) out.push("case");
-  return out;
+/** The shared rules for text a call's answer depends on: all of them where it reads text and does not say. */
+function dependsOn(call: ResolvedCall): readonly TextDeparture[] {
+  if (call.fn.textRules !== undefined) return call.fn.textRules(call);
+  return call.args.some((arg) => arg.type === "string") ? TEXT_DEPARTURES : [];
 }
 
 /** A filter of a joined input as its own query reads it: its columns without the join. */

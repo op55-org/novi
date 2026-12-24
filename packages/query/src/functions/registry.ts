@@ -1,4 +1,4 @@
-import type { BaseType, Json, TypeFamily } from "@novi/core";
+import type { BaseType, Json, TextDeparture, TypeFamily } from "@novi/core";
 import type { z } from "zod";
 import type { ResolvedCall, ResolvedExpr } from "../resolved.ts";
 
@@ -96,6 +96,38 @@ export interface OperatorInfo {
   temporalLabel?: string | undefined;
   /** How many values follow the column: none, one, two, or a list. */
   values: "none" | "one" | "two" | "list";
+  /**
+   * For each family, its place among the operators the builder lists first,
+   * lowest first; the others follow in the registry's order.
+   */
+  listedAt?: Readonly<Partial<Record<TypeFamily, number>>> | undefined;
+}
+
+/**
+ * What a function does with a double that is no number a person can read: an
+ * infinity, or not a number. Novi reads such a value as missing, once, where
+ * it is used, so the compiler must know which results may be one.
+ */
+export interface NonFiniteRule {
+  /**
+   * Whether its writers are given such a value as it is, because the
+   * function carries it on to its result (arithmetic, a sum) or only counts
+   * it. When false it is made missing before the function reads it, as a
+   * comparison, a text, or a choice between values needs.
+   */
+  reads: boolean;
+  /**
+   * Whether its result may be one. For a scalar, although every argument is
+   * finite: past the largest double, on an engine whose arithmetic gives
+   * infinity there. For an aggregate of doubles, on every engine: carried
+   * on from a row, or made by a total past the range.
+   */
+  makes: boolean;
+  /**
+   * For a scalar that `reads` them: the arguments, by position, from which
+   * one passes to the result. Every argument when absent.
+   */
+  carries?: readonly number[] | undefined;
 }
 
 export interface FunctionDef {
@@ -113,6 +145,12 @@ export interface FunctionDef {
   /** Arguments whose values can pass through to the result unchanged.
    * Absent for functions which only compute a value from their inputs. */
   valueArguments?: "all" | ((call: CallInfo) => readonly number[]);
+  /**
+   * Arguments that are conditions it only tells holding from not holding, as
+   * `and` and `case` do, so a missing one may be handed to its writers as
+   * it is. A condition given anywhere else is made true or false first.
+   */
+  conditionArguments?: "all" | ((call: CallInfo) => readonly number[]) | undefined;
   /** When its result is missing. */
   missing: MissingRule;
   /** A further check of the arguments and options; returns what is wrong. */
@@ -128,14 +166,92 @@ export interface FunctionDef {
   /**
    * For an aggregate: whether its value over several groups together is the
    * sum of their values (a sum or a count, not an average or a distinct
-   * count). Totals are drawn only for such measures.
+   * count). For a scalar: whether its result is such a measure when all its
+   * arguments are (a sum or a difference of them). Totals are drawn only
+   * for such measures.
    */
   additive?: boolean | undefined;
+  /**
+   * For an aggregate: the one that gives its value over several groups from
+   * their values (`sum` for a count), where there is one.
+   */
+  mergedBy?: "sum" | "min" | "max" | undefined;
+  /**
+   * For an aggregate: whether counting a row more than once changes its
+   * value (a sum, an average; not a minimum or a distinct count). A join
+   * that repeats rows warns of the summaries it changes; one whose
+   * aggregate does not say may be changed, and the warning says so.
+   */
+  changedByRepeats?: boolean | undefined;
+  /**
+   * For an aggregate: whether its value is an amount of the kind its first
+   * argument is (a sum or a median of prices is a price, a count of them is
+   * not), so it keeps that column's meaning and format.
+   */
+  keepsMeaning?: boolean | undefined;
+  /**
+   * For an aggregate of the rows where a condition holds: that condition's
+   * position among its arguments. The rows behind its value are those rows.
+   */
+  rowsWhere?: number | undefined;
+  /**
+   * For an aggregate that may be called with no argument: what the builder
+   * calls it then ("Count of rows"). Without it the builder offers the
+   * aggregate over a column only.
+   */
+  ofRows?: string | undefined;
+  /**
+   * For an aggregate: its place among the summaries the builder lists
+   * first, lowest first; the others follow in the registry's order.
+   */
+  listedAt?: number | undefined;
+  /**
+   * What it does with doubles that are not finite. Without it Novi assumes
+   * nothing: every argument is made finite or missing before the call, and
+   * a double it gives is made missing where it is not finite.
+   */
+  nonFinite?: NonFiniteRule | undefined;
+  /**
+   * Which of the shared rules for text its answer depends on, asked of each
+   * call. A filter runs at a data source, rather than where data sources
+   * are combined, only when both judge its text alike. Without it a call
+   * that reads text is taken to depend on all of them.
+   */
+  textRules?: ((call: CallInfo) => readonly TextDeparture[]) | undefined;
+  /**
+   * How much it reads of a time stored finer than a microsecond, which data
+   * sources that are combined cannot hand to each other:
+   *
+   * | Value | It |
+   * | --- | --- |
+   * | `presence` | Asks only whether the value is missing |
+   * | `microsecond` | Answers alike for the time floored to a microsecond |
+   * | `constants` | Answers so where it compares one value with constants |
+   *
+   * Without it every digit counts.
+   */
+  timeDetail?: "presence" | "microsecond" | "constants" | undefined;
+  /**
+   * For a time function: whether it reads its times as instants or as the
+   * report zone's readings of them, so a stored time it repeats is worth
+   * converting once. Without it the function is given the column as it is.
+   */
+  readsInstants?: boolean | undefined;
+  /**
+   * Whether it computes its operands in turn, two at a time (`a + b + c` is
+   * `(a + b) + c`), so writers are given pairs.
+   */
+  pairwise?: boolean | undefined;
   /**
    * The words for a call, given the words for its arguments: "Sum of Total",
    * "Created at: Month". Without it a call reads `Name(a, b)`.
    */
   format?: ((args: readonly string[], options: Record<string, Json>) => string) | undefined;
+  /**
+   * Whether `format` puts words or a sign between the arguments ("Total +
+   * Tax"), so that one such call inside another is bracketed.
+   */
+  infix?: boolean | undefined;
 }
 
 /** The functions an expression may call. An instance, so tests and plugins can make their own. */

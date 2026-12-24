@@ -1,7 +1,7 @@
 import type { Json, TimePart, TimeUnit } from "@novi/core";
 import { timeUnitSchema } from "@novi/core";
 import { z } from "zod";
-import { define, firstType, options, param, temporalResult } from "./define.ts";
+import { define, firstType, NON_FINITE, options, param, temporalResult } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
 
 /**
@@ -94,6 +94,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal")],
     options: options.unit,
     returns: temporalResult,
+    timeDetail: "microsecond",
     format: ([a], opts) => `${a}: ${UNIT_WORDS[opts.unit as TimeUnit]?.adjective ?? "Unit"}`,
   }),
   define({
@@ -105,6 +106,8 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("time", "temporal")],
     options: options.part,
     returns: "integer",
+    timeDetail: "microsecond",
+    readsInstants: true,
     format: ([a], opts) => `${a}: ${PART_WORDS[opts.part as TimePart] ?? "Part"}`,
   }),
   define({
@@ -142,6 +145,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     params: [param("from", "temporal"), param("to", "temporal")],
     options: options.unit,
     returns: "integer",
+    readsInstants: true,
     format: ([a, b], opts) =>
       `${UNIT_WORDS[opts.unit as TimeUnit]?.many ?? "units"} from ${a} to ${b}`,
   }),
@@ -155,6 +159,7 @@ export const TIME_FUNCTIONS: FunctionDef[] = [
     options: options.unit,
     returns: temporalResult,
     check: wholeAmount,
+    readsInstants: true,
     format: ([a, amount], opts) =>
       `${a} + ${amount} ${UNIT_WORDS[opts.unit as TimeUnit]?.many ?? "units"}`,
   }),
@@ -198,6 +203,7 @@ export const BINNING_FUNCTIONS: FunctionDef[] = [
       if (type === "integer" && whole) return "integer";
       return type === "decimal" ? "decimal" : "float";
     },
+    nonFinite: NON_FINITE.finite,
     format: ([a], opts) =>
       typeof opts.width === "number" ? `${a}: bins of ${opts.width}` : `${a}: ${opts.count} bins`,
   }),

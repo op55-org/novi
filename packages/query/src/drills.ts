@@ -23,6 +23,7 @@ import {
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { humanize } from "./display.ts";
+import type { FunctionRegistry } from "./functions/registry.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
 import { outputNames, suggestName, uniqueName } from "./names.ts";
 import { narrowedFilters } from "./ranges.ts";
@@ -194,7 +195,14 @@ export function drills(
       (click) => click.origin.kind === "aggregation" && click.origin.stage === grouping,
     );
 
-    const underlying = underlyingRows(query, grouping, dimensions, measures, timeZone);
+    const underlying = underlyingRows(
+      query,
+      grouping,
+      dimensions,
+      measures,
+      timeZone,
+      resolved.functions,
+    );
     if (underlying && check(underlying))
       result.push({
         kind: "underlying",
@@ -526,6 +534,7 @@ function underlyingRows(
   dimensions: readonly Click[],
   measures: readonly Click[],
   timeZone: string,
+  functions: FunctionRegistry,
 ): StructuredQuery | undefined {
   const stage = query.stages[grouping] ?? {};
   const filters = conditions(query, dimensions, timeZone);
@@ -534,12 +543,8 @@ function underlyingRows(
   for (const click of measures) {
     const expr = originExpr(query, click.origin);
     if (expr?.type !== "call") continue;
-    const when =
-      expr.fn === "count-if" || expr.fn === "share"
-        ? expr.args[0]
-        : expr.fn === "sum-if"
-          ? expr.args[1]
-          : undefined;
+    const position = functions.get(expr.fn)?.rowsWhere;
+    const when = position === undefined ? undefined : expr.args[position];
     if (when) filters.push(when);
   }
   return {

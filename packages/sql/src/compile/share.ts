@@ -123,14 +123,12 @@ export function shareFinder(threshold = SHARED_SIZE): {
   return { observe, shared };
 }
 
-/** Functions of several operands computed as each operand taken in turn: `a + b + c` is `(a + b) + c`. */
-const PAIRWISE = new Set(["+", "*"]);
-
 /**
- * `stage` with each sum or product of more than two operands written as
- * pairs, left to right, as every engine computes it: so a dialect that
- * writes each pair through a guard (`guardedSum`) sees two operands, and a
- * pair it repeats can be shared like any other part.
+ * `stage` with each call of more than two operands computed in turn
+ * (`FunctionDef.pairwise`: a sum, a product) written as pairs, left to
+ * right, as every engine computes it: so a dialect that writes each pair
+ * through a guard (`guardedSum`) sees two operands, and a pair it repeats
+ * can be shared like any other part.
  */
 export function pairwise(stage: ResolvedStage): ResolvedStage {
   let changed = false;
@@ -142,7 +140,7 @@ export function pairwise(stage: ResolvedStage): ResolvedStage {
     if (expr.kind === "call") {
       const args = expr.args.map(rewrite);
       if (args.some((arg, index) => arg !== expr.args[index])) next = { ...expr, args };
-      if (PAIRWISE.has(expr.fn.name) && args.length > 2) {
+      if (expr.fn.pairwise === true && args.length > 2) {
         let left = args[0] as ResolvedExpr;
         for (const right of args.slice(1, -1)) {
           const pair = [left, right];
@@ -260,17 +258,13 @@ export const AS_INSTANT: FunctionDef = {
 };
 
 /**
- * The time functions that read their times as instants or as readings of
- * the report zone's clock. `time-bucket` is not among them: a condition on
- * a bucket is written on the stored column itself, so its index serves it.
- */
-const READS_INSTANTS = new Set(["time-add", "time-part", "time-diff"]);
-
-/**
- * `stage` with each stored date and time that a time function reads
- * (`READS_INSTANTS`) read through `AS_INSTANT`: one call for each column,
- * wherever it is read, so it is shared as one part, and its option
- * `readers` how many time functions read it. Where it is not shared
+ * `stage` with each stored date and time that a time function reads as an
+ * instant or as a reading of the report zone's clock
+ * (`FunctionDef.readsInstants`; not `time-bucket`: a condition on a bucket
+ * is written on the stored column itself, so its index serves it) read
+ * through `AS_INSTANT`: one call for each column, wherever it is read, so
+ * it is shared as one part, and its option `readers` how many time
+ * functions read it. Where it is not shared
  * (`shareFinder`), `withShared` gives the function the column again, which
  * it may read more cheaply than as an instant (a reading in the zone it is
  * stored in is shown as it is).
@@ -292,7 +286,7 @@ export function instantReads(stage: ResolvedStage): ResolvedStage {
     if (seen.has(expr)) return;
     seen.add(expr);
     if (expr.kind === "call") {
-      const reads = READS_INSTANTS.has(expr.fn.name);
+      const reads = expr.fn.readsInstants === true;
       for (const arg of expr.args) {
         if (reads && arg.kind === "column" && arg.type === "datetime") {
           readers.set(arg.column, (readers.get(arg.column) ?? 0) + 1);
@@ -324,7 +318,7 @@ export function instantReads(stage: ResolvedStage): ResolvedStage {
     if (known !== undefined) return known;
     let next: ResolvedExpr = expr;
     if (expr.kind === "call") {
-      const reads = READS_INSTANTS.has(expr.fn.name);
+      const reads = expr.fn.readsInstants === true;
       const args = expr.args.map((arg) =>
         reads && arg.kind === "column" && arg.type === "datetime" ? instantOf(arg) : rewrite(arg),
       );

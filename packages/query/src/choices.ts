@@ -1,6 +1,6 @@
 import type { BaseType, Expr, Fingerprint, TimeUnit } from "@novi/core";
 import { call } from "@novi/core";
-import { builtinFunctions } from "./functions/index.ts";
+import type { FunctionDef } from "./functions/registry.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
 import { functionsFor, type ListingOptions } from "./listing.ts";
 import { familyOf } from "./types.ts";
@@ -22,28 +22,23 @@ export interface MeasureChoice {
   needsColumn: boolean;
 }
 
-/** The summaries most people want, in the order the builder lists them first. */
-const COMMON_MEASURES = ["sum", "avg", "min", "max", "count-distinct"];
-
 /**
- * The summaries the builder offers, in its order: "Count of rows" first,
- * then the aggregates of one column people use most (sum, average,
- * minimum, maximum, distinct values), then the others that take one
- * column and nothing else. Given a type, only those that can summarize a
- * column of that type (and "Count of rows", which needs none).
+ * The summaries the builder offers, in its order: those of the rows
+ * themselves first (`FunctionDef.ofRows`: "Count of rows"), then the
+ * aggregates of one column people use most (`FunctionDef.listedAt`: sum,
+ * average, minimum, maximum, distinct values), then the others that take
+ * one column and nothing else. Given a type, only those that can summarize
+ * a column of that type (and those of the rows, which need none).
  */
 export function measuresFor(type?: BaseType, options: ListingOptions = {}): MeasureChoice[] {
-  const functions = options.functions ?? builtinFunctions();
-  const supported = (name: string) => !options.supports || options.supports.has(name);
-  const choices: MeasureChoice[] = [];
-  const count = functions.get("count");
-  if (count && count.kind === "aggregate" && supported("count")) {
-    choices.push({ fn: "count", displayName: "Count of rows", needsColumn: false });
-  }
+  const choices: MeasureChoice[] = functionsFor({ ...options, kind: "aggregate" }).flatMap((def) =>
+    def.ofRows === undefined
+      ? []
+      : [{ fn: def.name, displayName: def.ofRows, needsColumn: false }],
+  );
   const ofOneColumn = functionsFor({ ...options, kind: "aggregate", type }).filter((def) => {
     const [first, ...rest] = def.params;
     return (
-      def.name !== "count" &&
       def.options === undefined &&
       first !== undefined &&
       !first.optional &&
@@ -53,16 +48,11 @@ export function measuresFor(type?: BaseType, options: ListingOptions = {}): Meas
       rest.every((param) => param.optional)
     );
   });
-  const rank = (name: string) => {
-    const index = COMMON_MEASURES.indexOf(name);
-    return index === -1 ? COMMON_MEASURES.length : index;
-  };
-  ofOneColumn
-    .map((def, index) => ({ def, index }))
-    .sort((a, b) => rank(a.def.name) - rank(b.def.name) || a.index - b.index)
-    .forEach(({ def }) => {
-      choices.push({ fn: def.name, displayName: def.displayName, needsColumn: true });
-    });
+  // Sorting is stable: those with no place of their own keep the registry's order, after the others.
+  const place = (def: FunctionDef) => def.listedAt ?? Number.MAX_VALUE;
+  for (const def of ofOneColumn.sort((a, b) => place(a) - place(b))) {
+    choices.push({ fn: def.name, displayName: def.displayName, needsColumn: true });
+  }
   return choices;
 }
 

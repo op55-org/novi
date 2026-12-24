@@ -221,8 +221,6 @@ export function literalText(
   return options.quote ? JSON.stringify(value) : markBlanks(value);
 }
 
-const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">", ">="]);
-
 /** The words for an expression: "Sum of Total", "Created at: Month", "Total + Tax". */
 export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: true }): string {
   switch (expr.kind) {
@@ -246,9 +244,7 @@ export function exprText(expr: ResolvedExpr, options: TextOptions = { quote: tru
 function callText(call: ResolvedCall, options: TextOptions): string {
   const args = call.args.map((arg) => {
     const text = exprText(arg, options);
-    return INFIX.has(call.fn.name) && arg.kind === "call" && INFIX.has(arg.fn.name)
-      ? `(${text})`
-      : text;
+    return call.fn.infix && arg.kind === "call" && arg.fn.infix ? `(${text})` : text;
   });
   // A call missing arguments it needs reads with blanks where they go.
   const { min } = arity(call.fn);

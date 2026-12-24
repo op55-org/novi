@@ -137,8 +137,11 @@ function kindOf(type: BaseType): string | undefined {
 
 /** What a parameter of a type needs, and what to write for it. */
 function needOf(type: ParamType, written: string, arg: ResolvedExpr, said: FormulaSaid) {
-  const cast = (name: string) => {
-    const def = said.functions.get(name);
+  /** The value written through the function that reads any value as one of a type. */
+  const cast = (type: BaseType) => {
+    const def = said.functions
+      .list()
+      .find((each) => each.category === "cast" && each.returns === type);
     return def ? `${formulaName(def)}(${written})` : undefined;
   };
   switch (type) {
@@ -152,14 +155,14 @@ function needOf(type: ParamType, written: string, arg: ResolvedExpr, said: Formu
             : "write a number, such as 10, or a column of numbers",
         };
       }
-      const asNumber = familyOf(arg.type) === "string" ? cast("to-number") : undefined;
+      const asNumber = familyOf(arg.type) === "string" ? cast("float") : undefined;
       return {
         need: "a number",
         write: `write a number, such as 10, or a column of numbers${asNumber ? `, or ${asNumber} for the number its text holds` : ""}`,
       };
     }
     case "string": {
-      const asText = cast("to-text");
+      const asText = cast("string");
       return {
         need: "text",
         write: `write text in quotation marks, such as "paid"${asText ? `, or ${asText}` : ""}`,

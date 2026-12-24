@@ -1,4 +1,4 @@
-import type { BaseType, Expr } from "@novi/core";
+import type { Expr } from "@novi/core";
 import {
   addFilter,
   buildFilter,
@@ -8,6 +8,7 @@ import {
   type FilterReading,
   type FilterValue,
   familyOf,
+  featuredFirst,
   type OperatorChoice,
   operatorsFor,
   partAt,
@@ -127,30 +128,6 @@ interface ColumnFilterProps {
   build: (column: FilterColumn, operator: string, input: FilterInput) => Expr | { error: string };
 }
 
-/** The operators offered first for a type, in order; the rest follow in the library's order. */
-const FEATURED: Record<string, readonly string[]> = {
-  string: ["in", "not-in", "contains", "starts-with", "ends-with"],
-  number: ["between", ">=", "<=", "="],
-  boolean: ["="],
-};
-
-/** A column's operators, the featured ones first. */
-function orderedOperators(
-  type: BaseType,
-  supports: ReadonlySet<string> | undefined,
-): OperatorChoice[] {
-  const choices = operatorsFor(type, { supports });
-  const featured = FEATURED[familyOf(type)] ?? [];
-  const rank = (fn: string) => {
-    const index = featured.indexOf(fn);
-    return index === -1 ? featured.length : index;
-  };
-  return choices
-    .map((choice, index) => ({ choice, index }))
-    .sort((a, b) => rank(a.choice.fn) - rank(b.choice.fn) || a.index - b.index)
-    .map(({ choice }) => choice);
-}
-
 function ColumnFilter(props: ColumnFilterProps) {
   const env = useSentenceEnvironment();
   const family = familyOf(props.column.baseType);
@@ -159,7 +136,9 @@ function ColumnFilter(props: ColumnFilterProps) {
   return (
     <OperatorForm
       {...props}
-      operators={orderedOperators(props.column.baseType, env.metadata.supports)}
+      operators={featuredFirst(
+        operatorsFor(props.column.baseType, { supports: env.metadata.supports }),
+      )}
     />
   );
 }

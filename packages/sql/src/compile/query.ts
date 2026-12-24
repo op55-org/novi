@@ -126,14 +126,6 @@ export const MAX_TABLE_READS = 256;
  */
 export const MAX_MERGED_SIZE = 1_000_000;
 
-/** How each aggregate that merges is merged over groups of groups (`groupedAsStored`). */
-const MERGES: Readonly<Record<string, string>> = {
-  count: "SUM",
-  sum: "SUM",
-  min: "MIN",
-  max: "MAX",
-};
-
 /** What is known of each column a subquery returns, by position. */
 interface SubqueryColumn extends Carried {
   /** A stored value carried beside its projection for an outer join. */
@@ -1360,9 +1352,10 @@ export class QueryCompiler {
    * (`StoredRead.present`: MySQL's dates that name no day), grouped first by
    * the stored column, which an index or a sort key serves, and then by the
    * column as read in a select around it, which checks each group once and
-   * merges those that are missing. Only where each other output is a count,
-   * a sum, a smallest, or a largest, which merge; undefined otherwise. The
-   * filters go into the inner select.
+   * merges those that are missing. Only where each other output is an
+   * aggregate that merges (`FunctionDef.mergedBy`: a count, a sum, a
+   * smallest, or a largest); undefined otherwise. The filters go into the
+   * inner select.
    */
   private groupedAsStored(
     stage: ResolvedStage,
@@ -1382,9 +1375,9 @@ export class QueryCompiler {
     const merges: string[] = [];
     for (const output of stage.outputs.slice(groupings)) {
       const expr = output.expr;
-      const merge = expr.kind === "call" ? MERGES[expr.fn.name] : undefined;
+      const merge = expr.kind === "call" ? expr.fn.mergedBy : undefined;
       if (merge === undefined) return undefined;
-      merges.push(merge);
+      merges.push(merge.toUpperCase());
     }
     const alias = this.statement.alias("g");
     const inner = values.map((value, index) => {

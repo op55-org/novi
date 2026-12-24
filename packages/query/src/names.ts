@@ -95,8 +95,8 @@ function exprSlug(expr: Expr): string {
  */
 export function suggestName(expr: Expr, displayName?: string): string {
   if (displayName !== undefined && displayName.trim() !== "") return slugify(displayName);
-  if (expr.type === "call" && ["+", "-", "*", "/"].includes(expr.fn)) return "expression";
-  if (expr.type === "call" && expr.fn === "count" && expr.args.length === 0) return "count";
+  // Arithmetic: a function named by a sign has no word to name the part by.
+  if (expr.type === "call" && !/[a-z]/i.test(expr.fn)) return "expression";
   return slugify(exprSlug(expr));
 }
 

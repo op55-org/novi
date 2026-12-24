@@ -36,6 +36,11 @@ export interface OperatorChoice {
    * "is one of". The input `buildFilter` takes is the one for this editor.
    */
   editor: FilterEditor;
+  /**
+   * Its place among the operators to list first for this column's type,
+   * lowest first (`featuredFirst`). Absent for the others.
+   */
+  listedAt?: number | undefined;
 }
 
 /**
@@ -54,9 +59,22 @@ export function operatorsFor(type: BaseType, options: ListingOptions = {}): Oper
     if (editor === undefined) continue;
     const label =
       family === "temporal" ? (operator.temporalLabel ?? operator.label) : operator.label;
-    choices.push({ fn: def.name, label, values: operator.values, editor });
+    const listedAt = family === "any" ? undefined : operator.listedAt?.[family];
+    choices.push({
+      fn: def.name,
+      label,
+      values: operator.values,
+      editor,
+      ...(listedAt === undefined ? {} : { listedAt }),
+    });
   }
   return choices;
+}
+
+/** Operators as a person choosing one reads them: those most used for the type first, then the rest. */
+export function featuredFirst(choices: readonly OperatorChoice[]): OperatorChoice[] {
+  const place = (choice: OperatorChoice) => choice.listedAt ?? Number.MAX_VALUE;
+  return [...choices].sort((a, b) => place(a) - place(b));
 }
 
 /** Which functions to list. */

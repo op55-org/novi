@@ -1,9 +1,9 @@
-import type { BaseType, Json } from "@novi/core";
+import type { BaseType, Json, TextDeparture } from "@novi/core";
 import { timePartSchema, timeUnitSchema } from "@novi/core";
 import { z } from "zod";
 import type { ResolvedCall, ResolvedExpr } from "../resolved.ts";
 import { commonType, familyOf } from "../types.ts";
-import type { CallInfo, FunctionDef, ParamDef } from "./registry.ts";
+import type { CallInfo, FunctionDef, NonFiniteRule, ParamDef } from "./registry.ts";
 
 /** Helpers for writing function definitions. */
 
@@ -44,6 +44,33 @@ export const firstType = (call: CallInfo): BaseType => call.args[0]?.type ?? "un
 /** Whether an argument is a literal (a constant). */
 export const isLiteralArg = (call: CallInfo, index: number): boolean =>
   call.args[index]?.kind === "literal";
+
+/**
+ * The rules most functions of doubles keep (`FunctionDef.nonFinite`):
+ *
+ * | Rule | Given values that are not finite | Its own result | Such as |
+ * | --- | --- | --- | --- |
+ * | `finite` | Never | Finite | A square root, a rounding, `case` |
+ * | `overflowing` | Never | May pass the range | A power, a median |
+ * | `arithmetic` | As they are | May pass the range, or carry one on | `+`, a sum |
+ * | `carrying` | As they are | Is one only where it was given one | An absolute value, a count |
+ */
+export const NON_FINITE = {
+  finite: { reads: false, makes: false },
+  overflowing: { reads: false, makes: true },
+  arithmetic: { reads: true, makes: true },
+  carrying: { reads: true, makes: false },
+} as const satisfies Record<string, NonFiniteRule>;
+
+/**
+ * A function's `textRules`: the rules a call depends on when one of its
+ * arguments is text, none otherwise. With no rule given, its answer on text
+ * is the same on every engine.
+ */
+export const onText =
+  (...rules: TextDeparture[]) =>
+  (call: CallInfo): readonly TextDeparture[] =>
+    call.args.some((arg) => arg.type === "string") ? rules : [];
 
 /** Units no shorter than a day: a date stays a date when truncated or moved by them. */
 export const DAY_OR_LONGER = new Set(["day", "week", "month", "quarter", "year"]);

@@ -190,8 +190,9 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
 
 /**
  * Whether a measure's value over several groups together is the sum of
- * their values: an additive aggregate (a sum, a count), or such measures
- * added to or subtracted from each other.
+ * their values: an additive aggregate (a sum, a count), or a function of
+ * such measures that keeps it so (`FunctionDef.additive`: one added to or
+ * subtracted from another).
  */
 function addsUp(expr: ResolvedExpr, known: Map<ResolvedExpr, boolean> = new Map()): boolean {
   if (expr.kind === "custom") {
@@ -202,11 +203,8 @@ function addsUp(expr: ResolvedExpr, known: Map<ResolvedExpr, boolean> = new Map(
     known.set(expr.definition, answer);
     return answer;
   }
-  if (expr.kind !== "call") return false;
-  if (expr.fn.kind === "aggregate") return expr.fn.additive === true;
-  return (
-    (expr.fn.name === "+" || expr.fn.name === "-") && expr.args.every((arg) => addsUp(arg, known))
-  );
+  if (expr.kind !== "call" || expr.fn.additive !== true) return false;
+  return expr.fn.kind === "aggregate" || expr.args.every((arg) => addsUp(arg, known));
 }
 
 /** The description of an aggregation. */
@@ -216,10 +214,7 @@ export function describeAggregation(named: ResolvedNamed): QueryColumn {
   let display: FieldDisplay | undefined;
   if (expr.kind === "call" && expr.fn.kind === "aggregate" && expr.args.length > 0) {
     const column = expr.args[0] ? underlyingColumn(expr.args[0]) : undefined;
-    const keeps =
-      ["sum", "avg", "min", "max", "median", "percentile", "sum-if"].includes(expr.fn.name) &&
-      column !== undefined;
-    if (keeps && column) {
+    if (expr.fn.keepsMeaning === true && column) {
       const temporal = typeFamily(column.baseType) === "temporal";
       if (temporal || (column.semanticType && MEASURE_SEMANTICS.has(column.semanticType))) {
         semanticType = column.semanticType ?? undefined;

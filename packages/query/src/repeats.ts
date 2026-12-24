@@ -17,32 +17,13 @@ import type {
  */
 
 /**
- * Aggregates whose value changes when a row is counted more than once.
- */
-const REPEAT_SENSITIVE = new Set([
-  "count",
-  "count-if",
-  "sum",
-  "sum-if",
-  "share",
-  "avg",
-  "median",
-  "percentile",
-  "stddev",
-  "variance",
-]);
-
-/** Aggregates a repeated row does not change: a minimum, a maximum, a count of distinct values. */
-const REPEAT_SAFE = new Set(["min", "max", "count-distinct", "approx-distinct"]);
-
-/**
  * One warning for each explicit join of a stage that may match several rows
  * of what the stage reads, at the join, naming the stage's summaries it
- * changes: those with an aggregate sensitive to repeats that reads no
- * column (a count of rows) or a column that is not the join's own. A join
- * that changes none of them is not warned about. A summary whose aggregate
- * the library cannot place (one a plugin adds) is not named; the warning
- * says other summaries may be changed too.
+ * changes: those with an aggregate a repeated row changes
+ * (`FunctionDef.changedByRepeats`) that reads no column (a count of rows)
+ * or a column that is not the join's own. A join that changes none of them
+ * is not warned about. A summary whose aggregate does not say is not named;
+ * the warning says other summaries may be changed too.
  *
  * A join matches at most one row when its condition equates, among other
  * conditions, the joined table's single-column primary key with something;
@@ -55,12 +36,14 @@ export function repeatedRows(stage: ResolvedStage, source: ResolvedRelation): Di
   const memo = new Map<ResolvedExpr, ReadonlySet<ScopeColumn>>();
   const summaries = stage.aggregations.map((named) => {
     const calls = aggregateCalls(named.expr);
-    const reads = (keep: (name: string) => boolean) =>
-      calls.filter((call) => keep(call.fn.name)).map((call) => [...columnsRead(call, memo)]);
+    const reads = (changed: boolean | undefined) =>
+      calls
+        .filter((call) => call.fn.changedByRepeats === changed)
+        .map((call) => [...columnsRead(call, memo)]);
     return {
       name: named.displayName ?? exprText(named.expr),
-      sensitive: reads((name) => REPEAT_SENSITIVE.has(name)),
-      unplaced: reads((name) => !REPEAT_SENSITIVE.has(name) && !REPEAT_SAFE.has(name)),
+      sensitive: reads(true),
+      unplaced: reads(undefined),
     };
   });
   const warnings: Diagnostic[] = [];
