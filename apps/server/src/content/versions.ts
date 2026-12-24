@@ -66,6 +66,7 @@ function read(services: Services, target: HistoryTarget, before?: number, versio
       at: revisions.createdAt,
       restoredFrom: revisions.restoredFrom,
       by: { id: users.id, name: users.name },
+      automatic: revisions.automatic,
       snapshot: revisions.snapshot,
     })
     .from(revisions)
@@ -86,6 +87,7 @@ function stamp(row: Row) {
   return {
     revision: row.revision,
     by: row.by,
+    ...(row.automatic ? { automatic: true as const } : {}),
     at: row.at.toISOString(),
     restoredFrom: row.restoredFrom?.toISOString() ?? null,
   };

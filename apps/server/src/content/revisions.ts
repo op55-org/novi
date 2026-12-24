@@ -4,6 +4,7 @@ import {
   type DashboardSnapshot,
   dashboardSnapshotSchema,
   type Json,
+  NoviError,
   newId,
   QUESTION_SNAPSHOT_VERSION,
   type QuestionSnapshot,
@@ -52,8 +53,26 @@ export async function writeQuestionRevision(
   row: QuestionRow,
   userId: string,
 ): Promise<void> {
+  await requireSourcesThere(tx, row.id);
   await insert(services, tx, "question", row.id, row.revision, questionSnapshot(row), userId);
   await questionChanged(services, tx, row.id);
+}
+
+/**
+ * Refuses a question saved over one deleted for good since its save began:
+ * a save holds the collection tree's lock, which a deletion takes alone,
+ * so what it finds here is there when it commits.
+ */
+async function requireSourcesThere(tx: Executor, id: string): Promise<void> {
+  const missing = await tx.execute(sql`
+    select 1 from questions q cross join lateral unnest(q.built_on) as b(id)
+    where q.id = ${id}::uuid and not exists (select 1 from questions s where s.id = b.id)
+    limit 1`);
+  if (rowsOf(missing).length === 0) return;
+  throw new NoviError(
+    "conflict",
+    "The question this one is built on was deleted. Choose something else to build it on.",
+  );
 }
 
 /**
@@ -190,6 +209,77 @@ export async function writePlacedRevision(
   await writeQuestionRevision(services, tx, row, userId);
 }
 
+/**
+ * Takes the cards that show any of `gone` off dashboards that stay, each at
+ * a new revision with its snapshot: the snapshot before it without those
+ * cards, so nothing else of a dashboard is read. A null `userId` is Novi
+ * itself, which leaves who last changed it as it was. Answers each
+ * dashboard's revision and how many cards it lost. Run before the questions
+ * are deleted.
+ */
+export async function takeCardsOff(
+  services: Pick<Services, "clock" | "jobs">,
+  tx: Executor,
+  dashboardIds: readonly string[],
+  gone: readonly string[],
+  userId: string | null,
+): Promise<{ id: string; revision: number; cards: number }[]> {
+  if (dashboardIds.length === 0) return [];
+  const now = services.clock.now();
+  const ids = [...dashboardIds];
+  const removed = rowsOf(
+    await tx.execute(sql`
+      with off as (
+        delete from dashboard_cards
+        where dashboard_id = any(${sql.param(ids)}::uuid[])
+          and question_id = any(${sql.param([...gone])}::uuid[])
+        returning dashboard_id
+      )
+      update dashboards d
+      set revision = d.revision + 1, updated_at = ${now}::timestamptz,
+        updated_by = coalesce(${userId}::uuid, d.updated_by)
+      from (select dashboard_id, count(*)::int as cards from off group by dashboard_id) o
+      where d.id = o.dashboard_id
+      returning d.id::text as id, d.revision, o.cards`),
+  ).map((row) => ({
+    id: String(row.id),
+    revision: Number(row.revision),
+    cards: Number(row.cards),
+  }));
+  const written = new Set(
+    rowsOf(
+      await tx.execute(sql`
+        insert into revisions
+          (id, entity_type, entity_id, revision, snapshot, created_by, created_at, automatic)
+        select n.id, r.entity_type, r.entity_id, n.revision,
+          jsonb_set(r.snapshot, '{cards}', coalesce((
+            select jsonb_agg(c.card order by c.at)
+            from jsonb_array_elements(r.snapshot->'cards') with ordinality as c(card, at)
+            where (c.card->>'questionId' = any(${sql.param([...gone])}::text[])) is not true
+          ), '[]'::jsonb)),
+          ${userId}::uuid, ${now}::timestamptz, ${userId === null}::boolean
+        from unnest(
+          ${sql.param(removed.map(() => newId(now.getTime())))}::uuid[],
+          ${sql.param(removed.map((each) => each.id))}::uuid[],
+          ${sql.param(removed.map((each) => each.revision))}::int[]
+        ) as n(id, dashboard_id, revision)
+        join revisions r on r.entity_type = 'dashboard' and r.entity_id = n.dashboard_id
+          and r.revision = n.revision - 1
+        returning entity_id::text as id`),
+    ).map((row) => String(row.id)),
+  );
+  for (const { id, revision } of removed) {
+    if (written.has(id)) {
+      await supersede(tx, "dashboard", id, revision);
+      await queueHistoryPrune(services, tx, "dashboard", id, revision);
+    } else {
+      // Without a snapshot before it, it is made whole.
+      await insert(services, tx, "dashboard", id, revision, await dashboardSnapshot(tx, id), userId);
+    }
+  }
+  return removed;
+}
+
 async function insert(
   services: Pick<Services, "clock" | "jobs">,
   tx: Executor,
@@ -197,7 +287,8 @@ async function insert(
   entityId: string,
   revision: number,
   snapshot: QuestionSnapshot | DashboardSnapshot,
-  userId: string,
+  /** Null for Novi itself. */
+  userId: string | null,
 ): Promise<void> {
   await tx.insert(revisions).values({
     id: newId(services.clock.now().getTime()),
@@ -207,6 +298,7 @@ async function insert(
     snapshot: snapshot as unknown as Json,
     createdBy: userId,
     createdAt: services.clock.now(),
+    automatic: userId === null,
   });
   await supersede(tx, entityType, entityId, revision);
   await queueHistoryPrune(services, tx, entityType, entityId, revision);

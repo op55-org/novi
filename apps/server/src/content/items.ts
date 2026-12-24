@@ -356,7 +356,10 @@ export function inReadersTrees(
     where c.id = ${table.collectionId} and ${mine(sql`c.personal_owner_id`)})`;
 }
 
-/** Notes that a person opened something, for their recent items. */
+/**
+ * Notes that a person opened something, for their recent items: only while
+ * it is there, held against being deleted for good as it is written.
+ */
 export async function recordView(
   services: Pick<Services, "clock">,
   executor: Executor,
@@ -365,13 +368,12 @@ export async function recordView(
   id: string,
 ): Promise<void> {
   const now = services.clock.now();
-  await executor
-    .insert(recentViews)
-    .values({ userId, entityType: type, entityId: id, viewedAt: now })
-    .onConflictDoUpdate({
-      target: [recentViews.userId, recentViews.entityType, recentViews.entityId],
-      set: { viewedAt: now },
-    });
+  const table = type === "collection" ? collections : type === "dashboard" ? dashboards : questions;
+  await executor.execute(sql`
+    insert into recent_views (user_id, entity_type, entity_id, viewed_at)
+    select ${userId}::uuid, ${type}, id, ${now}::timestamptz from ${table}
+    where id = ${id}::uuid for key share
+    on conflict (user_id, entity_type, entity_id) do update set viewed_at = excluded.viewed_at`);
 }
 
 /** What a person opened recently that they may still see, newest first. */

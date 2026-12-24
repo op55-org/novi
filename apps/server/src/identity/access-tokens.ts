@@ -13,11 +13,12 @@ import {
   personalTokenPattern,
 } from "@novi/core";
 import { and, eq, exists, gt, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
-import type { Executor } from "../db/database.ts";
+import { inIds } from "../db/arrays.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { accessTokens, identities, signInProviders, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
-import { audit } from "../services/audit.ts";
+import { type AuditActor, audit, auditAll } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
 import { confirmPerson } from "./presence.ts";
@@ -389,6 +390,67 @@ export async function revokePersonTokens(
     .where(and(eq(accessTokens.userId, userId), isNull(accessTokens.revokedAt)))
     .returning({ expiresAt: accessTokens.expiresAt });
   return revoked.filter((token) => token.expiresAt > at).length;
+}
+
+/** The tokens limited to collections among `ids`, by whether anything else is left to each. */
+export async function tokensLimitedTo(
+  executor: Executor,
+  ids: readonly string[],
+): Promise<{ ended: string[]; narrowed: string[] }> {
+  if (ids.length === 0) return { ended: [], narrowed: [] };
+  const rows = rowsOf(
+    await executor.execute(sql`
+      select id::text as id, collection_ids <@ ${sql.param([...ids])}::uuid[] as ended
+      from access_tokens where collection_ids && ${sql.param([...ids])}::uuid[] order by id`),
+  );
+  const of = (ended: boolean) =>
+    rows.filter((row) => (row.ended === true) === ended).map((row) => String(row.id));
+  return { ended: of(true), narrowed: of(false) };
+}
+
+/**
+ * Takes collections deleted for good out of what tokens are limited to. A
+ * limit never widens: a token limited to nothing else is revoked, and as it
+ * could open nothing, deleted with them.
+ */
+export async function takeCollectionsFromTokens(
+  services: Pick<Services, "clock">,
+  tx: Executor,
+  actor: AuditActor,
+  ids: readonly string[],
+): Promise<void> {
+  const { ended, narrowed } = await tokensLimitedTo(tx, ids);
+  if (narrowed.length > 0) {
+    await tx.execute(sql`
+      update access_tokens set collection_ids = array(
+        select c.id from unnest(collection_ids) with ordinality as c(id, at)
+        where not (c.id = any(${sql.param([...ids])}::uuid[])) order by c.at)
+      where id = any(${sql.param(narrowed)}::uuid[])`);
+  }
+  if (ended.length === 0) return;
+  const revoked = await tx.delete(accessTokens).where(inIds(accessTokens.id, ended)).returning({
+    id: accessTokens.id,
+    owner: accessTokens.userId,
+    name: accessTokens.name,
+    revokedAt: accessTokens.revokedAt,
+  });
+  await auditAll(
+    services,
+    tx,
+    actor,
+    revoked.flatMap((row) =>
+      row.revokedAt !== null
+        ? []
+        : [
+            {
+              action: "token.revoke" as const,
+              entityType: "access-token",
+              entityId: row.id,
+              details: { owner: row.owner, name: row.name },
+            },
+          ],
+    ),
+  );
 }
 
 /**

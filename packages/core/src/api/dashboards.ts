@@ -15,11 +15,13 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  okSchema,
   personSummarySchema,
   placeNameSchema,
   restoreVersionSchema,
   safeUrlSchema,
 } from "./common.ts";
+import { confirmedDeletionSchema, deletionPreviewSchema } from "./deletion.ts";
 import { visualizationInputSchema, visualizationSchema } from "./questions.ts";
 
 /**
@@ -418,5 +420,22 @@ export const dashboardRoutes = {
     body: z.strictObject({ revision: z.number().int().min(1) }),
     response: changedDashboardSchema,
     summary: "Takes a dashboard out of the trash. Refused while its collection is in the trash.",
+  }),
+  deletePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/dashboards/:id/delete-preview",
+    params: idParamsSchema,
+    response: deletionPreviewSchema,
+    summary:
+      "What deleting a dashboard in the trash for good would take with it, its own questions included, and what stands in its way. Answered to who may delete it.",
+  }),
+  delete: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/delete",
+    params: idParamsSchema,
+    body: confirmedDeletionSchema,
+    response: okSchema,
+    summary:
+      "Deletes a dashboard in the trash for good, with the questions that belong to it, as `delete-preview` said: all of it or none. Refused with `conflict` when it is not in the trash, when it or what goes with it changed since, and while something that stays needs one of its questions.",
   }),
 };

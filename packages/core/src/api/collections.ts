@@ -6,14 +6,17 @@ import {
   entityNameSchema,
   idParamsSchema,
   instantSchema,
+  okSchema,
   partQueryShape,
   partShape,
 } from "./common.ts";
+import { confirmedDeletionSchema, deletionPreviewSchema } from "./deletion.ts";
 
 /**
  * Collections: folders of questions and dashboards, nested under one root.
  * Each person also has a personal collection, which is theirs and
- * administrators' only. Deleting moves to the trash; the trash can restore.
+ * administrators' only. Deleting moves to the trash; the trash can restore,
+ * or delete for good (`deletion.ts`).
  */
 
 /**
@@ -42,6 +45,8 @@ export const contentActionsSchema = z.strictObject({
   trash: z.boolean(),
   /** Take it out of the trash: it was put there itself, and what holds it is not in the trash. */
   restore: z.boolean(),
+  /** Delete it for good: it was put in the trash itself. */
+  delete: z.boolean(),
 });
 export type ContentActions = z.infer<typeof contentActionsSchema>;
 
@@ -342,6 +347,23 @@ export const collectionRoutes = {
     response: collectionSchema,
     summary:
       "Takes a collection out of the trash. Refused while the collection it is in is in the trash.",
+  }),
+  deletePreview: defineRoute({
+    method: "GET",
+    path: "/api/v1/collections/:id/delete-preview",
+    params: idParamsSchema,
+    response: deletionPreviewSchema,
+    summary:
+      "What deleting a collection in the trash for good would take with it, everything in it included, and what stands in its way. Answered to who may delete it.",
+  }),
+  delete: defineRoute({
+    method: "POST",
+    path: "/api/v1/collections/:id/delete",
+    params: idParamsSchema,
+    body: confirmedDeletionSchema,
+    response: okSchema,
+    summary:
+      "Deletes a collection in the trash for good, with everything in it, as `delete-preview` said: all of it or none. Refused with `conflict` when it is not in the trash, when it or what goes with it changed since, and while something that stays needs a question in it.",
   }),
 };
 

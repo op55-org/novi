@@ -417,6 +417,8 @@ export class DatabaseResultStore implements ResultStore {
               and ${dataSources.settingsVersion} = ${meta.settingsVersion}
               and ${dataSources.metadataGeneration} = ${meta.metadataGeneration}
               and ${lifetime} > 0
+              and (${meta.questionId ?? null}::uuid is null or exists (
+                select 1 from questions where id = ${meta.questionId ?? null}::uuid))
             -- A change of the source's lifetime (made holding its row for update) waits for
             -- this write, whose entry it then removes, or this write waits for it, and reads it.
             for key share

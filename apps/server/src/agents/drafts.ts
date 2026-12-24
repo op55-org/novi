@@ -9,6 +9,7 @@ import {
   newId,
   ownedQuestionSchema,
   parameterSchema,
+  type Query,
   querySchema,
   tabSchema,
   visualizationSchema,
@@ -23,7 +24,9 @@ import { canSeeQuestion, type WithinChange } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
+import { namedReads } from "../db/question-reads.ts";
 import { dashboards, drafts, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -101,6 +104,24 @@ export async function saveDraft(
   // Typed documents are JSON; they are checked against their schemas when read back.
   const document = { version: 1, ...draft.document } as unknown as Record<string, Json>;
   await transaction(context.services.db, async (tx) => {
+    // What it uses is there, and stays until the draft names it: a deletion finds it by that.
+    const needed = {
+      questions: [
+        ...(draft.kind === "question"
+          ? builtOn(draft.document.query)
+          : shownQuestions(draft.document)),
+        ...(draft.kind === "question" && replaces ? [replaces.id] : []),
+      ],
+      dashboards: draft.kind === "dashboard" && replaces ? [replaces.id] : [],
+      collections: collectionId === null ? [] : [collectionId],
+    };
+    const there = await holdContent(tx, needed);
+    if (Object.values(needed).some((ids) => ids.some((each) => !there.has(each)))) {
+      throw refuse(
+        "conflict",
+        "Something this draft uses was deleted meanwhile. Read what it is built on again, and draft it anew.",
+      );
+    }
     // A person's drafts are counted under a lock on their row, so drafts saved at once cannot pass the limit.
     await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
     const [waiting] = await tx
@@ -125,6 +146,7 @@ export async function saveDraft(
       userId,
       kind: draft.kind,
       document,
+      uses: idsIn(document),
       replacesId: replaces?.id ?? null,
       replacesRevision: replaces?.revision ?? null,
       collectionId,
@@ -142,6 +164,27 @@ export async function saveDraft(
     link: appLink(context.site, draftPath(id)),
     expiresAt: expiresAt.toISOString(),
   };
+}
+
+/** A uuid wherever a document writes one, in a value or inside a text. */
+const WRITTEN_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** Every id a draft's document writes, for `drafts.uses`. */
+export function idsIn(document: Record<string, Json>): string[] {
+  const written = JSON.stringify(document).match(WRITTEN_ID) ?? [];
+  return [...new Set(written.map((id) => id.toLowerCase()))];
+}
+
+/** The saved questions a query is built on, directly. */
+const builtOn = (query: Query): readonly string[] => namedReads(query).builtOn ?? [];
+
+/** The saved questions a dashboard's draft shows or builds on, but those that are its own. */
+function shownQuestions(document: Omit<DashboardDraftDocument, "version">): string[] {
+  const own = new Set(document.questions.map((question) => question.id));
+  return [
+    ...document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
+    ...document.questions.flatMap((question) => builtOn(question.query)),
+  ].filter((id) => !own.has(id));
 }
 
 /** A stored draft's question document; refused, never guessed at, when it does not read. */

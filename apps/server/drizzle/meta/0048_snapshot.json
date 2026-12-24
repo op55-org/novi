@@ -1893,6 +1893,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "uses": {
+          "name": "uses",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::uuid[]"
+        },
         "replaces_id": {
           "name": "replaces_id",
           "type": "uuid",
@@ -1995,6 +2002,21 @@
           "isUnique": false,
           "concurrently": false,
           "method": "btree",
+          "with": {}
+        },
+        "drafts_uses_idx": {
+          "name": "drafts_uses_idx",
+          "columns": [
+            {
+              "expression": "uses",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
           "with": {}
         }
       },
@@ -5318,6 +5340,21 @@
           "isUnique": false,
           "concurrently": false,
           "method": "gin",
+          "with": {}
+        },
+        "subscriptions_item": {
+          "name": "subscriptions_item",
+          "columns": [
+            {
+              "expression": "(\"spec\"->'item'->>'id')",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
           "with": {}
         }
       },

@@ -1446,6 +1446,7 @@ async function writeDocument(
   const { rows, owned, storedCards, now } = prepared;
   // Its questions first, so the cards that show them can refer to them.
   await writeOwned(services, tx, actor, id, owned, now);
+  await requireShownThere(tx, rows);
 
   const keepCards = document.cards.map((card) => card.id);
   await tx
@@ -1532,6 +1533,28 @@ async function writeDocument(
       });
     }
   }
+}
+
+/**
+ * Refuses cards that show a question deleted for good since the save read
+ * it: the save holds the collection tree's lock, which a deletion takes
+ * alone, so what it finds here stays.
+ */
+async function requireShownThere(
+  tx: Executor,
+  rows: readonly { questionId?: string | null }[],
+): Promise<void> {
+  const shown = [...new Set(rows.flatMap((row) => (row.questionId ? [row.questionId] : [])))];
+  if (shown.length === 0) return;
+  const there = await tx
+    .select({ id: questions.id })
+    .from(questions)
+    .where(inIds(questions.id, shown));
+  if (there.length === shown.length) return;
+  throw new NoviError(
+    "conflict",
+    "A question on this dashboard was deleted while you were editing. Reload it, then make your changes again.",
+  );
 }
 
 /**

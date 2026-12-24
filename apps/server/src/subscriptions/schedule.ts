@@ -1,12 +1,16 @@
 import { NoviError, nextOccurrence, REPORT_LIMITS, scheduleSchema } from "@novi/core";
 import { and, eq, gt, isNull, lte, ne, or, sql } from "drizzle-orm";
-import type { Executor } from "../db/database.ts";
+import { inIds, inTexts } from "../db/arrays.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
 import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { audit } from "../services/audit.ts";
+import { type AuditActor, audit, auditAll } from "../services/audit.ts";
 import { savedReportZone } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
+
+/** A subscription sends once at a time: its job's key. */
+const subscriptionKey = (id: string) => `subscription:${id}`;
 
 /** The actor and item belong to the sending even if the subscription is deleted. */
 export async function queueSending(
@@ -18,7 +22,7 @@ export async function queueSending(
 ) {
   const id = await services.jobs.enqueue(db, {
     kind: "subscription",
-    dedupeKey: `subscription:${row.id}`,
+    dedupeKey: subscriptionKey(row.id),
   });
   if (!id)
     throw new NoviError("conflict", "This subscription is already sending. Wait for it to finish.");
@@ -287,6 +291,63 @@ export async function finishSending(
     });
 }
 
+/** A sending ended by something else than its worker: nothing of it was refused or failed. */
+const NOTHING_UNSENT: Unsent = {
+  denied: 0,
+  query: 0,
+  drawing: 0,
+  definition: 0,
+  unread: 0,
+  stopped: 0,
+  unconfirmed: 0,
+};
+
+/**
+ * Ends subscriptions for good, because what they send or the person they
+ * belong to is deleted: each with an event in Activity, a sending under way
+ * recorded as far as it came (its worker finds it ended before its next
+ * message), and nothing of them kept.
+ */
+export async function endSubscriptions(
+  services: Services,
+  db: Executor,
+  actor: AuditActor,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
+  const ended = rowsOf(
+    await db.execute(sql`
+      delete from subscriptions where id = any(${sql.param([...ids])}::uuid[])
+      returning id::text as id, spec->'item'->>'kind' as kind, spec->'item'->>'id' as item`),
+  );
+  await auditAll(
+    services,
+    db,
+    actor,
+    ended.map((row) => ({
+      action: "subscription.stop",
+      entityType: String(row.kind),
+      entityId: String(row.item),
+      details: { subscriptionId: String(row.id) },
+    })),
+  );
+  const sending = await db
+    .select({ jobId: sendings.jobId })
+    .from(sendings)
+    .where(inIds(sendings.subscriptionId, ids));
+  for (const { jobId } of sending) await finishSending(services, db, jobId, NOTHING_UNSENT);
+  await db.delete(deliveries).where(inIds(deliveries.subscriptionId, ids));
+  await db.delete(jobs).where(
+    and(
+      ne(jobs.status, "running"),
+      inTexts(
+        jobs.dedupeKey,
+        ids.map((id) => subscriptionKey(id)),
+      ),
+    ),
+  );
+}
+
 /** One catch-up at most, for the most recent occurrence within the grace period. */
 export async function dueSubscriptions(services: Services) {
   const { db } = services;
@@ -309,13 +370,7 @@ export async function dueSubscriptions(services: Services) {
   for (const { id } of abandoned)
     await transaction(db, (tx) =>
       finishSending(services, tx, id, {
-        denied: 0,
-        query: 0,
-        drawing: 0,
-        definition: 0,
-        unread: 0,
-        stopped: 0,
-        unconfirmed: 0,
+        ...NOTHING_UNSENT,
         problem: "Sending stopped before it finished. Try again.",
       }),
     );

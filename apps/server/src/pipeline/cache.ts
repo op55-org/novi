@@ -199,6 +199,8 @@ export class MemoryResultStore implements ResultStore {
   readonly #maxBytes: number;
   readonly #largestBytes: number;
   readonly #entries = new Map<string, MemoryEntry>();
+  /** Questions deleted for good, for which a run still under way then keeps nothing. */
+  readonly #gone = new Set<string>();
   #bytes = 0;
 
   /** `maxBytes`: what it holds at most; `largestBytes`: the largest entry it keeps (a quarter by default). */
@@ -247,6 +249,7 @@ export class MemoryResultStore implements ResultStore {
   ): StoredEntry | null {
     const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
+    if (meta.questionId !== undefined && this.#gone.has(meta.questionId)) return null;
     this.delete(key);
     const entry: StoredEntry = {
       id: meta.id,
@@ -287,9 +290,9 @@ export class MemoryResultStore implements ResultStore {
   }
 
   forgetQuestions(ids: readonly string[]): void {
-    const gone = new Set(ids);
+    for (const id of ids) this.#gone.add(id);
     for (const [key, held] of this.#entries) {
-      if (held.questionId !== undefined && gone.has(held.questionId)) this.delete(key);
+      if (held.questionId !== undefined && this.#gone.has(held.questionId)) this.delete(key);
     }
   }
 

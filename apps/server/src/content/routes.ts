@@ -33,6 +33,7 @@ import {
   saveDashboard,
   setDashboardTrashed,
 } from "./dashboards.ts";
+import { deleteForGood, previewDeletion } from "./deletion.ts";
 import { recentItems, trashItems } from "./items.ts";
 import { previewMove } from "./moves.ts";
 import {
@@ -162,6 +163,13 @@ export function registerContentRoutes(router: Router, services: Services): void 
     router.route(routes.movePreview, async ({ subject, actor, params, query }) =>
       previewMove(services, accessFor(services, subject), actor, kind, params.id, query.to),
     );
+    router.route(routes.deletePreview, async ({ subject, params }) =>
+      previewDeletion(services, accessFor(services, subject), kind, params.id),
+    );
+    router.route(routes.delete, async ({ subject, actor, params, body }) => {
+      await deleteForGood(services, accessFor(services, subject), actor, kind, params.id, body);
+      return { ok: true as const };
+    });
   }
   router.route(dashboardRoutes.move, async ({ subject, actor, params, body }) =>
     moveDashboard(services, accessFor(services, subject), actor, params.id, body),

@@ -3,6 +3,7 @@ import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
 import type { Executor } from "../db/database.ts";
+import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -246,6 +247,9 @@ export function registerSubscriptions(router: Router, services: Services) {
           );
       }
       const ownerId = before?.ownerId ?? subject.userId;
+      // The item stays while the subscription is written; one gone is refused by the check below.
+      const { kind, id: itemId } = spec.item;
+      await holdContent(tx, kind === "question" ? { questions: [itemId] } : { dashboards: [itemId] });
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const zone = (await readInstanceSettings(tx)).reportTimeZone;

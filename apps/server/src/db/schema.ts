@@ -1346,6 +1346,12 @@ export const drafts = pgTable(
     kind: text("kind", { enum: DRAFT_KINDS }).notNull(),
     /** The draft as the tool took it, with the version of its shape (`agents/drafts.ts`). */
     document: document(jsonObjectSchema, "draft")("document").notNull(),
+    /**
+     * Every id its document writes (`agents/drafts.ts`, `idsIn`), the
+     * questions it shows and reads among them, so a question deleted for
+     * good finds the drafts that go with it without reading their documents.
+     */
+    uses: uuid("uses").array().notNull().default(sql`'{}'::uuid[]`),
     /** The question or dashboard it would replace, and the revision it was made from. */
     replacesId: uuid("replaces_id"),
     replacesRevision: integer("replaces_revision"),
@@ -1369,6 +1375,7 @@ export const drafts = pgTable(
   (t) => [
     index("drafts_user_idx").on(t.userId),
     index("drafts_expires_idx").on(t.expiresAt),
+    index("drafts_uses_idx").using("gin", t.uses),
     check("drafts_kind_check", sql`${t.kind} in (${oneOf(DRAFT_KINDS)})`),
     check(
       "drafts_replaces_check",
@@ -1681,6 +1688,7 @@ export const subscriptions = pgTable(
     index("subscriptions_owner").on(t.ownerId),
     index("subscriptions_people").using("gin", sql`(${t.spec}->'people')`),
     index("subscriptions_groups").using("gin", sql`(${t.spec}->'groups')`),
+    index("subscriptions_item").on(sql`(${t.spec}->'item'->>'id')`),
   ],
 );
 
