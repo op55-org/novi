@@ -27,6 +27,7 @@ import {
   type CountedDatabase,
   openCountedDatabase,
 } from "./support/counted-database.ts";
+import { documentOf } from "./support/dashboards.ts";
 import { insertCollections } from "./support/rows.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -163,6 +164,49 @@ describe("what deciding many questions reads", () => {
     const many = await reading(made.slice(0, 24));
     expect(many.value.questions).toHaveLength(24);
     expect(many.statements).toBe(one.statements);
+  });
+});
+
+describe("a dashboard whose cards each read a table of their own", () => {
+  /** A dashboard in Shared of `count` cards, each on another of the questions made. */
+  const board = async (count: number) => {
+    const empty = await world.analyst.ok(dashboardRoutes.create, {
+      body: { name: `Ledgers, ${count}`, collectionId: world.ids.shared },
+    });
+    const cards = made.slice(0, count).map((questionId, index) => ({
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId,
+      x: 0,
+      y: index * 4,
+      w: 6,
+      h: 4,
+    }));
+    const params = { id: empty.id };
+    await world.analyst.ok(dashboardRoutes.save, {
+      params,
+      body: { ...documentOf(empty), cards },
+    });
+    return params;
+  };
+
+  it("opens, and says who could see it elsewhere, with the tables read together", async () => {
+    const one = await board(1);
+    const many = await board(24);
+    const open = (params: { id: string }) =>
+      counted.measure(() => world.viewer.ok(dashboardRoutes.get, { params }));
+    const preview = (params: { id: string }) =>
+      counted.measure(() =>
+        world.admin.ok(dashboardRoutes.movePreview, { params, query: { to: world.ids.finance } }),
+      );
+    const opened = await open(many);
+    expect(opened.value.cards).toHaveLength(24);
+    expect(
+      opened.value.cards.every((card) => card.kind === "question" && card.question.available),
+    ).toBe(true);
+    expect(opened.statements).toBeLessThanOrEqual((await open(one)).statements);
+    expect((await preview(many)).statements).toBeLessThanOrEqual((await preview(one)).statements);
   });
 });
 
