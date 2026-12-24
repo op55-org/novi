@@ -165,7 +165,8 @@ export const BIGQUERY: EngineDescriptor = {
   rangeIndex: { lacking: NO_ORDER },
   orderedTable: { lacking: NO_ORDER },
   plan: {
-    lacking: "BigQuery gives the plan of a statement only once it has run it, as a job's statistics",
+    lacking:
+      "BigQuery gives the plan of a statement only once it has run it, as a job's statistics",
   },
   differences: {
     duplicateNames: "renamed",

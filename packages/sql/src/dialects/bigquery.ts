@@ -96,9 +96,7 @@ function quoteIdentifier(name: string): string {
   }
   const domain = DOMAIN_PROJECT.exec(name)?.[0];
   const parts =
-    domain === undefined
-      ? name.split(".")
-      : [domain, ...name.slice(domain.length + 1).split(".")];
+    domain === undefined ? name.split(".") : [domain, ...name.slice(domain.length + 1).split(".")];
   // An empty part is no name, so the dots are the name's own: quoted whole, it matches nothing.
   const quoted = parts.includes("") ? [name] : parts;
   return quoted
@@ -434,8 +432,7 @@ const toLocal = (instant: Sql, name: string): Sql => sql`DATETIME(${instant}, ${
 const fromLocal = (local: Sql, name: string): Sql => sql`TIMESTAMP(${local}, ${zone(name)})`;
 
 /** Whole microseconds since 1970 as an instant, missing outside the years 1 to 9999. */
-const fromMicros = (micros: Sql): Sql =>
-  sql`SAFE.TIMESTAMP_MICROS(SAFE_CAST(${micros} AS INT64))`;
+const fromMicros = (micros: Sql): Sql => sql`SAFE.TIMESTAMP_MICROS(SAFE_CAST(${micros} AS INT64))`;
 
 /**
  * ISO text's date and time to the millisecond, as text BigQuery casts:

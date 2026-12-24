@@ -233,25 +233,28 @@ forEachEngine(({ engines, descriptor, it }) => {
       }
     });
   }
-  hostileIt("keeps a dotted qualifier and the projection's aliases distinct in both orders", async () => {
-    for (const engine of engines) {
-      for (const names of [
-        ["d0.x", "x", "c0", "c1", "d0", "n1"],
-        ["x", "d0.x", "c1", "c0", "n1", "d0"],
-      ]) {
-        const text = `SELECT ${names.map((name, i) => `${i + 10} AS ${q(name)}`).join(", ")}`;
-        const { request, native } = built(dialect, text, names, {
-          fields: names.map((_, i) => col(`field${i}`)),
-        });
-        expect(request.text).toContain(q("x"));
-        expect(request.text).toContain(q("d0.x"));
-        expect(await check(engine, reading(native))).toBeNull();
-        expect((await engine.raw(request.text, request.params))[0]?.map(Number)).toEqual([
-          10, 11, 12, 13, 14, 15,
-        ]);
+  hostileIt(
+    "keeps a dotted qualifier and the projection's aliases distinct in both orders",
+    async () => {
+      for (const engine of engines) {
+        for (const names of [
+          ["d0.x", "x", "c0", "c1", "d0", "n1"],
+          ["x", "d0.x", "c1", "c0", "n1", "d0"],
+        ]) {
+          const text = `SELECT ${names.map((name, i) => `${i + 10} AS ${q(name)}`).join(", ")}`;
+          const { request, native } = built(dialect, text, names, {
+            fields: names.map((_, i) => col(`field${i}`)),
+          });
+          expect(request.text).toContain(q("x"));
+          expect(request.text).toContain(q("d0.x"));
+          expect(await check(engine, reading(native))).toBeNull();
+          expect((await engine.raw(request.text, request.params))[0]?.map(Number)).toEqual([
+            10, 11, 12, 13, 14, 15,
+          ]);
+        }
       }
-    }
-  });
+    },
+  );
   it("keeps a question’s own WITH, table aliases and column aliases local", async () => {
     for (const engine of engines) {
       const text = "WITH n3 AS (SELECT 300 AS c0) SELECT t0.c0 AS orders FROM n3 AS t0";
@@ -357,18 +360,21 @@ forEachEngine(({ engines, descriptor, it }) => {
     }
   });
   for (const [index, name] of hostile.entries()) {
-    hostileIt(`reads a hostile name exactly, case ${index + 1} (${JSON.stringify(name.slice(0, 20))})`, async () => {
-      for (const engine of engines) {
-        const text = `SELECT 300 AS ${q(name)}, 20 AS other`;
-        const names = await engine.names(text);
-        const { request, native } = built(dialect, text, names);
-        const read = reading(native);
-        if (read.positional) expect(await check(engine, read)).toBeNull();
-        else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0, read.prefix));
-        expect(
-          (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
-        ).toEqual([300]);
-      }
-    });
+    hostileIt(
+      `reads a hostile name exactly, case ${index + 1} (${JSON.stringify(name.slice(0, 20))})`,
+      async () => {
+        for (const engine of engines) {
+          const text = `SELECT 300 AS ${q(name)}, 20 AS other`;
+          const names = await engine.names(text);
+          const { request, native } = built(dialect, text, names);
+          const read = reading(native);
+          if (read.positional) expect(await check(engine, read)).toBeNull();
+          else expect(request.text).toContain(reference(dialect, names[0] ?? "", 0, read.prefix));
+          expect(
+            (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
+          ).toEqual([300]);
+        }
+      },
+    );
   }
 });

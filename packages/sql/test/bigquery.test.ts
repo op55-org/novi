@@ -29,11 +29,11 @@ const statement = (
       databaseType: types[column.name] ?? column.databaseType,
     })),
   }));
-  return compile(
-    resolve(tableQuery("bigquery", table, stage), metadataFrom(metadata)),
-    bigquery,
-    { reportTimeZone: zone, sourceTimeZone: zone, weekStart: 1 },
-  ).request;
+  return compile(resolve(tableQuery("bigquery", table, stage), metadataFrom(metadata)), bigquery, {
+    reportTimeZone: zone,
+    sourceTimeZone: zone,
+    weekStart: 1,
+  }).request;
 };
 
 /** The SQL of one custom column over `table`. */
@@ -284,7 +284,9 @@ describe("a BigQuery question written by hand", () => {
   };
 
   it("has its outputs read by name, and by place where BigQuery made the name up", () => {
-    expect(read(["total", "f0_"], 0)).toContain("SELECT d0.`total` AS c0 FROM (\nSELECT 1\n) AS d0");
+    expect(read(["total", "f0_"], 0)).toContain(
+      "SELECT d0.`total` AS c0 FROM (\nSELECT 1\n) AS d0",
+    );
     const byPlace =
       "AS (SELECT NULL AS c0, NULL AS c1 FROM (SELECT 1 AS one) WHERE FALSE UNION ALL (\nSELECT 1\n))";
     expect(read(["total", "f0_"], 1)).toContain(byPlace);

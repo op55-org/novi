@@ -130,14 +130,17 @@ export async function openAccount(): Promise<Account | null> {
   };
 
   const ask = async (address: string, body?: unknown): Promise<Answer> => {
-    const response = await fetch(`${API}/projects/${encodeURIComponent(key.project_id)}${address}`, {
-      method: body === undefined ? "GET" : "POST",
-      headers: {
-        Authorization: `Bearer ${await authorize()}`,
-        "Content-Type": "application/json",
+    const response = await fetch(
+      `${API}/projects/${encodeURIComponent(key.project_id)}${address}`,
+      {
+        method: body === undefined ? "GET" : "POST",
+        headers: {
+          Authorization: `Bearer ${await authorize()}`,
+          "Content-Type": "application/json",
+        },
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    });
+    );
     const answer = (await response.json()) as Answer & {
       error?: { message: string; errors?: { reason?: string }[] };
     };
