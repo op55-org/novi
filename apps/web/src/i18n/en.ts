@@ -139,6 +139,10 @@ export const en: Catalog = {
     one: "{count} token that opens nothing else",
     other: "{count} tokens that open nothing else",
   },
+  "{count} versions in its history": {
+    one: "{count} version in its history",
+    other: "{count} versions in its history",
+  },
   "{count} versions in its history, and its kept results": {
     one: "{count} version in its history, and its kept results",
     other: "{count} versions in its history, and its kept results",

@@ -284,7 +284,7 @@ describe("nothing is deleted by accident", () => {
     dialog = await ask(user, tab, "Board");
     accounts.end();
     await ready(dialog);
-    expect(lines(dialog)).toEqual(["1 version in its history, and its kept results"]);
+    expect(lines(dialog)).toEqual(["1 version in its history"]);
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(api.callsTo("POST", DELETE)).toEqual([]);

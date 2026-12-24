@@ -71,9 +71,11 @@ export function goesWords(kind: Movable, account: DeletionAccount): string[] {
     account.tokens > 0
       ? t("{count} tokens that open nothing else", { count: account.tokens })
       : null,
-    account.versions > 0
-      ? t("{count} versions in its history, and its kept results", { count: account.versions })
-      : null,
+    account.versions === 0
+      ? null
+      : kind === "question" || account.inside.questions > 0
+        ? t("{count} versions in its history, and its kept results", { count: account.versions })
+        : t("{count} versions in its history", { count: account.versions }),
   ];
   return lines.filter((line): line is string => line !== null);
 }
