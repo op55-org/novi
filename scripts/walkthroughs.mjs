@@ -272,6 +272,12 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  // On a server of its own: the build it serves, with parts Novi does not have.
+  {
+    name: "own-build",
+    script: "own-build.mjs",
+    serve: { cwd: SERVER, script: "test/support/own-build-serve.ts" },
+  },
 ];
 
 /**
