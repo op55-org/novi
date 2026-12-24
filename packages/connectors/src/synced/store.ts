@@ -1872,8 +1872,7 @@ export class WorkingCopy {
     const columns = table.columns;
     const key = new Set(table.key);
     const stage = stageTable(name);
-    const one = async (sql: string, values: DuckDBValue[] = []) =>
-      (await this.#connection.runAndReadAll(sql, values)).getRowsJson();
+    const one = async (sql: string) => (await this.#connection.runAndReadAll(sql)).getRowsJson();
     if (!table.allRows) await this.#keepLast(name, table);
     const declared = new Set((state.declared ?? columns).map((column) => column.name));
     // What may be left out of what is made: the columns an open table found (not those it

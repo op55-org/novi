@@ -120,8 +120,8 @@ const INFLUXQL_READS = new Set(["SELECT", "SHOW"]);
 const ANSWERED_SHOWS =
   "SHOW MEASUREMENTS, SHOW FIELD KEYS, SHOW TAG KEYS, SHOW TAG VALUES, and SHOW RETENTION POLICIES";
 
-/** A column of a `SHOW` statement's answer: text, or true or false. */
-const shown = (name: string, type: "Utf8" | "Boolean" = "Utf8"): PlanColumn => ({ name, type });
+/** A column of a `SHOW` statement's answer: text. */
+const shown = (name: string): PlanColumn => ({ name, type: "Utf8" });
 
 /**
  * Each class of InfluxQL's `SHOW` statements (its reference), by its words
