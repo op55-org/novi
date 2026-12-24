@@ -1285,11 +1285,12 @@ covers. What most often needs care:
   several times in `once`, which such an engine computes one time and any
   other reads as written.
 - **An engine whose zones are not the zone database's**: ask it for none.
-  `clockChanges` of core gives a zone's changes from 1800 to 2100, to
-  write into the statement as the dialect can: SQL Server's as a `CASE`,
-  or as a table of bytes bound with the kind `zone`
+  `clockChanges` of core gives a zone's changes from 1800 to 2128, whose
+  last 28 years show every kind of year there is after them, to write into
+  the statement as the dialect can: SQL Server's as a `CASE`, or as tables
+  of bytes bound with the kind `zone`
   (`dialects/sqlserver-zones.ts`). Give `bucketStart` and `betweenZones`
-  where each can then be one lookup, and `zoneRange` for its end.
+  where each can then be one lookup.
 - **A type of wall-clock times coarser than milliseconds**
   (`storedReading`): give the constant as the type's own first value that
   is shown as the constant or later, so the column is compared as stored

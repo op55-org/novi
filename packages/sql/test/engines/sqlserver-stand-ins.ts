@@ -103,8 +103,10 @@ CREATE FUNCTION tsql_whole(smallint) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$
 CREATE FUNCTION tsql_whole(bytea) RETURNS bigint LANGUAGE sql IMMUTABLE STRICT AS $$
   SELECT CASE length($1)
     WHEN 0 THEN 0
+    WHEN 1 THEN get_byte($1, 0)::bigint
     WHEN 2 THEN get_byte($1, 0)::bigint * 256 + get_byte($1, 1)
     WHEN 3 THEN (get_byte($1, 0)::bigint * 256 + get_byte($1, 1)) * 256 + get_byte($1, 2)
+    WHEN 4 THEN ((get_byte($1, 0)::bigint * 256 + get_byte($1, 1)) * 256 + get_byte($1, 2)) * 256 + get_byte($1, 3)
     WHEN 5 THEN (((get_byte($1, 0)::bigint * 256 + get_byte($1, 1)) * 256 + get_byte($1, 2)) * 256 + get_byte($1, 3)) * 256 + get_byte($1, 4)
   END $$;
 CREATE FUNCTION tsql_whole(text) RETURNS bigint LANGUAGE sql IMMUTABLE AS $$ SELECT $1::bigint $$;
@@ -211,7 +213,11 @@ CREATE FUNCTION tsql_round(double precision, integer) RETURNS double precision
 
 /** A type as PostgreSQL names the nearest it has. */
 export function pgType(type: string): string {
-  const name = type.trim().toLowerCase().replace(/\s+collate\s+\w+$/, "").replace(/\s+/g, "");
+  const name = type
+    .trim()
+    .toLowerCase()
+    .replace(/\s+collate\s+\w+$/, "")
+    .replace(/\s+/g, "");
   const found = /^([a-z0-9_]+)(?:\(([^)]*)\))?$/.exec(name);
   if (found === null) return type;
   const [, base = "", size] = found;
@@ -365,7 +371,9 @@ const bound = (text: string, { values, kinds }: Bound): string => {
 function cast(group: readonly Node[], values: Bound, tried: boolean): string {
   const as = group.findLastIndex((node) => isWord(node, "AS"));
   const value = group.slice(0, as);
-  const type = write(group.slice(as + 1), values).trim().toLowerCase();
+  const type = write(group.slice(as + 1), values)
+    .trim()
+    .toLowerCase();
   const written = write(value, values).trim();
   if (tried) return `${TRIED[type]}(${written})`;
   if (written.toUpperCase() === "NULL") return `CAST(NULL AS ${pgType(type)})`;
@@ -484,10 +492,7 @@ export function onPostgres(
             kind: "group",
             nodes: split(node.nodes).flatMap((column, index): Node[] => {
               const [name, declared] = [column.find((each) => each.kind === "name"), column];
-              const rest = write(
-                declared.slice(declared.indexOf(name as Node) + 1),
-                all,
-              ).trim();
+              const rest = write(declared.slice(declared.indexOf(name as Node) + 1), all).trim();
               const [, type = rest, constraint = ""] =
                 /^(\w+(?:\s*\([^)]*\))?)\s*(.*)$/s.exec(rest) ?? [];
               const text = `${(name as { text: string }).text} ${pgType(type)} ${constraint}`;

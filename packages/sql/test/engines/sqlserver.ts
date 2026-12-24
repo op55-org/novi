@@ -31,7 +31,11 @@ interface Session {
 }
 
 /** SQL Server's numbers for what PostgreSQL's codes say: a number or a time out of range, and a division by zero. */
-const ERROR_NUMBERS: Readonly<Record<string, number>> = { "22003": 8115, "22008": 517, "22012": 8134 };
+const ERROR_NUMBERS: Readonly<Record<string, number>> = {
+  "22003": 8115,
+  "22008": 517,
+  "22012": 8134,
+};
 
 /** A stand-in's error, with the number SQL Server would give it. */
 function numbered(error: unknown): unknown {
@@ -183,7 +187,9 @@ async function open(): Promise<Engine> {
         [],
       );
       if (rows.length === 0) return;
-      const zoneless = columns.map(([, type]) => /^(?:datetime2?|smalldatetime)\b(?!offset)/i.test(type));
+      const zoneless = columns.map(([, type]) =>
+        /^(?:datetime2?|smalldatetime)\b(?!offset)/i.test(type),
+      );
       const values = rows.map((row) =>
         row.map((value, index) =>
           value === null || value === undefined
@@ -322,7 +328,8 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
     float("float", FLOAT64),
   ],
   nonFinite: {
-    lacking: "SQL Server's float holds neither an infinity nor not a number: making one is an error",
+    lacking:
+      "SQL Server's float holds neither an infinity nor not a number: making one is an error",
   },
   sequence,
   textTypes: [
@@ -374,7 +381,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
       "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
     longestMove: {
       moves: 2,
-      why: "a zone's offset is looked up in a table, which reads the time it is of in eight places",
+      why: "a zone's offset is looked up in a table, which reads the time it is of in about ten places",
     },
     roundsShown: {
       significant: 15,
@@ -386,10 +393,6 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
         "x * 2": ["decimal(38,10)"],
       },
       why: "SQL Server cuts the places of a decimal product that needs more than 38 digits, without an error",
-    },
-    zoneRange: {
-      range: [Number.NEGATIVE_INFINITY, Date.parse("2099-12-31T23:59:59.999Z")],
-      why: "T-SQL's own zones are Windows's, so their changes are written as tables, which end with 2099",
     },
     lacks: {
       variance: SPREAD,

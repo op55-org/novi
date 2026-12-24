@@ -1,10 +1,20 @@
-import type { Expr, Stage } from "@novi/core";
-import { call, clockChanges, clockStart, col, lit, metadataFrom, zonedParts } from "@novi/core";
+import type { ColumnInfo, Expr, RelationInfo, Stage } from "@novi/core";
+import {
+  call,
+  clockChanges,
+  clockStart,
+  col,
+  lit,
+  metadataFrom,
+  startOf,
+  zonedParts,
+  zoneOffset,
+} from "@novi/core";
 import { resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { type CompileOptions, compile, raw, render, sql, sqlserver } from "../src/index.ts";
 import { SQLSERVER } from "./engines/sqlserver.ts";
-import { forEachEngine } from "./engines.ts";
+import { type Engine, forEachEngine, run } from "./engines.ts";
 import { relations, tableQuery } from "./fixtures.ts";
 
 /**
@@ -78,12 +88,7 @@ describe("SQL Server's statements", () => {
         ["CAST(@p1 AS datetime2(3))", "CAST(@p2 AS datetime2(3))"],
         ["2026-01-01T00:00:00.000", "2026-01-31T00:00:00.000"],
       ],
-      [
-        "events",
-        "day",
-        ["CAST(@p1 AS date)", "CAST(@p2 AS date)"],
-        ["2026-01-01", "2026-01-31"],
-      ],
+      ["events", "day", ["CAST(@p1 AS date)", "CAST(@p2 AS date)"], ["2026-01-01", "2026-01-31"]],
       ["events", "at_seconds", ["@p1", "@p2"], [1767243600, 1769835600]],
     ] as const) {
       expect(whereOf(table, period(col(column)))).toEqual({
@@ -137,7 +142,9 @@ describe("SQL Server's statements", () => {
         aggregations: [{ name: "n", expr: call("count", []) }],
       },
     ]);
-    expect(text).toMatch(/CROSS APPLY \(SELECT .* AS v0, .* AS v1\) AS g1\nGROUP BY g1\.v0, g1\.v1/);
+    expect(text).toMatch(
+      /CROSS APPLY \(SELECT .* AS v0, .* AS v1\) AS g1\nGROUP BY g1\.v0, g1\.v1/,
+    );
     expect(text).toContain("COUNT_BIG(*)");
   });
 
@@ -180,17 +187,79 @@ describe("SQL Server's statements", () => {
   });
 });
 
+const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "");
+const readingOf = (at: number, zone: string) => {
+  const { year, month, day, hour, minute, second, millisecond } = zonedParts(at, zone);
+  const reading = new Date(0);
+  reading.setUTCFullYear(year, month - 1, day);
+  return reading.setUTCHours(hour, minute, second, millisecond);
+};
+const read = (value: unknown) => Date.parse(`${String(value).replace(" ", "T")}Z`);
+
+/** Holds the dialect's reading of `zone`'s clock to core's at `moments`, both ways. */
+async function held(engines: readonly Engine[], zone: string, moments: readonly number[]) {
+  for (const engine of engines) {
+    const table = `${SQLSERVER.schema}.clock`;
+    await engine.create(
+      "clock",
+      [
+        ["id", "int"],
+        ["instant", "datetime2(3)"],
+        ["reading", "datetime2(3)"],
+      ],
+      moments.map((at, id) => [id, iso(at), iso(readingOf(at, zone))]),
+    );
+    const { toLocal, fromLocal } = sqlserver.time;
+    const statement = render(
+      sql`SELECT id, ${toLocal(raw("instant"), zone)}, ${fromLocal(raw("reading"), zone)} FROM ${raw(table)}`,
+      sqlserver,
+    );
+    const rows = await engine
+      .raw(statement.text, statement.params, statement.kinds)
+      .finally(() => engine.raw(`DROP TABLE ${table}`, []));
+    expect(rows).toHaveLength(moments.length);
+    const wrong = rows.flatMap(([id, reading, instant]) => {
+      const at = moments[Number(id)] as number;
+      const wanted = readingOf(at, zone);
+      const first = clockStart(zonedParts(wanted, "UTC"), zone);
+      return read(reading) === wanted && read(instant) === first
+        ? []
+        : [{ at: iso(at), reading, instant, wanted: iso(wanted), first: iso(first) }];
+    });
+    expect(wrong.slice(0, 5)).toEqual([]);
+  }
+}
+
+/** A table of the times that end a row, as the driver reports its columns. */
+function noEnd(columns: readonly [string, string][]): RelationInfo {
+  const kinds: Record<string, Pick<ColumnInfo, "baseType" | "temporalStorage">> = {
+    id: { baseType: "integer", temporalStorage: null },
+    day: { baseType: "date", temporalStorage: "date" },
+    wall: { baseType: "datetime", temporalStorage: "local" },
+    at: { baseType: "datetime", temporalStorage: "instant" },
+    ticks: { baseType: "datetime", temporalStorage: "local" },
+  };
+  return {
+    schema: SQLSERVER.schema,
+    name: "no_end",
+    displayName: "no_end",
+    columns: columns.map(([name, databaseType]) => ({
+      name,
+      displayName: name,
+      databaseType,
+      semanticType: null,
+      primaryKey: name === "id",
+      foreignKey: null,
+      visibility: "visible",
+      display: null,
+      fingerprint: null,
+      ...(kinds[name] as Pick<ColumnInfo, "baseType" | "temporalStorage">),
+    })),
+  };
+}
+
 forEachEngine(
   ({ engines, it }) => {
-    const iso = (ms: number) => new Date(ms).toISOString().replace("Z", "");
-    const readingOf = (at: number, zone: string) => {
-      const { year, month, day, hour, minute, second, millisecond } = zonedParts(at, zone);
-      const reading = new Date(0);
-      reading.setUTCFullYear(year, month - 1, day);
-      return reading.setUTCHours(hour, minute, second, millisecond);
-    };
-    const read = (value: unknown) => Date.parse(`${String(value).replace(" ", "T")}Z`);
-
     // A half-hour change, a day skipped, changes that go back before a year's end, an offset
     // changed for good, and one of two hours.
     for (const zone of [
@@ -213,47 +282,112 @@ forEachEngine(
         for (let year = 2; year < 2100; year += 7) {
           moments.push(new Date(0).setUTCFullYear(year, 5, 15) + 43_200_000);
         }
-        for (const engine of engines) {
-          const table = `${SQLSERVER.schema}.clock`;
-          await engine.create(
-            "clock",
-            [
-              ["id", "int"],
-              ["instant", "datetime2(3)"],
-              ["reading", "datetime2(3)"],
-            ],
-            moments.map((at, id) => [id, iso(at), iso(readingOf(at, zone))]),
-          );
-          const { toLocal, fromLocal } = sqlserver.time;
-          const statement = render(
-            sql`SELECT id, ${toLocal(raw("instant"), zone)}, ${fromLocal(raw("reading"), zone)} FROM ${raw(table)}`,
-            sqlserver,
-          );
-          const rows = await engine.raw(statement.text, statement.params, statement.kinds);
-          expect(rows).toHaveLength(moments.length);
-          const wrong = rows.flatMap(([id, reading, instant]) => {
-            const at = moments[Number(id)] as number;
-            const wanted = readingOf(at, zone);
-            const first = clockStart(zonedParts(wanted, "UTC"), zone);
-            return read(reading) === wanted && read(instant) === first
-              ? []
-              : [{ at: iso(at), reading, instant, wanted: iso(wanted), first: iso(first) }];
-          });
-          expect(wrong.slice(0, 5)).toEqual([]);
-          await engine.raw(`DROP TABLE ${table}`, []);
-        }
+        await held(engines, zone, moments);
       }, 60_000);
     }
 
-    it("reads no zone but UTC from 2100 on", async () => {
+    /** Days far off, with every kind of year, the end of February, and the years a leap day is left out of. */
+    const FAR = (zone: string): number[] => {
+      const days = [
+        "2100-01-01",
+        "2100-02-28",
+        "2100-03-01",
+        "2101-01-01",
+        "2128-12-31",
+        "2129-01-01",
+        "2199-12-31",
+        "2200-02-28",
+        "2200-03-01",
+        "2300-12-31",
+        "2400-02-29",
+        "2400-03-01",
+        "2500-01-01",
+        "9999-12-30",
+      ].map((day) => Date.parse(`${day}T12:00:00Z`));
+      const moments = days.flatMap((day) => [day - 43_200_000, day, day + 43_199_999]);
+      for (let year = 2100; year < 10_000; year += year < 2160 ? 1 : 97) {
+        // Around each change of the year, where the zone has any.
+        for (let month = 0; month < 12; month++) {
+          const from = Date.UTC(year, month, 1);
+          const to = Math.min(Date.UTC(year, month + 1, 1), Date.UTC(9999, 11, 30));
+          moments.push(from);
+          if (zoneOffset(from, zone) === zoneOffset(to, zone)) continue;
+          let [low, high] = [from, to];
+          while (high - low > 1) {
+            const middle = Math.floor((low + high) / 2);
+            if (zoneOffset(middle, zone) === zoneOffset(from, zone)) low = middle;
+            else high = middle;
+          }
+          moments.push(high - 3_600_000, low, high, high + 1_800_000, high + 3_600_000);
+        }
+      }
+      return moments;
+    };
+
+    for (const zone of [NY, "Australia/Sydney", "Africa/Casablanca", "Asia/Kolkata", "Asia/Gaza"]) {
+      it(`reads ${zone}'s clock as core does from 2100 to the end of 9999`, async () => {
+        await held(engines, zone, FAR(zone));
+      }, 60_000);
+    }
+
+    /** The day that ends a row which has no end. */
+    const NO_END = "9999-12-31";
+    for (const [source, report] of [
+      // Where a day or a wall-clock time is read in its own zone, and where it is moved to another.
+      [NY, NY],
+      ["UTC", NY],
+      ["UTC", "Australia/Sydney"],
+      [NY, "Europe/Berlin"],
+      ["Australia/Sydney", NY],
+    ] as const) {
+      it(`groups a row with no end under December 9999: stored in ${source}, shown in ${report}`, async () => {
+        for (const engine of engines) {
+          // Its last moment too, as a temporal table writes it: a stand-in holds microseconds.
+          const last = `${NO_END} 23:59:59.${engine.standIn === undefined ? "9999999" : "999999"}`;
+          const columns = [
+            ["id", "int"],
+            ["day", "date"],
+            ["wall", "datetime2(7)"],
+            ["at", "datetimeoffset(7)"],
+            ["ticks", "datetime"],
+          ] as [string, string][];
+          await engine.create("no_end", columns, [
+            [1, NO_END, NO_END, `${NO_END} 00:00:00 +00:00`, NO_END],
+            [2, NO_END, last, `${last} +00:00`, `${NO_END} 23:59:59.997`],
+          ]);
+          const metadata = metadataFrom([noEnd(columns)]);
+          const answers: unknown[] = [];
+          for (const unit of ["month", "year"] as const) {
+            const stage: Stage = {
+              breakouts: ["day", "wall", "at", "ticks"].map((name) => ({
+                name,
+                expr: call("time-bucket", [col(name)], { unit }),
+              })),
+            };
+            const query = { ...tableQuery("sqlserver", "no_end", stage), stages: [stage] };
+            const resolved = resolve(query, metadata);
+            expect(resolved.diagnostics).toEqual([]);
+            const zones = { reportTimeZone: report, sourceTimeZone: source, weekStart: 1 as const };
+            const { request, decoding } = compile(resolved, sqlserver, zones);
+            answers.push(await run(engine, request, decoding, zones));
+          }
+          await engine.raw(`DROP TABLE ${SQLSERVER.schema}.no_end`, []);
+          const starts = (["month", "year"] as const).map((unit) =>
+            startOf(Date.UTC(9999, 11, 15), unit, report, 1),
+          );
+          expect(answers).toEqual(starts.map((start) => [[start, start, start, start]]));
+        }
+      });
+    }
+
+    it("moves no time past the end of 9999", async () => {
       const statement = render(
-        sql`SELECT ${sqlserver.time.toLocal(raw("CAST('2100-01-01' AS datetime2(3))"), NY)}, ${sqlserver.time.toLocal(raw("CAST('2100-01-01' AS datetime2(3))"), "UTC")}`,
+        sql`SELECT ${sqlserver.time.addLocal(raw("CAST('9999-12-31' AS datetime2(3))"), raw("1"), "day")}, ${sqlserver.time.addMinutes(raw("CAST('9999-12-31T23:59:00' AS datetime2(3))"), raw("1"))}`,
         sqlserver,
       );
       for (const engine of engines) {
         const [row] = await engine.raw(statement.text, statement.params, statement.kinds);
-        expect(row?.[0]).toBeNull();
-        expect(read(row?.[1])).toBe(Date.UTC(2100, 0, 1));
+        expect(row).toEqual([null, null]);
       }
     });
   },

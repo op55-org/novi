@@ -836,9 +836,12 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 - `datetime` holds three-hundredths of a second (.000, .003, .007): a time
   is shown to its nearest millisecond, and a filter for it finds it.
 - Zones follow the zone database of the Node that runs Novi, not
-  Windows'. From 2100-01-01 on, a time is missing in every zone but UTC.
-- A `datetime2`'s year is 1 to 9999: a time a question moves past either
-  end is missing.
+  Windows'.
+- A row with no end, marked `9999-12-31` or as a temporal table's current
+  rows are (`9999-12-31 23:59:59.9999999`), is grouped under December
+  9999 in every zone. In a zone ahead of UTC that last moment is already
+  in year 10000, which SQL Server cannot hold: it is read as on UTC.
+- A time a question moves past year 9999, or before year 1, is missing.
 
 **Text.**
 

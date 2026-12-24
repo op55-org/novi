@@ -48,11 +48,9 @@ import { SQLSERVER_DECIMALS, typeDigits } from "./sqlserver-exact.ts";
 import {
   DATETIME2_RANGE,
   LAST_DAY,
-  readingsEnd,
   type Steps,
   secondsAt,
   shiftSteps,
-  ZONES_END,
   zoneSteps,
 } from "./sqlserver-zones.ts";
 
@@ -130,7 +128,9 @@ const joined = (parts: readonly Sql[]): Sql => {
 
 /** Characters replaced one for one by a table of Novi's, whatever the engine's own case tables say. */
 const translate = (text: Sql, table: CharTable): Sql =>
-  collate(sql`TRANSLATE(${text}, ${tableParam(table.from, "text")}, ${tableParam(table.to, "text")})`);
+  collate(
+    sql`TRANSLATE(${text}, ${tableParam(table.from, "text")}, ${tableParam(table.to, "text")})`,
+  );
 
 let folded: ReadonlyMap<string, string> | undefined;
 /** Text folded here by the table `translate` folds by there. */
@@ -184,8 +184,7 @@ function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive:
 const D = (count: number): string => "[0-9]".repeat(count);
 
 /** A character type as the driver names it: whether it holds Unicode, is padded, how long, and its collation. */
-const TEXT_TYPE =
-  /^(?:(n?)(var)?char(?:\((max|\d+)\))?|(n?)text)(?:\s+collate\s+(\w+))?$/i;
+const TEXT_TYPE = /^(?:(n?)(var)?char(?:\((max|\d+)\))?|(n?)text)(?:\s+collate\s+(\w+))?$/i;
 
 /**
  * A column of characters read by its characters (`EXACT`), as Unicode, and
@@ -492,8 +491,7 @@ const own: Record<string, FunctionWriter> = {
   },
   round,
   floor: (context) => ({
-    sql:
-      first(context).type === "integer" ? first(context).sql : sql`FLOOR(${first(context).sql})`,
+    sql: first(context).type === "integer" ? first(context).sql : sql`FLOOR(${first(context).sql})`,
     type: context.call.type,
   }),
   ceil: (context) => ({
@@ -547,9 +545,7 @@ const own: Record<string, FunctionWriter> = {
     };
   },
   concat: (context) => ({
-    sql: collate(
-      joined(context.args.map((arg) => sql`COALESCE(${asText(arg)}, N'')`)),
-    ),
+    sql: collate(joined(context.args.map((arg) => sql`COALESCE(${asText(arg)}, N'')`))),
     type: "string",
   }),
   "to-text": (context) => ({ sql: collate(asText(first(context))), type: "string" }),
@@ -833,7 +829,7 @@ function truncateLocal(local: Sql, unit: TimeUnit, weekStart: Sql): Sql {
 /** A time moved by the seconds `steps` gives for it, away from UTC or, with `back`, towards it. */
 function shifted(steps: Steps, time: Sql, back = false): Sql {
   const at = once(time);
-  const seconds = secondsAt(steps, at);
+  const seconds = secondsAt(steps, at, back);
   return sql`DATEADD(second, ${back ? sql`- ${seconds}` : seconds}, ${at})`;
 }
 
@@ -842,9 +838,6 @@ const toLocal = (instant: Sql, zone: string): Sql =>
 
 const fromLocal = (local: Sql, zone: string): Sql =>
   zone === "UTC" ? local : shifted(zoneSteps(zone).read, local, true);
-
-const constantTime = (at: number): Sql =>
-  raw(`CAST('${new Date(at).toISOString().slice(0, 19)}' AS datetime2(0))`);
 
 /** The UTC reading of a `datetimeoffset`, or of a `datetime2`, which is taken to be one. */
 const utcReading = (column: Sql): Sql => sql`CAST(SWITCHOFFSET(${column}, 0) AS datetime2(7))`;
@@ -971,7 +964,8 @@ function mapError(error: unknown): NoviError {
   if (Number.isNaN(number)) return engineError("query-failed", error);
   const details = { number: String(number) };
   const known = Object.hasOwn(ERRORS, number) ? ERRORS[number] : undefined;
-  if (known !== undefined) return new NoviError(known.code, known.message, { cause: error, details });
+  if (known !== undefined)
+    return new NoviError(known.code, known.message, { cause: error, details });
   if (OVERFLOWS.has(number)) return numberOverflow(error, details);
   if (UNREACHABLE.has(number)) return engineError("datasource-unavailable", error, details);
   // The wait for a lock another transaction holds ran out (1222).
@@ -1143,17 +1137,8 @@ export const sqlserver: Dialect = {
           ? sql`CAST(${param(text, "text")} AS date)`
           : datetime2(param(text, "text")),
     },
-    // No zone but UTC is read from 2100 on (`sqlserver-zones.ts`).
-    zoneRange: {
-      surely: [Number.NEGATIVE_INFINITY, ZONES_END - 1],
-      exact: true,
-      from: raw("CAST('00010101' AS datetime2(0))"),
-      to: constantTime(ZONES_END),
-      readings: (zone) => ({
-        from: raw("CAST('00010101' AS datetime2(0))"),
-        to: constantTime(readingsEnd(zone)),
-      }),
-    },
+    // Every time a datetime2 holds is read on every zone's clock (`sqlserver-zones.ts`).
+    zoneRange: null,
     toLocal,
     fromLocal,
     shownLocal: (local, zone) => shifted(zoneSteps(zone).skipped, local),
@@ -1187,8 +1172,7 @@ export const sqlserver: Dialect = {
   finite: (value) => value,
   overflow: "error",
   double: float,
-  divide: (a, b) =>
-    quotientOf(asDouble(a), asDouble(b), b, (value) => sql`NULLIF(${value}, 0)`),
+  divide: (a, b) => quotientOf(asDouble(a), asDouble(b), b, (value) => sql`NULLIF(${value}, 0)`),
   quotient: (a, b) => sql`(${float(a)} / ${float(b)})`,
   intDivide: (a, b) => sql`(${a} / ${b})`,
   truncate: (value) => sql`CAST(${value} AS bigint)`,
