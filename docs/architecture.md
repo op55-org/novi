@@ -6716,7 +6716,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
   | --- | --- |
   | New question, a join | Each source's tables a question may be built on, a part at a time with the server's search (`table-list`, `buildable`); recent tables are checked against their entries. |
   | A question | The tables `tablesToRead` names, in rounds until it names none (two for most questions, at most five). An edit that adds a table is applied once those it would need are read: until then its choice shows it is working, and leaving ends it. |
-  | A dashboard | The tables of every card's question, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
+  | A dashboard | Every card's question, in one request once the first answers are in (`POST /api/v1/questions/read`, at most 100, each decided and answered as reading it alone is), then the tables they read, in rounds shared by all of them; no card's drawing waits for them, only a card's click menu. |
   | The data model | A source's tables a part at a time (100) with a search; the open table by its id. A foreign key's target is a table searched for, then one of its keys. |
   | Data permissions | The tables and schemas the grants name, with the grants; the schemas and tables to add an exception on, a part at a time with a search, once the picker opens; a policy's table when its grant shows. |
   | Browse data | Each source's tables a question may be built on (`table-list`, `buildable`). |

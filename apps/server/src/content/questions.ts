@@ -1,6 +1,7 @@
 import {
   AUTO_VISUALIZATION,
   type ChangedQuestion,
+  isNoviError,
   MAX_QUESTION_BYTES,
   NoviError,
   nameSortKey,
@@ -38,12 +39,19 @@ import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { columnsAfterEdit } from "../pipeline/native-names.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
-import { type QuestionRow, recordView } from "./items.ts";
-import { intoOf, makingOf, ownerDashboards, questionFacts } from "./placement.ts";
+import { type QuestionRow, recordViews } from "./items.ts";
+import {
+  intoOf,
+  makingOf,
+  type OwnerDashboard,
+  ownerDashboards,
+  questionFacts,
+} from "./placement.ts";
 import { questionReads } from "./reads.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { newerVersion } from "./unreadable.ts";
@@ -96,6 +104,23 @@ export async function loadQuestion(
   }
 }
 
+/**
+ * Questions by id, read together; null when this version cannot read a
+ * document of one, so that each is to be read alone (`loadQuestion`).
+ */
+async function loadQuestions(
+  executor: Executor,
+  ids: readonly string[],
+): Promise<Map<string, QuestionRow> | null> {
+  try {
+    const rows = await executor.select().from(questions).where(inIds(questions.id, ids));
+    return new Map(rows.map((row) => [row.id, row]));
+  } catch (error) {
+    if (!isUnreadableDocument(error)) throw error;
+    return null;
+  }
+}
+
 /** What a change of a question's place reads of it: where it is, its name and revision. */
 const placeColumns = {
   id: questions.id,
@@ -145,31 +170,66 @@ export async function describeQuestion(
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<Question> {
-  const owner = (await ownerDashboards(services.db, [row])).get(row.dashboardId ?? "");
-  const facts = await questionFacts(checker, row, owner);
-  const access = await queryAccess(services, checker, row.query);
-  const names = await people(services.db, [row.createdBy, row.updatedBy]);
-  const actions = actionsOf(facts);
-  return {
-    id: row.id,
-    name: row.name,
-    description: row.description,
-    collectionId: row.collectionId,
-    dashboardId: row.dashboardId,
-    datasourceId: row.query.datasourceId,
-    query: row.query,
-    visualization: row.visualization,
-    resultColumns: knownColumns(row.resultColumns),
-    revision: row.revision,
-    archived: isTrashed(facts.trash),
-    createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
-    updatedBy: row.updatedBy ? (names.get(row.updatedBy) ?? null) : null,
-    createdAt: row.createdAt.toISOString(),
-    updatedAt: row.updatedAt.toISOString(),
-    actions,
-    canEditQuery: actions.edit && canChangeQuery(access),
-    audience: await checker.collectionAudience(row.collectionId ?? owner?.collectionId ?? null),
-  };
+  const owners = await ownerDashboards(services.db, [row]);
+  const [question] = await describeQuestions(services, checker, [row], owners);
+  if (!question) throw unseen("question");
+  return question;
+}
+
+/** The collection that decides a question's access: its own, or its dashboard's; null for none. */
+const placeOf = (row: QuestionRow, owners: ReadonlyMap<string, OwnerDashboard>): string | null =>
+  row.collectionId ?? owners.get(row.dashboardId ?? "")?.collectionId ?? null;
+
+/**
+ * Questions as the API returns them, in the order given, `owners` being
+ * the dashboards they belong to. The people who changed them and who can
+ * open where they are is read once for all.
+ */
+async function describeQuestions(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  rows: readonly QuestionRow[],
+  owners: ReadonlyMap<string, OwnerDashboard>,
+): Promise<Question[]> {
+  const names = await people(
+    services.db,
+    rows.flatMap((row) => [row.createdBy, row.updatedBy]),
+  );
+  const audiences = await checker.collectionAudiences([
+    ...new Set(rows.flatMap((row) => placeOf(row, owners) ?? [])),
+  ]);
+  const described: Question[] = [];
+  for (const row of rows) {
+    const facts = await questionFacts(checker, row, owners.get(row.dashboardId ?? ""));
+    const access = await queryAccess(services, checker, row.query);
+    const actions = actionsOf(facts);
+    described.push({
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      collectionId: row.collectionId,
+      dashboardId: row.dashboardId,
+      datasourceId: row.query.datasourceId,
+      query: row.query,
+      visualization: row.visualization,
+      resultColumns: knownColumns(row.resultColumns),
+      revision: row.revision,
+      archived: isTrashed(facts.trash),
+      createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
+      updatedBy: row.updatedBy ? (names.get(row.updatedBy) ?? null) : null,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+      actions,
+      canEditQuery: actions.edit && canChangeQuery(access),
+      // One in no collection that is there is open to administrators alone.
+      audience: audiences.get(placeOf(row, owners) ?? "") ?? {
+        kind: "groups",
+        groups: [],
+        more: 0,
+      },
+    });
+  }
+  return described;
 }
 
 /**
@@ -390,21 +450,82 @@ export async function getQuestion(
   /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
   options: { remember?: boolean } = {},
 ): Promise<Question> {
-  checker.requireReportItem("question", id);
-  const row = await loadQuestion(services.db, checker, id);
-  const level = await checker.questionContentLevel(row);
-  if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
-  if (!canSeeData(await queryAccess(services, checker, row.query))) {
-    throw new NoviError(
-      "forbidden",
-      "You may see this question's collection, but not the data it reads. Ask an administrator for access to the data.",
-    );
+  const [read] = await readQuestions(services, checker, subject, [id], options);
+  if (!read) throw unseen("question");
+  if ("error" in read) throw read.error;
+  return read.question;
+}
+
+/**
+ * Several questions, in the order asked: each decided apart, as reading it
+ * alone is, and answered as the question or as why it is refused. What
+ * they have in common is read once for all of them.
+ */
+export async function readQuestions(
+  services: Services,
+  checker: AccessChecker,
+  subject: UserSubject,
+  ids: readonly string[],
+  /** `remember: false` reads them without adding them to the person's recent items. */
+  options: { remember?: boolean } = {},
+): Promise<({ question: Question } | { id: string; error: NoviError })[]> {
+  const refused = new Map<string, NoviError>();
+  /** Decides one question; a refusal is that question's alone. */
+  const decide = async (id: string, work: () => void | Promise<void>): Promise<void> => {
+    try {
+      await work();
+    } catch (error) {
+      if (!isNoviError(error)) throw error;
+      refused.set(id, error);
+    }
+  };
+  const loaded = await loadQuestions(services.db, ids);
+  const rows: QuestionRow[] = [];
+  for (const id of new Set(ids)) {
+    await decide(id, async () => {
+      checker.requireReportItem("question", id);
+      const row = loaded ? loaded.get(id) : await loadQuestion(services.db, checker, id);
+      if (!row) throw unseen("question");
+      rows.push(row);
+    });
   }
-  // A dashboard's own question is opened from its dashboard, and listed with it alone.
-  if (row.dashboardId === null && options.remember !== false) {
-    await recordView(services, services.db, subject.userId, "question", id);
+  const owners = await ownerDashboards(services.db, rows);
+  const levels = await checker.collectionLevels(rows.flatMap((row) => placeOf(row, owners) ?? []));
+  const placed: QuestionRow[] = [];
+  for (const row of rows) {
+    await decide(row.id, () => {
+      const level = levels.get(placeOf(row, owners) ?? "") ?? "none";
+      if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
+      placed.push(row);
+    });
   }
-  return describeQuestion(services, checker, row);
+  if (!checker.isAdmin) {
+    await scopeFor(services, checker).loadTablesOf(placed.map((row) => row.query));
+  }
+  const seen: QuestionRow[] = [];
+  for (const row of placed) {
+    await decide(row.id, async () => {
+      if (!canSeeData(await queryAccess(services, checker, row.query))) {
+        throw new NoviError(
+          "forbidden",
+          "You may see this question's collection, but not the data it reads. Ask an administrator for access to the data.",
+        );
+      }
+      seen.push(row);
+    });
+  }
+  if (options.remember !== false) {
+    // A dashboard's own question is opened from its dashboard, and listed with it alone.
+    const opened = seen.filter((row) => row.dashboardId === null).map((row) => row.id);
+    await recordViews(services, services.db, subject.userId, "question", opened);
+  }
+  const described = new Map(
+    (await describeQuestions(services, checker, seen, owners)).map((each) => [each.id, each]),
+  );
+  return ids.map((id) => {
+    const question = described.get(id);
+    return question ? { question } : { id, error: refused.get(id) ?? unseen("question") };
+  });
 }
 
 /**
