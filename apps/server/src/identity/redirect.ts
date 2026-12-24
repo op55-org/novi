@@ -19,7 +19,7 @@ import {
   signInTransactions,
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { BodyTooLarge, bodyForm, checkBodyLength } from "../http/body.ts";
+import { BodyTooLarge, bodyText, checkBodyLength } from "../http/body.ts";
 import type { AppEnv } from "../http/router.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
@@ -100,8 +100,8 @@ export const ATTEMPT_LIFETIME_MS = 10 * 60_000;
 /** A `state` as `newToken` makes them. Anything else names no attempt begun here, live or not. */
 const STATE = /^[A-Za-z0-9_-]{43}$/;
 
-/** The largest form a provider's page may have the browser post, in bytes. */
-export const ANSWER_LIMIT_BYTES = 256 * 1024;
+/** The largest form a provider's page may have the browser post, in bytes; a kind may read less. */
+export const ANSWER_LIMIT_BYTES = 512 * 1024;
 
 const NO_FORM: ProviderAnswer["form"] = new Map();
 
@@ -402,23 +402,24 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
 /**
  * The fields of a form the browser posted, or null when the body is not
- * one: another content type, over the limit, a field twice, a file.
+ * one: another content type, over the limit, cut short, or a field twice,
+ * which two readers could read differently.
  */
 async function postedForm(c: Context<AppEnv>): Promise<ProviderAnswer["form"] | null> {
   const type = c.req.header("content-type") ?? "";
   if (!/^application\/x-www-form-urlencoded\s*(;|$)/i.test(type)) return null;
-  let data: FormData | null;
+  let text: string | null;
   try {
     checkBodyLength(c.req.raw, ANSWER_LIMIT_BYTES);
-    data = await bodyForm(c, ANSWER_LIMIT_BYTES);
+    text = await bodyText(c, ANSWER_LIMIT_BYTES);
   } catch (error) {
     if (error instanceof BodyTooLarge) return null;
     throw error;
   }
-  if (data === null) return null;
+  if (text === null) return null;
   const form = new Map<string, string>();
-  for (const [name, value] of data) {
-    if (typeof value !== "string" || form.has(name)) return null;
+  for (const [name, value] of new URLSearchParams(text)) {
+    if (form.has(name)) return null;
     form.set(name, value);
   }
   return form;

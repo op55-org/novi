@@ -1,5 +1,6 @@
 import { createOidcProvider } from "./oidc/provider.ts";
 import { passwordProvider, type SignInProvider } from "./providers.ts";
+import { createSamlProvider } from "./saml/provider.ts";
 
 /**
  * The sign-in providers every server has: passwords, and the kinds of
@@ -7,5 +8,5 @@ import { passwordProvider, type SignInProvider } from "./providers.ts";
  * here; nothing else names it.
  */
 export function builtinSignInProviders(): SignInProvider[] {
-  return [passwordProvider, createOidcProvider()];
+  return [passwordProvider, createOidcProvider(), createSamlProvider()];
 }

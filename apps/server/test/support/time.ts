@@ -13,6 +13,7 @@ const ON_THE_DATABASE_CLOCK: Readonly<Record<string, readonly string[]>> = {
   sessions: ["created_at", "last_seen_at", "expires_at"],
   user_tokens: ["created_at", "expires_at"],
   sign_in_transactions: ["created_at", "expires_at", "consumed_at"],
+  sign_in_answers: ["expires_at"],
   rate_limits: ["window_start"],
   users: ["last_sign_in_at", "sessions_ended_at"],
 };
