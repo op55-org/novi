@@ -281,7 +281,7 @@ describe("an answer read as it arrives", () => {
 
   it("trusts what the server's operator added to Node's authorities, whatever is given beside", async () => {
     answer = (_request, response) => response.end();
-    const other = testCertificate(["IP:127.0.0.1"]);
+    const other = testCertificate(["IP:127.0.0.1"], "novi-other");
     const folder = await mkdtemp(join(tmpdir(), "novi-authorities-"));
     /** What a process of its own gets of the storage, given `ca`, where `extra` is in the operator's file. */
     const opened = async (ca: string, extra?: string) => {

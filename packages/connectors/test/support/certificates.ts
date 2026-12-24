@@ -12,9 +12,14 @@ export interface TestCertificate {
 /**
  * A certificate for `names` (`DNS:localhost`, `IP:127.0.0.1`), made for the
  * run by the system's `openssl`, trusted only by a client given it as its
- * authority.
+ * authority. A client given two needs them of different subjects: of
+ * several with one subject, OpenSSL looks for a server's own among the
+ * trusted at one alone.
  */
-export function testCertificate(names: readonly string[]): TestCertificate {
+export function testCertificate(
+  names: readonly string[],
+  subject = "novi-test",
+): TestCertificate {
   const folder = mkdtempSync(join(tmpdir(), "novi-cert-"));
   const key = join(folder, "key");
   const cert = join(folder, "cert");
@@ -28,7 +33,7 @@ export function testCertificate(names: readonly string[]): TestCertificate {
         "rsa:2048",
         "-nodes",
         "-subj",
-        "/CN=novi-test",
+        `/CN=${subject}`,
         "-addext",
         `subjectAltName=${names.join(",")}`,
         "-keyout",
