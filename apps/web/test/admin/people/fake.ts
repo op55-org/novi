@@ -123,6 +123,8 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
+  /** The release the server says it is. */
+  release = "9.8.7";
   /** One-time links made so far. */
   links = 0;
   /** Whether single sign-on is required: no invitations and no one-time links. */
@@ -860,6 +862,10 @@ export class FakePeopleNovi {
     }
     if (route === "GET /api/v1/settings") {
       return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
+    }
+    if (route === "GET /api/v1/settings/release") {
+      if (!this.isAdmin(ME_ID)) return refuse(403, "forbidden", "Only administrators can do this.");
+      return ok({ release: this.release });
     }
     if (route === "PATCH /api/v1/settings") {
       // As the server does: what the contract refuses is refused before the revision is read.

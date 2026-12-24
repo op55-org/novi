@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import {
   type CardInput,
   col,
@@ -817,6 +818,15 @@ describe("settings and audit", () => {
       revision: 1,
       limits,
     });
+  });
+
+  it("says its release to administrators alone", async () => {
+    const { version } = JSON.parse(
+      await readFile(new URL("../package.json", import.meta.url), "utf8"),
+    ) as { version: string };
+    expect(await world.admin.ok(settingsRoutes.release, {})).toEqual({ release: version });
+    await world.viewer.fails(settingsRoutes.release, {}, "forbidden");
+    expect((await world.server.client().call(settingsRoutes.release, {})).status).toBe(401);
   });
 
   it("says the limits the server holds downloads and combined questions to", async () => {

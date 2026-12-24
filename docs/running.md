@@ -2055,8 +2055,11 @@ includes neither the job's contents nor a statement or its values.
 
 ## New versions
 
+**Which version runs.** The first line a server logs names it (`Novi 0.0.0
+is starting.`), and **Admin → Settings** shows it to administrators.
+
 **Check links after upgrading.** The stored links and questions stay as
-saved. Novi checks each link when it is read. In **Administration → Data
+saved. Novi checks each link when it is read. In **Admin → Data
 model**, open each source, clear the search and schema filter, and go
 through the whole table list, including further pages. Open each table
 marked **Links to fix** and expand every field marked **Check link**.
@@ -2097,7 +2100,8 @@ docker compose -f deploy/compose.yaml run --rm novi migrate
 ```
 
 **Going back.** An older version does not serve a newer database: it
-refuses to start, and its log names the version the database needs. To
+refuses to start, and its log names the version the database needs (or,
+for two images of one version, the database schema of each). To
 return to it, restore the backup taken in step 1 and start the old image.
 
 ## Backups
@@ -2168,6 +2172,7 @@ is free again). The line never holds a password or the whole
 | … failed: the user may not do this. | Give the user ownership of the database, or the rights to create and change tables in it. |
 | Migration *name* failed: … The database was left as it was | Nothing of the upgrade was kept. Fix what the line names and start again, or restore the backup and start the release that made it. |
 | The database was upgraded by Novi *X* … | This server is older than its database. Start Novi *X* or later ([New versions](#new-versions)). |
+| The database was upgraded by a newer build of Novi *X* … this server is an older build of Novi *X* … | Two images of one version, made from different commits. The line names each one's newest database schema. Start the image that upgraded the database, or a later one. |
 | … listening on *host:port* failed: another process is listening on that port. | Stop that process, or set `NOVI_PORT` to a free port. |
 
 The same words name the other causes the line can give: no host by that

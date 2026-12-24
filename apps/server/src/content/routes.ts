@@ -9,6 +9,7 @@ import {
 } from "@novi/core";
 import { accessFor } from "../access/checker.ts";
 import { finishedByPage } from "../agents/drafts.ts";
+import { RELEASE } from "../db/database.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
@@ -207,6 +208,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     baseMap: await readBaseMap(services.db, services.config),
   }));
   router.route(settingsRoutes.get, async () => readSettings(services.db, limits()));
+  router.route(settingsRoutes.release, async () => ({ release: RELEASE }));
   router.route(settingsRoutes.update, async ({ subject, actor, body, c }) => {
     await transaction(services.db, async (tx) => {
       const at = services.clock.now();

@@ -193,6 +193,8 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const tried = attempts > 0;
   const [error, setError] = useState<unknown>(null);
   const [theirs, setTheirs] = useState<SettingsRead | null>(null);
+  // Only shown: without it the settings are as usable.
+  const version = useQuery(apiQuery(settingsRoutes.release)).data?.release;
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
   const changes = changesOf(base, draft);
@@ -341,6 +343,12 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       <dl className="settings-form__limits">
         <dt>{t("Values combined from several data sources")}</dt>
         <dd>{base.limits.combineValues.toLocaleString(locale())}</dd>
+        {version === undefined ? null : (
+          <>
+            <dt>{t("Version")}</dt>
+            <dd>{version}</dd>
+          </>
+        )}
       </dl>
       <DialogError
         error={error !== null && Object.keys(server).length === 0 && !nameError ? error : null}

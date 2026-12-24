@@ -15,6 +15,7 @@ import {
   type DatabaseHandle,
   embeddedDatabase,
   openEmbeddedDatabase,
+  RELEASE,
   type Readiness,
   rowsOf,
   SchemaError,
@@ -33,16 +34,23 @@ import { createTestServer } from "./support/server.ts";
 
 const MAIN = fileURLToPath(new URL("../src/main.ts", import.meta.url));
 
-/** Makes the database look upgraded by Novi 9.9.9: one migration newer than this release knows. */
-async function upgradeByNewerRelease(db: Database): Promise<void> {
+/** Makes the database look upgraded by Novi `release`: one migration newer than this release knows. */
+async function upgradeByNewerRelease(db: Database, release = "9.9.9"): Promise<void> {
   await db.execute(
     sql`insert into drizzle.__drizzle_migrations (hash, created_at)
         select 'future', max(created_at) + 1000 from drizzle.__drizzle_migrations`,
   );
   await db.execute(
-    sql`update settings set value = '{"release":"9.9.9","migration":"0099_future"}'::jsonb
+    sql`update settings set value = ${JSON.stringify({ release, migration: "0099_future" })}::jsonb
         where key = 'schema-release'`,
   );
+}
+
+/** The newest migration this release ships. */
+async function newestMigration(): Promise<string> {
+  const file = fileURLToPath(new URL("../drizzle/meta/_journal.json", import.meta.url));
+  const journal = JSON.parse(await readFile(file, "utf8")) as { entries: { tag: string }[] };
+  return journal.entries.at(-1)?.tag ?? "";
 }
 
 async function undoUpgrade(db: Database): Promise<void> {
@@ -86,6 +94,26 @@ describe("a database a newer release upgraded", () => {
     );
     expect(row?.value).toEqual({ release: "9.9.9", migration: "0099_future" });
     await database.close();
+  });
+
+  // Two images made from different commits of one release have one number between them.
+  it("names the schemas where both builds have the same release", async () => {
+    const mine = await newestMigration();
+    const server = await createTestServer();
+    try {
+      const admin = await server.setupAdmin();
+      await upgradeByNewerRelease(server.services.db, RELEASE);
+      const state = await server.database.ready();
+      expect(!state.ok && state.reason).toBe(
+        `The database was upgraded by a newer build of Novi ${RELEASE}, whose newest database schema is 0099_future; this server is an older build of Novi ${RELEASE}, whose newest is ${mine}. Start the build that upgraded it, or a later one. To go back to this build, restore the backup taken before the upgrade.`,
+      );
+      await server.services.schema.refresh();
+      expect((await admin.fails(meRoutes.get, {}, "unavailable")).message).toBe(
+        `This Novi server is older than its database, which a newer build of Novi ${RELEASE} has upgraded to schema 0099_future (this server's is ${mine}), so it does not serve it. Tell whoever runs Novi to replace this server with that build or a later one.`,
+      );
+    } finally {
+      await server.stop();
+    }
   });
 
   it("pauses a running server's background work until it matches again", async () => {
