@@ -92,9 +92,9 @@ async function left() {
 }
 
 const subjects = async (): Promise<string[]> =>
-  rowsOf(
-    await world.server.services.db.execute(sql`select subject from identities`),
-  ).map((row) => String(row.subject));
+  rowsOf(await world.server.services.db.execute(sql`select subject from identities`)).map((row) =>
+    String(row.subject),
+  );
 
 /** An assertion about someone else, as only a forger would write it. */
 const forgedSaid = (kit: Kit): Said => kit.said({ nameId: "administrator" });
@@ -627,14 +627,9 @@ describe("refuses a document it does not read:", () => {
     [
       "one of too many different names",
       "too-large",
-      (kit) =>
-        extended(kit, Array.from({ length: 201 }, (_, n) => `<a${n}></a${n}>`).join("")),
+      (kit) => extended(kit, Array.from({ length: 201 }, (_, n) => `<a${n}></a${n}>`).join("")),
     ],
-    [
-      "one with an end that fits nothing",
-      "malformed",
-      (kit) => extended(kit, "<a></b></a>"),
-    ],
+    ["one with an end that fits nothing", "malformed", (kit) => extended(kit, "<a></b></a>")],
     [
       "one with a character XML does not allow",
       "malformed",

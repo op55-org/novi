@@ -10,7 +10,7 @@ import { createRequire } from "node:module";
 const load = createRequire(import.meta.url);
 
 /** A node as the parser makes it. */
-export interface XmlNode {
+interface XmlNode {
   readonly nodeType: number;
   readonly nodeValue: string | null;
   readonly firstChild: XmlNode | null;

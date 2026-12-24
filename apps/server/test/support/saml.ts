@@ -13,7 +13,7 @@ import { createSignInRegistry, passwordProvider } from "../../src/identity/provi
 import { createSamlProvider, type SamlOptions } from "../../src/identity/saml/provider.ts";
 import { Browser, type Visit } from "./browser.ts";
 import { type SamlPerson, type SamlTestProvider, startSamlProvider } from "./saml-provider.ts";
-import { type Asked, encodeResponse, readAsked } from "./saml-xml.ts";
+import { type Asked, asText, encodeResponse, readAsked } from "./saml-xml.ts";
 import { createTestServer, type TestClient, type TestServer } from "./server.ts";
 
 /**
@@ -77,15 +77,13 @@ export interface SamlWorld {
 
 /** The fields and the address of the form in `page`. */
 export function formIn(page: string): { action: string; fields: Record<string, string> } {
-  const unescape = (text: string) =>
-    text.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
   const action = /<form method="post" action="([^"]*)"/.exec(page)?.[1];
   if (action === undefined) throw new Error("The page posts nothing.");
   const fields: Record<string, string> = {};
   for (const [, name = "", value = ""] of page.matchAll(/name="([^"]*)" value="([^"]*)"/g)) {
-    fields[name] = unescape(value);
+    fields[name] = asText(value);
   }
-  return { action: unescape(action), fields };
+  return { action: asText(action), fields };
 }
 
 export const samlPerson = (

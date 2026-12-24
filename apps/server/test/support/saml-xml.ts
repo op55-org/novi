@@ -232,7 +232,7 @@ export const signingWith = (key: SamlKey, changes: Partial<Signing> = {}): Signi
 });
 
 /** The signature over `text`, by the method named `algorithm`, whatever Novi thinks of it. */
-function valueOf(text: string, { key, signature }: Signing): Buffer {
+function signatureValue(text: string, { key, signature }: Signing): Buffer {
   const data = Buffer.from(text);
   const { privateKey } = key;
   switch (signature) {
@@ -282,7 +282,10 @@ export function referenceXml(text: string, uri: string, signing: Signing): strin
 export function signatureOver(references: string, signing: Signing): string {
   const info = `<ds:CanonicalizationMethod${attributes({ Algorithm: signing.canonicalization })}></ds:CanonicalizationMethod><ds:SignatureMethod${attributes({ Algorithm: signing.signature })}></ds:SignatureMethod>${references}`;
   // By itself, as it is signed, the element declares the prefix it uses.
-  const value = valueOf(`<ds:SignedInfo xmlns:ds="${DSIG}">${info}</ds:SignedInfo>`, signing);
+  const value = signatureValue(
+    `<ds:SignedInfo xmlns:ds="${DSIG}">${info}</ds:SignedInfo>`,
+    signing,
+  );
   const keyInfo = signing.keyInfo === null ? "" : `<ds:KeyInfo>${signing.keyInfo}</ds:KeyInfo>`;
   return `<ds:Signature xmlns:ds="${DSIG}"><ds:SignedInfo>${info}</ds:SignedInfo><ds:SignatureValue>${value.toString("base64")}</ds:SignatureValue>${keyInfo}</ds:Signature>`;
 }
@@ -329,18 +332,19 @@ export interface Asked {
   xml: string;
 }
 
+/** Text as it was before Novi escaped it for a document or a page. */
+export const asText = (escaped: string): string =>
+  escaped.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
+
 export function readAsked(address: string): Asked {
   const { searchParams } = new URL(address);
   const xml = inflateRawSync(Buffer.from(searchParams.get("SAMLRequest") ?? "", "base64")).toString(
     "utf8",
   );
-  const unescape = (text: string) =>
-    text.replace(/&#(\d+);/g, (_, code: string) => String.fromCharCode(Number(code)));
-  const attribute = (name: string) =>
-    unescape(new RegExp(` ${name}="([^"]*)"`).exec(xml)?.[1] ?? "");
+  const attribute = (name: string) => asText(new RegExp(` ${name}="([^"]*)"`).exec(xml)?.[1] ?? "");
   return {
     id: attribute("ID"),
-    issuer: unescape(/<saml:Issuer>([^<]*)</.exec(xml)?.[1] ?? ""),
+    issuer: asText(/<saml:Issuer>([^<]*)</.exec(xml)?.[1] ?? ""),
     callback: attribute("AssertionConsumerServiceURL"),
     destination: attribute("Destination"),
     relayState: searchParams.get("RelayState") ?? "",

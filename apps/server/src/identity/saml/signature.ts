@@ -210,4 +210,5 @@ function namesOther(signature: XmlElement, certificates: readonly Certificate[])
 }
 
 /** The signatures directly in `element`. */
-export const signaturesOf = (element: XmlElement): XmlElement[] => childrenOf(element, DSIG, "Signature");
+export const signaturesOf = (element: XmlElement): XmlElement[] =>
+  childrenOf(element, DSIG, "Signature");

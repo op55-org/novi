@@ -19,7 +19,7 @@ import {
 
 const patches = (api: FakeSignInNovi) => api.callsTo("PATCH", /^\/api\/v1\/sign-in-providers\//);
 const field = (name: string | RegExp) => screen.getByRole("textbox", { name });
-const valueOf = (name: string | RegExp) => (field(name) as HTMLInputElement).value;
+const shownIn = (name: string | RegExp) => (field(name) as HTMLInputElement).value;
 
 const saved = (api: FakeSignInNovi, changes: Partial<StoredProvider> = {}) =>
   api.addProvider({
@@ -48,10 +48,10 @@ describe("adding a SAML provider", () => {
   it("shows both addresses to register, each with its own copy button", async () => {
     openApp("/admin/sign-in/new?type=saml", new FakeSignInNovi());
     await screen.findByRole("textbox", { name: "Assertion consumer service address" });
-    expect(valueOf("Assertion consumer service address")).toBe(
+    expect(shownIn("Assertion consumer service address")).toBe(
       "https://novi.example.com/auth/saml/callback",
     );
-    expect(valueOf("Entity ID, and metadata address")).toBe(
+    expect(shownIn("Entity ID, and metadata address")).toBe(
       "https://novi.example.com/auth/saml/metadata",
     );
     for (const name of [
@@ -86,9 +86,9 @@ describe("adding a SAML provider", () => {
       settings: { source: "address", metadataUrl: SAML_METADATA.address, startsThere: false },
     });
     expect(await screen.findByRole("textbox", { name: /^Sign-on address/ })).toBeTruthy();
-    expect(valueOf(/^Sign-on address/)).toBe(SAML_METADATA.says.signOnUrl);
-    expect(valueOf(/^Issuer/)).toBe(SAML_METADATA.says.issuer);
-    expect(valueOf(/^Signing certificate/)).toBe(CERTIFICATE);
+    expect(shownIn(/^Sign-on address/)).toBe(SAML_METADATA.says.signOnUrl);
+    expect(shownIn(/^Issuer/)).toBe(SAML_METADATA.says.issuer);
+    expect(shownIn(/^Signing certificate/)).toBe(CERTIFICATE);
     expect(screen.queryByRole("textbox", { name: /^Metadata address/ })).toBeNull();
   });
 
@@ -135,8 +135,8 @@ describe("a SAML provider's page", () => {
     await user.type(field(/^Name/), " SSO");
     held.end();
     // What was read replaces the way it was read; the name typed since is still to be saved.
-    await waitFor(() => expect(valueOf(/^Signing certificate/)).toBe(CERTIFICATE));
-    expect(valueOf(/^Name/)).toBe("Acme SSO");
+    await waitFor(() => expect(shownIn(/^Signing certificate/)).toBe(CERTIFICATE));
+    expect(shownIn(/^Name/)).toBe("Acme SSO");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(patches(api)).toHaveLength(2));
     expect(patches(api)[1]?.body).toEqual({ revision: 2, name: "Acme SSO" });
@@ -166,6 +166,6 @@ describe("a SAML provider's page", () => {
     await user.type(issuer, "/other");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText(/as who its issuer says, so it does not change/)).toBeTruthy();
-    expect(valueOf(/^Issuer/)).toBe(`${SAML_METADATA.says.issuer}/other`);
+    expect(shownIn(/^Issuer/)).toBe(`${SAML_METADATA.says.issuer}/other`);
   });
 });

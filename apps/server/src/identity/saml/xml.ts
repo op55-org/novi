@@ -1,4 +1,4 @@
-import { DOMParser, type XmlElement, type XmlNode } from "./library.ts";
+import { DOMParser, type XmlElement } from "./library.ts";
 
 /**
  * Reading XML that came from elsewhere: SAML responses, and what identity
