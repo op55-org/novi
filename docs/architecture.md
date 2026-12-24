@@ -6570,6 +6570,14 @@ person may do (`access/agent-scopes.ts`).
   page, and a provider's callback are therefore the three paths that say
   `Cross-Origin-Opener-Policy: unsafe-none`; every other says `same-origin`,
   which would part that window from the app. None of them can be framed.
+  Only the page is a document, and whoever opened its window can close it
+  or send it elsewhere while it lives, and read nothing in it. That document
+  holds the question and the sign-in that comes before it, and nothing else
+  of Novi: every other page is opened from it as a document of its own
+  (`guardDocument`, `app/guard.ts`), which the server parts from the app.
+- **Allow** does nothing for a second after the page appears or its window
+  is returned to, so the second click of a double click that began on
+  another site's window does not land on it.
 
 **The code** (`agent_codes`) is for one app, address, challenge, resource,
 and set of choices, once, within 60 seconds on the database's clock. It is

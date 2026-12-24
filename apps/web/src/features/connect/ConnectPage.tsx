@@ -17,6 +17,7 @@ import {
 } from "../account/choices.tsx";
 import { AuthFrame } from "../auth/AuthLayout.tsx";
 import { goAway } from "../auth/away.ts";
+import { ALLOW_WAIT_MS, useSettled } from "./settled.ts";
 
 /**
  * Where a person answers an app that asks to connect: which app, where the
@@ -167,6 +168,7 @@ function Question({
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
   const busy = answer.busy || leaving;
+  const { settled, isSettled } = useSettled(ALLOW_WAIT_MS);
 
   const send = (which: "allow" | "decline") => {
     if (busy) return;
@@ -186,6 +188,7 @@ function Question({
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (!isSettled()) return;
     setTried(true);
     if (!choicesMade(choices) || proof.missing) return;
     send("allow");
@@ -234,6 +237,8 @@ function Question({
           <Button
             type="submit"
             variant="primary"
+            // Not `disabled`, which would take the focus of whoever returns to the window on it.
+            aria-disabled={!settled || undefined}
             loading={busy && given === "allow"}
             disabled={busy && given !== "allow"}
           >

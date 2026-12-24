@@ -15,6 +15,11 @@ import { openTab, signIn } from "./harness.tsx";
  */
 
 vi.mock("../../src/features/auth/away.ts", () => ({ goAway: vi.fn(() => true) }));
+// That Allow waits a moment is tested in `connect-window.test.tsx`; here it answers at once.
+vi.mock("../../src/features/connect/settled.ts", async (original) => ({
+  ...(await original<typeof import("../../src/features/connect/settled.ts")>()),
+  ALLOW_WAIT_MS: 0,
+}));
 
 beforeEach(() => {
   sessionStorage.clear();

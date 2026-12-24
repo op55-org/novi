@@ -25,7 +25,7 @@ import { CollectionPage } from "../features/collections/CollectionPage.tsx";
 import { TrashPage } from "../features/collections/TrashPage.tsx";
 import { HomePage } from "../features/home/HomePage.tsx";
 import { AdminHomePage } from "../features/placeholders/Placeholders.tsx";
-import { guardSignedIn, guardSignedOut } from "./guard.ts";
+import { guardDocument, guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
@@ -47,9 +47,12 @@ export interface RouterContext {
   keep: KeptWork;
   /** Who the page holds things for, and starting clean when that changes (see `session.ts`). */
   session: Session;
+  /** The path the browser loaded this document at, whatever the address says since. */
+  loadedAt: string;
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
+  beforeLoad: ({ context, location, preload }) => guardDocument(context, location, preload),
   component: Outlet,
   errorComponent: RootError,
   notFoundComponent: () => <NotFoundPage standalone />,
