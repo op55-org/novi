@@ -1,4 +1,4 @@
-import type { BaseMap, ClickedValue, Json, ResultSet } from "@novi/core";
+import type { BaseMap, ClickedValue, Json, ResultSet, TimeUnit } from "@novi/core";
 import type { ChartConfig, ItemTarget } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "./columns.ts";
@@ -302,6 +302,12 @@ export interface MarkInfo {
   /** The result columns its items stand for: groupings first, then measures. */
   dimensions: readonly string[];
   measures: readonly string[];
+  /**
+   * The unit a time among `dimensions` is drawn by, where its column holds
+   * finer times: an item stands for the whole period its rows are in (a
+   * calendar's day, of orders by the hour), not for their own times.
+   */
+  drawnBy?: Readonly<Record<string, TimeUnit>> | undefined;
   /**
    * For marks that reshaped the data in a way Herceg's click cannot
    * describe: the values an item stands for, or undefined to read it as

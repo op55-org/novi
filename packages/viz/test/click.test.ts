@@ -97,6 +97,41 @@ describe("clickedValues", () => {
     ]);
   });
 
+  it("reads an item of a time drawn by a coarser unit as that whole period, however it was found", async () => {
+    // Orders by the hour in Berlin, over the day of 23 hours its summer time starts on.
+    const hours = fixtures.periods({ year: 2026, month: 3, day: 28 }, 60, "hour", BERLIN);
+    const result = fixtures.makeResult(
+      [
+        { name: "hour", baseType: "datetime", unit: "hour" },
+        { name: "count", baseType: "integer", kind: "aggregation", additive: true },
+      ],
+      hours.map((hour, index) => [hour, index]),
+      { timeZone: BERLIN },
+    );
+    const line = chart((await draw("line", result, {}, staticBerlin())).drawing);
+    const mark = line.marks.line;
+    if (!mark) throw new Error("no line mark");
+    const drawing: ChartDrawing = {
+      ...line,
+      marks: { line: { ...mark, drawnBy: { hour: "day" } } },
+    };
+    const day = zonedToEpoch({ year: 2026, month: 3, day: 29 }, BERLIN);
+    const next = zonedToEpoch({ year: 2026, month: 3, day: 30 }, BERLIN);
+    expect(next - day).toBe(23 * 3_600_000);
+    const range = { column: "hour", from: day, to: next };
+    // One of its hours; several, which share the day and nothing finer.
+    const one = itemClick(mark.table, { markId: "line", row: 30, groups: [] });
+    expect(clickedValues(one, { result, drawing })).toEqual([
+      range,
+      { column: "count", value: 30 },
+    ]);
+    const several = itemClick(mark.table, { markId: "line", groups: [], positions: [24, 30, 46] });
+    expect(clickedValues(several, { result, drawing })).toEqual([range]);
+    // Hours of two days share no day.
+    const across = itemClick(mark.table, { markId: "line", groups: [], positions: [23, 24] });
+    expect(clickedValues(across, { result, drawing })).toEqual([]);
+  });
+
   it("reads a pie slice as its category, and an Other slice as nothing", async () => {
     const result = fixtures.revenueByCategory();
     const drawing = chart((await draw("pie", result)).drawing);

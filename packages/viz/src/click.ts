@@ -5,6 +5,7 @@ import {
   type ClickedValue,
   type ResultColumn,
   type ResultSet,
+  startOf,
   valueAt,
 } from "@novi/core";
 import { type ChartMark, type ItemTarget, type ProvenanceGroup, referenceOf } from "herceg";
@@ -175,6 +176,23 @@ function itemValues(
     seen.add(value.column);
     out.push(value);
   };
+  // A grouping's value at a row of the mark's table: a time drawn by a
+  // coarser unit than its column's, where that period starts.
+  const placeOf = (name: string, row: number) => {
+    const value = readField(mark.table, name, row);
+    const unit = mark.drawnBy?.[name];
+    return unit !== undefined && typeof value === "number"
+      ? startOf(value, unit, result.timeZone)
+      : value;
+  };
+  const standsFor = (column: ResultColumn, value: string | number | null) => {
+    const unit = mark.drawnBy?.[column.name];
+    return fromValue(
+      unit === undefined ? column : { ...column, unit },
+      exactly(result, column, fromKey(value)),
+      result.timeZone,
+    );
+  };
   // What Herceg says the item groups by, where it is one of the mark's groupings.
   for (const group of target.provenance?.groups ?? []) {
     if (!mark.dimensions.includes(group.field)) continue;
@@ -204,23 +222,16 @@ function itemValues(
     // Keep only dimensions common to all of them.
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      const value = readField(mark.table, name, positions[0] ?? 0);
-      if (column && positions.every((at) => Object.is(readField(mark.table, name, at), value))) {
-        add(fromValue(column, exactly(result, column, fromKey(value)), result.timeZone));
+      const value = placeOf(name, positions[0] ?? 0);
+      if (column && positions.every((at) => Object.is(placeOf(name, at), value))) {
+        add(standsFor(column, value));
       }
     }
   }
   if (row !== undefined) {
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      if (column)
-        add(
-          fromValue(
-            column,
-            exactly(result, column, fromKey(readField(mark.table, name, row))),
-            result.timeZone,
-          ),
-        );
+      if (column) add(standsFor(column, placeOf(name, row)));
     }
     const members = mark.members?.[row];
     if (mark.filled?.[row] || (members && members.length !== 1)) return out;

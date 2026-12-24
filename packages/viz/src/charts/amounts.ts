@@ -1,4 +1,4 @@
-import { category, table } from "herceg";
+import { category, table, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "../columns.ts";
 import type { BuildInput } from "../contracts.ts";
@@ -25,18 +25,26 @@ export interface Part {
   amount: string | null;
 }
 
-/** Combine amounts before placing them. A cell with no finite values stays empty. */
+/**
+ * Combine amounts before placing them: the rows alike in every field of
+ * `by`, or those it gives one key (a time's day). A cell with no finite
+ * values stays empty.
+ */
 export function partsOf(
   input: BuildInput<unknown>,
   source: HercegTable,
-  by: readonly string[],
+  by: readonly string[] | ((row: number) => string | number),
   field: string,
 ): Part[] {
   const amount = amountsOf(input.result, field);
-  const groups = new Map<string, Part>();
+  const groups = new Map<string | number, Part>();
   const values = source.numbers(field);
+  const keyOf =
+    typeof by === "function"
+      ? by
+      : (row: number) => JSON.stringify(by.map((name) => source.value(name, row)));
   for (let row = 0; row < source.length; row++) {
-    const key = JSON.stringify(by.map((name) => source.value(name, row)));
+    const key = keyOf(row);
     let group = groups.get(key);
     if (!group) {
       group = { rows: [], amount: null };
@@ -49,7 +57,11 @@ export function partsOf(
   return [...groups.values()];
 }
 
-/** One row per mark, with its input rows and the written amount separate from its coordinate. */
+/**
+ * One row per mark, with its input rows and the written amount separate
+ * from its coordinate. The first field of `by` holds each part's own value
+ * in place of its rows', where `names` or `times` give one.
+ */
 export function summedRows(
   input: BuildInput<unknown>,
   source: HercegTable,
@@ -59,6 +71,7 @@ export function summedRows(
   options?: {
     parts?: Part[];
     names?: string[];
+    times?: readonly number[];
     shares?: "whole" | "first" | "largest";
   },
 ) {
@@ -67,6 +80,7 @@ export function summedRows(
   const columns = columnsOf(source, first, by);
   const name = by[0] ?? "";
   if (options?.names) columns[name] = category(options.names);
+  if (options?.times) columns[name] = time(Float64Array.from(options.times));
   const totals = parts.map((part) => part.amount);
   const { values } = exactColumn(totals, totals.length);
   columns[measure.name] = values;
