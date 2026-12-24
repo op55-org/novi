@@ -10,9 +10,25 @@ import { checkStatement } from "../../statement-gate.ts";
  *
  * T-SQL needs no semicolon between statements (`SELECT 1 DROP TABLE t` is
  * two), so a statement that starts with `SELECT` may hold another anywhere.
- * What can start one that writes, or changes the session or the server, is
- * a reserved word, which no unquoted name can be: each is refused wherever
- * it stands outside quotes.
+ * Almost every word that can start one which writes, or changes the session
+ * or the server, is reserved, which no unquoted name can be: each is
+ * refused wherever it stands outside quotes.
+ *
+ * Five statements start with a word that is not reserved: `RECEIVE`,
+ * `SEND`, `MOVE CONVERSATION`, `GET CONVERSATION GROUP`, and `THROW`. Each
+ * one's page in Microsoft's reference says that the statement before it
+ * must end with a semicolon, and text with one is two statements, which are
+ * refused. Without it the words are names to this check, and the server's
+ * to refuse: it reads `SELECT 1 RECEIVE TOP (1) * FROM q` as a column named
+ * RECEIVE and then an error. `END CONVERSATION` starts with a reserved word
+ * that a `CASE` ends with, and its page asks for no semicolon before it, so
+ * the two words together are refused.
+ *
+ * What a statement reads is the account's to limit: other databases and
+ * linked servers by their tables' names, as this check takes any name. It
+ * refuses what reads through text of its own, which nothing here can check
+ * and which may run where the run's transaction does not reach
+ * (`OPENQUERY`, `OPENDATASOURCE`, `OPENROWSET`).
  */
 
 /** The first word of a statement that reads; of one that starts with `WITH`, the first after its parts. */
@@ -34,7 +50,9 @@ const WRITES = [
   "DECLARE",
   "DELETE",
   "DENY",
+  "DISK",
   "DROP",
+  "DUMP",
   "EXEC",
   "EXECUTE",
   "GOTO",
@@ -42,6 +60,7 @@ const WRITES = [
   "IF",
   "INSERT",
   "KILL",
+  "LOAD",
   "MERGE",
   "OPEN",
   "PRINT",
@@ -67,8 +86,15 @@ const WRITES = [
   "WRITETEXT",
 ];
 
-const OUTSIDE =
-  "reads files or other servers, past what this data source's connection says. Query a table or a view of this database instead.";
+const BY_NAME =
+  "Novi can neither check that text nor undo what it does. Query the other server's table by its name, as in server.database.schema.table, or a view of it.";
+/** What reads through text of its own, and what it does with it. */
+const OUTSIDE: Readonly<Record<string, string>> = {
+  OPENQUERY: `OPENQUERY runs a query of its own on another server. ${BY_NAME}`,
+  OPENDATASOURCE: `OPENDATASOURCE connects to another server with settings of its own. ${BY_NAME}`,
+  OPENROWSET:
+    "OPENROWSET reads a file, or another server with a connection and a query of its own. Novi can neither check those nor undo what they do. Query a table or a view of this database instead.",
+};
 const LOCKS =
   "keeps everyone else from the rows until the query ends. Remove the table hint: Novi only reads.";
 
@@ -84,8 +110,8 @@ const REFUSED: ReadonlyMap<string, () => NoviError> = new Map([
         "Novi does not run SELECT ... INTO: it creates a table. Remove the INTO clause.",
       ),
   ] as const,
-  ...["OPENROWSET", "OPENQUERY", "OPENDATASOURCE"].map(
-    (word) => [word, () => new NoviError("invalid-query", `${word} ${OUTSIDE}`)] as const,
+  ...Object.entries(OUTSIDE).map(
+    ([word, message]) => [word, () => new NoviError("invalid-query", message)] as const,
   ),
   ...["TABLOCKX", "XLOCK", "UPDLOCK"].map(
     (word) => [word, () => new NoviError("invalid-query", `${word} ${LOCKS}`)] as const,
@@ -135,6 +161,12 @@ function checkTokens(tokens: readonly Token[]): void {
       return;
     }
     if (token.kind !== "word") return;
+    if (token.text === "END" && next?.text === "CONVERSATION") {
+      throw new NoviError(
+        "invalid-query",
+        "END CONVERSATION ends a conversation of Service Broker's, and Novi only reads. For a column of that name, write [conversation].",
+      );
+    }
     if (token.text === "NEXT" && next?.text === "VALUE" && tokens[index + 2]?.text === "FOR") {
       throw notReadOnly("NEXT VALUE FOR takes a number from a sequence, which");
     }
