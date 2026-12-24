@@ -269,6 +269,53 @@ describe("drills", () => {
     }
   });
 
+  it("filter a range of several buckets by them all where it is not a range of instants every engine reads", () => {
+    const hour = call("time-bucket", [col("created_at")], { unit: "hour" });
+    const hours = ordersQuery({
+      breakouts: [{ name: "hour", expr: hour }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    });
+    const behind = (from: string, to: string, timeZone: string) =>
+      drills(hours, [{ column: "hour", from: Date.parse(from), to: Date.parse(to) }], metadata, {
+        timeZone,
+      }).find((drill) => drill.kind === "underlying")?.query;
+    const between = (from: string, to: string) => [
+      call("and", [
+        call(">=", [hour, lit(from, "datetime")]),
+        call("<", [hour, lit(to, "datetime")]),
+      ]),
+    ];
+    // A day of hours that starts before every engine reads Berlin's clock.
+    const [start, end] = ["1969-12-31T23:00:00.000Z", "1970-01-01T23:00:00.000Z"];
+    const early = behind(start, end, "Europe/Berlin");
+    expect(early?.stages[0]?.filters).toEqual(between(start, end));
+    valid(early);
+    // St. John's clocks went back from 00:01 to 23:01 on November 7, 2010: the day before
+    // ends across the change, where the readings of its last hour come twice.
+    const [sixth, seventh] = ["2010-11-06T02:30:00.000Z", "2010-11-07T02:30:00.000Z"];
+    const back = behind(sixth, seventh, "America/St_Johns");
+    expect(back?.stages[0]?.filters).toEqual(between(sixth, seventh));
+    // What it zooms into is named as several.
+    expect(
+      drills(
+        hours,
+        [{ column: "hour", from: Date.parse(start), to: Date.parse(end) }],
+        metadata,
+        { timeZone: "Europe/Berlin" },
+      ).find((drill) => drill.kind === "zoom")?.label,
+    ).toBe("See these hours by minute");
+    // A day of hours away from both is the instants of the day.
+    expect(
+      behind("2026-03-07T23:00:00Z", "2026-03-08T23:00:00Z", "Europe/Berlin")?.stages[0]?.filters,
+    ).toEqual([
+      call("time-range", [
+        col("created_at"),
+        lit("2026-03-07T23:00:00.000Z", "datetime"),
+        lit("2026-03-08T23:00:00.000Z", "datetime"),
+      ]),
+    ]);
+  });
+
   it("narrow the question's own range to a clicked bucket written as a range, and keep it beside one written as the bucket", () => {
     const winter = call("time-range", [
       col("created_at"),

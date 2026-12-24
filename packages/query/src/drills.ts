@@ -12,6 +12,8 @@ import type {
 } from "@novi/core";
 import {
   binRange,
+  bucketEdgeIsExact,
+  bucketEnd,
   bucketIsSpan,
   call,
   isDateOnly,
@@ -336,6 +338,12 @@ function isField(expr: Expr): boolean {
   );
 }
 
+/** Whether a range is of several buckets: a brush's across them, or a day's drawn of a result of hours. */
+const ofSeveral = (clicked: ClickedValue, unit: TimeUnit, timeZone: string): boolean =>
+  "from" in clicked &&
+  typeof clicked.from === "number" &&
+  clicked.to !== bucketEnd(clicked.from, unit, timeZone);
+
 /**
  * The condition a click puts on its column: equal to the value, or inside
  * the range. `timeZone` is the zone the clicked result's buckets were cut in.
@@ -356,24 +364,32 @@ function condition(
     const value = valueConstant(entry.value, click.column.baseType);
     return value ? call("=", [expr, value]) : undefined;
   }
-  // A range stands for a bin or a bucket: compare what was binned or truncated,
-  // where the range holds exactly the bucket's rows; otherwise the bucket
+  // A range stands for a bin or for buckets: compare what was binned or truncated,
+  // where the range holds exactly the buckets' rows; otherwise the bucket
   // itself. A bucket reaching outside the instants every engine reads in a
   // zone is missing for some of them there, so it is compared itself too.
   const bucket = expr.type === "call" && expr.fn === "time-bucket" ? expr : undefined;
   const unit = bucket?.options?.unit as TimeUnit | undefined;
   const [first, last] = ZONED_EVERYWHERE;
-  if (
-    bucket !== undefined &&
-    unit !== undefined &&
-    typeof entry.from === "number" &&
-    (!bucketIsSpan(entry.from, unit, timeZone) ||
-      (timeZone !== "UTC" &&
-        unit !== "minute" &&
-        (entry.from < first || (typeof entry.to === "number" && entry.to > last + 1))))
-  ) {
-    const start = valueConstant(entry.from, "datetime");
-    return start ? call("=", [bucket, start]) : undefined;
+  if (bucket !== undefined && unit !== undefined && typeof entry.from === "number") {
+    const { to } = entry;
+    const several = typeof to === "number" && ofSeveral(entry, unit, timeZone);
+    const instants =
+      bucketIsSpan(entry.from, unit, timeZone) &&
+      (!several || bucketEdgeIsExact(to, unit, timeZone));
+    const outside =
+      timeZone !== "UTC" &&
+      unit !== "minute" &&
+      (entry.from < first || (typeof to === "number" && to > last + 1));
+    if (!instants || outside) {
+      const start = valueConstant(entry.from, "datetime");
+      if (!start) return undefined;
+      if (!several) return call("=", [bucket, start]);
+      const end = valueConstant(to, "datetime");
+      return end
+        ? call("and", [call(">=", [bucket, start]), call("<", [bucket, end])])
+        : undefined;
+    }
   }
   const inner =
     expr.type === "call" && (expr.fn === "bin" || expr.fn === "time-bucket")
@@ -640,7 +656,10 @@ function zoomDrill(
     const next = unit ? FINER[unit] : undefined;
     if (!unit || !next) return undefined;
     finer = { ...expr, options: { ...expr.options, unit: next } };
-    label = `See this ${UNIT_WORDS[unit].one} by ${UNIT_WORDS[next].one}`;
+    const these = ofSeveral(click.clicked, unit, timeZone)
+      ? `these ${UNIT_WORDS[unit].many}`
+      : `this ${UNIT_WORDS[unit].one}`;
+    label = `See ${these} by ${UNIT_WORDS[next].one}`;
   } else if (expr.fn === "bin" && click.column.binning) {
     const width = click.column.binning.width / 10;
     finer = {
