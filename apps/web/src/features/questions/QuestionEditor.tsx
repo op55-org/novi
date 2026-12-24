@@ -923,8 +923,7 @@ export function QuestionEditor({
     ...apiQuery(collectionRoutes.get, { params: { id: startedIn ?? "" } }),
     enabled: question === null && startedIn !== undefined,
   });
-  const startedPlace =
-    !started.isError && started.data?.actions.edit ? started.data.id : undefined;
+  const startedPlace = !started.isError && started.data?.actions.edit ? started.data.id : undefined;
   // How many questions are built on this one, asked when the person is about to trash it.
   const dependents = useQuery({
     ...apiQuery(questionRoutes.dependents, { params: { id: question?.id ?? "" } }),

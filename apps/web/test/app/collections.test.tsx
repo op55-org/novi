@@ -51,16 +51,16 @@ describe("a question started from a collection's page", () => {
     return (tab.app.location().search as { collection?: string }).collection;
   }
 
-  it.each([
-    "page",
-    "sidebar",
-  ] as const)("remembers the collection, from New in the %s", async (from) => {
-    const user = userEvent.setup();
-    const { api, sales } = office();
-    const tab = openTab(api, `/collection/${sales}`);
-    await tab.page().findByRole("heading", { name: "Sales" });
-    expect(await start(user, tab, from)).toBe(sales);
-  });
+  it.each(["page", "sidebar"] as const)(
+    "remembers the collection, from New in the %s",
+    async (from) => {
+      const user = userEvent.setup();
+      const { api, sales } = office();
+      const tab = openTab(api, `/collection/${sales}`);
+      await tab.page().findByRole("heading", { name: "Sales" });
+      expect(await start(user, tab, from)).toBe(sales);
+    },
+  );
 
   it("remembers it from the palette", async () => {
     const user = userEvent.setup();

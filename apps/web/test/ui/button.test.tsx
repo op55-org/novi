@@ -67,31 +67,30 @@ describe("Button", () => {
     expect(document.activeElement).toBe(button);
   });
 
-  it.each([
-    "primary",
-    "secondary",
-    "quiet",
-    "danger",
-  ] as const)("looks no different under the pointer or pressed while a %s one is off or working", (variant) => {
-    for (const force of ["hover", "active"] as const) {
-      const { container } = render(
-        <>
-          <Button variant={variant} data-force={force}>
-            On
-          </Button>
-          <Button variant={variant} data-force={force} disabled>
-            Off
-          </Button>
-          <Button variant={variant} data-force={force} loading>
-            Working
-          </Button>
-        </>,
-      );
-      const [on, off, working] = container.querySelectorAll("button");
-      const lit = (button: Element | undefined) => answers.filter((rule) => button?.matches(rule));
-      expect(lit(on)).toHaveLength(1);
-      expect(lit(off)).toEqual([]);
-      expect(lit(working)).toEqual([]);
-    }
-  });
+  it.each(["primary", "secondary", "quiet", "danger"] as const)(
+    "looks no different under the pointer or pressed while a %s one is off or working",
+    (variant) => {
+      for (const force of ["hover", "active"] as const) {
+        const { container } = render(
+          <>
+            <Button variant={variant} data-force={force}>
+              On
+            </Button>
+            <Button variant={variant} data-force={force} disabled>
+              Off
+            </Button>
+            <Button variant={variant} data-force={force} loading>
+              Working
+            </Button>
+          </>,
+        );
+        const [on, off, working] = container.querySelectorAll("button");
+        const lit = (button: Element | undefined) =>
+          answers.filter((rule) => button?.matches(rule));
+        expect(lit(on)).toHaveLength(1);
+        expect(lit(off)).toEqual([]);
+        expect(lit(working)).toEqual([]);
+      }
+    },
+  );
 });

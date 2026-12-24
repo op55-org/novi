@@ -151,7 +151,9 @@ describe("a question's description", () => {
     api.saveAsSomeoneElse(ID, { description: "Theirs" });
     await user.tab();
     const choice = await screen.findByRole("dialog", { name: THEIRS_FIRST });
-    expect(changedRows(choice)).toEqual([{ label: "Description", yours: "Mine", theirs: "Theirs" }]);
+    expect(changedRows(choice)).toEqual([
+      { label: "Description", yours: "Mine", theirs: "Theirs" },
+    ]);
     expect(api.questions.get(ID)?.description).toBe("Theirs");
     await user.click(
       within(choice).getByRole("button", { name: "Keep my changes on top of theirs" }),
@@ -179,8 +181,7 @@ describe("a question's description", () => {
     const api = shop(null);
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    const restarting = () =>
-      refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+    const restarting = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
     api.wire.interrupt("PATCH", PATCH, restarting);
     const add = await offered(user, "Add a description");
     if (!add) throw new Error("The menu does not offer a description.");

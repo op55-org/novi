@@ -95,26 +95,26 @@ describe("a question started in a collection", () => {
     });
   });
 
-  it.each([
-    "the person may only look at",
-    "that is not there for them",
-  ])("offers the person's own in place of a collection %s", async (which) => {
-    const user = userEvent.setup();
-    const api = new FakeQuestionApi();
-    api.collections = api.collections.flatMap((node) => {
-      if (node.id !== OTHER_COLLECTION_ID) return [node];
-      return which === "that is not there for them" ? [] : [{ ...node, canEdit: false }];
-    });
-    openQuestion(api, IN_SALES);
-    const dialog = await toSave(user);
-    await waitFor(() =>
-      expect(
-        api.callsTo("GET", new RegExp(`/collections/${OTHER_COLLECTION_ID}$`)),
-      ).not.toHaveLength(0),
-    );
-    expect(place(dialog).textContent).toContain("My items");
-    await user.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.created).toHaveLength(1));
-    expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
-  });
+  it.each(["the person may only look at", "that is not there for them"])(
+    "offers the person's own in place of a collection %s",
+    async (which) => {
+      const user = userEvent.setup();
+      const api = new FakeQuestionApi();
+      api.collections = api.collections.flatMap((node) => {
+        if (node.id !== OTHER_COLLECTION_ID) return [node];
+        return which === "that is not there for them" ? [] : [{ ...node, canEdit: false }];
+      });
+      openQuestion(api, IN_SALES);
+      const dialog = await toSave(user);
+      await waitFor(() =>
+        expect(
+          api.callsTo("GET", new RegExp(`/collections/${OTHER_COLLECTION_ID}$`)),
+        ).not.toHaveLength(0),
+      );
+      expect(place(dialog).textContent).toContain("My items");
+      await user.click(within(dialog).getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.created).toHaveLength(1));
+      expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
+    },
+  );
 });

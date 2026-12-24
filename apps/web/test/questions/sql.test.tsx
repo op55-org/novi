@@ -11,12 +11,7 @@ import { ENGINES } from "../admin/engines.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
-import {
-  FakeQuestionApi,
-  OTHER_COLLECTION_ID,
-  openQuestion,
-  savedQuestion,
-} from "./harness.tsx";
+import { FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
  * Writing SQL on the question page, as a person does it: the editor, Run,

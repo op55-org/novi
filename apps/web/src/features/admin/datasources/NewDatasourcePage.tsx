@@ -90,8 +90,7 @@ function WithStatus({ engine, children }: { engine: Engine; children: ReactNode 
   if (!engine.experimental) return children;
   return (
     <span className="ds-engine-status">
-      <span className="ds-engine-status__name">{children}</span>{" "}
-      <Badge>{t("Experimental")}</Badge>
+      <span className="ds-engine-status__name">{children}</span> <Badge>{t("Experimental")}</Badge>
     </span>
   );
 }

@@ -410,13 +410,7 @@ describe("Dialog", () => {
 });
 
 describe("CommandPalette", () => {
-  function Palette({
-    commands,
-    searches,
-  }: {
-    commands: Command[];
-    searches?: CommandSearch[];
-  }) {
+  function Palette({ commands, searches }: { commands: Command[]; searches?: CommandSearch[] }) {
     const [open, setOpen] = useState(false);
     useCommandPaletteShortcut(setOpen);
     return (

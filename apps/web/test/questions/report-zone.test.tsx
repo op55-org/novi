@@ -30,9 +30,7 @@ describe("a filter on a time of day", () => {
       ID,
       savedQuestion(ID, "Early orders", {
         ...ordersQuery(),
-        stages: [
-          { filters: [since], aggregations: [{ name: "count", expr: call("count", []) }] },
-        ],
+        stages: [{ filters: [since], aggregations: [{ name: "count", expr: call("count", []) }] }],
       }),
     );
     api.answer = () => ({
