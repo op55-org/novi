@@ -1,88 +1,172 @@
 # Signing in through a directory (LDAP), walked through against a running
 # server and the stand-in directory scripts/walkthroughs.mjs starts for it
 # (apps/server's test/support/ldap-serve.ts, which prints where it is, the
-# account Novi finds people with, and Cleo's password). It deletes the
-# provider it adds; Cleo's account stays.
+# account Novi finds people with, and its people's password). Each size has
+# people of its own there. It deletes the provider it adds; Cleo's account
+# and the group stay.
 
-# Adding it: no address to register, since nobody is sent away. A
-# certificate no authority known here signed is refused until its own is
-# given, and an unencrypted connection says what it means.
+# A group here for one of the directory's.
+/admin/sign-in
+  eval=(async () => { const made = await fetch("/api/v1/groups", { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ name: "Staff ${NOVI_WALKTHROUGH_SIZE}" }) }); if (!made.ok) throw new Error(`Making the group: ${made.status}`); })()
+  fits
+  shot=00-providers
+
+# Adding it: no address to register, since nobody is sent away, and hardly
+# a control that needs more than its label.
 /admin/sign-in/new
+  targets=design::.signin-kinds
+  shot=01-kinds
   click=role=link[name="LDAP"]
   expect=role=textbox[name=/^Server/]
   expect-none=role=textbox[name="Callback address"]
-  shot=01-new
+  eval=(() => { const told = [...document.querySelectorAll(".signin-form :is(.ui-field__help, .ui-choice__description)")].filter((each) => each.checkVisibility()).length; if (told > 2) throw new Error(`${told} controls of the form explain themselves.`); })()
+  targets=design::.signin-form
+  fits
+  shot=02-new
   click=role=radio[name=/^Not encrypted/]
   expect=text=can read everyone's password
   click=role=radio[name="TLS from the start"]
   fill=role=textbox[name=/^Name/]::Example directory
   fill=role=textbox[name=/^Server/]::127.0.0.1
   fill=role=textbox[name="Account"]::${NOVI_WALKTHROUGH_LDAP_ACCOUNT}
-  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_ACCOUNT_PASSWORD}
+  fill=css=input[type="password"]::not its password
   fill=role=textbox[name="Search base"]::${NOVI_WALKTHROUGH_LDAP_PEOPLE}
   click=role=radio[name="Groups that list the person"]
   fill=role=textbox[name="Group search base"]::${NOVI_WALKTHROUGH_LDAP_GROUPS}
   click=role=switch[name="Include the groups those groups are in"]
   click=role=button[name="Advanced options"]
-  fill=role=spinbutton[name=/^Port/]::${NOVI_WALKTHROUGH_LDAP_PORT}
-  scroll=role=button[name="Check"]
-  shot=02-filled
+  targets=design::.signin-form
+  fits
+
+# What Check says is wrong, one thing after another: nothing listens there,
+# its certificate is one no authority known here signed, and it does not
+# take the password of Novi's account.
+  fill=role=spinbutton[name=/^Port/]::1
   click=role=button[name="Check"]
-  expect=text=/could not verify the certificate of 127\.0\.0\.1/
-  shot=03-not-trusted
+  expect=text=/could not connect to 127\.0\.0\.1 on port 1\. Check the server and the port/
+  scroll=css=.signin-form__result
+  shot=03-no-answer
+  fill=role=spinbutton[name=/^Port/]::${NOVI_WALKTHROUGH_LDAP_PORT}
+  click=role=button[name="Check"]
+  expect=text=/could not verify the certificate of 127\.0\.0\.1.*paste that authority's certificate under Advanced options/
+  scroll=css=.signin-form__result
+  shot=04-not-trusted
   fill=role=textbox[name=/^CA certificate/]::${NOVI_WALKTHROUGH_LDAP_CERTIFICATE}
   click=role=button[name="Check"]
+  expect=text=The directory does not take the account and password Novi finds people with. Check both.
+  scroll=css=.signin-form__result
+  shot=05-wrong-account
+  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_ACCOUNT_PASSWORD}
+  click=role=button[name="Check"]
   expect=text=Novi can use this provider
-  shot=04-checked
+  scroll=css=.signin-form__result
+  shot=06-checked
+
+# Added: the account's password is said to be saved, and neither the page
+# nor the server's answer holds it.
   click=role=button[name="Add provider"]
   expect=role=heading[name="Example directory"]
   expect=text=Saved. It is not shown.
-  shot=05-added
+  eval=(async () => { const secret = "${NOVI_WALKTHROUGH_LDAP_ACCOUNT_PASSWORD}"; const answer = await (await fetch(`/api/v1/sign-in-providers/${location.pathname.split("/").pop()}`)).text(); if (!answer.includes("Example directory")) throw new Error("The provider was not read."); const fields = [...document.querySelectorAll("input, textarea")].map((each) => each.value); if ([answer, document.documentElement.outerHTML, ...fields].some((each) => each.includes(secret))) throw new Error("The account's password came back."); })()
+  targets=design::.signin-form, .signin-trial, .ui-page-header
+  fits
+  shot=07-added
 
 # Who gets in, then trying it with a name and a password: a wrong one says
 # so to the administrator, and the right one shows who it is, the groups
-# they are in, one inside the other, and what Novi would do.
+# they are in, one inside the other, and what Novi would do. One of the
+# groups is mapped from there, and the next trial counts it.
   click=role=radio[name="Anyone Example directory signs in"]
   click=role=button[name="Save changes"]
   expect=role=button[name="Save changes"][disabled]
-  fill=role=region[name="Try it"] >> role=textbox[name="User name"]::cleo
+  fill=role=region[name="Try it"] >> role=textbox[name="User name"]::cleo-${NOVI_WALKTHROUGH_SIZE}
   fill=role=region[name="Try it"] >> css=input[type="password"]::not her password
   click=role=button[name="Try it"]
   expect=text=The directory did not take the password.
   scroll=role=button[name="Try it"]
-  shot=06-wrong
+  shot=08-wrong
   fill=role=region[name="Try it"] >> css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
   click=role=button[name="Try it"]
   expect=text=/Make a new account for Cleo Marsh/
   expect=text=cn=staff,${NOVI_WALKTHROUGH_LDAP_GROUPS}
   scroll=role=button[name="Actions for groups"]
-  shot=07-trial
+  fits
+  shot=09-trial
+  click=role=button[name="Actions for groups"]
+  click=role=menuitem[name="Put people in a group by it"]
+  click=role=dialog >> role=combobox[name="When it holds"]
+  click=role=option[name="cn=staff,${NOVI_WALKTHROUGH_LDAP_GROUPS}"]
+  click=role=dialog >> role=combobox[name="Group"]
+  click=role=option[name="Staff ${NOVI_WALKTHROUGH_SIZE}"]
+  shot=10-map
+  click=role=dialog >> role=button[name="Add"]
+  expect=role=textbox[name="Value of groups"]
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+  click=role=button[name="Try it"]
+  expect=text=/Put them in Staff ${NOVI_WALKTHROUGH_SIZE}\./
+  scroll=role=textbox[name="Value of groups"]
+  targets=design::.signin-form, .signin-trial
+  fits
+  shot=11-mapped
   click=role=button[name="Turn on"]
   expect=role=button[name="Turn off"]
 
-# Cleo signs in on Novi's page: its form in place of the other ways, one
-# answer for a wrong password, then her own account.
+# The sign-in page: the directory's form in place of the other ways. A
+# wrong password, someone the directory has locked out giving the right one,
+# and a name nobody has are answered in the same words. (Each answer is
+# marked once read, so the next one is not taken for it.)
 /account
   click=role=button[name="Sign out"]
   expect=role=button[name="Continue with Example directory"]
-  shot=08-sign-in
+  targets=design::.auth
+  fits
+  shot=12-sign-in
   click=role=button[name="Continue with Example directory"]
   expect=role=heading[name="Sign in with Example directory"]
   expect-none=role=textbox[name="Email"]
-  shot=09-form
-  fill=role=textbox[name="User name"]::cleo
-  fill=css=input[type="password"]::not her password
+  targets=design::.auth
+  fits
+  shot=13-form
   expect-error=**/api/v1/auth/providers/**
+  fill=role=textbox[name="User name"]::cleo-${NOVI_WALKTHROUGH_SIZE}
+  fill=css=input[type="password"]::not her password
   click=role=button[name="Sign in"]
-  expect=text=Example directory does not take that name and password.
-  shot=10-refused
+  expect=css=[role="alert"] >> text=/^Example directory does not take that name and password\. .*ask an administrator\.$/
+  shot=14-wrong-password
+  eval=(() => { const said = document.querySelector('[role="alert"]'); window.firstAnswer = said.textContent; said.dataset.before = ""; })()
+  fill=role=textbox[name="User name"]::dana-${NOVI_WALKTHROUGH_SIZE}
   fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
   click=role=button[name="Sign in"]
-  expect=role=heading[name=/^Hello/]
+  expect=css=[role="alert"]:not([data-before])
+  eval=(() => { const said = document.querySelector('[role="alert"]'); if (said.textContent !== window.firstAnswer) throw new Error(`Another answer: ${said.textContent}`); said.dataset.before = ""; })()
+  shot=15-locked-out
+  fill=role=textbox[name="User name"]::nobody
+  click=role=button[name="Sign in"]
+  expect=css=[role="alert"]:not([data-before])
+  eval=(() => { const said = document.querySelector('[role="alert"]'); if (said.textContent !== window.firstAnswer) throw new Error(`Another answer: ${said.textContent}`); said.dataset.before = ""; })()
+  shot=16-no-one
+
+# The right password: her own account, in the group hers is mapped to.
+  fill=role=textbox[name="User name"]::cleo-${NOVI_WALKTHROUGH_SIZE}
+  click=role=button[name="Sign in"]
+  expect=role=heading[name=/^Hello, Cleo/]
   goto=/account
   expect=text=Signs in with
   expect=text=Example directory
-  shot=11-cleo-account
+  expect=role=region[name="Profile"] >> text="Staff ${NOVI_WALKTHROUGH_SIZE}"
+  shot=17-cleo-account
+
+# Her entry is taken out of the directory: the password that was right
+# signs her in no more, in the words of a wrong one.
+  click=role=button[name="Sign out"]
+  stand-in=remove/cleo-${NOVI_WALKTHROUGH_SIZE}
+  click=role=button[name="Continue with Example directory"]
+  fill=role=textbox[name="User name"]::cleo-${NOVI_WALKTHROUGH_SIZE}
+  fill=css=input[type="password"]::${NOVI_WALKTHROUGH_LDAP_PASSWORD}
+  click=role=button[name="Sign in"]
+  expect=css=[role="alert"] >> text=/^Example directory does not take that name and password\. .*ask an administrator\.$/
+  shot=18-gone
   sign-in=${NOVI_SCREENSHOT_EMAIL}::${NOVI_SCREENSHOT_PASSWORD}
 
 # Deleting it, which says whom that leaves without a way in.
@@ -91,7 +175,7 @@
   click=role=button[name="More"]
   click=role=menuitem[name="Delete provider"]
   expect=role=alertdialog >> text=This cannot be undone.
-  shot=12-delete
+  shot=19-delete
   click=role=alertdialog >> role=button[name="Delete provider"]
   expect=text=Deleted Example directory
   expect-none=role=link[name="Example directory"]
