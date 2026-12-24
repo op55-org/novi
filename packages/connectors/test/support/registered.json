@@ -207,6 +207,37 @@
     ]
   },
   {
+    "id": "bigquery",
+    "dialect": "bigquery",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [
+            { "quote": "'", "backslash": true, "triple": true },
+            { "quote": "\"", "backslash": true, "triple": true }
+          ],
+          "escapeStrings": false,
+          "dollarQuotes": false,
+          "identifiers": ["`"],
+          "identifierBackslash": true,
+          "dashCommentNeedsSpace": false,
+          "hashComments": true,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": ["@"] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^TIMESTAMP(?:\\(\\d+\\))?$", "flags": "i", "time": "instant" },
+      { "pattern": "^DATETIME$", "flags": "i", "time": "source-local" }
+    ]
+  },
+  {
     "id": "influxdb",
     "dialect": "influxdb",
     "synced": false,
