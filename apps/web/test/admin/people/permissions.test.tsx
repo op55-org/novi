@@ -1,4 +1,4 @@
-import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { call, col, EVERYONE_GROUP_ID, lit, ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -369,6 +369,31 @@ describe("data permissions", () => {
       ],
       options: { caseSensitive: true },
     });
+  });
+
+  it("says a policy's times on the report's clock, as its editor gives them", async () => {
+    const api = new FakePeopleNovi();
+    api.changeSettings({ reportTimeZone: "America/New_York" });
+    const support = api.group("Support");
+    const source = api.addSource("Warehouse", [["customers", "id:integer", "joined:datetime"]]);
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    held.grants = [
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: api.tableId(source.id, "customers") },
+        level: "view",
+        // 14:30 in UTC, 09:30 in New York.
+        rowPolicy: call("<", [col("joined"), lit("2026-03-05T14:30:00.000Z", "datetime")]),
+      },
+    ];
+    openApp("/admin/permissions", api);
+    expect(
+      await screen.findByRole("button", {
+        name: "Rows of Support on Customers: Joined is before March 5, 2026 at 09:30",
+      }),
+    ).toBeTruthy();
   });
 
   it("says a policy does nothing at all when Everyone sees every row", async () => {

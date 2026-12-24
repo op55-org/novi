@@ -167,6 +167,7 @@ export function QuestionSentence({
       metadata: metadata.provider,
       buildableOnly: true,
       supports: metadata.supports,
+      timeZone,
     };
     const questions = (given: EditContext) => (id: string) => given.metadata.question(id);
     return {
