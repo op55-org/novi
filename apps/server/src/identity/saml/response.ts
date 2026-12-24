@@ -221,45 +221,50 @@ function checkConditions(assertion: Element, expected: Expected): number {
   const forNovi = (restriction: Element) =>
     childrenOf(restriction, SAML, "Audience").some((one) => uriOf(one) === expected.audience);
   if (restrictions.length === 0 || !restrictions.every(forNovi)) throw untrusted("audience");
-  return checkWindow(conditions, expected.at);
+  if (!isWithin(conditions, expected.at)) throw untrusted("time");
+  return timeOf(conditions, "NotOnOrAfter") ?? Number.POSITIVE_INFINITY;
 }
 
 /**
  * Finds a bearer confirmation that holds: sent to this callback, for this
- * request, and in time. Returns when it ends, in milliseconds.
+ * request, and in time. Returns when the last one sent here ends, in
+ * milliseconds: one of several could hold after the first has ended, and
+ * the assertion must be remembered until none would.
  */
 function checkConfirmation(subject: Element, expected: Expected): number {
   let refusal = untrusted("recipient");
+  let holds = false;
+  let end = 0;
   for (const confirmation of childrenOf(subject, SAML, "SubjectConfirmation")) {
     if (attributeOf(confirmation, "Method") !== BEARER) continue;
     const data = onlyChild(confirmation, SAML, "SubjectConfirmationData");
     if (!data || attributeOf(data, "Recipient") !== expected.callback) continue;
+    // A bearer's confirmation must end (SAML profiles, 4.1.4.2).
+    const ends = timeOf(data, "NotOnOrAfter");
+    if (ends === null) {
+      refusal = untrusted("time");
+      continue;
+    }
+    end = Math.max(end, ends);
     if (attributeOf(data, "InResponseTo") !== expected.requestId) {
       refusal = untrusted("request");
       continue;
     }
-    // A bearer's confirmation must end (SAML profiles, 4.1.4.2).
-    if (attributeOf(data, "NotOnOrAfter") === null) {
-      refusal = untrusted("time");
-      continue;
-    }
-    try {
-      return checkWindow(data, expected.at);
-    } catch (error) {
-      if (!(error instanceof SignInError)) throw error;
-      refusal = error;
-    }
+    if (isWithin(data, expected.at)) holds = true;
+    else refusal = untrusted("time");
   }
-  throw refusal;
+  if (!holds) throw refusal;
+  return end;
 }
 
-/** Holds `at` to an element's `NotBefore` and `NotOnOrAfter`, and returns the latter, or infinity. */
-function checkWindow(element: Element, at: Date): number {
+/** Whether `at` is within an element's `NotBefore` and `NotOnOrAfter`, give or take the allowance. */
+function isWithin(element: Element, at: Date): boolean {
   const from = timeOf(element, "NotBefore");
   const to = timeOf(element, "NotOnOrAfter");
-  if (from !== null && at.getTime() < from - CLOCK_ALLOWANCE_MS) throw untrusted("time");
-  if (to !== null && at.getTime() >= to + CLOCK_ALLOWANCE_MS) throw untrusted("time");
-  return to ?? Number.POSITIVE_INFINITY;
+  return (
+    (from === null || at.getTime() >= from - CLOCK_ALLOWANCE_MS) &&
+    (to === null || at.getTime() < to + CLOCK_ALLOWANCE_MS)
+  );
 }
 
 /** That someone signed in, and when the provider's session ends, where it says so. */
