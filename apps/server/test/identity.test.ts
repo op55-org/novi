@@ -187,8 +187,15 @@ describe("sign-in and sessions", () => {
       expect(answer.signedIn).toBe(false);
       expect("me" in answer).toBe(false);
     }
+    // Signed out, and with the cookie of the session that ended still sent.
+    const ended = client.cookie;
     await client.ok(authRoutes.signOut, {});
-    expect("me" in (await client.ok(authRoutes.status, {}))).toBe(false);
+    for (const cookie of [null, ended]) {
+      client.cookie = cookie;
+      const answer = await client.ok(authRoutes.status, {});
+      expect(answer.signedIn).toBe(false);
+      expect("me" in answer).toBe(false);
+    }
   });
 
   it("needs a session for user routes", async () => {

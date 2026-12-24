@@ -1,5 +1,6 @@
 import {
   ADMIN_GROUP_ID,
+  authRoutes,
   dashboardRoutes as boards,
   CLOSED_LINK,
   col,
@@ -316,6 +317,25 @@ describe("a published copy", () => {
       });
       expect(stale.status, change).toBe(409);
     }
+  });
+
+  it("tells its visitor nobody's name in the sign-in state, its publisher's included", async () => {
+    const { server, admin, ids } = w;
+    const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });
+    const publisher = (await admin.ok(authRoutes.status, {})).me?.user;
+    expect(publisher).toEqual((await admin.me()).user);
+
+    const guest = server.client();
+    await guest.ok(visit.page, {}, link.options);
+    const answered = await guest.call(authRoutes.status, {}, link.options);
+    expect(answered).toMatchObject({ status: 200, body: { signedIn: false } });
+    expect(answered.body).not.toHaveProperty("me");
+    const said = JSON.stringify(answered.body);
+    for (const text of [publisher?.id, publisher?.email, publisher?.name]) {
+      expect(said).not.toContain(text);
+    }
+    // Nor may the browser keep what it says of anyone.
+    expect(answered.headers.get("cache-control")).toBe("no-store");
   });
 
   it("opens the same address after replacing and then retiring the installation key", async () => {
