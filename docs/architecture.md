@@ -4575,10 +4575,10 @@ with the headings and totals.
 The grid holds the values. What it has no place for is whether a cell
 stands for one record, which a click opens. The model
 (`ReadingPivotModel`) keeps that beside each block of the grid's, a byte a
-cell, and lets it go when the grid lets the block go. The grid keeps 16
-blocks by how near they are to the rows in view, besides those in view,
-focused or drawn, so there are as many of these: 32 KiB for a block of
-512 rows by 64 headings. If a place is too long the grid
+cell, and lets it go when the grid lets the block go. The grid keeps at
+most 16 blocks, within 8 MiB, by how near they are to the rows in view,
+besides those in view, focused or drawn, so there are as many of these:
+32 KiB for a block of 512 rows by 64 headings. If a place is too long the grid
 shows the rows through that place and the footer gives the reason.
 A grid revision has a fixed length. If a later block reaches a stop,
 the source keeps that block while the grid takes the shorter length
