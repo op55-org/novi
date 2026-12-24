@@ -5096,10 +5096,11 @@ worse than no chart.
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell, a calendar's day); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
+| Rows a drawing has no room for at its size (a calendar's earliest weeks or months) | Not drawn, and counted ("26 earlier days are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -5112,7 +5113,7 @@ How each visualization draws a missing measure:
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |
-| Heatmap | An empty cell |
+| Heatmap, calendar | An empty cell |
 | Radar | No vertex: the outline breaks |
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
@@ -5156,7 +5157,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
@@ -5179,12 +5180,28 @@ them: its amount and the total
 after it ("+480 · total 480"), a balance or a total the total alone. A
 click on a step stands for its row.
 
-**A heatmap's colors** run evenly from its lowest value to its highest,
-or, where a person chooses "Color scale: Logarithmic", by the values'
-logarithms (Herceg's `colorType: "log"`), for counts or amounts spanning
-several orders. It is never chosen automatically, and it is refused and
-said where any value is zero or below. A map of points is colored by a
-grouping only, so it has no ramp to make logarithmic.
+**A calendar** draws a number for each day as a cell of its color
+(Herceg's calendar heatmap):
+
+| Part | Is |
+| --- | --- |
+| The day | A date, a time grouped by the day, the hour, or the minute, or a single time: each row stands on its day in the result's zone, and the tooltip names the day. A month or a week is no day and is not offered. Rows of one day are summed where the measure adds up; otherwise the last is shown and the others counted. |
+| Layout | A column for each week, its days downwards, with a line between months; or a row for each month with a column for each date. A year or less is laid out in weeks, more in months, unless a person chooses. |
+| Weeks | Start on the day the result says its run cut weeks from (`weekStart`): the query's own, else the installation's. |
+| Room | A week's column is at least 3 pixels wide, a month's row 5 high, and at most 4,096 places are drawn. The weeks or months past that are the earliest ones, left out and counted as days. |
+| A click | Stands for the whole day, as a range, also where the result holds hours. |
+
+It is offered for a number and such a time, best for two weeks of days
+or more, and is never chosen of itself: a line draws the same days as a
+trend.
+
+**The colors of a heatmap and a calendar** run evenly from the lowest
+value to the highest, or, where a person chooses "Color scale:
+Logarithmic", by the values' logarithms (Herceg's `colorType: "log"`),
+for counts or amounts spanning several orders. That is never chosen
+automatically, and it is refused and said where any value is zero or
+below. A map of points is colored by a grouping only, so it has no ramp
+to make logarithmic.
 
 **Street maps under points.** The page supplies its
 [configured service](#content-security-policy) through `VizContext`.

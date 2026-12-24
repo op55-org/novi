@@ -23,6 +23,7 @@ export interface NoticeCase {
 }
 
 const MONTH = { name: "month", displayName: "Month", baseType: "datetime", unit: "month" } as const;
+const DAY = { name: "day", displayName: "Day", baseType: "datetime", unit: "day" } as const;
 const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
 const REGION = { name: "region", displayName: "Region", baseType: "string" } as const;
 const COUNT = {
@@ -324,6 +325,18 @@ export const NOTICES: readonly NoticeCase[] = [
         [MAR, 3],
       ]),
     settings: { sparkline: false },
+  },
+  {
+    source: "{count} earlier days are not shown, for want of room.",
+    where: "beside",
+    type: "calendar",
+    // Five years in a column a week, in a drawing 640 pixels wide.
+    result: () =>
+      fixtures.makeResult(
+        [DAY, COUNT],
+        fixtures.periods({ year: 2021, month: 1 }, 1826, "day").map((day, at) => [day, at + 1]),
+      ),
+    settings: { layout: "weeks" },
   },
   {
     source: "{count} rows go past the ends set for the axis and are cut off.",

@@ -1753,3 +1753,28 @@ describe("two value axes made to be named wrong", () => {
     );
   });
 });
+
+describe("a calendar laid out in other days than its result's", () => {
+  const chartOptions = (own: Partial<ChartDrawing["options"]>) =>
+    changed("calendar", (input, build) => {
+      const drawing = chart(build(input));
+      return { ...drawing, options: { ...drawing.options, ...own } };
+    });
+
+  it("passes as it is, and fails where its weeks start on another day", async () => {
+    const { ordersByDay } = await import("../src/visualizations/calendar/example.ts");
+    const result = ordersByDay();
+    expect(faultsOf(await registry.load("calendar"), "calendar", result, {})).toEqual([]);
+    const faults = faultsOf(await chartOptions({ weekStart: "sun" }), "calendar", result, {});
+    expect(faults).toContain("its axis writes “Sun” over the cells of Mon");
+    expect(faults).toContainEqual(expect.stringMatching(/cells stand where no row's places are/));
+  });
+
+  it("fails where its days are another zone's", async () => {
+    const { ordersByDay } = await import("../src/visualizations/calendar/example.ts");
+    const mutant = await chartOptions({ timeZone: "America/New_York" });
+    expect(faultsOf(mutant, "calendar", ordersByDay(), {})).toContainEqual(
+      expect.stringMatching(/tooltips say what no row is/),
+    );
+  });
+});

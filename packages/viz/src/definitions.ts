@@ -2,6 +2,7 @@ import type { VisualizationDefinition } from "./contracts.ts";
 import { area } from "./visualizations/area/definition.ts";
 import { bar } from "./visualizations/bar/definition.ts";
 import { boxplot } from "./visualizations/boxplot/definition.ts";
+import { calendar } from "./visualizations/calendar/definition.ts";
 import { candlestick } from "./visualizations/candlestick/definition.ts";
 import { combo } from "./visualizations/combo/definition.ts";
 import { funnel } from "./visualizations/funnel/definition.ts";
@@ -44,6 +45,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   row,
   combo,
   waterfall,
+  calendar,
   pie,
   funnel,
   treemap,
