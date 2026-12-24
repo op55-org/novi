@@ -27,22 +27,35 @@ function leftTheScreen(): DOMException {
 }
 
 /**
+ * How long a thing stays on its screen: `signal` is aborted when the screen
+ * goes away or shows another thing, and `end` does the same at once, for
+ * what was asked for until then.
+ */
+function useStay(target: string | null) {
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => {
+    controller.current = new AbortController();
+    return () => controller.current?.abort(leftTheScreen());
+  }, [target]);
+  const signal = useCallback(() => {
+    controller.current ??= new AbortController();
+    return controller.current.signal;
+  }, []);
+  const end = useCallback(() => {
+    controller.current?.abort(leftTheScreen());
+    controller.current = new AbortController();
+  }, []);
+  return { signal, end };
+}
+
+/**
  * A signal for a screen's requests, aborted when the screen goes away, or
  * when it shows another thing: `target` names the one it shows, where one
  * screen is kept from thing to thing. Read it when a request starts (in an
  * event, after the screen has mounted).
  */
 export function useLeaveSignal(target: string | null = null): () => AbortSignal {
-  const controller = useRef<AbortController | null>(null);
-  useEffect(() => {
-    const made = new AbortController();
-    controller.current = made;
-    return () => made.abort(leftTheScreen());
-  }, [target]);
-  return useCallback(() => {
-    controller.current ??= new AbortController();
-    return controller.current.signal;
-  }, []);
+  return useStay(target).signal;
 }
 
 /**
@@ -91,6 +104,12 @@ export interface Save<Result, Input> {
   error: Error | null;
   /** Forgets the last save's error. */
   reset: () => void;
+  /**
+   * Ends the save as its target leaving the screen does. For a page whose
+   * answer navigates, called when the person chose to leave: the page can
+   * stay on screen while the one they chose loads.
+   */
+  end: () => void;
 }
 
 /**
@@ -106,7 +125,7 @@ export function useSaveMutation<Result, Input = void>(
 ): Save<Result, Input> {
   const queryClient = useQueryClient();
   const { target } = options;
-  const leaving = useLeaveSignal(target);
+  const { signal: leaving, end } = useStay(target);
   const latest = useRef(options);
   latest.current = options;
   // Query runs the options of the latest render, so these hold nothing of it: each asked save
@@ -143,6 +162,7 @@ export function useSaveMutation<Result, Input = void>(
     isError: shown && mutation.isError,
     error: shown ? mutation.error : null,
     reset,
+    end,
   };
 }
 

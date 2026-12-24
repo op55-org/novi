@@ -373,6 +373,8 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       mounted.current = false;
     };
   }, []);
+  // The person chose to leave: the page can stay on screen while the one they chose loads.
+  const left = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const nameId = useId();
   const resultId = useId();
@@ -575,6 +577,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
       setBusy("saving");
       mine.sent = true;
+      left.current = false;
       let detail: DatasourceDetail;
       try {
         detail =
@@ -615,10 +618,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       }
 
       void invalidateDatasources(queryClient);
-      if (!mounted.current) {
-        madeAfterLeaving(detail);
-        return finish();
-      }
+      const gone = !mounted.current || left.current;
+      if (gone) madeAfterLeaving(detail);
+      if (!mounted.current) return finish();
       // The answer is to what was sent: changes made since stay changes, on top of it.
       const onto = (current: Draft) => {
         const next = startDraft(engine, detail);
@@ -630,7 +632,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
       finish();
       unsaved.current =
         Object.keys(changesOf(engine, detail, onto(latest.current.draft))).length > 0;
-      onSaved(detail, unsaved.current);
+      if (!gone) onSaved(detail, unsaved.current);
     } catch (error) {
       if (attempt.current() && !isAbort(error)) setSaveError(error);
       finish();
@@ -771,6 +773,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         sent={busy === "saving"}
         unsaved={dirty}
         lost={t("What you typed in this form will be lost.")}
+        onLeave={() => {
+          left.current = true;
+        }}
       />
     </form>
   );

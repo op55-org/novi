@@ -6911,6 +6911,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
     may still finish. A form that makes a thing (a data source, a sign-in
     provider) goes to its page once it is made, unless something was
     changed meanwhile: that stays in the form, to be saved to it.
+  - A page can stay on screen, and take edits, while the next one loads. A
+    person who chose to leave during a save is not brought back by its
+    answer; what is changed on a new dashboard's page after its first save
+    was sent is kept until the dashboard's own page shows it.
   - A toast's action that needs the screen it was offered on, such as Undo
     of a change to the data model, goes when that screen does (`until`).
   When someone else saved first, the person
