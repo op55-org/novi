@@ -226,10 +226,12 @@ export function lex(
       (char === "{" && syntax.placeholders.braces === true ? matchAt(BRACES, i) : null) ??
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
-      !(char === ":" &&
+      !(
+        char === ":" &&
         (next === ":" ||
           previous === ":" ||
-          (syntax.placeholders.paths === true && previous && ENDS_VALUE.test(previous)))) &&
+          (syntax.placeholders.paths === true && previous && ENDS_VALUE.test(previous)))
+      ) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);

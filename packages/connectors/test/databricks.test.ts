@@ -16,8 +16,8 @@ import {
   databricksType,
 } from "../src/drivers/databricks/types.ts";
 import {
-  type Connection,
   type ConnectContextOptions,
+  type Connection,
   collect,
   databricksDriver,
   type IntrospectedTable,

@@ -3,8 +3,8 @@ import {
   azureDevOpsBoards,
   type Combiner,
   clickhouseDriver,
-  databricksDriver,
   type Driver,
+  databricksDriver,
   duckdbCombiner,
   duckdbDriver,
   influxdbDriver,
@@ -20,8 +20,8 @@ import {
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   clickhouse,
-  databricks,
   type Dialect,
+  databricks,
   duckdb,
   influxdb,
   influxql,

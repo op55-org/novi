@@ -137,8 +137,7 @@ export class Workspace {
         {
           port: settings.port,
           tls: "verify",
-          ca:
-            settings.ca === undefined ? undefined : [...rootCertificates, settings.ca].join("\n"),
+          ca: settings.ca === undefined ? undefined : [...rootCertificates, settings.ca].join("\n"),
           size,
           idleMs: IDLE_SOCKET_MS,
         },

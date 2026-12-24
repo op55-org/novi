@@ -647,8 +647,7 @@ export const databricks: Dialect = {
     // In microseconds: a day of an interval added to a TIMESTAMP may be one of the session's zone.
     addMinutes: (instant, minutes) =>
       sql`TIMESTAMP_MICROS(UNIX_MICROS(${instant}) + CAST(${minutes} AS BIGINT) * 60000000)`,
-    epochMilliseconds: (instant) =>
-      sql`CAST(FLOOR(${instantSeconds(instant)} * 1000) AS BIGINT)`,
+    epochMilliseconds: (instant) => sql`CAST(FLOOR(${instantSeconds(instant)} * 1000) AS BIGINT)`,
     epochSeconds: (value, kind) =>
       kind === "instant" ? instantSeconds(value) : localSeconds(value),
     now: () => raw("CURRENT_TIMESTAMP()"),

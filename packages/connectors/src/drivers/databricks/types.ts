@@ -22,7 +22,10 @@ export function databricksType(type: string): string {
   if (trimmed.includes("<")) return trimmed;
   const collated = /^(.*?)\s+COLLATE\s+(\S+)$/i.exec(trimmed);
   if (collated !== null) return `${databricksType(collated[1] ?? "")} COLLATE ${collated[2]}`;
-  return trimmed.toUpperCase().replace(/\s+/g, " ").replace(/\s*,\s*/g, ",");
+  return trimmed
+    .toUpperCase()
+    .replace(/\s+/g, " ")
+    .replace(/\s*,\s*/g, ",");
 }
 
 const BASE_TYPES: Readonly<Record<string, BaseType>> = {
