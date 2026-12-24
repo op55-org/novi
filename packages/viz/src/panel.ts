@@ -230,6 +230,12 @@ export interface ColorControl {
   key: string;
   label: string;
   help?: string | undefined;
+  /**
+   * The color drawn while none is chosen, as a page paints it
+   * (`paletteColor(slot, "auto")`), which the panel shows as the automatic
+   * one; the palette's first without it.
+   */
+  automatic?: string | undefined;
   visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }

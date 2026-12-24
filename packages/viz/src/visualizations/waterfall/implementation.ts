@@ -41,6 +41,7 @@ import {
 } from "../../settings.ts";
 import { NEEDS_ADDITIVE } from "../../suitability.ts";
 import { EMPTY, type HercegTable } from "../../table.ts";
+import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
 
@@ -132,10 +133,11 @@ const panelControls: { data: PanelControl[]; display: PanelControl[]; colors: Pa
     { kind: "toggle", key: "connectors", label: "Lines between steps" },
     legendControl(),
   ],
+  // Herceg draws a step nobody gave a color in its theme's rise, fall, and muted color.
   colors: [
-    { kind: "color", key: "increase", label: "Increase" },
-    { kind: "color", key: "decrease", label: "Decrease" },
-    { kind: "color", key: "total", label: "Total" },
+    { kind: "color", key: "increase", label: "Increase", automatic: paletteColor(2, "auto") },
+    { kind: "color", key: "decrease", label: "Decrease", automatic: paletteColor(4, "auto") },
+    { kind: "color", key: "total", label: "Total", automatic: chromeColors("auto").muted },
   ],
 };
 

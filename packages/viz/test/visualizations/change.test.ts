@@ -209,6 +209,16 @@ describe("the arrows", () => {
     expect(chosen.svg).toContain('fill="#654321"');
   });
 
+  it("show those colors as the automatic ones in the panel, as a waterfall does", async () => {
+    for (const type of ["change", "waterfall"]) {
+      const { panel } = await registry.load(type);
+      const automatic = panel.sections
+        .flatMap((section) => section.controls)
+        .flatMap((control) => (control.kind === "color" ? [control.automatic] : []));
+      expect(automatic.slice(0, 2)).toEqual([paletteColor(2, "auto"), paletteColor(4, "auto")]);
+    }
+  });
+
   it("tell two numbers apart that no double does", async () => {
     const digits = { baseType: "decimal", encoding: "string" } as const;
     const large = fixtures.makeResult(

@@ -63,6 +63,10 @@ export interface ChangeSettings extends CommonSettings {
   xTitle: string | null;
 }
 
+/** The palette's green and red, as Herceg draws a waterfall's and a candle's rise and fall. */
+const RISE = 2;
+const FALL = 4;
+
 export const implementation: VisualizationImplementation<ChangeSettings> = {
   panel: {
     sections: [
@@ -141,8 +145,18 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       {
         title: "Colors",
         controls: [
-          { kind: "color", key: "increase", label: "Increase" },
-          { kind: "color", key: "decrease", label: "Decrease" },
+          {
+            kind: "color",
+            key: "increase",
+            label: "Increase",
+            automatic: paletteColor(RISE, "auto"),
+          },
+          {
+            kind: "color",
+            key: "decrease",
+            label: "Decrease",
+            automatic: paletteColor(FALL, "auto"),
+          },
         ],
       },
       {
@@ -361,10 +375,6 @@ const CHANGE = `${MARK}change`;
 /** Which way a number went. */
 const DIRECTIONS = ["rise", "fall", "same"] as const;
 type Direction = (typeof DIRECTIONS)[number];
-
-/** The palette's green and red, as Herceg draws a waterfall's and a candle's rise and fall. */
-const RISE = 2;
-const FALL = 4;
 
 /** CSS pixels an arrow's head is long and across, at least and at most. */
 const LEAST_HEAD = 7;
