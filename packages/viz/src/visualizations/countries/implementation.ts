@@ -173,8 +173,7 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
         { match: color.name, missing: { text: missingText(fields, color.name) ?? "–" } },
       ],
       projection: view,
-      ...rampKey(context, data, {
-        name: color.name,
+      ...rampKey(context, data.numbers(color.name), {
         title: write.label,
         write: (value) => write.text(value),
       }),

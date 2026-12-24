@@ -1,7 +1,13 @@
 import { type ChartConfig, heatmap } from "herceg";
 import { summedRows } from "../../charts/amounts.ts";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
-import { type RampScale, rampControl, readRamp } from "../../charts/ramp.ts";
+import {
+  cellSums,
+  type RampScale,
+  rampControl,
+  rampKey,
+  readRamp,
+} from "../../charts/ramp.ts";
 import {
   family,
   isAdditive,
@@ -12,6 +18,7 @@ import {
 } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { carriedAsDigits } from "../../exact.ts";
+import { valueWriter } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -134,9 +141,19 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
         ? summedRows(input, rows, [x.name, y.name], color, input.fields)
         : undefined;
     const data = reduced?.table ?? rows;
+    const fields = reduced?.fields ?? input.fields;
+    const write = valueWriter(fields, color, context);
+    const cells =
+      summed && reduced === undefined
+        ? cellSums(data, [x.name, y.name], color.name)
+        : data.numbers(color.name);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: reduced?.fields ?? input.fields,
+      fields,
+      ...rampKey(context, cells, {
+        title: write.label,
+        write: (value) => write.text(value),
+      }),
       marks: [
         heatmap(data, {
           id: "heatmap",

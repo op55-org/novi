@@ -64,19 +64,17 @@ export const RAMP_BELOW = 18;
  * [ramp] 412,300", is wider than the drawing, which would cut its highest
  * value off: the ramp with its two ends written under it, and the
  * measure's name over it where that has room. Nothing where the line fits.
- * `data` is the table the cells are drawn of, a row a cell; `write` writes
- * a value as its column does.
+ * `cells` are the values of the cells, those with none NaN: a column of
+ * their table, or `cellSums` where the cells sum its rows.
  */
 export function rampKey(
   context: Pick<VizContext, "width" | "height">,
-  data: HercegTable,
-  measure: { name: string; title: string; write: (value: number) => string },
+  cells: Iterable<number>,
+  measure: { title: string; write: (value: number) => string },
 ): Pick<ChartConfig, "guides"> {
   let lowest = Number.POSITIVE_INFINITY;
   let highest = Number.NEGATIVE_INFINITY;
-  const values = data.numbers(measure.name);
-  for (let row = 0; row < data.length; row++) {
-    const value = values[row] ?? Number.NaN;
+  for (const value of cells) {
     if (!Number.isFinite(value)) continue;
     lowest = Math.min(lowest, value);
     highest = Math.max(highest, value);
@@ -103,4 +101,28 @@ export function rampKey(
       }),
     ],
   };
+}
+
+/**
+ * The values of cells that Herceg sums from the rows sharing both their
+ * groupings (`reduce: "sum"`), for their key: added in the rows' order, as
+ * it adds them, so the ends are the very values it colors by.
+ */
+export function cellSums(
+  data: HercegTable,
+  [across, down]: readonly [string, string],
+  measure: string,
+): Iterable<number> {
+  const values = data.numbers(measure);
+  const columns = new Map<unknown, Map<unknown, number>>();
+  for (let row = 0; row < data.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (!Number.isFinite(value)) continue;
+    const column = data.value(across, row);
+    const cells = columns.get(column) ?? new Map<unknown, number>();
+    columns.set(column, cells);
+    const cell = data.value(down, row);
+    cells.set(cell, (cells.get(cell) ?? 0) + value);
+  }
+  return [...columns.values()].flatMap((cells) => [...cells.values()]);
 }

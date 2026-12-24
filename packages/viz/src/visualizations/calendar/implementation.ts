@@ -188,8 +188,7 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
       ...baseOptions(input, settings),
       ...weeksFrom(weekStart),
       fields,
-      ...rampKey(context, data, {
-        name: color.name,
+      ...rampKey(context, data.numbers(color.name), {
         title: write.label,
         write: (value) => write.text(value),
       }),

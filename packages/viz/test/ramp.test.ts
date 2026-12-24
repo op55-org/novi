@@ -30,6 +30,32 @@ const byCountry = () =>
     ],
   );
 
+const REVENUE = {
+  name: "revenue",
+  displayName: "Revenue before tax",
+  baseType: "decimal",
+  kind: "aggregation",
+  additive: true,
+} as const;
+
+/** Three rows share one cell, whose sum is past every row's own value. */
+const byTeamAndRegion = () =>
+  fixtures.makeResult(
+    [
+      { name: "team", displayName: "Team", baseType: "string" },
+      { name: "region", displayName: "Region", baseType: "string" },
+      REVENUE,
+    ],
+    [
+      ["A", "East", 20_000.5],
+      ["A", "East", 20_100],
+      ["A", "East", 20_100],
+      ["A", "West", 1200.5],
+      ["B", "East", 30_100],
+      ["B", "West", null],
+    ],
+  );
+
 /** The words a drawing writes, each with the pixels it takes across. */
 async function written(type: string, result: ResultSet, width: number, height: number) {
   const { drawing } = await draw(type, result, {}, { ...staticContext(), width, height });
@@ -43,9 +69,10 @@ async function written(type: string, result: ResultSet, width: number, height: n
 
 /** The key of a ramp's colors, on a card as on a page: both its ends are written inside the drawing. */
 describe("the key of a color ramp", () => {
-  for (const [type, result, low, high] of [
-    ["calendar", byDay(), "1,200.5", "60,200.5"],
-    ["countries", byCountry(), "1,200.5", "60,200.5"],
+  for (const [type, result, title] of [
+    ["calendar", byDay(), TOTAL.displayName],
+    ["countries", byCountry(), TOTAL.displayName],
+    ["heatmap", byTeamAndRegion(), REVENUE.displayName],
   ] as const) {
     for (const [width, height] of [
       [240, 160],
@@ -54,7 +81,7 @@ describe("the key of a color ramp", () => {
     ] as const) {
       it(`writes both ends of a ${type}'s inside ${width} by ${height}`, async () => {
         const words = await written(type, result, width, height);
-        for (const end of [low, high]) {
+        for (const end of ["1,200.5", "60,200.5"]) {
           const own = words.find(({ text }) => text === end);
           expect(own, end).toBeDefined();
           expect(own?.from).toBeGreaterThanOrEqual(0);
@@ -65,7 +92,7 @@ describe("the key of a color ramp", () => {
 
     it(`names the measure where a ${type} has room, over the ramp on a phone`, async () => {
       const named = async (width: number, height: number) =>
-        (await written(type, result, width, height)).some(({ text }) => text === TOTAL.displayName);
+        (await written(type, result, width, height)).some(({ text }) => text === title);
       expect(await named(960, 540)).toBe(true);
       expect(await named(358, 300)).toBe(true);
       expect(await named(240, 160)).toBe(false);
