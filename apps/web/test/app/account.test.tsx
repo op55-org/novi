@@ -150,7 +150,9 @@ describe("making a token", () => {
     await user.type(await within(asked).findByLabelText("User name"), "ana");
     await user.type(within(asked).getByLabelText("Password"), "wrong");
     await user.click(within(asked).getByRole("button", { name: "Sign in" }));
-    expect((await within(asked).findByRole("alert")).textContent).toMatch(/does not take that name/);
+    expect((await within(asked).findByRole("alert")).textContent).toMatch(
+      /does not take that name/,
+    );
     await user.clear(within(asked).getByLabelText("Password"));
     await user.type(within(asked).getByLabelText("Password"), "from the directory");
     await user.click(within(asked).getByRole("button", { name: "Sign in" }));

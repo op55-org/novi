@@ -5,7 +5,6 @@ import { continueThrough } from "./arrival.ts";
 import { signInWithCredentials } from "./credentials.ts";
 import { beginAttempt, beginTrial, bindAttempt, completeTrial } from "./redirect.ts";
 import { readSignInSettings, updateSignInSettings } from "./requirement.ts";
-import { signedInMe } from "./signed-in.ts";
 import {
   checkProvider,
   createProvider,
@@ -17,6 +16,7 @@ import {
   setProviderEnabled,
   updateProvider,
 } from "./sign-in-providers.ts";
+import { signedInMe } from "./signed-in.ts";
 import { tryHere } from "./trial.ts";
 
 /**

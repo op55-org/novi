@@ -514,7 +514,7 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
         if (!next) return;
         held = next.rest;
         // One after another, as they came.
-        answering = answering.then(() => answer(next)).catch(() => stream.destroy());
+        answering = answering.then(() => answer(next)).catch(() => void stream.destroy());
       }
     }
     stream.on("data", read);

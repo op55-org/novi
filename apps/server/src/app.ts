@@ -121,8 +121,7 @@ export function createApp(deps: AppDependencies): NoviApp {
   );
   // The built-in providers, where a registry given does not have its own of that kind.
   for (const provider of builtinSignInProviders()) {
-    const present =
-      provider.shape === "password" ? signIn.password() : signIn.kind(provider.type);
+    const present = provider.shape === "password" ? signIn.password() : signIn.kind(provider.type);
     if (!present) signIn.register(provider);
   }
   const cluster = deps.cluster ?? null;

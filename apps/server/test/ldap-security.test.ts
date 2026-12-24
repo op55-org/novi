@@ -1,9 +1,4 @@
-import {
-  authRoutes,
-  type FormValue,
-  meRoutes,
-  signInProviderRoutes,
-} from "@novi/core";
+import { authRoutes, type FormValue, meRoutes, signInProviderRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -93,7 +88,7 @@ describe("a name typed", () => {
   });
 
   it("signs in someone whose name is made of all of them", async () => {
-    const name = 'o\'(b)*\\2a,=+"<>;# é';
+    const name = "o'(b)*\\2a,=+\"<>;# é";
     const other = await ldapWorld({
       entries: [ada, entryOf(name, "their password", { mail: ["odd@example.com"] })],
     });
@@ -204,7 +199,7 @@ describe("no such person, two of them, and a wrong password", () => {
   ];
 
   it("have one answer, and ask the directory for as much", async () => {
-    const answers = [];
+    const answers: { status: number; code: string | null; message: string | null }[] = [];
     for (const [, name, password] of ways) {
       world.directory.reset();
       const { status, code, message } = await world.signIn(name, password);
@@ -263,7 +258,11 @@ describe("guessing", () => {
       other.directory.lockAfter = 5;
       const typed = ["ada", "ADA", "ada@example.com", " ada", "Ada@example.com", "aDa", "ada "];
       const answers = [];
-      for (const name of typed) answers.push(await other.signIn(name, "wrong"));
+      for (const [index, name] of typed.entries()) {
+        // Twenty minutes after the first ones: what counts is how many in a row.
+        if (index === 2) await elapse(other.server, 20 * 60_000);
+        answers.push(await other.signIn(name, "wrong"));
+      }
       expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(4);
       // Even the right one is not tried now, and nothing says that it was not.
       answers.push(await other.signIn("ada", "ada's password"));

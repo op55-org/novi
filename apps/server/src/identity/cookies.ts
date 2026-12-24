@@ -43,8 +43,7 @@ export function clearSessionCookie(c: Context<AppEnv>, config: Config): void {
   });
 }
 
-export const signedOutCookieName = (secure: boolean) =>
-  `${secure ? "__Host-" : ""}novi_signed_out`;
+export const signedOutCookieName = (secure: boolean) => `${secure ? "__Host-" : ""}novi_signed_out`;
 
 /** Remembers, until the browser closes, that its person signed out. It says nothing but that. */
 export function setSignedOutCookie(c: Context<AppEnv>, config: Config): void {

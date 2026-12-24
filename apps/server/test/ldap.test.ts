@@ -400,7 +400,8 @@ describe("Check", () => {
       world.admin.ok(signInProviderRoutes.check, { body: { type: "ldap", settings, saved } });
     expect(await ask(left)).toEqual({ ok: true });
     world.directory.reset();
-    for (const elsewhere of [{ host: "localhost" }, { port: 3 }, { security: "starttls" }]) {
+    const moves: FormValue[] = [{ host: "localhost" }, { port: 3 }, { security: "starttls" }];
+    for (const elsewhere of moves) {
       expect(await ask({ ...left, ...elsewhere })).toEqual({
         ok: false,
         problem: expect.stringMatching(/Enter the account password again/),

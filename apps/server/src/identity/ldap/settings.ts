@@ -206,11 +206,7 @@ const groups: FormControl[] = [
 ];
 
 export const FORM: FormSpec = {
-  sections: [
-    { controls: connection },
-    { controls: people },
-    { controls: groups },
-  ],
+  sections: [{ controls: connection }, { controls: people }, { controls: groups }],
 };
 
 /** What a directory is configured with, once read. */
@@ -332,11 +328,8 @@ function filterOf(value: Json | undefined): string | null {
   return filter;
 }
 
-const oneOf = <T extends string>(
-  value: Json | undefined,
-  allowed: readonly T[],
-  fallback: T,
-): T => allowed.find((each) => each === value) ?? fallback;
+const oneOf = <T extends string>(value: Json | undefined, allowed: readonly T[], fallback: T): T =>
+  allowed.find((each) => each === value) ?? fallback;
 
 function groupsOf(value: FormValue): LdapSettings["groups"] {
   const nested = value.nested === true;

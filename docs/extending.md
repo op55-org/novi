@@ -1072,7 +1072,7 @@ where a wrong value does harm; settings most people never change are
 
 A connection form can offer names as soon as the person has filled in
 enough to ask the service. The same control works on a synced kind or a
-redirect sign-in provider.
+sign-in provider.
 
 <!-- held by apps/server/test/form-choices.test.ts -->
 ```ts

@@ -216,9 +216,7 @@ async function named(
   // A name that cannot be one is searched for as a name nobody has, so that it takes as long.
   const value = canBeName(name) ? name : random();
   const anyOf = new OrFilter({
-    filters: settings.loginAttributes.map(
-      (attribute) => new EqualityFilter({ attribute, value }),
-    ),
+    filters: settings.loginAttributes.map((attribute) => new EqualityFilter({ attribute, value })),
   });
   const filter = amongPeople(settings, anyOf);
   const { base, idAttribute } = settings;

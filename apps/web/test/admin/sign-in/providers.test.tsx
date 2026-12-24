@@ -205,9 +205,7 @@ describe("a kind that sends the browser nowhere", () => {
     expect(within(trial).queryByText("The directory did not take the password.")).toBeNull();
     await user.type(within(trial).getByLabelText("Password"), "right");
     await user.click(within(trial).getByRole("button", { name: "Try it" }));
-    expect(
-      await within(trial).findByText("bo@example.com, verification not said"),
-    ).toBeTruthy();
+    expect(await within(trial).findByText("bo@example.com, verification not said")).toBeTruthy();
     expect(goAway).not.toHaveBeenCalled();
   });
 

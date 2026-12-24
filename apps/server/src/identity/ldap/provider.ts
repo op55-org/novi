@@ -150,7 +150,10 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
         return problem === null ? { ok: true } : { ok: false, problem };
       } catch (error) {
         if (!(error instanceof SignInError)) throw error;
-        return { ok: false, problem: error.said ?? "The directory cannot be used as it is set up." };
+        return {
+          ok: false,
+          problem: error.said ?? "The directory cannot be used as it is set up.",
+        };
       }
     },
 

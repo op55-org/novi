@@ -132,9 +132,7 @@ export function SignInPage() {
             label: form.prompt.name,
             missing: t("{label} is needed.", { label: form.prompt.name }),
           }}
-          send={(typed) =>
-            call(authRoutes.signInThrough, { params: { id: form.id }, body: typed })
-          }
+          send={(typed) => call(authRoutes.signInThrough, { params: { id: form.id }, body: typed })}
           onTry={trying}
           onSignedIn={signedIn}
           beside={

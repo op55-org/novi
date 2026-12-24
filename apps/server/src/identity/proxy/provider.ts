@@ -230,9 +230,7 @@ export function createProxyProvider(): PerRequestProvider {
       const address = addressIn(user);
       const subject = address ?? user;
       const email =
-        settings.emailHeader === null
-          ? address
-          : addressIn(valueOf(arrival, settings.emailHeader));
+        settings.emailHeader === null ? address : addressIn(valueOf(arrival, settings.emailHeader));
       const name = valueOf(arrival, settings.nameHeader);
       const claims: Record<string, Json> = { user: subject };
       if (email !== null) claims.email = email;
