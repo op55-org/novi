@@ -3,6 +3,7 @@
  * as an engine of the server (`apps/server/src/engines.ts`).
  */
 export { clickhouse } from "./clickhouse.ts";
+export { databricks } from "./databricks.ts";
 export { duckdb } from "./duckdb.ts";
 export { influxdb, influxql } from "./influxdb.ts";
 export { mariadb } from "./mariadb.ts";
