@@ -92,7 +92,7 @@ export function compactFormat(format: FormatSpec | undefined): FormatSpec | unde
  * in full, to its significant digits, so shortening never writes a value
  * that is not zero as zero, nor changes its sign.
  */
-export const SHORTENED_FROM = 1000;
+const SHORTENED_FROM = 1000;
 
 /**
  * A column's value written in full, and short where it is large (at least

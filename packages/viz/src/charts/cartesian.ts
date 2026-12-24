@@ -696,7 +696,7 @@ function positionsOf(source: HercegTable, x: string): (number | string)[] {
  * no amount is filled in, so no series is interpolated inside the stack
  * and the stack breaks only where no series has a row.
  */
-export function stackTable(
+function stackTable(
   source: HercegTable,
   x: VizColumn,
   series: string,
@@ -721,7 +721,7 @@ export function stackTable(
  * periods to fill: it draws as it is. A row without a time has no period
  * (the caller counts it).
  */
-export function zeroPeriods(
+function zeroPeriods(
   source: HercegTable,
   x: VizColumn,
   series: string | null,
@@ -1668,13 +1668,13 @@ const VALUES = "values";
 type Continuity = { maxGap?: { milliseconds: number } };
 
 /** Group measures by jumps of at least this factor in their largest absolute values. */
-export const SECOND_AXIS = 10;
+const SECOND_AXIS = 10;
 
 /**
  * Each measure's choice, or the automatic groups where none was chosen.
  * A split, or a logarithmic scale, needs no automatic separation.
  */
-export function withAxes(
+function withAxes(
   measures: readonly string[],
   settings: Readonly<Record<string, SeriesSettings>>,
   own: Readonly<Record<string, SeriesSettings>>,

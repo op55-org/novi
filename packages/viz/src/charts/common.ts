@@ -159,7 +159,7 @@ export function withMeasureTitles(
 }
 
 /** Whether a column is drawn along a time axis. */
-export const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
+const isTimeAxis = (column: VizColumn): boolean => family(column) === "temporal";
 
 /**
  * Units whose buckets Herceg's calendar labels name as their own column
@@ -259,7 +259,7 @@ export function axisTitle(
  * are integers by the query library's rules (`describe`), and so is a
  * whole-number column itself. An average of whole numbers is not.
  */
-export function isWhole(column: Pick<VizColumn, "baseType" | "binning">): boolean {
+function isWhole(column: Pick<VizColumn, "baseType" | "binning">): boolean {
   if (column.baseType !== "integer") return false;
   const bins = column.binning;
   return bins === undefined || (Number.isInteger(bins.width) && Number.isInteger(bins.origin));
@@ -303,11 +303,11 @@ export { formatOf };
  * keeps the rest at every size. Beside the plot a legend takes at most a
  * third of the width, past which it goes below.
  */
-export const LEGEND_SHARE = 1 / 3;
-export const LEGEND_SHARE_TALL = 1 / 2;
+const LEGEND_SHARE = 1 / 3;
+const LEGEND_SHARE_TALL = 1 / 2;
 
 /** A drawing at least this tall is a closer look (an expanded card, a page): its legend may take more. */
-export const ALWAYS_A_LEGEND = 400;
+const ALWAYS_A_LEGEND = 400;
 
 /**
  * Where a legend left out for room is said: in the drawing's issues, by

@@ -77,7 +77,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
 };
 
 /** A dial's ends are its own, not an axis': what its rows past them are said in. */
-export const PAST_DIAL = "{count} rows go past the ends set for the dial and are cut off.";
+const PAST_DIAL = "{count} rows go past the ends set for the dial and are cut off.";
 
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
@@ -218,7 +218,7 @@ export function rowsMeeting(
 }
 
 /** How many rows are flagged as drawn. */
-export function countKept(kept: Uint8Array): number {
+function countKept(kept: Uint8Array): number {
   let count = 0;
   for (const flag of kept) count += flag;
   return count;

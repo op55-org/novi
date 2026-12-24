@@ -489,7 +489,7 @@ function round(value: number): number {
  * word only where the word alone is wider. Past `most` lines, the last one
  * ends with an ellipsis.
  */
-export function wrap(
+function wrap(
   text: string,
   width: number,
   size: number,

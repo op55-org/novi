@@ -76,7 +76,7 @@ export interface WaterfallSettings extends CommonSettings {
  * The key of the closing total Novi adds: no value a database returns is
  * it, so a step named "Total" stays a step. Its fields write it "Total".
  */
-export const ADDED_TOTAL = "(total)";
+const ADDED_TOTAL = "(total)";
 
 /** Herceg's roles of a step, as its `measure` field holds them. */
 const ROLES = ["relative", "absolute", "total"] as const;
