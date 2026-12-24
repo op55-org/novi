@@ -4,6 +4,7 @@ import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Held, type HoldPoint, type Holds } from "./support/holds.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A run's time does not run while its execution waits for a turn: its
@@ -113,14 +114,6 @@ async function answer(
   } catch {
     return "left";
   }
-}
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let round = 0; round < 3_000; round++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
 }
 
 /** Lets `share` of the time limit pass, in rounds; a busy machine only makes it longer. */

@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { open, opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { open, run } from "./support/cluster-runs.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A statement stopped on an engine with no time limit of its own, which

@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { POSTGRES_URL, startCluster } from "./support/cluster.ts";
-import { opening } from "./support/cluster-runs.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { createTestServer } from "./support/server.ts";
+import { opening } from "./support/waiting.ts";
 
 it("names a slow job once during application close without its payload", async () => {
   const server = await createTestServer();

@@ -9,6 +9,7 @@ import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * A combined download's answer is held as a result is bounded: counted at
@@ -121,7 +122,7 @@ describe("one person's combined downloads", () => {
         theirsAnswered = true;
         return text;
       });
-    await waitUntil(
+    await waitFor(
       () => memory.waiting === 1 && memory.growing === 1,
       "the builder's question to wait for their share",
     );
@@ -366,11 +367,3 @@ describe("what a held answer costs", () => {
     expect(await nothingHeld(world.server, [])).toMatchObject({ memory: 0 });
   });
 });
-
-async function waitUntil(check: () => boolean, what: string): Promise<void> {
-  for (let round = 0; round < 2_000; round++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
-}

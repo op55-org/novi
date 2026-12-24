@@ -22,9 +22,10 @@ import {
 } from "../src/db/schema.ts";
 import { loadUserSubject, type Subject } from "../src/identity/subject.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run } from "./support/cluster-runs.ts";
+import { run } from "./support/cluster-runs.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { TestClient } from "./support/server.ts";
+import { opening } from "./support/waiting.ts";
 
 for (const database of CLUSTER_DATABASES)
   describe(`public access on ${database}`, () => {

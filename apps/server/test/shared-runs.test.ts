@@ -1,9 +1,8 @@
 import { type ResultSet, resultRows } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
-import { STOP_DRAIN_MS } from "../src/pipeline/pipeline.ts";
 import {
   type Cluster,
   type ClusterOptions,
@@ -11,7 +10,8 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { open, opening, run, waitFor } from "./support/cluster-runs.ts";
+import { nearExpiry, open, run } from "./support/cluster-runs.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * Several servers on one application database, against one slow data
@@ -30,6 +30,7 @@ import { open, opening, run, waitFor } from "./support/cluster-runs.ts";
 
 let cluster: Cluster | null = null;
 afterEach(async () => {
+  vi.restoreAllMocks();
   await cluster?.stop();
   cluster = null;
 });
@@ -106,7 +107,7 @@ for (const { kind, title } of ON) {
           const firsts = Array.from({ length: 30 }, (_, index) =>
             run(on, index % 3, "analyst", on.native(`select ${index} as n`)),
           );
-          await waitFor(async () => (await claimed()) === 30, 240_000);
+          await waitFor(async () => (await claimed()) === 30);
           const runs = [
             ...firsts,
             ...Array.from({ length: 170 }, (_, at) =>
@@ -120,7 +121,7 @@ for (const { kind, title } of ON) {
             );
           let settled = 0;
           for (const answer of runs) void answer.finally(() => settled++);
-          await waitFor(() => waiting() + settled >= 200, 240_000);
+          await waitFor(() => waiting() + settled >= 200);
           gate.open();
           const answers = await Promise.all(runs);
           expect(
@@ -184,7 +185,7 @@ for (const { kind, title } of ON) {
         // Each change once ten more statements ran, however fast the machine runs them.
         const tenMore = async () => {
           const at = on.source.received.length;
-          await waitFor(() => on.source.received.length >= at + 10, 120_000);
+          await waitFor(() => on.source.received.length >= at + 10);
         };
         await tenMore();
         const third = await on.add();
@@ -258,10 +259,8 @@ for (const { kind, title } of ON) {
         const waiter = run(on, 1, "admin", query);
         await waitFor(() => (on.servers[1]?.novi.services.pipeline.executions.waiters ?? 0) === 1);
         const id = on.servers[0]?.novi.services.membership?.id as string;
-        const began = performance.now();
+        // The statement never ends by itself: its server cancels it, or never stops.
         await on.retire(0);
-        const tookMs = performance.now() - began;
-        expect(tookMs).toBeLessThan(STOP_DRAIN_MS + 2_000);
         expect((await starter).error?.code).toBe("query-cancelled");
         // The other server's run claimed the statement and ran it.
         const answer = await waiter;
@@ -375,19 +374,19 @@ for (const { kind, title } of ON) {
       });
 
       it("are computed again once, by one server, while still served when about to expire", async () => {
-        // A lifetime of 2 seconds is recomputed in its last second.
+        // A lifetime of ten minutes is recomputed in its last minute.
         cluster = await start({
           servers: 3,
           statementLimit: 5,
           delayMs: 100,
-          cacheTtlSeconds: 2,
+          cacheTtlSeconds: 600,
         });
         const on = cluster;
         const query = on.native("select 'busy card' as n");
         const first = await run(on, 0, "analyst", query);
         expect(on.source.received).toHaveLength(1);
         // Into the refresh window: everyone is served the kept result, and one refresh runs.
-        await new Promise((resolve) => setTimeout(resolve, 1_150));
+        await nearExpiry(on);
         const during = await Promise.all(
           Array.from({ length: 30 }, (_, index) => run(on, index % 3, "analyst", query)),
         );

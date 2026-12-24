@@ -25,11 +25,11 @@ import { connect, makeToken, structured, turnOnAgents } from "./support/agents.t
 import { countingState, createCountingDriver } from "./support/counting-driver.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
 import { expectEngineWait, killOn } from "./support/engine-host.ts";
-import { inRounds } from "./support/held.ts";
 import { createHolds } from "./support/holds.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { rawRequest, runEvents } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
+import { inRounds } from "./support/waiting.ts";
 
 const waiting = new Set<string>();
 const holds = createHolds();

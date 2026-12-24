@@ -1,4 +1,5 @@
 import type { TestServer } from "./server.ts";
+import { inRounds } from "./waiting.ts";
 
 /** A server whose pipeline is looked at: a test server, or one of a cluster. */
 type WithPipeline = Pick<TestServer, "services">;
@@ -61,23 +62,4 @@ export function nothingHeld(server: WithPipeline, people: readonly string[]): Pr
     (held) => Object.values(held).every((count) => count === 0),
     "Something is still held after its runs ended",
   );
-}
-
-/**
- * Reads `read` in rounds of 5 ms, up to 3,000 of them, until `settled`
- * says it has come, and returns it. Fails if it never comes, with `what`
- * and the value as it was last read.
- */
-export async function inRounds<T>(
-  read: () => T,
-  settled: (value: T) => boolean,
-  what: string,
-): Promise<T> {
-  let value = read();
-  for (let round = 0; round < 3_000; round++) {
-    if (settled(value)) return value;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    value = read();
-  }
-  throw new Error(`${what}: ${JSON.stringify(value)}.`);
 }

@@ -14,17 +14,9 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import {
-  type Answer,
-  open,
-  opening,
-  rebalanceBegins,
-  run,
-  sleep,
-  waitFor,
-  writesShares,
-} from "./support/cluster-runs.ts";
+import { type Answer, open, rebalanceBegins, run, writesShares } from "./support/cluster-runs.ts";
 import type { Stage } from "./support/stage.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A source's statement limit across servers, where a round trip to the
@@ -523,7 +515,7 @@ describe("a place no server holds, owed to two servers", () => {
     gates.open("select 'x3' as n");
     await x[2];
     // The place goes to 'y2', which has waited longest, while 'z2' waits for server 0's next.
-    await waitFor(() => started("y2"), 10_000);
+    await waitFor(() => started("y2"));
     expect(started("z2")).toBe(false);
     expect(on.source.running).toBe(LIMIT);
     gates.openAll();
@@ -630,27 +622,37 @@ describe("a server's heartbeat", () => {
   });
 
   it("makes a server current from when it was sent, not from when it was answered", async () => {
-    const timing = { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 };
+    // A lease no stall of the machine outlasts: its end is reached by the server's clock below.
+    const timing = { heartbeatMs: 100, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({ servers: 1, statementLimit: 2, timing });
     const on = cluster;
     const membership = on.servers[0]?.novi.services.membership;
     const stage = on.servers[0]?.stage;
+    /** Whether the server counts as current once its monotonic clock reads `ms`. */
+    const currentAt = (ms: number) => {
+      const clock = vi.spyOn(performance, "now").mockReturnValue(ms);
+      try {
+        return membership?.current;
+      } finally {
+        clock.mockRestore();
+      }
+    };
     const renews = (text: string) => text.startsWith('update "servers"');
     // One heartbeat answers late; the ones after it never do.
     const late = stage?.hold(renews);
     await late?.reached;
     const sent = performance.now();
     const after = stage?.hold(renews);
-    await sleep(1_200);
+    await sleep(300);
     late?.release();
     await after?.reached;
     const answered = performance.now();
-    await waitFor(() => membership?.current === false, 5_000);
-    const lapsedAt = performance.now();
+    // Current until its fence from when the late heartbeat was sent, before `sent` was read; by
+    // when it was answered, it would be for some 300 ms more.
+    expect(currentAt(answered)).toBe(true);
+    expect(currentAt(sent + fencedAfterMs(timing))).toBe(false);
+    expect(answered - sent).toBeGreaterThanOrEqual(290);
     after?.release();
-    // Current until its fence from when the late heartbeat was sent.
-    expect(lapsedAt - sent).toBeLessThan(fencedAfterMs(timing) + 300);
-    expect(lapsedAt - answered).toBeLessThan(fencedAfterMs(timing) - 800);
   });
 
   it("counts a server not current when its monotonic clock stood still and the wall clock did not", async () => {
@@ -720,7 +722,7 @@ describe("a server's heartbeat", () => {
     expect(membership?.current).toBe(true);
     const asked = performance.now();
     const waiting = run(on, 0, "analyst", on.native("select 'after the lapse' as n"));
-    await waitFor(() => membership?.current === false, 2_000);
+    await waitFor(() => membership?.current === false);
     // Long before its own clocks would have said so.
     expect(performance.now() - asked).toBeLessThan(fencedAfterMs(timing) / 2);
     await sleep(200);

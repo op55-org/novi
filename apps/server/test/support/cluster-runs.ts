@@ -7,6 +7,9 @@ import {
   runEventSchema,
   runRoutes,
 } from "@novi/core";
+import { sql } from "drizzle-orm";
+import { vi } from "vitest";
+import { rowsOf } from "../../src/db/database.ts";
 import type { Cluster, Person } from "./cluster.ts";
 import { ORIGIN } from "./server.ts";
 
@@ -71,23 +74,25 @@ export async function open(on: Cluster, server: number, person: Person, query: Q
   return reader;
 }
 
-export async function waitFor(check: () => boolean | Promise<boolean>, ms = 15_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > until) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 5));
+/**
+ * Moves the clock of every server to half a minute before the results they
+ * keep expire, inside the time a read starts a refresh in
+ * (`refreshWindowMs`: the last minute of a lifetime of ten minutes or
+ * more), so no test races to ask within a second of it. The database's own
+ * clock stays. `vi.restoreAllMocks()` puts the clocks back.
+ */
+export async function nearExpiry(on: Cluster): Promise<void> {
+  const [row] = rowsOf(
+    await on.db.execute(
+      sql`select (extract(epoch from (min(expires_at) - now())) * 1000)::float8 as left_ms
+          from stored_results where kind = 'cache'`,
+    ),
+  );
+  const ahead = Number(row?.left_ms) - 30_000;
+  if (!(ahead > 0)) throw new Error(`Nothing kept for longer than half a minute: ${ahead}.`);
+  for (const { novi } of on.servers) {
+    vi.spyOn(novi.services.clock, "now").mockImplementation(() => new Date(Date.now() + ahead));
   }
-}
-
-export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-/** A promise and what resolves it. */
-export function opening(): { promise: Promise<void>; open: () => void } {
-  let open = () => {};
-  const promise = new Promise<void>((resolve) => {
-    open = resolve;
-  });
-  return { promise, open };
 }
 
 /** Whether a statement's text is one of a rebalance's writes to `source_shares`. */

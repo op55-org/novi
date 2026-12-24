@@ -4,6 +4,7 @@ import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
 import { ORIGIN, type TestClient } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Runs sharing one execution, and inputs sharing one run's time. The run
@@ -93,14 +94,6 @@ async function answer(who: TestClient, query: StructuredQuery, signal?: AbortSig
   } catch {
     return "left";
   }
-}
-
-async function waitFor(check: () => boolean, what: string): Promise<void> {
-  for (let round = 0; round < 2_000; round++) {
-    if (check()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  throw new Error(`Timed out waiting for ${what}.`);
 }
 
 /**

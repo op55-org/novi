@@ -12,9 +12,10 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { type Answer, open, opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { type Answer, open, run } from "./support/cluster-runs.ts";
 import type { LargeAnswer } from "./support/counting-driver.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A run's result holds the server's result memory as it grows, from a
@@ -84,7 +85,7 @@ describe("on the default limits", () => {
     const runs = people.flatMap((person, p) =>
       Array.from({ length: 4 }, (_, n) => run(on, 0, person, marked(on, -(1_000 + 4 * p + n)))),
     );
-    await waitFor(() => on.source.running === 16, 60_000);
+    await waitFor(() => on.source.running === 16);
     // Each holds its first grant: a sixteenth of what four worst cases held.
     expect({
       peak: on.source.peak,

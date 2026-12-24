@@ -35,6 +35,7 @@ import {
   type SampleWorld,
 } from "./support/sample-world.ts";
 import { tablesWithFields } from "./support/tables.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Clicks on a table that reads on, followed to the rows they select. The
@@ -91,14 +92,6 @@ function reader(query: StructuredQuery): WindowReader {
   };
 }
 
-/** Waits for the grid to come to `done`, as the server answers. */
-async function until(done: () => boolean): Promise<void> {
-  for (let turn = 0; turn < 2_000 && !done(); turn++) {
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  expect(done()).toBe(true);
-}
-
 /** A table that reads on over a question's answer, sorted by `sort`, in view. */
 async function tableOf(
   query: StructuredQuery,
@@ -123,7 +116,7 @@ async function reach(model: RemoteGridModel, rowIndex: number): Promise<void> {
   for (let turn = 0; turn < 100; turn++) {
     const at = Math.min(rowIndex, model.rowCount - 1);
     model.focusCell(at, column);
-    await until(() => model.row(at).kind !== "placeholder");
+    await waitFor(() => model.row(at).kind !== "placeholder");
     if (at === rowIndex) return;
   }
   throw new Error(`Row ${rowIndex} was not reached.`);
@@ -233,7 +226,7 @@ describe("a click on a table that reads on, followed to the rows it selects", ()
       sort: [{ field: "id", order: "ascending" }],
       group: { by: ["status"], aggregate: [{ op: "count", as: "rows" }] },
     });
-    await until(() => model.rowCount > 1 && model.row(1).kind === "group");
+    await waitFor(() => model.rowCount > 1 && model.row(1).kind === "group");
     const group = model.row(1);
     if (group.kind !== "group") throw new Error("Not a group.");
     const values = named(
@@ -279,7 +272,7 @@ describe("a table grouped by its setting, read through the window route", () => 
     const want = sample(
       "SELECT status, COUNT(*) AS n, SUM(total) AS total FROM orders GROUP BY status",
     );
-    await until(
+    await waitFor(
       () =>
         model.rowCount === want.length &&
         [...Array(model.rowCount).keys()].every((index) => model.row(index).kind === "group"),

@@ -24,7 +24,6 @@ import { scopeFor } from "../src/pipeline/scope.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
-import { inRounds } from "./support/held.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import {
   buildSampleWorld,
@@ -32,6 +31,7 @@ import {
   runEvents,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { inRounds } from "./support/waiting.ts";
 
 let world: SampleWorld;
 let finished: (() => void) | undefined;

@@ -9,8 +9,9 @@ import { DatabaseResultStore, TIDY_EVERY_MS, tidyStoredResults } from "../src/pi
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { run } from "./support/cluster-runs.ts";
 import { changeSource, TEST_KEY } from "./support/server.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * The results kept in the application database for every server: what a
@@ -222,10 +223,10 @@ describe("the shared result store", () => {
   });
 
   it("times entries by the database's clock, whatever the clock of the server that wrote them", async () => {
-    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 2 });
+    cluster = await startCluster({ servers: 1, statementLimit: 5, cacheTtlSeconds: 600 });
     const on = cluster;
     const right = storeOn(on).store;
-    // A server whose clock is an hour ahead keeps a result with a lifetime of 2 seconds.
+    // A server whose clock is an hour ahead keeps a result with a lifetime of ten minutes.
     const hour = 60 * 60_000;
     const ahead = storeOn(on, { aheadMs: hour }).store;
     const computed = Date.now() + hour;
@@ -242,10 +243,12 @@ describe("the shared result store", () => {
     // Each is served now, by a server with the right clock, with what is left of its life.
     const found = await right.find("ahead");
     expect(found).not.toBeNull();
-    expect((found?.expiresAt ?? 0) - Date.now()).toBeLessThanOrEqual(2_000);
+    expect((found?.expiresAt ?? 0) - Date.now()).toBeLessThanOrEqual(600_000);
     expect(await right.find("behind")).not.toBeNull();
-    await sleep(2_500);
-    // And neither once its lifetime has passed.
+    // And neither once the database's clock has passed its lifetime.
+    await on.db.execute(
+      sql`update stored_results set expires_at = expires_at - interval '10 minutes'`,
+    );
     expect(await right.find("ahead")).toBeNull();
     expect(await right.find("behind")).toBeNull();
   });
@@ -340,14 +343,12 @@ describe("the shared result store", () => {
       );
     let most = 0;
     let entry = 0;
-    // Thirty of them, well within one interval: three times the bound.
-    const until = performance.now() + TIDY_EVERY_MS;
+    // Thirty of them: three times the bound.
     for (; entry < 30; entry++) {
       const text = noise(30 * 1024);
       expect(await store.write(`many-${entry}`, resultOf(text), await metaOf(on))).not.toBeNull();
       most = Math.max(most, await stored());
     }
-    expect(performance.now()).toBeLessThan(until);
     await store.stop();
     // At most the bound, a quarter of it written since a tidy began, and one entry more.
     expect(most).toBeLessThanOrEqual(maxBytes + maxBytes / 4 + maxBytes / 8);

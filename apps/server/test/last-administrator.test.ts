@@ -17,10 +17,10 @@ import {
   type ClusterDatabaseKind,
   startCluster,
 } from "./support/cluster.ts";
-import { waitFor } from "./support/cluster-runs.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS, testSession } from "./support/postgres.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 import { person, ssoWorld } from "./support/sso.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * One rule keeps an administrator who can sign in (active, in

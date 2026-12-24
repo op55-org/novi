@@ -23,6 +23,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * How runs reach their clients: identical statements shared across
@@ -54,14 +55,6 @@ async function firstGrant(
     const hold = place.take();
     if (hold !== null) return hold;
     await place.turn(signal, waitUntil);
-  }
-}
-
-async function waitFor(check: () => Promise<boolean> | boolean, ms = 10_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > until) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
 
@@ -141,7 +134,7 @@ describe("identical statements, with one place per person", () => {
     expect(pipeline.gate.running(`source:${world.ids.source}`)).toBe(1);
     await two.reader.cancel();
     await waitFor(() => pipeline.executions.size === 0);
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
   });
 
   it("refuse waiters past the bound on one execution", async () => {
@@ -166,7 +159,7 @@ describe("identical statements, with one place per person", () => {
 
   it("say in heartbeats whether a run waits for a place or runs", async () => {
     const pipeline = world.server.services.pipeline;
-    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(() => pipeline.gate.running(`source:${world.ids.source}`) === 0);
     const holding = await rawRequest(world.server, world.clients.analyst, runRoutes.adHoc, {
       body: { query: world.native(`${ENDLESS} AND x > 4`) },
     });
@@ -239,7 +232,7 @@ describe("a client that does not read", () => {
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
     // Nothing more is read. Within the stall limit the work stops and lets go.
-    await waitFor(() => pipeline.memory.held === 0 && pipeline.executions.size === 0, 5_000);
+    await waitFor(() => pipeline.memory.held === 0 && pipeline.executions.size === 0);
     await new Promise((resolve) => setTimeout(resolve, 300));
     const recorded = await world.server.services.db
       .select()

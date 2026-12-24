@@ -3,7 +3,7 @@ import { call, col, lit } from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, waitFor } from "./support/cluster-runs.ts";
+import { opening, waitFor } from "./support/waiting.ts";
 
 /**
  * Agents' runs in the pipeline several servers share: a run asked through
@@ -84,7 +84,7 @@ for (const database of CLUSTER_DATABASES) {
       const calls = Array.from({ length: 12 }, (_, index) =>
         runQuery(clients[index % 2], `region ${index}`),
       );
-      await waitFor(() => on.source.running === LIMIT, 60_000);
+      await waitFor(() => on.source.running === LIMIT);
       const runningThen = on.source.running;
       gate.open();
       const answers = await Promise.all(calls);

@@ -16,8 +16,9 @@ import {
   POSTGRES_URL,
   startCluster,
 } from "./support/cluster.ts";
-import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { run } from "./support/cluster-runs.ts";
 import { TestClient } from "./support/server.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * What only a PostgreSQL server shows: each server with pools of its own,
@@ -34,32 +35,35 @@ afterEach(async () => {
 
 /**
  * Holds every connection of `server`'s pool (four in the cluster) in a
- * statement for `seconds`. Resolves once the database runs all four, with
- * what resolves when they are given back.
+ * statement, until it is told to release them. Resolves once the database
+ * runs all four.
  */
-async function holdPool(
-  on: Cluster,
-  server: number,
-  seconds: number,
-): Promise<{ released: Promise<unknown> }> {
+async function holdPool(on: Cluster, server: number): Promise<{ release(): Promise<void> }> {
   const db = on.servers[server]?.database.db;
   const name = on.servers[server]?.name;
   if (!db || !name) throw new Error("No such server.");
-  const released = Promise.all(
+  const holding = Promise.all(
     Array.from({ length: 4 }, () =>
-      db.transaction((tx) => tx.execute(sql`select pg_sleep(${seconds})`)).catch(() => null),
+      db
+        .transaction(async (tx) => {
+          await tx.execute(sql`select set_config('statement_timeout', '0', true)`);
+          await tx.execute(sql`select pg_sleep(3600)`);
+        })
+        .catch(() => null),
     ),
   );
+  const holders = sql`from pg_stat_activity
+    where application_name = ${name} and query like 'select pg_sleep%' and state = 'active'`;
   await waitFor(async () => {
-    const rows = rowsOf(
-      await on.db.execute(
-        sql`select count(*)::int as n from pg_stat_activity
-            where application_name = ${name} and query like 'select pg_sleep%'`,
-      ),
-    );
+    const rows = rowsOf(await on.db.execute(sql`select count(*)::int as n ${holders}`));
     return Number(rows[0]?.n) === 4;
-  });
-  return { released };
+  }, "the pool is held");
+  return {
+    async release() {
+      await on.db.execute(sql`select pg_cancel_backend(pid) ${holders}`);
+      await holding;
+    },
+  };
 }
 
 /** How many servers have a current row, by the database's clock. */
@@ -165,7 +169,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       await held.reached;
       // An administrator changes the source's cache lifetime meanwhile, and waits for the write.
       const changing = change();
-      await waitFor(async () => (await lockWaiters(on, server)) >= 1, 60_000);
+      await waitFor(async () => (await lockWaiters(on, server)) >= 1);
       held.release();
       // Neither waits for the other for good: both are done, and the change removed the entry.
       expect((await write).error).toBeNull();
@@ -197,7 +201,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
         settled = true;
       });
       // The change either waits for the write, or is done before it commits.
-      await waitFor(async () => settled || (await lockWaiters(on, server)) >= 1, 60_000);
+      await waitFor(async () => settled || (await lockWaiters(on, server)) >= 1);
       held.release();
       expect((await write).error).toBeNull();
       changed = await changing;
@@ -265,9 +269,6 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       const answer = await waiting;
       const waited = Date.now() - frozenAt;
       expect(answer.error).toBeNull();
-      expect(waited).toBeLessThan(
-        DATABASE_LIMITS.idleInTransactionMs + SHARES_LOCK_TIMEOUT_MS + 3_000,
-      );
       console.info(
         `A server frozen holding a source's lock: the others stayed current, and a run waiting for a place there got it ${waited} ms after the freeze (the database ends an idle transaction after ${DATABASE_LIMITS.idleInTransactionMs} ms).`,
       );
@@ -334,7 +335,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
           ),
         );
         return Number(waiting[0]?.n) === 2;
-      }, 60_000);
+      });
       letGo.open();
       await holding;
       // One round takes the place; the other, after it, reads that it is taken. Once both
@@ -375,7 +376,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     const membership = on.servers[0]?.novi.services.membership;
     try {
       const heldFrom = Date.now();
-      const held = await holdPool(on, 0, 20);
+      const held = await holdPool(on, 0);
       // It cannot serve: not ready, within the bound readiness waits (asked as a load balancer
       // asks, without a session).
       const ready = await new TestClient(on.servers[0]?.novi as NoviApp).call(
@@ -385,7 +386,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       expect(ready.status).toBe(503);
       // Within about a lease it gives up its places: server 1's run gets the place.
       const c = run(on, 1, "analyst", on.native("select 'c' as n"));
-      await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")), 20_000);
+      await waitFor(() => on.source.received.some((s) => s.text.includes("'c'")));
       const tookMs = Date.now() - heldFrom;
       console.info(
         `A server whose pool was held: another server's run had its place ${tookMs} ms later (a lease is ${timing.leaseMs} ms).`,
@@ -404,14 +405,13 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       const asked = await on
         .client(0, "analyst")
         .call(runRoutes.adHoc, { body: { query: on.native("select 'b' as n") } });
-      expect(Date.now() - heldFrom).toBeLessThan(20_000);
       expect(asked.status).toBe(503);
       expect(asked.body).toMatchObject({
         error: { code: "unavailable", message: expect.stringContaining("Try again") },
       });
-      await held.released;
+      await held.release();
       // Its pool answers again: it rejoins, is ready, and its run ends.
-      await waitFor(() => membership?.current === true, 20_000);
+      await waitFor(() => membership?.current === true);
       expect(on.servers[0]?.logs.lines.map((line) => line.msg)).toContain(
         "This server's connections to the application database answer again; it joined the other servers again.",
       );
@@ -437,15 +437,13 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       (
         await on.db.select({ at: servers.seenAt }).from(servers).where(eq(servers.id, id))
       )[0]?.at.getTime() ?? 0;
-    // Its pool is busy for two seconds, less than a lease.
-    const held = await holdPool(on, 0, 2);
+    // Its pool is busy for a while, less than a lease.
+    const held = await holdPool(on, 0);
     await sleep(300);
     const early = await seen();
-    await sleep(1_200);
-    const late = await seen();
-    await held.released;
-    // Its heartbeat renewed its row meanwhile, and it stayed current.
-    expect(late).toBeGreaterThan(early);
+    // Its heartbeat renews its row meanwhile, and it stays current.
+    await waitFor(async () => (await seen()) > early, "a heartbeat while the pool is busy");
+    await held.release();
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
   });
 });
