@@ -233,6 +233,38 @@ describe("what a card's answer offers", () => {
     expect(await screen.findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
   });
 
+  it("reads the saved questions the cards are built on in one request, each once", async () => {
+    const api = shop();
+    const { orders, customers } = QUESTIONS;
+    api.answer = () => QUESTIONS.byStatus.answer();
+    // Three cards: two built on "Orders", one on "Customers".
+    const built = [orders.question, orders.question, customers.question].map((source, index) => ({
+      ...before,
+      id: `0193b000-0000-7000-8000-0000000f020${index}`,
+      name: `Built on another ${index}`,
+      query: {
+        ...(before.query as StructuredQuery),
+        source: { type: "question" as const, questionId: source.id },
+      },
+    }));
+    for (const [index, question] of built.entries()) {
+      api.questions.set(question.id, question);
+      api.board.cards.push(
+        questionCard(
+          shownOf(question),
+          { x: 0, y: 7 * (index + 1), w: 12, h: 7 },
+          { questionId: question.id },
+        ),
+      );
+    }
+    openDashboard(api);
+    await waitFor(() => expect(questionReads(api)).toHaveLength(2));
+    expect(questionReads(api).map((ids) => ids.toSorted())).toEqual([
+      [before.id, ...built.map((question) => question.id)].toSorted(),
+      [orders.question.id, customers.question.id].toSorted(),
+    ]);
+  });
+
   it("keeps unrelated choices live and retries only the failed saved input", async () => {
     const api = shop();
     const source = QUESTIONS.customers.question;

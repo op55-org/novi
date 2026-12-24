@@ -4,10 +4,11 @@ import { apiKey, call } from "./api.ts";
 import { GatheredReads } from "./gather.ts";
 
 /**
- * Saved questions, for a screen that needs many at once: each keeps the
- * entry reading it alone has (`apiQuery(questionRoutes.get, …)`), with its
- * own answer or its own refusal, and those asked for at one moment are
- * read in one request of at most `QUESTIONS_PER_READ`.
+ * Saved questions, for a screen that reads them beside what it was opened
+ * at: a dashboard's cards, what a question is built on, one just chosen.
+ * Each keeps the entry reading it alone has (`apiQuery(questionRoutes.get,
+ * …)`), with its own answer or its own refusal, and those asked for at one
+ * moment are read in one request of at most `QUESTIONS_PER_READ`.
  */
 
 /** Query options for one question's entry, read with the questions asked for at the same moment. */

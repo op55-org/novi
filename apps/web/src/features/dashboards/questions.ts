@@ -7,7 +7,6 @@ import {
   type QueryColumn,
   type Question,
   type QuestionInfo,
-  questionRoutes,
   type StructuredQuery,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
@@ -129,7 +128,7 @@ export async function fetchCardQuestion(
   queryClient: QueryClient,
   id: string,
 ): Promise<CardQuestion & { failed?: unknown }> {
-  const question = await queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id } }));
+  const question = await queryClient.fetchQuery(questionQuery(queryClient, id));
   return withMetadata(queryClient, question);
 }
 
@@ -145,9 +144,7 @@ export async function withMetadata(
     const [datasources, sources] = await Promise.all([
       queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
       Promise.all(
-        sourceIds.map((sourceId) =>
-          queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id: sourceId } })),
-        ),
+        sourceIds.map((sourceId) => queryClient.fetchQuery(questionQuery(queryClient, sourceId))),
       ),
     ]);
     const columns: Record<string, QuestionInfo> = {};
