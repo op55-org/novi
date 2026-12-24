@@ -2,6 +2,7 @@ import {
   type AdmissionInput,
   authRoutes,
   DEFAULT_ADMISSION,
+  type FormValue,
   type GroupMapping,
   type SignInFailure,
   type SignInProvider,
@@ -61,14 +62,14 @@ export interface SamlWorld {
   signIn(who: SamlPerson, options?: { browser?: Browser; next?: string }): Promise<Landing>;
   /** A whole sign-in started at the provider. */
   signInFromThere(who: SamlPerson, options?: { browser?: Browser }): Promise<Landing>;
-  /** Another server on the same database. Stopped with this one. */
-  another(): Promise<TestServer>;
+  /** Another server on the same database, by a pool of its own where one is given. Stopped with this one. */
+  another(database?: DatabaseHandle): Promise<TestServer>;
   /** Changes the provider through the admin routes, as its page does. */
   change(changes: {
     /** Over the rules a new provider starts with. */
     admission?: Partial<AdmissionInput>;
     groupMappings?: GroupMapping[];
-    settings?: Record<string, string | boolean | null>;
+    settings?: FormValue;
     sessionHours?: number;
   }): Promise<SignInProvider>;
   stop(): Promise<void>;
@@ -99,7 +100,7 @@ export async function samlWorld(
     admission?: Partial<AdmissionInput>;
     groupMappings?: GroupMapping[];
     /** Settings beside where the provider's own come from. */
-    settings?: Record<string, string | boolean>;
+    settings?: FormValue;
     saml?: SamlOptions;
     env?: Record<string, string>;
     database?: DatabaseHandle;
@@ -194,8 +195,8 @@ export async function samlWorld(
       idp.approveAs(who);
       return world.submit(browser, await browser.visit(idp.startUrl));
     },
-    async another() {
-      const other = await serve(server.database);
+    async another(database = server.database) {
+      const other = await serve(database);
       others.push(other);
       return other;
     },
@@ -215,7 +216,10 @@ export async function samlWorld(
     },
     async stop() {
       await idp.close();
-      for (const other of others) await other.close();
+      for (const other of others) {
+        // One on this server's own handle leaves it to this server to close.
+        await (other.database === server.database ? other.close() : other.stop());
+      }
       await server.stop();
     },
   };
