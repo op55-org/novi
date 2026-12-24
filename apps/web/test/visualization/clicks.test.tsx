@@ -213,7 +213,9 @@ describe("which clicks are taken", () => {
 
   it("the pointer shows over an item only where its click is taken", async () => {
     const taken = await drawn("orders-by-status", "bar", () => true);
-    const at = await pointerOver(taken.container);
+    // Again where nothing showed: what takes the pointer is loaded in its own time.
+    let at = await pointerOver(taken.container);
+    for (let look = 0; at === null && look < 20; look++) at = await pointerOver(taken.container);
     expect(at).not.toBeNull();
     const refused = await drawn("orders-by-status", "bar", () => false);
     expect(await pointerOver(refused.container)).toBeNull();
@@ -225,8 +227,10 @@ describe("which clicks are taken", () => {
       const { container } = await drawn("orders-by-status", "bar", () => takes);
       figureOf(container).focus();
       await userEvent.setup().keyboard("{ArrowRight}");
-      await new Promise((resolve) => setTimeout(resolve, 100));
-      return [...container.querySelectorAll("[aria-live]")].map((one) => one.textContent).join(" ");
+      const words = () =>
+        [...container.querySelectorAll("[aria-live]")].map((one) => one.textContent).join(" ");
+      await waitFor(() => expect(words()).toContain("Delivered"));
+      return words();
     };
     expect(await said(true)).toContain("Press Enter to activate.");
     expect(await said(false)).not.toContain("Press Enter to activate.");

@@ -1,6 +1,7 @@
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
+import { SYNC_POLL_MS } from "../../src/features/admin/datasources/data.ts";
 import { ENGINES, engine } from "./engines.ts";
 import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
 
@@ -295,6 +296,12 @@ describe("one data source", () => {
   });
 
   it("syncs now and follows the sync until it ends", async () => {
+    // The page reads the source again every two seconds: time moves on by itself, and at a word.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+    const nextRead = () => act(() => vi.advanceTimersByTimeAsync(SYNC_POLL_MS + 100));
     const user = userEvent.setup();
     const api = new FakeNovi();
     const source = savedSource(engine("sqlite"), { settings: { path: "/data/shop.db" } });
@@ -302,7 +309,9 @@ describe("one data source", () => {
     openApp(`/admin/datasources/${source.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Sync now" }));
     expect(await screen.findByText("Waiting to sync")).toBeTruthy();
+    await nextRead();
     expect(await screen.findByText("Syncing")).toBeTruthy();
+    await nextRead();
     expect(await screen.findByText(/^Synced/)).toBeTruthy();
   });
 

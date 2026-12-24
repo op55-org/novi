@@ -94,15 +94,17 @@ describe("a card not asked for yet", () => {
     const orders = await screen.findByRole("region", { name: "Orders" });
     const byStatus = screen.getByRole("region", { name: "Orders by status" });
     await waitFor(() => expect(observers.observed()).toHaveLength(2));
-    // Long enough for the skeleton, which waits 200 ms before it shows.
-    await act(() => new Promise((done) => setTimeout(done, 250)));
+    await waitFor(() => {
+      for (const card of [orders, byStatus]) {
+        expect(card.querySelector(".viz-skeleton")).not.toBeNull();
+      }
+    });
 
     expect(api.runs).toHaveLength(0);
     for (const card of [orders, byStatus]) {
       expect(drawingOf(card)?.getAttribute("data-state")).toBe("waiting");
       expect(card.querySelector("[aria-busy=true]")).toBeNull();
       expect(card.querySelector("[role=status]")).toBeNull();
-      expect(card.querySelector(".viz-skeleton")).not.toBeNull();
     }
 
     const [first] = observers.observed();

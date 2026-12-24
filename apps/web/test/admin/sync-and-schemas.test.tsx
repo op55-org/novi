@@ -1,6 +1,7 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SYNC_PASS_POLL_MS } from "../../src/features/admin/datasources/data.ts";
 import { engine } from "./engines.ts";
 import { FakeNovi, openApp, savedSource } from "./harness.tsx";
 
@@ -11,6 +12,16 @@ afterEach(() => {
 const NOW = "2026-12-05T10:00:00.000Z";
 
 describe("a sync the server will continue", () => {
+  // The page reads the source again every few seconds: time moves on by itself, and at a word.
+  beforeEach(() => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+  /** Lets the longest time between two reads of a source pass. */
+  const nextRead = () => act(() => vi.advanceTimersByTimeAsync(SYNC_PASS_POLL_MS + 100));
+
   it("is followed until it ends, saying how far it has got", async () => {
     const api = new FakeNovi();
     const source = savedSource(engine("postgres"), {
@@ -52,9 +63,11 @@ describe("a sync the server will continue", () => {
     expect(
       within(facts as HTMLElement).getByText("1,200 tables and 2 schemas read so far"),
     ).toBeTruthy();
+    await nextRead();
     expect(
       await within(facts as HTMLElement).findByText("2,400 tables and 3 schemas read so far"),
     ).toBeTruthy();
+    await nextRead();
     expect(await screen.findByText(/^Synced/)).toBeTruthy();
     expect(screen.queryByText("Sync incomplete")).toBeNull();
   });
@@ -77,7 +90,7 @@ describe("a sync the server will continue", () => {
     expect(screen.getByText(/The database closed the connection\./)).toBeTruthy();
     expect(screen.getByText(/test the connection, then sync again/)).toBeTruthy();
     const reads = api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length;
-    await new Promise((resolve) => setTimeout(resolve, 2500));
+    await nextRead();
     expect(api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length).toBe(reads);
   });
 });
