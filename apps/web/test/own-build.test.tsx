@@ -11,7 +11,7 @@ import {
   visitorRoutes as visit,
 } from "@novi/core";
 import { BUILTIN_FUNCTIONS, createFunctionRegistry } from "@novi/query";
-import { act, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftOf } from "../src/features/questions/draft.ts";
@@ -67,6 +67,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
   // An app an entry started runs on, as in a browser: what it asks for next reaches nothing.
   vi.stubGlobal("fetch", () => Promise.reject(new TypeError("The test is over.")));
+  // What a test rendered goes before the page it stands in.
+  cleanup();
   document.body.innerHTML = "";
   window.history.replaceState(null, "", "/");
 });
