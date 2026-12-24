@@ -22,7 +22,7 @@ import {
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { chosenColor } from "../../colors.ts";
-import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
+import { isAdditive, isDimension } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { amountsOf, carriedAsDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf, labelOf, valueWriter } from "../../fields.ts";
@@ -40,7 +40,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { NEEDS_ADDITIVE } from "../../suitability.ts";
+import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../../suitability.ts";
 import { EMPTY, type HercegTable } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
@@ -81,9 +81,6 @@ const ADDED_TOTAL = "(total)";
 
 /** Herceg's roles of a step, as its `measure` field holds them. */
 const ROLES = ["relative", "absolute", "total"] as const;
-
-const isStep = (column: VizColumn) => isDimension(column);
-const isAmount = (column: VizColumn) => isMeasure(column) && isAdditive(column);
 
 const panelControls: { data: PanelControl[]; display: PanelControl[]; colors: PanelControl[] } = {
   data: [
@@ -155,16 +152,8 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
   resolve(columns, stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    const x = reader.column(
-      "x",
-      isStep,
-      (free) => columns.find((one) => isStep(one) && free(one))?.name ?? null,
-    );
-    const y = reader.column(
-      "y",
-      isAmount,
-      (free) => columns.find((one) => isAmount(one) && free(one))?.name ?? null,
-    );
+    const x = reader.column("x", isDimension);
+    const y = reader.column("y", isAdditiveMeasure);
     const steps = stats.rowCount;
     return {
       settings: {

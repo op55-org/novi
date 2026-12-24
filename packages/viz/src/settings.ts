@@ -203,13 +203,15 @@ export class SettingsReader {
   /**
    * One column: the stored one when the result has it, `accept` takes it,
    * and no picker apart from it holds it; else `fallback(free)`, where
-   * `free` passes the columns no picker apart from it holds or stores. A
-   * stored null means "none" and is kept when `optional`.
+   * `free` passes the columns no picker apart from it holds or stores (the
+   * first `accept` takes, where there is no `fallback`). A stored null
+   * means "none" and is kept when `optional`.
    */
   column(
     key: string,
     accept: (column: VizColumn) => boolean,
-    fallback: (free: (column: VizColumn) => boolean) => string | null,
+    fallback: (free: (column: VizColumn) => boolean) => string | null = (free) =>
+      this.columns.find((column) => accept(column) && free(column))?.name ?? null,
     optional = false,
   ): string | null {
     const value = this.stored[key];

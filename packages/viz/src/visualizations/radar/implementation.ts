@@ -97,7 +97,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       const open = names.filter(free);
       return (open.find(fits) ?? open[0])?.name ?? null;
     });
-    const value = reader.column("value", isMeasure, () => columns.find(isMeasure)?.name ?? null);
+    const value = reader.column("value", isMeasure);
     const series = reader.column(
       "series",
       isNameGrouping,

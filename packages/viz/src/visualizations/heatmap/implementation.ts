@@ -103,7 +103,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     });
     const x = reader.column("x", isDimension, (free) => ranked.find(free)?.name ?? null);
     const y = reader.column("y", isDimension, (free) => ranked.find(free)?.name ?? null);
-    const color = reader.column("color", isMeasure, () => columns.find(isMeasure)?.name ?? null);
+    const color = reader.column("color", isMeasure);
     // A cell's value is a row's or a sum of rows': above zero where every row's is.
     let colorScale = reader.choice("colorScale", ["linear", "log"] as const, "linear");
     const lowest = color === null ? undefined : statsOf(stats, color).min;

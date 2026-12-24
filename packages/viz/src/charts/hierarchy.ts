@@ -1,6 +1,6 @@
 import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
-import { isAdditive, isMeasure, isNumber, type VizColumn } from "../columns.ts";
+import { isAdditive, isMeasure, type VizColumn } from "../columns.ts";
 import type {
   BuildInput,
   ChartDrawing,
@@ -21,8 +21,7 @@ import {
   seriesSection,
   titleSection,
 } from "../settings.ts";
-import type { ResultStats } from "../stats.ts";
-import { ONE_ROW_PER_STEP } from "../suitability.ts";
+import { isAdditiveMeasure, ONE_ROW_PER_STEP } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
 import { layoutAmounts, summedRows } from "./amounts.ts";
@@ -34,14 +33,7 @@ import {
   valueNames,
   withSeriesTitles,
 } from "./common.ts";
-import {
-  defaultMeasure,
-  isNameGrouping,
-  isPartMeasure,
-  nameGroupings,
-  partRows,
-  requireAdditive,
-} from "./parts.ts";
+import { isNameGrouping, partRows, requireAdditive } from "./parts.ts";
 
 /**
  * Funnels, treemaps, and sunbursts: groupings of names (one for a funnel,
@@ -132,7 +124,6 @@ export function hierarchyPanel(kind: HierarchyKind): SettingsPanel {
 export function resolveHierarchy(
   kind: HierarchyKind,
   columns: readonly VizColumn[],
-  stats: ResultStats,
   stored: StoredSettings,
 ): Resolved<HierarchySettings> {
   const reader = new SettingsReader(columns, stored, hierarchyPanel(kind));
@@ -140,7 +131,7 @@ export function resolveHierarchy(
   const path = reader.columnList(
     "path",
     isNameGrouping,
-    () => nameGroupings(columns, stats, levels.max),
+    () => columns.filter(isNameGrouping).map((column) => column.name),
     levels.min,
     levels.max,
   );
@@ -150,10 +141,10 @@ export function resolveHierarchy(
     kind === "funnel"
       ? reader.column(
           "value",
-          isStepMeasure,
-          () => defaultMeasure(columns) ?? columns.find(isStepMeasure)?.name ?? null,
+          isMeasure,
+          () => (columns.find(isAdditiveMeasure) ?? columns.find(isMeasure))?.name ?? null,
         )
-      : reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+      : reader.column("value", isAdditiveMeasure);
   return {
     settings: {
       ...readCommon(reader),
@@ -277,9 +268,6 @@ export function buildHierarchy(
     issues: issues.issues,
   };
 }
-
-/** A number a funnel's steps are measured by: any measure. */
-const isStepMeasure = (column: VizColumn): boolean => isMeasure(column) && isNumber(column);
 
 /** Whether some value of a category field is on more than one row. */
 function repeats(table: HercegTable, field: string): boolean {

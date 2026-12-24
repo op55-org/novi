@@ -154,12 +154,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       isNumber,
       (free) => columns.find((column) => isLongitude(column) && free(column))?.name ?? null,
     );
-    const size = reader.column(
-      "size",
-      isMeasure,
-      (free) => columns.find((column) => isMeasure(column) && free(column))?.name ?? null,
-      true,
-    );
+    const size = reader.column("size", isMeasure, undefined, true);
     const color = reader.column(
       "color",
       isNameGrouping,

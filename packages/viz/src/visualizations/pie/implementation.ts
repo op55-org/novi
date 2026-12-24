@@ -19,13 +19,7 @@ import {
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import {
-  defaultMeasure,
-  isNameGrouping,
-  isPartMeasure,
-  partRows,
-  requireAdditive,
-} from "../../charts/parts.ts";
+import { isNameGrouping, partRows, requireAdditive } from "../../charts/parts.ts";
 import { compactFormat } from "../../charts/single.ts";
 import { chosenColor } from "../../colors.ts";
 import type {
@@ -50,6 +44,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
+import { isAdditiveMeasure } from "../../suitability.ts";
 import { MARK } from "../../table.ts";
 import { chromeColors } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
@@ -158,12 +153,8 @@ export const implementation: VisualizationImplementation<PieSettings> = {
   resolve(columns, _stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    const dimension = reader.column(
-      "dimension",
-      isNameGrouping,
-      () => columns.find(isNameGrouping)?.name ?? null,
-    );
-    const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+    const dimension = reader.column("dimension", isNameGrouping);
+    const value = reader.column("value", isAdditiveMeasure);
     // Kept within the panel's range, and said where they were not.
     const maxSlices = reader.number("maxSlices", 8) ?? 8;
     const minShare = reader.number("minShare", 0.02) ?? 0.02;

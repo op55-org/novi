@@ -10,12 +10,7 @@ import {
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import {
-  defaultMeasure,
-  isNameGrouping,
-  isPartMeasure,
-  requireAdditive,
-} from "../../charts/parts.ts";
+import { isNameGrouping, requireAdditive } from "../../charts/parts.ts";
 import { emptyColor } from "../../colors.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
@@ -29,6 +24,7 @@ import {
   seriesSection,
   titleSection,
 } from "../../settings.ts";
+import { isAdditiveMeasure } from "../../suitability.ts";
 import { EMPTY, type HercegTable } from "../../table.ts";
 
 /**
@@ -92,18 +88,9 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
 
   resolve(columns, _stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
-    const names = columns.filter(isNameGrouping);
-    const source = reader.column(
-      "source",
-      isNameGrouping,
-      (free) => names.find(free)?.name ?? null,
-    );
-    const target = reader.column(
-      "target",
-      isNameGrouping,
-      (free) => names.find(free)?.name ?? null,
-    );
-    const value = reader.column("value", isPartMeasure, () => defaultMeasure(columns));
+    const source = reader.column("source", isNameGrouping);
+    const target = reader.column("target", isNameGrouping);
+    const value = reader.column("value", isAdditiveMeasure);
     return {
       settings: {
         ...readCommon(reader),
