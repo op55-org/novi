@@ -4,6 +4,7 @@ import {
   type ChartConfig,
   type ChartMark,
   type ColumnInput,
+  category,
   encodedCategory,
   table,
   text,
@@ -304,11 +305,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         ? say("{step} · total {total}", { step: stepText(amount), total: balanceText(after) })
         : say("total {total}", { total: balanceText(after) }),
     );
-    const readWords = [...new Set(read)];
-    columns[STEP_TEXT] = encodedCategory(
-      Int32Array.from(read, (one) => readWords.indexOf(one)),
-      readWords,
-    );
+    columns[STEP_TEXT] = category(read);
     const rows: HercegTable = table(columns, { origin: source });
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
@@ -345,7 +342,6 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
         const step = stepText(amount);
         return settings.labels === "both" ? `${step} · ${balanceText(after)}` : step;
       });
-      const words = [...new Set(texts)];
       written.push(
         text(
           table({
@@ -353,10 +349,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
             [VALUE_AT]: Float64Array.from(bodies, ({ before, after }) =>
               Math.max(before, Number(after)),
             ),
-            [VALUE_TEXT]: encodedCategory(
-              Int32Array.from(texts, (one) => words.indexOf(one)),
-              words,
-            ),
+            [VALUE_TEXT]: category(texts),
           }),
           {
             id: "values",

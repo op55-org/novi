@@ -11,6 +11,7 @@ import {
 import { isDimension, isNumber, isTemporal } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
+import type { PanelControl } from "../../panel.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -20,14 +21,22 @@ import {
 } from "../../settings.ts";
 import { priceColumns } from "../../suitability.ts";
 
-export interface CandlestickSettings extends CommonSettings {
+export interface CandlestickSettings extends CommonSettings, Record<Price, string | null> {
   x: string | null;
-  open: string | null;
-  high: string | null;
-  low: string | null;
-  close: string | null;
   style: "candles" | "bars";
 }
+
+type Price = "open" | "high" | "low" | "close";
+
+/** A picker of one of a candle's four numbers. */
+const price = (key: Price, label: string): PanelControl => ({
+  kind: "column",
+  key,
+  label,
+  accepts: { families: ["number"] },
+  min: 1,
+  max: 1,
+});
 
 export const implementation: VisualizationImplementation<CandlestickSettings> = {
   panel: {
@@ -43,38 +52,10 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
             min: 1,
             max: 1,
           },
-          {
-            kind: "column",
-            key: "open",
-            label: "Open",
-            accepts: { families: ["number"] },
-            min: 1,
-            max: 1,
-          },
-          {
-            kind: "column",
-            key: "high",
-            label: "High",
-            accepts: { families: ["number"] },
-            min: 1,
-            max: 1,
-          },
-          {
-            kind: "column",
-            key: "low",
-            label: "Low",
-            accepts: { families: ["number"] },
-            min: 1,
-            max: 1,
-          },
-          {
-            kind: "column",
-            key: "close",
-            label: "Close",
-            accepts: { families: ["number"] },
-            min: 1,
-            max: 1,
-          },
+          price("open", "Open"),
+          price("high", "High"),
+          price("low", "Low"),
+          price("close", "Close"),
           {
             kind: "choice",
             key: "style",
@@ -97,12 +78,8 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
     const numbers = columns
       .filter((column) => isNumber(column) && !isDimension(column))
       .map((column) => column.name);
-    const price = (key: "open" | "high" | "low" | "close", index: number) =>
-      reader.column(
-        key,
-        (column) => isNumber(column),
-        () => named?.[key] ?? numbers[index] ?? null,
-      );
+    const chosen = (key: Price, index: number) =>
+      reader.column(key, isNumber, () => named?.[key] ?? numbers[index] ?? null);
     return {
       settings: {
         ...readCommon(reader),
@@ -114,10 +91,10 @@ export const implementation: VisualizationImplementation<CandlestickSettings> = 
             columns.find(isTemporal)?.name ??
             null,
         ),
-        open: price("open", 0),
-        high: price("high", 1),
-        low: price("low", 2),
-        close: price("close", 3),
+        open: chosen("open", 0),
+        high: chosen("high", 1),
+        low: chosen("low", 2),
+        close: chosen("close", 3),
         style: reader.choice("style", ["candles", "bars"] as const, "candles"),
       },
       issues: reader.issues,
