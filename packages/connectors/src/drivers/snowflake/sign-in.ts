@@ -88,7 +88,8 @@ export class Tokens {
   readonly #issuer: string;
   readonly #now: () => number;
   #last: { token: string; madeAt: number } | null = null;
-  #held: readonly string[] = [];
+  /** Every token made that is still good, the newest first, and the second each is good until. */
+  #made: readonly { token: string; until: number }[] = [];
 
   /** `now` gives the time in milliseconds; the clock unless a test gives another. */
   constructor(signer: Signer, now: () => number = Date.now) {
@@ -115,12 +116,17 @@ export class Tokens {
     })}`;
     const token = `${body}.${sign("RSA-SHA256", Buffer.from(body), this.#key).toString("base64url")}`;
     this.#last = { token, madeAt: now };
-    this.#held = [token, ...this.#held.slice(0, 3)];
+    this.#made = [{ token, until: now + GOOD_FOR }, ...this.#stillGood()];
     return token;
   }
 
-  /** The tokens a request still unanswered may carry, to be taken out of text that repeats one. */
+  /** The tokens someone who read one could still sign in with, to be taken out of text that repeats one. */
   get held(): readonly string[] {
-    return this.#held;
+    return this.#stillGood().map(({ token }) => token);
+  }
+
+  #stillGood(): { token: string; until: number }[] {
+    const now = this.#now() / 1000;
+    return this.#made.filter(({ until }) => now < until);
   }
 }

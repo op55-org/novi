@@ -320,6 +320,25 @@ describe("signing in to Snowflake", () => {
     expect(tokens.held).toContain(second);
   });
 
+  it("keeps every token out of text for as long as it is good, and no longer", () => {
+    let now = 1_800_000_000_000;
+    const tokens = signer("myorg-myaccount", () => now);
+    const made = [tokens.token()];
+    // One every half minute, ten in the five minutes the first is good for.
+    for (let count = 1; count < 10; count++) {
+      now += 30_000;
+      made.unshift(tokens.token());
+    }
+    expect(new Set(made).size).toBe(10);
+    now += 29_999;
+    expect(tokens.held).toEqual(made);
+    now += 1;
+    expect(tokens.held).toEqual(made.slice(0, 9));
+    // With none made since, time alone lets them go.
+    now += 300_000;
+    expect(tokens.held).toEqual([]);
+  });
+
   const encrypted = generateKeyPairSync("rsa", {
     modulusLength: 2048,
     publicKeyEncoding: { type: "spki", format: "pem" },
