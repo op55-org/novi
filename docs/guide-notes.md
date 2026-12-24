@@ -299,15 +299,7 @@ sampled yet is sampled after the next sync, if sampling is on.
   collection, and given a shorter life. Making one asks for your password,
   or, if you sign in through your organization, for a sign-in in the last
   ten minutes.
-- **Server address** is what a chat app asks for to connect to Novi. The
-  app sends you here to sign in and asks what it may do. Look at where it
-  sends you back to before you allow it: its name is what it calls itself,
-  and anyone may call an app anything. If you did not just start this from
-  the app, decline.
-- Your connected apps are listed with what each may do and when it was last
-  used. *Disconnect* ends one at its next request; to change what it may
-  do, disconnect it and connect it again.
-- What an agent reads leaves Novi: it goes to the agent and
+- What an agent reads with a token leaves Novi: it goes to the agent and
   to whatever model it uses, and Novi cannot take it back.
 - A token is shown once. Keep it as you would a password; if it is lost or
   seen by someone else, revoke it and make another. Revoking ends it at
@@ -565,8 +557,8 @@ address, including any key in it. Never put a secret there.
 ## Agents
 
 - **Agents may connect** turns the agents' endpoint on. Off, it answers as
-  if it did not exist, no one can make tokens, and tokens already made and
-  apps already connected wait until it is on again.
+  if it did not exist, no one can make tokens, and tokens already made wait
+  until it is on again.
 - **What agents may read**: *names and structure* lets agents find and
   read questions, dashboards, and tables, check queries, and save drafts,
   without anything from inside the data: no rows, no sample values, no
@@ -575,15 +567,8 @@ address, including any key in it. Never put a secret there.
   queries and read results, within the rows per answer and the budgets.
 - Budgets are per day: each token's alone, and each person's for all
   their tokens together. An agent past one is told when it renews.
-- **Apps that may connect** chooses which apps people may connect without
-  your registering them. With both choices off, only the apps under
-  *Registered apps* connect.
-- **Registered apps** are for an app your organization runs, or one that
-  cannot make itself known. It needs the client ID Novi gives it, and its
-  secret if you gave it one, which is shown once.
-- *Tokens and apps* lists everyone's live tokens and connected apps. Revoke
-  or disconnect one that should not be in use: it is refused at its next
-  request.
+- *Tokens* lists everyone's live tokens. Revoke one that should not be in
+  use: its agent is refused at its next request.
 
 ## Activity
 
