@@ -8,8 +8,10 @@ import type { SignedIn } from "./accounts.ts";
 import { sessionCookieName } from "./sessions.ts";
 
 /**
- * The cookies sign-in sets: the session's, and the one that binds a sign-in
- * through a provider to the browser that began it. Over HTTPS both are
+ * The cookies sign-in sets: the session's, the one that binds a sign-in
+ * through a provider to the browser that began it, and the one that says
+ * its person signed out of a browser whose requests sign them in by
+ * themselves. Over HTTPS all are
  * `__Host-` cookies (no `Domain`, path `/`, `Secure`); over plain http, as
  * on a loopback address, they have no prefix, which browsers would refuse.
  */
@@ -39,6 +41,25 @@ export function clearSessionCookie(c: Context<AppEnv>, config: Config): void {
     path: "/",
     secure: config.site.secure,
   });
+}
+
+export const signedOutCookieName = (secure: boolean) =>
+  `${secure ? "__Host-" : ""}novi_signed_out`;
+
+/** Remembers, until the browser closes, that its person signed out. It says nothing but that. */
+export function setSignedOutCookie(c: Context<AppEnv>, config: Config): void {
+  const { secure } = config.site;
+  setCookie(c, signedOutCookieName(secure), "1", {
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    secure,
+  });
+}
+
+export function clearSignedOutCookie(c: Context<AppEnv>, config: Config): void {
+  const { secure } = config.site;
+  deleteCookie(c, signedOutCookieName(secure), { path: "/", secure });
 }
 
 /**

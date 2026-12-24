@@ -7,6 +7,7 @@ import {
   EVERYONE_GROUP_ID,
   type FormValue,
   type GroupMapping,
+  isNoviError,
   NoviError,
   newId,
   type ProviderCheck,
@@ -34,7 +35,7 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
-import type { RedirectProvider, RedirectProviderConfig } from "./providers.ts";
+import type { ConfiguredProvider, ProviderConfig } from "./providers.ts";
 import {
   capProviderSessions,
   countProviderSessions,
@@ -44,7 +45,7 @@ import {
 } from "./sessions.ts";
 
 /**
- * Sign-in providers that redirect, for administrators: their rows, their
+ * Sign-in providers of every shape, for administrators: their rows, their
  * secrets, and the rules that decide who gets in. A provider is added
  * turned off, saved by revision, and enabled apart from saving.
  */
@@ -95,16 +96,21 @@ function sealSecrets(
 }
 
 /** The configuration its implementation receives. */
-export function configOf(
-  services: Pick<Services, "secrets">,
-  row: ProviderRow,
-): RedirectProviderConfig {
+export function configOf(services: Pick<Services, "secrets">, row: ProviderRow): ProviderConfig {
+  const { requiredClaim } = row.admission.rules;
+  const mappings = [...row.groupMappings.mappings, ...row.attributeMappings.mappings];
   return {
     id: row.id,
     slug: row.slug,
     revision: row.revision,
     settings: row.settings,
     secrets: openSecrets(services, row),
+    claims: [
+      ...new Set([
+        ...(requiredClaim ? [requiredClaim.claim] : []),
+        ...mappings.map((mapping) => mapping.claim),
+      ]),
+    ],
   };
 }
 
@@ -112,6 +118,10 @@ export function configOf(
 export function callbackUrl(services: Pick<Services, "config">, slug: string): string {
   return `${services.config.site.origin}/auth/${slug}/callback`;
 }
+
+/** Whether a kind sends the browser away and back; one no longer on this server might have. */
+const comesBack = (kind: ConfiguredProvider | undefined) =>
+  kind === undefined || kind.shape === "redirect";
 
 export async function findProvider(executor: Executor, id: string): Promise<ProviderRow | null> {
   const [row] = await executor.select().from(signInProviders).where(eq(signInProviders.id, id));
@@ -124,8 +134,8 @@ async function loadProvider(executor: Executor, id: string): Promise<ProviderRow
   return row;
 }
 
-function implementationOf(services: Pick<Services, "signIn">, type: string): RedirectProvider {
-  const implementation = services.signIn.redirect(type);
+function implementationOf(services: Pick<Services, "signIn">, type: string): ConfiguredProvider {
+  const implementation = services.signIn.kind(type);
   if (!implementation) {
     throw new NoviError(
       "unsupported",
@@ -156,7 +166,7 @@ function summaryOf(
   return {
     id: row.id,
     type: row.type,
-    typeName: services.signIn.redirect(row.type)?.displayName ?? row.type,
+    typeName: services.signIn.kind(row.type)?.displayName ?? row.type,
     name: row.name,
     enabled: row.enabled,
     people,
@@ -169,7 +179,7 @@ async function describe(
   row: ProviderRow,
 ): Promise<SignInProvider> {
   const people = (await peopleCounts(executor, [row.id])).get(row.id) ?? 0;
-  const implementation = services.signIn.redirect(row.type);
+  const implementation = services.signIn.kind(row.type);
   const secretKeys = new Set(implementation ? secretControlKeys(implementation.form) : []);
   const stored = openSecrets(services, row);
   for (const key of Object.keys(stored)) secretKeys.add(key);
@@ -189,7 +199,7 @@ async function describe(
     ...summaryOf(services, row, people),
     typeAvailable: implementation !== undefined,
     slug: row.slug,
-    callbackUrl: callbackUrl(services, row.slug),
+    callbackUrl: comesBack(implementation) ? callbackUrl(services, row.slug) : null,
     settings: row.settings,
     secrets: Object.fromEntries([...secretKeys].map((key) => [key, { set: key in stored }])),
     admission: row.admission.rules,
@@ -223,15 +233,15 @@ async function nextSlug(executor: Executor, type: string): Promise<string> {
 
 export async function listKinds(services: Services): Promise<SignInProviderKind[]> {
   const kinds: SignInProviderKind[] = [];
-  for (const provider of services.signIn.list()) {
-    if (provider.shape !== "redirect") continue;
-    const slug = await nextSlug(services.db, provider.type);
+  for (const kind of services.signIn.kinds()) {
+    const slug = await nextSlug(services.db, kind.type);
     kinds.push({
-      type: provider.type,
-      displayName: provider.displayName,
-      form: provider.form,
+      type: kind.type,
+      displayName: kind.displayName,
+      shape: kind.shape,
+      form: kind.form,
       slug,
-      callbackUrl: callbackUrl(services, slug),
+      callbackUrl: comesBack(kind) ? callbackUrl(services, slug) : null,
     });
   }
   return kinds;
@@ -274,24 +284,53 @@ async function checkGroupMappings(
   }
 }
 
+/** A saved provider's settings and secrets, for a form that is a change of it. */
+interface Saved {
+  settings: FormValue;
+  secrets: Record<string, string>;
+}
+
+const savedOf = (services: Pick<Services, "secrets">, row: ProviderRow): Saved => ({
+  settings: row.settings,
+  secrets: openSecrets(services, row),
+});
+
+const sameValue = (a: FormValue[string] | undefined, b: FormValue[string] | undefined) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
 /**
  * The form's value, checked by the form and the kind, with the secrets it
- * will have: those given, and the stored ones it leaves alone.
+ * will have: those given, and the stored ones it leaves alone. A stored
+ * one is not taken along when the settings that say where it is sent
+ * change (the kind's `resetOn`): it is asked for again.
  */
 async function readForm(
   services: Services,
-  implementation: RedirectProvider,
+  implementation: ConfiguredProvider,
   value: FormValue,
-  stored: Record<string, string>,
-): Promise<{ settings: FormValue; secrets: Record<string, string> }> {
-  checkFormValue(implementation.form, value, new Set(Object.keys(stored)));
+  saved: Saved = { settings: {}, secrets: {} },
+): Promise<Saved> {
+  checkFormValue(implementation.form, value, new Set(Object.keys(saved.secrets)));
   const split = splitSecrets(implementation.form, value);
-  const secrets = { ...stored };
+  const secrets = { ...saved.secrets };
   for (const [key, secret] of Object.entries(split.secrets)) {
     if (secret === null) delete secrets[key];
     else secrets[key] = secret;
   }
   const settings = await implementation.normalize(services, split.settings, secrets);
+  const moved = implementation.resetOn?.find(
+    (key) => !sameValue(settings[key], saved.settings[key]),
+  );
+  const kept = Object.keys(saved.secrets).find(
+    (key) => secrets[key] !== undefined && split.secrets[key] === undefined,
+  );
+  if (moved !== undefined && kept !== undefined) {
+    throw new NoviError(
+      "invalid-request",
+      `The ${labelOf(implementation, moved)} changed. Enter the ${labelOf(implementation, kept)} again, so it goes only where you mean it to.`,
+      { details: { field: kept } },
+    );
+  }
   return { settings, secrets };
 }
 
@@ -316,7 +355,7 @@ export async function createProvider(
   },
 ): Promise<SignInProvider> {
   const implementation = implementationOf(services, input.type);
-  const { settings, secrets } = await readForm(services, implementation, input.settings, {});
+  const { settings, secrets } = await readForm(services, implementation, input.settings);
   return transaction(services.db, async (tx) => {
     await checkGroupMappings(tx, input.groupMappings ?? []);
     const now = services.clock.now();
@@ -372,7 +411,7 @@ export async function updateProvider(
   const form =
     changes.settings === undefined
       ? null
-      : await readForm(services, implementation, changes.settings, openSecrets(services, read));
+      : await readForm(services, implementation, changes.settings, savedOf(services, read));
   return transaction(services.db, async (tx) => {
     const [current] = await tx
       .select()
@@ -442,13 +481,12 @@ export async function updateProvider(
  */
 async function assertSubjectsKept(
   executor: Executor,
-  implementation: RedirectProvider,
+  implementation: ConfiguredProvider,
   current: ProviderRow,
   settings: FormValue,
 ): Promise<void> {
   const changed = implementation.identifies.filter(
-    (key) =>
-      JSON.stringify(current.settings[key] ?? null) !== JSON.stringify(settings[key] ?? null),
+    (key) => !sameValue(current.settings[key], settings[key]),
   );
   if (changed.length === 0) return;
   const people = (await peopleCounts(executor, [current.id])).get(current.id) ?? 0;
@@ -462,7 +500,7 @@ async function assertSubjectsKept(
 }
 
 /** A form control's label in lower case, for a sentence: "issuer", "client ID". */
-function labelOf(implementation: RedirectProvider, key: string): string {
+function labelOf(implementation: ConfiguredProvider, key: string): string {
   for (const section of implementation.form.sections) {
     for (const control of section.controls) {
       if (control.key === key)
@@ -522,7 +560,13 @@ export async function setProviderEnabled(
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     // Held before the administrators' lock, as a sign-in through it holds it first.
     const current = await lockProvider(tx, id);
-    if (enabled) implementationOf(services, current.type);
+    if (enabled) {
+      const cannot = implementationOf(services, current.type).cannotUse?.(
+        services,
+        current.settings,
+      );
+      if (cannot) throw new NoviError("conflict", cannot);
+    }
     let signedOut = 0;
     if (!enabled && current.enabled) {
       await assertNotLastRequired(tx, id, "turned off");
@@ -710,12 +754,39 @@ export async function providerImpact(
   );
 }
 
-/** Checks unsaved settings of a kind against what the provider publishes. */
+/**
+ * Asks a provider about itself with settings not saved yet: a new one's,
+ * or a change of a saved one's, whose stored secrets stand in for those
+ * left alone. What the form or the kind refuses is what is wrong.
+ */
 export async function checkProvider(
   services: Services,
-  input: { type: string; settings: FormValue },
+  input: {
+    type: string;
+    settings: FormValue;
+    saved?: { id: string; revision: number } | undefined;
+  },
 ): Promise<ProviderCheck> {
   const implementation = implementationOf(services, input.type);
-  const { settings } = splitSecrets(implementation.form, input.settings);
-  return implementation.check(services, settings);
+  let saved: Saved | undefined;
+  if (input.saved) {
+    const row = await loadProvider(services.db, input.saved.id);
+    if (row.type !== input.type || row.revision !== input.saved.revision) {
+      throw new NoviError(
+        "conflict",
+        `Someone changed ${row.name} while you were editing. Reload it and make your changes again.`,
+      );
+    }
+    saved = savedOf(services, row);
+  }
+  let form: Saved;
+  try {
+    form = await readForm(services, implementation, input.settings, saved);
+  } catch (error) {
+    if (isNoviError(error) && error.code === "invalid-request") {
+      return { ok: false, problem: error.message };
+    }
+    throw error;
+  }
+  return implementation.check(services, form.settings, form.secrets);
 }

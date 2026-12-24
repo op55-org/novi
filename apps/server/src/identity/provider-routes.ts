@@ -1,8 +1,11 @@
 import { authRoutes, signInProviderRoutes, signInSettingsRoutes } from "@novi/core";
 import type { Router } from "../http/router.ts";
 import type { Services } from "../services.ts";
+import { continueThrough } from "./arrival.ts";
+import { signInWithCredentials } from "./credentials.ts";
 import { beginAttempt, beginTrial, bindAttempt, completeTrial } from "./redirect.ts";
 import { readSignInSettings, updateSignInSettings } from "./requirement.ts";
+import { signedInMe } from "./signed-in.ts";
 import {
   checkProvider,
   createProvider,
@@ -14,12 +17,13 @@ import {
   setProviderEnabled,
   updateProvider,
 } from "./sign-in-providers.ts";
+import { tryHere } from "./trial.ts";
 
 /**
- * Signing in through providers that redirect: beginning one from the
- * sign-in page, and the administrator's screens for setting them up. The
- * callback the provider sends the browser back to is not an API route; it
- * is mounted by `mountSignInCallback` (`redirect.ts`).
+ * Signing in through providers, one route for each shape a kind may have,
+ * and the administrator's screens for setting them up. The callback a
+ * provider sends the browser back to is not an API route; it is mounted by
+ * `mountSignInCallback` (`redirect.ts`).
  */
 export function registerProviderRoutes(router: Router, services: Services): void {
   router.publicRoute(authRoutes.startProvider, async ({ params, body, request, c }) => {
@@ -33,6 +37,13 @@ export function registerProviderRoutes(router: Router, services: Services): void
     bindAttempt(c, services, begun);
     return { redirectUrl: begun.redirectUrl };
   });
+
+  router.publicRoute(authRoutes.signInThrough, async ({ params, body, request, c }) =>
+    signedInMe(services, c, await signInWithCredentials(services, params.id, body, request)),
+  );
+  router.publicRoute(authRoutes.continueThrough, async ({ params, c }) =>
+    signedInMe(services, c, await continueThrough(services, c, params.id)),
+  );
 
   router.route(signInProviderRoutes.kinds, async () => ({ kinds: await listKinds(services) }));
   router.route(signInProviderRoutes.list, async () => ({
@@ -61,6 +72,9 @@ export function registerProviderRoutes(router: Router, services: Services): void
     bindAttempt(c, services, begun);
     return { redirectUrl: begun.redirectUrl };
   });
+  router.route(signInProviderRoutes.tryHere, async ({ params, body, actor, c }) =>
+    tryHere(services, actor, params.id, body, c),
+  );
   router.route(signInProviderRoutes.completeTrial, async ({ params, body, actor }) =>
     completeTrial(services, actor, params.id, body.response),
   );

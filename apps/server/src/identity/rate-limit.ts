@@ -1,5 +1,5 @@
 import { isIP } from "node:net";
-import { NoviError } from "@novi/core";
+import { isNoviError, NoviError } from "@novi/core";
 import { and, eq, lt, or, sql } from "drizzle-orm";
 import { DB_NOW, interval } from "../db/now.ts";
 import { rateLimits } from "../db/schema.ts";
@@ -23,6 +23,12 @@ export interface RateLimit {
   name: string;
   max: number;
   windowMs: number;
+  /**
+   * Whether each counted attempt begins the window again, so that `max` in
+   * a row are followed by `windowMs` without any, however they are timed.
+   * Otherwise the window runs from its first attempt.
+   */
+  fromLast?: boolean;
 }
 
 const WINDOW_MS = 15 * 60_000;
@@ -50,7 +56,24 @@ export const SIGN_IN_PER_ACCOUNT: RateLimit = {
   windowMs: WINDOW_MS,
 };
 
-/** Failed password sign-ins from one address, whatever the account: 50 in 15 minutes. */
+/**
+ * Wrong passwords for one person sent on to a provider that checks them
+ * (a directory), from anywhere: as many in a row as the provider's
+ * settings say, then none for half an hour after the last. A directory
+ * counts wrong passwords itself and locks the account past its own limit,
+ * everywhere; it forgets them once some time passes without one. Staying
+ * below the one and waiting out the other, Novi's sign-in page locks
+ * nobody out of the directory. The person is the provider's own id for
+ * them, so the ways of typing one name share the count.
+ */
+export const providerPasswordLimit = (max: number): RateLimit => ({
+  name: "provider-password-person",
+  max,
+  windowMs: 30 * 60_000,
+  fromLast: true,
+});
+
+/** Failed password sign-ins from one address, whatever the account and whoever checks it: 50 in 15 minutes. */
 export const SIGN_IN_PER_ADDRESS: RateLimit = {
   name: "sign-in-address",
   max: 50,
@@ -189,7 +212,9 @@ export async function takeAttempt(
       target: rateLimits.key,
       set: {
         count: sql`case when ${ended} then 1 else ${rateLimits.count} + 1 end`,
-        windowStart: sql`case when ${ended} then ${DB_NOW} else ${rateLimits.windowStart} end`,
+        windowStart: limit.fromLast
+          ? DB_NOW
+          : sql`case when ${ended} then ${DB_NOW} else ${rateLimits.windowStart} end`,
       },
       // Read against the row as it is once locked, so attempts at once count one at a time.
       setWhere: or(lt(rateLimits.count, limit.max), ended),
@@ -211,9 +236,45 @@ export async function takeAttempt(
       await services.db
         .update(rateLimits)
         .set({ count: sql`greatest(${rateLimits.count} - 1, 0)` })
-        .where(and(eq(rateLimits.key, key), eq(rateLimits.windowStart, row.windowStart)));
+        .where(
+          limit.fromLast
+            ? eq(rateLimits.key, key)
+            : and(eq(rateLimits.key, key), eq(rateLimits.windowStart, row.windowStart)),
+        );
     },
   };
+}
+
+/**
+ * Counts an attempt against each of `limits` in turn, or, when one refuses
+ * it, gives back what the others counted and refuses: a refused attempt is
+ * counted nowhere. `onRefused` hears which limit it was.
+ */
+export async function takeAttempts(
+  services: Pick<Services, "db">,
+  limits: readonly [RateLimit, string][],
+  onRefused: (limit: RateLimit) => Promise<void>,
+): Promise<Attempt[]> {
+  const taken: Attempt[] = [];
+  for (const [limit, subject] of limits) {
+    try {
+      taken.push(await takeAttempt(services, limit, subject));
+    } catch (error) {
+      for (const attempt of taken) await attempt.giveBack();
+      if (isNoviError(error) && error.code === "rate-limited") await onRefused(limit);
+      throw error;
+    }
+  }
+  return taken;
+}
+
+/** Forgets what was counted for `subject`: a success after failures that count in a row. */
+export async function forgetAttempts(
+  services: Pick<Services, "db">,
+  limit: RateLimit,
+  subject: string,
+): Promise<void> {
+  await services.db.delete(rateLimits).where(eq(rateLimits.key, keyOf(limit, subject)));
 }
 
 /**

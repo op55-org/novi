@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { ConfigError, loadConfig } from "../src/config.ts";
-import { createAddressResolver } from "../src/http/client-address.ts";
+import { createProxyTrust } from "../src/http/client-address.ts";
 import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
@@ -241,7 +241,7 @@ describe("password hashing", () => {
 
 describe("client address", () => {
   it("believes forwarding headers only from trusted proxies", () => {
-    const resolve = createAddressResolver(["10.0.0.0/8", "fd00::/8"]);
+    const { clientAddress: resolve } = createProxyTrust(["10.0.0.0/8", "fd00::/8"]);
     expect(resolve("203.0.113.5", "1.2.3.4")).toBe("203.0.113.5");
     expect(resolve("10.0.0.2", "198.51.100.7")).toBe("198.51.100.7");
     expect(resolve("10.0.0.2", "6.6.6.6, 198.51.100.7, 10.0.0.9")).toBe("198.51.100.7");

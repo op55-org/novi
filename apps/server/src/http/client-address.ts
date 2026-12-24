@@ -1,7 +1,8 @@
 import { BlockList, isIP } from "node:net";
 
 /**
- * The client's address. The peer's address is the client's unless the peer
+ * Which peers are the operator's proxies (`NOVI_TRUSTED_PROXIES`), and the
+ * client's address. The peer's address is the client's unless the peer
  * is a proxy the operator listed in `NOVI_TRUSTED_PROXIES`; then the
  * `X-Forwarded-For` chain is read from the right, skipping trusted proxies,
  * and the first address that is not one is the client's. Headers from
@@ -21,7 +22,14 @@ export type AddressResolver = (
   forwardedFor: string | undefined,
 ) => string | null;
 
-export function createAddressResolver(trustedProxies: readonly string[]): AddressResolver {
+/** What the operator's list of proxies decides about a request. */
+export interface ProxyTrust {
+  /** Whether a peer (the address the connection came from) is a proxy on the list. */
+  trusts(peer: string | null): boolean;
+  clientAddress: AddressResolver;
+}
+
+export function createProxyTrust(trustedProxies: readonly string[]): ProxyTrust {
   const trusted = new BlockList();
   for (const entry of trustedProxies) {
     const [address, prefix] = entry.split("/") as [string, string | undefined];
@@ -34,7 +42,7 @@ export function createAddressResolver(trustedProxies: readonly string[]): Addres
     return family !== 0 && trusted.check(address, family === 6 ? "ipv6" : "ipv4");
   };
 
-  return (peer, forwardedFor) => {
+  const clientAddress: AddressResolver = (peer, forwardedFor) => {
     if (peer === null) return null;
     const client = normalize(peer);
     if (!isTrusted(client) || forwardedFor === undefined) return client;
@@ -48,6 +56,32 @@ export function createAddressResolver(trustedProxies: readonly string[]): Addres
     }
     return chain[0] ?? client;
   };
+  return { trusts: (peer) => peer !== null && isTrusted(normalize(peer)), clientAddress };
+}
+
+/**
+ * A header's values as the request carried them, one for each time it was
+ * sent. Node keeps only the first of some headers sent twice and joins the
+ * others, so they are read from what it received (`rawHeaders`); without
+ * its adapter (tests), the joined value is the one there is.
+ */
+export function headerValues(env: unknown, headers: Headers, name: string): string[] {
+  const wanted = name.toLowerCase();
+  const incoming =
+    typeof env === "object" && env !== null && "incoming" in env ? env.incoming : undefined;
+  const raw =
+    typeof incoming === "object" && incoming !== null && "rawHeaders" in incoming
+      ? incoming.rawHeaders
+      : undefined;
+  if (Array.isArray(raw)) {
+    const found: string[] = [];
+    for (let index = 0; index + 1 < raw.length; index += 2) {
+      if (String(raw[index]).toLowerCase() === wanted) found.push(String(raw[index + 1]));
+    }
+    return found;
+  }
+  const value = headers.get(wanted);
+  return value === null ? [] : [value];
 }
 
 /** The peer address from the Node adapter's bindings (`env.incoming.socket`); null elsewhere. */

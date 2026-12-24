@@ -15,18 +15,30 @@ import {
 } from "./common.ts";
 
 /**
- * Signing in through a provider that redirects (single sign-on), and how
- * administrators set such providers up. A provider's kind (its protocol)
- * declares its own settings form; everything else here is the same for
- * every kind.
+ * Signing in through a provider (single sign-on), and how administrators
+ * set such providers up. A provider's kind (its protocol) declares its own
+ * settings form and which of three shapes it has (`PROVIDER_SHAPES`);
+ * everything else here is the same for every kind.
  *
- * A sign-in through a provider begins with `authRoutes.startProvider`,
- * which answers with where to send the browser. The provider sends the
- * browser back to `/auth/<slug>/callback`, which the server answers with a
- * redirect: to the path the person was going to, signed in, or to
- * `/auth/sign-in?failed=<kind>&provider=<id>`, where `kind` is one of
- * `SIGN_IN_FAILURES`. What the provider sent is never repeated to anyone.
+ * - **redirect**: a sign-in begins with `authRoutes.startProvider`, which
+ *   answers with where to send the browser. The provider sends the browser
+ *   back to `/auth/<slug>/callback`, which the server answers with a
+ *   redirect: to the path the person was going to, signed in, or to
+ *   `/auth/sign-in?failed=<kind>&provider=<id>`, where `kind` is one of
+ *   `SIGN_IN_FAILURES`.
+ * - **credentials**: the sign-in page asks for a name and a password and
+ *   sends them to `authRoutes.signInThrough`.
+ * - **per-request**: each request says by itself who it is from. The
+ *   session begins when a page first asks who is signed in
+ *   (`authRoutes.status`).
+ *
+ * What a provider sent is never repeated to anyone.
  */
+
+/** How a kind of provider signs people in. */
+export const PROVIDER_SHAPES = ["redirect", "credentials", "per-request"] as const;
+export const providerShapeSchema = z.enum(PROVIDER_SHAPES);
+export type ProviderShape = z.infer<typeof providerShapeSchema>;
 
 // ---------------------------------------------------------------------------
 // Failures
@@ -39,7 +51,7 @@ import {
  * | Kind | Means |
  * | --- | --- |
  * | `cancelled` | The person declined at the provider. |
- * | `refused` | The provider answered with an error. |
+ * | `refused` | The provider answered with an error, or did not take the name and password. |
  * | `expired` | No such attempt, or it ran out of time. |
  * | `used` | The attempt was already completed once. |
  * | `other-browser` | It was started in another browser or window. |
@@ -323,10 +335,12 @@ const attributeMappingsSchema = z
 export const signInProviderKindSchema = z.strictObject({
   type: z.string(),
   displayName: z.string(),
+  shape: providerShapeSchema,
   form: formSpecSchema,
   /** The address a new provider of this kind is given: its callback is `/auth/<slug>/callback`. */
   slug: z.string(),
-  callbackUrl: z.string(),
+  /** Null for a kind that sends the browser nowhere, so nothing comes back. */
+  callbackUrl: z.string().nullable(),
 });
 export type SignInProviderKind = z.infer<typeof signInProviderKindSchema>;
 
@@ -348,8 +362,8 @@ export const signInProviderSchema = z.strictObject({
   /** False when this server has no implementation of its kind. */
   typeAvailable: z.boolean(),
   slug: z.string(),
-  /** The one address to register at the provider. */
-  callbackUrl: z.string(),
+  /** The one address to register at the provider; null for a kind that sends the browser nowhere. */
+  callbackUrl: z.string().nullable(),
   /** Its kind's form's value, without the secret ones. */
   settings: formValueSchema,
   /** Whether each secret setting of its kind's form has a value. */
@@ -432,6 +446,8 @@ export const trialAnswerSchema = z.discriminatedUnion("status", [
     status: z.literal("failed"),
     failure: signInFailureSchema,
     problem: trialProblemSchema.nullable(),
+    /** What was wrong in the kind's own words, where no shared problem says it. */
+    said: z.string().optional(),
   }),
   z.strictObject({
     status: z.literal("signed-in"),
@@ -449,6 +465,10 @@ export const trialAnswerSchema = z.discriminatedUnion("status", [
   }),
 ]);
 export type TrialAnswer = z.infer<typeof trialAnswerSchema>;
+
+/** The longest name and password a kind that takes them is given. */
+export const MAX_TYPED_NAME = 256;
+export const MAX_TYPED_PASSWORD = 1024;
 
 /** Where to send the browser to sign in at a provider. */
 export const redirectSchema = z.strictObject({ redirectUrl: z.string() });
@@ -593,10 +613,15 @@ export const signInProviderRoutes = {
     method: "POST",
     path: "/api/v1/sign-in-providers/check",
     access: "admin",
-    body: z.strictObject({ type: z.string().min(1).max(64), settings: formValueSchema }),
+    body: z.strictObject({
+      type: z.string().min(1).max(64),
+      settings: formValueSchema,
+      /** The saved provider the settings are a change of: its stored secrets stand in for those left out. */
+      saved: z.strictObject({ id: idSchema, revision: z.number().int().min(1) }).optional(),
+    }),
     response: providerCheckSchema,
     summary:
-      "Reads what a provider publishes about itself with these settings, and says in words what is wrong.",
+      "Asks a provider about itself with these settings, and says in words what is wrong. Refused with `conflict` when someone changed the saved provider since `revision`.",
   }),
   startTrial: defineRoute({
     method: "POST",
@@ -606,6 +631,20 @@ export const signInProviderRoutes = {
     response: redirectSchema,
     summary:
       "Begins a sign-in through a saved provider, enabled or not, that starts no session and changes nothing.",
+  }),
+  tryHere: defineRoute({
+    method: "POST",
+    path: "/api/v1/sign-in-providers/:id/trial/here",
+    access: "admin",
+    params: idParamsSchema,
+    /** The name and password to try, for a kind that takes them; neither for one that reads the request. */
+    body: z.strictObject({
+      name: z.string().max(MAX_TYPED_NAME).optional(),
+      password: z.string().max(MAX_TYPED_PASSWORD).optional(),
+    }),
+    response: trialAnswerSchema,
+    summary:
+      "Tries a saved provider that sends the browser nowhere, enabled or not, with the name and password typed or with what this request carries, and says what Novi would do. Starts no session and changes nothing; counted against the limits a sign-in is.",
   }),
   completeTrial: defineRoute({
     method: "POST",
