@@ -234,9 +234,7 @@ const zooming = ({ height }: BuildInput<unknown>["context"]): ChartConfig["inter
   zoom: true,
   ...(height < ALWAYS_A_LEGEND
     ? {
-        bindings: [
-          { gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } },
-        ],
+        bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
       }
     : {}),
 });

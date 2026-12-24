@@ -251,9 +251,7 @@ describe("a network in the app", () => {
     expect(await at(960, 480)).toEqual({ zoom: true });
     expect(await at(640, 320)).toEqual({
       zoom: true,
-      bindings: [
-        { gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } },
-      ],
+      bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
     });
     expect(await at(343, 260)).toBeUndefined();
   });
