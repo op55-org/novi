@@ -441,6 +441,41 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     expect(await db.select().from(questions).where(eq(questions.id, base))).toEqual([]);
   });
 
+  it.skipIf(skipped)(
+    "a question built on it holds it by itself, and so does a public link",
+    async () => {
+      const built = await question(`Built upon ${newId()}`, world.ids.shared);
+      await question("The one built on it", world.ids.shared, builtOn(built));
+      const linked = await question(`Shown elsewhere ${newId()}`, world.ids.shared);
+      const board = await dashboard("Open to strangers", world.ids.shared);
+      await showOn(world.analyst, board, linked);
+      await makeLink(world.admin, { kind: "dashboard", id: board });
+      for (const { id, heldBy, says } of [
+        { id: built, heldBy: { questions: 1, publicLinks: 0 }, says: "is built on it" },
+        {
+          id: linked,
+          heldBy: { questions: 0, publicLinks: 1 },
+          says: "to something else shows it",
+        },
+      ]) {
+        await trash(world.server, world.analyst, "question", id);
+        const shown = await previewOf(world.analyst, "question", id);
+        const refused = await confirmDeletion(world.analyst, "question", id, shown);
+        expect(refused).toMatchObject({
+          status: 409,
+          body: {
+            error: {
+              code: "conflict",
+              details: { heldBy },
+              message: expect.stringContaining(says),
+            },
+          },
+        });
+        expect(await db.select().from(questions).where(eq(questions.id, id))).toHaveLength(1);
+      }
+    },
+  );
+
   it.skipIf(skipped)("what was confirmed is what is deleted", async () => {
     const id = await question(`Confirmed ${newId()}`, world.ids.shared);
     await trash(world.server, world.analyst, "question", id);
