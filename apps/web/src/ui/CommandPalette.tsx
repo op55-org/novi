@@ -234,15 +234,13 @@ export function CommandPalette({
               </div>
             ))}
             <div role="status" aria-live="polite">
-              {found.status === "failed" ? null : (found.status === "done" ||
-                  found.status === "idle") &&
-                text.trim() !== "" &&
-                shown.length === 0 ? (
+              {shown.length > 0 || found.status === "failed" ? null : found.status ===
+                "searching" ? (
+                <p className="ui-palette__status">{t("Searching…")}</p>
+              ) : text.trim() !== "" ? (
                 <p className="ui-palette__status">
                   {t("Nothing matches “{search}”.", { search: text.trim() })}
                 </p>
-              ) : found.status === "searching" && shown.length === 0 ? (
-                <p className="ui-palette__status">{t("Searching…")}</p>
               ) : null}
             </div>
           </div>
