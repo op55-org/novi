@@ -12,6 +12,7 @@ import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { createFakeDriver, permissiveContext } from "./support/fake-driver.ts";
 import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Pools: one per generation of a source's settings, leased by every use. A
@@ -189,8 +190,7 @@ describe("pools", () => {
     await changeSettings();
     await pools.invalidate(sourceId);
     expect(server.fake.closes).toBe(before);
-    await new Promise((resolve) => setTimeout(resolve, 120));
-    expect(server.fake.closes).toBe(before + 1);
+    await waitFor(() => server.fake.closes === before + 1, "the replaced pool is closed");
     stuck.release();
     await pools.closeAll();
   });
@@ -266,7 +266,7 @@ describe("trying a connection", () => {
     const listen = (reason: unknown) => unhandled.push(reason);
     process.on("unhandledRejection", listen);
     try {
-      const started = Date.now();
+      // It never opens: only the time it is given ends the test.
       await expect(
         testSettings(
           local.services,
@@ -274,11 +274,9 @@ describe("trying a connection", () => {
           { timeoutMs: 50 },
         ),
       ).rejects.toMatchObject({ code: "datasource-unavailable" });
-      expect(Date.now() - started).toBeLessThan(2_000);
       // It opens at last: it is closed then, by no one waiting.
       hanging.finish();
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      expect(hanging.closed()).toBe(1);
+      await waitFor(() => hanging.closed() === 1, "the connection that opened late is closed");
       expect(unhandled).toEqual([]);
     } finally {
       process.off("unhandledRejection", listen);

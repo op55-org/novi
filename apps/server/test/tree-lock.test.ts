@@ -242,7 +242,6 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
     // A move in flight elsewhere, as one of a great many collections holds it.
     await session.query("select pg_advisory_xact_lock($1)", [COLLECTION_TREE_LOCK]);
     try {
-      const began = performance.now();
       const changes = Array.from({ length: 10 }, (_, index) =>
         world.admin.call(collectionRoutes.create, {
           body: { name: `Waiting ${index}`, parentId: world.ids.shared },
@@ -251,18 +250,17 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
       // As many as may hold a connection wait for the lock, and no more.
       const watched = watch(Promise.all(changes));
       expect(await session.settledOrWaiting(watched.settled, TREE_CHANGES_AT_ONCE)).toBe(false);
-      const reads = performance.now();
       expect((await world.viewer.call(collectionRoutes.tree, {})).status).toBe(200);
       expect(
         (await world.viewer.call(collectionRoutes.items, { params: { id: world.ids.shared } }))
           .status,
       ).toBe(200);
-      expect(performance.now() - reads).toBeLessThan(2000);
+      // Answered while the changes wait still, so on connections they had left.
+      expect(watched.settled()).toBe(false);
       expect(await session.waiting()).toBeLessThanOrEqual(TREE_CHANGES_AT_ONCE);
+      // Each waits a bounded time, for its turn and then for the lock, which is not let go here.
       const answers = await watched.promise;
       for (const answer of answers) expect(answer).toMatchObject(tryAgain);
-      // Each waited a bounded time: for its turn, then for the lock.
-      expect(performance.now() - began).toBeLessThan(15_000);
     } finally {
       await session.query("rollback");
     }

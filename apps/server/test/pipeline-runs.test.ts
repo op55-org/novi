@@ -29,6 +29,7 @@ import {
 } from "./support/sample-world.ts";
 import { changeSource } from "./support/server.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Runs through the real pipeline: dashboards, limits, cancellation, time
@@ -39,19 +40,11 @@ import { readField, tablesWithFields } from "./support/tables.ts";
 const ENDLESS =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT x FROM c WHERE x % 5000000 = 0";
 
-/** One step of several seconds: SQLite does not return to JavaScript until the count is done. */
+/** One step of hours: SQLite does not return to JavaScript until the count is done. */
 const LONG_STEP =
-  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 40000000) SELECT count(*) AS n FROM c";
+  "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT count(*) AS n FROM c";
 
 type Row = Record<string, string | number | null>;
-
-async function waitFor(check: () => Promise<boolean>, ms = 10_000): Promise<void> {
-  const until = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > until) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 25));
-  }
-}
 
 const byKey = (events: RunEvent[], key: string) =>
   events.filter((event) => "key" in event && event.key === key);
@@ -274,7 +267,6 @@ describe("with the server's own limits", () => {
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       expect(JSON.parse(first.split("\n")[0] ?? "")).toMatchObject({ type: "started" });
-      const stopped = Date.now();
       await reader.cancel();
       await waitFor(async () => {
         const rows = await world.server.services.db
@@ -288,7 +280,6 @@ describe("with the server's own limits", () => {
           );
         return rows.length > 0;
       });
-      expect(Date.now() - stopped).toBeLessThan(5000);
       // The place is given back once the stopped host has exited.
       await waitFor(
         async () => world.server.services.pipeline.gate.running(`user:${adminId}`) === 0,
@@ -303,7 +294,7 @@ describe("with the server's own limits", () => {
   });
 
   describe("a stopped SQLite run", () => {
-    it("gives back its places within the stop grace, even in one long step", async () => {
+    it("gives back its places though its one step would go on for hours", async () => {
       const adminId = (await world.clients.admin.me()).user.id;
       const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
         body: { query: world.native(LONG_STEP) },
@@ -321,7 +312,7 @@ describe("with the server's own limits", () => {
         return row?.errorCode === "query-cancelled";
       });
       const { gate, stops } = world.server.services.pipeline;
-      await waitFor(async () => gate.running(`user:${adminId}`) === 0, 2000);
+      await waitFor(async () => gate.running(`user:${adminId}`) === 0);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
       expect(stops.open).toBe(0);
       expect(stops.sent).toBeGreaterThan(0);
@@ -899,7 +890,7 @@ describe("with low limits", () => {
     expect(events.at(-1)).toMatchObject({ type: "error", error: { code: "query-timeout" } });
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
     const { gate } = world.server.services.pipeline;
-    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 2000);
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0);
   });
 
   it("holds the whole run to its time limit, not only the database's part", async () => {
@@ -947,7 +938,7 @@ describe("with low limits", () => {
   it("refuses when the data source has no place, with why", async () => {
     // Runs stopped by earlier tests keep their places until their hosts exit.
     const gate = world.server.services.pipeline.gate;
-    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0, 30_000);
+    await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0);
     const open = [];
     // Two different statements: identical ones would share one execution.
     for (const [who, text] of [

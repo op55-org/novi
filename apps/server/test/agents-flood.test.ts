@@ -1,17 +1,19 @@
 import { meRoutes } from "@novi/core";
-import { count, eq } from "drizzle-orm";
+import { count, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentUsage, auditEvents, rateLimits } from "../src/db/schema.ts";
 import { makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
+import { sleep } from "./support/waiting.ts";
 
 /**
  * One token flooding the endpoint, as the security review did: tool calls
  * once its budget is spent, lists of tools, and batches, many at a time.
  * Past its requests a minute every request is refused before anything else
- * is done for it; a batch is refused whole; a spent budget's refusals are
- * recorded once; and another person's request meanwhile waits about as
- * long as it does on a quiet server. On PGlite and on PostgreSQL.
+ * is done for it, on two reads and no write; a batch is refused whole; a
+ * spent budget's refusals are recorded once; and other people are answered
+ * meanwhile. On PGlite, where a server's statements are seen, and on
+ * PostgreSQL.
  */
 
 /** Requests a minute for the token, and its person, in these tests. */
@@ -25,9 +27,6 @@ const call = (id: number) => ({
   params: { name: "list_data_sources", arguments: {} },
 });
 const list = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
-
-const median = (values: readonly number[]) =>
-  [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)] ?? 0;
 
 for (const kind of CLUSTER_DATABASES) {
   describe(`one token flooding the endpoint, on ${kind}`, () => {
@@ -58,14 +57,7 @@ for (const kind of CLUSTER_DATABASES) {
       };
     };
 
-    /** Another person's page data, timed. */
-    const other = async () => {
-      const started = performance.now();
-      await cluster.client(0, "admin").ok(meRoutes.get, {});
-      return performance.now() - started;
-    };
-
-    it("refuses past its limit before any work, counts nothing more, and leaves others their speed", async () => {
+    it("refuses past its limit before any work, counts nothing more, and answers others meanwhile", async () => {
       const token = await makeToken(cluster.client(0, "analyst"), []);
       const novi = cluster.servers[0]?.novi;
       if (!novi) throw new Error("The cluster has no server.");
@@ -87,8 +79,8 @@ for (const kind of CLUSTER_DATABASES) {
       }
       const before = await rows();
       expect(before.audited - start.audited).toBe(BUDGET.calls + 1);
-      const quiet: number[] = [];
-      for (let index = 0; index < 10; index++) quiet.push(await other());
+      // The minute counted so far lasts until the test ends, however long the flood takes.
+      await cluster.db.update(rateLimits).set({ windowStart: sql`now() + interval '1 hour'` });
 
       // 16 at a time, 480 requests: single calls, single lists, and batches of 100 lists.
       const statuses = new Map<string, number>();
@@ -112,11 +104,12 @@ for (const kind of CLUSTER_DATABASES) {
       };
       const total = (status: number) =>
         names.reduce((sum, name) => sum + (statuses.get(`${name} ${status}`) ?? 0), 0);
-      const meanwhile: number[] = [];
+      let others = 0;
       const watcher = (async () => {
         while (flooding) {
-          meanwhile.push(await other());
-          await new Promise((resolve) => setTimeout(resolve, 5));
+          await cluster.client(0, "admin").ok(meRoutes.get, {});
+          others++;
+          await sleep(5);
         }
       })();
       await Promise.all(Array.from({ length: 16 }, worker));
@@ -137,9 +130,25 @@ for (const kind of CLUSTER_DATABASES) {
       expect(after.calls).toBe(before.calls);
       // The token's and person's counters for the minute, and the note of the first refusal.
       expect(after.limits - before.limits).toBeLessThanOrEqual(3);
-      // Another person's request: within a small multiple of its quiet time. Held loosely, as a
-      // busy machine slows both: without the limit, batches alone held it for seconds.
-      expect(median(meanwhile)).toBeLessThan(Math.max(20 * median(quiet), median(quiet) + 150));
+      expect(others).toBeGreaterThan(0);
+
+      // What refusing one costs, of each kind: its token and the counters are read, and that is all.
+      if (kind === "pglite") {
+        const sentNow: string[] = [];
+        cluster.servers[0]?.stage.hold((text) => {
+          sentNow.push(text);
+          return false;
+        });
+        for (const name of names) {
+          sentNow.length = 0;
+          const answer = await send(kinds[name]());
+          expect({ name, status: answer.status }).toEqual({ name, status: 429 });
+          expect({ name, sent: sentNow.map((text) => text.slice(0, 6)) }).toEqual({
+            name,
+            sent: ["select", "select"],
+          });
+        }
+      }
     });
   });
 }

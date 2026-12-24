@@ -1,7 +1,8 @@
 import { resultRows } from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { type Cluster, startCluster } from "./support/cluster.ts";
-import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { run } from "./support/cluster-runs.ts";
+import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A wait for a place at a busy data source counts against no run's time:
@@ -18,7 +19,7 @@ afterEach(async () => {
 });
 
 /** Each run's time at the source, in milliseconds. */
-const LIMIT = 3_000;
+const LIMIT = 4_000;
 
 describe("a run that joins another's execution while it waits for a place", () => {
   it("has its deadline moved by that wait, as the run it joined has", async () => {
@@ -42,12 +43,13 @@ describe("a run that joins another's execution while it waits for a place", () =
     await waitFor(() => executions.waiters === 2);
     const joiner = run(on, 0, "admin", on.byRegion());
     await waitFor(() => executions.waiters === 3);
-    // They wait two thirds of their time for the place; the statement then takes half of it.
-    await sleep((LIMIT * 2) / 3);
+    // They wait most of their time for the place; with the tenth of it the statement then takes,
+    // more than all of it. A machine that stalls has nine tenths to do it in.
+    await sleep(LIMIT * 0.95);
     blocker.open();
     expect((await first).error).toBeNull();
     await waitFor(() => on.source.running === 1);
-    await sleep(LIMIT / 2);
+    await sleep(LIMIT * 0.1);
     shared.open();
 
     const [started, joined] = await Promise.all([starter, joiner]);
