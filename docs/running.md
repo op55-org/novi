@@ -2091,7 +2091,7 @@ until they are replaced.
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
 | commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
-1. Back up ([Backups](#backups)).
+1. [Back up](#backups).
 2. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it
    and the others wait.
@@ -2115,27 +2115,135 @@ return to it, restore the backup taken in step 1 and start the old image.
 
 ## Backups
 
-| Mode | Back up | Restore |
-| --- | --- | --- |
-| Embedded | Stop Novi, then copy the whole data directory: the database, `secret.key`, and `files`. | Put the copy back and start Novi. |
-| PostgreSQL | The database, with PostgreSQL's own tools (`pg_dump`, snapshots), and `NOVI_SECRET_KEY`, kept apart from the dump. | Restore the database and start Novi with the same key. |
+Three things make an installation, and a backup has all three, taken while
+no server runs so that they agree:
 
-In both modes, also keep:
+| | Holds | Embedded | PostgreSQL |
+| --- | --- | --- | --- |
+| The database | People, groups, questions, dashboards, permissions, settings, and passwords encrypted with the secret key | In the data directory | The `db` service, or your own |
+| The files | [Uploaded files](#uploaded-files) and the tables made of them, the copies of synced sources, and SQLite and DuckDB files put in the `files` folder | In the data directory | The `files` volume |
+| The secret key | What opens those passwords | `secret.key` in the data directory | `NOVI_SECRET_KEY` in `deploy/.env` |
 
-- **The key, wherever it is.** An embedded installation started with
-  `NOVI_SECRET_KEY` set has no `secret.key` file: the key is only in that
-  setting. The database without its key is not enough, because data source
-  passwords and sign-in provider secrets are encrypted with it.
-- **Files used as data sources.** SQLite and DuckDB files in the `files`
-  folder (the `files` volume of the compose file) and in `NOVI_FILE_ROOTS`
-  are not in the database. Restore them at the same paths.
+- A database dump alone is not a backup: it has no uploaded file, and
+  without its key no password.
+- Folders of your own are separate: `NOVI_SYNC_DIR`, when it is outside the
+  data directory (keep all of it, with its `.novi-installation.json` and its
+  `uploads` folder), and those in `NOVI_FILE_ROOTS`.
+- An embedded installation started with `NOVI_SECRET_KEY` set has no
+  `secret.key`: the key is only in that setting. Keep it with your other
+  settings.
+- Keep a backup as carefully as the passwords in it. In embedded mode the
+  database and the key that opens it are in one file: encrypt it, or keep
+  it where only you can read it. In PostgreSQL mode, keep `deploy/.env`
+  apart from the rest.
+- Restore with the version that made the backup, or a later one.
 
-- **Synced sources and uploads.** Stop all servers together and take a
-  consistent copy of the database and all of `NOVI_SYNC_DIR`, including
-  its identity file, the `uploads` folder and the published copies. If the
-  folder is outside the data directory, include it separately. Restore
-  them together before starting any server. A database dump alone cannot
-  recover an uploaded file.
+### Backing up one server
+
+Embedded mode, in a container:
+
+```sh
+docker stop -t 30 novi
+docker run --rm --user root --entrypoint tar -v novi:/data -v "$PWD":/backup \
+  novi -C /data -czf /backup/novi-data.tgz .
+docker start novi
+```
+
+From a checkout, stop Novi and keep the whole of `apps/server/.novi`.
+
+### Restoring one server
+
+On the machine it was made on or another, into an empty volume. The first
+two lines remove what is there:
+
+```sh
+docker rm -f novi
+docker volume rm -f novi
+docker run --rm --user root --entrypoint tar -v novi:/data -v "$PWD":/backup \
+  novi -C /data -xzf /backup/novi-data.tgz
+docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
+```
+
+From a checkout, put the folder back where it was and start Novi.
+
+### Backing up with PostgreSQL
+
+With the compose file. Stop every server first, where there are several.
+
+```sh
+docker compose -f deploy/compose.yaml stop novi
+docker compose -f deploy/compose.yaml exec -T db pg_dump -U novi -Fc novi > novi.dump
+docker compose -f deploy/compose.yaml run --rm -T --no-deps --user root --entrypoint tar -v "$PWD":/backup \
+  novi -C /data -czf /backup/novi-files.tgz .
+docker compose -f deploy/compose.yaml start novi
+```
+
+Keep `deploy/.env` too. With your own PostgreSQL, dump the database with
+its own tools (`pg_dump` of its version or a later one) or snapshots.
+
+### Restoring with PostgreSQL
+
+Put `deploy/.env` back first: the servers need the same
+`NOVI_SECRET_KEY`. The database is made anew, so nothing of what was in it
+is left:
+
+```sh
+docker compose -f deploy/compose.yaml stop novi
+docker compose -f deploy/compose.yaml up -d --wait db
+docker compose -f deploy/compose.yaml exec -T db dropdb -U novi --if-exists --force novi
+docker compose -f deploy/compose.yaml exec -T db createdb -U novi novi
+docker compose -f deploy/compose.yaml exec -T db pg_restore -U novi --no-owner --exit-on-error -d novi < novi.dump
+docker compose -f deploy/compose.yaml run --rm -T --no-deps --user root --entrypoint tar -v "$PWD":/backup \
+  novi -C /data -xzf /backup/novi-files.tgz
+docker compose -f deploy/compose.yaml up -d
+```
+
+### After restoring
+
+Sign in, open a dashboard, open an uploaded table, and test a data source
+under **Admin → Data sources**. The log names at `warn` every stored
+password the server has no key for.
+
+| Restored without | What happens |
+| --- | --- |
+| `secret.key`, in embedded mode | The server does not start, and says so. Put the file back, or set `NOVI_SECRET_KEY` to the key. If the key is lost, set it to a new one (`openssl rand -base64 32`): what is lost then is in the next line. |
+| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts. People sign in; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters it again. |
+| The files | Questions on uploaded tables and synced sources are refused, saying that the copy is not there. **Start the copy over** makes a synced source's again. Nothing makes an uploaded file's again, and new ones are refused while the installation looks for the old. |
+| The same folder | A data source on a file keeps the file's whole path, the sample's too. Restore to the same folder (`/data` in the image), or give each its new path under **Admin → Data sources**. |
+
+### Backups on AWS
+
+RDS backs up the database daily and keeps 7 days; AWS Backup does the same
+for the [shared files](#on-aws) and keeps 35. The two are not of one
+moment: restored together, a file uploaded between them is missing, and a
+synced source may need **Start the copy over**. The secret key is in
+neither: it is the secret you made, in Secrets Manager.
+
+Before an upgrade, or for one that agrees:
+
+1. Stop the servers:
+
+   ```sh
+   aws ecs update-service --cluster <Cluster> --service <Service> --desired-count 0
+   aws ecs wait services-stable --cluster <Cluster> --services <Service>
+   ```
+
+2. Take a snapshot of the database:
+
+   ```sh
+   aws rds create-db-snapshot --db-instance-identifier <Database> --db-snapshot-identifier novi-before-upgrade
+   aws rds wait db-snapshot-available --db-snapshot-identifier novi-before-upgrade
+   ```
+
+3. In the AWS Backup console, choose **Create on-demand backup** for the
+   file system (`<SharedFiles>`), and wait until its job is completed.
+4. Update the stack to the new version, or start the servers again, with
+   `--desired-count 2` in the first command.
+
+A snapshot of RDS is restored as a new instance, and AWS Backup restores
+files into a folder of their own (`aws-backup-restore_…`) on the file
+system. Moving the stack onto them is by hand and has not been tried:
+practice it before you need it.
 
 ## Locked out
 

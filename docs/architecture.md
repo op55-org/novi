@@ -6989,7 +6989,7 @@ startup.
 | Application database | PGlite in `NOVI_DATA_DIR` | `NOVI_DATABASE_URL` |
 | Processes | Exactly one, holding a lock on the directory | Any number behind a load balancer |
 | Secret key | Created in the data directory on first start | `NOVI_SECRET_KEY`, required |
-| Backups | A copy of the data directory, taken while Novi is stopped | The database's own |
+| Backups | A copy of the data directory, taken while Novi is stopped | The database, the sync folder, and the secret key, taken while Novi is stopped ([Backups](running.md#backups)) |
 
 - **The data directory's lock.** An embedded server holds its data
   directory by a lock file it rewrites every second
