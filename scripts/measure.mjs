@@ -207,25 +207,31 @@ async function main() {
     const chosen = SCENES.filter((scene) => options.only?.includes(scene.name) ?? true);
     const before = load();
     const figures = [];
+    /** What was taken so far, written after each scene: a run that is stopped leaves it. */
+    const write = () => {
+      const text = [
+        `Application database: ${options.postgres ? "PostgreSQL" : "embedded (PGlite)"}.`,
+        `Load averages: ${before} at the first scene, ${load()} after the last.`,
+        `Scenes: ${figures.length} of ${chosen.length}.`,
+        "",
+        table(figures),
+      ].join("\n");
+      writeFileSync(join(out, "table.txt"), `${text}\n`);
+      return text;
+    };
     for (const scene of chosen) {
       try {
         const figure = await step(scene.name, () => walker.walk(scene, options.times));
         figures.push(figure);
         writeFileSync(join(out, `${scene.name}.json`), JSON.stringify(figure, null, 2));
+        write();
       } catch (error) {
         // The rest are still worth measuring.
         console.log(`FAILED\n${error instanceof Error ? error.message : error}`);
         process.exitCode = 1;
       }
     }
-    const text = [
-      `Application database: ${options.postgres ? "PostgreSQL" : "embedded (PGlite)"}.`,
-      `Load averages: ${before} at the first scene, ${load()} after the last.`,
-      "",
-      table(figures),
-    ].join("\n");
-    writeFileSync(join(out, "table.txt"), `${text}\n`);
-    console.log(`\n${text}\n\nEach scene's requests and statements are in ${out}.`);
+    console.log(`\n${write()}\n\nEach scene's requests and statements are in ${out}.`);
   } finally {
     await walker?.close();
     await server?.stop();
