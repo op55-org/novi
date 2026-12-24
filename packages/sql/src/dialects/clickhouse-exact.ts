@@ -203,14 +203,17 @@ const grown = (digits: Digits): Digits => ({
 const first = (context: CallContext): Compiled => context.args[0] as Compiled;
 
 /**
- * The digits of a function's first argument; null where it is not exact or
- * they are not known, and refused where nothing says how wide it is.
+ * A writer given the digits of its first argument, null where it is not
+ * exact or they are not known. Where nothing says how wide it is, the call
+ * is refused and `write` is not asked.
  */
-function firstDigits(context: CallContext): Digits | null {
-  const value = first(context);
-  if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
-  return isExact(value) ? digitsOf(value) : null;
-}
+const overDigits =
+  (write: (context: CallContext, digits: Digits | null) => Compiled): FunctionWriter =>
+  (context) => {
+    const value = first(context);
+    if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
+    return write(context, isExact(value) ? digitsOf(value) : null);
+  };
 
 /** `write` over the first argument, of `digits`, in a type that holds the `needed` digits of the result. */
 function within(
@@ -230,15 +233,13 @@ function within(
 }
 
 /** A decimal's floor or ceiling, which may have a digit more; a whole number is its own. */
-const wholeOf =
-  (name: "floor" | "ceil"): FunctionWriter =>
-  (context) => {
-    const digits = firstDigits(context);
+const wholeOf = (name: "floor" | "ceil"): FunctionWriter =>
+  overDigits((context, digits) => {
     if (digits === null) return (STANDARD_FUNCTIONS[name] as FunctionWriter)(context);
     const value = first(context);
     if (value.type === "integer") return { sql: value.sql, type: context.call.type, digits };
     return within(context, digits, grown(digits), (held) => sql`${raw(name)}(${held})`);
-  };
+  });
 
 /** The digits of the widest of `values` that is exact, for a choice between them (a case, a coalesce). */
 function widest(values: readonly Compiled[]): Digits | undefined {
@@ -329,8 +330,7 @@ export function exactWriters(options: {
       (context) => ({ sql: sql`abs(${first(context).sql})`, type: context.call.type }),
       (context) => digitsOf(first(context)) ?? undefined,
     ),
-    round: (context) => {
-      const digits = firstDigits(context);
+    round: overDigits((context, digits) => {
       if (digits === null) return options.roundDouble(context);
       const places = roundDigits(context);
       if (places >= digits.scale) {
@@ -342,12 +342,11 @@ export function exactWriters(options: {
         grown(digits),
         (value) => sql`round(${value}, ${raw(String(places))})`,
       );
-    },
+    }),
     floor: wholeOf("floor"),
     ceil: wholeOf("ceil"),
-    bin: (context) => {
+    bin: overDigits((context, digits) => {
       const value = first(context);
-      const digits = firstDigits(context);
       const binning = context.call.binning;
       const whole =
         binning !== undefined &&
@@ -379,10 +378,9 @@ export function exactWriters(options: {
       if (convert === null) return context.unsupported(TOO_WIDE);
       const written = binWriter(undefined, (number) => convert(number.sql, digits.scale))(context);
       return { ...written, digits: needed };
-    },
-    sum: (context) => {
+    }),
+    sum: overDigits((context, digits) => {
       const value = first(context);
-      const digits = firstDigits(context);
       if (value.type === "float") return { sql: options.sum(value.sql, context), type: "float" };
       // A column of 32 bits or fewer sums in 64 bits over fewer than 2^32
       // rows, which costs far less than 128 bits; a group of more rows is
@@ -398,7 +396,7 @@ export function exactWriters(options: {
       if (digits === null) return { sql: options.sum(value.sql, context), type: context.call.type };
       const needed = { precision: digits.precision + ROW_DIGITS, scale: digits.scale };
       return within(context, digits, needed, (held) => options.sum(held, context));
-    },
+    }),
     // ClickHouse's average of whole numbers sums them in their own type.
     avg: (context) => {
       const value = first(context);
