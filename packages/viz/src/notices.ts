@@ -1,11 +1,5 @@
-import {
-  COLUMN_SETTINGS_KEY,
-  type Json,
-  type ResultSet,
-  SERIES_SETTINGS_KEY,
-  someRowsOf,
-} from "@novi/core";
-import { columnNamed, isMeasure, type VizColumn } from "./columns.ts";
+import { type Json, type ResultSet, someRowsOf } from "@novi/core";
+import { columnNamed, type VizColumn } from "./columns.ts";
 import type {
   Drawing,
   DrawingIssue,
@@ -15,10 +9,9 @@ import type {
   StoredSettings,
 } from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
-import { measureNames } from "./names.ts";
+import { savedName } from "./names.ts";
 import { pairName, pairOf } from "./pairs.ts";
-import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
-import { ownValue } from "./records.ts";
+import type { PanelControl, SettingsPanel } from "./panel.ts";
 import { EMPTY, keyText } from "./table.ts";
 import type { MessageValues, Translate } from "./words.ts";
 
@@ -61,7 +54,7 @@ export function writeSettingIssues(
 ): SettingIssue[] {
   return issues.map((issue) => {
     const { source, values } = wordsOf(issue, context);
-    const { values: _values, columns: _columns, ...rest } = issue;
+    const { values: _values, ...rest } = issue;
     return { ...rest, source, message: context.say(source, values) };
   });
 }
@@ -108,31 +101,12 @@ function wordsOf(
       if (control === undefined) return { source: UNNAMED, values: {} };
       return instead(control, setting, issue.shown, context);
   }
-  const named = Object.entries({
-    ...issue.columns,
-    ...(column !== undefined ? { column } : {}),
-  });
-  // Where it names several, namesakes are told apart, as the chart's measures are.
-  const names =
-    named.length < 2
-      ? undefined
-      : measureNames(
-          [
-            ...new Set([
-              ...context.columns.filter(isMeasure).map((each) => each.name),
-              ...named.map(([, name]) => name),
-            ]),
-          ],
-          (name) => nameOf(context, name),
-        );
   return {
     source: issue.message,
     values: {
       ...(control !== undefined ? { setting } : {}),
+      ...(column !== undefined ? { column: nameOf(context, column) } : {}),
       ...issue.values,
-      ...Object.fromEntries(
-        named.map(([key, name]) => [key, names?.get(name) ?? nameOf(context, name)]),
-      ),
     },
   };
 }
@@ -228,39 +202,6 @@ function entryName(context: IssueContext, name: string): string {
   }
   if (name === EMPTY) return context.say("(empty)");
   return columnNamed(context.columns, name) === undefined ? keyText(name) : nameOf(context, name);
-}
-
-/**
- * The name a column was saved under, as a person saw it: its own title
- * (`columns`), its series' title (`seriesSettings`, where measures are the
- * series), or a title its picker owns where it chose that column alone.
- */
-export function savedName(
-  context: Pick<IssueContext, "stored">,
-  column: string,
-  control?: PanelControl,
-): string | undefined {
-  const { stored } = context;
-  const text = (value: Json | undefined): string | undefined =>
-    typeof value === "string" && value.trim() !== "" ? value : undefined;
-  const entry = (key: string): Record<string, Json> | undefined => {
-    const settings = stored[key];
-    if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return;
-    const own = ownValue(settings, column);
-    return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
-  };
-  const own = text(entry(COLUMN_SETTINGS_KEY)?.title) ?? text(entry(SERIES_SETTINGS_KEY)?.title);
-  if (own !== undefined || control?.kind !== "column") return own;
-  const picker: ColumnControl = control;
-  const chosen = stored[picker.key];
-  const alone =
-    chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
-  if (!alone) return undefined;
-  for (const key of picker.owns ?? []) {
-    const title = text(stored[key]);
-    if (title !== undefined) return title;
-  }
-  return undefined;
 }
 
 /** The name people see for a column: the name it was saved under, else its display name. */

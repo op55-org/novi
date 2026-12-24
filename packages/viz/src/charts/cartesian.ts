@@ -43,12 +43,12 @@ import type {
   StoredSettings,
 } from "../contracts.ts";
 import { amountsOf, carriedAsDigits, compareDigits, ratio, sumDigits } from "../exact.ts";
-import { labelOf } from "../fields.ts";
+import { fieldRules, labelOf } from "../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
 import { measureNames, numberedName } from "../names.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
-import { recordByName } from "../records.ts";
+import { ownValue, recordByName } from "../records.ts";
 import {
   type AxesSettings,
   axesSection,
@@ -343,7 +343,21 @@ export function resolveCartesian(
   const settings: CartesianSettings = {
     ...common,
     ...axes,
-    ...readGoal(reader, yDrawn, separate),
+    ...readGoal(
+      reader,
+      yDrawn,
+      (name) =>
+        measureTitle(
+          columns,
+          fieldRules(
+            columns.filter((column) => column.name === name),
+            common.columns,
+          ),
+          { series, seriesSettings: ownSeries, y: yDrawn },
+          name,
+        ),
+      separate,
+    ),
     x,
     y: yDrawn,
     series,
@@ -849,6 +863,23 @@ interface AxisOptions {
   zero?: boolean;
 }
 
+/**
+ * What a chart calls a measure, before those of one name are told apart:
+ * its title as a series, where measures are the series or part of each,
+ * else the one the field rules give its column.
+ */
+function measureTitle(
+  columns: readonly VizColumn[],
+  rules: BuildInput<unknown>["fields"],
+  settings: Pick<CartesianSettings, "series" | "seriesSettings" | "y">,
+  measure: string,
+): string {
+  const ofSeries = settings.series === null || settings.y.length > 1;
+  const title = ofSeries ? ownValue(settings.seriesSettings, measure)?.title : undefined;
+  const column = columnNamed(columns, measure);
+  return title ?? (column === undefined ? measure : labelOf(rules, column));
+}
+
 interface Drawn {
   marks: ChartMark[];
   info: Record<string, MarkInfo>;
@@ -886,17 +917,17 @@ export function buildCartesian(
     ? withNames(input, input.table, seriesColumn)
     : { table: input.table, fields: input.fields, titles: {} };
   const source = named.table;
-  const measureNames = measures.map((column) => column.name);
+  const yNames = measures.map((column) => column.name);
   const values = seriesColumn ? categoryValues(source, seriesColumn.name) : [];
   const paired = seriesColumn !== undefined && measures.length > 1;
   // Past the palette, pairs take their values' colors (`pairsColoredBy`).
   const byValue = paired && settings.pairsColoredBy === "value";
   const seriesKeys =
     paired && !byValue
-      ? measureNames.flatMap((measure) => values.map((value) => pairKey(measure, value)))
+      ? yNames.flatMap((measure) => values.map((value) => pairKey(measure, value)))
       : seriesColumn
         ? values
-        : measureNames;
+        : yNames;
   const own = (key: string) => settings.seriesSettings[key];
   // A pair is named by its measure and its value, each as set for it.
   const valueTitles = recordByName<string>();
@@ -906,7 +937,7 @@ export function buildCartesian(
   }
   const measureTitles = recordByName<string>();
   if (!seriesColumn || paired) {
-    for (const measure of measureNames) {
+    for (const measure of yNames) {
       const title = own(measure)?.title;
       if (title !== undefined) measureTitles[measure] = title;
     }
@@ -922,7 +953,7 @@ export function buildCartesian(
   // their written names, which two pairs may share ("a" with "b, c").
   const pairs =
     paired && !byValue
-      ? measureNames.flatMap((measure) =>
+      ? yNames.flatMap((measure) =>
           values.map((value) => ({
             key: pairKey(measure, value),
             pair: seriesPair(measure, value),
@@ -934,15 +965,14 @@ export function buildCartesian(
     for (const { key, pair } of pairs) {
       overrides[key] = own(key)?.color ?? own(pair.value)?.color ?? own(pair.field)?.color;
     }
-    const colors = pairColors(measureNames, values, context.theme, overrides);
+    const colors = pairColors(yNames, values, context.theme, overrides);
     scale = { type: "ordinal", domain: [], map: colors };
   } else {
     for (const key of seriesKeys) overrides[key] = own(key)?.color;
     scale = colorScale(seriesKeys, context.theme, overrides);
   }
   const seriesName = seriesColumn ? valueNames(fields, seriesColumn.name) : undefined;
-  const measureName = (name: string) =>
-    labelOf(fields, columnNamed(columns, name) ?? measures[0] ?? x);
+  const measureName = (name: string) => measureTitle(columns, input.fields, settings, name);
   // A pair's own title names it over its parts' names, wherever Herceg names it.
   const pairNames = pairs.flatMap(({ key, pair }) => {
     const title = own(key)?.title;
@@ -1002,7 +1032,7 @@ export function buildCartesian(
       x,
       seriesColumn.name,
       values,
-      measureNames,
+      yNames,
       zero,
       result.timeZone,
     ));
@@ -1012,7 +1042,7 @@ export function buildCartesian(
       x,
       seriesColumn?.name ?? null,
       values,
-      measureNames,
+      yNames,
       result.timeZone,
     );
     if (made) ({ table: data, filled } = made);
@@ -1092,7 +1122,6 @@ export function buildCartesian(
     for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
   }
   const dimensions = seriesColumn ? [x.name, seriesColumn.name] : [x.name];
-  const yNames = measures.map((column) => column.name);
   const yField = yNames.length === 1 ? (yNames[0] ?? "") : yNames;
 
   // Only the left axis takes fixed ends and counts rows drawn past them.

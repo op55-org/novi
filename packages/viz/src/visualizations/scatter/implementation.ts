@@ -212,7 +212,9 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       settings: {
         ...common,
         ...axes,
-        ...readGoal(reader, y === null ? [] : [y]),
+        ...readGoal(reader, y === null ? [] : [y], (name) =>
+          columnTitle(columns, common.columns, name),
+        ),
         x,
         y,
         size,

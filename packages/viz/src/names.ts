@@ -1,3 +1,8 @@
+import { COLUMN_SETTINGS_KEY, type Json, SERIES_SETTINGS_KEY } from "@novi/core";
+import type { StoredSettings } from "./contracts.ts";
+import type { ColumnControl, PanelControl } from "./panel.ts";
+import { ownValue } from "./records.ts";
+
 /**
  * A name told apart from others: the title itself where it is free, else
  * the first of "Sales (2)", "Sales (3)" that is.
@@ -26,4 +31,36 @@ export function measureNames(
     names.set(measure, name);
   }
   return names;
+}
+
+/**
+ * The name a column was saved under, as a person saw it: its own title
+ * (`columns`), its series' title (`seriesSettings`, where measures are the
+ * series), or a title its picker owns where it chose that column alone.
+ */
+export function savedName(
+  { stored }: { stored: StoredSettings },
+  column: string,
+  control?: PanelControl,
+): string | undefined {
+  const text = (value: Json | undefined): string | undefined =>
+    typeof value === "string" && value.trim() !== "" ? value : undefined;
+  const entry = (key: string): Record<string, Json> | undefined => {
+    const settings = stored[key];
+    if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return;
+    const own = ownValue(settings, column);
+    return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
+  };
+  const own = text(entry(COLUMN_SETTINGS_KEY)?.title) ?? text(entry(SERIES_SETTINGS_KEY)?.title);
+  if (own !== undefined || control?.kind !== "column") return own;
+  const picker: ColumnControl = control;
+  const chosen = stored[picker.key];
+  const alone =
+    chosen === column || (Array.isArray(chosen) && chosen.length === 1 && chosen[0] === column);
+  if (!alone) return undefined;
+  for (const key of picker.owns ?? []) {
+    const title = text(stored[key]);
+    if (title !== undefined) return title;
+  }
+  return undefined;
 }

@@ -4895,8 +4895,9 @@ says how.
   measures always share one axis (bars, areas, a chart split by a
   grouping) there is no measure to choose, and the goal is that axis'.
   One set for a measure the chart does not draw stays stored: it is
-  drawn for the first, a notice names both, and it is drawn for its own
-  again once the chart draws that. Every chart with a goal draws it with
+  drawn for the first, a notice names both (one the chart draws by the
+  name the chart gives it), and it is drawn for its own again once the
+  chart draws that. Every chart with a goal draws it with
   `goalOf` (`charts/goal.ts`), which decides the rest:
   - *Whether it is drawn.* The axis must be able to show it: a
     logarithmic one has no zero or below, the ends a person set hold

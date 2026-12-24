@@ -707,11 +707,79 @@ describe("a measure on its own axis", () => {
     const drawing = (await draw("line", result, stored)).drawing as ChartDrawing;
     expect(drawing.lines?.[0]?.words).toBe("Goal for Sales (2): 15.0%");
     expect(drawing.options.yAxes?.map((axis) => axis.name)).toEqual(["Sales (2)"]);
-    const moved = await draw("line", result, { ...stored, y: ["revenue", "orders"] });
-    expect(noticeTexts(moved.notices)).toEqual([
-      "The goal was set for Sales (2); it is drawn for Revenue.",
-    ]);
   });
+
+  /** What a chart calls a measure it draws, by what it says of a goal for it. */
+  const called = async (type: string, stored: StoredSettings, measure: string) => {
+    const alone = { ...stored, goalFor: measure };
+    const drawing = (await draw(type, sales("names"), alone)).drawing as ChartDrawing;
+    return /^Goal for (.+): /.exec(drawing.lines?.[0]?.words ?? "")?.[1];
+  };
+  const Sales = { title: "Sales" };
+  const moved: { name: string; stored: StoredSettings; set: string; drawn: string }[] = [
+    {
+      name: "the one not drawn has the name of one that is, and comes before it in the results",
+      stored: { y: ["rate", "revenue"], goalFor: "orders", columns: { orders: Sales, rate: Sales } },
+      set: "Sales (2)",
+      drawn: "Sales",
+    },
+    {
+      name: "the one not drawn has the name of the only one drawn",
+      stored: { y: ["rate"], goalFor: "orders", columns: { orders: Sales, rate: Sales } },
+      set: "Sales (2)",
+      drawn: "Sales",
+    },
+    {
+      name: "two of one name, drawn in another order than the results'",
+      stored: {
+        y: ["rate", "orders"],
+        goalFor: "revenue",
+        columns: { orders: Sales, rate: Sales },
+      },
+      set: "Revenue",
+      drawn: "Sales",
+    },
+    {
+      name: "three of one name, one not drawn",
+      stored: {
+        y: ["rate", "revenue"],
+        goalFor: "orders",
+        columns: { revenue: Sales, orders: Sales, rate: Sales },
+      },
+      set: "Sales (3)",
+      drawn: "Sales",
+    },
+    {
+      name: "a title as a series over its column's",
+      stored: {
+        y: ["rate", "revenue"],
+        goalFor: "orders",
+        columns: { rate: { title: "Rate" }, orders: { title: "Orders placed" } },
+        seriesSettings: { rate: { title: "Win rate" }, orders: { title: "Baskets" } },
+      },
+      set: "Baskets",
+      drawn: "Win rate",
+    },
+    {
+      name: "one the results no longer have, by the name it was saved under",
+      stored: { y: ["rate", "revenue"], goalFor: "items", columns: { items: Sales, rate: Sales } },
+      set: "Sales (2)",
+      drawn: "Sales",
+    },
+  ];
+  it.each(moved)(
+    "names measures in the notice of a goal drawn for another as the chart does: $name",
+    async ({ stored, set, drawn }) => {
+      const own = { ...stored, goal: 0.15 };
+      for (const type of ["line", "combo"]) {
+        const { notices } = await draw(type, sales("names"), own);
+        expect(noticeTexts(notices)).toEqual([
+          `The goal was set for ${set}; it is drawn for ${drawn}.`,
+        ]);
+        if ((stored.y as string[]).length > 1) expect(await called(type, own, "rate")).toBe(drawn);
+      }
+    },
+  );
 
   it("keeps a goal with its measure through a new name for it", async () => {
     const result = sales("names");

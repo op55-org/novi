@@ -14,13 +14,13 @@ import type {
 import { exactRules } from "./exact.ts";
 import { type ColumnSettings, fieldRules, fieldRulesWithIssues } from "./fields.ts";
 import { IssueList } from "./issues.ts";
+import { savedName } from "./names.ts";
 import {
   GONE,
   linesText,
   noticesOf,
   noticeTexts,
   SHARED,
-  savedName,
   UNFIT,
   writeSettingIssues,
 } from "./notices.ts";

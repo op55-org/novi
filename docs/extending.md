@@ -254,12 +254,10 @@ control and one call in `resolve`. A goal, for one of a chart's measures:
 
 <!-- held by packages/viz/src/settings.ts -->
 ```ts
-const goalFor = reader.member(
-  "goalFor",
-  measures,
-  goal !== null,
-  "The goal was set for {column}; it is drawn for {instead}.",
-);
+const goalFor = reader.member("goalFor", measures, goal !== null, {
+  message: "The goal was set for {column}; it is drawn for {instead}.",
+  title,
+});
 ```
 
 | Argument | Is |
@@ -267,12 +265,14 @@ const goalFor = reader.member(
 | `key` | The control's key. |
 | `names` | The columns the picker resolved to, in its order (its `of` in the control is that picker's key). |
 | `used` | Whether the chart reads the choice as the other settings stand: here, only with a goal set. A stored column the picker does not hold is said only where this is true, since nothing is then read for another column. |
-| `says` | Optional: what is said of it, in English, with the stored column as `{column}` and the one read as `{instead}`. Left out, the panel's own words say the column can no longer be used there. |
+| `says` | Optional: what is said of it. `message` is in English, with the stored column as `{column}` and the one read as `{instead}`; `title(column)` is what the chart calls a column, so the notice and the chart use one name. Left out, the panel's own words say the column can no longer be used there. |
 
 It returns the stored column while the picker holds it, else the first,
 or null where the picker holds none. What is stored stays stored, so the
-choice holds again once the picker holds its column. Name the columns to
-people with `measureNames`, which tells those of one name apart.
+choice holds again once the picker holds its column. Name measures to
+people with `measureNames`, which tells those of one name apart in the
+chart's order; the notice numbers what the picker holds first, as the
+chart does, and then the result's others.
 
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
