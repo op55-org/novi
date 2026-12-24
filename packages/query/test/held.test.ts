@@ -162,10 +162,7 @@ describe("the period filters hold a time to", () => {
     const january = filtered(call("between", [created, day("2026-01-01"), day("2026-01-31")]));
     expect(period(january, created, berlin)).toEqual(["2025-12-31T23:00Z", "2026-01-31T23:00Z"]);
     const week = filtered(
-      call("=", [
-        call("time-bucket", [created], { unit: "week" }),
-        moment("2026-03-01T00:00:00Z"),
-      ]),
+      call("=", [call("time-bucket", [created], { unit: "week" }), moment("2026-03-01T00:00:00Z")]),
     );
     expect(period(week, created, { timeZone: "UTC", weekStart: 0 })).toEqual([
       "2026-03-01T00:00Z",

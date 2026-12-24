@@ -576,9 +576,7 @@ describe("a click on a grouping that leaves its unit to Novi", () => {
     };
     const options = { timeZone, answer: answered(night, "hour") };
     const found = drills(night, [hour], metadata, options);
-    expect(
-      found.find((drill) => drill.kind === "underlying")?.query?.stages[0]?.filters,
-    ).toEqual([
+    expect(found.find((drill) => drill.kind === "underlying")?.query?.stages[0]?.filters).toEqual([
       call("time-range", [
         col("created_at"),
         lit("2026-11-01T05:00:00.000Z", "datetime"),

@@ -46,11 +46,14 @@ describe("holdsAtMost", () => {
     ["2025-12-31T00:00Z", "2026-04-02T00:00Z", "UTC", 1, "quarter", 3],
     ["2016-07-01T00:00Z", "2026-07-01T00:00Z", "UTC", 1, "year", 11],
   ];
-  it.each(spans)("from %s to %s in %s (weeks from %i) by %s: %i", (from, to, zone, week, unit, n) => {
-    expect(counted(at(from), at(to), unit, zone, week)).toBe(n);
-    expect(holdsAtMost(at(from), at(to), n, unit, zone, week)).toBe(true);
-    expect(holdsAtMost(at(from), at(to), n - 1, unit, zone, week)).toBe(false);
-  });
+  it.each(spans)(
+    "from %s to %s in %s (weeks from %i) by %s: %i",
+    (from, to, zone, week, unit, n) => {
+      expect(counted(at(from), at(to), unit, zone, week)).toBe(n);
+      expect(holdsAtMost(at(from), at(to), n, unit, zone, week)).toBe(true);
+      expect(holdsAtMost(at(from), at(to), n - 1, unit, zone, week)).toBe(false);
+    },
+  );
 
   it("counts none in a span that holds no instant, and too many in one off the calendar", () => {
     const day = at("2026-01-15T00:00Z");

@@ -219,9 +219,7 @@ describe("the sentence of the rest of the builder", () => {
 
   it("says a grouping by time is automatic, and what it came to once there is an answer", () => {
     const summary: Stage = {
-      breakouts: [
-        { name: "at", expr: call("time-bucket", [col("created_at")], { unit: "auto" }) },
-      ],
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("created_at")], { unit: "auto" }) }],
       aggregations: [{ name: "count", expr: call("count", []) }],
     };
     const query = ordersQuery(summary);
