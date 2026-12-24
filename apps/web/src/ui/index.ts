@@ -50,13 +50,7 @@ export { NumberField } from "./NumberField.tsx";
 export { PageHeader } from "./PageHeader.tsx";
 export { PasswordField } from "./PasswordField.tsx";
 export { Phrase, PhraseAdd, type PhraseEditorApi, Sentence } from "./Phrase.tsx";
-export {
-  Popover,
-  PopoverAnchor,
-  PopoverClose,
-  PopoverContent,
-  PopoverTrigger,
-} from "./Popover.tsx";
+export { Popover, PopoverContent, PopoverTrigger } from "./Popover.tsx";
 export { RadioGroup } from "./RadioGroup.tsx";
 export { useReturnFocus } from "./returnFocus.ts";
 export { SegmentedControl } from "./SegmentedControl.tsx";

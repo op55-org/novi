@@ -1,5 +1,5 @@
 import { authRoutes, type Me } from "@novi/core";
-import { type QueryClient, useQueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { useRouter } from "@tanstack/react-router";
 import { call, meQuery } from "../../api/index.ts";
 import type { Session } from "../../app/session.ts";
@@ -16,12 +16,6 @@ export function useSession(): Session {
  */
 export function rememberMe(queryClient: QueryClient, me: Me): void {
   queryClient.setQueryData(meQuery().queryKey, me);
-}
-
-/** The signed-in person's answer, kept up to date in this session's cache. */
-export function useRememberMe(): (me: Me) => void {
-  const queryClient = useQueryClient();
-  return (me) => rememberMe(queryClient, me);
 }
 
 /**

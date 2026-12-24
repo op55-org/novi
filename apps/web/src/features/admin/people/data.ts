@@ -42,9 +42,6 @@ export function isNotFound(error: unknown): boolean {
   return isNoviError(error) && error.code === "not-found";
 }
 
-/** Whether a person can sign in now, has yet to accept their invitation, or was deactivated. */
-export type PersonStatus = "active" | "invited" | "deactivated";
-
 export function statusOf(user: Pick<UserDetail, "active" | "hasPassword" | "lastSignInAt">) {
   if (!user.active) return "deactivated" as const;
   if (!user.hasPassword && user.lastSignInAt === null) return "invited" as const;

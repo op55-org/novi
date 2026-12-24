@@ -7,7 +7,6 @@ export interface ShellContextValue {
   /** Each explicit New command starts a separate file, even at the same URL. */
   uploadStart: number;
   newUpload: () => void;
-  openSearch: () => void;
   /** Opens the dialog that makes a collection, placed in `parentId` when given. */
   newCollection: (parentId?: string) => void;
   newDashboard: (collectionId?: string) => void;

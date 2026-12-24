@@ -6,7 +6,6 @@ import {
   type FilterColumn,
   type FilterInput,
   type FilterReading,
-  type FilterValue,
   familyOf,
   type OperatorChoice,
   operatorsFor,
@@ -561,6 +560,3 @@ function TimeFilter(props: ColumnFilterProps) {
     </div>
   );
 }
-
-/** A filter value's words as typed, for a chip. */
-export const valueWords = (value: FilterValue): string => String(value);

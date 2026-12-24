@@ -7,7 +7,6 @@ export {
   type DayRange,
   pickPeriods,
   type QuickPeriod,
-  quickPeriods,
   RelativePeriod,
   rangeDays,
   samePeriod,

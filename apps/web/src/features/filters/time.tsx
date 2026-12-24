@@ -12,17 +12,10 @@ import { Checkbox, DateField, NumberField, Select } from "../../ui/index.ts";
  * dashboard's date filters show the same controls with the same words.
  */
 
-import {
-  type DayRange,
-  pickPeriods as periods,
-  quickPeriods as quick,
-  rangeDays,
-} from "@novi/query";
+import { type DayRange, pickPeriods as periods, rangeDays } from "@novi/query";
 
 export { type DayRange, type QuickPeriod, rangeDays, samePeriod } from "@novi/query";
 
-/** Preset periods labeled in the active language. */
-export const quickPeriods = () => quick(t);
 /** Presets in the requested order. */
 export const pickPeriods = (ids: readonly string[]) => periods(ids, t);
 

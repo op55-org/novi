@@ -5,8 +5,3 @@
 .ui-popover[data-padding="none"] {
   padding: 0;
 }
-
-.ui-popover__arrow {
-  fill: var(--stone-1);
-  stroke: var(--line);
-}
