@@ -94,6 +94,39 @@ describe("what a dashboard asks of the application database", () => {
     },
   );
 
+  it("writes its tabs together and its cards together, however many there are", async () => {
+    const dashboard = await board(CARDS, "saved");
+    const tabs = ["First", "Second", "Third"].map((name) => ({ id: newId(), name }));
+    const cards = documentOf(dashboard).cards.map((card, index) => ({
+      ...card,
+      tabId: tabs[index % tabs.length]?.id ?? null,
+      h: 3 + index,
+    }));
+    const saved = await counted.measure(() =>
+      world.analyst.ok(dashboardRoutes.save, {
+        params: { id: dashboard.id },
+        body: { ...documentOf(dashboard), tabs, cards },
+      }),
+    );
+    const writes = (table: string) =>
+      saved.queries.filter((query) => query.text.startsWith(`insert into "${table}"`)).length;
+    expect(writes("dashboard_tabs")).toBe(1);
+    expect(writes("dashboard_cards")).toBe(1);
+    // Each is as it was sent, those there before included.
+    expect(saved.value.tabs).toEqual(tabs);
+    expect(documentOf(saved.value).cards).toEqual(cards);
+
+    // Tabs put in another order, and one card moved, among the rest as they are.
+    const turned = tabs.toReversed();
+    const moved = cards.map((card, index) => (index === 4 ? { ...card, x: 6, w: 9 } : card));
+    const again = await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: dashboard.id },
+      body: { ...documentOf(saved.value), tabs: turned, cards: moved },
+    });
+    expect(again.tabs).toEqual(turned);
+    expect(documentOf(again).cards).toEqual(moved);
+  });
+
   it("reads the questions of a run's cards together", async () => {
     const dashboard = await board(CARDS, "saved");
     const cardIds = dashboard.cards.map((card) => card.id);

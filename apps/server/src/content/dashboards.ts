@@ -21,7 +21,7 @@ import {
   type Query,
   type QueryColumn,
 } from "@novi/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { type AnyColumn, and, asc, eq, isNull, type SQL, sql } from "drizzle-orm";
 import {
   actionsOf,
   type ContentAction,
@@ -1432,6 +1432,9 @@ export async function saveDashboard(
   return describeDashboard(services, accessFor(services, actor.subject), row);
 }
 
+/** What an insert gave a column of a row that is there already, for writing many rows at once. */
+const given = (column: AnyColumn): SQL => sql`excluded.${sql.identifier(column.name)}`;
+
 /**
  * Writes a dashboard's document in a save's transaction, after its row:
  * its own questions first (so the cards that show them can refer to
@@ -1468,40 +1471,47 @@ async function writeDocument(
         : and(eq(dashboardTabs.dashboardId, id), notInIds(dashboardTabs.id, keepTabs)),
     );
   // A tab or card is written only as this dashboard's: one another dashboard holds is not.
-  for (const [position, tab] of document.tabs.entries()) {
+  if (document.tabs.length > 0) {
     const written = await tx
       .insert(dashboardTabs)
-      .values({ id: tab.id, dashboardId: id, name: tab.name, position })
+      .values(
+        document.tabs.map((tab, position) => ({
+          id: tab.id,
+          dashboardId: id,
+          name: tab.name,
+          position,
+        })),
+      )
       .onConflictDoUpdate({
         target: dashboardTabs.id,
-        set: { name: tab.name, position },
+        set: { name: given(dashboardTabs.name), position: given(dashboardTabs.position) },
         setWhere: eq(dashboardTabs.dashboardId, id),
       })
       .returning({ id: dashboardTabs.id });
-    if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
+    if (written.length < document.tabs.length) throw new NoviError("conflict", PART_TAKEN);
   }
-  for (const card of rows) {
+  if (rows.length > 0) {
     const written = await tx
       .insert(dashboardCards)
-      .values(card)
+      .values(rows)
       .onConflictDoUpdate({
         target: dashboardCards.id,
         setWhere: eq(dashboardCards.dashboardId, id),
         set: {
-          tabId: card.tabId,
-          kind: card.kind,
-          questionId: card.questionId,
-          x: card.x,
-          y: card.y,
-          w: card.w,
-          h: card.h,
-          content: card.content,
-          overrides: card.overrides,
-          wiring: card.wiring,
+          tabId: given(dashboardCards.tabId),
+          kind: given(dashboardCards.kind),
+          questionId: given(dashboardCards.questionId),
+          x: given(dashboardCards.x),
+          y: given(dashboardCards.y),
+          w: given(dashboardCards.w),
+          h: given(dashboardCards.h),
+          content: given(dashboardCards.content),
+          overrides: given(dashboardCards.overrides),
+          wiring: given(dashboardCards.wiring),
         },
       })
       .returning({ id: dashboardCards.id });
-    if (written.length === 0) throw new NoviError("conflict", PART_TAKEN);
+    if (written.length < rows.length) throw new NoviError("conflict", PART_TAKEN);
   }
 
   // Its questions that the cards read at the revision read showed, and that no card shows now.
