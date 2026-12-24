@@ -2211,22 +2211,34 @@ anything more.
 
 `deploy/aws/novi.yaml` is a CloudFormation template: Novi on ECS Fargate
 behind an Application Load Balancer, RDS for PostgreSQL as the application
-database, and secrets in Secrets Manager.
+database, EFS for the files its servers share, and secrets in Secrets
+Manager.
+
+It has not been created on an account yet: its shape is checked by a test,
+and what it makes is written from AWS's documentation. Follow
+[Proving the shared files](#proving-the-shared-files) before you rely on
+it.
 
 | It creates | Notes |
 | --- | --- |
 | A load balancer with HTTPS, redirecting HTTP | Uses a certificate you already have in ACM. |
 | An ECS cluster and service | Servers in private subnets; a new version that does not become ready is rolled back. |
 | An RDS PostgreSQL instance | Encrypted, backed up for 7 days, protected from deletion, reachable only from the servers. |
+| An EFS file system, at `/shared` on every server | [Uploaded files](#uploaded-files) and the copies of synced sources, so any server answers from them and a new one finds them. Encrypted at rest and on the way, reachable only by the servers' role from their security group, backed up daily by AWS Backup for 35 days, and kept when the stack is deleted. |
 | Secrets | The database's password and URL. Novi's secret key is yours, made beforehand, so deleting the stack cannot lose it. |
 | A migration task | Runs `migrate` and exits. |
 
 It expects a VPC with two public subnets, for the load balancer, and two
-private ones, for the servers and the database.
+private ones in different zones, for the servers and the database. Given
+more private subnets, the servers run in the first two, where they reach
+the shared files.
 
+- The VPC needs DNS resolution and DNS hostnames on: a server finds the
+  shared files by name.
 - The private subnets need a way out to pull the image and read secrets: a
   NAT gateway, or VPC endpoints for ECR (`ecr.api` and `ecr.dkr`), S3 (a
-  gateway endpoint; image layers come from it), Secrets Manager, and
+  gateway endpoint; image layers come from it, and the
+  [settings file](#other-settings-on-aws)), Secrets Manager, and
   CloudWatch Logs.
 - Keep other machines out of the public subnets. Novi believes the
   forwarding header of anything in them (`TrustedProxies`).
@@ -2270,9 +2282,111 @@ private ones, for the servers and the database.
 `ServerSize` chooses each server's CPU and memory (`medium`, 1 vCPU with
 4 GiB, by default) and `DesiredCount` how many run.
 
+### Other settings on AWS
+
+The template has parameters for the site's address, the trusted proxies,
+the allowed hosts (`AllowedHosts`), and the log level (`LogLevel`). Any
+[other setting](architecture.md#deployment) goes in a file in S3:
+
+1. Write the settings, one `NAME=value` a line, in a file whose name ends
+   in `.env`. Quotation marks and spaces count as part of a value, and a
+   line that begins with `#` is left out.
+
+   ```text
+   # novi.env
+   NOVI_UPLOAD_FILE_MB=500
+   NOVI_QUERY_TIMEOUT_SECONDS=600
+   ```
+
+2. Put it in a bucket of yours that is not public, and give the stack its
+   ARN:
+
+   ```sh
+   aws s3 cp novi.env s3://acme-config/novi.env
+   aws cloudformation deploy --stack-name novi \
+     --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
+     --parameter-overrides SettingsFileArn=arn:aws:s3:::acme-config/novi.env
+   ```
+
+3. A server reads the file as it starts. After changing it, replace the
+   servers, and look in the log for a setting Novi does not know
+   ([its name is there](#when-novi-does-not-start)):
+
+   ```sh
+   aws s3 cp novi.env s3://acme-config/novi.env
+   aws ecs update-service --cluster <Cluster> --service <Service> --force-new-deployment
+   ```
+
+The template itself sets `NOVI_SITE_URL`, `NOVI_TRUSTED_PROXIES`,
+`NOVI_SYNC_DIR`, `NOVI_DATABASE_URL`, and `NOVI_SECRET_KEY`. The file
+cannot change those, nor the allowed hosts and the log level while their
+parameters are given.
+
+**No secrets in the file.** The two of Novi's settings that are secrets,
+the database's address with its password and the secret key, come from
+Secrets Manager. To [replace the secret key](#with-postgresql), put the new
+one before the old, separated by a comma, in the secret `SecretKeyArn`
+names, and replace the servers.
+
+### Proving the shared files
+
+Do this once on a new stack, before anyone depends on it. It shows that a
+file uploaded to one server is answered by another, and by one that did
+not exist when it was uploaded. `<Cluster>`, `<Service>`, and
+`<SharedFiles>` are the stack's outputs
+(`aws cloudformation describe-stacks --stack-name novi --query "Stacks[0].Outputs"`).
+
+1. In Novi, choose **New**, then **Upload a file**, and give it this one
+   (`cities.csv`). Name the table Cities and choose **Create table**:
+
+   ```csv
+   city,fare
+   Oslo,46
+   Porto,24
+   ```
+
+2. The table opens with both rows. **Save** it as a question, and keep its
+   page open. Reloading that page asks again: no result is kept of a data
+   source unless you set it.
+3. List the two servers' tasks, and stop the first:
+
+   ```sh
+   aws ecs list-tasks --cluster <Cluster> --service-name <Service> --query taskArns --output text
+   aws ecs stop-task --cluster <Cluster> --task <the first ARN>
+   ```
+
+4. Within the next minute, before another has taken its place, reload the
+   question. The second server answers alone: it shows both rows.
+5. Wait for the replacement, then stop the second task:
+
+   ```sh
+   aws ecs wait services-stable --cluster <Cluster> --services <Service>
+   aws ecs stop-task --cluster <Cluster> --task <the second ARN>
+   ```
+
+6. Reload the question. The replacement answers alone, from a file that
+   was uploaded before it existed: it shows both rows.
+7. Upload the file a second time, as Cities 2. This server writes to the
+   folder the first one made.
+8. See that the files are encrypted and backed up:
+
+   ```sh
+   aws efs describe-file-systems --file-system-id <SharedFiles> --query "FileSystems[0].Encrypted"
+   aws efs describe-backup-policy --file-system-id <SharedFiles>
+   ```
+
+If a server says **This data source's copy is not in this server's folder
+of copies**, the two do not share the folder: look at the task's mounts in
+the ECS console. If a task does not start, its stopped reason names a mount
+that failed: check the VPC's DNS settings, and that the first two private
+subnets are in different zones. A sync that fails or takes much longer
+than elsewhere is worth reporting: the copies are DuckDB files written over
+the network, which is what this template has not shown.
+
 ### A new version on AWS
 
-Take a snapshot of the database, push the new image, and update the stack
+Back up the database and the shared files together
+([Backups on AWS](#backups-on-aws)), push the new image, and update the stack
 with the new `Image`. The first new server brings the database up to date;
 from then until the new servers are ready, the old ones report not ready
 ([New versions](#new-versions)).
@@ -2301,8 +2415,15 @@ aws ecs describe-tasks --cluster <Cluster> --tasks "$task" \
   settings make CloudFormation create a new, empty instance. Review the
   change set before applying one that touches it, and restore from a
   snapshot rather than letting it be replaced.
-- **Files.** Servers on Fargate have no shared disk: file data sources
-  other than the sample need a shared file system mounted at the same path
-  on every server.
+- **Files.** What a server writes outside `/shared` goes when it is
+  replaced. Uploaded files and synced sources are there. The template offers
+  no way to put a SQLite or DuckDB file where every server finds it: upload
+  the data, or load it into a database.
+- **The shared files stay.** Deleting the stack leaves the file system and
+  its backups, and you go on paying for them until you delete them
+  (`aws efs delete-file-system`). A stack created again makes a new, empty
+  one.
+- **What the shared files cost** is what they hold and what is read and
+  written: a source that syncs every hour writes its whole copy every hour.
 - Treat the template as a starting point and review it against your
   account's own rules before relying on it.

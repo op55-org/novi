@@ -1,8 +1,9 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: >-
   Novi on ECS Fargate behind an Application Load Balancer, with RDS for
-  PostgreSQL as its application database and its secrets in Secrets Manager.
-  docs/running.md explains how to use it.
+  PostgreSQL as its application database, EFS for the files its servers
+  share, and its secrets in Secrets Manager. docs/running.md explains how to
+  use it.
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -22,6 +23,7 @@ Metadata:
           - ServerSize
           - AllowedHosts
           - LogLevel
+          - SettingsFileArn
       - Label: { default: Application database }
         Parameters:
           - DatabaseInstanceClass
@@ -41,11 +43,13 @@ Parameters:
   PrivateSubnets:
     Type: List<AWS::EC2::Subnet::Id>
     Description: >-
-      At least two subnets in different zones for the servers and the
-      database. They need a way out to pull the image and read secrets: a
-      NAT gateway, or VPC endpoints for ECR (both ecr.api and ecr.dkr), S3
-      (a gateway endpoint: image layers come from it), Secrets Manager, and
-      CloudWatch Logs.
+      At least two subnets for the servers and the database. The servers run
+      in the first two, which must be in different zones: each has the shared
+      files' way in for its zone. They need a way out to pull the image and
+      read secrets: a NAT gateway, or VPC endpoints for ECR (both ecr.api and
+      ecr.dkr), S3 (a gateway endpoint: image layers come from it), Secrets
+      Manager, and CloudWatch Logs. The network must have DNS resolution and
+      DNS hostnames on.
   TrustedProxies:
     Type: String
     Description: >-
@@ -118,8 +122,18 @@ Parameters:
       commas. Empty allows any host except cloud metadata addresses.
   LogLevel:
     Type: String
-    Default: info
-    AllowedValues: [debug, info, warn, error]
+    Default: ""
+    AllowedValues: ["", debug, info, warn, error]
+    Description: How much the log says; info when empty and the settings file does not say.
+  SettingsFileArn:
+    Type: String
+    Default: ""
+    Description: >-
+      A file in S3 with any other of Novi's settings, a NAME=value on each
+      line, as arn:aws:s3:::bucket/novi.env. Its name must end in .env. No
+      secrets: this template keeps those in Secrets Manager. Servers read it
+      as they start, so replace them after changing it (docs/running.md).
+    AllowedPattern: ^$|^arn:aws[a-z-]*:s3:::[^/]+/.+[.]env$
   DatabaseInstanceClass:
     Type: String
     Default: db.t4g.small
@@ -149,6 +163,8 @@ Conditions:
   HasAllowedHosts: !Not [!Equals [!Ref AllowedHosts, ""]]
   HasMigrateImage: !Not [!Equals [!Ref MigrateImage, ""]]
   HasSecretKeyKmsKey: !Not [!Equals [!Ref SecretKeyKmsKeyArn, ""]]
+  HasLogLevel: !Not [!Equals [!Ref LogLevel, ""]]
+  HasSettingsFile: !Not [!Equals [!Ref SettingsFileArn, ""]]
 
 Resources:
   # --- Who may talk to whom -------------------------------------------------
@@ -193,6 +209,18 @@ Resources:
           ToPort: 5432
           SourceSecurityGroupId: !Ref ServiceSecurityGroup
           Description: From the Novi servers
+
+  SharedFilesSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Novi shared files, reached only from the servers
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 2049
+          ToPort: 2049
+          SourceSecurityGroupId: !Ref ServiceSecurityGroup
+          Description: NFS from the Novi servers
 
   # --- The application database ---------------------------------------------
 
@@ -245,6 +273,62 @@ Resources:
       SecretString: !Sub >-
         postgres://novi:{{resolve:secretsmanager:${DatabaseSecret}:SecretString:password}}@${Database.Endpoint.Address}:${Database.Endpoint.Port}/novi?sslmode=verify-full&sslrootcert=/app/certs/rds-global-bundle.pem
 
+  # --- The files the servers share ------------------------------------------
+
+  # Uploaded files, the tables made of them, and the copies of synced sources
+  # (NOVI_SYNC_DIR). Every server opens a copy as a file, by its path, and
+  # reads pages of it at any place; one server at a time writes the next copy
+  # under a name of its own and renames it. That needs a file system, not a
+  # bucket. Its data outlives the stack, like the database's.
+  SharedFiles:
+    Type: AWS::EFS::FileSystem
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Encrypted: true
+      # A question reads a copy at once and then not for a while: throughput
+      # that follows the use, not the size of what is stored.
+      ThroughputMode: elastic
+      BackupPolicy: { Status: ENABLED }
+      FileSystemTags:
+        - { Key: Name, Value: !Sub "${AWS::StackName} shared files" }
+      # With a policy of its own, only those it names get in: the servers'
+      # role, over TLS.
+      FileSystemPolicy:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { AWS: !GetAtt TaskRole.Arn }
+            Action:
+              - elasticfilesystem:ClientMount
+              - elasticfilesystem:ClientWrite
+            Condition: { Bool: { "aws:SecureTransport": "true" } }
+
+  # A server reaches the file system through the one in its own zone.
+  SharedFilesMountTargetOne:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref SharedFiles
+      SubnetId: !Select [0, !Ref PrivateSubnets]
+      SecurityGroups: [!Ref SharedFilesSecurityGroup]
+
+  SharedFilesMountTargetTwo:
+    Type: AWS::EFS::MountTarget
+    Properties:
+      FileSystemId: !Ref SharedFiles
+      SubnetId: !Select [1, !Ref PrivateSubnets]
+      SecurityGroups: [!Ref SharedFilesSecurityGroup]
+
+  # Novi's own folder, as the user the image runs as.
+  SharedFilesAccessPoint:
+    Type: AWS::EFS::AccessPoint
+    Properties:
+      FileSystemId: !Ref SharedFiles
+      PosixUser: { Uid: "1000", Gid: "1000" }
+      RootDirectory:
+        Path: /novi
+        CreationInfo: { OwnerUid: "1000", OwnerGid: "1000", Permissions: "0700" }
+
   # --- The servers ------------------------------------------------------------
 
   LogGroup:
@@ -257,7 +341,8 @@ Resources:
   Cluster:
     Type: AWS::ECS::Cluster
 
-  # Pulls the image, writes logs, and reads the two secrets when a task starts.
+  # Pulls the image, writes logs, and reads the two secrets and the settings
+  # file when a task starts.
   ExecutionRole:
     Type: AWS::IAM::Role
     Properties:
@@ -285,8 +370,22 @@ Resources:
                   Action: kms:Decrypt
                   Resource: !Ref SecretKeyKmsKeyArn
                 - !Ref AWS::NoValue
+        - !If
+          - HasSettingsFile
+          - PolicyName: read-novi-settings
+            PolicyDocument:
+              Version: "2012-10-17"
+              Statement:
+                - Effect: Allow
+                  Action: s3:GetObject
+                  Resource: !Ref SettingsFileArn
+                - Effect: Allow
+                  Action: s3:GetBucketLocation
+                  Resource: !Select [0, !Split ["/", !Ref SettingsFileArn]]
+          - !Ref AWS::NoValue
 
-  # What Novi itself may do in AWS: nothing.
+  # What Novi itself may do in AWS: open its shared files, which their policy
+  # says, and nothing else.
   TaskRole:
     Type: AWS::IAM::Role
     Properties:
@@ -310,19 +409,39 @@ Resources:
         CpuArchitecture: !Ref CpuArchitecture
       ExecutionRoleArn: !GetAtt ExecutionRole.Arn
       TaskRoleArn: !GetAtt TaskRole.Arn
+      Volumes:
+        - Name: shared-files
+          EFSVolumeConfiguration:
+            FilesystemId: !Ref SharedFiles
+            TransitEncryption: ENABLED
+            AuthorizationConfig:
+              AccessPointId: !Ref SharedFilesAccessPoint
+              IAM: ENABLED
       ContainerDefinitions:
         - Name: novi
           Image: !Ref Image
           Essential: true
           PortMappings:
             - { ContainerPort: 3000, Protocol: tcp }
+          MountPoints:
+            # Outside /data, which the image declares a volume of its own.
+            - { SourceVolume: shared-files, ContainerPath: /shared, ReadOnly: false }
+          # What Environment and Secrets name wins over the settings file.
+          EnvironmentFiles: !If
+            - HasSettingsFile
+            - - { Type: s3, Value: !Ref SettingsFileArn }
+            - !Ref AWS::NoValue
           Environment:
             - { Name: NOVI_SITE_URL, Value: !Sub "https://${SiteHost}" }
             - { Name: NOVI_TRUSTED_PROXIES, Value: !Ref TrustedProxies }
-            - { Name: NOVI_LOG_LEVEL, Value: !Ref LogLevel }
+            - { Name: NOVI_SYNC_DIR, Value: /shared/synced }
             - !If
               - HasAllowedHosts
               - { Name: NOVI_ALLOWED_HOSTS, Value: !Ref AllowedHosts }
+              - !Ref AWS::NoValue
+            - !If
+              - HasLogLevel
+              - { Name: NOVI_LOG_LEVEL, Value: !Ref LogLevel }
               - !Ref AWS::NoValue
           Secrets:
             - { Name: NOVI_DATABASE_URL, ValueFrom: !Ref DatabaseUrl }
@@ -424,7 +543,10 @@ Resources:
 
   Service:
     Type: AWS::ECS::Service
-    DependsOn: HttpsListener
+    DependsOn:
+      - HttpsListener
+      - SharedFilesMountTargetOne
+      - SharedFilesMountTargetTwo
     Properties:
       Cluster: !Ref Cluster
       LaunchType: FARGATE
@@ -438,7 +560,9 @@ Resources:
       NetworkConfiguration:
         AwsvpcConfiguration:
           AssignPublicIp: DISABLED
-          Subnets: !Ref PrivateSubnets
+          Subnets:
+            - !Select [0, !Ref PrivateSubnets]
+            - !Select [1, !Ref PrivateSubnets]
           SecurityGroups: [!Ref ServiceSecurityGroup]
       LoadBalancers:
         - ContainerName: novi
@@ -466,3 +590,9 @@ Outputs:
     Value: !Join [",", !Ref PrivateSubnets]
   LogGroup:
     Value: !Ref LogGroup
+  Database:
+    Description: The application database's instance, to take a snapshot of.
+    Value: !Ref Database
+  SharedFiles:
+    Description: The file system uploads and synced copies are on. It is kept when the stack is deleted.
+    Value: !Ref SharedFiles

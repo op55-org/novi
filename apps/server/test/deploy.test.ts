@@ -167,3 +167,214 @@ describe("the compose file", () => {
     });
   });
 });
+
+describe("the AWS template", () => {
+  const template = parseYaml(read("deploy/aws/novi.yaml"));
+  const resources = fields(template, "Resources");
+  const properties = (name: string) => fields(resources, name, "Properties");
+  const ref = (name: string): Yaml => ({ Ref: name });
+  const attribute = (name: string): Yaml => ({ "Fn::GetAtt": name });
+
+  /** Every collection in a value, itself included. */
+  function* within(value: Yaml): Generator<Fields> {
+    if (value === null || typeof value !== "object") return;
+    if (!Array.isArray(value)) yield value;
+    for (const each of Object.values(value)) yield* within(each);
+  }
+
+  it("refers only to parameters, resources, conditions, and mappings it has", () => {
+    const parameters = fields(template, "Parameters");
+    const names = new Set([...Object.keys(parameters), ...Object.keys(resources)]);
+    const conditions = fields(template, "Conditions");
+    const missing: string[] = [];
+    const check = (name: string, known: boolean) => {
+      if (!known) missing.push(name);
+    };
+    const named = (name: string) => check(name, name.startsWith("AWS::") || names.has(name));
+    /** `Database.Endpoint.Port`: an attribute of a resource. */
+    const attributed = (path: string) =>
+      check(path, Object.hasOwn(resources, path.split(".", 1)[0] ?? ""));
+    for (const part of within(template)) {
+      if (typeof part.Ref === "string") named(part.Ref);
+      const got = part["Fn::GetAtt"];
+      if (typeof got === "string") attributed(got);
+      const text = part["Fn::Sub"];
+      if (typeof text === "string") {
+        for (const [, name = ""] of text.matchAll(/\$\{([^}]+)\}/g)) {
+          if (name.includes(".")) attributed(name);
+          else named(name);
+        }
+      }
+      const chosen = part["Fn::If"];
+      if (Array.isArray(chosen)) {
+        check(String(chosen[0]), Object.hasOwn(conditions, String(chosen[0])));
+      }
+    }
+    for (const resource of Object.values(resources)) {
+      for (const name of [(resource as Fields).DependsOn ?? []].flat()) {
+        attributed(String(name));
+      }
+    }
+    expect(missing).toEqual([]);
+
+    // The console shows a parameter in no group apart from the others.
+    const groups = items(
+      template,
+      "Metadata",
+      "AWS::CloudFormation::Interface",
+      "ParameterGroups",
+    ).flatMap((group) => items(group, "Parameters"));
+    expect([...groups].sort()).toEqual(Object.keys(parameters).sort());
+  });
+
+  const task = properties("TaskDefinition");
+  const [container] = items(task, "ContainerDefinitions") as Fields[];
+
+  /** The names and values the container is always given, and those a parameter adds. */
+  const environment = items(container as Fields, "Environment").map((entry) => {
+    const chosen = (entry as Fields)["Fn::If"];
+    const given = (Array.isArray(chosen) ? chosen[1] : entry) as Fields;
+    return { name: String(given.Name), value: given.Value, always: !Array.isArray(chosen) };
+  });
+
+  it("keeps what servers write on a file system all of them share", () => {
+    const syncDir = environment.find(({ name }) => name === "NOVI_SYNC_DIR");
+    expect(syncDir?.always).toBe(true);
+    const mounts = items(container as Fields, "MountPoints") as Fields[];
+    const mount = mounts.find((each) =>
+      String(syncDir?.value).startsWith(`${each.ContainerPath}/`),
+    );
+    expect(mount?.ReadOnly).toBe(false);
+    // Under /data the image's own volume would stand between.
+    expect(String(mount?.ContainerPath)).not.toMatch(/^\/data(\/|$)/);
+
+    const volumes = items(task, "Volumes") as Fields[];
+    const volume = volumes.find((each) => each.Name === mount?.SourceVolume);
+    expect(volume?.EFSVolumeConfiguration).toEqual({
+      FilesystemId: ref("SharedFiles"),
+      TransitEncryption: "ENABLED",
+      AuthorizationConfig: { AccessPointId: ref("SharedFilesAccessPoint"), IAM: "ENABLED" },
+    });
+    expect(fields(resources, "SharedFiles").Type).toBe("AWS::EFS::FileSystem");
+    expect(properties("SharedFilesAccessPoint")).toMatchObject({
+      FileSystemId: ref("SharedFiles"),
+      // The image's user (`USER node`), who makes the folders in it.
+      PosixUser: { Uid: "1000", Gid: "1000" },
+      RootDirectory: {
+        CreationInfo: { OwnerUid: "1000", OwnerGid: "1000", Permissions: "0700" },
+      },
+    });
+    expect(read("deploy/Dockerfile")).toMatch(/^USER node$/m);
+  });
+
+  it("encrypts the shared files, backs them up, and keeps them when the stack goes", () => {
+    expect(properties("SharedFiles")).toMatchObject({
+      Encrypted: true,
+      BackupPolicy: { Status: "ENABLED" },
+    });
+    expect(fields(resources, "SharedFiles")).toMatchObject({
+      DeletionPolicy: "Retain",
+      UpdateReplacePolicy: "Retain",
+    });
+  });
+
+  it("lets only the service's tasks reach them, over TLS", () => {
+    expect(items(properties("SharedFilesSecurityGroup"), "SecurityGroupIngress")).toEqual([
+      {
+        IpProtocol: "tcp",
+        FromPort: 2049,
+        ToPort: 2049,
+        SourceSecurityGroupId: ref("ServiceSecurityGroup"),
+        Description: "NFS from the Novi servers",
+      },
+    ]);
+    expect(items(properties("SharedFiles"), "FileSystemPolicy", "Statement")).toEqual([
+      {
+        Effect: "Allow",
+        Principal: { AWS: attribute("TaskRole.Arn") },
+        Action: ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"],
+        Condition: { Bool: { "aws:SecureTransport": "true" } },
+      },
+    ]);
+    expect(task.TaskRoleArn).toEqual(attribute("TaskRole.Arn"));
+  });
+
+  it("gives every subnet the servers run in a way to them, before a server starts", () => {
+    const targets = Object.entries(resources).filter(
+      ([, each]) => (each as Fields).Type === "AWS::EFS::MountTarget",
+    );
+    const subnets = items(
+      properties("Service"),
+      "NetworkConfiguration",
+      "AwsvpcConfiguration",
+      "Subnets",
+    );
+    expect(targets.map(([name]) => at(properties(name), "SubnetId"))).toEqual(subnets);
+    for (const [name] of targets) {
+      expect(properties(name)).toMatchObject({
+        FileSystemId: ref("SharedFiles"),
+        SecurityGroups: [ref("SharedFilesSecurityGroup")],
+      });
+      expect(items(resources, "Service", "DependsOn")).toContain(name);
+    }
+  });
+
+  it("names only settings the server has, and the secret ones as secrets", () => {
+    const names = Object.values(resources).flatMap((resource) => {
+      const definitions = (resource as Fields).Properties as Fields | undefined;
+      if (!Array.isArray(definitions?.ContainerDefinitions)) return [];
+      return (definitions.ContainerDefinitions as Fields[]).flatMap((each) =>
+        [...within([each.Environment ?? [], each.Secrets ?? []])].flatMap((entry) =>
+          typeof entry.Name === "string" ? [entry.Name] : [],
+        ),
+      );
+    });
+    const known = new Set(settingNames());
+    expect(names.filter((name) => !known.has(name))).toEqual([]);
+
+    const secret = ["NOVI_DATABASE_URL", "NOVI_SECRET_KEY"];
+    const secrets = items(container as Fields, "Secrets") as Fields[];
+    expect(secrets.map(({ Name }) => Name)).toEqual(secret);
+    expect(environment.map(({ name }) => name).filter((name) => secret.includes(name))).toEqual([]);
+  });
+
+  it("takes every other setting from a file, which its servers' role to start may read", () => {
+    expect((container as Fields).EnvironmentFiles).toEqual({
+      "Fn::If": [
+        "HasSettingsFile",
+        [{ Type: "s3", Value: ref("SettingsFileArn") }],
+        ref("AWS::NoValue"),
+      ],
+    });
+    const reads = [...within(at(properties("ExecutionRole"), "Policies"))].filter(
+      (each) => typeof each.Action === "string" && each.Action.startsWith("s3:"),
+    );
+    expect(reads).toEqual([
+      { Effect: "Allow", Action: "s3:GetObject", Resource: ref("SettingsFileArn") },
+      {
+        Effect: "Allow",
+        Action: "s3:GetBucketLocation",
+        Resource: { "Fn::Select": [0, { "Fn::Split": ["/", ref("SettingsFileArn")] }] },
+      },
+    ]);
+    const pattern = new RegExp(
+      String(at(template, "Parameters", "SettingsFileArn", "AllowedPattern")),
+    );
+    expect(pattern.test("")).toBe(true);
+    expect(pattern.test("arn:aws:s3:::acme-config/novi/novi.env")).toBe(true);
+    expect(pattern.test("arn:aws:s3:::acme-config/novi.txt")).toBe(false);
+    expect(pattern.test("s3://acme-config/novi.env")).toBe(false);
+  });
+
+  it("is told of in the guide with the settings the file cannot change", () => {
+    const guide = read("docs/running.md");
+    const start = guide.indexOf("### Other settings on AWS");
+    const section = guide.slice(start, guide.indexOf("\n### ", start + 1));
+    const fixed =
+      /The template itself sets ([^.]+)\./.exec(section.replace(/\s+/g, " "))?.[1] ?? "";
+    const secrets = (items(container as Fields, "Secrets") as Fields[]).map(({ Name }) => Name);
+    expect([...fixed.matchAll(/`(NOVI_\w+)`/g)].map((match) => match[1]).sort()).toEqual(
+      [...environment.filter(({ always }) => always).map(({ name }) => name), ...secrets].sort(),
+    );
+  });
+});
