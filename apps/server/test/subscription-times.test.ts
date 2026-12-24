@@ -1,6 +1,6 @@
 import { subscriptionRoutes as routes, type SubscriptionSpec, settingsRoutes } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { expect } from "vitest";
+import { expect, vi } from "vitest";
 import {
   auditEvents,
   jobs as jobRows,
@@ -9,7 +9,7 @@ import {
   subscriptions,
 } from "../src/db/schema.ts";
 import { writeInstanceSettings } from "../src/services/settings.ts";
-import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
+import * as calendar from "../src/subscriptions/schedule.ts";
 import { type ReportWorld, reportTest as test } from "./support/reports.ts";
 
 // The clock starts at 09:00 UTC on 2 March 2026. A daily 09:01 is a minute away.
@@ -33,7 +33,7 @@ async function state({ db, relay }: ReportWorld) {
   };
 }
 async function sweep({ services, jobs }: ReportWorld) {
-  await dueSubscriptions(services);
+  await calendar.dueSubscriptions(services);
   await jobs.runDue();
 }
 function edit(w: ReportWorld, id: string, change: Partial<SubscriptionSpec>, revision = 1) {
@@ -114,6 +114,25 @@ test("an item put in the trash after the due minute leaves one record for the st
   expect(after.reports).toHaveLength(0);
 });
 
+test("a minute that passes while a zone's save waits for its rows is sent", async (w) => {
+  await w.save({ people: [w.owner], schedule: daily });
+  w.clock.advance(50 * SECOND);
+  const settle = calendar.changeReportZone;
+  const waiting = vi
+    .spyOn(calendar, "changeReportZone")
+    .mockImplementationOnce(async (services, tx) => {
+      w.clock.advance(20 * SECOND);
+      await settle(services, tx);
+    });
+  try {
+    await zone(w, "Asia/Tokyo");
+  } finally {
+    waiting.mockRestore();
+  }
+  await sweep(w);
+  expect(await state(w)).toMatchObject({ next: "2026-03-03T00:01:00.000Z", results: ["Sent"] });
+});
+
 test("a zone saved by a server whose clock is behind sends no minute twice", async (w) => {
   await w.save({ people: [w.owner], schedule: daily });
   w.clock.advance(70 * SECOND);
@@ -158,6 +177,6 @@ test("the next report is queued while the last one's job is still being closed",
   // The sending is recorded, and its server has yet to mark the job done.
   await w.db.update(jobRows).set({ status: "running" }).where(eq(jobRows.kind, "subscription"));
   w.clock.advance(65 * SECOND);
-  await dueSubscriptions(w.services);
+  await calendar.dueSubscriptions(w.services);
   expect(await w.db.select().from(sendings)).toHaveLength(1);
 });

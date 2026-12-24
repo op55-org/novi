@@ -135,6 +135,47 @@ test("the application database's contention during a reading is not the question
   expect(await told(w)).toMatchObject({ owner: "Sent", activity: { query: 0, delivered: 1 } });
 });
 
+test("a lost database connection leaves the sending to the queue, which goes on from the receipts", async (w) => {
+  const id = await w.save();
+  const before = Number(await places(w));
+  const lost = applicationDatabaseError(
+    Object.assign(new Error("terminating connection"), { code: "57P01" }),
+  );
+  const read = content.getQuestion;
+  vi.spyOn(content, "getQuestion").mockImplementationOnce(read).mockRejectedValueOnce(lost);
+  await w.send(id);
+  expect((await told(w)).reports).toHaveLength(1);
+  expect(await places(w)).toBe(before + 1);
+  // The queue's first wait is half a minute.
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(after).toMatchObject({ owner: "Sent", streak: 0, activity: { delivered: 2 } });
+  expect(after.reports).toHaveLength(2);
+  const readers = (await w.db.select().from(deliveries)).map((r) => r.userId);
+  expect(new Set(readers).size).toBe(2);
+  expect(await places(w)).toBe(before + 2);
+});
+
+test("a copy whose receipt cannot be finished is not sent again, and the others get theirs", async (w) => {
+  const id = await w.save();
+  const begin = w.db.transaction.bind(w.db);
+  vi.spyOn(w.db, "transaction").mockImplementation((work, options) =>
+    begin(async (tx) => {
+      const value = await work(tx);
+      const written = await tx.select().from(deliveries).where(eq(deliveries.userId, w.reader));
+      if (written.some((receipt) => receipt.outcome === "sent"))
+        throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+      return value;
+    }, options),
+  );
+  await w.send(id);
+  const after = await told(w);
+  expect(after.reports).toHaveLength(2);
+  expect(after.activity).toMatchObject({ delivered: 1, unknown: 1, failed: 0, left: 0 });
+  expect(after.owner).toMatch(/1 of 2 sent.*may have arrived/i);
+});
+
 /** Renames the question after each reading `when` accepts, as an editor's save would. */
 function renames({ db, spec }: ReportWorld, when: (reading: number) => boolean) {
   const answer = Pictures.prototype.answer;
