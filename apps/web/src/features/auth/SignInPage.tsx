@@ -1,10 +1,11 @@
 import { authRoutes, type Me, type SignInMethod } from "@novi/core";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { LogIn } from "lucide-react";
 import { useState } from "react";
 import { authStatusQuery, call } from "../../api/index.ts";
 import { useKeptWork } from "../../app/keep.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import { Button, errorMessage, Notice } from "../../ui/index.ts";
@@ -16,6 +17,9 @@ import { useSession } from "./session.ts";
 import { useStartProvider } from "./startProvider.ts";
 
 const route = getRouteApi("/auth/sign-in");
+
+/** The id of Novi's own email and password among the methods. */
+const PASSWORD = "password";
 
 /** A provider that has people sign in on this page, with what it calls their name. */
 type FormMethod = SignInMethod & { prompt: { name: string } };
@@ -29,6 +33,10 @@ type FormMethod = SignInMethod & { prompt: { name: string } };
  * and whether their unsaved work waits for them; a sign-in through a
  * provider that did not sign them in comes back here, and the page says
  * why.
+ *
+ * Whatever the way, the page has one sign-in on its way at a time. Choosing
+ * another way, or leaving the page, ends it: its request is stopped, and
+ * nothing it is answered changes the page.
  */
 export function SignInPage() {
   useDocumentTitle(t("Sign in"));
@@ -41,24 +49,33 @@ export function SignInPage() {
   const [waiting] = useState(() => keep.waiting());
   /** The provider whose form was asked for, in place of the other ways. */
   const [chosen, setChosen] = useState<string | null>(null);
-  /** Whether anything was tried since the page came: what it came with is then out of date. */
-  const [attempted, setAttempted] = useState(false);
+  /** The one sign-in on its way, or the last there was, and the way it is by: a method's id. */
+  const submit = useSubmit();
+  const [way, setWay] = useState<string | null>(null);
+  const start = useStartProvider(submit, next);
+  const working = submit.busy || start.leaving !== null;
 
-  // A failure the address names is the answer to the last attempt: one started since replaces it.
-  const trying = () => {
-    setAttempted(true);
+  /** Begins a sign-in by a method, unless one is on its way; says whether it did. */
+  const begin = (id: string, sign: () => void): boolean => {
+    if (working) return false;
+    setWay(id);
+    // A failure the address names is the answer to the last attempt: one started since replaces it.
     if (failed !== undefined) void navigate({ search: { next }, replace: true });
+    sign();
+    return true;
   };
-  const signedIn = (me: Me) => void session.signedIn(me, session.whereAfterSignIn(me, next));
-
-  const start = useStartProvider(next);
-  const goOn = useMutation({
-    mutationFn: (id: string) => call(authRoutes.continueThrough, { params: { id } }),
-    onSuccess: signedIn,
-  });
+  /** Signs in by a request that is answered with who the person is. */
+  const signIn = (id: string, ask: (signal: AbortSignal) => Promise<Me>) =>
+    begin(
+      id,
+      () =>
+        void submit.run((attempt) => ask(attempt.signal), {
+          done: (me) => void session.signedIn(me, session.whereAfterSignIn(me, next)),
+        }),
+    );
 
   const methods = status.data?.methods ?? [];
-  const passwords = methods.some((method) => method.shape === "credentials" && !method.prompt);
+  const passwords = methods.some((method) => method.id === PASSWORD);
   const forms = methods.filter((method): method is FormMethod => method.prompt !== undefined);
   // The one form there is needs no button to open it.
   const only = !passwords && forms.length === 1 ? forms[0] : undefined;
@@ -68,13 +85,30 @@ export function SignInPage() {
   );
   const siteName = status.data?.siteName ?? "Novi";
   const nameOf = (id: string | undefined) => methods.find((method) => method.id === id)?.name;
-  const refused = attempted ? undefined : status.data?.refused;
+  const refused = way === null ? status.data?.refused : undefined;
+  const goingBy = submit.busy ? way : null;
+  const errorBy = (id: string) => (way === id ? submit.error : null);
+  /** The error of a way that has no form here to say it in. */
+  const buttonError = way !== form?.id && way !== PASSWORD ? submit.error : null;
 
-  const choose = (method: SignInMethod) => {
-    trying();
-    if (method.shape === "redirect") start.go(method.id);
-    else if (method.shape === "credentials") setChosen(method.id);
-    else if (!goOn.isPending) goOn.mutate(method.id);
+  const choose = ({ id, shape }: SignInMethod) => {
+    if (shape === "redirect") begin(id, () => start.go(id));
+    else if (shape === "per-request") {
+      signIn(id, (signal) =>
+        call(authRoutes.continueThrough, { params: { id } }, { signal }),
+      );
+    } else {
+      begin(id, () => {
+        // What was said of another way is not this form's.
+        submit.end();
+        setChosen(id);
+      });
+    }
+  };
+  /** Ends what was on its way, and what was said of it, with the form it was typed in. */
+  const anotherWay = () => {
+    submit.end();
+    setChosen(null);
   };
 
   return (
@@ -111,16 +145,14 @@ export function SignInPage() {
             <Button
               key={method.id}
               icon={<LogIn />}
-              loading={
-                start.going === method.id || (goOn.isPending && goOn.variables === method.id)
-              }
+              loading={start.leaving === method.id || goingBy === method.id}
+              disabled={working && way !== method.id}
               onClick={() => choose(method)}
             >
               {t("Continue with {name}", { name: method.name })}
             </Button>
           ))}
-          {start.error ? <StartError error={start.error} /> : null}
-          {goOn.error ? <StartError error={goOn.error} /> : null}
+          {buttonError ? <StartError error={buttonError} /> : null}
           {passwords || only ? <p className="auth__or">{t("or")}</p> : null}
         </div>
       ) : null}
@@ -132,12 +164,16 @@ export function SignInPage() {
             label: form.prompt.name,
             missing: t("{label} is needed.", { label: form.prompt.name }),
           }}
-          send={(typed) => call(authRoutes.signInThrough, { params: { id: form.id }, body: typed })}
-          onTry={trying}
-          onSignedIn={signedIn}
+          busy={goingBy === form.id}
+          error={errorBy(form.id)}
+          onSend={(typed) =>
+            signIn(form.id, (signal) =>
+              call(authRoutes.signInThrough, { params: { id: form.id }, body: typed }, { signal }),
+            )
+          }
           beside={
             chosen !== null ? (
-              <Button variant="quiet" onClick={() => setChosen(null)}>
+              <Button variant="quiet" onClick={anotherWay}>
                 {t("Sign in another way")}
               </Button>
             ) : undefined
@@ -147,11 +183,13 @@ export function SignInPage() {
         <CredentialsForm
           key="password"
           name={{ label: t("Email"), missing: t("Enter your email address."), email: true }}
-          send={({ name, password }) =>
-            call(authRoutes.signIn, { body: { email: name, password } })
+          busy={goingBy === PASSWORD}
+          error={errorBy(PASSWORD)}
+          onSend={({ name, password }) =>
+            signIn(PASSWORD, (signal) =>
+              call(authRoutes.signIn, { body: { email: name, password } }, { signal }),
+            )
           }
-          onTry={trying}
-          onSignedIn={signedIn}
         />
       ) : buttons.length === 0 ? (
         <AuthAlert>

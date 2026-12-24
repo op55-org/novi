@@ -1,8 +1,9 @@
-import { authRoutes, isNoviError } from "@novi/core";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { authRoutes, isNoviError, type Me } from "@novi/core";
+import { useQuery } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { call } from "../../api/index.ts";
+import { useSubmit } from "../../app/saving.tsx";
 import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { formatDateTime } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
@@ -12,6 +13,7 @@ import {
   ButtonLink,
   EmptyState,
   ErrorState,
+  errorMessage,
   Field,
   Loading,
   PasswordField,
@@ -119,28 +121,25 @@ function ChoosePassword({
   const [revokeTokens, setRevokeTokens] = useState(true);
   const [tried, setTried] = useState(false);
 
-  const complete = useMutation({
-    mutationFn: (sent: { password: string; revokeTokens: boolean }) =>
-      call(authRoutes.completeLink, { body: { token, ...sent } }),
-    // The page starts clean at home, in place of the used link and its token. A new password
-    // is said, with what it did elsewhere, as it was sent; an accepted invitation is the home
-    // page itself.
-    onSuccess: (me, sent) =>
-      session.signedIn(
-        me,
-        "/",
-        kind === "invitation"
-          ? undefined
-          : {
-              tone: "success",
-              title: t("Password changed"),
-              description:
-                sent.revokeTokens && liveTokens > 0
-                  ? t("You were signed out everywhere else, and your tokens were revoked.")
-                  : t("You were signed out everywhere else."),
-            },
-      ),
-  });
+  const complete = useSubmit();
+  // The page starts clean at home, in place of the used link and its token. A new password is
+  // said, with what it did elsewhere, as it was sent; an accepted invitation is the home page
+  // itself.
+  const signedIn = (me: Me, revoked: boolean) =>
+    void session.signedIn(
+      me,
+      "/",
+      kind === "invitation"
+        ? undefined
+        : {
+            tone: "success",
+            title: t("Password changed"),
+            description:
+              revoked && liveTokens > 0
+                ? t("You were signed out everywhere else, and your tokens were revoked.")
+                : t("You were signed out everywhere else."),
+          },
+    );
 
   const server =
     isNoviError(complete.error) && complete.error.code === "invalid-request"
@@ -153,7 +152,10 @@ function ChoosePassword({
     event.preventDefault();
     setTried(true);
     if (password.length < 8) return;
-    complete.mutate({ password, revokeTokens });
+    const sent = { password, revokeTokens };
+    void complete.run(() => call(authRoutes.completeLink, { body: { token, ...sent } }), {
+      done: (me) => signedIn(me, sent.revokeTokens),
+    });
   };
 
   return (
@@ -186,12 +188,14 @@ function ChoosePassword({
         />
         {/* The email, for password managers to file the new password under. */}
         <input type="email" autoComplete="username" value={email} readOnly hidden />
-        {complete.error && !passwordError ? <AuthAlert>{complete.error.message}</AuthAlert> : null}
+        {complete.error && !passwordError ? (
+          <AuthAlert>{errorMessage(complete.error)}</AuthAlert>
+        ) : null}
         <Button
           type="submit"
           variant="primary"
           className="auth__submit"
-          loading={complete.isPending}
+          loading={complete.busy}
         >
           {kind === "invitation" ? t("Set password and sign in") : t("Save password and sign in")}
         </Button>

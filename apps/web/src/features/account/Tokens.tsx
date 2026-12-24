@@ -287,8 +287,9 @@ function NewTokenDialog({
   const toast = useToast();
   const me = useMe();
   const make = useSubmit();
-  const start = useStartProvider(BACK_TO_NEW_TOKEN);
-  const goOn = useSubmit();
+  /** Signing in again, whatever the provider's way: one at a time, ended with the dialog. */
+  const again = useSubmit();
+  const start = useStartProvider(again, BACK_TO_NEW_TOKEN);
   const rememberMe = useRememberMe();
   /** Whether the dialog asks for the name and password their provider checks. */
   const [asking, setAsking] = useState(false);
@@ -322,7 +323,7 @@ function NewTokenDialog({
 
   const close = () => {
     make.end();
-    goOn.end();
+    again.end();
     setMade(null);
     onOpenChange(false);
   };
@@ -395,9 +396,11 @@ function NewTokenDialog({
     if (shape === "redirect") start.go(id);
     else if (shape === "credentials") setAsking(true);
     else {
-      void goOn.run(() => call(authRoutes.continueThrough, { params: { id } }), {
-        done: signedInAgain,
-      });
+      void again.run(
+        ({ signal }) =>
+          call(authRoutes.continueThrough, { params: { id } }, { signal }),
+        { done: signedInAgain },
+      );
     }
   };
 
@@ -435,12 +438,29 @@ function NewTokenDialog({
       >
         <CredentialsForm
           name={{ label, missing: t("{label} is needed.", { label }) }}
-          send={(typed) =>
-            call(authRoutes.signInThrough, { params: { id: provider.id }, body: typed })
-          }
-          onSignedIn={signedInAgain}
+          busy={again.busy}
+          error={again.error}
+          onSend={(typed) => {
+            if (again.busy) return false;
+            void again.run(
+              ({ signal }) =>
+                call(
+                  authRoutes.signInThrough,
+                  { params: { id: provider.id }, body: typed },
+                  { signal },
+                ),
+              { done: signedInAgain },
+            );
+            return true;
+          }}
           beside={
-            <Button variant="quiet" onClick={() => setAsking(false)}>
+            <Button
+              variant="quiet"
+              onClick={() => {
+                again.end();
+                setAsking(false);
+              }}
+            >
               {t("Back")}
             </Button>
           }
@@ -555,13 +575,13 @@ function NewTokenDialog({
               {provider?.shape ? (
                 <Button
                   icon={<LogIn />}
-                  loading={start.going === provider.id || goOn.busy}
+                  loading={start.leaving !== null || again.busy}
                   onClick={() => signInThrough(provider)}
                 >
                   {t("Continue with {name}", { name: provider.name })}
                 </Button>
               ) : null}
-              <DialogError error={start.error ?? goOn.error} />
+              <DialogError error={again.error} />
             </div>
           ) : (
             <DialogError

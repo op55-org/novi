@@ -1,10 +1,10 @@
 import { ROOT_COLLECTION_ID } from "@novi/core";
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
-import { openTab, signIn, signOut, type Tab } from "./harness.tsx";
+import { cached, openTab, signIn, signOut, type Tab } from "./harness.tsx";
 
 /**
  * The sign-in page: signing in through a provider, which leaves for the
@@ -36,6 +36,9 @@ async function endSession(api: FakeBrowserNovi, tab: Tab) {
   await userEvent.setup().click(tab.page().getByRole("link", { name: "Trash" }));
   await waitFor(() => expect(tab.path()).toBe("/auth/sign-in"));
 }
+
+/** Long enough for an answer to have done whatever it does. */
+const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 20)));
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -333,6 +336,95 @@ describe("signing in with a name and password a provider checks", () => {
     await user.click(await tab.page().findByRole("button", { name: "Sign in another way" }));
     expect(tab.page().getByLabelText("Email")).toBeTruthy();
     expect(tab.page().getByRole("button", { name: "Continue with Okta" })).toBeTruthy();
+  });
+
+  /** Opens Acme's form at `path`, fills it in as Bo, and sends it. */
+  async function signInWithAcme(tab: Tab, password = "from the directory") {
+    const user = userEvent.setup();
+    await user.click(await tab.page().findByRole("button", { name: "Continue with Acme" }));
+    await user.type(await tab.page().findByLabelText("User name"), "bo");
+    await user.type(tab.page().getByLabelText("Password"), password);
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    return user;
+  }
+
+  it("keeps the password nowhere once it is sent", async () => {
+    const { api } = withDirectory();
+    api.guessesLeft = 0;
+    const tab = openTab(api, "/auth/sign-in");
+    const held = api.wire.hold("POST", /\/sign-in$/);
+    const user = await signInWithAcme(tab);
+    await waitFor(() => expect(held.count()).toBe(1));
+    const field = () => tab.page().getByLabelText("Password") as HTMLInputElement;
+    const requests = () =>
+      JSON.stringify(
+        tab.app
+          .queryClient()
+          .getMutationCache()
+          .getAll()
+          .map((mutation) => mutation.state),
+      );
+    // On its way, answered, and left.
+    expect(field().value).toBe("");
+    held.end();
+    await tab.page().findByRole("alert");
+    expect(field().value).toBe("");
+    expect(requests()).not.toContain("from the directory");
+    await user.click(tab.page().getByRole("button", { name: "Sign in another way" }));
+    expect(field().value).toBe("");
+    expect(requests()).not.toContain("from the directory");
+    expect(cached(tab)).not.toContain("from the directory");
+  });
+
+  it("does nothing with the answer to a sign-in the person left for another way", async () => {
+    const { api } = withDirectory();
+    const tab = openTab(api, "/auth/sign-in?next=%2Ftrash");
+    const held = api.wire.hold("POST", /\/sign-in$/);
+    const user = await signInWithAcme(tab);
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.click(tab.page().getByRole("button", { name: "Sign in another way" }));
+    await tab.page().findByLabelText("Email");
+    held.end();
+    await settle();
+    expect(tab.path()).toBe("/auth/sign-in");
+    expect(tab.page().getByRole("heading", { name: "Sign in to Novi" })).toBeTruthy();
+    expect(tab.page().queryByRole("alert")).toBeNull();
+  });
+
+  it("says nothing of a way that failed on the one chosen after it", async () => {
+    const { api } = withDirectory();
+    const tab = openTab(api, "/auth/sign-in");
+    const user = await signInWithAcme(tab, "wrong");
+    await tab.page().findByRole("alert");
+    await user.click(tab.page().getByRole("button", { name: "Sign in another way" }));
+    expect(tab.page().queryByRole("alert")).toBeNull();
+  });
+
+  it("has one sign-in on its way at a time, whatever the way", async () => {
+    const user = userEvent.setup();
+    const { api, ana, bo } = withDirectory();
+    const door = { id: newId(), name: "Front door", enabled: true, shape: "per-request" as const };
+    api.providers.push(door);
+    api.carried = bo.id;
+    api.signedOutHere = true;
+    const tab = openTab(api, "/auth/sign-in");
+    const held = api.wire.hold("POST", /\/(start|continue|sign-in)$/);
+    await user.type(await tab.page().findByLabelText("Email"), ana.email);
+    await user.type(tab.page().getByLabelText("Password"), ana.password);
+    await user.click(tab.page().getByRole("button", { name: "Continue with Okta" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+
+    await user.click(tab.page().getByRole("button", { name: "Continue with Front door" }));
+    await user.click(tab.page().getByRole("button", { name: "Continue with Acme" }));
+    await user.click(tab.page().getByRole("button", { name: "Continue with Okta" }));
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    await settle();
+    expect(held.count()).toBe(1);
+    // What was typed was not sent, so it is still there.
+    expect((tab.page().getByLabelText("Password") as HTMLInputElement).value).toBe(ana.password);
+    expect(api.signedIn).toBeNull();
+    held.end();
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
   });
 
   it("shows its form at once where it is the only form there is", async () => {
