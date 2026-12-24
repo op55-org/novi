@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
-import { EMPTY } from "../../src/index.ts";
+import { EMPTY, resultStats } from "../../src/index.ts";
+import { area } from "../../src/visualizations/area/definition.ts";
 import { line } from "../../src/visualizations/line/definition.ts";
 import { describeVisualization, GONE, namesOnly } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
-import { draw, render } from "../helpers.ts";
+import { draw, registry, render } from "../helpers.ts";
 
 describeVisualization(line, {
   fits: () => fixtures.revenueByMonthAndCategory(),
@@ -17,6 +18,30 @@ describeVisualization(line, {
   },
   resolvesTo: { x: "created_at_month", y: ["sum_total"], series: "product__category" },
   gone: { y: [GONE] },
+});
+
+describe("a line of groupings alone", () => {
+  it("does not fit, a number among them or not: a grouping is not measured", () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "month", displayName: "Month", baseType: "date", unit: "month" },
+        { name: "size", displayName: "Party size", baseType: "integer", kind: "breakout" },
+      ],
+      [
+        [Date.UTC(2026, 0, 1), 2],
+        [Date.UTC(2026, 1, 1), 3],
+        [Date.UTC(2026, 2, 1), 4],
+      ],
+    );
+    const stats = resultStats(result);
+    for (const { suitability } of [line, area]) {
+      expect(suitability(result.columns, stats)).toMatchObject({
+        fits: false,
+        reason: expect.stringMatching(/Needs a number/),
+      });
+    }
+    expect(registry.automatic(result.columns, stats)).toBe("table");
+  });
 });
 
 describe("a line's values written on it", () => {

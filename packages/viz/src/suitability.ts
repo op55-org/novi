@@ -285,7 +285,8 @@ export function lineFit(
   area = false,
 ): Suitability {
   const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0 && shape.numbers.length === 0) return misfit(NEEDS_NUMBER);
+  // A grouping of numbers stands along the axis; it is not what a line draws.
+  if (!shape.measures.length && shape.numbers.every(isDimension)) return misfit(NEEDS_NUMBER);
   const x = shape.times[0] ?? shape.dimensions[0];
   if (!x) {
     const time = columns.find(isTemporal);
