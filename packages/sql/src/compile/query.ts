@@ -1701,6 +1701,8 @@ export class QueryCompiler {
         .filter((filter) => filter.level === level - 1)
         .map((filter) => compiler.compile(filter.expr, "condition").sql);
       const alias = this.statement.alias("l");
+      // Its rows alone are counted: most engines take no empty select list.
+      if (select.length === 0) select.push(sql`1 AS ${raw(this.statement.name("a", 0))}`);
       const body = [sql`SELECT ${join(select, ", ")}`, sql`FROM ${from}`];
       if (where.length > 0) body.push(sql`WHERE ${join(where, " AND ")}`);
       const fence = this.statement.dialect.fence;
