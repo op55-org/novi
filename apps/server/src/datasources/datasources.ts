@@ -685,18 +685,14 @@ export async function testSettings(
 }
 
 /** Tries a saved source's connection, on its pool. */
-export async function testSaved(
-  services: Services,
-  id: string,
-  options: TestOptions = {},
-): Promise<{ version: string }> {
+export async function testSaved(services: Services, id: string): Promise<{ version: string }> {
   await loadSource(services, id);
   const lease = services.connections.lease(id);
   try {
     return await runTest(
       services,
       lease.then((pool) => pool.connection.test()),
-      options.timeoutMs ?? TEST_TIMEOUT_MS,
+      TEST_TIMEOUT_MS,
     );
   } finally {
     lease.then(

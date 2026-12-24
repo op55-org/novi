@@ -4,7 +4,6 @@ import {
   type CardWiring,
   call,
   col,
-  type DataLevel,
   type Expr,
   type FilterValue,
   type FilterValues,
@@ -216,16 +215,15 @@ function fromProfile(
 }
 
 /**
- * A field named by its table and column, from its profile when that may
- * answer for the person at `needed`; null otherwise, and the list is run
- * (which decides, and refuses, as any run does).
+ * A field named by its table and column, from its profile when the person
+ * may see the table; null otherwise, and the list is run (which decides,
+ * and refuses, as any run does).
  */
 async function fromProfileOf(
   env: RunEnvironment,
   datasourceId: string,
   table: { schema: string | null; name: string },
   column: string,
-  needed: DataLevel,
   search: string | undefined,
 ): Promise<Listed | null> {
   if (env.scope.checker.link) return null;
@@ -253,7 +251,7 @@ async function fromProfileOf(
     tableId: field.tableId,
     schema: field.schema,
   });
-  if (!dataAllows(access.level, needed)) return null;
+  if (!dataAllows(access.level, "view")) return null;
   return fromProfile(field.fingerprint, access, typeOf(field.baseType), search);
 }
 
@@ -414,7 +412,7 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
     return {
       key: JSON.stringify(values),
       list: async (time) =>
-        (await fromProfileOf(env, datasourceId, table, column, "view", search)) ??
+        (await fromProfileOf(env, datasourceId, table, column, search)) ??
         listByRunning(
           time,
           { kind: "parameter-values", origin: "saved", dashboardId: wire.dashboardId },
@@ -490,7 +488,6 @@ function planList(env: RunEnvironment, wire: CardWire): ListPlan | null {
             query.datasourceId,
             { schema: source.schema, name: source.table },
             name,
-            "view",
             search,
           )
         : null) ??

@@ -834,9 +834,9 @@ export class AccessChecker {
    * Refuses unless the subject has at least `need` on a collection. One
    * the subject may not see answers as one that does not exist (`unseen`).
    */
-  async requireCollection(id: string, need: ContentLevel, what = "collection"): Promise<void> {
+  async requireCollection(id: string, need: ContentLevel): Promise<void> {
     const level = await this.collectionLevel(id);
-    if (!contentAllows(level, need)) throw refusal(level, need, what);
+    if (!contentAllows(level, need)) throw refusal(level, need, "collection");
   }
 }
 
