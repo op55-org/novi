@@ -528,7 +528,9 @@ describe("a click on a grouping that leaves its unit to Novi", () => {
   ]);
   /** The columns of an answer whose grouping came to `unit`. */
   const answered = (query: StructuredQuery, unit: TimeUnit) =>
-    columnsOf(query, metadata).map((column) => (column.name === "at" ? { ...column, unit } : column));
+    columnsOf(query, metadata).map((column) =>
+      column.name === "at" ? { ...column, unit } : column,
+    );
 
   it("filters the bucket that was drawn, and zooms by leaving the unit to Novi again", () => {
     const found = drills(twoYears, [march], metadata);

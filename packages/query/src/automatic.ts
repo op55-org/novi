@@ -172,7 +172,8 @@ export function profileOf(
   }
   // A saved question's column that is a field of a table has that field's profile, but not once binned.
   if (!field || read.description.binning) return null;
-  const tables = field.datasourceId === undefined ? metadata : metadata.source?.(field.datasourceId);
+  const tables =
+    field.datasourceId === undefined ? metadata : metadata.source?.(field.datasourceId);
   const table = tables?.table({ schema: field.schema, table: field.table });
   return table?.columns.find((info) => info.name === field.column)?.fingerprint ?? null;
 }

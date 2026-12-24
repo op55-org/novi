@@ -1004,7 +1004,8 @@ class Resolver {
     if (typeof stage !== "number" || typeof index !== "number") return undefined;
     const calendar: Calendar = {
       timeZone: this.calendar.timeZone ?? query.options?.timeZone ?? "UTC",
-      weekStart: this.calendar.weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
+      weekStart:
+        this.calendar.weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
     };
     const name = query.stages[stage]?.breakouts?.[index]?.name;
     return fittingUnit(

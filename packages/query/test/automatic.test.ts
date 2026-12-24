@@ -1,4 +1,11 @@
-import type { Expr, Fingerprint, Stage, TimeUnit, WeekStart } from "@novi/core";
+import type {
+  Expr,
+  Fingerprint,
+  Stage,
+  StructuredQuery,
+  TimeUnit,
+  WeekStart,
+} from "@novi/core";
 import { AUTOMATIC_UNIT, call, col, custom, lit, metadataFrom, querySchema } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -235,7 +242,7 @@ const profiled = (own: Fingerprint) =>
   );
 
 describe("an automatic grouping in a question", () => {
-  const unitOf = (query: ReturnType<typeof ordersQuery>, md = metadata, options?: ResolveOptions) => {
+  const unitOf = (query: StructuredQuery, md = metadata, options?: ResolveOptions) => {
     const resolved = resolve(query, md, options);
     expect(resolved.diagnostics).toEqual([]);
     const last = resolved.stages.at(-1);
@@ -269,7 +276,9 @@ describe("an automatic grouping in a question", () => {
   });
 
   it("counts on the clock and week it is given, else those the question names", () => {
-    const days = byAutomatic({ filters: [between("2026-01-01T05:00:00Z", "2026-04-11T04:00:00Z")] });
+    const days = byAutomatic({
+      filters: [between("2026-01-01T05:00:00Z", "2026-04-11T04:00:00Z")],
+    });
     expect(unitOf(days)).toBe("week");
     expect(unitOf(days, metadata, { timeZone: "America/New_York" })).toBe("day");
     expect(unitOf({ ...days, options: { timeZone: "America/New_York" } })).toBe("day");
@@ -395,7 +404,7 @@ describe("a number of bins in a question", () => {
       breakouts: [{ name: "b", expr: call("bin", [col(column)], { count: of }) }],
       aggregations: [count],
     });
-  const binning = (query: ReturnType<typeof ordersQuery>, md = metadata) => {
+  const binning = (query: StructuredQuery, md = metadata) => {
     const resolved = resolve(query, md);
     return {
       codes: resolved.diagnostics.map(({ code, severity }) => [code, severity]),

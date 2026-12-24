@@ -126,7 +126,12 @@ describe("the period filters hold a time to", () => {
     ],
     [
       "the months it is one of",
-      [call("=", [call("time-bucket", [created], { unit: "month" }), moment("2026-01-01T00:00:00Z")])],
+      [
+        call("=", [
+          call("time-bucket", [created], { unit: "month" }),
+          moment("2026-01-01T00:00:00Z"),
+        ]),
+      ],
       JANUARY,
     ],
   ])("%s", (_, filters, expected) => {
@@ -139,9 +144,8 @@ describe("the period filters hold a time to", () => {
       null,
       "30 day",
     ]);
-    expect(
-      period(filtered(relative({ direction: "last", amount: 2, unit: "week", includeCurrent: true }))),
-    ).toEqual([null, null, "3 week"]);
+    const weeks = relative({ direction: "last", amount: 2, unit: "week", includeCurrent: true });
+    expect(period(filtered(weeks))).toEqual([null, null, "3 week"]);
     expect(period(filtered(relative({ direction: "current", amount: 5, unit: "year" })))).toEqual([
       null,
       null,
@@ -149,9 +153,8 @@ describe("the period filters hold a time to", () => {
     ]);
     // Two of them, one or the other, may lie anywhere from each other.
     const last = relative({ direction: "last", amount: 7 });
-    expect(period(filtered(call("or", [last, relative({ direction: "next", amount: 7 })])))).toEqual(
-      [null, null],
-    );
+    const next = relative({ direction: "next", amount: 7 });
+    expect(period(filtered(call("or", [last, next])))).toEqual([null, null]);
   });
 
   it("reads days and weeks on the report's calendar", () => {
@@ -360,7 +363,8 @@ describe("through a saved question", () => {
 describe("the range filters hold a number to", () => {
   const total = col("total");
   const range = (...filters: Expr[]) => {
-    const { from, to } = heldRange({ query: filtered(...filters), stage: 0, expr: total }, metadata);
+    const query = filtered(...filters);
+    const { from, to } = heldRange({ query, stage: 0, expr: total }, metadata);
     return [from, to];
   };
 
