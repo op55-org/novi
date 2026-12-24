@@ -1,0 +1,337 @@
+import {
+  type ConfirmedDeletion,
+  type CountedThings,
+  DELETION_NAMES,
+  NoviError,
+  newId,
+  type RemovalPreview,
+  type RemovedItems,
+} from "@novi/core";
+import { eq, inArray, sql } from "drizzle-orm";
+import { type AccessChecker, accessFor } from "../access/checker.ts";
+import { today } from "../access/public-links.ts";
+import { decideRemoval } from "../access/removal.ts";
+import { moveContents } from "../content/collections.ts";
+import {
+  accountOf,
+  carryOut,
+  countedLinks,
+  type DeletionPlan,
+  heldRefusal,
+  isHeld,
+  planDeletion,
+  sealOf,
+} from "../content/deletion.ts";
+import { listedColumns, visibleItems } from "../content/items.ts";
+import { inIds } from "../db/arrays.ts";
+import { type Executor, rowsOf } from "../db/database.ts";
+import {
+  accessTokens,
+  agentUsage,
+  collections,
+  dashboards,
+  questions,
+  sendings,
+  tables,
+  uploads,
+  users,
+} from "../db/schema.ts";
+import { takeTree, transaction } from "../db/transactions.ts";
+import { audit } from "../services/audit.ts";
+import type { Actor, Services } from "../services.ts";
+import { endLinks } from "../sharing/manage.ts";
+import { endSubscriptions } from "../subscriptions/schedule.ts";
+import type { UserSubject } from "./subject.ts";
+
+/**
+ * Removing a deactivated person for good, by an administrator: everything
+ * that identifies them is erased, in one transaction, all of it or none.
+ *
+ * | Of theirs | What becomes of it |
+ * | --- | --- |
+ * | Name, address, password, attributes, groups, identities, sessions, one-time links, tokens, drafts, recent items | Erased with their row |
+ * | Their personal collection's contents | Moved into a collection the administrator names, or deleted as content is (`content/deletion.ts`) |
+ * | Subscriptions they made, public links published as them | End: they run with the person's access, and there is none |
+ * | What others send them | They are taken off its recipients |
+ * | What they made in shared collections, and its history | Stays, made by nobody any more |
+ * | Tables they uploaded | Stay; administrators manage them |
+ * | Records of the queries they ran | Stay, with nobody's name |
+ * | Events in Activity | Stay, with a marker in their place, and without the network addresses they came from |
+ *
+ * The marker is a random id made for this removal and written nowhere else,
+ * so their events are still seen to be one person's, and say of whom to
+ * nobody. Every column that can hold a person's id without a foreign key is
+ * accounted for in `test/stored-ids.ts`; a table that comes to keep
+ * something of a person says there what this does with it.
+ */
+
+interface Person {
+  id: string;
+  name: string;
+  active: boolean;
+  revision: number;
+  personalCollectionId: string;
+}
+
+async function readPerson(executor: Executor, id: string, lock = false): Promise<Person> {
+  const select = executor
+    .select({ id: users.id, name: users.name, active: users.active, revision: users.revision })
+    .from(users)
+    .where(eq(users.id, id));
+  const [person] = lock ? await select.for("update") : await select;
+  if (!person) throw new NoviError("not-found", "There is no such person.");
+  const [own] = await executor
+    .select({ id: collections.id })
+    .from(collections)
+    .where(eq(collections.ownerId, id));
+  if (!own) throw new Error("A person has no personal collection.");
+  return { ...person, personalCollectionId: own.id };
+}
+
+/** What runs as a person: their subscriptions, and the public links published as them. */
+interface RunningAs {
+  subscriptions: string[];
+  openLinks: string[];
+  closedLinks: string[];
+}
+
+async function readRunningAs(executor: Executor, id: string): Promise<RunningAs> {
+  const made = rowsOf(
+    await executor.execute(
+      sql`select id::text as id from subscriptions where owner_id = ${id}::uuid order by id`,
+    ),
+  );
+  const links = rowsOf(
+    await executor.execute(sql`
+      select id::text as id, stopped_at is null and (ends is null or ends > ${today}) as open
+      from public_links where maker_id = ${id}::uuid order by id`),
+  );
+  const linksThat = (open: boolean) =>
+    links.filter((row) => (row.open === true) === open).map((row) => String(row.id));
+  return {
+    subscriptions: made.map((row) => String(row.id)),
+    openLinks: linksThat(true),
+    closedLinks: linksThat(false),
+  };
+}
+
+/**
+ * What deleting a person's own items would take, but for links that end
+ * with the person anyway: those hold nothing.
+ */
+async function planItems(
+  executor: Executor,
+  person: Person,
+  theirs: RunningAs,
+  now: Date,
+  lock = false,
+): Promise<DeletionPlan> {
+  const plan = await planDeletion(executor, "collection", person.personalCollectionId, now, lock);
+  const ending = new Set(theirs.openLinks);
+  return {
+    ...plan,
+    heldBy: { ...plan.heldBy, links: plan.heldBy.links.filter((id) => !ending.has(id)) },
+  };
+}
+
+const sealFor = (
+  services: Services,
+  checker: AccessChecker,
+  person: Person,
+  theirs: RunningAs,
+  plan: DeletionPlan,
+): string =>
+  sealOf(
+    services,
+    checker,
+    ["person", person.id, person.revision, ...theirs.subscriptions, ...theirs.openLinks],
+    plan,
+  );
+
+/** Subscriptions counted, and the first by the name of what each sends, where the reader may see it. */
+async function countedSubscriptions(
+  services: Pick<Services, "db" | "logger">,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<CountedThings> {
+  if (ids.length === 0) return { count: 0, named: [] };
+  const rows = rowsOf(
+    await services.db.execute(sql`
+      select id::text as id, spec->'item'->>'id' as item from subscriptions
+      where id = any(${sql.param([...ids])}::uuid[]) order by id limit 200`),
+  );
+  const items = rows.map((row) => String(row.item));
+  const seen = await visibleItems(services, checker, {
+    dashboards: await services.db
+      .select(listedColumns.dashboard)
+      .from(dashboards)
+      .where(inIds(dashboards.id, items)),
+    questions: await services.db
+      .select(listedColumns.question)
+      .from(questions)
+      .where(inIds(questions.id, items)),
+  });
+  const names = new Map(seen.map((item) => [item.id, item.name]));
+  return {
+    count: ids.length,
+    named: rows
+      .flatMap((row) => {
+        const name = names.get(String(row.item));
+        return name === undefined ? [] : [{ id: String(row.id), name }];
+      })
+      .slice(0, DELETION_NAMES),
+  };
+}
+
+/** What removing a person would end and how much they have, with the seal the removal names. */
+export function previewRemoval(
+  services: Services,
+  subject: UserSubject,
+  id: string,
+): Promise<RemovalPreview> {
+  return services.db.transaction(
+    async (tx) => {
+      const snapshot = { ...services, db: tx };
+      const checker = accessFor(snapshot, subject);
+      const person = await readPerson(tx, id);
+      const refused = decideRemoval(subject, person);
+      if (refused) throw refused;
+      const theirs = await readRunningAs(tx, id);
+      const plan = await planItems(tx, person, theirs, services.clock.now());
+      return {
+        revision: person.revision,
+        seal: sealFor(services, checker, person, theirs, plan),
+        items: await accountOf(snapshot, checker, "collection", plan),
+        subscriptions: await countedSubscriptions(snapshot, checker, theirs.subscriptions),
+        publicLinks: await countedLinks(tx, checker, theirs.openLinks),
+      };
+    },
+    { isolationLevel: "repeatable read", accessMode: "read only" },
+  );
+}
+
+/**
+ * Removes a deactivated person for good, as confirmed. Their events are
+ * rewritten first, under the lock on their row and before the collection
+ * tree's: on an installation with a long Activity that takes a while, and
+ * nobody else's save waits for it.
+ */
+export async function removePerson(
+  services: Services,
+  actor: Actor & { subject: UserSubject },
+  id: string,
+  input: ConfirmedDeletion & { items: RemovedItems },
+): Promise<void> {
+  const { subject } = actor;
+  const gone = await transaction(services.db, async (tx) => {
+    const person = await readPerson(tx, id, true);
+    const refused = decideRemoval(subject, person);
+    if (refused) throw refused;
+    if (person.revision !== input.revision) throw changed(person.name);
+    const marker = newId(services.clock.now().getTime());
+    const tokens = await tx
+      .delete(accessTokens)
+      .where(eq(accessTokens.userId, id))
+      .returning({ id: accessTokens.id });
+    await markEvents(tx, id, marker);
+
+    await takeTree(tx, "exclusive");
+    const decide = accessFor({ db: tx }, subject);
+    const now = services.clock.now();
+    const theirs = await readRunningAs(tx, id);
+    const plan = await planItems(tx, person, theirs, now, true);
+    if (sealFor(services, decide, person, theirs, plan) !== input.seal) throw changed(person.name);
+    await endSubscriptions(services, tx, actor, theirs.subscriptions);
+    await endLinks(services, tx, actor, [...theirs.openLinks, ...theirs.closedLinks]);
+
+    const own = person.personalCollectionId;
+    const held = { within: null, unsaid: [own] };
+    if (input.items.do === "delete") {
+      if (isHeld(plan)) {
+        throw await heldRefusal(
+          { ...services, db: tx },
+          decide,
+          `What is in ${person.name}'s personal collection`,
+          "something in it",
+          plan,
+        );
+      }
+      await carryOut(services, tx, actor, plan, held);
+    } else {
+      await moveContents(services, tx, decide, actor, own, input.items.collectionId);
+      const emptied = await planDeletion(tx, "collection", own, now, true);
+      await carryOut(services, tx, actor, emptied, held);
+    }
+
+    await tx.execute(sql`
+      update subscriptions
+      set spec = jsonb_set(spec, '{people}', (spec->'people') - ${id}::text),
+        revision = revision + 1
+      where spec->'people' ? ${id}::text`);
+    // Columns that take nobody hold the marker: a table with no uploader is not an uploaded one.
+    await tx.update(tables).set({ uploadedBy: marker }).where(eq(tables.uploadedBy, id));
+    await tx
+      .update(uploads)
+      .set({
+        userId: marker,
+        // What they had begun to send is cleared away, files and all, as one that expired.
+        expiresAt: sql`case when ${uploads.stage} in ('sending', 'ready', 'failed') then least(${uploads.expiresAt}, now()) else ${uploads.expiresAt} end`,
+      })
+      .where(eq(uploads.userId, id));
+    await tx.update(sendings).set({ requestedBy: marker }).where(eq(sendings.requestedBy, id));
+    await tx
+      .delete(agentUsage)
+      .where(
+        inArray(agentUsage.key, [`person:${id}`, ...tokens.map((token) => `token:${token.id}`)]),
+      );
+    await tx.delete(users).where(eq(users.id, id));
+
+    await audit(services, tx, actor, {
+      action: "user.remove",
+      entityType: "user",
+      entityId: marker,
+      details: {
+        items: input.items.do === "move" ? "moved" : "deleted",
+        ...(input.items.do === "move" ? { to: input.items.collectionId } : {}),
+        collections: plan.collections.length - 1,
+        dashboards: plan.dashboards.length,
+        questions: plan.questions.length,
+        subscriptions: theirs.subscriptions.length,
+        publicLinks: theirs.openLinks.length,
+      },
+    });
+    return input.items.do === "delete" ? plan.questions : [];
+  });
+  services.pipeline.cache.forgetQuestions(gone);
+}
+
+const changed = (name: string): NoviError =>
+  new NoviError(
+    "conflict",
+    `${name} or what is theirs changed since you looked, so nobody was removed. Look at it again.`,
+  );
+
+/**
+ * Puts the marker where Activity's events name a person, as who acted, as
+ * whom it was done to, and inside their details, and takes out where they
+ * came from and what they called their tokens. Events keep everything else.
+ */
+async function markEvents(tx: Executor, id: string, marker: string): Promise<void> {
+  // About them, by the server: an address someone tried to sign in as them from.
+  await tx.execute(sql`
+    update audit_events set ip_address = null, details = details - 'address'
+    where entity_type = 'user' and entity_id = ${id} and actor_type = 'system'`);
+  await tx.execute(sql`
+    update audit_events set details = details - 'name'
+    where entity_type = 'access-token'
+      and (actor_id = ${id}::uuid or details->>'owner' = ${id})`);
+  await tx.execute(sql`
+    update audit_events set actor_id = ${marker}::uuid, ip_address = null
+    where actor_id = ${id}::uuid`);
+  await tx.execute(sql`
+    update audit_events set entity_id = ${marker}
+    where entity_type = 'user' and entity_id = ${id}`);
+  await tx.execute(sql`
+    update audit_events set details = replace(details::text, ${id}, ${marker})::jsonb
+    where details::text like ${`%${id}%`}`);
+}

@@ -168,16 +168,26 @@ export function treeChange<T>(
   return turns.run(
     () =>
       transaction(db, async (tx) => {
-        await tx.execute(
-          sql`select set_config('lock_timeout', ${`${DATABASE_LIMITS.treeLockWaitMs}ms`}, true)`,
-        );
-        await tx.execute(
-          mode === "exclusive"
-            ? sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`
-            : sql`select pg_advisory_xact_lock_shared(${COLLECTION_TREE_LOCK})`,
-        );
+        await takeTree(tx, mode);
         return work(tx);
       }),
     DATABASE_LIMITS.treeLockWaitMs,
+  );
+}
+
+/**
+ * Takes the collection tree's lock in a transaction under way, for one that
+ * has long work to do before it (removing a person rewrites their events in
+ * Activity) and must not keep every save waiting meanwhile. Everything else
+ * begins with it (`treeChange`).
+ */
+export async function takeTree(tx: Executor, mode: "shared" | "exclusive"): Promise<void> {
+  await tx.execute(
+    sql`select set_config('lock_timeout', ${`${DATABASE_LIMITS.treeLockWaitMs}ms`}, true)`,
+  );
+  await tx.execute(
+    mode === "exclusive"
+      ? sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`
+      : sql`select pg_advisory_xact_lock_shared(${COLLECTION_TREE_LOCK})`,
   );
 }

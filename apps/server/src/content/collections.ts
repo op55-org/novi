@@ -27,7 +27,7 @@ import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../d
 import { byBytes, collections, dashboards, questions } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
-import { audit } from "../services/audit.ts";
+import { audit, auditAll } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { Decided } from "./decided.ts";
 import {
@@ -39,6 +39,7 @@ import {
   recordView,
 } from "./items.ts";
 import { collectionFacts, collectionTrash, intoOf, makingOf } from "./placement.ts";
+import { writePlacedRevision } from "./revisions.ts";
 
 /**
  * Collections: one shared tree under the root, and a personal tree per
@@ -610,6 +611,82 @@ export function moveCollection(
     },
     options.decideOnly ? "decide" : "change",
   );
+}
+
+/**
+ * Moves everything a collection holds into another, in a transaction that
+ * holds the tree's lock alone: a removed person's own items, into the place
+ * an administrator chose (`identity/removal.ts`). What is in the trash goes
+ * along and stays in the trash. The collection emptied is left where it is.
+ */
+export async function moveContents(
+  services: Services,
+  tx: Executor,
+  decide: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  from: string,
+  to: string,
+): Promise<void> {
+  await requireWritableCollection(decide, to);
+  const destination = await decide.collectionPath(to);
+  if (destination.some((step) => step.id === from)) {
+    throw new NoviError("invalid-request", "Choose a collection that is not among these items.");
+  }
+  // What `from` holds directly comes to the depth of the destination's own children.
+  if (destination.length + (await heightBelow(tx, from)) - 1 > MAX_COLLECTION_DEPTH) {
+    throw tooDeep();
+  }
+  const now = services.clock.now();
+  const userId = actor.subject.userId;
+  const owner = {
+    from: (await decide.collectionPath(from)).at(-1)?.ownerId ?? null,
+    to: destination.at(-1)?.ownerId ?? null,
+  };
+  const path = destination.map((node) => node.id).reverse();
+  const moved = await tx
+    .update(collections)
+    .set({ parentId: to, revision: sql`${collections.revision} + 1`, updatedAt: now })
+    .where(eq(collections.parentId, from))
+    .returning({ id: collections.id });
+  for (const { id } of moved) await setPlace(tx, id, path, owner);
+  const placed = {
+    collectionId: to,
+    updatedBy: userId,
+    updatedAt: now,
+  };
+  const boards = await tx
+    .update(dashboards)
+    .set({ ...placed, revision: sql`${dashboards.revision} + 1` })
+    .where(eq(dashboards.collectionId, from))
+    .returning({
+      id: dashboards.id,
+      revision: dashboards.revision,
+      collectionId: dashboards.collectionId,
+      archivedAt: dashboards.archivedAt,
+    });
+  for (const row of boards) await writePlacedRevision(services, tx, "dashboard", row, userId);
+  const asked = await tx
+    .update(questions)
+    .set({ ...placed, revision: sql`${questions.revision} + 1` })
+    .where(eq(questions.collectionId, from))
+    .returning({
+      id: questions.id,
+      revision: questions.revision,
+      collectionId: questions.collectionId,
+      archivedAt: questions.archivedAt,
+    });
+  for (const row of asked) await writePlacedRevision(services, tx, "question", row, userId);
+  const event = (entityType: "collection" | "dashboard" | "question", id: string) => ({
+    action: `${entityType}.move` as const,
+    entityType,
+    entityId: id,
+    details: { from, to },
+  });
+  await auditAll(services, tx, actor, [
+    ...asked.map(({ id }) => event("question", id)),
+    ...boards.map(({ id }) => event("dashboard", id)),
+    ...moved.map(({ id }) => event("collection", id)),
+  ]);
 }
 
 export function trashCollection(
