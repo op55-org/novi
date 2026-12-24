@@ -43,7 +43,7 @@ import {
 } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { revisionOf } from "./support/server.ts";
-import { allColumns, STORED_IDS, unguardedColumns, whereWritten } from "./support/stored-ids.ts";
+import { contradicted, STORED_IDS, whereWritten } from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -53,18 +53,6 @@ import { buildWorld, type World } from "./support/world.ts";
  * table holds an id of what went, but the records that keep it
  * (`support/stored-ids.ts`). Who may is `deletion-access.test.ts`.
  */
-
-describe("the account of where ids are stored", () => {
-  it("lists every column that can hold one without a foreign key, and no other", () => {
-    const columns = allColumns();
-    const listed = Object.keys(STORED_IDS);
-    expect(
-      unguardedColumns().filter((column) => !(column in STORED_IDS)),
-      "say in support/stored-ids.ts what a deletion does with these",
-    ).toEqual([]);
-    expect(listed.filter((column) => !columns.has(column))).toEqual([]);
-  });
-});
 
 /** Something in the trash, and everything around it. */
 interface Arranged {
@@ -145,6 +133,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       id: newId(),
       kind: "history",
       payload: { entityType: target.kind, entityId: target.id },
+      dedupeKey: `history:${target.kind}:${target.id}`,
       runAt: new Date(now.getTime() + 60_000),
       createdAt: now,
     });
@@ -592,10 +581,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
 
 describe("each place an id can be", () => {
   it("held one of something deleted above, so what a deletion does with it was seen", () => {
-    const expected = Object.entries(STORED_IDS).flatMap(([place, { content }]) =>
-      content === undefined ? [] : [place],
-    );
-    expect(expected.filter((place) => !filled.has(place))).toEqual([]);
+    expect(contradicted("content", filled)).toEqual([]);
   });
 });
 

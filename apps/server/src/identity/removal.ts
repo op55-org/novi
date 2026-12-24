@@ -60,9 +60,10 @@ import type { UserSubject } from "./subject.ts";
  *
  * The marker is a random id made for this removal and written nowhere else,
  * so their events are still seen to be one person's, and say of whom to
- * nobody. Every column that can hold a person's id without a foreign key is
- * accounted for in `test/support/stored-ids.ts`; a table that comes to keep
- * something of a person says there what this does with it.
+ * nobody. Every column that can hold a person's id, or say who someone is,
+ * is accounted for in `test/support/stored-ids.ts`, but for foreign keys that
+ * delete their row or let go; a table that comes to keep something of a
+ * person says there what this does with it.
  */
 
 interface Person {

@@ -4,142 +4,267 @@ import { type Database, rowsOf } from "../../src/db/database.ts";
 import * as schema from "../../src/db/schema.ts";
 
 /**
- * Where the application database can hold an id that no foreign key guards:
- * every `uuid`, `uuid[]`, and `jsonb` column without one, and the `text`
- * columns that hold ids. Deleting content for good
- * (`content/deletion.ts`) and removing a person (`identity/removal.ts`)
- * must do something about each that can name what goes.
+ * What becomes of everything the application database holds of content that
+ * is deleted for good (`content/deletion.ts`) and of a person who is removed
+ * (`identity/removal.ts`), where the database does not see to it by itself.
  *
- * **Adding a column?** Add it here. If it can hold the id of a question, a
- * dashboard, or a collection (`content`), or of a person (`person`), say
- * what becomes of it and make the deletion do so; the tests that read this
- * then ask to see it filled before a deletion and empty after.
+ * Every column of every table is asked about but those that cannot hold an
+ * id or a word (numbers, times, binary data, one of a few fixed words), a
+ * row's own `id`, and a foreign key that deletes its row or lets go of what
+ * it points at. `test/stored-ids.test.ts` fails on a column `TABLES` lacks.
+ * The tests of both deletions fill each column that is said to hold
+ * something, look for it in every column of every table afterwards, and
+ * fail when a column said to hold nothing did.
  */
 export interface Place {
-  /** What its ids may be of; neither, for ids of something else or none at all. */
-  content?: Fate;
-  person?: Fate;
+  /**
+   * An id of a question, dashboard, or collection, or of what goes with one
+   * (a subscription, a public link, a draft, a token): the deletion takes
+   * the row or the id out of it; is refused while the row is there; or
+   * leaves it, as a record of what was.
+   */
+  content?: "goes" | "refuses" | "stays";
+  /** A person's id, or what says who they are: nothing of it stays. */
+  person?: "goes";
 }
+
+const OF_CONTENT: Place = { content: "goes" };
+const HOLDS_CONTENT: Place = { content: "refuses" };
+const OF_A_PERSON: Place = { person: "goes" };
 
 /**
- * What a deletion does with an id there: takes the row, or the id out of a
- * row that stays; refuses, when a row that stays holds it; or keeps it, as
- * a record of what was.
+ * Columns in which Novi puts neither. What people type (a name, a
+ * description, a file's name) is among them: it is theirs to change, and
+ * `docs/running.md` says it stays.
  */
-export type Fate = "goes" | "refuses" | "stays";
+const nothing = (columns: string): Record<string, Place> =>
+  Object.fromEntries(columns.split(" ").map((column) => [column, {}]));
 
-const NEITHER: Place = {};
-
-export const STORED_IDS: Readonly<Record<string, Place>> = {
-  "users.attributes": { person: "goes" },
-  "sign_in_providers.settings": NEITHER,
-  "sign_in_providers.admission": NEITHER,
-  "sign_in_providers.group_mappings": NEITHER,
-  "sign_in_providers.attribute_mappings": NEITHER,
-  "data_sources.settings": NEITHER,
-  "data_sources.secrets": NEITHER,
-  "data_sources.schemas": NEITHER,
-  "data_sources.sync_progress": NEITHER,
-  "synced_copies.scope": NEITHER,
-  "synced_copies.marks": NEITHER,
-  "synced_copies.working": NEITHER,
-  "synced_copies.superseded": NEITHER,
-  "synced_copies.last_run": NEITHER,
-  "synced_copies.stop_job_id": NEITHER,
-  "tables.uploaded_by": { person: "goes" },
-  "tables.partition_key": NEITHER,
-  "tables.sort_key": NEITHER,
-  "tables.edited": NEITHER,
-  "tables.found": NEITHER,
-  "fields.foreign_key": NEITHER,
-  "fields.display": NEITHER,
-  "fields.fingerprint": NEITHER,
-  "fields.edited": NEITHER,
-  "fields.found": NEITHER,
-  "collections.personal_owner_id": { person: "goes" },
-  "collections.path": { content: "goes" },
-  "dashboards.parameters": NEITHER,
-  "questions.query": { content: "refuses" },
-  "questions.read_tables": NEITHER,
-  "questions.reads_basis": { content: "refuses" },
-  "questions.built_on": { content: "refuses" },
-  "questions.visualization": NEITHER,
-  "questions.result_columns": NEITHER,
-  "dashboard_cards.content": NEITHER,
-  "dashboard_cards.overrides": NEITHER,
-  "dashboard_cards.wiring": NEITHER,
-  "recent_views.entity_id": { content: "goes" },
-  "revisions.entity_id": { content: "goes" },
-  // A dashboard that stays keeps its older versions, which show the card that was there.
-  "revisions.snapshot": { content: "stays" },
-  // A token's id, which outlives the token everywhere: nothing says any more whose it was.
-  "revisions.agent_token_id": NEITHER,
-  "data_grants.row_policy": NEITHER,
-  "settings.value": NEITHER,
-  "jobs.payload": { content: "goes" },
-  "audit_events.actor_id": { person: "goes" },
-  "audit_events.entity_id": { content: "stays", person: "goes" },
-  "audit_events.details": { content: "stays", person: "goes" },
-  "audit_events.agent_token_id": NEITHER,
-  "public_links.target_id": { content: "goes" },
-  "public_links.publication_id": NEITHER,
-  // An open link to something else that shows it refuses; a stopped one goes.
-  "public_links.copy": { content: "goes" },
-  "query_executions.reading_id": NEITHER,
-  "query_executions.public_link_id": NEITHER,
-  "query_executions.publication_id": NEITHER,
-  "query_executions.agent_token_id": NEITHER,
-  "access_tokens.datasource_ids": NEITHER,
-  "access_tokens.collection_ids": { content: "goes" },
-  "drafts.document": { content: "goes" },
-  "drafts.uses": { content: "goes" },
-  "drafts.replaces_id": { content: "goes" },
-  "drafts.collection_id": { content: "goes" },
-  "drafts.published_id": { content: "goes" },
-  "agent_usage.key": { person: "goes" },
-  "shared_executions.entry_id": NEITHER,
-  "uploads.user_id": { person: "goes" },
-  "uploads.table_id": NEITHER,
-  "uploads.plan": NEITHER,
-  "channel_configs.settings": NEITHER,
-  "subscriptions.spec": { content: "goes", person: "goes" },
-  "subscriptions.job_id": NEITHER,
-  "sendings.job_id": NEITHER,
-  "sendings.subscription_id": NEITHER,
-  "sendings.requested_by": { person: "goes" },
-  "sendings.item_id": { content: "goes" },
-  "deliveries.job_id": NEITHER,
-  "deliveries.subscription_id": NEITHER,
+const TABLES: Readonly<Record<string, Readonly<Record<string, Place>>>> = {
+  access_tokens: {
+    ...nothing("token_hash scopes datasource_ids last_client"),
+    name: OF_A_PERSON,
+    collection_ids: OF_CONTENT,
+  },
+  agent_clients: nothing("name"),
+  agent_usage: { key: OF_A_PERSON },
+  audit_events: {
+    // A token's id outlives the token here and below: nothing says any more whose it was.
+    ...nothing("actor_type action request_id agent_token_id agent_client agent_tool entity_type"),
+    actor_id: OF_A_PERSON,
+    entity_id: { content: "stays", person: "goes" },
+    details: { content: "stays", person: "goes" },
+    ip_address: OF_A_PERSON,
+  },
+  channel_configs: nothing("settings"),
+  collections: {
+    ...nothing("description"),
+    // A personal collection is called after its person.
+    name: OF_A_PERSON,
+    sort_key: OF_A_PERSON,
+    parent_id: OF_CONTENT,
+    personal_owner_id: OF_A_PERSON,
+    path: OF_CONTENT,
+  },
+  dashboard_cards: nothing("content overrides wiring"),
+  dashboard_tabs: nothing("name"),
+  dashboards: { ...nothing("name sort_key description parameters"), collection_id: OF_CONTENT },
+  data_grants: nothing("schema row_policy"),
+  data_sources: nothing(
+    "name description engine settings secrets time_zone schemas last_sync_error sync_progress",
+  ),
+  deliveries: {
+    ...nothing("job_id outcome token_hash retry_token_hash"),
+    subscription_id: OF_CONTENT,
+  },
+  drafts: {
+    ...nothing("client tool"),
+    document: OF_CONTENT,
+    uses: OF_CONTENT,
+    replaces_id: OF_CONTENT,
+    collection_id: OF_CONTENT,
+    published_id: OF_CONTENT,
+  },
+  // Keys of statements and results are keyed digests: here, and in the next few.
+  execution_waiters: nothing("key"),
+  shared_executions: nothing("key server_id claim_token entry_id error"),
+  stored_results: nothing("key"),
+  query_execution_inputs: nothing("query_hash error_code"),
+  query_executions: {
+    ...nothing("context query_hash error_code reading_id publication_id"),
+    ...nothing("agent_token_id agent_client agent_tool"),
+    public_link_id: OF_CONTENT,
+  },
+  fields: {
+    ...nothing("name display_name description database_type base_type semantic_type"),
+    ...nothing("temporal_storage foreign_key display fingerprint edited found"),
+  },
+  groups: nothing("name description"),
+  identities: { subject: OF_A_PERSON },
+  jobs: {
+    ...nothing("kind locked_by claim_token last_error"),
+    payload: OF_CONTENT,
+    dedupe_key: OF_CONTENT,
+  },
+  memberships: nothing("origin"),
+  provided_attributes: nothing("name"),
+  public_links: {
+    ...nothing("digest label publication_id ends last_used"),
+    maker_id: OF_A_PERSON,
+    target_id: OF_CONTENT,
+    // An open link to something else that shows it refuses; a stopped one goes.
+    copy: OF_CONTENT,
+  },
+  questions: {
+    ...nothing("name sort_key description read_tables visualization result_columns"),
+    collection_id: OF_CONTENT,
+    query: HOLDS_CONTENT,
+    reads_basis: HOLDS_CONTENT,
+    built_on: HOLDS_CONTENT,
+  },
+  // Who tried to sign in is hashed, and gone within a day.
+  rate_limits: nothing("key"),
+  recent_views: { entity_id: OF_CONTENT },
+  revisions: {
+    ...nothing("note agent_token_id"),
+    entity_id: OF_CONTENT,
+    // A dashboard that stays keeps its older versions, which show the card that was there.
+    snapshot: { content: "stays" },
+  },
+  sendings: {
+    ...nothing("job_id item_kind"),
+    subscription_id: OF_CONTENT,
+    requested_by: OF_A_PERSON,
+    item_id: OF_CONTENT,
+  },
+  servers: nothing("release"),
+  // Deactivating someone ends their sessions, before they can be removed.
+  sessions: nothing("token_hash method ip_address user_agent"),
+  settings: nothing("key value"),
+  sign_in_providers: {
+    ...nothing("type name slug settings secret"),
+    ...nothing("admission group_mappings attribute_mappings"),
+  },
+  // Lives for minutes; where to go afterwards is a path in the app.
+  sign_in_transactions: nothing("state_hash nonce verifier return_to binding_hash"),
+  subscriptions: {
+    ...nothing("zone result owner_result job_id"),
+    owner_id: OF_A_PERSON,
+    spec: { content: "goes", person: "goes" },
+  },
+  synced_copies: nothing("file folder scope marks working superseded last_run stop_job_id claim"),
+  tables: {
+    ...nothing("schema name display_name description partition_key sort_key edited found"),
+    uploaded_by: OF_A_PERSON,
+  },
+  uploads: { ...nothing("file_name table_id physical name plan error"), user_id: OF_A_PERSON },
+  user_tokens: nothing("token_hash"),
+  users: {
+    ...nothing("password_hash"),
+    email: OF_A_PERSON,
+    name: OF_A_PERSON,
+    sort_key: OF_A_PERSON,
+    attributes: OF_A_PERSON,
+  },
 };
 
-/** Every column of the schema that can hold an id and has no foreign key, but each table's own. */
-export function unguardedColumns(): string[] {
-  const found: string[] = [];
-  for (const table of Object.values(schema)) {
+/** The same by `table.column`. */
+export const STORED_IDS: Readonly<Record<string, Place>> = Object.fromEntries(
+  Object.entries(TABLES).flatMap(([table, columns]) =>
+    Object.entries(columns).map(([column, place]) => [`${table}.${column}`, place]),
+  ),
+);
+
+/** Types that hold neither an id nor a word. Binary data is sealed or packed: nothing refers from it. */
+const NO_ID =
+  /^(bigint|bigserial|boolean|bytea|date|double precision|integer|interval|numeric|real|serial|smallint|time|timestamp)\b/;
+
+/**
+ * The columns of the schema the database does not see to by itself, as
+ * `table.column`, each with why it is asked about.
+ */
+export function askedAbout(
+  tables: readonly unknown[] = Object.values(schema),
+): Map<string, string> {
+  const asked = new Map<string, string>();
+  for (const table of tables) {
     if (!(table instanceof PgTable)) continue;
     const { name, columns, foreignKeys } = getTableConfig(table);
-    const guarded = new Set(
-      foreignKeys.flatMap((key) => key.reference().columns.map((column) => column.name)),
-    );
-    for (const column of columns) {
-      const holds = ["uuid", "uuid[]", "jsonb"].includes(column.getSQLType());
-      if (holds && column.name !== "id" && !guarded.has(column.name)) {
-        found.push(`${name}.${column.name}`);
+    const seenTo = new Set<string>();
+    const refusing = new Map<string, string>();
+    for (const key of foreignKeys) {
+      const { columns: from, foreignTable } = key.reference();
+      for (const column of from) {
+        if (key.onDelete === "cascade" || (key.onDelete === "set null" && !column.notNull)) {
+          seenTo.add(column.name);
+        } else refusing.set(column.name, getTableConfig(foreignTable).name);
       }
     }
+    for (const column of columns) {
+      const place = `${name}.${column.name}`;
+      const type = column.getSQLType();
+      const target = refusing.get(column.name);
+      if (target !== undefined) {
+        asked.set(
+          place,
+          `its foreign key refuses to let go of a row of ${target} while this one is there ` +
+            '(onDelete "cascade" or "set null" settles it)',
+        );
+      } else if (seenTo.has(column.name) || column.name === "id") continue;
+      else if (NO_ID.test(type) || (column.enumValues ?? []).length > 0) continue;
+      else if (type.startsWith("text")) {
+        asked.set(place, `${type}, which can be an id, or say who someone is`);
+      } else asked.set(place, `${type}, which can hold an id no foreign key looks after`);
+    }
   }
-  return found.sort();
+  return asked;
 }
 
-/** Every column of the schema, as `table.column`. */
-export function allColumns(): Set<string> {
-  return new Set(
-    Object.values(schema).flatMap((table) => {
-      if (!(table instanceof PgTable)) return [];
-      const { name, columns } = getTableConfig(table);
-      return columns.map((column) => `${name}.${column.name}`);
-    }),
+/** What to do about a column the list lacks. */
+export const DECIDE = `The database has columns nobody has decided about. For each, what becomes of what it
+holds when a person is removed for good, and when a question, a dashboard, or a collection is
+deleted for good? Say it under its table in test/support/stored-ids.ts:
+
+  nothing("column")   Novi never puts an id of one there, nor anything that says who someone is
+  OF_A_PERSON         removing them deletes the row or takes them out: make identity/removal.ts do
+                      it, and have leaver() in test/removal.test.ts put them there
+  OF_CONTENT          deleting it deletes the row or takes the id out: make content/deletion.ts do
+                      it, and have the arrangements in test/deletion.test.ts put one there
+  HOLDS_CONTENT       it is not deleted while a row that stays names it: planDeletion says so
+  { content: "stays" }  a record of what was, which docs/architecture.md then says stays
+`;
+
+/** Columns the schema has and the list lacks, each with why it is asked about. */
+export function undecided(tables?: readonly unknown[]): string[] {
+  return [...askedAbout(tables)]
+    .filter(([place]) => !(place in STORED_IDS))
+    .map(([place, why]) => `${place}: ${why}`);
+}
+
+/** Where to put something of a person, or an id of content, so that a deletion is seen to take it. */
+const FILLED_BY = {
+  person: "leaver() in test/removal.test.ts",
+  content: "the arrangements in test/deletion.test.ts",
+};
+
+/**
+ * What the places that held something of a person, or an id of content,
+ * before the deletions of a test (`whereWritten`) show the list to be wrong
+ * or untried about.
+ */
+export function contradicted(side: "content" | "person", filled: ReadonlySet<string>): string[] {
+  const asked = askedAbout();
+  const untried = Object.entries(STORED_IDS).flatMap(([place, says]) =>
+    says[side] === undefined || filled.has(place)
+      ? []
+      : [`${place} is said to hold one, and never did here: have ${FILLED_BY[side]} fill it`],
   );
+  const unsaid = [...filled].flatMap((place) =>
+    !asked.has(place) || STORED_IDS[place]?.[side] !== undefined
+      ? []
+      : [`${place} held one, and test/support/stored-ids.ts says it never does`],
+  );
+  return [...untried, ...unsaid];
 }
 
 /**

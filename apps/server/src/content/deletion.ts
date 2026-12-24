@@ -70,9 +70,10 @@ import { takeCardsOff } from "./revisions.ts";
  * what refers to them without that lock (`db/held-content.ts`, a
  * publication) either is found or finds them gone. The plan is made under
  * those locks, compared with the one confirmed (`seal`), and carried out in
- * that same transaction. Every column that can hold an id without a foreign
- * key is accounted for in `test/support/stored-ids.ts`; a new one is added there
- * with what a deletion does to it.
+ * that same transaction. Every column that can hold an id, where no foreign
+ * key deletes its row or lets go, is accounted for in
+ * `test/support/stored-ids.ts`; a new one is added there with what a deletion
+ * does to it.
  */
 
 /** What a deletion takes, by id, and what would hold it. */

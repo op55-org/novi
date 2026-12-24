@@ -39,7 +39,7 @@ import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { DATABASES, draft, previewOf, showOn, subscribe, trash } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { changePerson, revisionOf, TestClient } from "./support/server.ts";
-import { STORED_IDS, whereWritten } from "./support/stored-ids.ts";
+import { contradicted, STORED_IDS, whereWritten } from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -443,7 +443,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     { timeout: 120_000 },
     async () => {
       const gone = await leaver();
-      for (const place of await whereWritten(db, [gone.id])) filled.add(place);
+      for (const place of await whereWritten(db, gone.says)) filled.add(place);
       const home = (
         await world.admin.ok(collectionRoutes.create, {
           body: { name: "Handed over", parentId: ROOT_COLLECTION_ID },
@@ -505,7 +505,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     { timeout: 120_000 },
     async () => {
       const gone = await leaver();
-      for (const place of await whereWritten(db, [gone.id])) filled.add(place);
+      for (const place of await whereWritten(db, gone.says)) filled.add(place);
       const built = await world.admin.ok(questionRoutes.create, {
         body: {
           name: "Built on theirs",
@@ -566,12 +566,9 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
   });
 });
 
-describe("each place a person's id can be", () => {
-  it("held one of someone removed above, so what a removal does with it was seen", () => {
-    const expected = Object.entries(STORED_IDS).flatMap(([place, { person }]) =>
-      person === undefined ? [] : [place],
-    );
-    expect(expected.filter((place) => !filled.has(place))).toEqual([]);
+describe("each place something of a person can be", () => {
+  it("held something of someone removed above, so what a removal does with it was seen", () => {
+    expect(contradicted("person", filled)).toEqual([]);
   });
 });
 

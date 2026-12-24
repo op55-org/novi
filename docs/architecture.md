@@ -350,11 +350,14 @@ Activity records each deletion (`question.delete`, `dashboard.delete`,
 went inside a collection or with a dashboard has an event each, which
 names what it went with. No event holds a query, a row, or a secret.
 
-`test/support/stored-ids.ts` lists every column that can hold the id of
-content or of a person without a foreign key, with what a deletion does
-to it. A test reads the schema and fails on a column the list lacks, so a
-new one is decided when it is added; after each deletion the tests look
-for the ids that went in every column of every table.
+**Adding a table or a column?** `test/support/stored-ids.ts` says what
+becomes of every column that can hold the id of content or of a person, or
+say who someone is, when either is deleted. Left out are only numbers,
+times, binary data, fixed words, and foreign keys that delete their row or
+let go. `test/stored-ids.test.ts` reads the schema and fails on a column
+the list lacks, with what there is to decide. The tests of both deletions
+fill each column said to hold something, then look for what went in every
+column of every table.
 
 **The trash empties itself** when an administrator sets how many days it
 keeps things (`trashKeptDays`; off on a new installation). The hourly
