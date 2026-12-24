@@ -19,7 +19,7 @@ import type {
   ResolvedExpr,
 } from "@novi/query";
 import { writerFor } from "./functions.ts";
-import type { ParamKind, RenderedSql, RenderTarget, Sql } from "./sql.ts";
+import { type ParamKind, type RenderedSql, type RenderTarget, type Sql, sql } from "./sql.ts";
 
 /**
  * Dialects: what differs between SQL engines. The compiler writes every
@@ -666,12 +666,17 @@ export interface Dialect extends RenderTarget {
   /**
    * What the engine's double arithmetic gives for a result past a double's
    * range: `infinity` (and not a number), which the compiler makes missing
-   * where the value is used; or an `error`, which is then the answer of a
-   * question computing one for a row (with the message for a number too
-   * large, `NUMBER_OVERFLOW`). Arithmetic computed once for each group is
-   * guarded on such an engine (`double`), so it is missing there instead.
+   * where the value is used; `missing`, where the dialect writes every step
+   * of arithmetic (`+`, `-`, `*`, `/`, `power`, `exp`, and `to-number`) with
+   * functions of the engine's that give a missing value there (GoogleSQL's
+   * `SAFE_ADD`), so no result needs a guard; or an `error`, which is then
+   * the answer of a question computing one for a row (with the message for
+   * a number too large, `NUMBER_OVERFLOW`). Arithmetic computed once for
+   * each group is guarded on such an engine (`double`), so it is missing
+   * there instead. An aggregate whose running total leaves the range may
+   * still fail with that message where this is `missing` or `error`.
    */
-  overflow: "infinity" | "error";
+  overflow: "infinity" | "missing" | "error";
   /**
    * A number as the engine's double, as a cast writes it, where `overflow`
    * is `error`: double arithmetic computed once for each group
@@ -712,6 +717,12 @@ export interface Dialect extends RenderTarget {
   quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
+  /**
+   * The remainder of whole or exact numbers, with the dividend's sign, for
+   * an engine without the `%` operator (GoogleSQL's `MOD`). `a % b` where
+   * absent (`remainderOf`).
+   */
+  remainder?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
   /** A number rounded toward zero to a whole number. */
   truncate(value: Sql): Sql;
   /** A number as a whole number of the type the engine's functions take for counts and positions. */
@@ -840,6 +851,20 @@ export interface NativeColumns {
   uniqueRequired?: boolean;
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
+  /**
+   * `text`'s rows with its outputs renamed to `names` by position, for an
+   * engine whose `WITH` takes no column list (GoogleSQL): the query a common
+   * table expression holds. `name (names) AS (text)` is written where absent.
+   */
+  byPlace?: (text: Sql, names: readonly Sql[]) => Sql;
+  /**
+   * Whether `name`, one of the `names` the engine reported for a statement,
+   * is one it made for the statement's result alone (for an output without
+   * a name, or the second of two alike), which a query around the statement
+   * cannot refer to: such an output is read by its place. True for a name a
+   * person wrote is never wrong.
+   */
+  invented?: (name: string, names: readonly string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */
   describe(text: Sql, dialect: Dialect, alias: Sql): RenderedSql & { describeOnly?: true };
 }
@@ -881,6 +906,10 @@ export function supportedFunctions(dialect: Dialect, functions: FunctionRegistry
       .filter(supported),
   );
 }
+
+/** The remainder of whole or exact numbers, as `dialect` writes it (`Dialect.remainder`). */
+export const remainderOf = (dialect: Dialect, dividend: Sql, divisor: Sql): Sql =>
+  dialect.remainder?.(dividend, divisor) ?? sql`(${dividend} % ${divisor})`;
 
 /** The cast kinds parameters take, by the base type of the value they stand for. */
 export function paramKindFor(type: BaseType, value: string | number | boolean | null): ParamKind {

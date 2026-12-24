@@ -274,7 +274,7 @@ forEachEngine(({ engines, it }) => {
       it(`${name}, for each row, is the engine's`, async () => {
         for (const engine of engines) {
           const outcome = await answer(engine, held(expr));
-          if (engine.dialect.overflow === "infinity") {
+          if (engine.dialect.overflow !== "error") {
             expect({ engine: engine.name, outcome }).toEqual({
               engine: engine.name,
               outcome: { rows: [edge === "past" ? MISSING : ZERO] },

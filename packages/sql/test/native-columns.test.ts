@@ -7,6 +7,8 @@ import {
   type Dialect,
   describeNative,
   type NativeRead,
+  raw,
+  render,
 } from "../src/index.ts";
 import { type Engine, forEachDialect, forEachEngine } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
@@ -171,7 +173,13 @@ forEachDialect(({ dialect }) => {
       ["x", "x"],
     ]) {
       const { request, native } = built(dialect, "SELECT * FROM activity", names);
-      expect(request.text).toContain("(c0, c1) AS");
+      const { byPlace } = dialect.nativeColumns;
+      const places = [raw("c0"), raw("c1")];
+      expect(request.text).toContain(
+        byPlace === undefined
+          ? "(c0, c1) AS"
+          : render(byPlace(raw("SELECT * FROM activity"), places), dialect).text,
+      );
       expect(request.text).not.toContain("field0");
       const read = reading(native);
       expect(read.positional).toBe(true);

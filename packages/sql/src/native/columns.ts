@@ -70,9 +70,10 @@ export function nativePrefix(
 const label = (column: QueryColumn) => column.reportedName ?? column.displayName;
 
 /**
- * A column list renames every output by place. Use one only when a name
- * cannot identify a single output. With unqualified names, introduce the
- * aliases outside the SELECT so they cannot shadow its other inputs.
+ * A column list (or `NativeColumns.byPlace`) renames every output by
+ * place. Use one only when a name cannot identify a single output. With
+ * unqualified names, introduce the aliases outside the SELECT so they
+ * cannot shadow its other inputs.
  */
 export function bindNative(
   sources: NativeSource[],
@@ -81,6 +82,11 @@ export function bindNative(
 ): { ctes: Sql[]; reads: NativeRead[] } {
   const rules = dialect.nativeColumns;
   const reads = new Map<string, NativeRead>();
+  /** `text` as `cte`, its outputs renamed by place to `names`. */
+  const renamed = (cte: string, names: readonly Sql[], text: Sql): Sql =>
+    rules.byPlace === undefined
+      ? sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`
+      : sql`${raw(cte)} AS (${rules.byPlace(text, names)})`;
   const ctes = sources.map(({ id, cte, text, columns, used, prefix }, source) => {
     const table = raw(`${prefix}d0`);
     const column = (i: number) => raw(`${prefix}c${i}`);
@@ -102,7 +108,8 @@ export function bindNative(
           "A column name contains a character that cannot be written. Give the column another name in the SQL question.",
         );
       }
-      if (!name || repeated.has(rules.key(name))) positional = true;
+      if (!name || repeated.has(rules.key(name)) || rules.invented?.(name, labels))
+        positional = true;
       else if (rules.reference === "unqualified") select.push(ident(name));
       else select.push(sql`${table}.${ident(name)} AS ${column(index)}`);
     }
@@ -125,7 +132,7 @@ export function bindNative(
     }
     if (positional) {
       const names = columns.map((_, index) => column(index));
-      return sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`;
+      return renamed(cte, names, text);
     }
     // Some engines refuse even unused repeats, or invent names that
     // could shadow a real output. Give every place a distinct alias in
@@ -137,7 +144,7 @@ export function bindNative(
         const index = wanted.get(name);
         return index === undefined ? raw(`${prefix}u${i}`) : column(index);
       });
-      return sql`${raw(cte)} (${join(aliases, ", ")}) AS (\n${text}\n)`;
+      return renamed(cte, aliases, text);
     }
     if (select.length && rules.reference === "unqualified") {
       const names = [...used].map(column);

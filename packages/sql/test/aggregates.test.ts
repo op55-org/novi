@@ -491,9 +491,9 @@ forEachEngine(({ engines, it }) => {
               placement: group.placement,
             };
             if (typeof got === "string") {
-              // A running total past the range fails the question where the engine's arithmetic fails.
+              // A running total past the range fails the question where the engine holds no infinity.
               const fails =
-                engine.dialect.overflow === "error" &&
+                engine.dialect.overflow !== "infinity" &&
                 got === NUMBER_OVERFLOW &&
                 ["sum", "avg", "sum-if"].includes(each.fn.name) &&
                 atTheEdge(group);

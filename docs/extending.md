@@ -1138,7 +1138,11 @@ covers. What most often needs care:
   the engine treats alike the same `key`. Declare names a subquery can
   make up for a duplicate (`synthetic`), whether even unused duplicates
   require a column list (`uniqueRequired`), and any case where that list
-  cannot safely rename the outputs (`canPosition`). An engine that adds
+  cannot safely rename the outputs (`canPosition`). Where a `WITH` takes
+  no column list, write how outputs are renamed by place (`byPlace`);
+  where the names an engine reports include some it made for the result
+  alone, which a query around the statement cannot refer to, say which
+  (`invented`), and they are read by their place. An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
   The compiler reserves aliases across all the embedded SQL, folding
@@ -1261,7 +1265,8 @@ covers. What most often needs care:
 - **No infinity inside a statement** (`finite`, `overflow`, `divide`):
   name how a double is made missing where it is not finite, and whether
   the engine's arithmetic gives infinity past the largest double
-  (`overflow: "infinity"`) or fails (`"error"`). The compiler marks each
+  (`overflow: "infinity"`), a missing value, because the dialect writes
+  every step with functions that do (`"missing"`), or fails (`"error"`). The compiler marks each
   value that may not be finite and passes it through `finite` only where a
   later use would tell it apart; it leaves arithmetic for each row to the
   engine. `divide` makes a quotient missing for a divisor of zero or one
@@ -1350,6 +1355,8 @@ on every engine, or its default is never wrong, only slower:
 | `time.shownLocal` | The general reading of a wall clock | `cost.test.ts`: a time moved several times grows by a step a move |
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
+| `remainder` | The `%` operator | An engine without one refuses the statement: `bins.test.ts`, and the day of the week in `time.test.ts` |
+| `nativeColumns.byPlace` | A column list on the `WITH` | An engine without one refuses the statement: `native-columns.test.ts` |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
 
 ### Stored column comparisons
