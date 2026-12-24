@@ -139,14 +139,14 @@ export function goalOf(
       dash: "--",
       contributeDomain: true,
       pick: false,
-      ...(shown === "" ? {} : { label: { ...placed, text: shown } }),
+      ...(shown === "" ? {} : { label: { ...placed, text: shown, style: LABEL_STYLE } }),
     });
     return { mark, line };
   }
   return { mark: ownLine(value, along, side, shown, `${words}.`), line };
 }
 
-/** The line as a rule draws it, described in words of its own. */
+/** The line and its label as a rule draws them, described in words of its own. */
 function ownLine(
   value: number,
   along: "x" | "y",
@@ -165,29 +165,34 @@ function ownLine(
     draw({ x, y, plot, theme, line, text }) {
       const look = { stroke: theme.muted, dash: "--" as const };
       const half = theme.fontSize / 2;
+      const width = estimateText(label, LABEL_FONT);
+      // A custom mark's text has no halo: a wide stroke of the card's color, which the tooltip's
+      // is, keeps the label readable over bars.
+      const write = (left: number, middle: number) => {
+        if (label === "") return;
+        const card = { stroke: theme.style.tooltip.fill, strokeWidth: 2 * half + 2, opacity: 0.8 };
+        line(left, middle, left + width, middle, card);
+        text(left, middle, label, { anchor: "start", fill: theme.muted });
+      };
       if (along === "x") {
         const at = x(value);
         line(at, plot.y, at, plot.y + plot.height, look);
-        const right = at + LABEL_GAP + estimateText(label, LABEL_FONT) <= plot.x + plot.width;
-        if (label !== "")
-          text(at + (right ? LABEL_GAP : -LABEL_GAP), plot.y + half + LABEL_GAP, label, {
-            anchor: right ? "start" : "end",
-          });
+        const right = at + LABEL_GAP + width <= plot.x + plot.width;
+        write(right ? at + LABEL_GAP : at - LABEL_GAP - width, plot.y + half + LABEL_GAP);
         return;
       }
       const at = y(value);
       line(plot.x, at, plot.x + plot.width, at, look);
       const over = at - 2 * half - LABEL_GAP >= plot.y;
-      if (label !== "")
-        text(plot.x + LABEL_GAP, at + (over ? -1 : 1) * (half + LABEL_GAP), label, {
-          anchor: "start",
-        });
+      write(plot.x + LABEL_GAP, at + (over ? -1 : 1) * (half + LABEL_GAP));
     },
   });
 }
 
 /** The font a chart writes a line's label in, as Herceg's estimate of its width takes it. */
 const LABEL_FONT = "12px sans-serif";
+/** Keeps a label over bars readable. */
+const LABEL_STYLE = { halo: "auto" } as const;
 /** Pixels between the line and its label. */
 const LABEL_GAP = 4;
 

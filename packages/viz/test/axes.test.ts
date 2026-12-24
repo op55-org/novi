@@ -14,6 +14,7 @@ import {
   type StoredSettings,
   shownWhen,
 } from "../src/index.ts";
+import { pictureColors } from "../src/theme.ts";
 import { axisMap, readDrawing } from "./drawn.ts";
 import { faultsOf } from "./every.ts";
 import { draw, registry, render, staticContext } from "./helpers.ts";
@@ -564,6 +565,15 @@ describe("a measure on its own axis", () => {
       if (name === undefined) throw new Error("The goal's name is not written");
       const pixel = (goal - map(0)) / (map(1) - map(0));
       expect(Math.abs((type === "row" ? name.x : name.y) - pixel)).toBeLessThan(20);
+      // It is readable over a bar: in a halo, or on a stroke of the card's color.
+      const card = pictureColors("light").card.toLowerCase();
+      const onCard = read.runs.some(
+        ({ stroke, points }) =>
+          stroke.toLowerCase() === card &&
+          points.every(([, y]) => Math.abs(y - name.y) < 6) &&
+          Math.abs(Math.min(...points.map(([x]) => x)) - name.x) < 1,
+      );
+      expect({ halo: name.halo, onCard }).toEqual({ halo: !otherwise, onCard: otherwise === true });
       // Everything said of it says the measure, among several, and the value as that measure's.
       const whole = label.includes(":") ? label : `${label}: ${written}`;
       expect(drawing.lines).toEqual([{ id: "goal", label, words: whole, described: true }]);
