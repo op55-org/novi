@@ -1,4 +1,5 @@
 import type http from "node:http";
+import type { Readable } from "node:stream";
 import { NoviError, type ParamKind } from "@novi/core";
 import { JsonRows } from "../../json-rows.ts";
 import type { RunRoom } from "../../room.ts";
@@ -7,7 +8,7 @@ import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import { endedEarly, FailedStatement, RefusedRequest, unreadable } from "./errors.ts";
 import { databricksType, paramType } from "./types.ts";
-import { broken, pause, record, StorageRefused, type Workspace } from "./workspace.ts";
+import { broken, brokeOff, pause, record, StorageRefused, type Workspace } from "./workspace.ts";
 
 /**
  * One statement through the SQL Statement Execution API ("Statement
@@ -438,7 +439,7 @@ export class Result {
         await this.#next(this.#rows);
       } catch (error) {
         // Rows were handed over already, so what is missing cannot be asked for again.
-        throw broken(error) ? endedEarly() : error;
+        throw brokeOff(error) ? endedEarly() : error;
       }
     }
     // Every row the service counted must have arrived.
@@ -471,20 +472,20 @@ export class Result {
 
   /** Opens part `#part`, from the workspace or by its link. */
   async #open(): Promise<JsonRows> {
-    const { workspace, path, linked, signal, room } = this.#from;
+    const { workspace, path, linked, signal } = this.#from;
     if (!linked) {
-      const response = await workspace.patiently(
-        { method: "GET", path: `${path}/result/chunks/${this.#part}` },
-        signal,
+      const rows = await this.#begin(
+        await workspace.patiently(
+          { method: "GET", path: `${path}/result/chunks/${this.#part}` },
+          signal,
+        ),
       );
-      const rows = new JsonRows(response, "data_array", room);
-      await rows.before();
       if (!rows.found) throw endedEarly();
       return rows;
     }
     for (let again = false; ; again = true) {
       const link = await this.#link(again);
-      let body: http.IncomingMessage;
+      let body: Readable;
       try {
         body = await workspace.storage(link.url, signal);
       } catch (error) {
@@ -494,11 +495,21 @@ export class Result {
         if (error.status >= 500) await pause(BUSY_STORAGE_MS, signal);
         continue;
       }
-      const rows = new JsonRows(body, "data_array", room);
-      await rows.before();
+      const rows = await this.#begin(body);
       if (!rows.found) throw unreadable();
       return rows;
     }
+  }
+
+  /** The rows of a part whose answer has begun, read up to the first. */
+  async #begin(body: Readable): Promise<JsonRows> {
+    const rows = new JsonRows(body, "data_array", this.#from.room);
+    try {
+      await rows.before();
+    } catch (error) {
+      throw brokeOff(error) ? endedEarly() : error;
+    }
+    return rows;
   }
 
   /** A link to part `#part` that has not expired: one given already, unless `anew`, or one asked for. */

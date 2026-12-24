@@ -48,6 +48,7 @@ export {
   type OutboundAnswer,
   type OutboundCaller,
   OutboundError,
+  type OutboundOpen,
   type OutboundProblem,
   type OutboundRules,
   type OutboundSend,

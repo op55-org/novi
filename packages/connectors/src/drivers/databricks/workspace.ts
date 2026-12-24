@@ -1,5 +1,6 @@
 import type http from "node:http";
 import https from "node:https";
+import type { Readable } from "node:stream";
 import { rootCertificates } from "node:tls";
 import { NoviError } from "@novi/core";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
@@ -49,6 +50,12 @@ const SIGN_IN_MS = 90_000;
 const CONTROL_CONNECTIONS = 2;
 /** The most of a small answer (a token, the links to a result) that is read. */
 const SMALL_ANSWER_BYTES = 4 * 1024 * 1024;
+/**
+ * The most of one part of a result that is read from storage. The service
+ * makes parts of some tens of megabytes; what a question may read of its
+ * rows is its own limit, far below.
+ */
+const PART_BYTES = 1024 * 1024 * 1024;
 /** A token is renewed this long before it expires. */
 const RENEW_BEFORE_MS = 5 * 60_000;
 /** How many of the tokens it was given last a connection keeps out of its errors. */
@@ -100,6 +107,10 @@ const BROKEN = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ERR_STREAM_PREMATUR
  * may have been done, and may be asked again where it changes nothing.
  */
 export const broken = (error: unknown): boolean => BROKEN.has(String(errorField(error, "code")));
+
+/** Whether an answer that had begun, the workspace's or its storage's, broke off before its end. */
+export const brokeOff = (error: unknown): boolean =>
+  broken(error) || (error instanceof OutboundError && error.problem === "unreachable");
 
 export class Workspace {
   readonly #settings: WorkspaceSettings;
@@ -241,7 +252,7 @@ export class Workspace {
    * shown. The host is one the service names, so it is reached as storage
    * is (`STORAGE_CALLER`), and by a request of its own.
    */
-  async storage(link: string, signal: AbortSignal): Promise<http.IncomingMessage> {
+  async storage(link: string, signal: AbortSignal): Promise<Readable> {
     // One that is none must not be quoted by what refuses it.
     if (!URL.canParse(link)) throw unreadable();
     const target = await prepareOutbound(
@@ -252,6 +263,7 @@ export class Workspace {
     const answer = await openOutbound(target, {
       signal,
       timeoutMs: ANSWER_MS,
+      maxBytes: PART_BYTES,
       ca: this.#settings.ca,
     });
     if (answer.status !== 200) {
