@@ -21,6 +21,7 @@ Metadata:
           - SecretKeyKmsKeyArn
           - DesiredCount
           - ServerSize
+          - ServerDisk
           - AllowedHosts
           - LogLevel
           - SettingsFileArn
@@ -114,6 +115,16 @@ Parameters:
       Each server's size: small is half a vCPU with 2 GiB, medium 1 vCPU
       with 4 GiB, large 2 vCPU with 8 GiB, xlarge 4 vCPU with 16 GiB.
       Results are held in memory while they are read.
+  ServerDisk:
+    Type: Number
+    Default: 50
+    MinValue: 21
+    MaxValue: 200
+    Description: >-
+      Each server's own disk, in GiB, which goes with it. The image is on
+      it, and so is the next copy of a synced source while a sync writes it:
+      leave more room than the largest copy a source may have (20 GB unless
+      its advanced options say otherwise).
   AllowedHosts:
     Type: String
     Default: ""
@@ -277,9 +288,9 @@ Resources:
 
   # Uploaded files, the tables made of them, and the copies of synced sources
   # (NOVI_SYNC_DIR). Every server opens a copy as a file, by its path, and
-  # reads pages of it at any place; one server at a time writes the next copy
-  # under a name of its own and renames it. That needs a file system, not a
-  # bucket. Its data outlives the stack, like the database's.
+  # reads pages of it at any place; the next copy arrives whole, under a name
+  # of its own, and is renamed. That needs a file system, not a bucket. Its
+  # data outlives the stack, like the database's.
   SharedFiles:
     Type: AWS::EFS::FileSystem
     DeletionPolicy: Retain
@@ -404,6 +415,7 @@ Resources:
       NetworkMode: awsvpc
       Cpu: !FindInMap [ServerSizes, !Ref ServerSize, Cpu]
       Memory: !FindInMap [ServerSizes, !Ref ServerSize, Memory]
+      EphemeralStorage: { SizeInGiB: !Ref ServerDisk }
       RuntimePlatform:
         OperatingSystemFamily: LINUX
         CpuArchitecture: !Ref CpuArchitecture
@@ -435,6 +447,9 @@ Resources:
             - { Name: NOVI_SITE_URL, Value: !Sub "https://${SiteHost}" }
             - { Name: NOVI_TRUSTED_PROXIES, Value: !Ref TrustedProxies }
             - { Name: NOVI_SYNC_DIR, Value: /shared/synced }
+            # On the server's own disk: DuckDB advises against writing a
+            # database over a network. A finished copy is moved to /shared.
+            - { Name: NOVI_SYNC_WORK_DIR, Value: /data/syncing }
             - !If
               - HasAllowedHosts
               - { Name: NOVI_ALLOWED_HOSTS, Value: !Ref AllowedHosts }

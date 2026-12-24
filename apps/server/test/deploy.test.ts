@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
 import { parseYaml, type Yaml } from "./support/yaml.ts";
@@ -265,6 +266,22 @@ describe("the AWS template", () => {
       },
     });
     expect(read("deploy/Dockerfile")).toMatch(/^USER node$/m);
+  });
+
+  it("writes no database over the network: syncs make their copies on the server's own disk", () => {
+    const work = environment.find(({ name }) => name === "NOVI_SYNC_WORK_DIR");
+    expect(work?.always).toBe(true);
+    const mounts = items(container as Fields, "MountPoints") as Fields[];
+    for (const { ContainerPath } of mounts) {
+      expect(`${work?.value}/`.startsWith(`${ContainerPath}/`)).toBe(false);
+    }
+    // In the one folder the image gives the server's user (`deploy/Dockerfile`).
+    expect(String(work?.value)).toMatch(/^\/data\//);
+    expect(task.EphemeralStorage).toEqual({ SizeInGiB: ref("ServerDisk") });
+    // Room for a source's largest copy, beside the image and what Novi keeps free.
+    const disk = fields(template, "Parameters", "ServerDisk");
+    expect(Number(disk.Default)).toBeGreaterThanOrEqual(2 * DEFAULT_COPY_LIMIT_GB);
+    expect(disk).toMatchObject({ MinValue: 21, MaxValue: 200 });
   });
 
   it("encrypts the shared files, backs them up, and keeps them when the stack goes", () => {

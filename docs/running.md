@@ -2348,7 +2348,7 @@ it.
 | A load balancer with HTTPS, redirecting HTTP | Uses a certificate you already have in ACM. |
 | An ECS cluster and service | Servers in private subnets; a new version that does not become ready is rolled back. |
 | An RDS PostgreSQL instance | Encrypted, backed up for 7 days, protected from deletion, reachable only from the servers. |
-| An EFS file system, at `/shared` on every server | [Uploaded files](#uploaded-files) and the copies of synced sources, so any server answers from them and a new one finds them. Encrypted at rest and on the way, reachable only by the servers' role from their security group, backed up daily by AWS Backup for 35 days, and kept when the stack is deleted. |
+| An EFS file system, at `/shared` on every server | [Uploaded files](#uploaded-files) and the copies of synced sources, so any server answers from them and a new one finds them. A sync makes its next copy [on the server's own disk](#synced-copies-over-a-network) and puts it there finished. Encrypted at rest and on the way, reachable only by the servers' role from their security group, backed up daily by AWS Backup for 35 days, and kept when the stack is deleted. |
 | Secrets | The database's password and URL. Novi's secret key is yours, made beforehand, so deleting the stack cannot lose it. |
 | A migration task | Runs `migrate` and exits. |
 
@@ -2404,7 +2404,9 @@ the shared files.
    `ServiceSecurityGroup` in their security groups.
 
 `ServerSize` chooses each server's CPU and memory (`medium`, 1 vCPU with
-4 GiB, by default) and `DesiredCount` how many run.
+4 GiB, by default), `ServerDisk` its own disk (50 GiB), and `DesiredCount`
+how many run. A sync makes a source's next copy on that disk: raise it
+with a source's largest copy.
 
 ### Other settings on AWS
 
@@ -2442,9 +2444,9 @@ the allowed hosts (`AllowedHosts`), and the log level (`LogLevel`). Any
    ```
 
 The template itself sets `NOVI_SITE_URL`, `NOVI_TRUSTED_PROXIES`,
-`NOVI_SYNC_DIR`, `NOVI_DATABASE_URL`, and `NOVI_SECRET_KEY`. The file
-cannot change those, nor the allowed hosts and the log level while their
-parameters are given.
+`NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`, `NOVI_DATABASE_URL`, and
+`NOVI_SECRET_KEY`. The file cannot change those, nor the allowed hosts and
+the log level while their parameters are given.
 
 **No secrets in the file.** The two of Novi's settings that are secrets,
 the database's address with its password and the secret key, come from
@@ -2503,9 +2505,9 @@ If a server says **This data source's copy is not in this server's folder
 of copies**, the two do not share the folder: look at the task's mounts in
 the ECS console. If a task does not start, its stopped reason names a mount
 that failed: check the VPC's DNS settings, and that the first two private
-subnets are in different zones. A sync that fails or takes much longer
-than elsewhere is worth reporting: the copies are DuckDB files written over
-the network, which is what this template has not shown.
+subnets are in different zones. A question on an uploaded table that takes
+much longer than elsewhere is worth reporting: reading DuckDB files over
+this network is what the template has not shown.
 
 ### A new version on AWS
 

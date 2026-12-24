@@ -7111,12 +7111,13 @@ startup.
 - **AWS.** `deploy/aws` describes ECS on Fargate behind an Application Load
   Balancer with RDS for PostgreSQL, EFS for the sync folder, and secrets in
   Secrets Manager, with migrations as a task of their own. The sync folder
-  needs a file system: DuckDB opens a copy by its path and reads and writes
-  pages of it anywhere, a publish is a rename, and the folder's marker is
-  placed by a hard link. It does not need locks between servers: a working
-  copy is named for the one sync that writes it, and a published one is
-  never written. Nor does it need every server to see a write at once: a
-  server learns a copy's name, which is new each time, from the
+  needs a file system: DuckDB opens a copy by its path and reads pages of
+  it anywhere, a publish is a rename, and the folder's marker is placed by
+  a hard link. No database is written there: working copies are on each
+  server's own disk (`NOVI_SYNC_WORK_DIR`) and arrive whole. It does not
+  need locks between servers: a file has one writer, and a published copy
+  is never written. Nor does it need every server to see a write at once:
+  a server learns a copy's name, which is new each time, from the
   application database, after the file was closed and renamed.
 
 [Running Novi](running.md) has the steps: the image, the compose file, a
