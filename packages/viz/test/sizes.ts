@@ -45,6 +45,7 @@ export const NAMED_IN_PLACE: Readonly<Record<string, string>> = {
   treemap: "Each group's name is written in its rectangle where it fits.",
   sunburst: "Each group's name is written in its ring where it fits.",
   sankey: "Each node's name stands beside it.",
+  tree: "Each group's name stands beside its point where it fits.",
 };
 
 /** A fault of charts drawn small that is not mended yet: its words, where, and why it is left. */

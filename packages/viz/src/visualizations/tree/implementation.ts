@@ -211,19 +211,22 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     }));
 
     // Names stand past the last column's points and before the others', in
-    // room of their own at both sides, each cut to the room it has.
+    // room of their own at both sides, each cut to the room it has. In a
+    // small card the outermost groups' come first: the point of all goes
+    // without its name, and the innermost groups' take less.
     const small = isSmall(context);
     const named = settings.labels;
     const isLeaf = (branch: Branch) => branch.children.length === 0;
+    const isAll = (branch: Branch) => branch.keys.length === 0;
     const widest = (some: readonly Branch[], most: number) =>
       named
         ? Math.min(most, Math.max(0, ...some.map((one) => measured(nameOf(one)))) + NAME_GAP)
         : NAME_GAP;
     const before = widest(
-      branches.filter((one) => one.depth === 0 && !isLeaf(one)),
-      context.width * 0.25,
+      branches.filter((one) => one.depth === 0 && !isLeaf(one) && !(small && isAll(one))),
+      context.width * (small ? 0.18 : 0.25),
     );
-    const after = widest(branches.filter(isLeaf), context.width * 0.35);
+    const after = widest(branches.filter(isLeaf), context.width * (small ? 0.3 : 0.35));
     const column = Math.max(0, context.width - before - after) / Math.max(1, columns - 1);
     const roomOf = (branch: Branch) =>
       (isLeaf(branch) ? after : branch.depth === 0 ? before : column * 0.8) - NAME_GAP;
@@ -259,7 +262,9 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       data[name] = keyColumn(branches.map((branch) => branch.keys[level]));
     });
     const drawn = table(data, { origin: input.table });
-    const written = branches.map((branch) => cut(nameOf(branch), roomOf(branch)));
+    const written = branches.map((branch) =>
+      small && isAll(branch) ? "" : cut(nameOf(branch), roomOf(branch)),
+    );
     const some = (keep: (branch: Branch, row: number) => boolean) => {
       const rows = branches.flatMap((branch, row) => (keep(branch, row) ? [row] : []));
       const columns: Record<string, ColumnInput> = {
