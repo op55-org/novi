@@ -261,7 +261,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
           draft:
             current.draft === snapshot.draft
               ? next
-              : rebaseDraft(draftOf(spec, from), current.draft, next),
+              : rebaseDraft(snapshot.draft, current.draft, next),
         };
       });
       setTried(false);
