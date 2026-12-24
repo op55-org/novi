@@ -8,7 +8,7 @@ import {
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { layoutAmounts } from "../../charts/amounts.ts";
-import { baseOptions, isSmall, requireColumn } from "../../charts/common.ts";
+import { ALWAYS_A_LEGEND, baseOptions, isSmall, requireColumn } from "../../charts/common.ts";
 import {
   defaultMeasure,
   isNameGrouping,
@@ -192,9 +192,8 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           ...(settings.sized ? { size: SIZE } : {}),
         }),
       ],
-      // In a small card a drag scrolls the page past it; opened large, it zooms.
       ...(context.mode === "interactive" && !isSmall(context)
-        ? { interaction: { zoom: true } }
+        ? { interaction: zooming(context) }
         : {}),
     };
     return {
@@ -225,6 +224,22 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     };
   },
 };
+
+/**
+ * Zoom, and who a finger's drag belongs to: in a card the page, which
+ * scrolls past it, and the network zooms by its buttons; opened large, the
+ * network, which moves under it.
+ */
+const zooming = ({ height }: BuildInput<unknown>["context"]): ChartConfig["interaction"] => ({
+  zoom: true,
+  ...(height < ALWAYS_A_LEGEND
+    ? {
+        bindings: [
+          { gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } },
+        ],
+      }
+    : {}),
+});
 
 /** The fields of the links' and things' tables beside the result's: no column is named so. */
 const ROWS = `${MARK}rows`;

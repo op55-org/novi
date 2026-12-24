@@ -5229,8 +5229,9 @@ thing.
   that start from it, or where none does, for those that end there: no
   filter says "either end".
 - Things stand by their links, around a circle, or in layers from start to
-  end. It zooms where it is drawn at 360 by 220 pixels or more; in a
-  smaller card a swipe scrolls the page.
+  end. It zooms where it is drawn at 360 by 220 pixels or more. A swipe over
+  a card's scrolls the page, and moves the network where it is drawn 400
+  pixels high or more.
 - It is offered under a Sankey, which reads better where nothing flows
   back, and never drawn automatically.
 
