@@ -25,18 +25,25 @@ export interface NewDashboardDialogProps {
   collectionId: string | null;
   /** The name and description it starts with; none when absent. */
   initial?: { name: string; description: string | null };
-  onCreated?: (dashboard: Dashboard) => void;
+  /** Made, while the person is still there, with what to say of it besides (`MadeDashboard`). */
+  onCreated?: (dashboard: Dashboard, note?: string) => void;
   /**
    * For an agent's draft: what was chosen goes to its editor, which makes
    * the dashboard with its first save. Nothing is made here.
    */
   onStart?: (choice: StartChoice) => void;
   /** Makes the dashboard from what was chosen, such as a copy of another; a blank one when absent. */
-  make?: (choice: StartChoice) => Promise<Dashboard>;
+  make?: (choice: StartChoice) => Promise<MadeDashboard>;
   /** What the dialog and its button say; opening an editor on a new dashboard when absent. */
-  words?: { title: string; confirm: string };
+  words?: { title: string; confirm: string; description?: string | undefined };
   /** What a save refused of the choice given, said at its field until it is changed. */
   refused?: Partial<Record<keyof StartChoice, string>>;
+}
+
+/** A dashboard as it was made, and what to say of it besides that it was. */
+export interface MadeDashboard {
+  dashboard: Dashboard;
+  note?: string | undefined;
 }
 
 /** What a dashboard starts with: its name, what it is about, and the collection it goes in. */
@@ -54,7 +61,7 @@ export function NewDashboardDialog({
   initial,
   onCreated,
   onStart,
-  make = (body) => call(dashboardRoutes.create, { body }),
+  make = async (body) => ({ dashboard: await call(dashboardRoutes.create, { body }) }),
   words,
   refused,
 }: NewDashboardDialogProps) {
@@ -122,15 +129,16 @@ export function NewDashboardDialog({
     }
     void create.run(() => make(chosen), {
       settle: () => invalidateContent(queryClient),
-      done: (dashboard) => {
+      done: ({ dashboard, note }) => {
         close();
-        onCreated?.(dashboard);
+        onCreated?.(dashboard, note);
       },
-      doneAfterLeaving: (dashboard) => {
+      doneAfterLeaving: ({ dashboard, note }) => {
         void invalidateContent(queryClient);
         toast({
           tone: "success",
           title: t("Created “{name}”", { name: dashboard.name }),
+          description: note,
           action: {
             label: t("Open"),
             onAction: () => void navigate({ to: "/dashboard/$id", params: { id: dashboard.id } }),
@@ -145,6 +153,7 @@ export function NewDashboardDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={words?.title ?? t("New dashboard")}
+      description={words?.description}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={fieldError("name")} required>

@@ -155,7 +155,9 @@ export const tabInputSchema = z.strictObject({
  * person who may not see the question gets `available: false` and nothing
  * else of it: no name, no query, no wiring. One they may see that cannot
  * be shown (it is in the trash, or was saved by a newer version of Novi)
- * is unavailable too, with `message` saying why and what to do.
+ * is unavailable too, with `message` saying why and what to do. Of one they
+ * may not see they are told that it belongs to the dashboard, when it does,
+ * since a copy they make leaves its card out.
  */
 export const cardQuestionSchema = z.discriminatedUnion("available", [
   z.strictObject({
@@ -182,6 +184,8 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     available: z.literal(false),
     /** Why a question the person may see is not shown; absent when they may not see it. */
     message: z.string().max(500).optional(),
+    /** Set for one they may not see that belongs to this dashboard rather than to a collection. */
+    ownedByDashboard: z.literal(true).optional(),
   }),
 ]);
 export type CardQuestion = z.infer<typeof cardQuestionSchema>;
@@ -262,6 +266,14 @@ export const dashboardSchema = z.strictObject({
   audience: collectionAudienceSchema,
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
+
+/** A copy of a dashboard, and what of the first one is not on it. */
+export const copiedDashboardSchema = z.strictObject({
+  dashboard: dashboardSchema,
+  /** How many cards were left out: those of the dashboard's own questions the person may not see. */
+  leftOut: z.number().int().min(0),
+});
+export type CopiedDashboard = z.infer<typeof copiedDashboardSchema>;
 
 /**
  * A dashboard as a change of its place answers it when its document cannot
@@ -409,9 +421,9 @@ export const dashboardRoutes = {
     params: idParamsSchema,
     /** The copy's name and collection. Without a description it keeps the dashboard's; null is none. */
     body: dashboardStartSchema.extend({ revision: z.number().int().min(1) }),
-    response: dashboardSchema,
+    response: copiedDashboardSchema,
     summary:
-      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. A card of a question in a collection shows that same question. Needs `view` on the dashboard; a card whose question the person may not see is copied as it is and stays unavailable to them.",
+      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. Needs `view` on the dashboard. A question that belongs to it and that the person may not run is not copied, and its cards are left out (`leftOut` says how many). A card of a question in a collection shows that same question, as it does here.",
   }),
   restoreVersion: defineRoute({
     method: "POST",

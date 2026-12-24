@@ -36,6 +36,14 @@ export const en: Catalog = {
     one: "A question built on it will stop running when the dashboard is saved.",
     other: "{count} questions built on it will stop running when the dashboard is saved.",
   },
+  "{count} cards you can't see will not be copied.": {
+    one: "{count} card you can't see will not be copied.",
+    other: "{count} cards you can't see will not be copied.",
+  },
+  "{count} cards you can't see were not copied.": {
+    one: "{count} card you can't see was not copied.",
+    other: "{count} cards you can't see were not copied.",
+  },
   "Adding {count} questions. You can save when they are on the dashboard.": {
     one: "Adding the question. You can save when it is on the dashboard.",
     other: "Adding {count} questions. You can save when they are on the dashboard.",

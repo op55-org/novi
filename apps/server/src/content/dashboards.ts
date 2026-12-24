@@ -176,6 +176,8 @@ interface CardQuestions {
    * must be allowed to see a question, so a save may give it as the reason.
    */
   trashed: Map<string, string>;
+  /** Those the subject may not see that belong to a dashboard: the one whose cards show them. */
+  unseenOwn: Set<string>;
 }
 
 /**
@@ -193,7 +195,8 @@ export async function cardQuestions(
   const visible = new Map<string, Shown>();
   const unavailable = new Map<string, string>();
   const trashed = new Map<string, string>();
-  if (ids.length === 0) return { visible, unavailable, trashed };
+  const unseenOwn = new Set<string>();
+  if (ids.length === 0) return { visible, unavailable, trashed, unseenOwn };
   const wanted = [...new Set(ids)];
   let rows: QuestionRow[];
   try {
@@ -220,7 +223,10 @@ export async function cardQuestions(
   }
   const owners = await ownerDashboards(services.db, rows);
   for (const row of rows) {
-    if (!(await canSeeQuestion(services, checker, row))) continue;
+    if (!(await canSeeQuestion(services, checker, row))) {
+      if (row.dashboardId !== null) unseenOwn.add(row.id);
+      continue;
+    }
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
     if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
@@ -230,7 +236,7 @@ export async function cardQuestions(
     }
     visible.set(row.id, { row, canEdit: (await checker.questionContentLevel(row)) === "edit" });
   }
-  return { visible, unavailable, trashed };
+  return { visible, unavailable, trashed, unseenOwn };
 }
 
 /** A question that belongs to a dashboard, in the shape the dashboard's document reads and saves. */
@@ -274,7 +280,11 @@ function describeCard(
   const question = card.questionId ? shown.visible.get(card.questionId) : undefined;
   if (!question) {
     const why = card.questionId ? shown.unavailable.get(card.questionId) : undefined;
-    const unavailable: CardQuestion = { available: false, ...(why ? { message: why } : {}) };
+    const unavailable: CardQuestion = {
+      available: false,
+      ...(why ? { message: why } : {}),
+      ...(shown.unseenOwn.has(card.questionId ?? "") ? { ownedByDashboard: true } : {}),
+    };
     return {
       ...layout,
       kind: "question",

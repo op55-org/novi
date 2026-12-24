@@ -1267,7 +1267,8 @@ export class FakeDashboardApi {
   /**
    * A copy of the dashboard as saved, as the server makes it: refused in
    * its order, all else copied under new ids, its own questions with it and
-   * a card of any other question still showing that one.
+   * a card of any other question still showing that one. A card of one of its
+   * own that the person may not see is left out, and counted.
    */
   private copy(body: Record<string, unknown>): Answer {
     const sent = heldTo(dashboardRoutes.copy, body);
@@ -1285,6 +1286,10 @@ export class FakeDashboardApi {
     const refused = this.placeRefused(collectionId);
     if (refused) return refuse(refused.status, refused.code, refused.message, { collectionId });
     const copyId = id();
+    const cards = board.cards.filter(
+      (card) =>
+        card.kind !== "question" || card.question.available || !card.question.ownedByDashboard,
+    );
     const renamed = new Map(
       [...board.tabs, ...board.questions].map((each) => [each.id, id()] as const),
     );
@@ -1300,7 +1305,7 @@ export class FakeDashboardApi {
       collectionId,
       revision: 1,
       tabs: board.tabs.map((tab) => ({ ...tab, id: now(tab.id) })),
-      cards: board.cards.map((card) => ({
+      cards: cards.map((card) => ({
         ...card,
         id: id(),
         tabId: card.tabId === null ? null : now(card.tabId),
@@ -1310,7 +1315,7 @@ export class FakeDashboardApi {
       actions: dashboard().actions,
     });
     this.copies.set(copyId, copied);
-    return ok(copied);
+    return ok({ dashboard: copied, leftOut: board.cards.length - cards.length });
   }
 
   /** Why the person may not make something in a collection; null when they may. */

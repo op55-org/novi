@@ -98,7 +98,8 @@ export function decideDependents(facts: ContentFacts, changesQuery: boolean): No
 /**
  * Refuses unless the person may copy a dashboard, with the reason: they
  * may see it, and it is not in the trash. What its cards read is not asked
- * here: the copy shows each person what they may see when its cards run.
+ * here: the copy leaves out each question of its own they may not see
+ * (`content/copies.ts`).
  * Where the copy goes is decided as making a dashboard there is.
  */
 export function requireCopy(facts: ContentFacts & { kind: "dashboard" }): void {

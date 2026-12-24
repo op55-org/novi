@@ -1,4 +1,4 @@
-import { type Dashboard, NoviError, nameSortKey, newId } from "@novi/core";
+import { type CopiedDashboard, NoviError, nameSortKey, newId } from "@novi/core";
 import { withQuestions } from "@novi/query";
 import { and, asc, eq } from "drizzle-orm";
 import { requireCopy } from "../access/actions.ts";
@@ -14,18 +14,34 @@ import type { Actor, Services } from "../services.ts";
 import { describeDashboard, loadDashboard, requireDestination, STALE } from "./dashboards.ts";
 import type { QuestionRow } from "./items.ts";
 import { dashboardFacts } from "./placement.ts";
+import { canSeeQuestion } from "./questions.ts";
 import { writeDashboardRevision, writeQuestionRevision } from "./revisions.ts";
 import { newerVersion } from "./unreadable.ts";
 
 /**
  * Copying a dashboard as it is saved: its layout, tabs, filters, wiring,
  * and the questions that belong to it, made as another dashboard in one
- * transaction. The copy is made of what is stored, not of what the person
- * may see: a card whose question they may not see is copied whole, stays
- * unavailable to them, and shows others what the first one shows them. So
- * nothing is authorized as a query the person composed, and every card is
- * decided when it runs, as on the dashboard copied. Public links,
- * subscriptions, history, and drafts are the first one's and stay there.
+ * transaction.
+ *
+ * **A copy holds what its copier may see.** It goes where they choose, to
+ * people the first one may be closed to, so a question that belongs to the
+ * dashboard comes along only if they may run it as saved, decided as a run
+ * of its card is; the cards of one they may not are left out. Otherwise
+ * someone who may open the dashboard and not the data could hand a question
+ * to someone who may read the data and not open the dashboard. A card of a
+ * question in a collection is copied whether or not they may see it: it
+ * shows that same question, decided for each person where it is.
+ *
+ * What is copied is as stored: nothing is authorized as a query the person
+ * composed, and every card is decided when it runs, for whoever runs it,
+ * under their own row policies. Public links, subscriptions, history, and
+ * drafts are the first one's and stay there.
+ *
+ * Each row a copy makes names every column of its table, as its type asks,
+ * so a column a later change adds does not compile until it is decided here
+ * whether a copy carries it; `dashboard-copy.test.ts` asks the same of the
+ * tables as they are. What was decided of the first one (that it is
+ * published, reviewed, or in the trash) never comes along.
  */
 
 /** The questions that belong to a dashboard and that its cards show, as `tx` sees them. */
@@ -72,6 +88,8 @@ function copiedReads(
 }
 
 type DashboardRow = typeof dashboards.$inferSelect;
+type TabRow = typeof dashboardTabs.$inferSelect;
+type CardRow = typeof dashboardCards.$inferSelect;
 
 /** What the person chose for the copy. */
 interface CopyInput {
@@ -85,9 +103,9 @@ interface CopyInput {
 
 /**
  * Makes a copy of the dashboard as saved at `input.revision`, all of it or
- * nothing, and answers with it. The person must be able to see the
- * dashboard (`requireCopy`) and to add to the collection the copy goes in;
- * whoever copied it is its maker.
+ * nothing, and answers with it and with how many cards were left out. The
+ * person must be able to see the dashboard (`requireCopy`) and to add to the
+ * collection the copy goes in; whoever copied it is its maker.
  */
 export async function copyDashboard(
   services: Services,
@@ -95,9 +113,9 @@ export async function copyDashboard(
   actor: Actor & { subject: UserSubject },
   id: string,
   input: CopyInput,
-): Promise<Dashboard> {
+): Promise<CopiedDashboard> {
   try {
-    const copy = await treeChange(services.db, "shared", async (tx) => {
+    const { copy, leftOut } = await treeChange(services.db, "shared", async (tx) => {
       const decide = accessFor({ db: tx }, checker.subject);
       // A save of the dashboard, which writes its cards and questions too, waits for the copy.
       await tx
@@ -112,9 +130,10 @@ export async function copyDashboard(
       if (source.revision !== input.revision) throw new NoviError("conflict", STALE);
       requireCopy(facts);
       await requireDestination(decide, input.collectionId);
-      return writeCopy(services, tx, actor, source, input);
+      return writeCopy(services, tx, decide, actor, source, input);
     });
-    return await describeDashboard(services, accessFor(services, actor.subject), copy);
+    const maker = accessFor(services, actor.subject);
+    return { dashboard: await describeDashboard(services, maker, copy), leftOut };
   } catch (error) {
     // A card's or a question's documents this version cannot read: it cannot be copied whole.
     if (isUnreadableDocument(error)) throw newerVersion("dashboard");
@@ -122,30 +141,73 @@ export async function copyDashboard(
   }
 }
 
-/** Writes the copy of `source`, decided and held still by its caller, and returns its row. */
-async function writeCopy(
+/** The rows of a dashboard that its copy is made of, and how many cards are not among them. */
+interface Copied {
+  tabs: TabRow[];
+  cards: CardRow[];
+  /** The questions that belong to the dashboard, on `cards`. */
+  own: QuestionRow[];
+  leftOut: number;
+}
+
+/**
+ * What a copy by the person `decide` is for holds of a dashboard: all but
+ * the questions that belong to it and that they may not see, and the cards
+ * that show one. A question built on another reads what that one reads, so
+ * one that comes along is never built on one left out.
+ */
+async function copiedBy(
   services: Services,
   tx: Executor,
-  actor: Actor & { subject: UserSubject },
-  source: DashboardRow,
-  input: CopyInput,
-): Promise<DashboardRow> {
-  const userId = actor.subject.userId;
-  const now = services.clock.now();
-  const written = { createdBy: userId, updatedBy: userId, createdAt: now, updatedAt: now };
+  decide: AccessChecker,
+  dashboardId: string,
+): Promise<Copied> {
   const tabs = await tx
     .select()
     .from(dashboardTabs)
-    .where(eq(dashboardTabs.dashboardId, source.id))
+    .where(eq(dashboardTabs.dashboardId, dashboardId))
     .orderBy(asc(dashboardTabs.position));
-  const cards = await tx
+  const stored = await tx
     .select()
     .from(dashboardCards)
-    .where(eq(dashboardCards.dashboardId, source.id))
+    .where(eq(dashboardCards.dashboardId, dashboardId))
     .orderBy(asc(dashboardCards.y), asc(dashboardCards.x), asc(dashboardCards.id));
-  const own = await ownQuestions(tx, source.id, [
-    ...new Set(cards.flatMap((card) => (card.questionId === null ? [] : [card.questionId]))),
+  const all = await ownQuestions(tx, dashboardId, [
+    ...new Set(stored.flatMap((card) => (card.questionId === null ? [] : [card.questionId]))),
   ]);
+  const within = { db: tx, engines: services.engines };
+  const own: QuestionRow[] = [];
+  const unseen = new Set<string>();
+  for (const question of all) {
+    if (await canSeeQuestion(within, decide, question)) own.push(question);
+    else unseen.add(question.id);
+  }
+  const cards = stored.filter((card) => card.questionId === null || !unseen.has(card.questionId));
+  return { tabs, cards, own, leftOut: stored.length - cards.length };
+}
+
+/** Writes the copy of `source`, decided and held still by its caller. */
+async function writeCopy(
+  services: Services,
+  tx: Executor,
+  decide: AccessChecker,
+  actor: Actor & { subject: UserSubject },
+  source: DashboardRow,
+  input: CopyInput,
+): Promise<{ copy: DashboardRow; leftOut: number }> {
+  const userId = actor.subject.userId;
+  const now = services.clock.now();
+  /** What every row made here has: nobody's work before the copier's, and not in the trash. */
+  const made = {
+    revision: 1,
+    createdBy: userId,
+    updatedBy: userId,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    archivedBy: null,
+  };
+  const { tabs, cards, own, leftOut } = await copiedBy(services, tx, decide, source.id);
 
   const id = newId(now.getTime());
   const idsFor = (rows: readonly { id: string }[]) =>
@@ -156,57 +218,70 @@ async function writeCopy(
   // What a row of the first one names, as the copy names it: what was not copied stays itself.
   const inCopy = (ids: ReadonlyMap<string, string>, named: string) => ids.get(named) ?? named;
 
-  const [copy] = await tx
-    .insert(dashboards)
-    .values({
-      id,
-      collectionId: input.collectionId,
-      name: input.name,
-      sortKey: nameSortKey(input.name),
-      description: input.description === undefined ? source.description : input.description,
-      // A filter's id is its document's own, so the wires that name it keep.
-      parameters: source.parameters,
-      revision: 1,
-      ...written,
-    })
-    .returning();
+  const copy: DashboardRow = {
+    id,
+    collectionId: input.collectionId,
+    name: input.name,
+    sortKey: nameSortKey(input.name),
+    description: input.description === undefined ? source.description : input.description,
+    // A filter's id is its document's own, so the wires that name it keep.
+    parameters: source.parameters,
+    ...made,
+  };
+  await tx.insert(dashboards).values(copy);
   if (tabs.length > 0) {
-    await tx
-      .insert(dashboardTabs)
-      .values(tabs.map((tab) => ({ ...tab, id: inCopy(tabIds, tab.id), dashboardId: id })));
+    await tx.insert(dashboardTabs).values(
+      tabs.map(
+        (tab): TabRow => ({
+          id: inCopy(tabIds, tab.id),
+          dashboardId: id,
+          name: tab.name,
+          position: tab.position,
+        }),
+      ),
+    );
   }
   // Every question is there before the cards that show it, and before any is recorded: one may
   // be built on another, and its depth is worked out from the rows there are.
   const ownById = new Map(own.map((question) => [question.id, question]));
-  const copied =
-    own.length === 0
-      ? []
-      : await tx
-          .insert(questions)
-          .values(
-            own.map((question) => ({
-              ...question,
-              id: inCopy(questionIds, question.id),
-              dashboardId: id,
-              query: withQuestions(question.query, questionIds),
-              ...copiedReads(question, ownById, questionIds),
-              depth: null,
-              revision: 1,
-              ...written,
-              archivedAt: null,
-              archivedBy: null,
-            })),
-          )
-          .returning();
+  const copied = own.map(
+    (question): QuestionRow => ({
+      id: inCopy(questionIds, question.id),
+      collectionId: null,
+      dashboardId: id,
+      name: question.name,
+      sortKey: question.sortKey,
+      description: question.description,
+      datasourceId: question.datasourceId,
+      queryType: question.queryType,
+      query: withQuestions(question.query, questionIds),
+      readTables: question.readTables,
+      ...copiedReads(question, ownById, questionIds),
+      depth: null,
+      visualization: question.visualization,
+      resultColumns: question.resultColumns,
+      ...made,
+    }),
+  );
+  if (copied.length > 0) await tx.insert(questions).values(copied);
   if (cards.length > 0) {
     await tx.insert(dashboardCards).values(
-      cards.map((card) => ({
-        ...card,
-        id: inCopy(cardIds, card.id),
-        dashboardId: id,
-        tabId: card.tabId === null ? null : inCopy(tabIds, card.tabId),
-        questionId: card.questionId === null ? null : inCopy(questionIds, card.questionId),
-      })),
+      cards.map(
+        (card): CardRow => ({
+          id: inCopy(cardIds, card.id),
+          dashboardId: id,
+          tabId: card.tabId === null ? null : inCopy(tabIds, card.tabId),
+          kind: card.kind,
+          questionId: card.questionId === null ? null : inCopy(questionIds, card.questionId),
+          x: card.x,
+          y: card.y,
+          w: card.w,
+          h: card.h,
+          content: card.content,
+          overrides: card.overrides,
+          wiring: card.wiring,
+        }),
+      ),
     );
   }
 
@@ -230,7 +305,8 @@ async function writeCopy(
       cards: cards.length,
       tabs: tabs.length,
       questions: copied.map((question) => question.id),
+      leftOut,
     },
   });
-  return copy!;
+  return { copy, leftOut };
 }

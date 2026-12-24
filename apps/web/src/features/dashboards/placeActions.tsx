@@ -19,11 +19,21 @@ import { NewDashboardDialog, type StartChoice } from "./NewDashboardDialog.tsx";
 /** A saved dashboard, as what is done with the whole of it needs it. */
 export type PlacedDashboard = Pick<
   Dashboard,
-  "id" | "name" | "description" | "collectionId" | "archived"
+  "id" | "name" | "description" | "collectionId" | "archived" | "cards"
 > & {
   revision: number;
   actions: Pick<Dashboard["actions"], "edit" | "move" | "trash">;
 };
+
+/**
+ * How many cards a copy of the dashboard leaves out, as the server said of
+ * each when it was read: those of its own questions the person may not see.
+ */
+const leftOutOf = ({ cards }: Pick<Dashboard, "cards">): number =>
+  cards.filter(
+    (card) =>
+      card.kind === "question" && !card.question.available && card.question.ownedByDashboard,
+  ).length;
 
 /** Shows a dashboard as a change of it answered; one the person sees no more is asked for again. */
 export function showChanged(queryClient: QueryClient, changed: ChangedDashboard): void {
@@ -89,10 +99,10 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
           .fetchQuery({ ...readOf(of.id), staleTime: 0 })
           .catch(() => null);
         if (now) {
-          const { revision, collectionId } = now;
+          const { revision, collectionId, cards } = now;
           setAsked((current) =>
             current?.of.id === of.id
-              ? { ...current, of: { ...current.of, revision, collectionId } }
+              ? { ...current, of: { ...current.of, revision, collectionId, cards } }
               : current,
           );
         }
@@ -188,25 +198,43 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
     };
   }
   if (what === "copy") {
+    const count = leftOutOf(of);
     return {
       entries,
       dialog: (
         <NewDashboardDialog
           open
           onOpenChange={onOpenChange}
-          words={{ title: t("Copy “{name}”", { name: of.name }), confirm: t("Make a copy") }}
+          words={{
+            title: t("Copy “{name}”", { name: of.name }),
+            confirm: t("Make a copy"),
+            description:
+              count > 0
+                ? t("{count} cards you can't see will not be copied.", { count })
+                : undefined,
+          }}
           collectionId={start.collectionId}
           initial={start}
-          make={(choice) =>
-            send(of, () =>
+          make={async (choice) => {
+            const { dashboard, leftOut } = await send(of, () =>
               call(dashboardRoutes.copy, {
                 params: { id: of.id },
                 body: { ...choice, revision: of.revision },
               }),
-            )
-          }
-          onCreated={(copy) => {
-            toast({ tone: "success", title: t("Created “{name}”", { name: copy.name }) });
+            );
+            // As the server left them out, which access changed since may have made another count.
+            const note =
+              leftOut > 0
+                ? t("{count} cards you can't see were not copied.", { count: leftOut })
+                : undefined;
+            return { dashboard, note };
+          }}
+          onCreated={(copy, note) => {
+            toast({
+              tone: "success",
+              title: t("Created “{name}”", { name: copy.name }),
+              description: note,
+            });
             void navigate({ to: "/dashboard/$id", params: { id: copy.id }, search: {} });
           }}
         />
