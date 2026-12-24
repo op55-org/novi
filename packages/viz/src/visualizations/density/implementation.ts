@@ -6,6 +6,7 @@ import {
   category,
   colorbar,
   contour,
+  estimateText,
   heatmap,
   hexbin,
   table,
@@ -267,7 +268,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
       ...baseOptions(input, settings),
       fields: [...input.fields, ...drawn.rules],
       marks: drawn.marks,
-      ...(settings.shape === "contours" ? { guides: [levelsKey(input, value)] } : {}),
+      ...keyOf(input, value),
       x: {
         ...axisTitle(settings.xTitle, context),
         ...(xFormat ? { format: xFormat } : {}),
@@ -330,22 +331,43 @@ const smoothedLabel = (input: BuildInput<DensitySettings>, value: VizColumn | un
 /** Pixels high a drawing is at least for its key to have a title over it. */
 const TITLED_HEIGHT = 220;
 
+/** Pixels high a drawing is at least for its key to lie above it; in a lower one it stands beside. */
+const KEY_ABOVE_HEIGHT = 150;
+
+/** Pixels a ramp takes in a legend's line beside its name: the ramp, its two ends written, and gaps. */
+const RAMP_LINE = 220;
+
 /**
- * The key of the contours: their colors in one bar, its ends and levels
- * under it. A legend names each band apart, in as many rows as a small
- * card has for the drawing itself.
+ * The key of the colors as one bar with its amounts along it, where a
+ * legend would not do: contours, whose bands it names each apart, in as
+ * many rows as a small card has for the drawing itself; and cells of a
+ * drawing narrower than a ramp's one line, which it cuts at the edge.
  */
-function levelsKey(input: BuildInput<DensitySettings>, value: VizColumn | undefined) {
-  const format = value && valueAxisFormat([value], input.settings.columns, input.stats);
-  return colorbar({
-    scale: { mark: "contours", channel: "color" },
-    place: { side: "top" },
-    length: Math.min(240, Math.round(input.context.width * 0.6)),
-    thickness: 8,
-    labels: { overlap: "hide" },
-    ...(format ? { format } : {}),
-    ...(input.context.height >= TITLED_HEIGHT ? { title: smoothedLabel(input, value) } : {}),
-  });
+function keyOf(
+  input: BuildInput<DensitySettings>,
+  value: VizColumn | undefined,
+): Pick<ChartConfig, "guides"> {
+  const { settings, context, stats } = input;
+  const contours = settings.shape === "contours";
+  const name = contours ? smoothedLabel(input, value) : amountLabel(input, value);
+  if (!contours && estimateText(name, "12px sans-serif") + RAMP_LINE <= context.width) return {};
+  const format = value && valueAxisFormat([value], settings.columns, stats);
+  const above = context.height >= KEY_ABOVE_HEIGHT;
+  return {
+    guides: [
+      colorbar({
+        scale: { mark: contours ? "contours" : "cells", channel: "color" },
+        place: { side: above ? "top" : "right" },
+        length: above
+          ? Math.min(240, Math.round(context.width * 0.6))
+          : Math.round(context.height * 0.6),
+        thickness: 8,
+        labels: { overlap: "hide" },
+        ...(format ? { format } : {}),
+        ...(context.height >= TITLED_HEIGHT ? { title: name } : {}),
+      }),
+    ],
+  };
 }
 
 /** An end of the ramp so far off that every amount drawn takes the color at its start. */
