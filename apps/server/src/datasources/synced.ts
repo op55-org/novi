@@ -342,9 +342,8 @@ async function recordEnd(
 
 /** What a sync has, once it holds the claim. */
 interface Taken {
-  row: typeof syncedCopies.$inferSelect;
-  /** The working copy it goes on with (renamed to its own name), or null to begin one. */
-  working: Working | null;
+  /** The copy's row, its working copy the one to go on with (renamed to its own name) or null. */
+  row: CopyRow;
   /** The application database's clock when it took the claim. */
   databaseNow: Date;
   /** Passes in a row before this one that left no outcome (`synced_copies.unended_passes`). */
@@ -391,7 +390,7 @@ async function takeClaim(
       .update(dataSources)
       .set({ syncStatus: "running", syncStartedAt: began })
       .where(eq(dataSources.id, datasourceId));
-    return { row: { ...row, claim, working }, working, databaseNow: now, unended };
+    return { row: { ...row, claim, working }, databaseNow: now, unended };
   });
 }
 
@@ -459,20 +458,17 @@ export async function syncCopy(
     files: kind.managedFiles === true,
     trace: null,
     held: [],
+    rows: 0,
+    requests: 0,
   };
   if (taken.unended >= MAX_UNENDED_PASSES) return stoppedServers(run, taken);
-  let rows = 0;
-  let requests = 0;
   let outcome: CopyOutcome;
   try {
-    outcome = await syncHeld(run, kind, config, scope, taken, options, (counts) => {
-      rows = counts.rows;
-      requests = counts.requests;
-    });
+    outcome = await syncHeld(run, kind, config, scope, taken, options);
   } catch (error) {
     const failure: Failure =
       error instanceof SyncFailure ? error.failure : { error, discard: false };
-    const recorded = await fail(run, rows, requests, failure);
+    const recorded = await fail(run, failure);
     // One the next pass would meet again ends the round; the queue does not try it again.
     throw failure.discard ? new WouldRepeat(recorded) : recorded;
   }
@@ -535,6 +531,9 @@ interface Run {
   trace: ServiceTrace | null;
   /** Values its kind holds that are as secret as the form's (`SyncedContext.heldSecret`). */
   held: string[];
+  /** Rows of the copy as this pass has it, and the requests this pass made so far. */
+  rows: number;
+  requests: number;
 }
 
 /** The sync, once its claim is taken: everything that may fail goes to `fail` through its caller. */
@@ -545,7 +544,6 @@ async function syncHeld(
   scope: Json,
   taken: Taken,
   options: { jobId: string; signal: AbortSignal; budgetMs?: number },
-  counted: (counts: { rows: number; requests: number }) => void,
 ): Promise<CopyOutcome> {
   const { services, datasourceId, claim, folder } = run;
   const row = taken.row;
@@ -596,7 +594,7 @@ async function syncHeld(
 
   // The working copy of this round: gone on with only for what it was begun for (its scope), and
   // with what it was begun with (the source's sign-in and settings but those that read alike).
-  let working = taken.working;
+  let working = row.working;
   if (working !== null && (!same(working.scope, scope) || working.settings !== run.settings)) {
     if (same(working.scope, scope)) {
       note ??=
@@ -623,7 +621,7 @@ async function syncHeld(
         .set({ working: fresh, updatedAt: services.clock.now() })
         .where(eq(syncedCopies.datasourceId, datasourceId)),
     );
-    if (recorded === null) throw lostClaim();
+    if (recorded === null) throw lostClaim;
     return fresh;
   };
   if (working === null) working = await begin();
@@ -634,7 +632,7 @@ async function syncHeld(
   // A round that began more than a day ago ends here.
   const roundAge = taken.databaseNow.getTime() - Date.parse(working.roundStartedAt ?? "");
   if (roundAge >= SYNC_ROUND_MS) {
-    return endRound(run, working, row.asOf, "too-old", 0);
+    return endRound(run, working, row.asOf, "too-old");
   }
 
   const limitBytes = await copyLimitBytes(services, datasourceId);
@@ -668,7 +666,6 @@ async function syncHeld(
   }
   const ours = working;
 
-  let requests = 0;
   const stop = new AbortController();
   const signal = AbortSignal.any([options.signal, stop.signal]);
   let latest: { table: string | null; tablesRead: number; rows: number } = {
@@ -692,7 +689,7 @@ async function syncHeld(
           if (inputs) await reportFileRows(tx, inputs, latest.rows);
           return { stopJobId: current.stopJobId };
         });
-        if (state === null) stop.abort(lostClaim());
+        if (state === null) stop.abort(lostClaim);
         else if (state.stopJobId === options.jobId) stop.abort();
       })
       .catch(() => undefined);
@@ -713,7 +710,10 @@ async function syncHeld(
   let connection: Awaited<ReturnType<SyncedKind["connect"]>>;
   const watched = watchService(
     services.connections.service({
-      onRequest: () => counted({ rows: copy.rows, requests: ++requests }),
+      onRequest: () => {
+        run.rows = copy.rows;
+        run.requests += 1;
+      },
     }),
   );
   run.trace = watched.trace;
@@ -735,7 +735,7 @@ async function syncHeld(
       until: Date.now() + (options.budgetMs ?? COPY_PASS_MS),
       progress: (progress) => {
         latest = progress;
-        counted({ rows: progress.rows, requests });
+        run.rows = progress.rows;
       },
       check: () => checkRoom(folder, ours.file, limitBytes),
     });
@@ -743,30 +743,26 @@ async function syncHeld(
     await closeAll();
     await connection.close().catch(() => undefined);
     // A sync that lost its claim stops however its pull ended, and records nothing.
-    if (stop.signal.aborted && stop.signal.reason === lostReason) return lost(run);
+    if (stop.signal.reason === lostClaim) return lost(run);
     throw new SyncFailure({ error, discard: discards(error) });
   }
   await unwatch();
   await connection.close().catch(() => undefined);
-  counted({ rows: end.rows, requests });
-  if (stop.signal.aborted && isNoviError(stop.signal.reason) && stop.signal.reason === lostReason) {
+  run.rows = end.rows;
+  if (stop.signal.reason === lostClaim) {
     await copy.close();
     return lost(run);
   }
   const now = services.clock.now();
-  const ran = { rows: end.rows, requests, ...(note ? { note } : {}) };
+  const ran = { rows: end.rows, requests: run.requests, ...(note ? { note } : {}) };
+  /** The working copy as the next sync takes it, with what this pass asked of the service. */
+  const left = { ...ours, requests: ours.requests + run.requests };
 
   if (!end.finished) {
     await copy.close();
     // A pass that wrote nothing and ended no pull, for no reason but its time: the round is stuck.
     if (end.stoppedBy === "time-limit" && end.batches === 0 && end.pullsEnded === 0) {
-      return endRound(
-        run,
-        { ...ours, requests: ours.requests + requests },
-        row.asOf,
-        "no-progress",
-        requests,
-      );
+      return endRound(run, ours, row.asOf, "no-progress");
     }
     const requested = end.stoppedBy === "stopped" && stop.signal.aborted;
     if (requested && run.files)
@@ -792,14 +788,14 @@ async function syncHeld(
         ran: { ...ran, outcome: end.stoppedBy === "throttled" ? "waiting" : "stopped" },
         waitUntil,
       },
-      async () => ({ ...ours, requests: ours.requests + requests }),
+      async () => left,
     );
     if (!recorded) return lost(run);
     services.logger.info("A synced source's sync stopped before it read everything.", {
       datasourceId,
       stoppedBy: requested ? "requested" : end.stoppedBy,
       rowCount: end.rows,
-      requests,
+      requests: run.requests,
     });
     return "unfinished";
   }
@@ -808,7 +804,7 @@ async function syncHeld(
   // and its job is still its own.
   if (signal.aborted) {
     await copy.close();
-    return letGo(run, ours, requests, row.asOf);
+    return letGo(run, left, row.asOf);
   }
   const marks = await copy.marks();
   const declaration = { ...(await copy.finish()), release: RELEASE };
@@ -862,7 +858,7 @@ async function syncHeld(
             },
             lastRun: recordOf(run, now, {
               ...ran,
-              requests: ours.requests + requests,
+              requests: left.requests,
               outcome: "published",
             }),
             stopJobId: clearStopOf(options.jobId),
@@ -898,25 +894,24 @@ async function syncHeld(
   }
   if (!published) {
     await putBack();
-    return letGo(run, ours, requests, row.asOf);
+    return letGo(run, left, row.asOf);
   }
   await services.connections.invalidate(datasourceId);
   services.logger.info("Published a synced source's copy.", {
     datasourceId,
     generation,
     rowCount: end.rows,
-    requests: ours.requests + requests,
+    requests: left.requests,
     bytes,
   });
   return "published";
 }
 
 /** What a pass's signal aborts with when its claim was taken by another sync. */
-const lostReason = new NoviError(
+const lostClaim = new NoviError(
   "unavailable",
   "Another sync of this data source took over from this one.",
 );
-const lostClaim = () => lostReason;
 
 /**
  * A sync that lost its claim: it writes nothing more, and leaves its
@@ -936,12 +931,7 @@ function lost(run: Run): CopyOutcome {
  * server is stopping): if it still holds the claim, it lets it go, keeping
  * its working copy for the next sync; otherwise it records nothing.
  */
-async function letGo(
-  run: Run,
-  working: Working,
-  requests: number,
-  asOf: Date | null,
-): Promise<CopyOutcome> {
+async function letGo(run: Run, working: Working, asOf: Date | null): Promise<CopyOutcome> {
   const recorded = await recordEnd(
     run,
     {
@@ -949,7 +939,7 @@ async function letGo(
       status: "incomplete",
       words: `The sync was stopped before it could publish. ${asOf === null ? "There is no copy to read yet." : "Questions read the copy before."} The next sync goes on.`,
     },
-    async () => ({ ...working, requests: working.requests + requests }),
+    async () => working,
   ).catch(() => false);
   return recorded ? "unfinished" : lost(run);
 }
@@ -1077,7 +1067,6 @@ async function endRound(
   working: Working,
   asOf: Date | null,
   why: "too-old" | "no-progress",
-  requests: number,
 ): Promise<CopyOutcome> {
   const { services, datasourceId, folder } = run;
   const words = unfinishedWords(why, asOf);
@@ -1088,7 +1077,7 @@ async function endRound(
       status: "unfinished",
       words,
       progress: null,
-      ran: { rows: 0, requests, outcome: "unfinished" },
+      ran: { rows: 0, requests: run.requests, outcome: "unfinished" },
     },
     async (tx) => {
       if (run.files) await failFiles(tx, datasourceId, words);
@@ -1152,8 +1141,8 @@ function stoppedWords(
  * returns the error to throw. Its words are a person's to read: the form's
  * secrets are taken out of them and their length bounded.
  */
-async function fail(run: Run, rows: number, requests: number, failure: Failure): Promise<unknown> {
-  const { services, datasourceId, folder } = run;
+async function fail(run: Run, failure: Failure): Promise<unknown> {
+  const { services, datasourceId, folder, rows, requests } = run;
   const { error } = failure;
   const now = services.clock.now();
   // The service's words may echo a secret of the form's or the kind's: what is kept, logged, or
