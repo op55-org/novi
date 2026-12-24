@@ -11,6 +11,7 @@ import { heatmap } from "./visualizations/heatmap/definition.ts";
 import { histogram } from "./visualizations/histogram/definition.ts";
 import { line } from "./visualizations/line/definition.ts";
 import { map } from "./visualizations/map/definition.ts";
+import { network } from "./visualizations/network/definition.ts";
 import { number } from "./visualizations/number/definition.ts";
 import { pie } from "./visualizations/pie/definition.ts";
 import { pivot } from "./visualizations/pivot/definition.ts";
@@ -57,6 +58,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   sankey,
   violin,
   density,
+  network,
   radar,
   candlestick,
   map,

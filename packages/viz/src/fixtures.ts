@@ -664,6 +664,41 @@ export function ordersByChannelAndCategory(): ResultSet {
   );
 }
 
+/** Items moved from shop to shop: both ways between some, and to one that sends none on. */
+export function itemsBetweenShops(): ResultSet {
+  const moves: [string, string, number][] = [
+    ["Podgorica", "Budva", 940],
+    ["Podgorica", "Kotor", 610],
+    ["Podgorica", "Nikšić", 720],
+    ["Podgorica", "Bar", 480],
+    ["Budva", "Podgorica", 260],
+    ["Budva", "Kotor", 190],
+    ["Budva", "Cetinje", 120],
+    ["Kotor", "Herceg Novi", 330],
+    ["Kotor", "Budva", 150],
+    ["Kotor", "Tivat", 270],
+    ["Nikšić", "Podgorica", 310],
+    ["Nikšić", "Plužine", 90],
+    ["Bar", "Ulcinj", 240],
+    ["Bar", "Budva", 110],
+    ["Tivat", "Herceg Novi", 80],
+  ];
+  return makeResult(
+    [
+      { name: "from_shop", displayName: "From shop", baseType: "string" },
+      { name: "to_shop", displayName: "To shop", baseType: "string" },
+      {
+        name: "sum_items",
+        displayName: "Items moved",
+        baseType: "integer",
+        kind: "aggregation",
+        additive: true,
+      },
+    ],
+    moves,
+  );
+}
+
 /**
  * The latest order and the first product title sold by channel and
  * category: measures that are a time and a text, not numbers. Email never

@@ -72,8 +72,9 @@ interface Item {
   /** An item of every row sharing its `itemKey` value: no one row's, however many share it. */
   keyed?: boolean | undefined;
   /**
-   * A Sankey node, the flows in and out of it, or a hexagon, the rows near
-   * its center: no grouping says which, so a click names nothing.
+   * A Sankey node, the flows in and out of it; a hexagon, the rows near
+   * its center; or a link of rows both ways: no grouping says which, so a
+   * click names nothing.
    */
   node?: boolean | undefined;
 }
@@ -152,6 +153,10 @@ export function chartClickFaults(
       }
       const axis = largestOn.get(axisOf(mark.spec)) ?? 0;
       faults.push(...listedFaults(drawing, mark, index, binned, own, result, plot, cutOff, axis));
+      const nodes = listed.items.filter((item) => item.markId === id && item.rowTable === "nodes");
+      if (mark.spec.type === "graph") {
+        faults.push(...nodeFaults(drawing, mark, index, nodes, result));
+      }
       continue;
     }
     if (items === undefined) continue;
@@ -176,6 +181,80 @@ export function chartClickFaults(
       );
     }
   }
+  return faults;
+}
+
+/**
+ * Faults of the things a network draws (`nodes`, as Herceg lists them) and
+ * of the clicks on them: each thing the rows drawn name is there once and
+ * no other, and stands for the rows that start from it, or where none
+ * does, for those that end there.
+ */
+function nodeFaults(
+  drawing: ChartDrawing,
+  mark: DataMark,
+  index: number,
+  nodes: readonly DrawnItem[],
+  result: ResultSet,
+): string[] {
+  const { spec, table } = mark;
+  const id = String(spec.id);
+  const from = fieldOf(spec, "source") ?? "";
+  const to = fieldOf(spec, "target") ?? "";
+  const built = drawing.options.marks[index] as unknown as { nodes?: DataMark["table"] };
+  const named = built.nodes;
+  if (named === undefined) return [`${id} hands Herceg no table of its things`];
+  const starts = new Set<string>();
+  const ends = new Set<string>();
+  for (let row = 0; row < table.length; row++) {
+    starts.add(tableKey(table, from, row));
+    ends.add(tableKey(table, to, row));
+  }
+  // A row from a thing to itself names it, though its link is not drawn.
+  const loops = new Set<string>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const start = valueIn(result, from, row);
+    if (start !== null && start === valueIn(result, to, row)) loops.add(resultKey(start));
+  }
+  const column = String(spec.node);
+  const drawn = nodes.map((node) => tableKey(named, column, node.rows[0] ?? -1));
+  const expected = new Set([...starts, ...ends].filter((name) => name !== NONE));
+  const missing = [...expected].filter((name) => !drawn.includes(name));
+  const strays = drawn.filter((name) => !expected.has(name) && !loops.has(name));
+  const faults: string[] = [];
+  if (missing.length > 0) faults.push(`${id} draws no thing for ${missing.slice(0, 3).join(", ")}`);
+  if (strays.length > 0) faults.push(`${id} draws ${strays.slice(0, 3).join(", ")}, in no row drawn`);
+  if (new Set(drawn).size !== drawn.length) faults.push(`${id} draws a thing twice`);
+  let wrong = 0;
+  let first: string | undefined;
+  nodes.forEach((node, at) => {
+    const name = drawn[at] ?? NONE;
+    const target = {
+      kind: "item",
+      mark: index,
+      markId: id,
+      item: node.key,
+      row: node.row,
+      panel: node.panel,
+      box: node.box,
+      provenance: { groups: [], condition: null, source: undefined },
+      rows: () => ({ table: named, positions: Uint32Array.from(node.rows) }),
+    } as unknown as ItemTarget;
+    const clicked = clickedValues({ target }, { result, drawing });
+    const field = starts.has(name) || loops.has(name) ? from : to;
+    const [only] = clicked;
+    if (
+      clicked.length !== 1 ||
+      only === undefined ||
+      only.column !== field ||
+      !("value" in only) ||
+      resultKey(only.value) !== name
+    ) {
+      wrong++;
+      first ??= `${name}: ${written(clicked)}`;
+    }
+  });
+  if (wrong > 0) faults.push(`${wrong} clicks on things of ${id} name other rows (${first})`);
   return faults;
 }
 
@@ -730,6 +809,32 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
         })),
       ];
     }
+    case "graph": {
+      // A link: the rows from one thing to another, or without arrows, the
+      // rows either way. The things are clicked apart (`nodeFaults`).
+      const from = fieldOf(spec, "source");
+      const to = fieldOf(spec, "target");
+      if (!own(from) || !own(to)) return [];
+      const links = new Map<string, { positions: number[]; ways: Set<string> }>();
+      for (let row = 0; row < table.length; row++) {
+        const ends = [tableKey(table, from, row), tableKey(table, to, row)];
+        if (ends.includes(NONE) || ends[0] === ends[1]) continue;
+        if (own(value) && !((table.numbers(value)[row] ?? Number.NaN) > 0)) continue;
+        const way = JSON.stringify(ends);
+        const key = spec.directed === true ? way : JSON.stringify([...ends].sort());
+        const link = links.get(key) ?? { positions: [], ways: new Set() };
+        link.positions.push(row);
+        link.ways.add(way);
+        links.set(key, link);
+      }
+      // One of rows both ways: no grouping says which, so a click names nothing.
+      return [...links.values()].map(({ positions, ways }) => ({
+        fields: [from, to],
+        positions,
+        groups: [],
+        node: ways.size > 1,
+      }));
+    }
     case "waterfall": {
       // A step's body for each row the mark is handed, a total's too,
       // whose amount Herceg ignores (its guide, "Marks", Waterfalls: a
@@ -1094,6 +1199,7 @@ function valueFieldsOf(spec: Spec): string[] {
     case "treemap":
     case "sunburst":
     case "sankey":
+    case "graph":
     case "radar":
     case "gauge":
       return fieldsOf(spec, "value");

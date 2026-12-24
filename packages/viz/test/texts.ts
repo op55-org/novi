@@ -671,7 +671,7 @@ export function tooltipFaults(
  * what Herceg reckons of rows itself (a box's median, quartiles, and
  * whiskers, a bin's count, a hexagon's center) lies within the rows'
  * extent, or counts no more rows than there are; what hexagons add up,
- * within all their rows' total.
+ * and a network's things of their links, within all the rows' total.
  */
 function titleNumberFaults(
   marks: readonly DataMark[],
@@ -703,7 +703,7 @@ function titleNumberFaults(
     }
   }
   const reckoned = marks.some(({ spec }) =>
-    ["boxplot", "violin", "histogram", "hexbin"].includes(String(spec.type)),
+    ["boxplot", "violin", "histogram", "hexbin", "graph"].includes(String(spec.type)),
   );
   for (const { spec } of marks) {
     for (const end of [spec.min, spec.max]) if (typeof end === "number") ends.push(end);
@@ -771,7 +771,8 @@ function titleNumberFaults(
     0,
     ...rowValues,
     ...marks.flatMap(({ spec }) => {
-      const added = aggregatedField(spec);
+      const added =
+        spec.type === "graph" ? knownField(result, fieldOf(spec, "value")) : aggregatedField(spec);
       return added === undefined ? [] : [Number(rowSum(result, added, everyRow(result)) ?? 0)];
     }),
   );
@@ -852,6 +853,10 @@ function groupTotals(
   }
   return [...totals.values()];
 }
+
+/** A field that is a column of the result. */
+const knownField = (result: ResultSet, field: string | undefined) =>
+  columnNamed(result.columns, field)?.name;
 
 /** Every row of a result. */
 const everyRow = (result: ResultSet) => Array.from({ length: result.rowCount }, (_, row) => row);

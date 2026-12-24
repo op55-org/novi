@@ -524,6 +524,50 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { colorScale: "log" },
   },
   {
+    source: "{count} rows are not shown: their links are not among the {limit} widest.",
+    where: "beside",
+    type: "network",
+    // Every pair of 24 places, 552 links, of which 500 are drawn.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        Array.from({ length: 24 * 24 }, (_, at) => [
+          `P${Math.floor(at / 24)}`,
+          `P${at % 24}`,
+          at + 1,
+        ]).filter(([from, to]) => from !== to),
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows link something to itself and are not shown.",
+    where: "beside",
+    type: "network",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "B", 3],
+          ["B", "B", 2],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no {column}: what they name is drawn with no link.",
+    where: "beside",
+    type: "network",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "B", 3],
+          ["C", null, 2],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "Hexagons need rows; the question's bins are drawn as squares.",
     where: "beside",
     type: "density",

@@ -177,6 +177,7 @@ describe("pickers that may not share a column", () => {
     { type: "pivot", a: "rows", b: "pivot", result: fixtures.revenueByCategoryAndStatus },
     { type: "heatmap", a: "x", b: "y", result: fixtures.ordersByWeekdayAndHour },
     { type: "sankey", a: "source", b: "target", result: fixtures.revenueByCategoryAndStatus },
+    { type: "network", a: "source", b: "target", result: fixtures.revenueByCategoryAndStatus },
     { type: "radar", a: "spokes", b: "series", result: fixtures.revenueByCategoryAndStatus },
     { type: "scatter", a: "x", b: "size", result: fixtures.customersByCity },
     { type: "scatter", a: "y", b: "size", result: fixtures.customersByCity },

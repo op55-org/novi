@@ -5091,7 +5091,7 @@ worse than no chart.
 
 | Case | Rule |
 | --- | --- |
-| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. |
+| A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. A network alone draws no empty group: a link to nothing is no link, and one "(empty)" node would tie together things that have nothing in common. |
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
@@ -5110,6 +5110,7 @@ How each visualization draws a missing measure:
 | Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
 | Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
+| Network | No link, counted. A row that names one thing and nothing at the other end draws the thing alone, and is said |
 | Scatter, map | No point (a missing size too), counted |
 | Heatmap | An empty cell |
 | Radar | No vertex: the outline breaks |
@@ -5159,7 +5160,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap, violin, density |
-| Flow and other | Sankey, radar, candlestick, map of points |
+| Flow and other | Sankey, network, radar, candlestick, map of points |
 
 **A waterfall** carries a running total along the steps of one grouping
 in the result's order (a time or a number named as its column writes
@@ -5210,6 +5211,28 @@ measure of them adds up to, as cells colored by their amount.
   reads and clicks.
 - Colors run from nothing to the largest amount, or by logarithms from the
   least, as a heatmap's do.
+
+**A network** draws the names of two groupings as things and each pair in
+a row as a link between them (Herceg's `graph`), as wide as a measure
+adds up to, or as the pair has rows. A name in both groupings is one
+thing.
+
+- With arrows, a link each way between two things is two, bowed apart.
+  Without, it is one, and where its rows run both ways a click on it names
+  nothing.
+- A link from a thing to itself is not drawn, and is counted; the thing is
+  drawn. A row that names one thing alone draws it with no link.
+- The 500 widest links are drawn, and a notice counts the rows of the
+  others. For a larger network, filter the question, or group its things
+  into fewer.
+- A click on a link stands for its two ends, and on a thing for the rows
+  that start from it, or where none does, for those that end there: no
+  filter says "either end".
+- Things stand by their links, around a circle, or in layers from start to
+  end. It zooms where it is drawn at 360 by 220 pixels or more; in a
+  smaller card a swipe scrolls the page.
+- It is offered under a Sankey, which reads better where nothing flows
+  back, and never drawn automatically.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'

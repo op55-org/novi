@@ -263,6 +263,18 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       cycles(table, source, target, shown);
       break;
     }
+    case "graph": {
+      const source = fieldOf(spec, "source");
+      const target = fieldOf(spec, "target");
+      const value = fieldOf(spec, "value");
+      if (source === undefined || target === undefined) break;
+      // A row joins the things it names; one that names a single thing
+      // draws it alone. Herceg draws no link from a thing to itself.
+      each((row) => placed(table, source, row) || placed(table, target, row));
+      each((row) => String(table.value(source, row)) !== String(table.value(target, row)));
+      if (value !== undefined) each((row) => amount(table, value, row, true));
+      break;
+    }
     case "histogram": {
       const x = fieldOf(spec, "x");
       const weight = fieldOf(spec, "weight");

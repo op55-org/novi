@@ -147,6 +147,8 @@ export const MARK_KINDS: Readonly<Record<string, true | string>> = {
     "A violin's outline is a density Herceg estimates of its rows; its own test holds it to one worked out apart.",
   hexbin:
     "A hexagon holds the rows nearest its center, which the clicks read; its own test holds their number to one worked out apart.",
+  graph:
+    "Things stand where a layout puts them, which the reader does not work out; the items Herceg lists say who is linked to whom, and by which rows.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
   radar: "A radar's points lie on spokes about a center the reader does not yet find.",
   geopoint: "Points stand on a projection of the earth the reader does not invert.",

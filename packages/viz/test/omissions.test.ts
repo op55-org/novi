@@ -15,6 +15,8 @@ import { SIZE } from "./read.ts";
 export const UNREPORTED: Readonly<Record<string, string>> = {
   gauge:
     "A dial shows its one value: the suite counts the first row as shown and the rest as said.",
+  network:
+    "Herceg says what it leaves out of a network in its description alone: the suite counts a row as shown where it names two things, or one with no link.",
 };
 
 describe("Herceg's account of what it left out", () => {

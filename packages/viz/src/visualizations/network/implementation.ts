@@ -1,0 +1,335 @@
+import { type ChartConfig, category, type ColumnInput, encodedCategory, graph, table } from "herceg";
+import type { FieldRule } from "herceg/fields";
+import { layoutAmounts } from "../../charts/amounts.ts";
+import { baseOptions, isSmall, requireColumn } from "../../charts/common.ts";
+import {
+  defaultMeasure,
+  isNameGrouping,
+  isPartMeasure,
+  requireAdditive,
+} from "../../charts/parts.ts";
+import { fromValue } from "../../click.ts";
+import { columnNamed, type VizColumn } from "../../columns.ts";
+import type { BuildInput, ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { formatOf } from "../../fields.ts";
+import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
+import {
+  type CommonSettings,
+  columnsSection,
+  readCommon,
+  SettingsReader,
+  titleSection,
+} from "../../settings.ts";
+import { EMPTY, type HercegTable, keyText, MARK } from "../../table.ts";
+import { wordsOf } from "../../words.ts";
+
+export interface NetworkSettings extends CommonSettings {
+  /** The grouping links start from. */
+  source: string | null;
+  /** The grouping they go to: a name in both is one thing. */
+  target: string | null;
+  /** What a link's width adds up: a measure; null counts its rows. */
+  value: string | null;
+  /** Arrows from a link's start to its end; without, links both ways between two things are one. */
+  arrows: boolean;
+  /** Things as large as their links add up to; else all alike. */
+  sized: boolean;
+  labels: boolean;
+  /** Things placed near what they link to, around a circle, or in layers from start to end. */
+  layout: "links" | "circle" | "layers";
+}
+
+/**
+ * The most links drawn. A page's width of them is still a shape to follow;
+ * past it they cover one another and the things they join.
+ */
+export const MOST_LINKS = 500;
+
+const LAYOUTS = { links: "force", circle: "circular", layers: "layered" } as const;
+
+export const implementation: VisualizationImplementation<NetworkSettings> = {
+  panel: {
+    sections: [
+      {
+        title: "Data",
+        controls: [
+          {
+            kind: "column",
+            key: "source",
+            label: "From",
+            accepts: { role: "dimension", families: ["string", "boolean"] },
+            min: 1,
+            max: 1,
+          },
+          {
+            kind: "column",
+            key: "target",
+            label: "To",
+            accepts: { role: "dimension", families: ["string", "boolean"] },
+            min: 1,
+            max: 1,
+            apartFrom: ["source"],
+          },
+          {
+            kind: "column",
+            key: "value",
+            label: "Width",
+            help: "Empty counts rows.",
+            accepts: { role: "measure", families: ["number"], additive: true },
+            min: 0,
+            max: 1,
+          },
+        ],
+      },
+      {
+        title: "Display",
+        controls: [
+          {
+            kind: "choice",
+            key: "layout",
+            label: "Layout",
+            options: [
+              { value: "links", label: "By links" },
+              { value: "circle", label: "In a circle" },
+              { value: "layers", label: "In layers" },
+            ],
+          },
+          { kind: "toggle", key: "labels", label: "Names" },
+          { kind: "toggle", key: "arrows", label: "Arrows" },
+          { kind: "toggle", key: "sized", label: "Size by links" },
+        ],
+      },
+      titleSection(),
+      columnsSection(),
+    ],
+  },
+
+  resolve(columns, _stats, stored) {
+    const reader = new SettingsReader(columns, stored, implementation.panel);
+    const names = columns.filter(isNameGrouping);
+    const first = (free: (column: VizColumn) => boolean) => names.find(free)?.name ?? null;
+    return {
+      settings: {
+        ...readCommon(reader),
+        source: reader.column("source", isNameGrouping, first),
+        target: reader.column("target", isNameGrouping, first),
+        value: reader.column("value", isPartMeasure, () => defaultMeasure(columns), true),
+        arrows: reader.boolean("arrows", true),
+        sized: reader.boolean("sized", true),
+        labels: reader.boolean("labels", true),
+        layout: reader.choice("layout", ["links", "circle", "layers"] as const, "links"),
+      },
+      issues: reader.issues,
+    };
+  },
+
+  build(input): ChartDrawing {
+    const { result, settings, context } = input;
+    const source = requireColumn(
+      result.columns,
+      settings.source,
+      "a grouping the links start from",
+    );
+    const target = requireColumn(result.columns, settings.target, "a grouping the links go to");
+    const value = columnNamed(result.columns, settings.value);
+    if (value) requireAdditive(value);
+    const issues = new IssueList(input);
+    const kept = rowsMeeting(
+      input.table,
+      value ? [{ column: value.name, need: "positive" }] : [],
+      issues,
+    );
+    const found = linksOf(input, { source, target, value }, kept, issues);
+    const width = value?.name ?? ROWS;
+    const links = keptRows(found.table, kept, [source.name, target.name, width]);
+    const names = [...found.totals.keys()];
+    const nodes = table({
+      [source.name]: category(names),
+      [SIZE]: Float64Array.from(found.totals.values()),
+    });
+    const say = wordsOf(context);
+    const format = value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
+    const fields: FieldRule[] = [
+      ...input.fields,
+      { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
+      { match: SIZE, label: say("Size"), ...(format === undefined ? {} : { format }) },
+    ];
+    if (value) {
+      fields.push(
+        ...layoutAmounts(input, issues, links, value, fields, [
+          [source.name],
+          [target.name],
+          [source.name, target.name],
+        ]),
+      );
+    }
+    const starts = new Set(found.starts);
+    const options: ChartConfig = {
+      ...baseOptions(input, settings),
+      fields,
+      legend: false,
+      marks: [
+        graph(links, {
+          id: "network",
+          source: source.name,
+          target: target.name,
+          // Links of a row each are alike: a width would say nothing.
+          ...(value !== undefined || found.repeated ? { value: width } : {}),
+          directed: settings.arrows,
+          labels: settings.labels,
+          layout: LAYOUTS[settings.layout],
+          nodes,
+          node: source.name,
+          ...(settings.sized ? { size: SIZE } : {}),
+        }),
+      ],
+      // In a small card a drag scrolls the page past it; opened large, it zooms.
+      ...(context.mode === "interactive" && !isSmall(context)
+        ? { interaction: { zoom: true } }
+        : {}),
+    };
+    return {
+      kind: "chart",
+      options,
+      series: [],
+      marks: {
+        network: {
+          table: links,
+          dimensions: [source.name, target.name],
+          measures: value ? [value.name] : [],
+          // A thing stands for the links that start from it, or where none
+          // does, for those that end there: no filter says "either". A
+          // link is read by its rows, as any item is; one of rows both
+          // ways has neither end in common, and names nothing.
+          click: (item) => {
+            const picked = item.rows?.();
+            if (picked === undefined || (picked.table as unknown) !== nodes) return undefined;
+            const name = names[picked.positions[0] ?? -1];
+            if (name === undefined) return [];
+            const column = starts.has(name) ? source : target;
+            return [fromValue(column, keyText(name), result.timeZone)];
+          },
+        },
+      },
+      truncated: result.truncated,
+      issues: issues.issues,
+    };
+  },
+};
+
+/** The fields of the links' and things' tables beside the result's: no column is named so. */
+const ROWS = `${MARK}rows`;
+const SIZE = `${MARK}size`;
+
+interface Found {
+  /** The rows' ends, none where the result has none, and the width each adds. */
+  table: HercegTable;
+  /** Each thing drawn, in the order rows first name them, and what its links add up to. */
+  totals: Map<string, number>;
+  /** The things rows start from. */
+  starts: string[];
+  /** Whether some link is of several rows. */
+  repeated: boolean;
+}
+
+/**
+ * Reads the rows flagged as drawn as links, and flags off those that are
+ * none, or are past the most there is room for, counting each: a row that
+ * names neither end; one from a thing to itself, which Herceg does not
+ * draw; and the thinnest links past `MOST_LINKS`. A row that names one end
+ * alone is no link to an "(empty)" thing, which would tie together what
+ * has nothing in common: the thing it names is drawn alone.
+ */
+function linksOf(
+  input: BuildInput<NetworkSettings>,
+  { source, target, value }: { source: VizColumn; target: VizColumn; value: VizColumn | undefined },
+  kept: Uint8Array,
+  issues: IssueList,
+): Found {
+  const from = endOf(input.table, source.name);
+  const to = endOf(input.table, target.name);
+  const widths = value ? Float64Array.from(input.table.numbers(value.name)) : new Float64Array(kept.length).fill(1);
+  const pairs = new Map<string, { total: number; rows: number[] }>();
+  // Names in the order rows first hold them, with those of no link among them.
+  const order: { name: string; pair: string | undefined }[] = [];
+  const starts: string[] = [];
+  for (let row = 0; row < kept.length; row++) {
+    if (!kept[row]) continue;
+    const a = from.nameOf(row);
+    const b = to.nameOf(row);
+    if (a !== undefined) starts.push(a);
+    if (a === undefined || b === undefined) {
+      const only = a ?? b;
+      if (only === undefined) {
+        kept[row] = 0;
+        issues.add("missing", source.name, 1);
+        continue;
+      }
+      issues.add("no-link", a === undefined ? source.name : target.name, 1);
+      order.push({ name: only, pair: undefined });
+      continue;
+    }
+    if (a === b) {
+      kept[row] = 0;
+      issues.add("loop", target.name, 1);
+      order.push({ name: a, pair: undefined });
+      continue;
+    }
+    // Without arrows, a link one way and one back are the same.
+    const ends = input.settings.arrows || a < b ? [a, b] : [b, a];
+    const key = JSON.stringify(ends);
+    const pair = pairs.get(key) ?? { total: 0, rows: [] };
+    pair.total += widths[row] ?? 0;
+    pair.rows.push(row);
+    pairs.set(key, pair);
+    order.push({ name: a, pair: key }, { name: b, pair: key });
+  }
+  if (pairs.size > MOST_LINKS) {
+    const thin = [...pairs]
+      .sort(([, one], [, other]) => other.total - one.total)
+      .slice(MOST_LINKS);
+    for (const [key, pair] of thin) {
+      pairs.delete(key);
+      for (const row of pair.rows) kept[row] = 0;
+      issues.add("thin-link", value?.name ?? target.name, pair.rows.length, {
+        words: { limit: String(MOST_LINKS) },
+      });
+    }
+  }
+  const totals = new Map<string, number>();
+  for (const { name, pair } of order) {
+    if (pair === undefined || pairs.has(pair)) totals.set(name, 0);
+  }
+  for (const [key, { total }] of pairs) {
+    for (const name of JSON.parse(key) as string[]) {
+      totals.set(name, (totals.get(name) ?? 0) + total);
+    }
+  }
+  const columns: Record<string, ColumnInput> = {
+    [source.name]: from.column,
+    [target.name]: to.column,
+    [value?.name ?? ROWS]: widths,
+  };
+  return {
+    table: table(columns, { origin: input.table }),
+    totals,
+    starts,
+    repeated: [...pairs.values()].some((pair) => pair.rows.length > 1),
+  };
+}
+
+/** One end of each row's link: its name's key, or none where the result has no value. */
+function endOf(source: HercegTable, name: string) {
+  const { codes, dictionary } = source.categories(name);
+  const empty = dictionary.indexOf(EMPTY);
+  return {
+    column: encodedCategory(
+      Int32Array.from(codes, (code) => (code === empty ? -1 : code)),
+      [...dictionary],
+    ),
+    nameOf(row: number): string | undefined {
+      const code = codes[row] ?? -1;
+      return code < 0 || code === empty ? undefined : dictionary[code];
+    },
+  };
+}
