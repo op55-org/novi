@@ -56,6 +56,10 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
       other:
         "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
     },
+  "{count} rows have a {column} that is not on the map and are not shown.": {
+    one: "{count} row has a {column} that is not on the map and is not shown.",
+    other: "{count} rows have a {column} that is not on the map and are not shown.",
+  },
   "{count} rows have a {column} that no place has and are not shown.": {
     one: "{count} row has a {column} that no place has and is not shown.",
     other: "{count} rows have a {column} that no place has and are not shown.",

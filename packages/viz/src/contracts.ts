@@ -224,6 +224,7 @@ export type DrawingIssueReason =
   | "negative"
   | "not-positive"
   | "no-place"
+  | "not-on-map"
   | "repeated"
   | "cycle"
   | "outside-range"

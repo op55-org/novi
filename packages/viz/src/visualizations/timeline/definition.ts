@@ -1,4 +1,4 @@
-import { isDimension, isTemporal, type VizColumn } from "../../columns.ts";
+import { isDimension, isNamedBy, isTemporal, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
@@ -23,17 +23,6 @@ function words(list: string): ReadonlySet<string> {
   return new Set(list.split(" "));
 }
 
-/** Whether a column's name holds one of some words: "closed_at", "Closed at", "closedAt". */
-function named(column: VizColumn, list: ReadonlySet<string>): boolean {
-  return [column.name, column.displayName].some((name) =>
-    name
-      .replace(/([a-z])([A-Z])/g, "$1 $2")
-      .toLowerCase()
-      .split(/[^\p{L}]+/u)
-      .some((word) => list.has(word)),
-  );
-}
-
 /** The two times a timeline draws from and to by default. */
 export interface Ends {
   start: VizColumn;
@@ -48,8 +37,8 @@ export interface Ends {
  */
 export function endsOf(columns: readonly VizColumn[], stats: ResultStats): Ends | undefined {
   const times = columns.filter(isTemporal);
-  const start = times.find((column) => named(column, STARTS) && !named(column, ENDS));
-  const end = times.find((column) => named(column, ENDS) && !named(column, STARTS));
+  const start = times.find((column) => isNamedBy(column, STARTS) && !isNamedBy(column, ENDS));
+  const end = times.find((column) => isNamedBy(column, ENDS) && !isNamedBy(column, STARTS));
   if (start !== undefined && end !== undefined) return { start, end, named: true };
   const least = (column: VizColumn, end: "min" | "max") => {
     const value = statsOf(stats, column.name)[end];

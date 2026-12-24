@@ -14,21 +14,28 @@ import { type Appearance, chromeColors } from "../theme.ts";
  * Earth's 1:110m, public domain), and the view of a part of it.
  */
 
+/** The countries' outlines, each with its `name`. */
+export const WORLD = world as FeatureCollection;
+
 let countries: Table<Schema> | undefined;
 
 /** The world's countries, read once: each one's `name` and its shape, `geometry`. */
 export function worldTable(): Table<Schema> {
-  countries ??= fromGeoJSON(world as FeatureCollection);
+  countries ??= fromGeoJSON(WORLD);
   return countries;
 }
 
-/** The countries as the ground of a map: a mark that stands for no row of the result. */
-export const outlines = (theme: Appearance) =>
+/**
+ * The countries as the ground of a map: a mark that stands for no row of the
+ * result. The pointer names the country under it unless `inspect` is false.
+ */
+export const outlines = (theme: Appearance, { inspect = true }: { inspect?: boolean } = {}) =>
   geoshape(worldTable(), {
     id: "countries",
     labelField: "name",
     stroke: chromeColors(theme).card,
     strokeWidth: 0.6,
+    ...(inspect ? {} : { inspect }),
   });
 
 /** The least and greatest of some degrees. */

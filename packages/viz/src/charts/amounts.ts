@@ -1,4 +1,4 @@
-import { category, table, time } from "herceg";
+import { type ColumnInput, category, table, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "../columns.ts";
 import type { BuildInput } from "../contracts.ts";
@@ -60,7 +60,8 @@ export function partsOf(
 /**
  * One row per mark, with its input rows and the written amount separate
  * from its coordinate. The first field of `by` holds each part's own value
- * in place of its rows', where `names` or `times` give one.
+ * in place of its rows', where `names` or `times` give one. `added` are
+ * columns of the drawing's own, a value for each part (its shape on a map).
  */
 export function summedRows(
   input: BuildInput<unknown>,
@@ -72,6 +73,7 @@ export function summedRows(
     parts?: Part[];
     names?: string[];
     times?: readonly number[];
+    added?: Readonly<Record<string, ColumnInput>>;
     shares?: "whole" | "first" | "largest";
   },
 ) {
@@ -125,7 +127,7 @@ export function summedRows(
     columns[reading] = category(parts.map((part) => readings.get(part) ?? ""));
   }
   return {
-    table: table(columns, { origin: source }),
+    table: table({ ...columns, ...options?.added }, { origin: source }),
     members,
     fields: rules,
     tooltip: { content: [{ field: reading }] },
