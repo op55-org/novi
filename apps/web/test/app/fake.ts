@@ -684,7 +684,7 @@ export class FakeBrowserNovi {
       return refuse(
         401,
         "unauthenticated",
-        `${provider} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour.`,
+        `${provider} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour, and if it is still refused then, ask an administrator.`,
       );
     }
     this.signedIn = person.id;

@@ -215,7 +215,7 @@ export async function signInWithCredentials(
     if (error.failure === "refused") {
       throw new NoviError(
         "unauthenticated",
-        `${row.name} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour.`,
+        `${row.name} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour, and if it is still refused then, ask an administrator.`,
       );
     }
     throw error.failure === "unreachable" ? notReached(row.name) : notSetUp(row.name);

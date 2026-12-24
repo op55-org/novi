@@ -1638,6 +1638,13 @@ someone who has an account here.
   Directory's "Reset account lockout counter after"). One that keeps them
   longer, or until a right one, can still be filled a few at a time by
   someone who comes back every half hour.
+- The number is each provider's own. The 30 minutes are the same for all.
+
+Someone the directory itself has locked reads the same answer as after a
+wrong password, for as long as it keeps them locked: it asks them to wait
+half an hour, and then to ask an administrator. **Try it** says no more
+than that the directory did not take the password. Look at their account
+in the directory, and unlock it there.
 
 #### When it does not work
 

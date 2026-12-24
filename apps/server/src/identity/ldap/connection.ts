@@ -191,7 +191,7 @@ function connectionProblem(
   if (code === "CERT_HAS_EXPIRED") return unreachable(`The certificate of ${host} has expired.`);
   if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY/.test(code)) {
     return unreachable(
-      `Novi could not verify the certificate of ${host}. If your own authority signed it, paste that authority's certificate under CA certificate.`,
+      `Novi could not verify the certificate of ${host}. If your own authority signed it, paste that authority's certificate under Advanced options.`,
     );
   }
   if (stage === "securing") {
