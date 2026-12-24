@@ -11,9 +11,10 @@ It also decides who may open what is in it.
 
 - To make one, choose **New**, then **Collection**, and choose where it
   goes.
-- To move something, open it, then **More** and **Move**. It takes the
-  access of the place it moves to. A collection moves with everything in
-  it.
+- To move something, open its collection, then the menu of its row, and
+  choose **Move**. A question has it under **More** on its own page too.
+  What is moved takes the access of the place it moves to. A collection
+  moves with everything in it.
 - To rename or move a collection, open it and use the menu beside its
   name.
 
@@ -28,7 +29,7 @@ lists what you opened recently.
 
 ## The trash
 
-**Move to trash** takes something out of sight. A collection takes
+**Move to trash**, in the same menu, takes something out of sight. A collection takes
 everything in it along. Nothing is deleted: open **Trash** in the sidebar
 and choose **Restore** to put it back where it was.
 

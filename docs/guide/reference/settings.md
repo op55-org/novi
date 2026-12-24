@@ -22,7 +22,7 @@ administrator changes while Novi runs is under
 
 | Variable | Unset | What it is for |
 | --- | --- | --- |
-| `NOVI_DATA_DIR` | `.novi` | The folder of the embedded database, its lock, its key, and the `files` data sources may open. Takes a folder. |
+| `NOVI_DATA_DIR` | `.novi` | The folder of the embedded database, its lock, its key, and the `files` data sources may open. From the folder the server starts in, which is `apps/server` for `pnpm start`. Takes a folder. |
 | `NOVI_DATABASE_URL` | The embedded database | Novi's own PostgreSQL database, 15 or later. See [With PostgreSQL](../../running.md#with-postgresql). Takes a `postgres://` address. |
 | `NOVI_SECRET_KEY` | A key made in the data directory; required with `NOVI_DATABASE_URL` | The key that encrypts passwords and other secrets. `openssl rand -base64 32` makes one. Takes 32 bytes in base64; several, separated by commas, newest first. |
 | `NOVI_SYNC_DIR` | `.novi/synced` | Where copies of synced sources and uploaded files are kept: the data directory's `synced` folder unless set. Several servers must share it. Takes a folder. |

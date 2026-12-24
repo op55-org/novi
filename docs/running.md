@@ -46,7 +46,8 @@ pnpm start
 ```
 
 Either way Novi is at <http://localhost:3000>. This is embedded mode: one
-process, with its database in the data directory. It suits a trial or one
+process, with its database in the data directory, which `pnpm start` makes
+at `apps/server/.novi`. It suits a trial or one
 small team. For anything people depend on, use
 [PostgreSQL](#with-postgresql).
 

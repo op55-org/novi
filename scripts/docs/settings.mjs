@@ -55,7 +55,7 @@ export const SETTINGS = [
         default: ".novi",
         accepts: "a folder",
         holds:
-          "The folder of the embedded database, its lock, its key, and the `files` data sources may open.",
+          "The folder of the embedded database, its lock, its key, and the `files` data sources may open. From the folder the server starts in, which is `apps/server` for `pnpm start`.",
       },
       {
         name: "NOVI_DATABASE_URL",
