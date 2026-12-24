@@ -71,9 +71,10 @@ function items(drawing: ChartDrawing) {
 function onThing(drawing: ChartDrawing, result: ResultSet, name: string) {
   const mark = drawing.options.marks[0] as unknown as {
     nodes: { length: number; value(field: string, row: number): unknown };
+    spec: { node: string };
   };
-  const { nodes } = mark;
-  const field = drawing.marks.network?.dimensions[0] ?? "";
+  const { nodes, spec } = mark;
+  const field = spec.node;
   const row = Array.from({ length: nodes.length }, (_, at) => at).find(
     (at) => nodes.value(field, at) === name,
   );
@@ -227,6 +228,24 @@ describe("a network's things", () => {
     expect(onThing(drawing, result, "Ben")).toEqual([{ column: "from", value: "Ben" }]);
     expect(onThing(drawing, result, "Cleo")).toEqual([{ column: "to", value: "Cleo" }]);
     expect(onThing(drawing, result, "Dan")).toEqual([{ column: "to", value: "Dan" }]);
+  });
+
+  it("are named as the grouping that holds them writes its values", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string" },
+        { name: "won", displayName: "Won", baseType: "boolean" },
+      ],
+      [
+        ["Red", true],
+        ["Blue", false],
+      ],
+    );
+    const { drawing } = await chart(result, { source: "team", target: "won" });
+    const { titles = [] } = reported(drawing, { width: 640, height: 360 });
+    const things = titles.filter((title) => !title.includes("→")).join("\n");
+    for (const name of ["Red", "Blue", "Yes", "No"]) expect(things).toContain(name);
+    expect(things).not.toMatch(/true|false/);
   });
 
   it("are drawn of rows that name no link at all", async () => {

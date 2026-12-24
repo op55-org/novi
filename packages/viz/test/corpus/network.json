@@ -77,7 +77,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -88,7 +103,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -149,7 +164,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -275,7 +290,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -286,7 +316,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -347,7 +377,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -473,7 +503,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -484,7 +529,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "circular",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -545,7 +590,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -671,7 +716,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -682,7 +742,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "layered",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -743,7 +803,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -869,7 +929,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -880,7 +955,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -941,7 +1016,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -1067,7 +1142,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1078,7 +1168,7 @@
                   "id": "network",
                   "labels": false,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1139,7 +1229,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -1265,7 +1355,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1276,7 +1381,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1337,7 +1442,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -1463,7 +1568,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1474,7 +1594,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1535,7 +1655,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -1661,7 +1781,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1672,7 +1807,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "size": "size",
                   "source": "from_shop",
                   "target": "to_shop",
@@ -1733,7 +1868,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",
@@ -1859,7 +1994,22 @@
               { "label": "Items moved", "match": "sum_items" },
               { "expectMissing": true, "match": "sum_items" },
               { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" },
-              { "label": "Size", "match": "size" }
+              { "label": "Size", "match": "size" },
+              {
+                "mappings": [
+                  { "text": "Podgorica", "value": "Podgorica" },
+                  { "text": "Budva", "value": "Budva" },
+                  { "text": "Kotor", "value": "Kotor" },
+                  { "text": "Nikšić", "value": "Nikšić" },
+                  { "text": "Bar", "value": "Bar" },
+                  { "text": "Cetinje", "value": "Cetinje" },
+                  { "text": "Herceg Novi", "value": "Herceg Novi" },
+                  { "text": "Tivat", "value": "Tivat" },
+                  { "text": "Plužine", "value": "Plužine" },
+                  { "text": "Ulcinj", "value": "Ulcinj" }
+                ],
+                "match": "node"
+              }
             ],
             "legend": false,
             "locale": "en-US",
@@ -1870,7 +2020,7 @@
                   "id": "network",
                   "labels": true,
                   "layout": "force",
-                  "node": "from_shop",
+                  "node": "node",
                   "source": "from_shop",
                   "target": "to_shop",
                   "type": "graph",
@@ -1930,7 +2080,7 @@
                 "nodes": {
                   "rows": 10,
                   "fields": {
-                    "from_shop": {
+                    "node": {
                       "kind": "category",
                       "values": [
                         "Podgorica",

@@ -8,7 +8,13 @@ import {
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { layoutAmounts } from "../../charts/amounts.ts";
-import { ALWAYS_A_LEGEND, baseOptions, isSmall, requireColumn } from "../../charts/common.ts";
+import {
+  ALWAYS_A_LEGEND,
+  baseOptions,
+  isSmall,
+  requireColumn,
+  valueNames,
+} from "../../charts/common.ts";
 import {
   defaultMeasure,
   isNameGrouping,
@@ -152,9 +158,13 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     const links = keptRows(found.table, kept, [source.name, target.name, width]);
     const names = [...found.totals.keys()];
     const nodes = table({
-      [source.name]: category(names),
+      [NODE]: category(names),
       [SIZE]: Float64Array.from(found.totals.values()),
     });
+    const starts = new Set(found.starts);
+    // A thing is written as the grouping that names it writes its values: "Yes" for true.
+    const asStart = valueNames(input.fields, source.name);
+    const asEnd = valueNames(input.fields, target.name);
     const say = wordsOf(context);
     const format =
       value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
@@ -162,6 +172,13 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       ...input.fields,
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
       { match: SIZE, label: say("Size"), ...(format === undefined ? {} : { format }) },
+      {
+        match: NODE,
+        mappings: names.map((name) => ({
+          value: name,
+          text: (starts.has(name) ? asStart : asEnd)(name),
+        })),
+      },
     ];
     if (value) {
       fields.push(
@@ -172,7 +189,6 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
         ]),
       );
     }
-    const starts = new Set(found.starts);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
@@ -188,7 +204,7 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           labels: settings.labels,
           layout: LAYOUTS[settings.layout],
           nodes,
-          node: source.name,
+          node: NODE,
           ...(settings.sized ? { size: SIZE } : {}),
         }),
       ],
@@ -242,6 +258,7 @@ const zooming = ({ height }: BuildInput<unknown>["context"]): ChartConfig["inter
 /** The fields of the links' and things' tables beside the result's: no column is named so. */
 const ROWS = `${MARK}rows`;
 const SIZE = `${MARK}size`;
+const NODE = `${MARK}node`;
 
 interface Found {
   /** The rows' ends, none where the result has none, and the width each adds. */
