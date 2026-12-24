@@ -19,7 +19,14 @@ import { drills, resolve, resolveRelativeTimes } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, tryCompile } from "../src/index.ts";
 import { type Engine, expectAgreed, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, descriptorOf, type EngineId, relations, schemaOf } from "./fixtures.ts";
+import {
+  DATASOURCE,
+  describedColumn,
+  descriptorOf,
+  type EngineId,
+  relations,
+  schemaOf,
+} from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -193,19 +200,7 @@ function relation(
     baseType: ColumnInfo["baseType"],
     storage: ColumnInfo["temporalStorage"],
     databaseType: string,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: storage,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  ): ColumnInfo => describedColumn(name, baseType, databaseType, storage);
   return {
     schema: schemaOf(engine),
     name,

@@ -1,4 +1,4 @@
-import type { ColumnInfo, Expr, Json, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import type { Expr, Json, RelationInfo, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { builtinFunctions, type FunctionDef, resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
@@ -13,7 +13,7 @@ import {
   skipsLacking,
   type Value,
 } from "./engines.ts";
-import { DATASOURCE, nativeTable, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, nativeTable, schemaOf } from "./fixtures.ts";
 
 /**
  * Every aggregate of the registry, over doubles a table stores that are not
@@ -145,31 +145,14 @@ const filler = (engine: Engine, from: number): Promise<void> =>
 
 function relation(engine: Engine): RelationInfo {
   const { integer, double } = engine.descriptor.types;
-  const column = (
-    name: string,
-    baseType: ColumnInfo["baseType"],
-    databaseType: string,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
   return {
     schema: schemaOf(engine.id),
     name: "spread",
     displayName: "Spread",
     columns: [
-      column("id", "integer", integer),
-      column("g", "integer", integer),
-      column("x", "float", double),
+      describedColumn("id", "integer", integer),
+      describedColumn("g", "integer", integer),
+      describedColumn("x", "float", double),
     ],
   };
 }

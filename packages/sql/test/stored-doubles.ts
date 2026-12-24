@@ -2,7 +2,7 @@ import type { ColumnInfo, Expr, QueryColumn, RelationInfo, StructuredQuery } fro
 import { call, col, lit } from "@novi/core";
 import type { SqlParam } from "../src/index.ts";
 import type { Engine } from "./engines.ts";
-import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 
 /**
  * `stored`: doubles a data source stores that are infinite or not a number,
@@ -33,19 +33,12 @@ export const READ = STORED.map((value) =>
 /** `stored` as its engine describes it. */
 export function relation(engine: Engine): RelationInfo {
   const types = engine.descriptor.types;
-  const column = (name: "id" | "x"): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType: name === "id" ? "integer" : "float",
-    databaseType: name === "id" ? types.integer : types.double,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  const column = (name: "id" | "x"): ColumnInfo =>
+    describedColumn(
+      name,
+      name === "id" ? "integer" : "float",
+      name === "id" ? types.integer : types.double,
+    );
   return {
     schema: schemaOf(engine.id),
     name: "stored",

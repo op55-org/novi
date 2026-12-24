@@ -2,10 +2,10 @@ import type { Expr, RelationInfo } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { beforeAll, describe, expect } from "vitest";
 import type { SqlParam } from "../src/index.ts";
-import { column, exact, filtered, kept } from "./choices.ts";
+import { exact, filtered, kept } from "./choices.ts";
 import { isLacking, type Lacking } from "./engines/descriptor.ts";
 import { type Engine, forEachEngine } from "./engines.ts";
-import { schemaOf } from "./fixtures.ts";
+import { describedColumn, schemaOf } from "./fixtures.ts";
 import { bindsOrRefuses } from "./harness.ts";
 
 /**
@@ -70,10 +70,12 @@ forEachEngine(({ engines, it }) => {
       name: "choices",
       displayName: "choices",
       columns: [
-        column("id", "integer", engine.descriptor.types.integer),
-        column("w", "integer", whole),
-        isLacking(decimal) ? column("d", "float", double) : column("d", "decimal", decimal),
-        column("f", "float", double),
+        describedColumn("id", "integer", engine.descriptor.types.integer),
+        describedColumn("w", "integer", whole),
+        isLacking(decimal)
+          ? describedColumn("d", "float", double)
+          : describedColumn("d", "decimal", decimal),
+        describedColumn("f", "float", double),
       ],
     };
   }

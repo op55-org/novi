@@ -4,7 +4,7 @@ import { resolve } from "@novi/query";
 import { expect } from "vitest";
 import { compile, type NestedQuestion, type SqlParam } from "../src/index.ts";
 import type { Engine } from "./engines.ts";
-import { DATASOURCE, type EngineId, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, type EngineId, schemaOf } from "./fixtures.ts";
 
 /**
  * `staged`: a number and an instant a row, which a first stage bins and
@@ -29,19 +29,8 @@ export const ROWS: [number, number | null, string | null][] = [
 
 /** `staged` as its engine describes it. */
 export function relation(engine: EngineId): RelationInfo {
-  const column = (name: string, baseType: ColumnInfo["baseType"]): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType: null,
-    semanticType: null,
-    temporalStorage: baseType === "datetime" ? "instant" : null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  const column = (name: string, baseType: ColumnInfo["baseType"]): ColumnInfo =>
+    describedColumn(name, baseType, null, baseType === "datetime" ? "instant" : null);
   return {
     schema: schemaOf(engine),
     name: "staged",

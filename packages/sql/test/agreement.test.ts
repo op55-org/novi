@@ -4,7 +4,7 @@ import { resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile } from "../src/index.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
-import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -79,19 +79,8 @@ function relation(engine: Engine): RelationInfo {
     name: "generated",
     displayName: "Generated",
     columns: COLUMNS.map(
-      ([name, kind, baseType]): ColumnInfo => ({
-        name,
-        displayName: name,
-        baseType,
-        databaseType: engine.descriptor.types[kind],
-        semanticType: null,
-        temporalStorage: null,
-        primaryKey: name === "id",
-        foreignKey: null,
-        visibility: "visible",
-        display: null,
-        fingerprint: null,
-      }),
+      ([name, kind, baseType]): ColumnInfo =>
+        describedColumn(name, baseType, engine.descriptor.types[kind]),
     ),
   };
 }

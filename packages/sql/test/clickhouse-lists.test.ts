@@ -3,10 +3,10 @@ import { call, col, isNoviError, lit, metadataFrom, parseTime } from "@novi/core
 import { resolve } from "@novi/query";
 import { describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
-import { column, exact, filtered, kept } from "./choices.ts";
+import { exact, filtered, kept } from "./choices.ts";
 import { CLICKHOUSE } from "./engines/clickhouse.ts";
 import { forEachEngine } from "./engines.ts";
-import { schemaOf } from "./fixtures.ts";
+import { describedColumn, schemaOf } from "./fixtures.ts";
 
 /**
  * ClickHouse's column types, each with stored values (as text) and choices:
@@ -214,8 +214,8 @@ forEachEngine(
               name: table,
               displayName: table,
               columns: [
-                column("id", "integer", "Int32"),
-                column("x", each.baseType, `Nullable(${each.type})`, each.storage ?? null),
+                describedColumn("id", "integer", "Int32"),
+                describedColumn("x", each.baseType, `Nullable(${each.type})`, each.storage ?? null),
               ],
             },
           ];
@@ -267,25 +267,25 @@ forEachEngine(
         const sorted: [string, ColumnInfo, Expr[], string][] = [
           [
             "UInt64",
-            column("x", "integer", "UInt64"),
+            describedColumn("x", "integer", "UInt64"),
             [exact("9007199254740993000"), exact("5000000"), exact("1.5")],
             "toUInt64(number) * 1000",
           ],
           [
             "Decimal(19, 4)",
-            column("x", "decimal", "Decimal(19, 4)"),
+            describedColumn("x", "decimal", "Decimal(19, 4)"),
             [exact("50.0001"), exact("70.5"), exact("70.50001")],
             "toDecimal64(number, 4) / 10000",
           ],
           [
             "Date",
-            column("x", "date", "Date", "date"),
+            describedColumn("x", "date", "Date", "date"),
             [lit("1990-01-01", "date"), lit("2000-06-01", "date")],
             "toDate('1970-01-01') + toIntervalDay(intDiv(number, 100))",
           ],
           [
             "DateTime64(3, 'UTC')",
-            column("x", "datetime", "DateTime64(3, 'UTC')", "instant"),
+            describedColumn("x", "datetime", "DateTime64(3, 'UTC')", "instant"),
             [lit("2000-01-01T00:00:00Z", "datetime"), lit("2000-01-01T00:00:01.500Z", "datetime")],
             "toDateTime64('1999-12-31 23:00:00', 3, 'UTC') + toIntervalMillisecond(number * 10)",
           ],
@@ -306,7 +306,7 @@ forEachEngine(
               schema,
               name: table,
               displayName: table,
-              columns: [column("id", "integer", "Int32"), info],
+              columns: [describedColumn("id", "integer", "Int32"), info],
             },
           ];
           const query = filtered(engine, table, call("in", [col("x"), ...choices]));
@@ -341,7 +341,10 @@ forEachEngine(
             schema: schemaOf(engine.id),
             name: "choices",
             displayName: "choices",
-            columns: [column("id", "integer", "Int32"), column("w", "integer", "Int64")],
+            columns: [
+              describedColumn("id", "integer", "Int32"),
+              describedColumn("w", "integer", "Int64"),
+            ],
           },
         ];
         const query = filtered(

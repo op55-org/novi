@@ -1,11 +1,11 @@
-import type { ColumnInfo, RelationInfo, StructuredQuery } from "@novi/core";
+import type { RelationInfo, StructuredQuery } from "@novi/core";
 import { call, col, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
 import { isLacking, type Lacking } from "./engines/descriptor.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
-import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, schemaOf } from "./fixtures.ts";
 
 /**
  * R6: a quotient is a double on every engine, computed alike: each operand
@@ -64,19 +64,6 @@ forEachEngine(({ engines, it }) => {
   });
 
   function relation(engine: Engine): RelationInfo {
-    const column = (name: string, baseType: ColumnInfo["baseType"], databaseType: string) => ({
-      name,
-      displayName: name,
-      baseType,
-      databaseType,
-      semanticType: null,
-      temporalStorage: null,
-      primaryKey: name === "id",
-      foreignKey: null,
-      visibility: "visible" as const,
-      display: null,
-      fingerprint: null,
-    });
     const types = typesOf(engine);
     const { whole } = types;
     const exact = isLacking(types.decimal) ? "integer" : "decimal";
@@ -85,11 +72,11 @@ forEachEngine(({ engines, it }) => {
       name: "quotients",
       displayName: "Quotients",
       columns: [
-        column("id", "integer", engine.descriptor.types.integer),
-        column("dx", exact, decimalOr(types)),
-        column("dy", exact, decimalOr(types)),
-        column("wx", "integer", whole),
-        column("wy", "integer", whole),
+        describedColumn("id", "integer", engine.descriptor.types.integer),
+        describedColumn("dx", exact, decimalOr(types)),
+        describedColumn("dy", exact, decimalOr(types)),
+        describedColumn("wx", "integer", whole),
+        describedColumn("wy", "integer", whole),
       ],
     };
   }

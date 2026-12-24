@@ -1,6 +1,5 @@
 import {
   addUnits,
-  type ColumnInfo,
   call,
   col,
   type Expr,
@@ -36,6 +35,7 @@ import { type Engine, forEachEngine, run } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
 import { expectNested } from "./nested-arrays.ts";
 import { between, mulberry32, pick } from "./random.ts";
+import { info } from "./text-columns.ts";
 
 /**
  * What must hold in InfluxDB statements themselves: values are `$n`
@@ -47,27 +47,14 @@ import { between, mulberry32, pick } from "./random.ts";
 const NY = "America/New_York";
 
 /** A table as InfluxDB 3 describes one: its time in nanoseconds, a tag, and a field. */
-const column = (name: string, baseType: ColumnInfo["baseType"], databaseType: string) => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType,
-  semanticType: null,
-  temporalStorage: null,
-  primaryKey: false,
-  foreignKey: null,
-  visibility: "visible" as const,
-  display: null,
-  fingerprint: null,
-});
 const CPU: RelationInfo = {
   schema: null,
   name: "cpu",
   displayName: "Cpu",
   columns: [
-    column("time", "datetime", "Timestamp(ns)"),
-    column("host", "string", "Dictionary(Int32, Utf8)"),
-    column("usage", "float", "Float64"),
+    info("time", "datetime", "Timestamp(ns)"),
+    info("host", "string", "Dictionary(Int32, Utf8)"),
+    info("usage", "float", "Float64"),
   ],
 };
 const metadata = metadataFrom([CPU]);
@@ -553,7 +540,7 @@ describe("InfluxDB `time` at the ends of what it stores", { meta: { engine: "inf
     schema: null,
     name: "edges",
     displayName: "Edges",
-    columns: [column("id", "integer", "Int64"), column("time", "datetime", "Timestamp(ns)")],
+    columns: [info("id", "integer", "Int64"), info("time", "datetime", "Timestamp(ns)")],
   };
   const edgeMetadata = metadataFrom([EDGES]);
   /** UTC, a zone west of it, and the one furthest east. */
@@ -758,8 +745,8 @@ describe("InfluxDB text read as a time", { meta: { engine: "influxdb" } }, () =>
     name: "texts",
     displayName: "Texts",
     columns: [
-      column("id", "integer", "Int64"),
-      { ...column("at", "datetime", "Utf8"), temporalStorage: "iso-text" },
+      info("id", "integer", "Int64"),
+      { ...info("at", "datetime", "Utf8"), temporalStorage: "iso-text" },
     ],
   };
   let engine: Engine | null = null;
@@ -887,9 +874,9 @@ describe("InfluxDB case and matching that ignores case", { meta: { engine: "infl
     name: "words",
     displayName: "Words",
     columns: [
-      column("id", "integer", "Int64"),
-      column("t", "string", "Utf8"),
-      column("n", "string", "Utf8"),
+      info("id", "integer", "Int64"),
+      info("t", "string", "Utf8"),
+      info("n", "string", "Utf8"),
     ],
   };
   const ROWS = (() => {
@@ -1152,7 +1139,7 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", {
     schema: null,
     name: "cpu",
     displayName: "Cpu",
-    columns: [column("time", "datetime", "Timestamp(ns)"), column("usage", "float", "Float64")],
+    columns: [info("time", "datetime", "Timestamp(ns)"), info("usage", "float", "Float64")],
   };
 
   beforeAll(async () => {

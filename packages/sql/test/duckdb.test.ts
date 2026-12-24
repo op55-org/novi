@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { compile, duckdb, tryCompile } from "../src/index.ts";
 import { DUCKDB } from "./engines/duckdb.ts";
 import { forEachDialect, forEachEngine, run } from "./engines.ts";
-import { DATASOURCE, relations, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, relations, schemaOf } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
 import { expectNested } from "./nested-arrays.ts";
 import { BIN, compiled, createStaged, DAY } from "./staged.ts";
@@ -151,19 +151,8 @@ forEachEngine(
               [3, null, 0],
             ],
           );
-          const info = (name: string, databaseType: string): ColumnInfo => ({
-            name,
-            displayName: name,
-            baseType: "integer",
-            databaseType,
-            semanticType: null,
-            temporalStorage: null,
-            primaryKey: name === "id",
-            foreignKey: null,
-            visibility: "visible",
-            display: null,
-            fingerprint: null,
-          });
+          const info = (name: string, databaseType: string): ColumnInfo =>
+            describedColumn(name, "integer", databaseType);
           const metadata = metadataFrom([
             {
               schema: schemaOf(duckdb.id),

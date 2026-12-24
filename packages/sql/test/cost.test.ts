@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
-import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import type { Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -23,7 +23,7 @@ import {
   forEachEngine,
   insertNumbers,
 } from "./engines.ts";
-import { DATASOURCE, nativeTable } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, nativeTable } from "./fixtures.ts";
 import { type PlanShape, planShape } from "./plans.ts";
 
 /**
@@ -246,24 +246,6 @@ async function createKept(engine: Engine): Promise<void> {
 
 /** The test tables as the engine's driver reports them. */
 function relations(descriptor: EngineDescriptor): RelationInfo[] {
-  const column = (
-    name: string,
-    baseType: ColumnInfo["baseType"],
-    databaseType: string,
-    temporalStorage: ColumnInfo["temporalStorage"] = null,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
   const { types, schema } = descriptor;
   const ordered = !isLacking(descriptor.orderedTable);
   const keyless = descriptor.differences.keyless !== undefined;
@@ -273,28 +255,31 @@ function relations(descriptor: EngineDescriptor): RelationInfo[] {
       name: "facts",
       displayName: "Facts",
       columns: [
-        column("id", "integer", types.integer),
-        column("x", "float", types.double),
-        column("i", "integer", types.integer),
-        column("d", "date", types.date, "date"),
-        column("at", "datetime", types.commonInstant, "instant"),
-        column("t", "string", types.shortText),
-        column("lt", "datetime", types.local, "local"),
+        describedColumn("id", "integer", types.integer),
+        describedColumn("x", "float", types.double),
+        describedColumn("i", "integer", types.integer),
+        describedColumn("d", "date", types.date, "date"),
+        describedColumn("at", "datetime", types.commonInstant, "instant"),
+        describedColumn("t", "string", types.shortText),
+        describedColumn("lt", "datetime", types.local, "local"),
       ],
     },
     {
       schema,
       name: "keys",
       displayName: "Keys",
-      columns: [column("k", "integer", types.integer), column("w", "float", types.double)],
+      columns: [
+        describedColumn("k", "integer", types.integer),
+        describedColumn("w", "float", types.double),
+      ],
     },
     {
       schema,
       name: "kept",
       displayName: "Kept",
       columns: [
-        { ...column("x", "float", types.double), primaryKey: ordered && !keyless },
-        column("i", "integer", types.integer),
+        describedColumn("x", "float", types.double, null, ordered && !keyless),
+        describedColumn("i", "integer", types.integer),
       ],
       sortKey: ordered && keyless ? ["x"] : [],
     },

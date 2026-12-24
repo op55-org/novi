@@ -13,7 +13,14 @@ import { drills, resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
 import { type Engine, forEachEngine, run, type Value } from "./engines.ts";
-import { DATASOURCE, decimalType, type EngineId, inexactDecimals, schemaOf } from "./fixtures.ts";
+import {
+  DATASOURCE,
+  decimalType,
+  describedColumn,
+  type EngineId,
+  inexactDecimals,
+  schemaOf,
+} from "./fixtures.ts";
 import { between, mulberry32, pick } from "./random.ts";
 
 /**
@@ -293,19 +300,8 @@ const stored = (name: Name, row: number): number | string =>
 
 function relation(engine: Engine): RelationInfo {
   const types = typesOf(engine);
-  const column = (name: Name | "id"): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType: name === "id" ? "integer" : BASE[name],
-    databaseType: types[name],
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: name === "id",
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
+  const column = (name: Name | "id"): ColumnInfo =>
+    describedColumn(name, name === "id" ? "integer" : BASE[name], types[name]);
   return {
     schema: schemaOf(engine.id),
     name: "binned",

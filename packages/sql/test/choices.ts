@@ -1,4 +1,4 @@
-import type { ColumnInfo, Expr, RelationInfo, StructuredQuery } from "@novi/core";
+import type { Expr, RelationInfo, StructuredQuery } from "@novi/core";
 import { col, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { expect } from "vitest";
@@ -7,26 +7,6 @@ import type { Engine } from "./engines.ts";
 import { DATASOURCE, schemaOf } from "./fixtures.ts";
 
 /** What the tests of lists of choices build their questions with. */
-
-/** A column of a relation the tests describe. */
-export const column = (
-  name: string,
-  baseType: ColumnInfo["baseType"],
-  databaseType: string,
-  temporalStorage: ColumnInfo["temporalStorage"] = null,
-): ColumnInfo => ({
-  name,
-  displayName: name,
-  baseType,
-  databaseType,
-  semanticType: null,
-  temporalStorage,
-  primaryKey: name === "id",
-  foreignKey: null,
-  visibility: "visible",
-  display: null,
-  fingerprint: null,
-});
 
 /** A question on one table keeping the rows a filter keeps, by id. */
 export function filtered(engine: Engine, table: string, filter: Expr): StructuredQuery {

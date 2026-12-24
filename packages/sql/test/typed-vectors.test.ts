@@ -1,5 +1,4 @@
 import type {
-  ColumnInfo,
   Expr,
   NativeQuery,
   QueryColumn,
@@ -20,6 +19,7 @@ import {
 } from "./engines/descriptor.ts";
 import { type Engine, forEachEngine, skippingFor } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, schemaOf } from "./fixtures.ts";
+import { info } from "./text-columns.ts";
 
 /**
  * Typed-column vectors: every function of the registry that takes a number,
@@ -369,23 +369,6 @@ const TABLE = "typed_numbers";
 
 /** The test table's metadata: an id and one column per number type. */
 function typedRelation(engine: Engine): RelationInfo {
-  const info = (
-    name: string,
-    baseType: ColumnInfo["baseType"],
-    databaseType: string,
-  ): ColumnInfo => ({
-    name,
-    displayName: name,
-    baseType,
-    databaseType,
-    semanticType: null,
-    temporalStorage: null,
-    primaryKey: false,
-    foreignKey: null,
-    visibility: "visible",
-    display: null,
-    fingerprint: null,
-  });
   return {
     schema: schemaOf(engine.id),
     name: TABLE,
@@ -695,19 +678,6 @@ forEachEngine(({ engines, descriptor, it: each_ }) => {
   /** The test table of flags: an id and one column per type, a value a row. */
   function flagRelation(engine: Engine): RelationInfo {
     const types = flagTypesOf(engine);
-    const info = (name: string, baseType: ColumnInfo["baseType"], databaseType: string) => ({
-      name,
-      displayName: name,
-      baseType,
-      databaseType,
-      semanticType: null,
-      temporalStorage: null,
-      primaryKey: false,
-      foreignKey: null,
-      visibility: "visible" as const,
-      display: null,
-      fingerprint: null,
-    });
     return {
       schema: schemaOf(engine.id),
       name: FLAGS,

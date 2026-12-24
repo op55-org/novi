@@ -1,11 +1,11 @@
-import type { ColumnInfo, Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
+import type { Expr, RelationInfo, Stage, StructuredQuery } from "@novi/core";
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect } from "vitest";
 import { compile, type SqlParam } from "../src/index.ts";
 import { type Decimals, isLacking } from "./engines/descriptor.ts";
 import { type Engine, forEachEngine, skippingFor } from "./engines.ts";
-import { DATASOURCE, inexactDecimals, schemaOf } from "./fixtures.ts";
+import { DATASOURCE, describedColumn, inexactDecimals, schemaOf } from "./fixtures.ts";
 import { mulberry32, pick } from "./random.ts";
 
 /**
@@ -129,31 +129,14 @@ forEachEngine(({ engines, descriptor, it: each }) => {
 
   function relation(engine: Engine): RelationInfo {
     const spec = decimalsOf(engine) as Decimals;
-    const column = (
-      name: string,
-      baseType: ColumnInfo["baseType"],
-      databaseType: string,
-    ): ColumnInfo => ({
-      name,
-      displayName: name,
-      baseType,
-      databaseType,
-      semanticType: null,
-      temporalStorage: null,
-      primaryKey: name === "id",
-      foreignKey: null,
-      visibility: "visible",
-      display: null,
-      fingerprint: null,
-    });
     return {
       schema: schemaOf(engine.id),
       name: "decimals",
       displayName: "Decimals",
       columns: [
-        column("id", "integer", engine.descriptor.types.integer),
+        describedColumn("id", "integer", engine.descriptor.types.integer),
         ...(typesOf.get(engine.id) ?? []).map(([p, s], index) =>
-          column(`d${index}`, "decimal", spec.type(p, s)),
+          describedColumn(`d${index}`, "decimal", spec.type(p, s)),
         ),
       ],
     };
