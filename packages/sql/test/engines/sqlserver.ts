@@ -381,7 +381,7 @@ WHERE c.object_id = OBJECT_ID(@p1)`,
       "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
     longestMove: {
       moves: 2,
-      why: "a zone's offset is looked up in a table, which reads the time it is of in about ten places",
+      why: "a zone's offset is looked up in a table, or in two where the clock changed often, each of which reads the time in four places or more",
     },
     roundsShown: {
       significant: 15,

@@ -8,6 +8,7 @@ import {
   metadataFrom,
   startOf,
   zonedParts,
+  zonedToEpoch,
   zoneOffset,
 } from "@novi/core";
 import { resolve } from "@novi/query";
@@ -245,8 +246,13 @@ const readingOf = (at: number, zone: string) => {
   return reading.setUTCHours(hour, minute, second, millisecond);
 };
 const read = (value: unknown) => Date.parse(`${String(value).replace(" ", "T")}Z`);
+const unchanged = (at: number, zone: string) => at + zoneOffset(at - 7_200_000, zone);
 
-/** Holds the dialect's reading of `zone`'s clock to core's at `moments`, both ways. */
+/**
+ * Holds the dialect's reading of `zone`'s clock to core's at `moments`, both
+ * ways, and at the readings the clock would have shown had it not changed in
+ * the two hours before: those it skips stand for later ones.
+ */
 async function held(engines: readonly Engine[], zone: string, moments: readonly number[]) {
   for (const engine of engines) {
     const table = `${SQLSERVER.schema}.clock`;
@@ -256,25 +262,32 @@ async function held(engines: readonly Engine[], zone: string, moments: readonly 
         ["id", "int"],
         ["instant", "datetime2(3)"],
         ["reading", "datetime2(3)"],
+        ["unchanged", "datetime2(3)"],
       ],
-      moments.map((at, id) => [id, iso(at), iso(readingOf(at, zone))]),
+      moments.map((at, id) => [id, iso(at), iso(readingOf(at, zone)), iso(unchanged(at, zone))]),
     );
-    const { toLocal, fromLocal } = sqlserver.time;
+    const { toLocal, fromLocal, shownLocal } = sqlserver.time;
     const statement = render(
-      sql`SELECT id, ${toLocal(raw("instant"), zone)}, ${fromLocal(raw("reading"), zone)} FROM ${raw(table)}`,
+      sql`SELECT id, ${toLocal(raw("instant"), zone)}, ${fromLocal(raw("reading"), zone)}, ${shownLocal(raw("unchanged"), zone)}, ${fromLocal(raw("unchanged"), zone)} FROM ${raw(table)}`,
       sqlserver,
     );
     const rows = await engine
       .raw(statement.text, statement.params, statement.kinds)
       .finally(() => engine.raw(`DROP TABLE ${table}`, []));
     expect(rows).toHaveLength(moments.length);
-    const wrong = rows.flatMap(([id, reading, instant]) => {
+    const wrong = rows.flatMap(([id, ...found]) => {
       const at = moments[Number(id)] as number;
-      const wanted = readingOf(at, zone);
-      const first = clockStart(zonedParts(wanted, "UTC"), zone);
-      return read(reading) === wanted && read(instant) === first
+      const reading = readingOf(at, zone);
+      const stands = zonedToEpoch(zonedParts(unchanged(at, zone), "UTC"), zone);
+      const wanted = [
+        reading,
+        clockStart(zonedParts(reading, "UTC"), zone),
+        readingOf(stands, zone),
+        stands,
+      ];
+      return found.every((value, index) => read(value) === wanted[index])
         ? []
-        : [{ at: iso(at), reading, instant, wanted: iso(wanted), first: iso(first) }];
+        : [{ at: iso(at), found, wanted: wanted.map(iso) }];
     });
     expect(wrong.slice(0, 5)).toEqual([]);
   }
@@ -311,7 +324,7 @@ function noEnd(columns: readonly [string, string][]): RelationInfo {
 forEachEngine(
   ({ engines, it }) => {
     // A half-hour change, a day skipped, changes that go back before a year's end, an offset
-    // changed for good, and one of two hours.
+    // changed for good, one of two hours, and years that skip readings twice, by two lengths.
     for (const zone of [
       NY,
       "Europe/London",
@@ -320,6 +333,9 @@ forEachEngine(
       "Africa/Casablanca",
       "Asia/Pyongyang",
       "Antarctica/Troll",
+      "Europe/Riga",
+      "Asia/Hong_Kong",
+      "America/Montevideo",
     ]) {
       it(`reads ${zone}'s clock as core does, both ways, around its changes and between them`, async () => {
         const moments: number[] = [];
