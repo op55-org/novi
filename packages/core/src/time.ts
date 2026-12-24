@@ -342,9 +342,15 @@ export function bucketIsSpan(bucketStart: number, unit: TimeUnit, timeZone: stri
   return !crossedBack(label, timeZone) && !crossedBack(moveLabel(label, 1, unit), timeZone);
 }
 
-/** The span `skippedLabelDistances` reads a zone's changes over: before it the zone database holds none, after it its rules repeat. */
-const SCAN_FROM = Date.UTC(1800, 0, 1);
-const SCAN_TO = Date.UTC(2100, 0, 1);
+/**
+ * The span `clockChanges` finds a zone's changes over (epoch
+ * milliseconds, the end not included): before it the zone database holds
+ * none, after it its rules repeat.
+ */
+export const CLOCK_CHANGES_SPAN: readonly [number, number] = [
+  Date.UTC(1800, 0, 1),
+  Date.UTC(2100, 0, 1),
+];
 /**
  * The step the scan reads the offset at. Two changes of a zone's clock in
  * the zone database are at least seven days apart (Recife's summer time of
@@ -352,17 +358,22 @@ const SCAN_TO = Date.UTC(2100, 0, 1);
  */
 const SCAN_STEP = 3 * DAY;
 
-/** The changes forward of each zone's clock over the span of the scan, found once per zone. */
-const forwardChanges = new Map<string, ClockChange[]>();
+/** The changes of each zone's clock over the span of the scan, found once per zone. */
+const zoneChanges = new Map<string, readonly ClockChange[]>();
 
-/** The changes of `timeZone`'s clock that skip readings, from 1800 to 2100, to the millisecond. */
-function changesForward(timeZone: string): ClockChange[] {
-  const known = forwardChanges.get(timeZone);
+/**
+ * The changes of `timeZone`'s clock over `CLOCK_CHANGES_SPAN`, in order, to
+ * the millisecond: what a dialect needs to read a zone where its engine
+ * has no zone data, or has other data than the zone database's.
+ */
+export function clockChanges(timeZone: string): readonly ClockChange[] {
+  const known = zoneChanges.get(timeZone);
   if (known !== undefined) return known;
   const changes: ClockChange[] = [];
-  let from = SCAN_FROM;
+  const [scanFrom, scanTo] = CLOCK_CHANGES_SPAN;
+  let from = scanFrom;
   let before = zoneOffset(from, timeZone);
-  while (from < SCAN_TO && Number.isFinite(before)) {
+  while (from < scanTo && Number.isFinite(before)) {
     const to = from + SCAN_STEP;
     const after = zoneOffset(to, timeZone);
     if (after === before || !Number.isFinite(after)) {
@@ -379,13 +390,17 @@ function changesForward(timeZone: string): ClockChange[] {
       else high = middle;
     }
     const next = zoneOffset(high, timeZone);
-    if (next > before) changes.push({ at: high, before, after: next });
+    if (high < scanTo) changes.push({ at: high, before, after: next });
     from = high;
     before = next;
   }
-  forwardChanges.set(timeZone, changes);
+  zoneChanges.set(timeZone, changes);
   return changes;
 }
+
+/** The changes of `timeZone`'s clock that skip readings, from 1800 to 2100. */
+const changesForward = (timeZone: string): ClockChange[] =>
+  clockChanges(timeZone).filter((change) => change.after > change.before);
 
 /** `skippedLabelDistances` by zone and week start. */
 const labelDistances = new Map<string, number[]>();
