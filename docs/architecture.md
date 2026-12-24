@@ -2018,9 +2018,9 @@ A table's or a field's PATCH includes `expected`, the identity, editable
 values and edit marks the administrator saw (and a field's stored type).
 Under the source lock the server compares that snapshot with the current
 table or field. A difference returns a conflict with the current values.
-The draft keeps its snapshot through a background read. A successful save advances other edits in the
-same queue only when based on that same snapshot. Undo uses the table or
-field returned by the save.
+The draft keeps its snapshot through a background read. A successful save
+advances other edits in the same queue only when based on that same
+snapshot. Undo uses the table or field returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
@@ -3851,7 +3851,7 @@ bounded.
 | Filters reach the storage | A stored column compared with constants (a period, a day, a range, the bucket or bin behind a clicked bar) is written as a range of the column as it is stored, with nothing wrapped around it, so indexes, partitions, sort keys, and zone maps apply. A bucket a clock change sends readings back across the edge of is compared as computed, with a range of the stored column that surely holds it beside it. This holds where the stored order is time order (instants, local date-times, dates, epoch numbers), not for times kept as text in mixed formats; [Time](#time) says which. A double read with its infinities as missing is compared as stored with the infinity beside it as a second bound ([Stored values read as missing](#structured-queries)). | Exists; asserted per storage kind and dialect, and checked in DuckDB's and ClickHouse's plans |
 | The database reduces | Grouping, bucketing, binning, sorting, and limits are always in the statement. No chart is fed raw rows to reduce in the browser beyond the row limit. | Exists |
 | A series fits its chart | A time grouping set to "automatic" takes the unit that gives a chart-sized number of points for the period being shown, decided when the run is prepared, so widening a dashboard's date range coarsens the buckets instead of multiplying the rows. | Planned, first release |
-| Big tables open small | A table whose row estimate passes a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence. | Planned, first release |
+| Big tables open small | A table whose row estimate reaches a threshold, and that has a main time column (the partition or sort key where the engine reports one; an administrator can set it), opens in the builder with a recent period already in the sentence ([Opening a large table](#opening-a-large-table)). | Exists |
 | Answers are bounded | Row, byte, and time limits on every run, with the engine's own limits set too where it has them; batches and single values bounded by bytes before they are held; a limit on what the whole process holds in results at once; results written in pieces with back-pressure; downloads streamed from the driver without being held. | Exists |
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
 | Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
@@ -3926,6 +3926,48 @@ before it answers (`apps/server/src/db/sort-keys.ts`).
   the rules above ("a statement runs once", "limits hold however many
   servers run") are what keep more servers from meaning more load on the
   warehouse ([Several servers](#several-servers)).
+
+### Opening a large table
+
+A new question on a table of billions of rows would, with its first
+measure, read all of them. Where Novi knows that a table is large and
+which of its columns says when, the question opens on a recent period
+instead: an ordinary filter, "Created at is in the previous 30 days and
+today", in the sentence and in its SQL, which the person changes or
+removes like any other. Nothing is added to a statement that the
+sentence does not show.
+
+| It takes | From |
+| --- | --- |
+| A large table | The engine's row estimate as sync read it, never a count, against the instance's setting (`largeTableRows`, 10 million at first; null when no table is large). |
+| Its main time column | What its driver reports ([Drivers](#drivers)), or what an administrator chose in the data model, none included. It must still be a column of the table that holds dates or times, and not be hidden. |
+| The period | The instance's setting (`largeTablePeriod`, the previous 30 days at first), with the day, week, month, quarter or year it is now. It is relative: a question saved with it goes on reading the latest days. |
+
+Without any one of them the question opens on the whole table. So it does
+for a person under a row policy, who is not told how many rows the table
+has, and on MySQL and MariaDB, which give no estimate.
+
+`newQuery` and `openingFilter` (`packages/query/src/opening.ts`) hold the
+rule, and nothing else says what large means:
+
+- It applies where a person starts from a table: Browse data, the list of
+  data, a recent table, and choosing another table for a question that
+  still holds nothing but what it opened with (`setSource`). A question
+  with anything of the person's in it keeps what it has and is given
+  nothing. A saved question, a question on a question, SQL, and a
+  dashboard's card are never given a period.
+- The page reads the table and the settings before it opens the question,
+  and runs nothing until then. When either cannot be read it says so, with
+  Retry, and does not open the whole table instead. A new question's
+  address names the table alone (`?q=start.`), so someone else who opens
+  it gets the period their settings and access come to; for as long as
+  the page is open, back and forward find the question it opened as.
+- An answer without rows whose only filter is a relative period on the
+  main time column (`onlyPeriod`) says "No rows from the previous 30 days
+  and today" and offers "Show all dates", which removes the filter.
+- An agent is told instead: `list_tables` and `describe_table` say whether
+  a table is large and what its main time column is. Nothing is added to
+  an agent's query.
 
 ### Large tables
 
@@ -6717,8 +6759,10 @@ Every response carries one (`apps/server/src/http/security.ts`).
   question, or a new one, and says nothing of it). One of this session's that the tab does not keep says
   so in a line. A link shared on purpose is a saved question; a new
   question on a table holds nothing of anyone's and has an address of its
-  own (`?q=start.`) that opens anywhere. An address that holds a whole
-  draft, as earlier releases wrote, is not opened.
+  own (`?q=start.`) that opens anywhere; it names the table, and what the
+  question [opens on](#opening-a-large-table) is decided when it is opened.
+  An address that holds a whole draft, as earlier releases wrote, is not
+  opened.
   Editors keep a reducer with undo, whose edits are `@novi/query`'s;
   leaving a saved question with changes asks first.
 - A data source's tables are held one entry each, by data source,

@@ -261,6 +261,10 @@ A question is shown, and edited, as a sentence of parts:
   by the app.
 - The sentence is the question's default name, so a chart always says
   what it measures.
+- A large table opens with a recent period in the sentence
+  ([Opening a large table](architecture.md#opening-a-large-table)): a
+  phrase like any other, changed and removed as one. No notice explains
+  it; an answer it leaves without rows says so.
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.
@@ -447,7 +451,7 @@ alone, and its one action.
 | --- | --- |
 | Loading | A skeleton of the final shape after 200 ms; never a spinner over nothing |
 | Empty | What would be here and the action that creates it |
-| No results | "No rows match", with the filters that caused it |
+| No results | "No rows match", with the filters that caused it. When a table's recent period is the only one: "No rows from the previous 30 days and today", and Show all dates |
 | Error | What failed, why, and Retry; technical detail behind "Show details". In a box too small for that (a small card), the title and Retry on one line, why behind "Why?" |
 | No access | What is restricted and who can grant it |
 | Truncated | "Showing the first 2,000 rows" with a way to download all. Rows in no particular order say so under the answer, "2,000 of about 1.2 billion rows, in no particular order", or "The first 2,000 rows the database returned" where the count is not known, and a drawing's notice says the same: "Showing 2,000 rows, in no particular order.", "Showing the first 2,000 rows the database returned." |

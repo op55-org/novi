@@ -972,7 +972,8 @@ be given the server.
 (text, which charts group by), its fields (what is measured, by their
 types), and its `time`. Sync finds new tables and columns. A table's files
 are partitioned by time and sorted by its tags and then time, which Novi
-records as the table's partition and sort keys. A table's row count is
+records as the table's partition and sort keys, and `time` as its main
+time column. A table's row count is
 what InfluxDB has written to files (`system.parquet_files`), which leaves
 out rows still in its write buffer; Novi never counts rows itself. A
 table InfluxDB has deleted but not yet removed is listed by the server
