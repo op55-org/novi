@@ -8,10 +8,23 @@ import { type EngineDefinition, engineLanguages } from "../engines.ts";
 
 /**
  * The most bytes the rows of one answer take, as JSON. A result past it is
- * cut at the row that would pass it, and the answer says so; together
- * with the row limit, no answer is large.
+ * cut at the row that would pass it, and the answer says so.
  */
 export const ROW_BYTES_PER_CALL = 64 * 1024;
+
+/**
+ * The most bytes a whole answer takes, as JSON; a larger one is refused.
+ * Room for the largest question that can be saved (`MAX_QUESTION_BYTES`)
+ * with what is said of it.
+ */
+export const ANSWER_BYTES_PER_CALL = 512 * 1024;
+
+/** What a call may still answer with of rows. The call holds one, and each of its reads takes from it. */
+export interface RowAllowance {
+  rows: number;
+  /** Of `ROW_BYTES_PER_CALL`. */
+  bytes: number;
+}
 
 /**
  * What a data source's engine takes, as the tools that describe a data
@@ -81,7 +94,7 @@ function cell(result: ResultSet, column: number, row: number): Cell {
 export function rowsWithin(
   result: ResultSet,
   maxRows: number,
-  maxBytes: number = ROW_BYTES_PER_CALL,
+  maxBytes: number,
 ): { rows: Cell[][]; bytes: number; cut: boolean } {
   const rows: Cell[][] = [];
   let bytes = 2;

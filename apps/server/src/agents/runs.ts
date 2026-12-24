@@ -5,21 +5,21 @@ import { type RunSource, type RunSpec, runHeld } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import { type Cell, ROW_BYTES_PER_CALL, rowsWithin } from "./answers.ts";
-import type { ToolContext } from "./registry.ts";
+import { refuse, type ToolContext } from "./registry.ts";
 
 /** What a tool asks of a data source: a query document, or a saved question as it is saved. */
 export type CallQuery = ({ query: Query } | { questionId: string }) & {
   /** Values for its parameters, by name. */
   parameters?: ParameterValues | undefined;
-  /** At most this many rows, within the installation's rows per call. */
+  /** At most this many rows, within what the call may still answer with. */
   limit?: number | undefined;
 };
 
 /** The answer of a tool's query, as far as one call may return it. */
 export interface CallAnswer {
-  /** The result; its rows are held only until `read` returns. */
-  result: ResultSet;
-  /** Its rows in its columns' order, as many as the answer of one call holds. */
+  /** What the result is, without its rows: its columns, when it was computed, how many rows it had. */
+  result: Omit<ResultSet, "data">;
+  /** Its rows in its columns' order, as many as the call may still answer with. */
   rows: Cell[][];
   /** The most rows it could hold. */
   rowLimit: number;
@@ -34,13 +34,24 @@ export interface CallAnswer {
  * all taken before any runs), and the budgets are told what it read and
  * returned. This is how a tool reads a data source; `read` makes the tool's
  * answer from the result.
+ *
+ * A call has one allowance of rows and their bytes (`context.allowance`),
+ * which each read takes from, however many a tool makes, one after another
+ * or at once. A read of a call that has none left is refused before it runs.
  */
 export async function runForCall<T>(
   context: ToolContext,
   asked: CallQuery,
   read: (answer: CallAnswer) => T,
 ): Promise<T> {
-  const rowLimit = Math.min(asked.limit ?? context.rowsPerCall, context.rowsPerCall);
+  const { allowance, rowsPerCall } = context;
+  const asksFor = Math.min(asked.limit ?? rowsPerCall, allowance.rows);
+  if (asksFor < 1) {
+    throw refuse(
+      "invalid-request",
+      `This needs more than one call may answer with: ${rowsPerCall} rows, and ${ROW_BYTES_PER_CALL / 1024} KB of them. Ask for less in one call: a smaller limit, filters, or a grouping.`,
+    );
+  }
   const runId = newId(context.now);
   const saved = "questionId" in asked;
   const source: RunSource = saved
@@ -51,7 +62,7 @@ export async function runForCall<T>(
     origin: saved ? "saved" : "composed",
     source,
     values: asked.parameters ?? {},
-    rowLimit,
+    rowLimit: asksFor,
     runId,
   };
   let held: Awaited<ReturnType<typeof runHeld>>;
@@ -73,9 +84,13 @@ export async function runForCall<T>(
     context.used({ bytesRead: await bytesReadBy(context.services, runId) });
   }
   try {
-    const { result } = held;
-    const { rows, cut } = rowsWithin(result, rowLimit, ROW_BYTES_PER_CALL);
+    // What is left now: another read of the call may have ended since this one began.
+    const rowLimit = Math.min(asksFor, allowance.rows);
+    const { rows, bytes, cut } = rowsWithin(held.result, rowLimit, allowance.bytes);
+    allowance.rows -= rows.length;
+    allowance.bytes -= bytes;
     context.used({ rows: rows.length });
+    const { data: _, ...result } = held.result;
     return read({ result, rows, rowLimit, truncated: result.truncated || cut });
   } finally {
     held.release();

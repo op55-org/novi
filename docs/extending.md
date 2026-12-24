@@ -2579,7 +2579,8 @@ export const whoAmI = defineTool({
 `context` holds the services, the subject (the person with the
 invocation), an `actor` for audit events, a `checker` that decides for this
 call, the call's `signal`, what results may hold (`results`), the rows per
-answer, the site's origin for links, one `now`, `takeStatements()`, which
+answer and what is left of them (`allowance`), the site's origin for
+links, one `now`, `takeStatements()`, which
 takes the statements a call is about to run from the budgets, all or
 none, and `used()`, which tells the budgets what the call returned and
 read (rows, bytes).
@@ -2597,8 +2598,10 @@ What every tool must hold to:
 - **Every read of a data source through the pipeline**, by
   `runForCall(context, asked, read)`: it runs a query document or a saved
   question as the person, takes its statements from the budgets, stops
-  with the call, bounds the rows, and tells the budgets what was read and
-  returned.
+  with the call, and tells the budgets what was read and returned. `read`
+  is given what the result is and the rows the call may still answer
+  with: one call has one allowance of rows and of `ROW_BYTES_PER_CALL`,
+  so a tool that reads twice gives each read a `limit`.
 - **Others' words under `data`**: names, descriptions, queries, rows, and
   values go in the answer's `data` (whose description is `DATA_FIELD`);
   `note` and refusals are Novi's own words. Throw `refuse(code, message)`
@@ -2615,13 +2618,14 @@ What every tool must hold to:
 - **Changes are drafts**: a tool that makes or changes content saves a
   draft (`saveDraft`) and answers with its link. Saving for the person is
   `publish_draft`'s alone.
-- **Bounded answers**: a list a part at a time with a cursor, rows within
-  the rows per answer and `ROW_BYTES_PER_CALL`, saying what was left out.
+- **Bounded answers**: a list a part at a time with a cursor, rows as
+  `runForCall` gives them, saying what was left out. An answer past
+  `ANSWER_BYTES_PER_CALL` is refused.
 
 Around every tool the endpoint checks the scope, counts the call, and
-writes the audit event, and the registry holds its fields to their marks;
-the rest is the tool's to keep. `runForCall` keeps the second and, for
-rows, the last, so a tool that reads a data source is its schemas and its
+writes the audit event, and the registry holds its fields to their marks
+and its answer to its size; the rest is the tool's to keep. `runForCall`
+keeps the second and, for rows, the last, so a tool that reads a data source is its schemas and its
 question:
 
 <!-- held by apps/server/test/support/own-build/tools.ts -->

@@ -6352,7 +6352,7 @@ Off by default; when turned on, names and structure only.
 | Results may hold | Left out |
 | --- | --- |
 | Names and structure | Rows, `run_query`, and what the rule below leaves out. Search reads names only. Database error text. |
-| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, and the budgets. |
+| Rows | Nothing more than the limits: rows per answer (100 by default, at most 2,000), 64 KB of rows per answer, however many reads it is made from, and the budgets. |
 
 Every field of every tool's answer is marked, in its contract
 (`core/src/agent-tools.ts`), with what it holds, and one function
@@ -6371,7 +6371,10 @@ nullable).
 | Rows | Rows of data | Never in such a result: the tools that answer with rows are not offered |
 | Novi's own | Notes, links into the app, cursors | Kept |
 
-What was left out is named in the result's note.
+What was left out is named in the result's note. An answer of any tool
+past 512 KB (`ANSWER_BYTES_PER_CALL`) is refused, in words that say what
+to ask for instead: room for the largest question that can be saved, and
+not for the largest dashboard.
 
 Once a result has left for an outside client, Novi no longer controls it;
 making a token says so.

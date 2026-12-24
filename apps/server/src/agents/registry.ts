@@ -16,6 +16,7 @@ import type { UserSubject } from "../identity/subject.ts";
 import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
+import { ANSWER_BYTES_PER_CALL, ROW_BYTES_PER_CALL, type RowAllowance } from "./answers.ts";
 import { BudgetSpent, firstRefusal, NO_USAGE, takeCall, type Usage } from "./budgets.ts";
 import { unclassified, type Withheld, withhold } from "./disclosure.ts";
 
@@ -50,8 +51,10 @@ export interface ToolContext {
   signal: AbortSignal;
   /** What results may hold for this caller. */
   results: AgentResultKind;
-  /** The most rows one result holds. */
+  /** The most rows the call's answer holds. */
   rowsPerCall: number;
+  /** What is left of the rows and their bytes: `runForCall` takes from it what each read gives. */
+  allowance: RowAllowance;
   /** The site's origin, for links. */
   site: string;
   /** One "now" for the call, in epoch milliseconds. */
@@ -275,8 +278,9 @@ export interface CallOptions {
 /**
  * Calls one tool for an agent: the call is counted against the budgets; the
  * tool must be one the invocation may call where results may hold what the
- * settings say; its input is parsed; the handler runs with a checker for the
- * call; its output is checked against its schema; what it used is charged;
+ * settings say; its input is parsed; the handler runs with a checker and an
+ * allowance of rows for the call; its output is checked against its schema
+ * and refused past what one answer may take; what it used is charged;
  * and one audit event records the call (the tool and how it ended, never
  * its input or output), but for a call refused because a budget is spent,
  * which is recorded once in the budget's window. Refusals come back as
@@ -340,6 +344,7 @@ export async function callTool(
           signal: options.signal,
           results,
           rowsPerCall: settings.rowsPerCall,
+          allowance: { rows: settings.rowsPerCall, bytes: ROW_BYTES_PER_CALL },
           site: services.config.site.origin,
           now: services.clock.now().getTime(),
           async takeStatements(count) {
@@ -371,7 +376,14 @@ export async function callTool(
         throw refuse("internal", SAID.internal);
       }
       const text = JSON.stringify(checked.data);
-      usage.bytes += Buffer.byteLength(text, "utf8");
+      const bytes = Buffer.byteLength(text, "utf8");
+      if (bytes > ANSWER_BYTES_PER_CALL) {
+        throw refuse(
+          "invalid-request",
+          `The answer takes ${Math.ceil(bytes / 1024)} KB, and one call may answer with ${ANSWER_BYTES_PER_CALL / 1024} KB. Ask for less: one part of it rather than the whole, a smaller limit, fewer columns, or a summary. A person can open the whole in Novi.`,
+        );
+      }
+      usage.bytes += bytes;
       answer = { output: checked.data as Json, text };
     } finally {
       // What ran is charged whether or not the call ended well.
