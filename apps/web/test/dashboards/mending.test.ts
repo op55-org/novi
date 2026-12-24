@@ -227,7 +227,7 @@ describe("a refusal that names a part of the dashboard", () => {
       await user.click(dialog.getByRole("button", { name: "Rename" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     };
-    await rename("Detail", "Det​ail");
+    await rename("Detail", "Det\u200bail");
     await user.click(save());
     const said = await screen.findByText(/zero-width space/);
     await user.click(
@@ -236,8 +236,8 @@ describe("a refusal that names a part of the dashboard", () => {
       }),
     );
     const tab = await screen.findByRole("tab", { selected: true });
-    expect(tab.textContent).toBe("Det​ail");
-    await rename("Det​ail", "Details");
+    expect(tab.textContent).toBe("Det\u200bail");
+    await rename("Det\u200bail", "Details");
     expect(screen.queryByText(/zero-width space/)).toBeNull();
     await user.click(save());
     await screen.findByRole("button", { name: "Edit" });

@@ -946,8 +946,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     }
   }
 
-  const dashboardPath = (id: string) =>
-    keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id";
+  const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
   const actions = (
     <>

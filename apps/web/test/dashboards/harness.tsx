@@ -933,8 +933,7 @@ export class FakeDashboardApi {
       if (route !== restore)
         return ok({ ...stamp(past), kind: "dashboard", canRestore, dashboard: draft });
       if (!canRestore) return refuse(403, "forbidden", "You cannot change this dashboard.");
-      if (body.revision !== this.board.revision)
-        return refuse(409, "conflict", STALE);
+      if (body.revision !== this.board.revision) return refuse(409, "conflict", STALE);
       const parsed = dashboardDocumentSchema.safeParse(
         documentOf(draftOf(draft), this.board.revision),
       );
