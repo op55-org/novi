@@ -206,6 +206,18 @@ describe("what a profile says of a column's range", () => {
       profile(3, 487),
       { min: 100, max: 487, known: false },
     ],
+    [
+      "the column's own where the filter starts past all of it",
+      { from: 900 },
+      profile(3, 487, true),
+      { min: 3, max: 487, known: true },
+    ],
+    [
+      "the column's own where the filter holds nothing",
+      { from: 50, to: 10 },
+      profile(3, 487, true),
+      { min: 3, max: 487, known: true },
+    ],
     ["none", {}, null, null],
     ["none with one end alone", { from: 100 }, null, null],
   ])("bins divide %s", (_, held, own, expected) => {

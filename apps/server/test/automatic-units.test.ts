@@ -12,13 +12,17 @@ import {
   querySchema,
   questionRoutes,
   type ResultSet,
+  type RunEvent,
   runRoutes,
   type Stage,
   type StructuredQuery,
+  TABLE_VIEW_VERSION,
 } from "@novi/core";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkQuery } from "../src/agents/tools/check-query.ts";
 import { queueSync } from "../src/datasources/sync.ts";
+import { fields, tables } from "../src/db/schema.ts";
 import { connect, makeToken, structured } from "./support/agents.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
 import {
@@ -173,6 +177,55 @@ describe("the unit a run takes", () => {
     const orders = await run(overOrders(automatic()));
     expect(cut(orders)[0]).toBe("month");
     expect(statements.executed).toBe(2);
+  });
+
+  it("ends the reading of a table where a profile made since gives another unit", async () => {
+    const { db } = world.server.services;
+    const query = { ...overOrders(automatic()), source: world.table("visits").source };
+    const read = (after: string | null, reading: string | null) =>
+      runEvents(world.clients.admin, runRoutes.queryWindow, {
+        body: {
+          query,
+          view: { version: TABLE_VIEW_VERSION, sort: [] },
+          window: { part: "rows", parent: [], after, skip: 0, limit: 10 },
+          reading,
+        },
+      });
+    const placed = (events: RunEvent[]) => {
+      const end = events.find((event) => event.type === "window");
+      if (end?.type !== "window") throw new Error(`No window: ${JSON.stringify(events)}`);
+      return end;
+    };
+    const first = placed(await read(null, null));
+    const second = placed(await read(first.next, first.reading.token));
+    expect(second.more).toBe(true);
+
+    // The profile now says the visits go on for three years, which are by month.
+    const [field] = await db
+      .select({ id: fields.id, fingerprint: fields.fingerprint })
+      .from(fields)
+      .innerJoin(tables, eq(tables.id, fields.tableId))
+      .where(
+        and(
+          eq(tables.datasourceId, world.ids.source),
+          eq(tables.name, "visits"),
+          eq(fields.name, "created_at"),
+        ),
+      );
+    if (!field?.fingerprint?.min) throw new Error("The visits are not profiled.");
+    const { fingerprint } = field;
+    const max = Number(fingerprint.min) + 3 * 365 * 86_400_000;
+    const profiled = (next: typeof fingerprint) =>
+      db.update(fields).set({ fingerprint: next }).where(eq(fields.id, field.id));
+    await profiled({ ...fingerprint, max });
+    try {
+      const refused = (await read(second.next, second.reading.token)).find(
+        (event) => event.type === "error",
+      );
+      expect(refused).toMatchObject({ error: { code: "conflict" } });
+    } finally {
+      await profiled(fingerprint);
+    }
   });
 
   it("is what a download names its column by", async () => {
