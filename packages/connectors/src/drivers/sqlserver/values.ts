@@ -363,7 +363,10 @@ export function driverValue(value: unknown, reading: Reading, longest: number): 
     case "date":
       return moment(value, reading.kind).slice(0, 10);
     case "time":
-      return moment(value, reading.kind).slice(11, 23);
+      // As other engines write one: with a fraction of a second only where it has one.
+      return moment(value, reading.kind)
+        .slice(11, 23)
+        .replace(/\.?0+$/, "");
     case "local":
       return moment(value, reading.kind).slice(0, 23).replace("T", " ");
     case "instant":

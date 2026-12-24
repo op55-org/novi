@@ -145,6 +145,19 @@ interface Cell {
   metadata: { colName: string };
 }
 
+/**
+ * A row's values, let go of by `tedious`: paused, it keeps the last row it
+ * handed over until it is resumed, its text at two bytes a character, and
+ * nothing would count that.
+ */
+function taken(cells: Cell[]): unknown[] {
+  return cells.map((cell) => {
+    const { value } = cell;
+    cell.value = null;
+    return value;
+  });
+}
+
 /** A connection, signed in, that runs one statement at a time. */
 export class Session {
   readonly #connection: Connection;
@@ -294,7 +307,7 @@ export class Session {
       });
       sent.on("row", (cells: Cell[]) => {
         this.#watch = { from: this.#socket.bytesRead, reader };
-        reader.row(cells.map(({ value }) => value));
+        reader.row(taken(cells));
       });
       this.#connection.execSql(sent);
     });

@@ -1,7 +1,7 @@
 import dgram from "node:dgram";
 import dns from "node:dns";
 import { Socket } from "node:net";
-import { NoviError } from "@novi/core";
+import { type FormValue, NoviError } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readServerSettings } from "../src/drivers/server-settings.ts";
 import { checkServer, prelude, sessionStatement } from "../src/drivers/sqlserver/driver.ts";
@@ -47,7 +47,7 @@ import {
   type StandInOptions,
   startSqlServer,
 } from "./support/sqlserver-standin.ts";
-import type { TdsAnswer, TdsStandIn } from "./support/tds-standin.ts";
+import type { TdsAnswer, TdsAsked, TdsStandIn } from "./support/tds-standin.ts";
 import type { TdsValue } from "./support/tds-types.ts";
 
 /**
@@ -86,14 +86,14 @@ afterEach(async () => {
 /** A stand-in and a data source on it. */
 async function source(
   standInOptions: StandInOptions = {},
-  settings: Record<string, unknown> = {},
+  settings: FormValue = {},
   context: ConnectContext = sqlserverContext(),
   driverOptions: Parameters<typeof sqlserverDriver>[0] = {},
 ): Promise<{ standIn: TdsStandIn; connection: Connection }> {
   const standIn = await startSqlServer({ refuses: refusals, ...standInOptions });
   open.push(() => standIn.stop());
   const connection = await sqlserverDriver(driverOptions).connect(
-    standInSettings(standIn.port, settings) as never,
+    standInSettings(standIn.port, settings),
     context,
   );
   open.push(() => connection.close());
@@ -613,7 +613,11 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
     expect(await rowsOf(handle)).toEqual([[1]]);
     // The connection goes back behind the answer; the next run waits for it.
     await rowsOf(await connection.run(sql("SELECT 2"), options()));
-    const asked = standIn.asked.map((each) => [each.kind, each.text.split("\n")[0]]);
+    // `tedious` sets a session of its own first, and after a reset.
+    const own = (each: TdsAsked) => each.kind === "batch" && each.text.startsWith("set ansi_nulls");
+    const sent = standIn.asked.filter((each) => !own(each));
+    expect(standIn.asked[0]).toSatisfy(own);
+    const asked = sent.map((each) => [each.kind, each.text.split("\n")[0]]);
     expect(asked.slice(0, 5)).toEqual([
       ["statement", "SELECT CAST(SERVERPROPERTY('ProductVersion') AS nvarchar(128)),"],
       ["batch", "SET LANGUAGE us_english;"],
@@ -621,8 +625,8 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       ["statement", text],
       ["batch", "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"],
     ]);
-    expect(standIn.asked[2]?.declared).toBe("@p1 nvarchar(4000)");
-    expect(standIn.asked[3]?.values.get("p1")).toBe("x");
+    expect(sent[2]?.declared).toBe("@p1 nvarchar(4000)");
+    expect(sent[3]?.values.get("p1")).toBe("x");
     // One connection served both, checked once.
     expect(standIn.logins).toHaveLength(1);
     expect(asked.filter(([, first]) => first?.includes("SERVERPROPERTY"))).toHaveLength(1);
@@ -639,7 +643,7 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
         app: "Novi",
         server: "127.0.0.1",
         readOnly: true,
-        encrypted: false,
+        encrypted: true,
       },
     ]);
   });
@@ -691,6 +695,8 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       ],
       ["date", "0001-01-01", "0001-01-01"],
       ["time(7)", "23:59:59.9999999", "23:59:59.999"],
+      ["time(7)", "00:00:00.0000000", "00:00:00"],
+      ["time(3)", "13:45:30.500", "13:45:30.5"],
       ["datetime2(7)", "2024-03-10 12:30:00.1239999", "2024-03-10 12:30:00.123"],
       ["datetime", "2024-03-10 12:30:00.0070000", "2024-03-10 12:30:00.007"],
       ["smalldatetime", "2024-03-10 12:30:00", "2024-03-10 12:30:00.000"],
@@ -806,10 +812,10 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       ),
     );
     expect(error.code).toBe("query-timeout");
-    expect(standIn.attentions()).toBe(1);
     expect(await Promise.all(stops)).toEqual([
       { confirmed: false, reason: expect.stringMatching(/connection ended/) },
     ]);
+    expect(standIn.attentions()).toBe(1);
     // The engine's margin past the run's limit.
     expect(Date.now() - started).toBeGreaterThan(300);
   });
@@ -835,7 +841,8 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       sourceTimeZone: "UTC",
     });
     expect([result.rowCount, result.truncated]).toEqual([1, true]);
-    expect(standIn.attentions()).toBe(1);
+    // The stop goes to the server behind the result.
+    await vi.waitFor(() => expect(standIn.attentions()).toBe(1));
   });
 
   it("does not call binary cut by the server shorter than it is", async () => {
@@ -853,19 +860,20 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
 onStandIn(standInNamed("the network"), () => {
   const answers = conformanceAnswers;
   const local = () => sqlserverContext({ lookup: localhostLookup });
+  const authority = made?.ca ?? "";
 
   it("is encrypted and the server's name checked, unless the form says otherwise", async () => {
     const { standIn, connection } = await source(
       { answers },
-      { host: "localhost", tls: undefined, caCertificate: made?.ca },
+      { host: "localhost", tls: null, caCertificate: authority },
       local(),
     );
     expect(await rowsOf(await connection.run(sql("SELECT 4 AS four"), options()))).toEqual([[4]]);
     expect(standIn.logins[0]).toMatchObject({ encrypted: true, password: PASSWORD });
 
-    const to = async (settings: Record<string, unknown>, port = standIn.port) => {
+    const to = async (settings: FormValue) => {
       const other = await sqlserverDriver().connect(
-        standInSettings(port, settings) as never,
+        standInSettings(standIn.port, settings),
         local(),
       );
       open.push(() => other.close());
@@ -876,7 +884,7 @@ onStandIn(standInNamed("the network"), () => {
     expect(unknown.message).toMatch(/not signed by an authority Novi trusts/);
     // A certificate for another name.
     const named = await failure(
-      (await to({ host: "127.0.0.1", tls: "verify", caCertificate: made?.ca })).test(),
+      (await to({ host: "127.0.0.1", tls: "verify", caCertificate: authority })).test(),
     );
     expect(named.message).toMatch(/different host name/);
     // Nobody signed in where the server was not known.
@@ -892,10 +900,7 @@ onStandIn(standInNamed("the network"), () => {
     expect(without.standIn.logins).toEqual([]);
 
     await expect(
-      sqlserverDriver().connect(
-        standInSettings(without.standIn.port, { tls: "disable" }) as never,
-        local(),
-      ),
+      sqlserverDriver().connect(standInSettings(without.standIn.port, { tls: "disable" }), local()),
     ).rejects.toThrow(/must be one of: verify, require/);
   });
 
@@ -965,6 +970,9 @@ onStandIn(standInNamed("the network"), () => {
         { host: "first.test" },
         watched,
       );
+      // Nothing is connected to yet; the stand-in asked for its own address as it started.
+      expect(connections).toBe(0);
+      names.mockClear();
       await connection.test();
       expect(await rowsOf(await connection.run(sql("SELECT 4 AS four"), options()))).toEqual([[4]]);
       // Signed in again after the server went away, and stopped while it works.
