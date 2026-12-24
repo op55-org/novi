@@ -7006,7 +7006,10 @@ startup.
   one port. `docker run -p 3000:3000 -v novi:/data novi` starts in embedded
   mode.
 - **Configuration** is environment variables, read once at startup; a wrong
-  one stops the server with a message naming it. Settings an admin may
+  one stops the server with a message naming it, and one named like a
+  setting (`NOVI_…`) that is none is named in the log, without its value.
+  What `loadConfig` asks its environment for is the list of settings
+  (`settingNames`). Settings an admin may
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
   cross-site check.
@@ -7015,7 +7018,7 @@ startup.
 | --- | --- | --- |
 | `NOVI_PORT`, `NOVI_HOST` | `3000`, `localhost` | Where the server listens (`0.0.0.0` in a container). |
 | `NOVI_SITE_URL` | `http://localhost:<port>` | The origin people open, without a path. HTTPS makes cookies `Secure`. |
-| `NOVI_DATA_DIR` | `./.novi` | Embedded mode's database, lock, and key file. |
+| `NOVI_DATA_DIR` | `.novi` in the folder the server starts in: `apps/server` for `pnpm start` | Embedded mode's database, lock, and key file. A relative path starts at that folder too. |
 | `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |

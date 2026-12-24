@@ -27,25 +27,27 @@ services:
     ports:
       # This machine only, for a proxy on it that serves HTTPS. Set
       # NOVI_PUBLISH to 3000 to publish plain HTTP on every interface.
-      - "${NOVI_PUBLISH:-127.0.0.1:3000}:3000"
+      - "${NOVI_PUBLISH:-127.0.0.1:3000}:${NOVI_PORT:-3000}"
+    # Every line of deploy/.env reaches the server, whichever setting it is.
+    env_file: .env
     environment:
-      # The address people type into their browser, without a path.
+      # Named here only where something is needed when deploy/.env leaves it
+      # out: a refusal to start without it, or this file's own value.
       NOVI_SITE_URL: ${NOVI_SITE_URL:?Set NOVI_SITE_URL in deploy/.env, for example https://bi.example.com}
-      NOVI_DATABASE_URL: postgres://novi:${NOVI_DB_PASSWORD:?Set NOVI_DB_PASSWORD in deploy/.env}@db:5432/novi
-      # Encrypts data source passwords. Losing it loses them.
       NOVI_SECRET_KEY: ${NOVI_SECRET_KEY:?Set NOVI_SECRET_KEY in deploy/.env; make one with openssl rand -base64 32}
-      # When set, data sources may connect only to these hosts and networks.
-      # Empty: any host, except cloud metadata addresses. That includes the
-      # db service below: list the hosts of the databases people analyze.
-      NOVI_ALLOWED_HOSTS: ${NOVI_ALLOWED_HOSTS:-}
-      # The proxy in front of Novi, if there is one, so sign-in limits see
-      # people's own addresses.
-      NOVI_TRUSTED_PROXIES: ${NOVI_TRUSTED_PROXIES:-}
-      NOVI_LOG_LEVEL: ${NOVI_LOG_LEVEL:-info}
+      NOVI_DATABASE_URL: ${NOVI_DATABASE_URL:-postgres://novi:${NOVI_DB_PASSWORD}@db:5432/novi}
+      NOVI_HOST: ${NOVI_HOST:-0.0.0.0}
+      NOVI_PORT: ${NOVI_PORT:-3000}
+      NOVI_DATA_DIR: ${NOVI_DATA_DIR:-/data}
+      # Read by this file and not by the server, which names in its log the
+      # settings it does not know: blank there, so not set.
+      NOVI_DB_PASSWORD: ""
+      NOVI_PUBLISH: ""
     volumes:
-      # The files folder: SQLite and DuckDB files put in /data/files can be
-      # added as data sources.
-      - files:/data
+      # Uploaded files, the copies of synced sources, and the files folder:
+      # SQLite and DuckDB files put in /data/files can be added as data
+      # sources.
+      - files:${NOVI_DATA_DIR:-/data}
 
   db:
     image: postgres:17

@@ -43,7 +43,8 @@ pnpm start
 ```
 
 Either way Novi is at <http://localhost:3000>. This is embedded mode: one
-process, with its database in the data directory. It suits a trial or one
+process, with its database in the data directory, which `pnpm start` makes
+at `apps/server/.novi`. It suits a trial or one
 small team. For anything people depend on, use
 [PostgreSQL](#with-postgresql).
 
@@ -87,15 +88,23 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 | `NOVI_TRUSTED_PROXIES` | Optional: the proxy in front of Novi. |
 | `NOVI_PUBLISH` | Where Novi is published: `127.0.0.1:3000` by default, for a proxy on the same machine. |
 
+- The compose file hands these and every other line of `deploy/.env` to
+  Novi, so any [other setting](architecture.md#deployment) goes there too.
+  `deploy/example.env` has a line for each one most often set. A line left
+  blank counts as not set, and one Novi does not know is
+  [named in its log](#when-novi-does-not-start).
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
   Novi refuses sign-in and every change from any other origin, so a wrong
   value shows as "sign-in does not work".
 - With your own PostgreSQL (15 or later), set `NOVI_DATABASE_URL` and
-  `NOVI_SECRET_KEY` on the `novi` container and leave the `db` service out.
-  Give Novi a database of its own; it creates its tables at startup.
+  `NOVI_SECRET_KEY` in `deploy/.env`, and take the `db` service, and the
+  `depends_on` that waits for it, out of the compose file. Give Novi a
+  database of its own; it creates its tables at startup.
 - Any number of Novi containers may share one database. Give them one
   shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
   [synced sources](#azure-devops-boards), including [uploads](#uploaded-files). Each copy and every uploaded part is a file there.
+  Data sources on SQLite and DuckDB files need a folder of their own
+  mounted at the same path on every server ([`NOVI_FILE_ROOTS`](#what-data-sources-may-reach)).
 
 **What several servers share.** Servers act as one installation through
 the application database and, for synced sources, the sync folder.
@@ -2059,7 +2068,7 @@ includes neither the job's contents nor a statement or its values.
 is starting.`), and **Admin → Settings** shows it to administrators.
 
 **Check links after upgrading.** The stored links and questions stay as
-saved. Novi checks each link when it is read. In **Admin → Data
+saved. Novi checks each link when it is read. In **Administration → Data
 model**, open each source, clear the search and schema filter, and go
 through the whole table list, including further pages. Open each table
 marked **Links to fix** and expand every field marked **Check link**.
