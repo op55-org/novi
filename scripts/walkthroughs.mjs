@@ -290,6 +290,7 @@ const WALKTHROUGHS = [
     viewportOnly: true,
   },
   { name: "public-links", script: "public-links.mjs" },
+  { name: "distribution-relations", script: "distribution-relations.mjs" },
   {
     name: "subscriptions",
     script: "subscriptions.mjs",
