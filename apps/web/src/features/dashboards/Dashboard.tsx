@@ -371,10 +371,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const [editing, setEditing] = useState(!!creating || stash !== null || waiting.length > 0);
   // The kept changes stay in the tab until what came with them is placed, so a reload before that
   // brings both back; after that, only a save on its way or waiting for a choice is kept there.
-  const settled = useRef(false);
+  const stashSettled = useRef(false);
   const settle = () => {
-    if (settled.current) return;
-    settled.current = true;
+    if (stashSettled.current) return;
+    stashSettled.current = true;
     if (stash ? !asking : peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
       clearStashedEdit(keep, dashboard.id);
     }
@@ -2538,7 +2538,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         onLeave={() => {
           endPlacing(true);
           // Changes brought here that what waited held in the tab: they are left too.
-          if (!settled.current) clearStashedEdit(keep, dashboard.id);
+          if (!stashSettled.current) clearStashedEdit(keep, dashboard.id);
         }}
       />
     </Page>
