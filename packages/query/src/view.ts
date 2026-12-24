@@ -1036,7 +1036,9 @@ export function windowQuery(subject: WindowSubject): WindowQuery | ViewRefusal |
  * A pivot's keys across, its totals (including the two lengths), and a
  * page of rows. Each page is one grouping down, with conditional inputs
  * to the aggregates. Counts distinguish a missing value from no records.
- * An unconditioned aggregate totals even the keys beyond the bound.
+ * An unconditioned aggregate totals even the keys beyond the bound. A
+ * totals row counts the records under each heading too, so its reader can
+ * hold them to the records of the same statement.
  */
 function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | ViewRefusal | null {
   const { window, columns, engine, place } = subject;
@@ -1047,10 +1049,17 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
   if (!down || !across) return null;
   const names = namesOfPivot;
   const bytes = (column: QueryColumn) => column.baseType === "string" && engine.textBytes !== "own";
-  if (engine.textBytes === null && !engine.groupedText && (bytes(down) || bytes(across)))
+  const compared = [down, across].concat(
+    pivot.aggregates.flatMap(({ of }) =>
+      of.kind === "column" && of.function === "only"
+        ? columns.filter((column) => column.name === of.column)
+        : [],
+    ),
+  );
+  if (engine.textBytes === null && !engine.groupedText && compared.some(bytes))
     return refuse(
       "unsortable",
-      "This database cannot tell these text values apart. Choose other groupings.",
+      "This database cannot tell these text values apart. Choose other columns.",
     );
   const pivotValue = (column: QueryColumn) =>
     WRITTEN_PLACES.has(column.baseType)
@@ -1088,7 +1097,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
   for (const { of } of pivot.aggregates)
     if (of.kind === "column" && of.function !== "only") keptInputs.add(of.column);
   const computed: NamedExpr[] = [];
-  const endpoints = new Map<string, { low: Expr; high: Expr }>();
+  const endpoints = new Map<string, { low: Expr; high: Expr; bytes?: true }>();
   const outputNames: string[] = [];
   const add = (name: string, expr: Expr) => {
     aggregations.push({ name, expr });
@@ -1103,22 +1112,50 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     const column = columns.find((each) => each.name === of.column);
     if (!column) return;
     const value = pivotValue(column);
-    const input = condition ? call("case", [condition, value]) : value;
+    const input = (each: Expr) => (condition ? call("case", [condition, each]) : each);
     if (of.function === "only") {
+      // Not every engine has a least yes or no. They are compared as 1 and 0.
+      const flag = column.baseType === "boolean";
+      const text = bytes(column);
       const i = inputs.length;
       let field = `__v${i}`;
       while (keptInputs.has(field)) field += "_";
-      inputs.push({ name: field, expr: input });
+      inputs.push({
+        name: field,
+        expr: input(
+          flag
+            ? call("case", [
+                call("=", [value, lit(true)]),
+                lit(1),
+                call("=", [value, lit(false)]),
+                lit(0),
+              ])
+            : value,
+        ),
+      });
       const lo = `__lo${i}`,
         hi = `__hi${i}`;
+      // A collation can find different texts equal. Their bytes tell them
+      // apart, and where those agree every text of the cell is the one.
+      const each = text ? call(PLACE_BYTES, [col(field)]) : col(field);
       aggregations.push(
-        { name: lo, expr: call("min", [col(field)]) },
-        { name: hi, expr: call("max", [col(field)]) },
+        { name: lo, expr: call("min", [each]) },
+        { name: hi, expr: call("max", [each]) },
       );
       const low = col(lo),
         high = col(hi);
-      endpoints.set(name, { low, high });
-      computed.push({ name, expr: call("case", [call("=", [low, high]), low]) });
+      let sole: Expr = low;
+      if (flag) sole = call("=", [low, lit(1)]);
+      if (text) {
+        const one = `__one${i}`;
+        // A place holds this text, so it is the text the bytes are of.
+        const written =
+          engine.textBytes === "read" ? call(PLACE_BYTES_TEXT, [col(field)]) : col(field);
+        aggregations.push({ name: one, expr: call("min", [written]) });
+        sole = col(one);
+      }
+      endpoints.set(name, { low, high, ...(text ? { bytes: true } : {}) });
+      computed.push({ name, expr: call("case", [call("=", [low, high]), sole]) });
       outputNames.push(name);
       if (several) {
         computed.push({
@@ -1127,7 +1164,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
         });
         outputNames.push(several);
       }
-    } else add(name, call(of.function, [input]));
+    } else add(name, call(of.function, [input(value)]));
     if (
       column.baseType === "decimal" &&
       engine.exactDecimals !== false &&
@@ -1209,7 +1246,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
           hidden.push(rank);
           keys.push({ column: rank, direction: "asc", present: true });
         }
-        keys.push({ column: name, direction });
+        keys.push({ column: name, direction, ...(ends?.bytes ? { bytes: true } : {}) });
       }
     }
     if (!keys.some((key) => key.column === names.key))

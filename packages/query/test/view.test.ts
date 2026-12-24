@@ -918,6 +918,62 @@ describe("the queries of a pivot", () => {
       ).toHaveLength(19);
     });
   }
+  it("reads the one text of a cell by its bytes and one yes or no as 1 and 0", () => {
+    const columns = [
+      nativeColumn("down", "integer"),
+      nativeColumn("across", "integer"),
+      nativeColumn("word", "string"),
+      nativeColumn("flag", "boolean"),
+    ];
+    const pivot: ReturnType<typeof make> = {
+      ...make(),
+      aggregates: [
+        { name: "word", of: { kind: "column", function: "only", column: "word" } },
+        { name: "flag", of: { kind: "column", function: "only", column: "flag" } },
+      ],
+      totals: { row: false, columns: false },
+      sort: [
+        { by: { kind: "cell", name: "word", across: 1 }, direction: "desc" },
+        { by: { kind: "cell", name: "flag", across: 1 }, direction: "asc" },
+      ],
+    };
+    const read = (engine: ViewEngine) =>
+      windowQuery({
+        datasourceId: DATASOURCE,
+        columns,
+        view: view({ pivot }),
+        order: { keys: [], unique: true },
+        window: { part: "pivot", keys: [1], limit: 2, after: null, skip: 0 },
+        place: null,
+        engine,
+      });
+    for (const textBytes of ["own", "written", "read"] as const) {
+      const built = read({ ...ENGINE, textBytes });
+      if (!built || isViewRefusal(built)) throw new Error(JSON.stringify(built));
+      const resolved = resolve(
+        built.query,
+        metadataFrom([], { [VIEW_SOURCE]: { name: "Question", columns } }),
+        windowResolveOptions(),
+      );
+      expect(resolved.diagnostics).toEqual([]);
+      const types = new Map(outputColumns(resolved).map((c) => [c.name, c.baseType]));
+      expect([types.get("__c0_0"), types.get("__c0_1")]).toEqual(["string", "boolean"]);
+      // Only text a collation may order otherwise is put in the order of its bytes.
+      const bytes = textBytes === "own" ? {} : { bytes: true };
+      expect(built.keys).toEqual([
+        { column: "__rank0", direction: "asc", present: true },
+        { column: "__c0_0", direction: "desc", ...bytes },
+        { column: "__rank2", direction: "asc", present: true },
+        { column: "__c0_1", direction: "asc" },
+        { column: "__key", direction: "asc" },
+      ]);
+    }
+    // A database that cannot tell two texts apart cannot say a cell holds one.
+    expect(codeOf(read({ ...ENGINE, textBytes: null }))).toBe("unsortable");
+    pivot.aggregates = pivot.aggregates.slice(1);
+    pivot.sort = [];
+    expect(isViewRefusal(read({ ...ENGINE, textBytes: null }))).toBe(false);
+  });
   it("keeps the question's limit refusal, orders its groups even without a row order and refuses an unknown axis", () => {
     const pivot = make();
     const columns = [nativeColumn("payload", "unknown")];
