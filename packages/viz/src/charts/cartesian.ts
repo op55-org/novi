@@ -1122,6 +1122,15 @@ export function buildCartesian(
           stats,
           settings.stack === "stacked" ? span : undefined,
         );
+  // Pairs stack each measure's values in a stack of its own, the measures'
+  // stacks side by side.
+  const offset = settings.stack === "normalized" ? ("fill" as const) : ("zero" as const);
+  const stackOption =
+    settings.stack === "none"
+      ? {}
+      : {
+          stack: paired ? { offset, groupBy: "field" as const } : offset === "fill" ? offset : true,
+        };
   const drawn: Drawn = { marks: [], info: {} };
   const markInfo = (table: HercegTable, names: readonly string[]): MarkInfo => ({
     table,
@@ -1166,17 +1175,6 @@ export function buildCartesian(
     // Every series holds every position of a stack (`stackTable`), so the
     // stack breaks only across periods with no rows: there it leaves the gap
     // a line leaves, or, without a `continuity`, connects across.
-    const stack =
-      settings.stack === "none"
-        ? undefined
-        : paired
-          ? {
-              offset: settings.stack === "normalized" ? ("fill" as const) : ("zero" as const),
-              groupBy: "field" as const,
-            }
-          : settings.stack === "normalized"
-            ? ("fill" as const)
-            : true;
     drawn.marks.push(
       area(data, {
         id: "area",
@@ -1186,56 +1184,27 @@ export function buildCartesian(
         ...singleColor,
         curve,
         markers: settings.markers,
-        ...(stack !== undefined ? { stack } : {}),
+        ...stackOption,
         ...(continuity ? { continuity } : {}),
       }),
     );
     drawn.info.area = markInfo(data, yNames);
   } else if (kind === "bar" || kind === "row") {
-    // Pairs stack each measure's values in a stack of its own, the
-    // measures' stacks side by side.
-    const stack =
-      settings.stack === "none"
-        ? undefined
-        : paired
-          ? {
-              offset: settings.stack === "normalized" ? ("fill" as const) : ("zero" as const),
-              groupBy: "field" as const,
-            }
-          : settings.stack === "normalized"
-            ? ("fill" as const)
-            : true;
-    // Values on bars, which a person turned on, are written as their
-    // column writes them, as the tooltips and the table give them; on a
-    // stack to 100% Herceg writes each bar's share, as its tooltip does.
-    const labels = settings.labels ? true : undefined;
-    if (kind === "bar") {
-      drawn.marks.push(
-        bar(data, {
-          id: "bar",
-          orient: "x",
-          x: x.name,
-          y: yField,
-          ...seriesOption,
-          ...barColor,
-          ...(stack !== undefined ? { stack } : {}),
-          ...(labels !== undefined ? { labels } : {}),
-        }),
-      );
-    } else {
-      drawn.marks.push(
-        bar(data, {
-          id: "bar",
-          orient: "y",
-          x: yField,
-          y: x.name,
-          ...seriesOption,
-          ...barColor,
-          ...(stack !== undefined ? { stack } : {}),
-          ...(labels !== undefined ? { labels } : {}),
-        }),
-      );
-    }
+    drawn.marks.push(
+      bar(data, {
+        id: "bar",
+        ...(kind === "bar"
+          ? { orient: "x" as const, x: x.name, y: yField }
+          : { orient: "y" as const, x: yField, y: x.name }),
+        ...seriesOption,
+        ...barColor,
+        ...stackOption,
+        // Values on bars, which a person turned on, are written as their
+        // column writes them, as the tooltips and the table give them; on a
+        // stack to 100% Herceg writes each bar's share, as its tooltip does.
+        ...(settings.labels ? { labels: true } : {}),
+      }),
+    );
     drawn.info.bar = markInfo(data, yNames);
   } else {
     drawCombo(drawn, data, x, measures, axes, settings, scale.map, continuity, curve, dimensions);
