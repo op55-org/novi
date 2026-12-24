@@ -207,9 +207,7 @@ describe("a save on its way", () => {
   const names = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
 
   /** The form of a new SQLite source named Shop, whose connecting waits for its answer. */
-  async function connecting() {
-    const user = userEvent.setup();
-    const api = new FakeNovi();
+  async function connecting(user = userEvent.setup(), api = new FakeNovi()) {
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
@@ -232,6 +230,34 @@ describe("a save on its way", () => {
     held.end();
     expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
     expect(created(api)).toHaveLength(1);
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+  });
+
+  it.each([
+    {
+      how: "refused",
+      answer: refuse(409, "conflict", "A data source has this name already."),
+      says: "A data source has this name already.",
+    },
+    {
+      how: "an answer that refuses nothing",
+      answer: refuse(503, "unavailable", "Try again in a moment."),
+      says: "Try again in a moment. It may have been saved all the same.",
+    },
+  ])("that failed is said where the person went: $how", async ({ answer, says }) => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    api.wire.interrupt("POST", /^\/api\/v1\/datasources$/, () => answer);
+    const { app, held } = await connecting(user, api);
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    held.end();
+    expect(await screen.findByText(toastSaying("Novi could not connect “Shop”"))).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
+    // What was typed went with the page: there is nothing to go back to.
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
     expect(app.router.state.location.pathname).toBe("/admin/groups");
   });
 

@@ -382,10 +382,9 @@ describe("what was confirmed is what is done", () => {
     await user.click(within(leave).getByRole("button", { name: "Leave" }));
     expect(await screen.findByRole("heading", { name: "People", level: 1 })).toBeTruthy();
     act(() => patches.end());
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    // One request carried the name and the group; nothing more was sent, nothing said.
+    // One request carried the name and the group: it is said to have been made, and nothing more is sent.
+    expect(await screen.findByText(toastSaying("Saved Mia Horvat Novak"))).toBeTruthy();
     expect(api.callsTo("PATCH", /\/users\//)).toHaveLength(1);
-    expect(screen.queryByText("Saved")).toBeNull();
   });
 });
 
@@ -398,6 +397,11 @@ describe("leaving while a save is with the server", () => {
     route: RegExp;
     change: (user: User) => Promise<void>;
     lost: string;
+    /** Said on the page they went to, once it ended. */
+    saved: string;
+    failed: string;
+    /** The address Open goes to. */
+    opens: RegExp;
   }[] = [
     {
       what: "a person",
@@ -408,6 +412,9 @@ describe("leaving while a save is with the server", () => {
       change: async (user) =>
         user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak"),
       lost: "Your changes to Mia Horvat will be lost.",
+      saved: "Saved Mia Horvat Novak",
+      failed: "Novi could not save Mia Horvat",
+      opens: /^\/admin\/people\/0/,
     },
     {
       what: "the settings",
@@ -417,6 +424,9 @@ describe("leaving while a save is with the server", () => {
       change: async (user) =>
         user.type(await screen.findByRole("textbox", { name: "Site name" }), " BI"),
       lost: "Your changes to the settings will be lost.",
+      saved: "Saved the settings",
+      failed: "Novi could not save the settings",
+      opens: /^\/admin\/settings$/,
     },
     {
       what: "what agents may do",
@@ -426,8 +436,31 @@ describe("leaving while a save is with the server", () => {
       change: async (user) =>
         user.click(await screen.findByRole("switch", { name: "Agents may connect" })),
       lost: "Your changes to the settings will be lost.",
+      saved: "Saved the settings for agents",
+      failed: "Novi could not save the settings for agents",
+      opens: /^\/admin\/agents$/,
     },
   ];
+  /** Opens a page, changes it, and leaves it for Groups while its save is held. */
+  async function left({ path, method, route, change }: (typeof saves)[number], refused: boolean) {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const app = openApp(path(api), api);
+    await change(user);
+    if (refused) {
+      const answer = () => refuse(403, "forbidden", "Only administrators can do this.");
+      api.interrupts.push({ method, path: route, answer });
+    }
+    const held = api.hold(method, route);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    act(() => held.end());
+    return { user, app };
+  }
 
   it.each(saves)(
     "says that $what may still be saved, and before that that it is lost",
@@ -459,6 +492,41 @@ describe("leaving while a save is with the server", () => {
       await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
     },
   );
+
+  it.each(saves)("tells who left $what that it was saved, with a way back", async (each) => {
+    const { user, app } = await left(each, false);
+    expect(await screen.findByText(toastSaying(each.saved))).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toMatch(each.opens));
+  });
+
+  it.each(saves)("tells who left $what that it was refused, and why", async (each) => {
+    const { app } = await left(each, true);
+    expect(await screen.findByText(toastSaying(each.failed))).toBeTruthy();
+    expect(screen.getByText("Only administrators can do this.")).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+  });
+
+  it("asks and tells the same of permissions", async () => {
+    const user = userEvent.setup();
+    const { api, source } = warehouse();
+    const app = openApp("/admin/permissions", api);
+    await screen.findByRole("list", { name: "Groups on Warehouse" });
+    await choose(user, "What Everyone may do on Warehouse", "can build questions");
+    const held = api.hold("PUT", /permissions\/data/);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const review = await screen.findByRole("dialog", { name: "Save 1 change?" });
+    await user.click(within(review).getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    act(() => held.end());
+    expect(await screen.findByText(toastSaying("Saved the permissions on Warehouse"))).toBeTruthy();
+    expect(api.dataGrants.get(source.id)?.revision).toBe(2);
+  });
 
   it("reads again what a save left on its way may have changed", async () => {
     const user = userEvent.setup();

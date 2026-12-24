@@ -6,6 +6,7 @@ import { draftOf } from "../../src/features/dashboards/document.ts";
 import { peekStashedEdit, returnQuestion, stashEdit } from "../../src/features/dashboards/stash.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { DATASOURCE } from "../questions/fixtures.tsx";
+import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, id, parameter, questionCard, textCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
@@ -131,6 +132,10 @@ describe("a first save", () => {
     await screen.findByRole("heading", { name: "Account", level: 1 });
     expect(app.router.state.location.pathname).toBe("/account");
     expect(api.board.name).toBe("Shop");
+    expect(await screen.findByText(toastSaying("Created “Shop”"))).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await screen.findByRole("button", { name: "Edit" });
+    expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
   });
 
   it("refused for a place in the trash, offers another on the same edit and previews it there", async () => {

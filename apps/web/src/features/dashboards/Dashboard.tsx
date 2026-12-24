@@ -65,7 +65,13 @@ import {
 import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog, LeaveDialog, useLeaveSignal, useSaveMutation } from "../../app/saving.tsx";
+import {
+  ConflictDialog,
+  LeaveDialog,
+  useLeaveSignal,
+  useSaveMutation,
+  useSayEnded,
+} from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -1246,6 +1252,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     if (handedOver.current) handOver(handedOver.current);
   }, [state.present, placing.waiting]);
 
+  const say = useSayEnded();
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useSaveMutation({
     target: dashboard.id,
@@ -1302,6 +1309,20 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       setEditing(false);
       setPanel(null);
       toast({ title: t("Saved"), tone: "success" });
+    },
+    onLeft: (end, sent) => {
+      const { name } = sent.draft;
+      const open = (id: string) =>
+        void navigate({ to: "/dashboard/$id", params: { id }, search: {} });
+      say(
+        {
+          saved: () => (sent.creatingIn ? t("Created “{name}”", { name }) : t("Saved “{name}”", { name })),
+          open: (saved) => open(saved.id),
+          failed: t("Novi could not save “{name}”", { name }),
+          ...(sent.creatingIn ? {} : { back: () => open(dashboard.id) }),
+        },
+        end,
+      );
     },
     onError: (error, sent) => {
       // The agent's draft this save names was saved already, as another dashboard: nothing was

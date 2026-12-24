@@ -6902,10 +6902,19 @@ Every response carries one (`apps/server/src/http/security.ts`).
     (`target`), and ends when that leaves the screen, whether the screen
     goes or shows another thing in its place. Not sent by then, it never
     is, on reconnecting or when its turn comes. Sent, it may still finish:
-    its answer does nothing where the person went but have what the app
+    its answer changes nothing where the person went but has what the app
     holds read again. The pages of one data source, person, group, and
     sign-in provider start anew for another (`remountDeps` in
     `app/router.tsx`).
+  - Whoever left a page while its save was on its way is told on the page
+    they went to how it ended (`useSayEnded`): made, with a way to it, or
+    why not, and, where the server refused nothing, that it may have been
+    made all the same. A form with a page of its own (a data source, a
+    sign-in provider, a person, the settings, the agents' settings,
+    permissions) saves through `useFormSave`, which does this for each and
+    never stops a save that was sent; a dashboard's and a question's saves
+    do it from `useSaveMutation`'s `onLeft`. The data model's saves, one
+    property at a time, are stopped with its screen and say nothing.
   - Leaving a page with changes asks first, in one dialog
     (`LeaveDialog`): what will be lost, or, with a save on its way, that it
     may still finish. A form that makes a thing (a data source, a sign-in

@@ -7,16 +7,16 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { useBlocker, useNavigate } from "@tanstack/react-router";
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import {
-  type Attempt,
   type ConflictChange,
   ConflictDialog,
   isAbort,
   LeaveDialog,
   useAttempts,
+  useFormSave,
 } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -62,7 +62,8 @@ import { Rules } from "./Rules.tsx";
  * - Check reads what the provider publishes about itself with the settings
  *   as typed; a change to the settings drops what it found.
  * - Leaving with changes asks first, during a save too, and ends what was
- *   pending; a save already sent may still be made.
+ *   pending; how a save already sent ended is said where the person went
+ *   (`useFormSave`).
  */
 
 /** What a provider's page can do with what a trial found: add mappings to the draft. */
@@ -100,14 +101,13 @@ type CheckState =
 
 export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: ProviderFormProps) {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const spec = kind.form;
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: draftOf(spec, saved) }));
   const latest = useRef(held);
   latest.current = held;
-  const saves = useAttempts();
+  const { run, saving, leave } = useFormSave();
   const checks = useAttempts();
-  const sending = useRef<Attempt | null>(null);
-  const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
   const [check, setCheck] = useState<CheckState>({ state: "idle" });
   const [saveError, setSaveError] = useState<unknown>(null);
@@ -115,15 +115,6 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     theirs: SignInProvider;
     changed: (string | ConflictChange)[];
   } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
-  // The person chose to leave: the page can stay on screen while the one they chose loads.
-  const left = useRef(false);
   const formRef = useRef<HTMLFormElement>(null);
   const resultId = useId();
 
@@ -211,81 +202,84 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   };
 
   /** Someone else saved first: read what they saved, and ask. */
-  const meetConflict = async (attempt: Attempt, from: SignInProvider) => {
-    const theirs = await call(
-      signInProviderRoutes.get,
-      { params: { id: from.id } },
-      { signal: attempt.signal },
-    );
-    if (!attempt.current()) return;
+  const meetConflict = async (signal: AbortSignal, from: SignInProvider) => {
+    const theirs = await call(signInProviderRoutes.get, { params: { id: from.id } }, { signal });
+    if (signal.aborted) return;
     queryClient.setQueryData(providerQuery(from.id).queryKey, theirs);
     setConflict({ theirs, changed: changedBetween(spec, from, theirs, draft) });
   };
 
   const submit = async (event?: FormEvent) => {
     event?.preventDefault();
-    // One save at a time: pressing again while one is on its way does nothing.
-    if (sending.current?.current() || !ready()) return;
+    if (saving || !ready()) return;
     const snapshot = latest.current;
     const from = snapshot.base;
     const sent = from ? changesOf(spec, from, snapshot.draft) : null;
     if (sent && Object.keys(sent).length === 0) return;
-    const attempt = saves.start();
-    sending.current = attempt;
-    left.current = false;
-    setSaving(true);
     setSaveError(null);
-    try {
-      const provider =
+    const name = snapshot.draft.name.trim();
+    const open = (id: string) =>
+      void navigate({ to: "/admin/sign-in/$id", params: { id }, search: {} });
+    await run(
+      () =>
         from && sent
-          ? await call(signInProviderRoutes.update, {
+          ? call(signInProviderRoutes.update, {
               params: { id: from.id },
               body: { revision: from.revision, ...sent },
             })
-          : await call(signInProviderRoutes.create, {
+          : call(signInProviderRoutes.create, {
               body: {
                 type: kind.type,
                 slug: kind.slug,
-                name: snapshot.draft.name.trim(),
+                name,
                 settings: formValueToSubmit(spec, snapshot.draft.settings),
               },
-            });
-      // Made, wherever the person is by now: the lists are read again.
-      void invalidateSignIn(queryClient);
-      if (!attempt.current()) return;
-      queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
-      // The answer is to what was sent: changes made since stay changes, on top of it.
-      const onto = (current: ProviderDraft) => {
-        const next = draftOf(spec, provider);
-        return current === snapshot.draft ? next : rebaseDraft(snapshot.draft, current, next);
-      };
-      setHeld((current) => ({ base: provider, draft: onto(current.draft) }));
-      setTried(false);
-      unsaved.current =
-        Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
-      if (!left.current) onSaved(provider, unsaved.current);
-    } catch (error) {
-      if (!attempt.current() || isAbort(error)) return;
-      if (from && isNoviError(error) && error.code === "conflict") {
-        // Someone else's save, or a name another provider has: read it again to tell which.
-        const fresh = await call(
-          signInProviderRoutes.get,
-          { params: { id: from.id } },
-          { signal: attempt.signal },
-        ).catch(() => null);
-        if (!attempt.current()) return;
-        if (fresh && fresh.revision !== from.revision) {
-          await meetConflict(attempt, from);
-          return;
-        }
-      }
-      setSaveError(error);
-    } finally {
-      if (attempt.current()) {
-        sending.current = null;
-        setSaving(false);
-      }
-    }
+            }),
+      {
+        take: (provider) => {
+          void invalidateSignIn(queryClient);
+          queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
+          // The answer is to what was sent: changes made since stay changes, on top of it.
+          const onto = (current: ProviderDraft) => {
+            const next = draftOf(spec, provider);
+            return current === snapshot.draft ? next : rebaseDraft(snapshot.draft, current, next);
+          };
+          setHeld((current) => ({ base: provider, draft: onto(current.draft) }));
+          setTried(false);
+          unsaved.current =
+            Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
+        },
+        saved: (provider) => onSaved(provider, unsaved.current),
+        failed: async (error, signal) => {
+          if (from && isNoviError(error) && error.code === "conflict") {
+            // Someone else's save, or a name another provider has: read it again to tell which.
+            const fresh = await call(
+              signInProviderRoutes.get,
+              { params: { id: from.id } },
+              { signal },
+            ).catch(() => null);
+            if (signal.aborted) return;
+            if (fresh && fresh.revision !== from.revision) {
+              await meetConflict(signal, from);
+              return;
+            }
+          }
+          setSaveError(error);
+        },
+        left: from
+          ? {
+              saved: (provider) => t("Saved {name}", { name: provider.name }),
+              open: (provider) => open(provider.id),
+              failed: t("Novi could not save {name}", { name: from.name }),
+              back: () => open(from.id),
+            }
+          : {
+              saved: (provider) => t("Added {name}", { name: provider.name }),
+              open: (provider) => open(provider.id),
+              failed: t("Novi could not add {name}", { name }),
+            },
+      },
+    );
   };
 
   // Read when someone leaves, which can be before the screen draws again after a save.
@@ -422,9 +416,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         sent={saving}
         unsaved={dirty}
         lost={t("What you typed in this form will be lost.")}
-        onLeave={() => {
-          left.current = true;
-        }}
+        onLeave={leave}
       />
     </>
   );
