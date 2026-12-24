@@ -349,16 +349,16 @@ function answered(events: RunEvent[]): ViewWindowAnswer {
 
 type Pivot = NonNullable<PivotRequest["query"]["pivot"]>;
 
-/** The web app's source of a pivot of a table, telling `then` of each part once it was read. */
+/** The web app's source of a pivot of a table, telling `heard` of each part once it was read. */
 async function reading(
   engine: string,
   table: string,
   pivot: Pivot,
   options: Partial<Pick<TableSourceOptions, "only" | "pivotKeys">> & {
-    then?: (part: ViewWindow["part"]) => Promise<void>;
+    heard?: (part: ViewWindow["part"]) => Promise<void>;
   } = {},
 ) {
-  const { then, ...rest } = options;
+  const { heard, ...rest } = options;
   const query = tableOf(engine, table);
   const { columns } = await runResult(admin, runRoutes.adHoc, { body: { query } });
   const parts: ViewWindow["part"][] = [];
@@ -370,7 +370,7 @@ async function reading(
         await runEvents(admin, runRoutes.queryWindow, { body: { query, ...ask, fresh: true } }),
       );
       parts.push(ask.window.part);
-      await then?.(ask.window.part);
+      await heard?.(ask.window.part);
       return answer;
     },
   });
@@ -404,7 +404,7 @@ for (const engine of Object.keys(STORES)) {
       ]);
       let change = true;
       const { page, parts } = await reading(engine, "changing", totalled, {
-        async then(part) {
+        async heard(part) {
           // As many headings, groups and records as before: only the heading is another.
           if (change && part === "across")
             await store.write("changing", [

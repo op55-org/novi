@@ -41,8 +41,8 @@ async function models(
     data.map((row) => [...keys, ...measures].map((c) => row[c.name] ?? null)),
   );
   const { drawing } = await draw("pivot", result, {
-    rows: axes[0],
-    pivot: axes[1],
+    rows: axes[0] ?? null,
+    pivot: axes[1] ?? null,
     measures: measures.map((c) => c.name),
     totals: true,
   });
