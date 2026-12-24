@@ -69,7 +69,9 @@ function saver() {
         onSuccess: (saved: string) => said.push(`${name} saved as ${saved}`),
         onError: (error) => said.push(`${name} failed: ${error.message}`),
         onLeft: (end) =>
-          left.push("result" in end ? `${name} was saved as ${end.result}` : `${name} was not saved`),
+          left.push(
+            "result" in end ? `${name} was saved as ${end.result}` : `${name} was not saved`,
+          ),
       }),
     { initialProps: { target: "a", name: "A" }, wrapper },
   );
