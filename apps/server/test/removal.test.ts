@@ -250,6 +250,8 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
   /** Someone with one of everything a person can have, deactivated. */
   async function leaver() {
     person++;
+    // Each after the one before, so the newest events in Activity are this one's.
+    world.server.clock.advance(60_000);
     const now = world.server.clock.now();
     const email = `rita${person}@leaver.example`;
     const name = `Rita Removed${person}`;
