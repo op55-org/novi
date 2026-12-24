@@ -33,11 +33,14 @@ export function redirectAddressProblem(address: string): string | null {
   if (!/^[!-~]+$/.test(address) || address.includes("\\")) {
     return "An address holds no blanks, backslashes, or letters outside ASCII.";
   }
+  const whole = "Enter a whole address, such as https://app.example.com/callback.";
+  // A parser would take the path's first name for the host.
+  if (/^https?:\/\/[/?#]/.test(address)) return whole;
   let url: URL;
   try {
     url = new URL(address);
   } catch {
-    return "Enter a whole address, such as https://app.example.com/callback.";
+    return whole;
   }
   if (!address.startsWith("https://") && !isThisComputer(address)) {
     return "An address starts with https://, or is on the person's own computer: http://127.0.0.1, http://[::1], or http://localhost.";
