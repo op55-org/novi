@@ -964,6 +964,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
 
   const dashboardPath = (id: string) => (keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id");
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
+  const changesId = useId();
   const actions = (
     <>
       {forDashboard ? (
@@ -1013,12 +1014,20 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           entries={moreEntries}
         />
       ) : null}
+      {owned && !native ? (
+        // A drill or other data makes it read as another question: which of the dashboard's
+        // Apply changes is said beside it. The SQL page has its name as its heading.
+        <span className="question-page__changes" id={changesId}>
+          {t("Changes “{name}”", { name: owned.name })}
+        </span>
+      ) : null}
       {question === null ? (
         canQuery && ready ? (
           <Button
             // On a SQL query, Run is the filled button: saving comes after.
             variant={native ? "secondary" : "primary"}
             disabled={broken}
+            aria-describedby={owned && !native ? changesId : undefined}
             onClick={() => setDialog(forDashboard ? "dashboard" : "save")}
           >
             {forDashboard ? (owned ? t("Apply to dashboard") : t("Add to dashboard")) : t("Save")}

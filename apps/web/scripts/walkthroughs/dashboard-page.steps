@@ -96,6 +96,7 @@
   eval=(() => { const search = new URLSearchParams(location.search); if (!(search.has("dashboard") && search.has("owned"))) throw new Error(`Starting over left the dashboard: ${location.search}`); })()
   click=role=option[name=/^Customers/]
   expect=role=button[name="Data: Customers"]
+  expect=text=Changes “Orders by channel”
   wait=600
   shot=02-started-over
   click=role=button[name="Apply to dashboard"]

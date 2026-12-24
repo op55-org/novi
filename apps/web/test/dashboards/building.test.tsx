@@ -74,6 +74,14 @@ const staysIts = (opened: Opened) => {
   expect(searchOf(opened)).toMatchObject({ dashboard: DASHBOARD_ID, owned: OWNED });
 };
 
+/** The page says which of the dashboard's questions Apply changes, and Apply is described by it. */
+async function saysWhatItChanges() {
+  const said = await screen.findByText("Changes “By status”");
+  expect(said.checkVisibility?.() ?? true).toBe(true);
+  const button = await screen.findByRole("button", { name: "Apply to dashboard" });
+  expect(button.getAttribute("aria-describedby")).toBe(said.id);
+}
+
 /** Starts over from the question's own sentence, and chooses Customers in its place. */
 async function startOver(opened: Opened) {
   const { user } = opened;
@@ -109,8 +117,10 @@ async function apply({ api, app, user }: Opened) {
 describe("a question built for a dashboard stays the dashboard's", () => {
   it("through starting over with other data", async () => {
     const opened = await changing();
+    await saysWhatItChanges();
     await startOver(opened);
     staysIts(opened);
+    await saysWhatItChanges();
     expect(await apply(opened)).toMatchObject({ source: { type: "table", table: "customers" } });
   });
 
@@ -125,6 +135,7 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     expect(searchOf(opened).dashboard).toBe(DASHBOARD_ID);
     // A new one, not a change of the one the dashboard has.
     expect(searchOf(opened).owned).toBeUndefined();
+    expect(screen.queryByText(/^Changes “/)).toBeNull();
     await user.click(await screen.findByRole("button", { name: "Add to dashboard" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Add to dashboard" }));
     await user.clear(dialog.getByRole("textbox", { name: "Name" }));
@@ -146,6 +157,8 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     const view = await sqlEditor();
     expect(view.state.doc.toString()).toBe('SELECT "status" FROM "orders"');
     staysIts(opened);
+    // The SQL page has the question's name as its heading.
+    expect(screen.getByRole("heading", { name: "By status" })).toBeDefined();
     expect(await apply(opened)).toMatchObject({
       type: "native",
       text: 'SELECT "status" FROM "orders"',
@@ -168,7 +181,8 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     await user.click(within(menu).getByRole("menuitem", { name: "See these Orders" }));
     await screen.findByRole("button", { name: /^Filter: Status/ });
     staysIts(opened);
-    expect(screen.getByRole("button", { name: "Apply to dashboard" })).toBeDefined();
+    await saysWhatItChanges();
+    expect(await apply(opened)).toMatchObject({ filters: [expect.anything()] });
   });
 
   it("when this tab no longer keeps the question being built", async () => {

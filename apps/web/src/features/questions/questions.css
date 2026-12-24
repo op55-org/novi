@@ -46,6 +46,13 @@
   margin-left: auto;
 }
 
+/* Which of a dashboard's own questions Apply changes, beside it. */
+.question-page__changes {
+  min-width: 0;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+
 /* Work held in memory alone: a line at the end of the actions, under the save buttons. */
 .question-page__unkept {
   flex-basis: 100%;
