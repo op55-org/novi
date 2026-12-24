@@ -632,6 +632,7 @@ export class QueryCompiler {
     const read = this.statement.dialect.time.read(through?.sql ?? reference, storage, {
       sourceZone: this.statement.settings.sourceTimeZone,
       type: column.baseType === "date" ? "date" : "datetime",
+      databaseType,
     });
     return {
       sql: read.sql,
@@ -758,7 +759,8 @@ export class QueryCompiler {
     if (known !== undefined) return known;
     let size = 0;
     for (const part of fragment.parts) {
-      size += "kind" in part ? chunkSize(part) : this.mergedSize(part);
+      if (!("kind" in part)) size += this.mergedSize(part);
+      else size += part.kind === "once" ? this.mergedSize(part.of) : chunkSize(part);
     }
     this.mergedSizes.set(fragment, size);
     return size;
@@ -1488,6 +1490,7 @@ export class QueryCompiler {
       const time = dialect.time.read(read?.sql ?? column, storage, {
         sourceZone: this.statement.settings.sourceTimeZone,
         type: value.type === "date" ? "date" : "datetime",
+        databaseType: value.databaseType,
       });
       return { ...value, sql: time.sql, stored: { storage, column }, storedRead: read };
     });

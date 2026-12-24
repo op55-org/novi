@@ -350,6 +350,8 @@ export interface ReadContext {
   sourceZone: string;
   /** Whether the column holds days or dates and times. */
   type: "date" | "datetime";
+  /** The column's type as the driver names it, where it is known. */
+  databaseType?: string | undefined;
 }
 
 /**
@@ -510,6 +512,18 @@ export interface TimeDialect {
    * when it can write it in one step.
    */
   betweenZones?: ((local: Sql, from: string, to: string) => Sql) | undefined;
+  /**
+   * The first moment of the bucket whose first reading on `zone`'s clock is
+   * `label` (R3), and the reading the clock shows then: the reading's own
+   * instant and itself, or where the zone skips the reading part of the way
+   * into a change, the change and the reading after it. `label` starts a
+   * minute, an hour, a day, or longer. Worked out from the conversions
+   * above where absent, each read several times; a dialect gives them when
+   * it can write each in one step.
+   */
+  bucketStart?:
+    | { at(label: Sql, zone: string): Sql; shown(label: Sql, zone: string): Sql }
+    | undefined;
   /** A calendar day as wall-clock time at its midnight. */
   dateToLocal(date: Sql): Sql;
   /** The calendar day of a wall-clock time. */

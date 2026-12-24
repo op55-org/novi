@@ -190,6 +190,10 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    * is the change. Zones with no such distance (most) read it by R2 alone.
    */
   const firstMoment = (label: Sql): Sql => {
+    if (t.bucketStart !== undefined && report !== "UTC") {
+      const start = t.bucketStart.at(label, report);
+      return unlessStraddling(label, (bucket) => param(bucket.at, "instant"), start);
+    }
     const read = t.fromLocal(label, report);
     const known = report === "UTC" ? [] : labelDistances();
     if (known.length === 0) {
@@ -242,9 +246,11 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         return unlessStraddling(
           value.sql,
           (bucket) => param(bucket.shown, "local"),
-          labelDistances().length > 0
-            ? t.toLocal(firstMoment(value.sql), report)
-            : shown(value.sql),
+          t.bucketStart !== undefined
+            ? t.bucketStart.shown(value.sql, report)
+            : labelDistances().length > 0
+              ? t.toLocal(firstMoment(value.sql), report)
+              : shown(value.sql),
         );
       case "source-local": {
         // A reading the zone skips becomes the reading it stands for: in the

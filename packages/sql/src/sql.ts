@@ -16,7 +16,8 @@ import { NoviError, type ParamKind } from "@novi/core";
  * of parts it is made of, not the size of what it holds, and a fragment used
  * twice is held once. Every fragment knows its rendered size, and one larger
  * than `MAX_STATEMENT_SIZE` is refused the moment it is made, so a statement
- * that would grow out of bounds stops before any of it is written out.
+ * that would grow out of bounds stops before any of it is written out (or,
+ * where it repeats a value to compute once, while it is).
  */
 
 /**
@@ -92,7 +93,8 @@ export function chunkSize(chunk: Chunk): number {
     case "mark":
       return 0;
     case "once":
-      return chunk.of.size;
+      // What is read is its name. Where it is written out in place instead, `render` counts it.
+      return PARAM_SIZE;
   }
 }
 
@@ -346,6 +348,8 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
   const write = (text: string) => {
     texts.push(text);
     length += text.length;
+    // A value to compute once counted as its name, and is written out in full here.
+    if (length > MAX_STATEMENT_SIZE) throw statementTooLarge();
   };
   // Each value's number, where the target can write one number twice.
   const numbered = new Map<string, number>();
