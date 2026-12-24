@@ -36,6 +36,8 @@ export interface LexProblem {
 }
 
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
+/** What ends a value or a quoted name: a `:` straight after one reads a part of it (`doc:owner.name`). */
+const ENDS_VALUE = /[\])"'`]/;
 const TAG = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/y;
 const DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
 const DOLLAR_NUMBER = /\$\d+/y;
@@ -224,7 +226,8 @@ export function lex(
       (char === "{" && syntax.placeholders.braces === true ? matchAt(BRACES, i) : null) ??
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
-      !(char === ":" && (next === ":" || previous === ":")) &&
+      !(char === ":" &&
+        (next === ":" || previous === ":" || (previous && ENDS_VALUE.test(previous)))) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);
@@ -534,7 +537,9 @@ type BoundValue = string | number | boolean | null;
  * becomes a value tag (`{{value1}}`, …) whose default is the value it was
  * bound to, typed by that value, so the values stay bound and nothing is
  * written into the text. A placeholder bound to nothing is written `NULL`.
- * The same placeholder written twice is one tag.
+ * One that holds a number is the value of that number, however the engine
+ * writes it (`$2`, `?2`, `{p2:Int64}`, `:p2`), so the same placeholder
+ * written twice is one tag; others stand for the values in order.
  */
 export function templateFromStatement(
   statement: { text: string; params: readonly BoundValue[] },
@@ -553,7 +558,7 @@ export function templateFromStatement(
     else {
       const numbered = /(\d+)/.exec(token.text);
       sequence += 1;
-      const index = numbered && token.text[0] !== ":" ? Number(numbered[1]) : sequence;
+      const index = numbered ? Number(numbered[1]) : sequence;
       const value = statement.params[index - 1];
       if (value === undefined || value === null) {
         text += "NULL";

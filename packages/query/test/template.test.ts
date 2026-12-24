@@ -148,6 +148,16 @@ describe("templateTags", () => {
       }).diagnostics,
     ).toHaveLength(3);
   });
+
+  it("reads `:` straight after a value or a quoted name as a path into it", () => {
+    const syntax: NativeSyntax = {
+      ...plain,
+      placeholders: { question: false, dollarNumber: false, named: [":"] },
+    };
+    const text = `select doc:owner, "doc":owner, f(doc):owner, docs[0]:owner, {{a}} from t`;
+    expect(templateTags(text, syntax)).toMatchObject({ names: ["a"], diagnostics: [] });
+    expect(templateTags("select (:owner)", syntax).diagnostics).toHaveLength(1);
+  });
 });
 
 describe("optional clauses", () => {
@@ -288,6 +298,16 @@ describe("templateFromStatement", () => {
     expect(
       templateFromStatement({ text: "select {p1:Int64} + {p1:Int64}", params: [5] }, braces).text,
     ).toBe("select {{value1}} + {{value1}}");
+    const colons: NativeSyntax = {
+      ...plain,
+      placeholders: { question: false, dollarNumber: false, named: [":"] },
+    };
+    expect(
+      templateFromStatement({ text: "select :p2, :p1, :p2", params: ["a", "b"] }, colons),
+    ).toMatchObject({
+      text: "select {{value1}}, {{value2}}, {{value1}}",
+      tags: [{ default: "b" }, { default: "a" }],
+    });
   });
 });
 
