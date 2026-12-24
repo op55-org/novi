@@ -75,13 +75,10 @@ export function formatAsOf(
  * it reads as the times beside it do wherever the person is. Null for a
  * result read from the source itself. Every place that says it uses this.
  */
-export function dataAsOf(
-  result: { asOf?: string | undefined; timeZone: string },
-  now?: Date,
-): string | null {
+export function dataAsOf(result: { asOf?: string | undefined; timeZone: string }): string | null {
   if (result.asOf === undefined) return null;
   return t("Data as of {when}", {
-    when: formatAsOf(result.asOf, { timeZone: result.timeZone, now }),
+    when: formatAsOf(result.asOf, { timeZone: result.timeZone }),
   });
 }
 

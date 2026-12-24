@@ -101,23 +101,22 @@ export function FieldDisplayEditor({
   const options = isObject(format) ? format : {};
   const decimals =
     typeof options.maximumFractionDigits === "number" ? options.maximumFractionDigits : null;
-  const write = (nextStyle: NumberStyle, patch: Display = {}) => {
+  const write = (nextStyle: NumberStyle) => {
     const digits: Display =
       decimals === null ? {} : { minimumFractionDigits: decimals, maximumFractionDigits: decimals };
     switch (nextStyle) {
       case "auto":
         return setFormat(undefined);
       case "number":
-        return setFormat({ ...digits, ...patch });
+        return setFormat(digits);
       case "currency":
         return setFormat({
           style: "currency",
           currency: typeof options.currency === "string" ? options.currency : "USD",
           ...digits,
-          ...patch,
         });
       case "percent":
-        return setFormat({ style: "percent", ...digits, ...patch });
+        return setFormat({ style: "percent", ...digits });
       case "compact":
         return setFormat({ notation: "compact", maximumFractionDigits: 1 });
     }

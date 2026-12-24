@@ -109,24 +109,28 @@ export function LoadMore(props: LoadMoreProps) {
   );
 }
 
+/** Items in one part of a list shown a part at a time. */
+const PART = 50;
+
 /**
- * A list shown a part at a time: the first `step` items, then `step` more
+ * A list shown a part at a time: the first `PART` items, then as many more
  * each time `more` is called. It starts again from the first part when the
  * list itself changes (a new search), so a search never draws everything
  * the last one had shown. Give it the same array until the list changes
  * (memoize it): a new array each render starts it again each render.
  */
-export function useShownPart<T>(
-  items: readonly T[],
-  step = 50,
-): { shown: readonly T[]; hasMore: boolean; more: () => void } {
-  const [state, setState] = useState({ items, count: step });
-  const count = state.items === items ? state.count : step;
-  if (state.items !== items) setState({ items, count: step });
+export function useShownPart<T>(items: readonly T[]): {
+  shown: readonly T[];
+  hasMore: boolean;
+  more: () => void;
+} {
+  const [state, setState] = useState({ items, count: PART });
+  const count = state.items === items ? state.count : PART;
+  if (state.items !== items) setState({ items, count: PART });
   return {
     shown: items.length > count ? items.slice(0, count) : items,
     hasMore: items.length > count,
-    more: () => setState({ items, count: count + step }),
+    more: () => setState({ items, count: count + PART }),
   };
 }
 
