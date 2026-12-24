@@ -315,7 +315,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -679,7 +679,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -1324,7 +1324,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -1688,7 +1688,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Outdoor", "Toys", "Garden", "Kitchen", "Books"],

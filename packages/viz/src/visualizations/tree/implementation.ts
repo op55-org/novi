@@ -220,7 +220,10 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     const isAll = (branch: Branch) => branch.keys.length === 0;
     const widest = (some: readonly Branch[], most: number) =>
       named
-        ? Math.min(most, Math.max(0, ...some.map((one) => measured(nameOf(one)))) + NAME_GAP)
+        ? Math.min(
+            Math.round(most),
+            Math.ceil(Math.max(0, ...some.map((one) => measured(nameOf(one)))) + NAME_GAP),
+          )
         : NAME_GAP;
     const before = widest(
       branches.filter((one) => one.depth === 0 && !isLeaf(one) && !(small && isAll(one))),
