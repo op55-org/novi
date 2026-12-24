@@ -320,6 +320,8 @@ A question is shown, and edited, as a sentence of parts:
   its dialog opened: when someone else saved it since, the dialog says so
   and keeps what was typed, the page shows theirs, and pressing again is
   asked of that.
+- **In the trash**, the page says so in one line, with **Restore** for
+  whoever may take it out; it is then the page it was.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,

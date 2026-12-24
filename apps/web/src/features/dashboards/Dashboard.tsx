@@ -200,6 +200,7 @@ import {
   stashEdit,
   stashedEditKey,
 } from "./stash.ts";
+import { TrashNotice } from "./TrashNotice.tsx";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   autoWire,
@@ -276,7 +277,7 @@ type Finished =
 interface DashboardViewProps {
   dashboard: DashboardRead &
     Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
-      actions: Pick<Dashboard["actions"], "edit" | "move" | "trash">;
+      actions: Pick<Dashboard["actions"], "edit" | "move" | "trash" | "restore">;
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */
   creating?: DashboardDraft;
@@ -2339,9 +2340,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                   }}
                 />
               ) : null}
-              {dashboard.archived ? (
-                <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-              ) : null}
+              {dashboard.archived ? <TrashNotice dashboard={dashboard} /> : null}
               {!editing && unseen.length > 0 ? (
                 <Notice
                   role="note"

@@ -1,5 +1,5 @@
 import { type ChangedDashboard, type Dashboard, dashboardRoutes, isNoviError } from "@novi/core";
-import { useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Copy, FolderInput, Trash2 } from "lucide-react";
 import { type ReactNode, useState } from "react";
@@ -24,6 +24,13 @@ export type PlacedDashboard = Pick<
   revision: number;
   actions: Pick<Dashboard["actions"], "edit" | "move" | "trash">;
 };
+
+/** Shows a dashboard as a change of it answered; one the person sees no more is asked for again. */
+export function showChanged(queryClient: QueryClient, changed: ChangedDashboard): void {
+  const key = apiKey(dashboardRoutes.get, { params: { id: changed.id } });
+  if ("outline" in changed) void queryClient.invalidateQueries({ queryKey: key });
+  else queryClient.setQueryData(key, changed);
+}
 
 /** What the person was asked, of the dashboard as the page showed it then. */
 interface Asked {
@@ -71,12 +78,7 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
   const close = () => setAsked(null);
 
   const readOf = (id: string) => apiQuery(dashboardRoutes.get, { params: { id } });
-  /** Shows the dashboard as a change of it answered. */
-  const show = (changed: ChangedDashboard) => {
-    const key = apiKey(dashboardRoutes.get, { params: { id: changed.id } });
-    if ("outline" in changed) void queryClient.invalidateQueries({ queryKey: key });
-    else queryClient.setQueryData(key, changed);
-  };
+  const show = (changed: ChangedDashboard) => showChanged(queryClient, changed);
   /** Sends what was asked; over a save someone else got ahead of, reads the dashboard again. */
   const send = async <T,>(of: PlacedDashboard, work: () => Promise<T>): Promise<T> => {
     try {

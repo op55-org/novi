@@ -280,7 +280,7 @@ function NewEditor({ id, collectionId, edit }: { id: string; collectionId: strin
         cards: [],
         questions: [],
         archived: false,
-        actions: { edit: true, move: false, trash: false },
+        actions: { edit: true, move: false, trash: false, restore: false },
         audience: { kind: "groups", groups: [], more: 0 },
       }}
     />

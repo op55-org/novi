@@ -275,6 +275,62 @@ describe("Move to trash", () => {
   });
 });
 
+describe("in the trash", () => {
+  const actions = { rename: false, edit: false, move: false, trash: false, restore: true };
+  const restore = () => screen.findByRole("button", { name: "Restore" });
+  const LINE = "This dashboard is in the trash.";
+
+  it("is restored where the page says it is in the trash, once however often it is pressed", async () => {
+    const { api, app, user } = shop({ archived: true, actions, revision: 4 });
+    const button = await restore();
+    expect(within(screen.getByRole("note")).getByText(LINE)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    api.savesGate.close();
+    await user.click(button);
+    await user.click(button);
+    api.savesGate.release();
+    // Back as it was: what may be done with it is offered again, and the line is gone.
+    expect(await screen.findByText("Restored “Shop overview”")).toBeDefined();
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeDefined();
+    expect(screen.queryByText(LINE)).toBeNull();
+    expect(sent(api, "restore")).toEqual([{ revision: 4 }]);
+    expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
+  });
+
+  it("offers no Restore to someone who may not take it out", async () => {
+    shop({ archived: true, actions: { ...actions, restore: false } });
+    expect(await screen.findByText(LINE)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Restore" })).toBeNull();
+  });
+
+  it("says there what it was refused for, and asks again of the dashboard as it is now", async () => {
+    const { api, user } = shop({ archived: true, actions, revision: 4 });
+    await restore();
+    api.theirs = { ...api.board, name: "Shop, renamed", revision: 6 };
+    await user.click(await restore());
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Someone saved this dashboard/);
+    await screen.findByRole("heading", { level: 1, name: "Shop, renamed" });
+    await user.click(await restore());
+    expect(await screen.findByText("Restored “Shop, renamed”")).toBeDefined();
+    expect(sent(api, "restore")).toEqual([{ revision: 4 }, { revision: 6 }]);
+  });
+
+  it("shows the dashboard out of the trash when someone else restored it first", async () => {
+    const { api, user } = shop({ archived: true, actions, revision: 4 });
+    await restore();
+    api.theirs = {
+      ...api.board,
+      archived: false,
+      actions: dashboard().actions,
+      revision: 5,
+    };
+    await user.click(await restore());
+    expect(await screen.findByRole("button", { name: "Edit" })).toBeDefined();
+    expect(screen.queryByText(LINE)).toBeNull();
+    expect(api.board.revision).toBe(5);
+  });
+});
+
 describe("the description", () => {
   const field = () => screen.getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement;
   const save = () => screen.getByRole("button", { name: "Save" });
