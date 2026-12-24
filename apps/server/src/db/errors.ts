@@ -43,9 +43,6 @@ export function isApplicationDatabaseError(error: unknown): boolean {
 /** A unique constraint refused the write (`23505`). */
 export const isUniqueViolation = (error: unknown): boolean => sqlState(error) === "23505";
 
-/** A foreign key refused the write (`23503`). */
-export const isForeignKeyViolation = (error: unknown): boolean => sqlState(error) === "23503";
-
 /**
  * The database gave up one of two transactions that waited on each other
  * (`40P01`, a deadlock) or could not order them (`40001`): the work is
