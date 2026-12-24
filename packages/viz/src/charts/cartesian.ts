@@ -80,7 +80,7 @@ import {
 import { EMPTY, type HercegTable } from "../table.ts";
 import { PALETTE_SIZE, paletteColor } from "../theme.ts";
 import { endsToTry, firstMeasure, spanOf } from "../variations.ts";
-import { boundedDomain, passes, usableBounds } from "./bounds.ts";
+import { boundedDomain, type Extents, extentOf, rowsCut, usableBounds } from "./bounds.ts";
 import {
   axisTitle,
   baseOptions,
@@ -576,15 +576,9 @@ function periodsOf(
   unit: TimeUnit,
   timeZone: string,
 ): number[] | undefined {
-  let first = Number.POSITIVE_INFINITY;
-  let last = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < times.length; index++) {
-    const value = times[index] ?? Number.NaN;
-    if (!Number.isFinite(value)) continue;
-    first = Math.min(first, value);
-    last = Math.max(last, value);
-  }
-  if (!Number.isFinite(first)) return undefined;
+  const span = extentOf({ low: times, high: times });
+  if (span === undefined) return undefined;
+  const [first, last] = span;
   const periods: number[] = [];
   for (let at = first; at <= last; at = bucketEnd(at, unit, timeZone)) {
     if (periods.length >= MAX_FILLED) return undefined;
@@ -1438,12 +1432,6 @@ export function buildCartesian(
   };
 }
 
-/** Where each row is drawn along the value axis: its lowest and highest point, NaN for none. */
-interface Extents {
-  low: Float64Array;
-  high: Float64Array;
-}
-
 /**
  * Where each row is drawn along the value axis, as the chart draws it: a
  * bar or an area from zero to its value, a line's point at its value, and
@@ -1530,37 +1518,6 @@ function valueExtents(
     }
   }
   return { low, high };
-}
-
-/** The lowest and highest point drawn, or none. */
-function extentOf(extents: Extents): readonly [number, number] | undefined {
-  let low = Number.POSITIVE_INFINITY;
-  let high = Number.NEGATIVE_INFINITY;
-  for (let row = 0; row < extents.low.length; row++) {
-    const from = extents.low[row] ?? Number.NaN;
-    const to = extents.high[row] ?? Number.NaN;
-    if (Number.isNaN(from) || Number.isNaN(to)) continue;
-    low = Math.min(low, from);
-    high = Math.max(high, to);
-  }
-  return Number.isFinite(low) ? [low, high] : undefined;
-}
-
-/** The rows drawn past the axis' ends; rows a chart `filled` in are not the result's. */
-function rowsCut(
-  extents: Extents,
-  [from, to]: readonly [number, number],
-  filled: Uint8Array | undefined,
-): number {
-  let count = 0;
-  for (let row = 0; row < extents.low.length; row++) {
-    if (filled?.[row]) continue;
-    const low = extents.low[row] ?? Number.NaN;
-    const high = extents.high[row] ?? Number.NaN;
-    if (Number.isNaN(low) || Number.isNaN(high)) continue;
-    if (passes(low, high, [from, to])) count++;
-  }
-  return count;
 }
 
 function drawCombo(
