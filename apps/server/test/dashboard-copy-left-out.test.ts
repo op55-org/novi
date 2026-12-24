@@ -295,10 +295,9 @@ describe("a copy holds what its copier may see", () => {
       .select({ details: auditEvents.details })
       .from(auditEvents)
       .where(and(eq(auditEvents.entityId, copy.id), eq(auditEvents.action, "dashboard.create")));
-    expect(event?.details).toMatchObject({ copyOf: first.dashboard.id, leftOut });
-    expect((event?.details as { questions: string[] }).questions.sort()).toEqual(
-      rows.map((row) => row.id).sort(),
-    );
+    const details = event?.details as { questions: string[] } | undefined;
+    expect(details).toMatchObject({ copyOf: first.dashboard.id, leftOut });
+    expect(details?.questions.sort()).toEqual(rows.map((row) => row.id).sort());
     const record = JSON.stringify(event);
     for (const name of EVERY.filter((each) => !copied.includes(each))) {
       expect(record).not.toContain(name);

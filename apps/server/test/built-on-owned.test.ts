@@ -146,12 +146,18 @@ const firstSave: Attempt = (client, who, id) => {
   });
 };
 
-/** What an agent's tool answers, as a route would have answered it. */
+/** What an agent's tool answers, as a route would have: the words are the reason in its data. */
 const drafted =
   (name: string, input: (id: string) => Record<string, unknown>): Attempt =>
   async (_client, _who, id) => {
     const answer = await agents.analyst.callTool({ name, arguments: input(id) });
-    return { status: answer.isError ? 400 : 200, body: structured(answer) } as CallResult;
+    const headers = new Headers();
+    if (!answer.isError) return { status: 200, body: structured(answer), headers };
+    const { error, data } = structured(answer) as {
+      error: { code: string };
+      data?: { reason?: string };
+    };
+    return { status: 400, body: { error: { ...error, message: data?.reason } }, headers };
   };
 
 const draftDashboard = (id: string) => {
@@ -248,7 +254,9 @@ describe("a question that belongs to a dashboard", () => {
   it("runs under a query nobody saves", async () => {
     const query = builtOn(on["a dashboard's"]);
     for (const who of ["analyst", "seller"] as const) {
-      expect(answered(await runEvents(world[who], runRoutes.adHoc, { body: { query } }))).toBe(true);
+      expect(answered(await runEvents(world[who], runRoutes.adHoc, { body: { query } }))).toBe(
+        true,
+      );
     }
   });
 
