@@ -39,6 +39,9 @@ there.
 | `NOVI_DOCS_REPOSITORY` | None | The repository's address on the web, for links to files the site does not publish. Without it, such a link is written as its words and the file's path. |
 | `NOVI_DOCS_BRANCH` | `main` | The branch those links name. |
 
+Links in the site leave out `.html`, so its host must answer `run/backups`
+with `run/backups.html`, as GitHub Pages does.
+
 `.github/workflows/docs.yaml` publishes the site to the repository's own
 GitHub Pages when the documents or the site change on `main`, once Pages is
 set to deploy from GitHub Actions.
