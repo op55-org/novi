@@ -110,8 +110,7 @@ export function RemoveDialog({
             body: {
               revision: person.revision,
               seal: account.seal,
-              items:
-                moving && to !== null ? { do: "move", collectionId: to } : { do: "delete" as const },
+              items: moving && to !== null ? { do: "move", collectionId: to } : { do: "delete" },
             },
           });
         } catch (error) {

@@ -70,7 +70,8 @@ async function main() {
   };
   const question = (name, collectionId, query = orders) =>
     admin("POST", "questions", { name, collectionId, query });
-  const trash = (kind, thing) => admin("POST", `${kind}/${thing.id}/trash`, { revision: thing.revision });
+  const trash = (kind, thing) =>
+    admin("POST", `${kind}/${thing.id}/trash`, { revision: thing.revision });
 
   const shown = await question(`Returns ${run}`, ROOT);
   const board = await admin("POST", "dashboards", { name: `Team board ${run}`, collectionId: ROOT });

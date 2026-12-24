@@ -154,9 +154,7 @@ describe("deleting for good", () => {
       ),
     ).toBeTruthy();
     expect(
-      within(dialog).getByText(
-        "1 public link to something else shows it. Stop it first: Website",
-      ),
+      within(dialog).getByText("1 public link to something else shows it. Stop it first: Website"),
     ).toBeTruthy();
     expect(within(dialog).queryByRole("list", { name: "Deleted with it" })).toBeNull();
     expect(confirmIn(dialog).disabled).toBe(true);
