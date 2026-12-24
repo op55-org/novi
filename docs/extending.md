@@ -1624,6 +1624,8 @@ answers:
 | Do strings end where others' do? | A backslash escapes; `$$…$$` has no tag, so `$a$ … $a$` is no string | Declared; a tagged dollar quote and `//` are refused, since Novi and Snowflake could read them differently |
 | Can one statement hold another that writes? | `->>` pipes one into the next; `WITH … AS PROCEDURE … CALL` | Both refused |
 | What do products of decimals keep? | At most 12 places, or the larger operand's, rounded | Computed as `DECFLOAT` where they would lose any |
+| What type has a choice among numbers of different places? | Not documented; `ROUND` to two places gives a number of two | Each is cast to the most places of any before one is chosen |
+| How does it round a double? | "A floating point number might not round as expected" | As its 15 significant digits, a small one's too (`shown-doubles.ts`) |
 | Do session parameters change functions? | `WEEK_START` changes `DATE_TRUNC('week')` and `DAYOFWEEK`; `TIMESTAMP_TYPE_MAPPING` changes what `TIMESTAMP` is | ISO days; full type names |
 | Which `CONVERT_TIMEZONE`? | Two arguments give a `TIMESTAMP_TZ`; three convert readings, undocumented at a clock change | Three arguments, from UTC only |
 | Does a collation change answers? | A column may have one, and many text functions then refuse it | Read through `COLLATE(column, '')`; the driver names it in the type |
@@ -1708,7 +1710,8 @@ The fixture is the same everywhere, in the engine's `schema`:
 
 The rest of `Engine` is the means for each check, or the reason it
 cannot be observed: `param` (its placeholder), `slowQuery`, `manyRows`,
-`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit),
+`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit,
+or why no statement can),
 `comments`, `wideDecimals`, `createdAt` (how `orders.created_at` is
 stored), `declaresKeys`, `typesDemo` and `listing` (for a fixture of
 another shape), `failures` (settings that fail, with the code and words
