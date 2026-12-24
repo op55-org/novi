@@ -1,3 +1,4 @@
+import { IncomingMessage, ServerResponse } from "node:http";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
@@ -10,6 +11,7 @@ import { claimSyncFolder } from "./datasources/sync-folder.ts";
 import { databaseFailure, SchemaError } from "./db/database.ts";
 import type { Signals } from "./db/signals.ts";
 import type { EngineDefinition } from "./engines.ts";
+import { createRemainderHandler } from "./http/remainder.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
@@ -92,15 +94,11 @@ async function prepareDatabase(runtime: Runtime): Promise<void> {
 }
 
 /**
- * How long Node's HTTP server waits for a request to arrive, for every
- * route: its headers within 15 seconds, and the whole of it, body
- * included, within 30, checked each second. A client that announces a body
- * and never sends it holds its connection that long and no longer, then is
- * answered `408` and closed: held connections cannot starve the server. A
- * request's body is at most 4 MB (the API's limit), which arrives within
- * the time over any link of 1.1 Mbit/s or more; the app takes no larger
- * uploads. The answer is not bounded by this: a long run streams for as
- * long as it runs.
+ * Node allows 15 seconds for headers and 30 for the entire request, checked
+ * each second. The largest body Novi accepts is 4 MiB (4,194,304 bytes),
+ * including a whole upload part. A request still waiting for input at the
+ * deadline gets a 408 and closes. Early answers have their own shorter
+ * allowance for discarding input. A long answer streams for as long as it runs.
  */
 export const HTTP_TIMING = {
   headersTimeout: 15_000,
@@ -116,7 +114,20 @@ export function createHttpServer(
   fetch: NoviApp["app"]["fetch"],
   timing: HttpTiming = HTTP_TIMING,
 ): ServerType {
-  return createAdaptorServer({ fetch, serverOptions: { ...timing } });
+  const finish = createRemainderHandler();
+  return createAdaptorServer({
+    serverOptions: { ...timing },
+    // Novi bounds unfinished input here instead of racing the adapter's own cleanup.
+    autoCleanupIncoming: false,
+    async fetch(request, env) {
+      try {
+        return await fetch(request, env);
+      } finally {
+        if (env.incoming instanceof IncomingMessage && env.outgoing instanceof ServerResponse)
+          finish(request, env.incoming, env.outgoing);
+      }
+    },
+  });
 }
 
 /** Listens on the configured host and port; resolves once it does. */

@@ -1,6 +1,8 @@
+import type { PivotDrawing } from "@novi/viz";
 import type { GroupKey, SortKey } from "herceg";
 import type { GridPivotSort } from "herceg/grid/remote";
 import type { ColumnSort } from "./contracts.ts";
+import type { PivotSession } from "./drawing/pivotSession.ts";
 
 /**
  * How a person left a table that reads on: its sort, the order of its
@@ -43,6 +45,12 @@ export interface ViewDrawer {
  * ends, how it looked is kept, and the others take it.
  */
 export interface KeptView {
+  /** The pivot on screen, shared until its last grid leaves. */
+  pivot?: PivotSession;
+  /** Record a heading mismatch once per answer, even with two views mounted. */
+  mismatch(key: string, runId: string): void;
+  /** Whether even a fresh reading of these axes lost records under its headings. */
+  bounded(key: string, runId: string): boolean;
   /** The view as the grid on top draws it now, or as the last one left it; null before either. */
   current(): LeftView | null;
   /**
@@ -64,6 +72,17 @@ export interface KeptView {
   version(): number;
 }
 
+/** The sort survives a change of filters, but only on these axes and measures. */
+export function pivotViewShape(drawing: PivotDrawing): string {
+  return JSON.stringify([
+    drawing.rows,
+    drawing.pivot,
+    drawing.measures.map((m) => m.column),
+    drawing.apart,
+    drawing.totals,
+  ]);
+}
+
 /** A page's order as a view's `over` is written: the same order is the same text. */
 export function orderKey(sorted: readonly ColumnSort[]): string {
   return JSON.stringify(sorted.map(({ column, direction }) => ({ column, direction })));
@@ -73,6 +92,7 @@ export function orderKey(sorted: readonly ColumnSort[]): string {
 export function keptView(): KeptView {
   let left: LeftView | null = null;
   let count = 0;
+  let mismatch: { key: string; runId: string; repeated: boolean } | undefined;
   const drawers: ViewDrawer[] = [];
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -82,6 +102,14 @@ export function keptView(): KeptView {
   const current = (): LeftView | null => drawers.at(-1)?.look() ?? left;
   return {
     current,
+    mismatch(key, runId) {
+      if (mismatch?.key === key && mismatch.runId === runId) return;
+      mismatch = { key, runId, repeated: mismatch?.key === key };
+      changed();
+    },
+    bounded(key, runId) {
+      return mismatch?.key === key && mismatch.runId === runId && mismatch.repeated;
+    },
     downloadSort() {
       const top = drawers.at(-1);
       if (top === undefined) return undefined;

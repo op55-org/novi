@@ -210,8 +210,8 @@ it("pivots exact decimal keys and only values through sealed SQL windows", async
     answer = await window({ ...page, after: answer.end.next }, answer.end.reading.token);
     rows.push(...answer.rows);
   }
-  expect(rows.map((row) => row.__key)).toEqual([2, 1, 3, 4]);
-  expect(rows[3]?.__c0_0).toBeNull();
+  expect(rows.map((row) => row.__key)).toEqual([2, 4, 1, 3]);
+  expect(rows[1]).toMatchObject({ __c0_0: null, __s0_0: true });
   pivot.across = { kind: "value", column: "d" };
   pivot.by = [{ kind: "value", column: "flag" }];
   pivot.aggregates = [{ name: "n", of: { kind: "column", column: "n", function: "sum" } }];

@@ -51,6 +51,16 @@
 .upload-confirm {
   justify-content: space-between;
 }
+.upload-names {
+  display: grid;
+  gap: var(--space-2);
+  max-width: 75ch;
+  min-width: 0;
+}
+.upload-names ul {
+  padding-inline-start: var(--space-4);
+  list-style: disc;
+}
 .upload-scroll {
   overflow: auto;
   max-height: 60dvh;

@@ -135,6 +135,14 @@ it("asks the access module before accepting a file and never lets an agent uploa
   ).toBe(404);
   await colleague.ok(routes.discard, { params: { id } });
 });
+it("refuses a part that ends short of the size it correctly declared", async () => {
+  // In process, HTTP framing cannot catch a short write for the receiver.
+  const { id } = await begin(10);
+  const params = { id };
+  expect((await send(id, "short", 0, admin, 10)).status).toBe(400);
+  expect(await admin.ok(routes.status, { params })).toMatchObject({ received: 0, parts: [] });
+  await admin.ok(routes.discard, { params });
+});
 it("counts complete parts once, in any order, with bounded writes and an hour's expiry", async () => {
   const limit = server.services.config.uploads.fileBytes;
   expect(
@@ -1036,6 +1044,9 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
         .data,
     ).toEqual([[2]]);
   }
+  const savedOnly = await inspect();
+  expect.soft(savedOnly.impact.sqlAtRisk).toBe(true);
+  expect.soft(savedOnly.impact.links).toBeUndefined();
   const direct = await admin.ok(questionRoutes.create, {
     body: {
       name: "Reads parcels",
@@ -1097,6 +1108,7 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
     id: await ready("region,qty\nNorth,3", { id: row.id, revision: 1, mode: "append" }),
   };
   const addition = await admin.ok(routes.preview, { params: append, body: { header: true } });
+  expect.soft(addition.impact.sqlAtRisk).toBeFalsy();
   expect.soft(addition.impact.readers?.names).toContain("Reads parcels");
   expect.soft(addition.impact.possibleSql?.names).toEqual(expect.arrayContaining(names));
   await admin.ok(questionRoutes.update, {
@@ -1110,6 +1122,105 @@ it("counts possible SQL uses including constructed names and tag defaults, and b
   );
   await admin.ok(routes.discard, { params: append });
   await admin.ok(routes.discard, { params });
+}, 60000);
+
+it("treats a SQL identifier alone as a possible audience even when it names the table", async () => {
+  const { table } = await save(await ready("id\n1"), "Express");
+  if (!table) throw Error("Missing upload");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Express");
+  if (!row) throw Error("Missing table");
+  await sharing(admin);
+  const { id } = await admin.ok(questionRoutes.create, {
+    body: {
+      name: "Constant",
+      collectionId: ROOT_COLLECTION_ID,
+      query: {
+        type: "native",
+        version: 1,
+        language: "sql",
+        datasourceId: table.source,
+        text: "select 4 as Express",
+        tags: [],
+      },
+    },
+  });
+  const link = await makeLink(admin, { kind: "question", id });
+  const params = { id: await ready("id\n2", { id: row.id, revision: 1, mode: "replace" }) };
+  const { impact } = await admin.ok(routes.preview, { params, body: { header: true } });
+  expect(impact.links?.direct?.references).toContain(link.reference);
+  expect.soft(impact.links?.mayRead).toBe(true);
+  expect(impact.links?.atRisk?.count).toBe(0);
+  await admin.ok(routes.discard, { params });
+  await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+}, 60000);
+
+it("warns before an addition stops a join and a union through literal or computed table names", async () => {
+  const { table } = await save(await ready("id,region\n1,North"), "Schedules");
+  if (!table) throw Error("Missing upload");
+  await save(await ready("id\n1"), "Flights");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Flights");
+  if (!row) throw Error("Missing table");
+  await sharing(admin);
+  const guest = server.client();
+  const links = [];
+  const visit = async (link: Awaited<ReturnType<typeof makeLink>>) => {
+    const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+    return answer(guest, link, publicationId, publicationId);
+  };
+  for (const [i, from] of ["Flights", "query_table('Fli'||'ghts')"].entries()) {
+    for (const [name, text] of [
+      ["Destination", `select region as destination from ${from} join Schedules using (id)`],
+      ["Both", `select * from ${from} union all select id from Schedules`],
+    ] as const) {
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: {
+          name: `${name} ${i}`,
+          collectionId: ROOT_COLLECTION_ID,
+          query: {
+            type: "native",
+            version: 1,
+            language: "sql",
+            datasourceId: table.source,
+            text,
+            tags: [],
+          },
+        },
+      });
+      const link = await makeLink(admin, { kind: "question", id });
+      links.push(link);
+      expect(await visit(link)).toMatchObject({ rowCount: name === "Both" ? 2 : 1 });
+    }
+  }
+  for (const mode of ["replace", "append"] as const) {
+    const params = { id: await ready("id\n2", { id: row.id, revision: 1, mode }) };
+    const { impact } = await admin.ok(routes.preview, { params, body: { header: true } });
+    expect(impact.sqlAtRisk).toBeFalsy();
+    expect(impact.links?.atRisk?.count).toBe(0);
+    await admin.ok(routes.discard, { params });
+  }
+  const params = {
+    id: await ready("id,region\n1,East", { id: row.id, revision: 1, mode: "replace" }),
+  };
+  const lease = vi.spyOn(server.services.connections, "lease");
+  try {
+    const { impact } = await admin.ok(routes.preview, { params, body: { header: true } });
+    expect(lease).not.toHaveBeenCalled();
+    expect.soft(impact.sqlAtRisk).toBe(true);
+    expect
+      .soft(impact.links?.atRisk?.references)
+      .toEqual(expect.arrayContaining(links.map((l) => l.reference)));
+    expect.soft(impact.links?.collisions?.count).toBe(0);
+    expect(impact.links?.broken.count).toBe(0);
+  } finally {
+    lease.mockRestore();
+  }
+  await save(params.id, "Flights");
+  for (const link of links) expect(await visit(link)).toBe("This question cannot be shown.");
+  await save(await ready("id\n1", { id: row.id, revision: 2, mode: "replace" }), "Flights");
+  for (const link of links) {
+    expect(await visit(link)).toMatchObject({ rowCount: expect.any(Number) });
+    await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+  }
 }, 60000);
 
 it("requires a real table name for SQL review and restricts a visitor's different choice", async () => {
@@ -1153,7 +1264,7 @@ it("requires a real table name for SQL review and restricts a visitor's differen
   try {
     const preview = await admin.ok(routes.preview, { params, body: { header: true } });
     expect(preview.impact.links?.uncertain.references).toContain(link.reference);
-    expect(preview.impact.links?.atRisk?.references).not.toContain(link.reference);
+    expect.soft(preview.impact.links?.atRisk?.references).toContain(link.reference);
     const changed = {
       id: await ready("region,qty\nWest,many", { id: row.id, revision: 1, mode: "replace" }),
     };

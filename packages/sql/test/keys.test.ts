@@ -321,10 +321,14 @@ async function checkPivot(
       ),
     );
     if (window.part === "across") expect(shown).toEqual(keys.map((value) => [value]));
+    // Each source row has its own down key, even for an unmatched lookup.
     if (window.part === "pivot")
       expect(shown).toEqual(
         labels.map((label, i) => [
           i + 1,
+          1,
+          labels.length,
+          labels.length,
           ...keys.flatMap((key) => (key === label ? [1, 1] : [0, 0])),
           1,
         ]),
@@ -334,6 +338,7 @@ async function checkPivot(
         [
           labels.length,
           keys.length,
+          labels.length,
           ...keys.map((key) => labels.filter((label) => label === key).length),
           labels.length,
         ],

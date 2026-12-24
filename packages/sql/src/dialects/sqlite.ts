@@ -405,13 +405,18 @@ export const sqlite: Dialect = {
   nativeColumns: {
     reference: "qualified",
     compatible: (type) => type === "integer",
-    checkValue: (value, type, source, index, databaseType) => {
+    checkValue(value, type, source, index, databaseType) {
       // A numeric affinity still admits text. SUM would quietly take its
       // numeric prefix, or zero. DECIMAL can store integers and reals.
       if (databaseType && type !== "integer" && type !== "float" && type !== "decimal")
         return value;
       const expected = type === "decimal" ? "float" : type;
-      return sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      const checked = sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      // SQLite passes a text argument to a JS function up to its first NUL.
+      // Keep a verified string in SQLite until the driver's final projection.
+      return type === "string"
+        ? sql`CASE WHEN typeof(${value}) = 'text' THEN ${value} ELSE ${checked} END`
+        : checked;
     },
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),

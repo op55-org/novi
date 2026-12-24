@@ -3,6 +3,7 @@ import {
   BASE_TYPES,
   type BaseType,
   NoviError,
+  pivotShape,
   type Query,
   type QueryColumn,
   queryColumnSchema,
@@ -567,7 +568,7 @@ export function checkPivotReading(reading: Reading, run: WindowRun): void {
   const after = window.part === "across" ? window.after : null;
   if (
     run.token === null ||
-    reading.pivot !== digestOf(pivot, window.keys, after, window.part === "across")
+    reading.pivot !== digestOf(pivotShape(pivot), window.keys, after, window.part === "across")
   )
     throw wrong();
 }
@@ -589,7 +590,7 @@ export function keepPivotKeys(
     ...Array.from({ length: result.rowCount }, (_, row) => valueAt(result.data[0] ?? [], row)),
   ];
   const more = end.more && keys.length < pivot.maxKeys;
-  reading.pivot = digestOf(pivot, keys, more ? end.next : null, more);
+  reading.pivot = digestOf(pivotShape(pivot), keys, more ? end.next : null, more);
 }
 
 /** What `windowAnswer` needs of a window's run. */
@@ -650,7 +651,9 @@ export function windowAnswer(
   const more = read.truncated;
   let next: string | null = null;
   let stop: string | undefined;
-  if (more && read.rowCount > 0) {
+  // The last visible heading has no continuation, even with omitted keys.
+  const headingsFull = window.part === "across" && read.rowCount === window.limit;
+  if (more && read.rowCount > 0 && !headingsFull) {
     const indexOf = (name: string) => read.columns.findIndex((column) => column.name === name);
     const keyAt = built.keys.map((key) => indexOf(key.column));
     const at = built.placeColumns.map((name) => indexOf(names?.get(name) ?? name));

@@ -655,7 +655,7 @@ async function walk(viewport) {
   );
   await replaceRows(
     "region,units,internal_note\nEast,95,private_value",
-    /Links will show values.*units/,
+    /Links can show values.*units/,
   );
   await view.reload();
   await view.getByText("95", { exact: true }).first().waitFor();

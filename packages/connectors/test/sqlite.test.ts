@@ -385,3 +385,28 @@ it("fails a listing between pages and returns its only place to a complete listi
     await connection.close();
   }
 });
+
+it("hands over the whole SQLite text, including NULs, beside duplicate labels and binary data", async () => {
+  const connection = await sqliteDriver().connect({ path }, context);
+  try {
+    const text = `-- a comment;
+      ; SELECT ? AS v, 'a' || char(0) || 'b' AS v, json('{"key":1}') AS doc, x'410042' AS bytes, '"' AS q; -- end`;
+    const result = await collect(
+      await connection.run(
+        { kind: "sql", text, params: ["a\0b\0🙂"] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000 },
+      ),
+      limits,
+    );
+    expect(result.columns.map((c) => c.name)).toEqual(["v", "v", "doc", "bytes", "q"]);
+    expect(result.columns.slice(0, 3).map((c) => valueAt(c.data, 0))).toEqual([
+      "a\0b\0🙂",
+      "a\0b",
+      '{"key":1}',
+    ]);
+    expect(result.columns[3]?.baseType).toBe("binary");
+    expect(valueAt(result.columns[4]?.data ?? [], 0)).toBe('"');
+  } finally {
+    await connection.close();
+  }
+});

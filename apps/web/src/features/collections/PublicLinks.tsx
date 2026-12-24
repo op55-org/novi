@@ -33,7 +33,7 @@ import {
   TextField,
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
-import { valueWords } from "../dashboards/filterbar/words.ts";
+import { operatorsOf, valueWords } from "../dashboards/filterbar/words.ts";
 import { kindName, needsValue } from "../dashboards/filters.ts";
 import { useReportZone } from "../filters/index.ts";
 import { QueryDifference } from "../history/QueryDifference.tsx";
@@ -636,15 +636,25 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
   const timeZone = useReportZone(undefined);
   return controls.map(({ parameter, cards, fields }) => {
     const { name, values } = parameter;
+    const comparison = operatorsOf(parameter.type).find(
+      (choice) => choice.value === (parameter.operator ?? "equals"),
+    );
+    const heading = [
+      name,
+      kindName(parameter.type),
+      comparison?.label,
+      parameter.required && t("Required"),
+      parameter.multiple && t("Multiple values"),
+    ];
     return (
       <div className="sharing__label" key={parameter.id}>
-        <b>
-          {name} · {kindName(parameter.type)}
-        </b>
+        <b>{heading.filter(Boolean).join(" · ")}</b>
         {parameter.default !== undefined && hasValue(parameter.default) ? (
           <div>
             <ReviewValue
-              parameter={parameter}
+              parameter={
+                parameter.operator === "between" ? parameter : { ...parameter, operator: undefined }
+              }
               value={parameter.default}
               label={
                 Array.isArray(parameter.default) ? t("Default for {name}", { name }) : t("Default")
