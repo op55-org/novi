@@ -8,6 +8,7 @@ import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { createTestServer, type TestServer } from "./support/server.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * Job leases: two queues over one database stand for two servers. A claim
@@ -145,7 +146,9 @@ describe("job leases", () => {
 
   it("renews a running job's lease, so another server does not take it", async () => {
     const name = kind();
-    const first = queue({ leaseMs: SHORT_LEASE_MS, renewMs: 50 });
+    // Renewed thirty times before it would run out, so late renewals of a busy machine reach it too.
+    const leaseMs = 1_500;
+    const first = queue({ leaseMs, renewMs: leaseMs / 30 });
     const second = queue();
     const working = blocking();
     first.register(name, working.handler);
@@ -160,17 +163,16 @@ describe("job leases", () => {
       .from(jobs)
       .where(eq(jobs.id, id ?? ""));
 
-    // Renewed again and again: long after the lease the claim took, it still reaches ahead.
-    while (true) {
-      const [renewed] = await server.services.db
+    // Past the lease the claim took, which only renewals have moved on.
+    await waitFor(async () => {
+      const [read] = await server.services.db
         .select({
-          past: sql<boolean>`${jobs.leaseExpiresAt} > ${claimed?.at}::timestamptz + make_interval(secs => ${(3 * SHORT_LEASE_MS) / 1000})`,
+          past: sql<boolean>`now() > ${claimed?.at}::timestamptz + make_interval(secs => ${leaseMs / 1000})`,
         })
         .from(jobs)
         .where(eq(jobs.id, id ?? ""));
-      if (renewed?.past) break;
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
+      return read?.past === true;
+    }, "the end of the lease the claim took");
     expect(await second.runNext()).toBe(false);
     expect(await row(id)).toMatchObject({ status: "running", attempts: 1 });
 

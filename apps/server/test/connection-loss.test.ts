@@ -14,6 +14,7 @@ import {
   testSession,
   watch,
 } from "./support/postgres.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * The application database ending a connection (an administrator, a
@@ -217,6 +218,14 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     return asked.body;
   };
 
+  /** How many connections the server has said were lost, or were ended with `code`. */
+  const lost = (code?: string) =>
+    server
+      .output()
+      .split("\n")
+      .filter((line) => line.includes("A connection to the application database was lost"))
+      .filter((line) => code === undefined || line.includes(`"${code}"`)).length;
+
   it("fails a change whose transaction lost its connection, says try again, and answers the next", async () => {
     await quiet(session);
     const before = await answers();
@@ -290,11 +299,13 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   it("drops connections lost while idle in the pool, and answers the next request", async () => {
     await answers();
     await session.query("select pg_stat_clear_snapshot()");
+    // An administrator's end is said once for each, before that the connection closed.
+    const saidBefore = lost("57P01");
     const idle = await session.query(
       "select pg_terminate_backend(pid) as ended from pg_stat_activity where datname = current_database() and application_name = 'novi' and state = 'idle'",
     );
     expect(idle.length).toBeGreaterThan(0);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    await waitFor(() => lost("57P01") >= saidBefore + idle.length, "the idle connections' loss");
     for (let round = 0; round < 3; round++) await answers();
   });
 
@@ -306,16 +317,20 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     // The heartbeat's connection is there between beats unless the pool closed it idle.
     expect(ended.map((row) => row.name)).toContain("novi-listen");
     await server.printed(/Listening for other servers' signals stopped/);
-    // Its heartbeat runs every few seconds: let one pass on a new connection.
-    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    // Its heartbeat goes on, on a new connection: two beats, one of which began after the end.
+    const beat = async () =>
+      (await session.query("select seen_at::text as at from servers"))[0]?.at;
+    for (let beats = 0; beats < 2; beats++) {
+      const seen = await beat();
+      await waitFor(async () => (await beat()) !== seen, "the server's next heartbeat");
+    }
     await answers();
   });
 
   it("goes on while every connection it has is ended again and again under requests and syncs", async () => {
     await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     const asked: Promise<{ status: number }>[] = [];
-    const until = Date.now() + 3_000;
-    while (Date.now() < until) {
+    for (let round = 0; round < 30; round++) {
       asked.push(call("GET", `/api/v1/datasources/${sourceId}`));
       asked.push(call("GET", "/api/v1/datasources"));
       await session.query(
@@ -325,8 +340,14 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     }
     // Each was answered: as it should have been, or told to try again.
     for (const answer of await Promise.all(asked)) expect([200, 503]).toContain(answer.status);
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    for (let round = 0; round < 3; round++) await answers();
+    // It goes on: past the connections ended last, every request is answered.
+    let answered = 0;
+    await waitFor(async () => {
+      const { status } = await call("GET", `/api/v1/datasources/${sourceId}`);
+      expect([200, 503]).toContain(status);
+      answered = status === 200 ? answered + 1 : 0;
+      return answered === 3;
+    }, "three requests answered one after another");
     expect(server.output()).not.toMatch(/Unhandled|triggerUncaughtException/);
     const levels = server
       .output()
@@ -341,9 +362,10 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     await session.query("select 1 from data_sources where id = $1 for update", [sourceId]);
     const asked = await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     expect(asked.status).toBe(200);
+    const saidBefore = lost();
     await end(session, await waitingBackend(session, "novi"));
     await session.query("rollback");
-    await new Promise((resolve) => setTimeout(resolve, 500));
+    await waitFor(() => lost() > saidBefore, "the lost connection of the sync");
     await answers();
   });
 });

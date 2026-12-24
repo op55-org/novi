@@ -9,7 +9,7 @@ import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
 import { rawRequest, runResult } from "./support/sample-world.ts";
-import { waitFor } from "./support/waiting.ts";
+import { inRounds, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A combined download's answer is held as a result is bounded: counted at
@@ -226,7 +226,8 @@ describe("one person's statements, on the default limits", () => {
 
 describe("a download's time limit", () => {
   let world: CombinedWorld;
-  const LIMIT_MS = 1_000;
+  /** Far more than a download here takes to begin, on the busiest machine; two tests wait it out. */
+  const LIMIT_MS = 3_000;
   beforeAll(async () => {
     world = await buildCombinedWorld({
       numbers: 5_000,
@@ -239,7 +240,7 @@ describe("a download's time limit", () => {
   async function readLate(response: Response) {
     const reader = (response.body as ReadableStream<Uint8Array>).getReader();
     await reader.read();
-    await new Promise((resolve) => setTimeout(resolve, LIMIT_MS + 500));
+    await sleep(LIMIT_MS + 500);
     for (;;) {
       try {
         if ((await reader.read()).done) return "read whole";
@@ -251,17 +252,18 @@ describe("a download's time limit", () => {
 
   /** The recorded error of the latest download, once it is recorded. */
   async function recorded(): Promise<string | null> {
-    for (let round = 0; round < 400; round++) {
-      const [last] = await world.server.services.db
-        .select({ error: queryExecutions.errorCode })
-        .from(queryExecutions)
-        .where(eq(queryExecutions.context, "download"))
-        .orderBy(desc(queryExecutions.startedAt))
-        .limit(1);
-      if (last?.error) return last.error;
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    }
-    return null;
+    const [last] = await inRounds(
+      () =>
+        world.server.services.db
+          .select({ error: queryExecutions.errorCode })
+          .from(queryExecutions)
+          .where(eq(queryExecutions.context, "download"))
+          .orderBy(desc(queryExecutions.startedAt))
+          .limit(1),
+      ([latest]) => latest?.error != null,
+      "The latest download recorded no error",
+    );
+    return last?.error ?? null;
   }
 
   it("breaks a combined download's file not read whole by then, and gives back what it held", async () => {

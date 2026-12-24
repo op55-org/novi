@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DatabaseHandle, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
+import { waitFor } from "./support/waiting.ts";
 
 /**
  * The server's pool when the application database drops its connections
@@ -59,10 +60,14 @@ describe("the pool of connections to the application database", () => {
 
     // The database's side goes away while the connection sits idle in the pool.
     for (const client of held) client.resetAndDestroy();
-    await new Promise((resolve) => setTimeout(resolve, 300));
-
-    expect(logger.lines.map((line) => line.msg)).toContain(
-      "A connection to the application database was lost. What ran on it failed; another is opened when one is needed.",
+    await waitFor(
+      () =>
+        logger.lines.some(
+          (line) =>
+            line.msg ===
+            "A connection to the application database was lost. What ran on it failed; another is opened when one is needed.",
+        ),
+      "the line saying a connection was lost",
     );
     // What the line says of the error is its code, never its text.
     expect(JSON.stringify(logger.lines)).not.toContain("stack");

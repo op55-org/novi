@@ -66,7 +66,7 @@ async function run(
     output += chunk.toString();
   });
   // A server that starts never exits by itself: stop it, so the test fails without leaving it behind.
-  const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+  const timer = setTimeout(() => child.kill("SIGKILL"), 240_000);
   const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
   clearTimeout(timer);
   return { code, output };

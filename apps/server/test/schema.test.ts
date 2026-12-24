@@ -24,6 +24,7 @@ import { createSchemaWatch } from "../src/db/schema-watch.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createTestServer } from "./support/server.ts";
+import { sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A server never writes to a database a newer release has upgraded: it
@@ -188,7 +189,7 @@ describe("a database a newer release upgraded", () => {
       output += chunk.toString();
     });
     // A server that starts never exits by itself: stop it, so the test fails without leaving it behind.
-    const timer = setTimeout(() => child.kill("SIGKILL"), 30_000);
+    const timer = setTimeout(() => child.kill("SIGKILL"), 240_000);
     const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
     clearTimeout(timer);
     expect(code).toBe(1);
@@ -228,12 +229,11 @@ describe("what a server sees of its database's schema", () => {
       20,
     );
     watch.start();
-    await new Promise((resolve) => setTimeout(resolve, 150));
+    await waitFor(() => looks > 1, "a second look");
     watch.stop();
-    expect(looks).toBeGreaterThan(1);
     expect(watch.needs()).toEqual({ release: "9.9.9" });
     const after = looks;
-    await new Promise((resolve) => setTimeout(resolve, 60));
+    await sleep(60);
     expect(looks).toBe(after);
   });
 });

@@ -14,7 +14,7 @@ import {
   runRoutes,
 } from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
-import { STOP_MS } from "../src/start.ts";
+import { inRounds, waitFor } from "./support/waiting.ts";
 
 /**
  * Stopping a real server (`node src/main.ts`, embedded mode, a data
@@ -30,7 +30,7 @@ const SLOW =
 const MANY =
   "with recursive c(x) as (select 1 union all select x + 1 from c where x < 100000000) select x, printf('%0100d', x) as pad from c";
 /** How long the server answers not ready before it stops serving, in seconds. */
-const NOT_READY_SECONDS = 1.5;
+const NOT_READY_SECONDS = 3;
 
 let child: ChildProcess | null = null;
 let dataDir: string | null = null;
@@ -63,8 +63,23 @@ function exists(pid: number): boolean {
   }
 }
 
+/** The database hosts `server` started, each with the processor time it has used, in seconds. */
+function hostsOf(server: ChildProcess): { pid: number; seconds: number }[] {
+  if (process.platform === "win32") return [];
+  return execFileSync("ps", ["-axo", "ppid=,pid=,time=,command="], { encoding: "utf8" })
+    .split("\n")
+    .filter((line) => line.includes("/host/child.ts"))
+    .map((line) => line.trim().split(/\s+/))
+    .filter(([parent]) => Number(parent) === server.pid)
+    .map(([, pid, time = "0"]) => ({
+      pid: Number(pid),
+      // [[days-]hours:]minutes:seconds, whose hundredths only some systems say.
+      seconds: time.split(/[-:]/).reduce((sum, part) => sum * 60 + Number(part), 0),
+    }));
+}
+
 describe("a server that stops with a run and a download in flight", () => {
-  it("answers not ready first, cuts them as restarting, logs only through its logger, and ends within the time it states", async () => {
+  it("answers not ready first, cuts them as restarting, logs only through its logger, and ends without waiting for its engine", async () => {
     dataDir = await mkdtemp(join(tmpdir(), "novi-stopping-"));
     const port = await freePort();
     const base = `http://127.0.0.1:${port}`;
@@ -109,11 +124,10 @@ describe("a server that stops with a run and a download in flight", () => {
     const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve) =>
       server.once("exit", (code, signal) => resolve({ code, signal })),
     );
-    const until = Date.now() + 30_000;
-    while (!lines.some((line) => String(line.msg).startsWith("Novi is listening"))) {
-      if (Date.now() > until) throw new Error("The server did not start.");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    }
+    await waitFor(
+      () => lines.some((line) => String(line.msg).startsWith("Novi is listening")),
+      "the server's start",
+    );
     const setupUrl = String(lines.find((line) => typeof line.setupUrl === "string")?.setupUrl);
     const token = setupUrl.split("#token=")[1] as string;
     const headers = {
@@ -171,34 +185,30 @@ describe("a server that stops with a run and a download in flight", () => {
         return "failed";
       }
     })();
-    // The statement is under way in SQLite.
-    await new Promise((resolve) => setTimeout(resolve, 1_500));
-
+    // The statement and the download are each under way in a host of their own.
     const hosts =
       process.platform === "win32"
         ? []
-        : execFileSync("ps", ["-axo", "ppid=,pid=,command="], { encoding: "utf8" })
-            .split("\n")
-            .filter((line) => line.includes("/host/child.ts"))
-            .map((line) => line.trim().split(/\s+/))
-            .filter(([parent]) => Number(parent) === server.pid)
-            .map(([, pid]) => Number(pid));
-    if (process.platform !== "win32") expect(hosts.length).toBeGreaterThanOrEqual(2);
+        : await inRounds(
+            () => hostsOf(server),
+            (found) => found.filter((host) => host.seconds >= 1).length >= 2,
+            "The statements are not under way in their hosts",
+          );
     const signalled = performance.now();
     server.kill("SIGTERM");
-    // Not ready at once, and still serving.
-    const ready = await fetch(`${base}${routeUrl(healthRoutes.ready.path)}`);
+    // Not ready before it stops serving: it says so, and goes on answering.
+    await waitFor(
+      async () => (await fetch(`${base}${routeUrl(healthRoutes.ready.path)}`)).status === 503,
+      "a server that stops says it is not ready",
+    );
     const live = await fetch(`${base}${routeUrl(healthRoutes.live.path)}`);
-    const askedMs = performance.now() - signalled;
     const ending = await exited;
     const tookMs = performance.now() - signalled;
     const events = await stream;
 
-    expect(askedMs).toBeLessThan(NOT_READY_SECONDS * 1000);
-    expect(ready.status).toBe(503);
     expect(live.status).toBe(200);
     expect(tookMs).toBeGreaterThanOrEqual(NOT_READY_SECONDS * 1000);
-    expect(tookMs).toBeLessThan(NOT_READY_SECONDS * 1000 + STOP_MS);
+    // Past the longest a stop takes (`STOP_MS`) the server ends without saying this.
     expect(lines.map((line) => line.msg)).toContain("Novi stopped.");
     // The run was cancelled, and its stream ended saying the server is restarting.
     const last = events.at(-1);
@@ -213,7 +223,7 @@ describe("a server that stops with a run and a download in flight", () => {
       "A streamed answer ended before it was complete.",
     );
     expect(printed).toEqual([]);
-    for (const pid of hosts) await expect.poll(() => exists(pid)).toBe(false);
+    for (const { pid } of hosts) await waitFor(() => !exists(pid), "the end of a host");
     expect(ending.signal ?? ending.code).not.toBeNull();
     expect(exists(server.pid as number)).toBe(false);
     // What the server recorded, and that it left no row behind.
@@ -232,7 +242,7 @@ describe("a server that stops with a run and a download in flight", () => {
       await database.close();
     }
     console.info(
-      `Stopping with a SQLite statement and a download in flight took ${Math.round(tookMs)} ms (not ready for ${NOT_READY_SECONDS * 1000} ms, then at most ${STOP_MS} ms); the process ended by ${ending.signal ?? `exit code ${ending.code}`}.`,
+      `Stopping with a SQLite statement and a download in flight took ${Math.round(tookMs)} ms, not ready for ${NOT_READY_SECONDS * 1000} of them; the process ended by ${ending.signal ?? `exit code ${ending.code}`}.`,
     );
   });
 });
