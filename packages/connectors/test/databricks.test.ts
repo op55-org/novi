@@ -1,0 +1,1155 @@
+import { DatabaseSync } from "node:sqlite";
+import { type FormValue, isNoviError, type NoviError, type ParamKind, valueAt } from "@novi/core";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { READ_SLACK } from "../src/batch-bytes.ts";
+import {
+  databricksBaseType,
+  databricksReader,
+  databricksTemporalStorage,
+  databricksType,
+} from "../src/drivers/databricks/types.ts";
+import {
+  type Connection,
+  type ConnectContextOptions,
+  collect,
+  databricksDriver,
+  type IntrospectedTable,
+  type IntrospectOptions,
+  type RunOptions,
+  type SqlParam,
+  type StopOutcome,
+} from "../src/index.ts";
+import {
+  CLIENT_ID,
+  CLIENT_SECRET,
+  DatabricksStandin,
+  type Outcome,
+  type SentStatement,
+  TOKEN,
+  WAREHOUSE,
+  WORKSPACE,
+} from "./support/databricks-standin.ts";
+import { contextFor } from "./support/languages.ts";
+import { RecordingRoom } from "./support/room.ts";
+
+/**
+ * The Databricks driver against a stand-in for its API and for the cloud
+ * storage its results are left in (`support/databricks-standin.ts`), which
+ * refuses what the API's reference does not allow. None of it says how the
+ * service itself behaves: that is the conformance suite's to find, on a
+ * warehouse `NOVI_TEST_DATABRICKS_URL` names (`engines/databricks.ts`).
+ */
+
+const standin = new DatabricksStandin();
+let connections: Connection[] = [];
+
+beforeAll(async () => {
+  await standin.start();
+});
+beforeEach(() => standin.reset());
+afterEach(async () => {
+  await Promise.all(connections.map((connection) => connection.close()));
+  connections = [];
+  expect(standin.broken).toEqual([]);
+});
+afterAll(() => standin.stop());
+
+const settings = (extra: FormValue = {}): FormValue => ({
+  host: `${WORKSPACE}:${standin.port}`,
+  warehouse: WAREHOUSE,
+  signIn: "token",
+  token: TOKEN,
+  caCertificate: standin.certificate.cert,
+  ...extra,
+});
+const PRINCIPAL = { signIn: "principal", clientId: CLIENT_ID, clientSecret: CLIENT_SECRET };
+
+/** A context in which every name leads to this machine, and the storage on it may be reached. */
+const contextWith = (extra: ConnectContextOptions = {}) =>
+  contextFor("databricks", {
+    lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+    allowedHosts: [WORKSPACE, "127.0.0.1"],
+    ...extra,
+  });
+
+async function connect(extra: FormValue = {}, context = contextWith()): Promise<Connection> {
+  const connection = await databricksDriver().connect(settings(extra), context);
+  connections.push(connection);
+  return connection;
+}
+
+let runs = 0;
+const options = (extra: Partial<RunOptions> = {}): RunOptions => ({
+  runId: `0193a000-0000-7000-8000-${String(++runs).padStart(12, "0")}`,
+  signal: new AbortController().signal,
+  timeoutMs: 20_000,
+  ...extra,
+});
+const sql = (text: string, params: SqlParam[] = [], kinds: ParamKind[] = []) => ({
+  kind: "sql",
+  text,
+  params,
+  kinds,
+});
+const LIMITS = { maxRows: 10_000, maxBytes: 10_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+
+/** A statement's rows, as a result holds them. */
+async function rowsOf(connection: Connection, text = "SELECT 1", extra: Partial<RunOptions> = {}) {
+  const result = await collect(await connection.run(sql(text), options(extra)), LIMITS);
+  const rows = Array.from({ length: result.rowCount }, (_, row) =>
+    result.columns.map((column) => valueAt(column.data, row)),
+  );
+  return { rows, truncated: result.truncated, columns: result.columns };
+}
+
+/** The `NoviError` a promise rejects with. */
+async function failure(work: Promise<unknown>): Promise<NoviError> {
+  try {
+    await work;
+  } catch (error) {
+    if (isNoviError(error)) return error;
+    throw error;
+  }
+  throw new Error("Expected the work to fail.");
+}
+
+const numbers = (count: number): [string][] =>
+  Array.from({ length: count }, (_, index) => [String(index + 1)]);
+const NUMBERS = [["n", "BIGINT"]] as const;
+
+/** Waits until `done` holds, looking every few milliseconds. */
+async function until(done: () => boolean): Promise<void> {
+  while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
+}
+
+/** Nothing an error says or holds may be a credential. */
+function holdsNoSecret(error: NoviError): void {
+  const said = JSON.stringify([error.message, error.details, String(error.cause ?? "")]);
+  for (const secret of [TOKEN, CLIENT_SECRET, "of-the-principal", "of-a-link", "X-Signature"]) {
+    expect(said).not.toContain(secret);
+  }
+}
+
+describe("Databricks' types", () => {
+  it("are read by the names its catalog and its results give them", () => {
+    const cases: [string, string, string, string | null][] = [
+      ["int", "INT", "integer", null],
+      ["bigint", "BIGINT", "integer", null],
+      ["decimal(10, 2)", "DECIMAL(10,2)", "decimal", null],
+      ["float", "FLOAT", "float", null],
+      ["string", "STRING", "string", null],
+      ["string collate UTF8_LCASE", "STRING COLLATE UTF8_LCASE", "string", null],
+      ["varchar(20)", "VARCHAR(20)", "string", null],
+      ["boolean", "BOOLEAN", "boolean", null],
+      ["date", "DATE", "date", "date"],
+      ["timestamp", "TIMESTAMP", "datetime", "instant"],
+      ["timestamp_ntz", "TIMESTAMP_NTZ", "datetime", "local"],
+      ["time(6)", "TIME(6)", "time", null],
+      ["binary", "BINARY", "binary", null],
+      ["array<int>", "array<int>", "json", null],
+      ["struct<Total:decimal(10, 2)>", "struct<Total:decimal(10, 2)>", "json", null],
+      ["map<string,int>", "map<string,int>", "json", null],
+      ["variant", "VARIANT", "json", null],
+      ["interval day to second", "INTERVAL DAY TO SECOND", "unknown", null],
+      ["geography(4326)", "GEOGRAPHY(4326)", "unknown", null],
+    ];
+    for (const [given, type, base, storage] of cases) {
+      expect({
+        given,
+        type: databricksType(given),
+        base: databricksBaseType(databricksType(given)),
+        storage: databricksTemporalStorage(databricksType(given)),
+      }).toEqual({ given, type, base, storage });
+    }
+  });
+
+  it("have values that travel exactly", () => {
+    const read = (type: string, text: string) => databricksReader(type)(text);
+    expect(read("BIGINT", "9223372036854775807")).toBe("9223372036854775807");
+    expect(read("INT", "-42")).toBe(-42);
+    expect(read("DECIMAL(38,18)", "0.100000000000000001")).toBe("0.100000000000000001");
+    expect(read("DECIMAL(38,18)", "1E-18")).toBe("0.000000000000000001");
+    expect(read("DOUBLE", "1.0E-5")).toBe(0.00001);
+    expect(read("DOUBLE", "NaN")).toBeNaN();
+    expect(read("FLOAT", "0.1")).toBe(Math.fround(0.1));
+    expect(read("BOOLEAN", "true")).toBe(true);
+    expect(read("BOOLEAN", "false")).toBe(false);
+    expect(read("TIMESTAMP_NTZ", "2026-03-08T02:30:00.000Z")).toBe("2026-03-08T02:30:00.000");
+    expect(read("TIMESTAMP", "2026-03-08T02:30:00.000Z")).toBe("2026-03-08T02:30:00.000Z");
+    expect(read("TIMESTAMP", "2026-03-08 02:30:00-05:00")).toBe("2026-03-08 02:30:00-05:00");
+    expect(read("TIMESTAMP", "2026-03-08 02:30:00")).toBe("2026-03-08 02:30:00Z");
+    expect(read("BINARY", "AQI=")).toEqual({ byteLength: 2 });
+    expect(read("array<int>", "[1,2]")).toBe("[1,2]");
+  });
+});
+
+describe("Databricks' connection form", () => {
+  const controls = databricksDriver().form.sections.flatMap((section) => section.controls);
+
+  it("keeps every credential secret, and tucks away what few need", () => {
+    const secret = controls.filter((control) => control.kind === "secret").map(({ key }) => key);
+    expect(secret).toEqual(["clientSecret", "token", "caCertificate"]);
+    const advanced = controls.filter((control) => control.advanced === true).map(({ key }) => key);
+    expect(advanced).toEqual(["catalogs", "results", "caCertificate", "maxConnections"]);
+  });
+
+  it("reads the workspace's address and the warehouse's path however they were copied", async () => {
+    for (const extra of [
+      { host: `https://${WORKSPACE}:${standin.port}/?o=123#sql` },
+      { warehouse: `/sql/1.0/warehouses/${WAREHOUSE}` },
+      { token: ` ${TOKEN}\n` },
+    ]) {
+      expect((await rowsOf(await connect(extra))).rows).toEqual([[1]]);
+    }
+  });
+
+  it("refuses settings that cannot be right, before anything is sent", async () => {
+    const cases: [FormValue, RegExp][] = [
+      [{ host: "" }, /address of the Databricks workspace/],
+      [{ host: "http://dbc.example.com" }, /address as its browser shows it/],
+      [{ warehouse: "my warehouse" }, /last part of the HTTP path/],
+      [{ token: "" }, /Enter the access token/],
+      [{ ...PRINCIPAL, clientId: "" }, /client ID/],
+      [{ ...PRINCIPAL, clientSecret: "" }, /secret/],
+    ];
+    for (const [extra, message] of cases) {
+      const error = await failure(connect(extra));
+      expect(error).toMatchObject({ code: "invalid-request", message: expect.stringMatching(message) });
+    }
+    expect(standin.requests).toEqual([]);
+  });
+});
+
+describe("a Databricks statement", () => {
+  it("is sent with its run's label, its values typed, and the rows it may answer", async () => {
+    const connection = await connect();
+    const id = options().runId;
+    const handle = await connection.run(
+      sql(
+        "SELECT * FROM t WHERE a = :p1 AND b = :p2 AND c = :p3 AND d = :p4 AND e = :p5 AND f = :p6 AND g = :p7 AND h = :p8 AND i = :p9 AND j = CAST(:p10 AS DECIMAL(4,2))",
+        [
+          "it's",
+          "America/New_York",
+          42,
+          1e300,
+          true,
+          "2026-01-02",
+          "2026-01-02 03:04:05.678",
+          "2026-01-02T03:04:05.678Z",
+          null,
+          "12.50",
+        ],
+        ["text", "zone", "integer", "number", "boolean", "date", "local", "instant", "date", "exact"],
+      ),
+      options({ runId: id, maxRows: 2001 }),
+    );
+    await collect(handle, LIMITS);
+    const [sent] = standin.statements as [SentStatement];
+    expect(sent.text.split("\n")[0]).toBe(`/* novi-run-${id} */`);
+    expect(sent).toMatchObject({
+      disposition: "EXTERNAL_LINKS",
+      rowLimit: 2001,
+      byteLimit: undefined,
+      parameters: [
+        { name: "p1", type: "STRING", value: "it's" },
+        { name: "p2", type: "STRING", value: "America/New_York" },
+        { name: "p3", type: "BIGINT", value: "42" },
+        { name: "p4", type: "DOUBLE", value: "1e+300" },
+        { name: "p5", type: "BOOLEAN", value: "true" },
+        { name: "p6", type: "DATE", value: "2026-01-02" },
+        { name: "p7", type: "TIMESTAMP_NTZ", value: "2026-01-02 03:04:05.678" },
+        { name: "p8", type: "TIMESTAMP", value: "2026-01-02T03:04:05.678Z" },
+        // Missing, of its type.
+        { name: "p9", type: "DATE" },
+        { name: "p10", type: "STRING", value: "12.50" },
+      ],
+    });
+    expect(handle.engineId).toBe(sent.id);
+  });
+
+  it("that does not only read is refused before it is sent", async () => {
+    const connection = await connect();
+    for (const text of [
+      "INSERT INTO t VALUES (1)",
+      "CREATE TABLE t (a INT)",
+      "SET TIMEZONE = 'UTC'",
+      "CALL system.cleanup()",
+      "WITH a AS (SELECT 1) INSERT INTO t SELECT * FROM a",
+      // Named like the statements that only read.
+      "WITH values AS (SELECT 1) INSERT INTO t SELECT * FROM values",
+      "WITH `select` (x) AS (SELECT 1), table AS (SELECT 2) MERGE INTO t USING table ON 1 = 1",
+      "WITH values AS (SELECT 1) FROM values INSERT INTO t SELECT *",
+      "FROM t INSERT INTO u SELECT *",
+    ]) {
+      expect(await failure(connection.run(sql(text), options())), text).toMatchObject({
+        code: "invalid-query",
+        message: expect.stringMatching(/only reads/),
+      });
+    }
+    for (const text of [
+      "SELECT 1; SELECT 2",
+      // The raw string ends at its second quote, whatever comes before it.
+      "SELECT r'\\'; DROP TABLE t; --'",
+    ]) {
+      expect(await failure(connection.run(sql(text), options())), text).toMatchObject({
+        message: expect.stringMatching(/one statement at a time/),
+      });
+    }
+    expect(standin.requests).toEqual([]);
+    for (const text of [
+      "WITH a (x) AS (SELECT 1), b AS (SELECT update FROM a) SELECT insert(x, 1, 1, '') FROM b;",
+      "(SELECT 1) UNION (SELECT 2)",
+      "SHOW TABLES IN main.sales",
+      "DESCRIBE TABLE main.sales.orders",
+      "SELECT ';' AS a, \";\" AS b, `x;y` FROM t -- ; the end",
+    ]) {
+      expect((await rowsOf(connection, text)).rows, text).toEqual([[1]]);
+    }
+  });
+
+  it("holds no connection while it runs, and is asked for less and less often", async () => {
+    const connection = await connect();
+    standin.answer = () => ({ before: ["PENDING", "RUNNING", "RUNNING", "RUNNING"] });
+    let [looks, idle] = [0, 0];
+    const watch = setInterval(() => {
+      looks += 1;
+      if (standin.open === 0) idle += 1;
+    }, 5);
+    await rowsOf(connection);
+    clearInterval(watch);
+    expect(standin.mostOpen).toBe(1);
+    // No request is open but while it is answered.
+    expect(idle / looks).toBeGreaterThan(0.8);
+    // Started once, asked for until it ended: waits of 100, 200, 400, 800, and 1600 ms.
+    expect(standin.count("POST /api/2.0/sql/statements")).toBe(1);
+    expect(standin.requests.filter((request) => /GET .*\/[\w-]+$/.test(request))).toHaveLength(5);
+  });
+});
+
+describe("a Databricks result", () => {
+  const everything: Outcome = {
+    columns: [
+      ["n", "BIGINT"],
+      ["amount", "DECIMAL(38,2)"],
+      ["ratio", "DOUBLE"],
+      ["flag", "BOOLEAN"],
+      ["day", "DATE"],
+      ["at", "TIMESTAMP"],
+      ["here", "TIMESTAMP_NTZ"],
+      ["label", "STRING"],
+      ["tags", "ARRAY<STRING>"],
+      ["photo", "BINARY"],
+    ],
+    rows: [
+      [
+        "9223372036854775807",
+        "123456789012345678901234567890.12",
+        "Infinity",
+        "true",
+        "2026-03-08",
+        "2026-03-08T07:30:00.000Z",
+        "2026-03-08T02:30:00.000",
+        'a "b" \\ [c]\n😀',
+        '["x","y"]',
+        "AQID",
+      ],
+      [null, null, null, null, null, null, null, null, null, null],
+    ],
+  };
+
+  it("arrives part by part from storage, which is sent the link and no credential", async () => {
+    const asked: string[] = [];
+    const context = contextWith();
+    const connection = await connect(
+      {},
+      {
+        ...context,
+        resolveHost: (host, port, rules) => {
+          asked.push(`${host}:${port}`);
+          return context.resolveHost(host, port, rules);
+        },
+      },
+    );
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(25), partRows: 10 });
+    const { rows, truncated } = await rowsOf(connection);
+    expect(rows).toEqual(numbers(25).map(([n]) => [Number(n)]));
+    expect(truncated).toBe(false);
+    expect(standin.count("GET storage")).toBe(3);
+    expect(standin.count("/result/chunks/")).toBe(2);
+    // Every host was checked before it was reached, the storage's for each link.
+    const storage = `127.0.0.1:${standin.storagePort}`;
+    expect(new Set(asked)).toEqual(new Set([`${WORKSPACE}:${standin.port}`, storage]));
+    expect(asked.filter((host) => host === storage)).toHaveLength(3);
+  });
+
+  it("holds each type's values exactly, however it arrives", async () => {
+    standin.answer = () => everything;
+    for (const results of ["storage", "workspace"]) {
+      for (const stateLast of [false, true]) {
+        standin.stateLast = stateLast;
+        const { rows, columns } = await rowsOf(await connect({ results }));
+        expect(rows[0]).toEqual([
+          "9223372036854775807",
+          "123456789012345678901234567890.12",
+          null,
+          true,
+          Date.parse("2026-03-08"),
+          Date.parse("2026-03-08T07:30:00Z"),
+          Date.parse("2026-03-08T02:30:00Z"),
+          'a "b" \\ [c]\n😀',
+          '["x","y"]',
+          "<3 bytes>",
+        ]);
+        expect(rows[1]).toEqual(rows[1]?.map(() => null));
+        expect(columns[2]?.nonFinite).toBe(true);
+        expect(columns.map(({ databaseType }) => databaseType)).toEqual(
+          everything.columns?.map(([, type]) => type),
+        );
+      }
+    }
+  });
+
+  it("arrives through the workspace alone where the data source is set so", async () => {
+    const connection = await connect({ results: "workspace" });
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(25), partRows: 10 });
+    expect((await rowsOf(connection)).rows).toHaveLength(25);
+    expect(standin.count("storage")).toBe(0);
+    expect(standin.count("/result/chunks/")).toBe(2);
+    const [sent] = standin.statements as [SentStatement];
+    expect(sent.disposition).toBe("INLINE");
+    // Below what fails a statement there.
+    expect(sent.byteLimit).toBeLessThan(25 * 1024 * 1024);
+  });
+
+  it("without rows is complete and has its columns", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: [] });
+    for (const results of ["storage", "workspace"]) {
+      const { rows, truncated, columns } = await rowsOf(await connect({ results }));
+      expect({ rows, truncated, names: columns.map(({ name }) => name) }).toEqual({
+        rows: [],
+        truncated: false,
+        names: ["n"],
+      });
+    }
+  });
+
+  it("says what cut it: the rows asked for, or the service's own limit", async () => {
+    const connection = await connect();
+    const ended = async (maxRows: number | undefined) => {
+      const { batches } = await connection.run(sql("SELECT 1"), options({ maxRows }));
+      const iterator = batches[Symbol.asyncIterator]();
+      let count = 0;
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) return { count, end: next.value };
+        count += next.value.length;
+      }
+    };
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(5) });
+    expect(await ended(3)).toEqual({ count: 3, end: { complete: false, cut: "rows" } });
+    expect(await ended(5)).toEqual({ count: 5, end: { complete: true } });
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(5), manifest: { truncated: true } });
+    expect(await ended(undefined)).toEqual({ count: 5, end: { complete: false, cut: "bytes" } });
+  });
+
+  it("that ends before its end is an error, never a short answer", async () => {
+    const connection = await connect();
+    const answer: Outcome = { columns: NUMBERS, rows: numbers(1000), partRows: 500 };
+    const message = expect.stringMatching(/before its end|cannot read/);
+    standin.answer = () => answer;
+    // A connection that breaks; a body that ends early by itself; one that is no rows at all.
+    for (const interference of [
+      { cutAt: 700 },
+      { instead: '[["1"],["2"' },
+      { instead: "[]" },
+      { instead: "<html></html>" },
+      { instead: '[["1","2"]]' },
+    ]) {
+      standin.interfere = ({ server, earlier }) =>
+        server === "storage" && earlier % 2 === 1 ? interference : undefined;
+      const error = await failure(rowsOf(connection));
+      expect(error, JSON.stringify(interference)).toMatchObject({ code: "query-failed", message });
+    }
+    standin.interfere = () => undefined;
+    standin.answer = () => ({ ...answer, manifest: { total_row_count: 1001 } });
+    expect(await failure(rowsOf(connection))).toMatchObject({ code: "query-failed", message });
+  });
+
+  it("is held to its run's limits and room, and read no further past them", async () => {
+    const connection = await connect();
+    const wide = (width: number): [string][] =>
+      Array.from({ length: 20 }, () => ["x".repeat(width)]);
+    const read = async (rows: [string][], extra: Partial<RunOptions>) => {
+      standin.answer = () => ({ columns: [["label", "STRING"]], rows, partRows: 5 });
+      const handle = await connection.run(sql("SELECT 1"), options(extra));
+      return collect(handle, { ...LIMITS, maxBytes: extra.maxBytes ?? LIMITS.maxBytes });
+    };
+    const cut = await read(wide(1000), { maxBytes: 2500 });
+    expect(cut).toMatchObject({ rowCount: 2, truncated: true });
+    expect(standin.count("GET storage")).toBe(1);
+    // A row larger than may be read is not taken in at all.
+    const large = await read(wide(READ_SLACK * 3), { maxBytes: 1000 });
+    expect(large).toMatchObject({ rowCount: 0, truncated: true });
+    // Counted as it is read, and given back as it is handed over.
+    const room = new RecordingRoom(READ_SLACK * 4);
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(5000), partRows: 1000 });
+    const handle = await connection.run(sql("SELECT 1"), options({ room }));
+    const result = await collect(handle, { ...LIMITS, room });
+    expect(result.rowCount).toBe(5000);
+    expect(room.early).toBe(0);
+    expect(room.readied).toBe(1);
+    expect(handle.readAhead()).toEqual({ rows: 0, bytes: 0 });
+  });
+
+  it("asks for a link again where the one it has expired or was refused, once", async () => {
+    const connection = await connect();
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
+    // Given with the state, and expired by the time it is used.
+    standin.linkMs = 1000;
+    expect((await rowsOf(connection)).rows).toHaveLength(4);
+    expect(standin.requests.filter((each) => each.endsWith("/chunks/0"))).toHaveLength(1);
+    standin.linkMs = 15 * 60_000;
+    standin.interfere = ({ server, earlier }) =>
+      server === "storage" && earlier === 2 ? { status: 403, body: "<Error/>" } : undefined;
+    expect((await rowsOf(connection)).rows).toHaveLength(4);
+    standin.interfere = ({ server }) =>
+      server === "storage" ? { status: 403, body: "<Error/>" } : undefined;
+    const before = standin.count("GET storage");
+    const error = await failure(rowsOf(connection));
+    expect(standin.count("GET storage") - before).toBe(2);
+    expect(error).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/cloud storage at 127\.0\.0\.1, which answered 403/),
+    });
+    holdsNoSecret(error);
+  });
+
+  it("is not fetched from a host the operator does not allow, nor by a link that leads elsewhere", async () => {
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(1) });
+    const refused = await failure(
+      rowsOf(await connect({}, contextWith({ allowedHosts: [WORKSPACE] }))),
+    );
+    expect(refused).toMatchObject({
+      code: "forbidden",
+      message: expect.stringMatching(
+        /cloud storage at 127\.0\.0\.1\..*NOVI_ALLOWED_HOSTS.*through the workspace/,
+      ),
+    });
+    holdsNoSecret(refused);
+    const connection = await connect();
+    const links: ((url: string) => string)[] = [
+      (url) => url.replace("https:", "http:"),
+      (url) => url.replace("127.0.0.1", "169.254.169.254"),
+      // A name that leads to this machine, which no service may name.
+      (url) => url.replace("127.0.0.1", WORKSPACE),
+      () => "file:///etc/passwd",
+      () => "not a link",
+    ];
+    for (const link of links) {
+      standin.link = link;
+      holdsNoSecret(await failure(rowsOf(connection)));
+    }
+    standin.link = (url) => url;
+    standin.interfere = ({ server }) =>
+      server === "storage"
+        ? { status: 302, headers: { Location: `https://127.0.0.1:${standin.port}/` } }
+        : undefined;
+    const before = standin.count("GET storage");
+    await failure(rowsOf(connection));
+    // The one request that was answered with a redirect; nothing followed it.
+    expect(standin.count("GET storage") - before).toBe(1);
+    expect(standin.count("GET /")).toBe(standin.count("GET /api/2.0/sql/statements/"));
+  });
+
+  it("tells times apart by the session's zone where they do not say their own", async () => {
+    let zone = "UTC";
+    standin.answer = ({ text }) =>
+      text.includes("current_timezone")
+        ? { columns: [["zone", "STRING"]], rows: [[zone]] }
+        : { columns: [["at", "TIMESTAMP"]], rows: [["2026-03-08 07:30:00"], [null]] };
+    const asked = () => standin.statements.filter(({ text }) => text.includes("timezone")).length;
+    const connection = await connect();
+    const at = Date.parse("2026-03-08T07:30:00Z");
+    expect((await rowsOf(connection)).rows).toEqual([[at], [null]]);
+    expect((await rowsOf(connection)).rows).toEqual([[at], [null]]);
+    // Asked for once.
+    expect(asked()).toBe(1);
+    zone = "America/New_York";
+    const elsewhere = await failure(rowsOf(await connect()));
+    expect(elsewhere).toMatchObject({
+      code: "unsupported",
+      message: expect.stringMatching(/America\/New_York.*TIMEZONE to UTC/),
+    });
+  });
+});
+
+describe("stopping a Databricks statement", () => {
+  /** Runs a statement and stops it once `when` holds; how the run and the stop ended. */
+  async function stopped(
+    connection: Connection,
+    when: () => boolean,
+    extra: Partial<RunOptions> = {},
+  ): Promise<{ error: NoviError; ms: number; stops: Promise<StopOutcome>[] }> {
+    const controller = new AbortController();
+    const stops: Promise<StopOutcome>[] = [];
+    const work = failure(
+      connection.run(
+        sql("SELECT 1"),
+        options({
+          signal: controller.signal,
+          lingering: (stop) => {
+            stops.push(stop);
+          },
+          ...extra,
+        }),
+      ),
+    );
+    await until(when);
+    const from = Date.now();
+    controller.abort();
+    const error = await work;
+    return { error, ms: Date.now() - from, stops };
+  }
+
+  it("answers at once, and is confirmed by the state the service then says", async () => {
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    const connection = await connect();
+    const { error, ms, stops } = await stopped(connection, () => standin.count("GET ") > 0);
+    expect(error.code).toBe("query-cancelled");
+    expect(ms).toBeLessThan(500);
+    expect(await Promise.all(stops)).toEqual([{ confirmed: true }]);
+    expect(standin.count("/cancel")).toBe(1);
+    expect(standin.cancelled(standin.statements[0]?.id ?? "")).toBe(true);
+  });
+
+  it("reaches a statement whose start had not been answered yet", async () => {
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    standin.interfere = ({ path, method }) =>
+      method === "POST" && path.endsWith("/statements") ? { late: 300 } : undefined;
+    const connection = await connect();
+    const { error, ms, stops } = await stopped(connection, () => standin.statements.length > 0);
+    expect(error.code).toBe("query-cancelled");
+    expect(ms).toBeLessThan(200);
+    expect(await Promise.all(stops)).toEqual([{ confirmed: true }]);
+    expect(standin.cancelled(standin.statements[0]?.id ?? "")).toBe(true);
+  });
+
+  it("sends nothing where the run was stopped before its statement was", async () => {
+    const connection = await connect();
+    const controller = new AbortController();
+    controller.abort();
+    const error = await failure(
+      connection.run(sql("SELECT 1"), options({ signal: controller.signal })),
+    );
+    expect(error.code).toBe("query-cancelled");
+    expect(standin.requests).toEqual([]);
+  });
+
+  it("comes with the run's own time limit, saying where the time went", async () => {
+    const connection = await connect();
+    for (const [state, words] of [
+      ["PENDING", /waited for the SQL warehouse, which was starting or busy/],
+      ["RUNNING", /took longer than allowed/],
+    ] as const) {
+      standin.answer = () => ({ before: [state], forever: true });
+      const stops: Promise<StopOutcome>[] = [];
+      const error = await failure(
+        connection.run(
+          sql("SELECT 1"),
+          options({
+            timeoutMs: 700,
+            lingering: (stop) => {
+              stops.push(stop);
+            },
+          }),
+        ),
+      );
+      expect(error).toMatchObject({
+        code: "query-timeout",
+        message: expect.stringMatching(words),
+      });
+      expect(await Promise.all(stops)).toEqual([{ confirmed: true }]);
+    }
+  });
+
+  it("is reported as not confirmed where the service does not stop it, or its start was lost", async () => {
+    const connection = await connect();
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    standin.cancels = false;
+    const ignored = await stopped(connection, () => standin.count("GET ") > 0, { timeoutMs: 500 });
+    expect(await Promise.all(ignored.stops)).toEqual([
+      { confirmed: false, reason: expect.stringMatching(/did not confirm/) },
+    ]);
+    // Asked to stop once, and its state asked for again and again.
+    expect(standin.count("/cancel")).toBe(1);
+
+    standin.interfere = ({ path }) => (path.endsWith("/statements") ? { hangUp: "after" } : undefined);
+    const stops: Promise<StopOutcome>[] = [];
+    const from = Date.now();
+    const lost = await failure(
+      connection.run(
+        sql("SELECT 1"),
+        options({
+          timeoutMs: 500,
+          lingering: (stop) => {
+            stops.push(stop);
+          },
+        }),
+      ),
+    );
+    expect(lost.code).toBe("datasource-unavailable");
+    expect(await Promise.all(stops)).toEqual([
+      { confirmed: false, reason: expect.stringMatching(/does not know its ID/) },
+    ]);
+    // It may be running, so it is counted until the run's own time would have passed.
+    expect(Date.now() - from).toBeGreaterThan(500);
+    expect(standin.statements.filter(({ text }) => text.includes("novi-run"))).toHaveLength(2);
+  });
+
+  it("ends the reading of a result, whose statement has ended by itself", async () => {
+    const connection = await connect();
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(9000), partRows: 3000 });
+    const stops: Promise<StopOutcome>[] = [];
+    const handle = await connection.run(
+      sql("SELECT 1"),
+      options({
+        lingering: (stop) => {
+          stops.push(stop);
+        },
+      }),
+    );
+    for await (const _ of handle.batches) break;
+    expect(await Promise.all(stops)).toEqual([{ confirmed: true }]);
+    expect(standin.count("/cancel")).toBe(0);
+    expect(standin.count("GET storage")).toBe(1);
+  });
+
+  it("comes with closing the connection, which starts nothing more", async () => {
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    const connection = await connect();
+    const work = failure(connection.run(sql("SELECT 1"), options()));
+    await until(() => standin.count("GET ") > 0);
+    await connection.close();
+    await work;
+    expect(standin.cancelled(standin.statements[0]?.id ?? "")).toBe(true);
+    const error = await failure(connection.run(sql("SELECT 1"), options()));
+    expect(error).toMatchObject({ code: "datasource-unavailable" });
+    expect(standin.statements).toHaveLength(1);
+  });
+});
+
+describe("a Databricks service that is busy, away, or breaks off", () => {
+  it("is asked again after as long as it says, for a statement and for its state", async () => {
+    const connection = await connect();
+    const times: number[] = [];
+    standin.interfere = ({ server, path, earlier }) => {
+      if (server === "storage") return undefined;
+      times.push(Date.now());
+      // The first request to each path.
+      if (earlier > 0) return undefined;
+      return {
+        status: 429,
+        headers: path.endsWith("/statements") ? { "Retry-After": "1" } : {},
+        body: { error_code: "REQUEST_LIMIT_EXCEEDED", message: "Too many requests" },
+      };
+    };
+    expect((await rowsOf(connection)).rows).toEqual([[1]]);
+    expect(standin.statements).toHaveLength(1);
+    expect((times[1] ?? 0) - (times[0] ?? 0)).toBeGreaterThanOrEqual(990);
+  });
+
+  it("is asked for a statement's state again where the connection broke, and never started twice", async () => {
+    const connection = await connect();
+    standin.interfere = ({ server, method, earlier }) =>
+      server === "workspace" && method === "GET" && earlier === 0
+        ? { hangUp: "before" }
+        : undefined;
+    expect((await rowsOf(connection)).rows).toEqual([[1]]);
+    standin.interfere = ({ method }) => (method === "POST" ? { hangUp: "before" } : undefined);
+    const before = standin.count("POST ");
+    await failure(connection.run(sql("SELECT 1"), options({ timeoutMs: 100 })));
+    expect(standin.count("POST ") - before).toBe(1);
+  });
+});
+
+describe("what a person is told when Databricks refuses", () => {
+  const refusals: [string, { status: number; code?: string; text: string }, string, RegExp][] = [
+    ["a token it does not take", { status: 401, text: "Invalid token" }, "datasource-unavailable", /refused the access token.*make a new one/],
+    ["a token of too few scopes", { status: 403, text: "Provided token does not have required scopes: sql" }, "datasource-unavailable", /scope “sql” at full access/],
+    ["an account that may not use the warehouse", { status: 403, code: "PERMISSION_DENIED", text: "You do not have permission to use the SQL Warehouse." }, "datasource-unavailable", /“Can use” permission/],
+    ["an address its access list leaves out", { status: 403, text: "Source IP address: 203.0.113.9 is blocked by Databricks IP ACL" }, "datasource-unavailable", /IP access list/],
+    ["a warehouse there is not", { status: 404, code: "RESOURCE_DOES_NOT_EXIST", text: "No warehouse" }, "datasource-unavailable", /no such SQL warehouse/],
+    ["a workspace under maintenance", { status: 503, code: "SERVICE_UNDER_MAINTENANCE", text: "" }, "datasource-unavailable", /not available at the moment/],
+    ["another address", { status: 303, text: "" }, "datasource-unavailable", /redirect.*workspace's own address/],
+  ];
+
+  it.each(refusals)("%s", async (_, { status, code, text }, expected, words) => {
+    const connection = await connect();
+    standin.interfere = () => ({ status, body: { error_code: code, message: `${text} ${TOKEN}` } });
+    const error = await failure(connection.run(sql("SELECT 1"), options()));
+    expect(error).toMatchObject({ code: expected, message: expect.stringMatching(words) });
+    holdsNoSecret(error);
+    // Refused outright: the statement holds no place.
+    expect(standin.count("/cancel")).toBe(0);
+  });
+
+  const failures: [string, NonNullable<Outcome["fails"]>, string, RegExp][] = [
+    ["a table it may not read", { code: "BAD_REQUEST", sqlState: "42501", message: "[INSUFFICIENT_PERMISSIONS] Insufficient privileges" }, "forbidden", /grant it SELECT.*USE CATALOG/],
+    ["a scope that only reads tables", { code: "BAD_REQUEST", message: "[OP_NOT_SUPPORTED_READ_ONLY] Not supported. SQLSTATE: 42KD1" }, "forbidden", /API scope only reads/],
+    ["a catalog there is not", { code: "BAD_REQUEST", message: "[NO_SUCH_CATALOG_EXCEPTION] Catalog 'x' was not found. SQLSTATE: 42704" }, "query-failed", /reads a catalog that is not in this workspace/],
+    ["a warehouse's own time limit", { code: "DEADLINE_EXCEEDED", message: "Statement timed out" }, "query-cancelled", /warehouse's own time limit/],
+    ["a warehouse out of memory", { code: "UNKNOWN", message: "java.lang.OutOfMemoryError: x" }, "query-failed", /ran out of memory/],
+    ["a queue that is full", { code: "RESOURCE_EXHAUSTED", message: "Too many queries" }, "datasource-unavailable", /too busy/],
+    ["a result it no longer has", { state: "CLOSED", code: "", message: "" }, "query-failed", /no longer has this query's result/],
+  ];
+
+  it.each(failures)("%s", async (_, fails, expected, words) => {
+    const connection = await connect();
+    standin.answer = () => ({ fails });
+    const stops: unknown[] = [];
+    const error = await failure(
+      connection.run(sql("SELECT 1"), options({ lingering: (stop) => stops.push(stop) })),
+    );
+    expect(error).toMatchObject({ code: expected, message: expect.stringMatching(words) });
+    expect(stops).toEqual([]);
+  });
+
+  it("a statement it cannot run, with its own words apart and the place they name", async () => {
+    const connection = await connect();
+    const message =
+      "[TABLE_OR_VIEW_NOT_FOUND] The table or view `nowhere` cannot be found. SQLSTATE: 42P01; line 3 pos 5;";
+    standin.answer = () => ({ fails: { code: "BAD_REQUEST", message } });
+    // Its label is the first line of what is sent: the third is the query's second.
+    const error = await failure(
+      connection.run(sql("SELECT '😀' AS a\nFROM nowhere"), options()),
+    );
+    expect(error).toMatchObject({
+      code: "query-failed",
+      details: {
+        databaseMessage: message,
+        databaseCode: "42P01",
+        databasePosition: "SELECT '.' AS a\nFROM ".length + 1,
+        databasePositionUnit: "character",
+      },
+    });
+    expect(error.message).not.toContain("nowhere");
+  });
+
+  it("a certificate it cannot verify, and a workspace nothing answers at", async () => {
+    const unknown = await failure(rowsOf(await connect({ caCertificate: "" })));
+    expect(unknown).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/could not verify the certificate/),
+    });
+    const nobody = await failure(rowsOf(await connect({ host: `${WORKSPACE}:1` })));
+    expect(nobody).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/Nothing accepted the connection/),
+    });
+    const metadata = await failure(rowsOf(await connect({ host: "169.254.169.254" })));
+    expect(metadata).toMatchObject({ code: "forbidden", message: expect.stringMatching(/link-local/) });
+    expect(standin.requests).toEqual([]);
+  });
+});
+
+describe("a Databricks service principal", () => {
+  it("signs in once for the statements that need it, and again as its token runs out", async () => {
+    const connection = await connect(PRINCIPAL);
+    await Promise.all(Array.from({ length: 4 }, () => rowsOf(connection)));
+    expect(standin.issued).toHaveLength(1);
+    // A token is renewed once half of a short life has passed.
+    standin.revoke();
+    standin.issued.length = 0;
+    standin.tokenSeconds = 1;
+    expect((await rowsOf(connection)).rows).toEqual([[1]]);
+    expect(standin.issued.length).toBeGreaterThan(0);
+    const before = standin.issued.length;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await rowsOf(connection)).rows).toEqual([[1]]);
+    expect(standin.issued.length).toBeGreaterThan(before);
+  });
+
+  it("that is no longer taken says so, and never shows its secret or a token", async () => {
+    const wrong = await failure(rowsOf(await connect({ ...PRINCIPAL, clientSecret: "dose-wrong" })));
+    expect(wrong).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/refused the service principal.*not expired/),
+    });
+    expect(standin.statements).toEqual([]);
+    const connection = await connect(PRINCIPAL);
+    await rowsOf(connection);
+    const [token] = standin.issued;
+    standin.answer = () => ({ fails: { code: "UNKNOWN", message: `Bad ${token} ${CLIENT_SECRET}` } });
+    const error = await failure(rowsOf(connection));
+    expect(error.details?.databaseMessage).toBe("Bad [hidden] [hidden]");
+    holdsNoSecret(error);
+    // Refused for good: signed in again once, not for ever.
+    standin.interfere = ({ path }) =>
+      path.startsWith("/api/") ? { status: 401, body: { message: "Expired" } } : undefined;
+    standin.issued.length = 0;
+    await failure(rowsOf(connection));
+    expect(standin.issued).toHaveLength(1);
+  });
+});
+
+/** Unity Catalog's information schema, on SQLite: the listing's statements run on it as they are written. */
+class InformationSchema {
+  readonly #database = new DatabaseSync(":memory:");
+
+  constructor() {
+    this.#database.exec(`
+CREATE TABLE catalogs (catalog_name TEXT);
+CREATE TABLE schemata (catalog_name TEXT, schema_name TEXT);
+CREATE TABLE tables (table_catalog TEXT, table_schema TEXT, table_name TEXT, table_type TEXT, comment TEXT);
+CREATE TABLE columns (
+  table_catalog TEXT, table_schema TEXT, table_name TEXT, column_name TEXT, ordinal_position INT,
+  full_data_type TEXT, is_nullable TEXT, partition_index INT, comment TEXT);
+CREATE TABLE table_constraints (
+  constraint_catalog TEXT, constraint_schema TEXT, constraint_name TEXT,
+  table_catalog TEXT, table_schema TEXT, table_name TEXT, constraint_type TEXT);
+CREATE TABLE key_column_usage (
+  constraint_catalog TEXT, constraint_schema TEXT, constraint_name TEXT,
+  table_catalog TEXT, table_schema TEXT, table_name TEXT, column_name TEXT,
+  ordinal_position INT, position_in_unique_constraint INT);
+CREATE TABLE referential_constraints (
+  constraint_catalog TEXT, constraint_schema TEXT, constraint_name TEXT,
+  unique_constraint_catalog TEXT, unique_constraint_schema TEXT, unique_constraint_name TEXT);`);
+  }
+
+  add(table: string, ...rows: (string | number | null)[][]): this {
+    const [first] = rows;
+    if (first === undefined) return this;
+    const insert = this.#database.prepare(
+      `INSERT INTO ${table} VALUES (${first.map(() => "?").join(", ")})`,
+    );
+    for (const row of rows) insert.run(...row);
+    return this;
+  }
+
+  /** A table with an `id` and a `label`. */
+  addTable(catalog: string, schema: string, name: string, type = "MANAGED"): this {
+    return this.add("tables", [catalog, schema, name, type, null]).add(
+      "columns",
+      [catalog, schema, name, "id", 0, "bigint", "NO", null, null],
+      [catalog, schema, name, "label", 1, "string", "YES", null, null],
+    );
+  }
+
+  answer = ({ text, parameters }: SentStatement): Outcome => {
+    const statement = this.#database.prepare(text.replaceAll("system.information_schema.", ""));
+    statement.setReturnArrays(true);
+    const values = Object.fromEntries(parameters.map(({ name, value }) => [name, value ?? null]));
+    const rows = statement.all(values) as unknown as (string | number | null)[][];
+    const width = rows[0]?.length ?? 1;
+    return {
+      columns: Array.from({ length: width }, (_, index) => [`c${index}`, "STRING"] as const),
+      rows: rows.map((row) => row.map((value) => (value === null ? null : String(value)))),
+    };
+  };
+}
+
+describe("Databricks' tables", () => {
+  const listed = async (connection: Connection, extra: IntrospectOptions = {}) => {
+    const tables: IntrospectedTable[] = [];
+    for await (const page of connection.introspect(extra)) tables.push(...page);
+    return tables;
+  };
+  const names = (tables: readonly IntrospectedTable[]) =>
+    tables.map(({ schema, name }) => `${schema}.${name}`);
+
+  it("are Unity Catalog's, with their columns, partitions, and declared keys", async () => {
+    const schema = new InformationSchema()
+      .add("schemata", ["main", "sales"], ["main", "information_schema"], ["system", "access"])
+      .add(
+        "tables",
+        ["main", "sales", "customers", "MANAGED", "People who buy"],
+        ["main", "sales", "lines", "EXTERNAL", null],
+        ["main", "sales", "totals", "MATERIALIZED_VIEW", ""],
+        ["main", "sales", "big_orders", "VIEW", null],
+      )
+      .add(
+        "columns",
+        ["main", "sales", "customers", "id", 0, "bigint", "NO", null, null],
+        ["main", "sales", "customers", "Name", 1, "string collate UTF8_LCASE", "YES", null, "Full name"],
+        ["main", "sales", "lines", "region", 0, "string", "YES", 1, null],
+        ["main", "sales", "lines", "day", 1, "date", "YES", 0, null],
+        ["main", "sales", "lines", "customer", 2, "bigint", "YES", null, null],
+        ["main", "sales", "lines", "at", 3, "timestamp", "YES", null, null],
+        ["main", "sales", "lines", "total", 4, "decimal(12,2)", "YES", null, null],
+        ["main", "sales", "totals", "doc", 0, "struct<a:int>", "YES", null, null],
+        ["main", "sales", "big_orders", "id", 0, "bigint", "YES", null, null],
+      )
+      .add(
+        "table_constraints",
+        ["main", "sales", "customers_pk", "main", "sales", "customers", "PRIMARY KEY"],
+        ["main", "sales", "lines_fk", "main", "sales", "lines", "FOREIGN KEY"],
+      )
+      .add(
+        "key_column_usage",
+        ["main", "sales", "customers_pk", "main", "sales", "customers", "id", 1, null],
+        ["main", "sales", "lines_fk", "main", "sales", "lines", "customer", 1, 1],
+      )
+      .add("referential_constraints", [
+        "main",
+        "sales",
+        "lines_fk",
+        "main",
+        "sales",
+        "customers_pk",
+      ]);
+    standin.answer = schema.answer;
+    const tables = await listed(await connect());
+    expect(names(tables)).toEqual([
+      "main.sales.big_orders",
+      "main.sales.customers",
+      "main.sales.lines",
+      "main.sales.totals",
+    ]);
+    expect(tables.map(({ kind }) => kind)).toEqual([
+      "view",
+      "table",
+      "external",
+      "materialized-view",
+    ]);
+    const [, customers, lines] = tables;
+    expect(customers).toMatchObject({
+      schema: "main.sales",
+      description: "People who buy",
+      rowEstimate: null,
+      columns: [
+        // Declared, and never enforced: not to be trusted as unique.
+        { name: "id", databaseType: "BIGINT", nullable: false, primaryKey: false, declaredPrimaryKey: true, position: 0 },
+        { name: "Name", databaseType: "STRING COLLATE UTF8_LCASE", description: "Full name", declaredPrimaryKey: false },
+      ],
+    });
+    expect(lines).toMatchObject({
+      partitionKey: ["day", "region"],
+      foreignKeys: [
+        {
+          column: "customer",
+          references: { schema: "main.sales", table: "customers", column: "id" },
+          enforced: false,
+        },
+      ],
+    });
+    expect(lines?.columns.map(({ temporalStorage }) => temporalStorage)).toEqual([
+      null,
+      "date",
+      null,
+      "instant",
+      null,
+    ]);
+  });
+
+  it("are listed in order a page at a time, from where a listing stopped, in the catalogs named", async () => {
+    const schema = new InformationSchema().add(
+      "schemata",
+      ["samples", "tpch"],
+      ["main", "b"],
+      ["main", "a"],
+      ["dev", "a"],
+    );
+    schema.addTable("samples", "tpch", "orders").addTable("dev", "a", "one");
+    for (let n = 0; n < 1100; n++) schema.addTable("main", "a", `t${String(n).padStart(4, "0")}`);
+    schema.addTable("main", "b", "last");
+    standin.answer = schema.answer;
+    const connection = await connect();
+    const pages: number[] = [];
+    const all: string[] = [];
+    for await (const page of connection.introspect()) {
+      pages.push(page.length);
+      all.push(...names(page));
+      expect(page.every(({ columns }) => columns.length === 2)).toBe(true);
+    }
+    expect(pages).toEqual([1, 500, 500, 101]);
+    expect(all[0]).toBe("dev.a.one");
+    expect(all.at(-1)).toBe("main.b.last");
+    expect(all).toEqual([...all].sort());
+    // Databricks' examples only where they are asked for.
+    expect(all.some((name) => name.startsWith("samples."))).toBe(false);
+
+    const after = { schema: "main.a", name: "t1097" };
+    expect(names(await listed(connection, { after }))).toEqual([
+      "main.a.t1098",
+      "main.a.t1099",
+      "main.b.last",
+    ]);
+    expect(names(await listed(connection, { schemas: ["main.b", "dev.a", "nowhere"] }))).toEqual([
+      "dev.a.one",
+      "main.b.last",
+    ]);
+    const some = await connect({ catalogs: "Samples\n dev \n" });
+    expect(names(await listed(some))).toEqual(["dev.a.one", "samples.tpch.orders"]);
+  });
+
+  it("are asked for again in smaller parts where an answer was cut", async () => {
+    const schema = new InformationSchema().add("schemata", ["main", "a"]);
+    for (let n = 0; n < 7; n++) schema.addTable("main", "a", `t${n}`);
+    // The service hands over at most three tables, or the columns of two, at once.
+    standin.answer = (sent) => {
+      const whole = schema.answer(sent);
+      const most = / FROM tables|information_schema\.tables/.test(sent.text)
+        ? 3
+        : /information_schema\.columns/.test(sent.text)
+          ? 4
+          : Number.POSITIVE_INFINITY;
+      const rows = whole.rows ?? [];
+      return rows.length <= most
+        ? whole
+        : { ...whole, rows: rows.slice(0, most), manifest: { truncated: true } };
+    };
+    const tables = await listed(await connect());
+    expect(names(tables)).toEqual(Array.from({ length: 7 }, (_, n) => `main.a.t${n}`));
+    expect(tables.map(({ columns }) => columns.length)).toEqual([2, 2, 2, 2, 2, 2, 2]);
+  });
+
+  it("stop being listed when the sync is stopped", async () => {
+    standin.answer = () => ({ before: ["PENDING"], forever: true });
+    const connection = await connect();
+    const controller = new AbortController();
+    const work = failure(listed(connection, { signal: controller.signal }));
+    await until(() => standin.count("GET ") > 0);
+    controller.abort();
+    expect((await work).code).toBe("query-cancelled");
+    await until(() => standin.cancelled(standin.statements[0]?.id ?? ""));
+  });
+});
+
+describe("testing a Databricks connection", () => {
+  const service = (extra: (sent: SentStatement) => Outcome | undefined = () => undefined) => {
+    standin.answer = (sent) =>
+      extra(sent) ??
+      (sent.text.includes("current_version")
+        ? { columns: [["dbsql_version", "STRING"]], rows: [["2026.45"]] }
+        : { columns: [["one", "INT"]], rows: [["1"]] });
+  };
+
+  it("says the version, and fetches a result as a question's is", async () => {
+    service();
+    expect(await (await connect()).test()).toEqual({ version: "Databricks SQL 2026.45" });
+    expect(standin.count("GET storage")).toBe(1);
+    const refused = await connect({}, contextWith({ allowedHosts: [WORKSPACE] }));
+    expect(await failure(refused.test())).toMatchObject({
+      code: "forbidden",
+      message: expect.stringMatching(/cloud storage at 127\.0\.0\.1/),
+    });
+    const inline = await connect(
+      { results: "workspace" },
+      contextWith({ allowedHosts: [WORKSPACE] }),
+    );
+    expect(await inline.test()).toEqual({ version: "Databricks SQL 2026.45" });
+  });
+
+  it("names a catalog that is not there, or that the account may not see", async () => {
+    service(({ text }) =>
+      text.includes(".catalogs")
+        ? { columns: [["catalog_name", "STRING"]], rows: [["main"]] }
+        : undefined,
+    );
+    const connection = await connect({ catalogs: "main\nmarketing" });
+    expect(await failure(connection.test())).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/no catalog named "marketing".*USE CATALOG/),
+    });
+  });
+});

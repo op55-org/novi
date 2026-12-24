@@ -1,0 +1,535 @@
+import type http from "node:http";
+import https from "node:https";
+import type { AddressInfo } from "node:net";
+import { type TestCertificate, testCertificate } from "./certificates.ts";
+
+/**
+ * Databricks' SQL Statement Execution API and its sign-in, stood in for
+ * over HTTPS on this machine, with the cloud storage it gives links to on
+ * a port of its own: written from the API's reference
+ * (docs.databricks.com, "Statement Execution API"), and as strict as it. A
+ * request the reference does not allow is refused, and kept in `broken`,
+ * which a test holds to be empty. What a statement answers is the test's to
+ * say (`answer`); when it answers late, fails, or breaks off, too
+ * (`interfere`).
+ */
+
+/** The workspace's name, which leads to this machine in the tests' lookups. */
+export const WORKSPACE = "dbc-test.cloud.databricks.test";
+/** The one warehouse there is. */
+export const WAREHOUSE = "abcdef0123456789";
+/** The access token it takes. */
+export const TOKEN = "dapi-3f9c1e-the-access-token";
+/** The service principal it takes. */
+export const CLIENT_ID = "5b1c-client";
+export const CLIENT_SECRET = "dose-77aa-the-client-secret";
+
+/** A statement as it was sent. */
+export interface SentStatement {
+  id: string;
+  text: string;
+  parameters: { name: string; type?: string; value?: string | null }[];
+  disposition: "INLINE" | "EXTERNAL_LINKS";
+  rowLimit: number | undefined;
+  byteLimit: number | undefined;
+}
+
+/** What a statement does. */
+export interface Outcome {
+  /** Its columns: each a name and a type (`type_text`). */
+  columns?: readonly (readonly [name: string, type: string])[];
+  rows?: readonly (readonly (string | null)[])[];
+  /** How it fails instead. */
+  fails?: { state?: "FAILED" | "CLOSED"; code: string; message: string; sqlState?: string };
+  /** The states it is found in before it ends, one for each time it is asked for; `forever` repeats the last. */
+  before?: readonly ("PENDING" | "RUNNING")[];
+  forever?: boolean;
+  /** Rows in each part of its result; all in one unless said. */
+  partRows?: number;
+  /** What the manifest says apart from what it holds: a count that is not the rows', say. */
+  manifest?: Readonly<Record<string, unknown>>;
+}
+
+/** A request as a test may interfere with it. */
+export interface Seen {
+  server: "workspace" | "storage";
+  method: string;
+  path: string;
+  /** How many requests came to this path with this method before it. */
+  earlier: number;
+}
+
+/** What a test does to a request instead of what the service would. */
+export type Interference =
+  /** Answers this. A string body is sent as it is. */
+  | { status: number; headers?: Record<string, string>; body?: string | object }
+  /** Closes the connection without an answer; `after` the statement was taken in. */
+  | { hangUp: "before" | "after" }
+  /** Answers as it would, this much later, in milliseconds. */
+  | { late: number }
+  /** Sends the first `bytes` of the answer, then closes the connection. */
+  | { cutAt: number }
+  /** Sends this instead of the body it would. */
+  | { instead: string };
+
+interface Held {
+  sent: SentStatement;
+  outcome: Outcome;
+  asked: number;
+  cancelled: boolean;
+  rows: readonly (readonly (string | null)[])[];
+  truncated: boolean;
+}
+
+interface Refusal {
+  status: number;
+  code: string;
+  message: string;
+}
+
+const TYPES: Readonly<Record<string, RegExp>> = {
+  STRING: /^[\s\S]*$/,
+  BIGINT: /^[+-]?\d{1,19}$/,
+  DOUBLE: /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i,
+  BOOLEAN: /^(?:true|false)$/,
+  DATE: /^\d{4}-\d{2}-\d{2}$/,
+  TIMESTAMP: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
+  TIMESTAMP_NTZ: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/,
+};
+
+const FIELDS = new Set([
+  "statement",
+  "warehouse_id",
+  "catalog",
+  "schema",
+  "row_limit",
+  "byte_limit",
+  "format",
+  "disposition",
+  "wait_timeout",
+  "on_wait_timeout",
+  "parameters",
+  "query_tags",
+]);
+
+const MOST_INLINE = 25 * 1024 * 1024;
+
+/** The bytes the service is taken to count for rows: its own measure, not the JSON's. */
+const sizeOf = (rows: Held["rows"]): number =>
+  rows.reduce((sum, row) => sum + row.reduce((own, value) => own + 8 + (value?.length ?? 0), 0), 0);
+
+export class DatabricksStandin {
+  readonly certificate: TestCertificate = testCertificate([`DNS:${WORKSPACE}`, "IP:127.0.0.1"]);
+  /** What each statement does, by what was sent. */
+  answer: (sent: SentStatement) => Outcome = () => ({ columns: [["one", "INT"]], rows: [["1"]] });
+  /** What happens to a request instead. */
+  interfere: (seen: Seen) => Interference | undefined = () => undefined;
+  /** Whether the state comes after the rows in an answer, as the reference's samples write it. */
+  stateLast = false;
+  /** How long a token given to the service principal lives, in seconds. */
+  tokenSeconds = 3600;
+  /** How long a link works, in milliseconds. */
+  linkMs = 15 * 60_000;
+  /** Changes a link before it is given. */
+  link: (url: string) => string = (url) => url;
+  /** Whether a request to cancel stops a statement; one that is ignored is answered all the same. */
+  cancels = true;
+
+  /** Requests the reference does not allow. */
+  readonly broken: string[] = [];
+  /** Every request, in order: `POST /api/2.0/sql/statements`. */
+  readonly requests: string[] = [];
+  /** Every statement taken in. */
+  readonly statements: SentStatement[] = [];
+  /** The tokens given to the service principal. */
+  readonly issued: string[] = [];
+  /** Requests of the workspace not answered yet, and the most there were at once. */
+  open = 0;
+  mostOpen = 0;
+
+  readonly #held = new Map<string, Held>();
+  readonly #links = new Map<string, { id: string; part: number; until: number }>();
+  /** The tokens of the service principal taken now, and when each expires. */
+  readonly #tokens = new Map<string, number>();
+  readonly #counts = new Map<string, number>();
+  #minted = 0;
+  #workspace: https.Server | undefined;
+  #storage: https.Server | undefined;
+
+  async start(): Promise<this> {
+    const { key, cert } = this.certificate;
+    const listen = (
+      server: Seen["server"],
+      handle: (request: http.IncomingMessage, body: string) => Reply,
+    ) =>
+      new Promise<https.Server>((resolve) => {
+        const made = https.createServer({ key, cert }, (request, response) => {
+          void this.#serve(server, request, response, handle);
+        });
+        made.listen(0, "127.0.0.1", () => resolve(made));
+      });
+    this.#workspace = await listen("workspace", (request, body) => this.#api(request, body));
+    this.#storage = await listen("storage", (request) => this.#store(request));
+    return this;
+  }
+
+  async stop(): Promise<void> {
+    for (const server of [this.#workspace, this.#storage]) {
+      server?.closeAllConnections();
+      await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));
+    }
+  }
+
+  /** Forgets what was sent and how it was to be answered, for the next test. */
+  reset(): void {
+    this.answer = () => ({ columns: [["one", "INT"]], rows: [["1"]] });
+    this.interfere = () => undefined;
+    this.link = (url) => url;
+    this.stateLast = false;
+    this.cancels = true;
+    this.tokenSeconds = 3600;
+    this.linkMs = 15 * 60_000;
+    for (const list of [this.broken, this.requests, this.statements, this.issued]) list.length = 0;
+    for (const map of [this.#held, this.#links, this.#tokens, this.#counts]) map.clear();
+    this.mostOpen = this.open;
+  }
+
+  get port(): number {
+    return (this.#workspace?.address() as AddressInfo).port;
+  }
+
+  get storagePort(): number {
+    return (this.#storage?.address() as AddressInfo).port;
+  }
+
+  /** Requests that hold `part` in their method and path. */
+  count(part: string): number {
+    return this.requests.filter((request) => request.includes(part)).length;
+  }
+
+  /** Whether a statement was cancelled. */
+  cancelled(id: string): boolean {
+    return this.#held.get(id)?.cancelled === true;
+  }
+
+  /** No longer takes the service principal's tokens. */
+  revoke(): void {
+    this.#tokens.clear();
+  }
+
+  async #serve(
+    server: Seen["server"],
+    request: http.IncomingMessage,
+    response: http.ServerResponse,
+    handle: (request: http.IncomingMessage, body: string) => Reply,
+  ): Promise<void> {
+    request.on("error", () => undefined);
+    response.on("error", () => undefined);
+    if (server === "workspace") {
+      this.open += 1;
+      this.mostOpen = Math.max(this.mostOpen, this.open);
+      response.once("close", () => {
+        this.open -= 1;
+      });
+    }
+    const path = new URL(request.url ?? "/", "https://any").pathname;
+    const method = request.method ?? "";
+    // A result's path in storage names nothing the tests count by.
+    const name = server === "storage" ? `${method} storage` : `${method} ${path}`;
+    const earlier = this.#counts.get(name) ?? 0;
+    this.#counts.set(name, earlier + 1);
+    this.requests.push(name);
+    const pieces: Buffer[] = [];
+    for await (const piece of request as AsyncIterable<Buffer>) pieces.push(piece);
+    const found = this.interfere({ server, method, path, earlier }) ?? {};
+    if ("status" in found) {
+      const text = typeof found.body === "object" ? JSON.stringify(found.body) : found.body;
+      response.writeHead(found.status, found.headers).end(text ?? "");
+      return;
+    }
+    if ("hangUp" in found && found.hangUp === "before") {
+      request.socket.destroy();
+      return;
+    }
+    const reply = handle(request, Buffer.concat(pieces).toString("utf8"));
+    if ("hangUp" in found) {
+      request.socket.destroy();
+      return;
+    }
+    if ("late" in found) await new Promise((resolve) => setTimeout(resolve, found.late));
+    const body = "instead" in found ? found.instead : reply.body;
+    const headers = { "Content-Type": "application/json" };
+    if ("cutAt" in found) {
+      response.writeHead(reply.status, { ...headers, "Content-Length": Buffer.byteLength(body) });
+      response.write(body.slice(0, found.cutAt), () => request.socket.destroy());
+      return;
+    }
+    response.writeHead(reply.status, headers).end(body);
+  }
+
+  /** Refuses a request, and keeps why where the reference does not allow it at all. */
+  #refuse(refusal: Refusal, broken = false): Reply {
+    if (broken) this.broken.push(refusal.message);
+    return {
+      status: refusal.status,
+      body: JSON.stringify({ error_code: refusal.code, message: refusal.message }),
+    };
+  }
+
+  #api(request: http.IncomingMessage, body: string): Reply {
+    const url = new URL(request.url ?? "/", "https://any");
+    if (url.pathname === "/oidc/v1/token") return this.#token(request, body);
+    const wrong = (message: string, status = 400) =>
+      this.#refuse({ status, code: "INVALID_PARAMETER_VALUE", message }, true);
+    if (request.headers.host !== `${WORKSPACE}:${this.port}`) return wrong("Another host.");
+    const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1];
+    if (token === undefined) return wrong("No token.", 401);
+    if (token !== TOKEN && (this.#tokens.get(token) ?? 0) < Date.now()) {
+      return this.#refuse({ status: 401, code: "UNAUTHENTICATED", message: "Invalid token." });
+    }
+    const path = /^\/api\/2\.0\/sql\/statements(?:\/([\w-]+)(\/cancel|\/result\/chunks\/(\d+))?)?$/;
+    const found = path.exec(url.pathname);
+    if (found === null || url.search !== "") return wrong(`No such path: ${request.url}`, 404);
+    const [, id, rest, part] = found;
+    if (id === undefined) {
+      return request.method === "POST" ? this.#start(request, body) : wrong("Not a method.", 405);
+    }
+    const held = this.#held.get(id);
+    if (held === undefined) {
+      return this.#refuse({ status: 404, code: "NOT_FOUND", message: `No statement ${id}.` });
+    }
+    if (rest === "/cancel") {
+      if (request.method !== "POST") return wrong("Not a method.", 405);
+      if (this.cancels) held.cancelled = true;
+      return { status: 200, body: "{}" };
+    }
+    if (request.method !== "GET") return wrong("Not a method.", 405);
+    if (part === undefined) return this.#state(held);
+    if (this.#stateOf(held) !== "SUCCEEDED") return wrong("A part of a result there is not.");
+    if (Number(part) >= this.#parts(held)) return wrong(`No part ${part}.`);
+    return { status: 200, body: JSON.stringify(this.#part(held, Number(part))) };
+  }
+
+  /** The service principal's sign-in: `POST /oidc/v1/token`. */
+  #token(request: http.IncomingMessage, body: string): Reply {
+    const refuse = (status: number, error: string, description: string) => ({
+      status,
+      body: JSON.stringify({ error, error_description: description }),
+    });
+    if (
+      request.method !== "POST" ||
+      request.headers["content-type"] !== "application/x-www-form-urlencoded"
+    ) {
+      this.broken.push("A sign-in that is not a form.");
+      return refuse(400, "invalid_request", "Not a form.");
+    }
+    const basic = /^Basic (\S+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
+    if (Buffer.from(basic, "base64").toString("utf8") !== `${CLIENT_ID}:${CLIENT_SECRET}`) {
+      return refuse(401, "invalid_client", "Client authentication failed");
+    }
+    const form = new URLSearchParams(body);
+    if (form.get("grant_type") !== "client_credentials") {
+      return refuse(400, "unsupported_grant_type", "Not a grant.");
+    }
+    if (form.get("scope") !== "sql") return refuse(400, "invalid_scope", "Not a scope.");
+    this.#minted += 1;
+    const token = `eyJ-token-${this.#minted}-of-the-principal`;
+    this.issued.push(token);
+    this.#tokens.set(token, Date.now() + this.tokenSeconds * 1000);
+    return {
+      status: 200,
+      body: JSON.stringify({
+        access_token: token,
+        scope: "sql",
+        token_type: "Bearer",
+        expires_in: this.tokenSeconds,
+      }),
+    };
+  }
+
+  #start(request: http.IncomingMessage, body: string): Reply {
+    const wrong = (message: string) =>
+      this.#refuse({ status: 400, code: "INVALID_PARAMETER_VALUE", message }, true);
+    if (request.headers["content-type"] !== "application/json") return wrong("Not JSON.");
+    const sent = JSON.parse(body) as Record<string, unknown>;
+    const unknown = Object.keys(sent).filter((field) => !FIELDS.has(field));
+    if (unknown.length > 0) return wrong(`Unknown fields: ${unknown.join(", ")}`);
+    const { statement, warehouse_id, disposition, format, wait_timeout } = sent;
+    if (typeof statement !== "string" || statement.trim() === "") return wrong("No statement.");
+    if (warehouse_id !== WAREHOUSE) {
+      return this.#refuse({
+        status: 404,
+        code: "RESOURCE_DOES_NOT_EXIST",
+        message: `SQL warehouse ${warehouse_id} does not exist.`,
+      });
+    }
+    if (format !== "JSON_ARRAY") return wrong("Not a format these tests read.");
+    if (disposition !== "INLINE" && disposition !== "EXTERNAL_LINKS") return wrong("disposition");
+    const wait = /^(\d+)s$/.exec(String(wait_timeout));
+    const seconds = Number(wait?.[1] ?? -1);
+    if (seconds !== 0 && (seconds < 5 || seconds > 50)) return wrong("wait_timeout");
+    for (const limit of ["row_limit", "byte_limit"]) {
+      const value = sent[limit];
+      if (value !== undefined && !(Number.isSafeInteger(value) && Number(value) > 0)) {
+        return wrong(`${limit}: ${value}`);
+      }
+    }
+    const parameters = (sent.parameters ?? []) as SentStatement["parameters"];
+    for (const { name, type = "STRING", value, ...more } of parameters) {
+      if (Object.keys(more).length > 0) return wrong("A parameter with other fields.");
+      if (!new RegExp(`:${name}\\b`).test(statement)) return wrong(`:${name} is not in the text.`);
+      const form = TYPES[type];
+      if (form === undefined) return wrong(`No type ${type}.`);
+      if (value != null && (typeof value !== "string" || !form.test(value))) {
+        return wrong(`${JSON.stringify(value)} is no ${type}.`);
+      }
+    }
+    const id = `01ef${String(this.statements.length + 1).padStart(4, "0")}-5124-1922`;
+    const taken: SentStatement = {
+      id,
+      text: statement,
+      parameters,
+      disposition,
+      rowLimit: sent.row_limit as number | undefined,
+      byteLimit: sent.byte_limit as number | undefined,
+    };
+    this.statements.push(taken);
+    const outcome = this.answer(taken);
+    const all = outcome.rows ?? [];
+    let rows = taken.rowLimit === undefined ? all : all.slice(0, taken.rowLimit);
+    while (taken.byteLimit !== undefined && sizeOf(rows) > taken.byteLimit) rows = rows.slice(0, -1);
+    const large = disposition === "INLINE" && sizeOf(rows) > MOST_INLINE;
+    this.#held.set(id, {
+      sent: taken,
+      outcome: large
+        ? { fails: { code: "BAD_REQUEST", message: "Inline byte limit exceeded." } }
+        : outcome,
+      asked: 0,
+      cancelled: false,
+      rows,
+      truncated: rows.length < all.length,
+    });
+    // Without waiting, only its id and that it waits its turn.
+    return {
+      status: 200,
+      body: JSON.stringify({ statement_id: id, status: { state: "PENDING" } }),
+    };
+  }
+
+  /** The state a statement is in once it has been asked for `asked` times. */
+  #stateOf({ outcome, asked, cancelled }: Held): string {
+    const before = outcome.before ?? [];
+    const last = before[before.length - 1];
+    if (cancelled) return "CANCELED";
+    const waiting = before[asked] ?? (outcome.forever ? (last ?? "RUNNING") : undefined);
+    return waiting ?? (outcome.fails ? (outcome.fails.state ?? "FAILED") : "SUCCEEDED");
+  }
+
+  #parts(held: Held): number {
+    const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
+    return Math.ceil(held.rows.length / size);
+  }
+
+  #state(held: Held): Reply {
+    const state = this.#stateOf(held);
+    held.asked += 1;
+    const { outcome, sent, rows, truncated } = held;
+    const status = {
+      state,
+      ...(state === "FAILED" || state === "CLOSED"
+        ? {
+            error: { error_code: outcome.fails?.code, message: outcome.fails?.message },
+            ...(outcome.fails?.sqlState === undefined ? {} : { sql_state: outcome.fails.sqlState }),
+          }
+        : {}),
+    };
+    const parts = this.#parts(held);
+    const answer =
+      state === "SUCCEEDED"
+        ? {
+            manifest: {
+              format: "JSON_ARRAY",
+              schema: {
+                column_count: outcome.columns?.length ?? 0,
+                columns: (outcome.columns ?? []).map(([name, type], position) => ({
+                  name,
+                  position,
+                  type_name: /^\w+/.exec(type)?.[0],
+                  type_text: type,
+                })),
+              },
+              total_chunk_count: parts,
+              total_row_count: rows.length,
+              truncated,
+              ...outcome.manifest,
+            },
+            result: parts === 0 ? {} : this.#part(held, 0),
+          }
+        : {};
+    const about = { statement_id: sent.id, status };
+    return {
+      status: 200,
+      // The reference's samples are indented.
+      body: this.stateLast
+        ? JSON.stringify({ ...answer, ...about }, null, 2)
+        : JSON.stringify({ ...about, ...answer }),
+    };
+  }
+
+  /** One part of a result: its rows, or a link to them. */
+  #part(held: Held, part: number): object {
+    const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
+    const rows = held.rows.slice(part * size, (part + 1) * size);
+    const place = { chunk_index: part, row_offset: part * size, row_count: rows.length };
+    const next =
+      part + 1 < this.#parts(held)
+        ? {
+            next_chunk_index: part + 1,
+            next_chunk_internal_link: `/api/2.0/sql/statements/${held.sent.id}/result/chunks/${part + 1}`,
+          }
+        : {};
+    if (held.sent.disposition === "INLINE") return { ...place, data_array: rows, ...next };
+    const signature = `sig-${this.#links.size + 1}-of-a-link`;
+    const until = Date.now() + this.linkMs;
+    this.#links.set(signature, { id: held.sent.id, part, until });
+    const url = `https://127.0.0.1:${this.storagePort}/results/${held.sent.id}?X-Signature=${signature}`;
+    return {
+      external_links: [
+        {
+          ...place,
+          byte_count: Buffer.byteLength(JSON.stringify(rows)),
+          external_link: this.link(url),
+          expiration: new Date(until).toISOString(),
+          ...next,
+        },
+      ],
+    };
+  }
+
+  /** Cloud storage: what a link leads to, for whoever has the link and nothing else. */
+  #store(request: http.IncomingMessage): Reply {
+    const refuse = (status: number, code: string) => ({
+      status,
+      body: `<?xml version="1.0"?><Error><Code>${code}</Code></Error>`,
+    });
+    if (request.headers.authorization !== undefined) {
+      this.broken.push("Storage was sent a credential.");
+      return refuse(400, "InvalidArgument");
+    }
+    if (request.method !== "GET") return refuse(405, "MethodNotAllowed");
+    const url = new URL(request.url ?? "/", "https://any");
+    const link = this.#links.get(url.searchParams.get("X-Signature") ?? "");
+    if (link === undefined || link.until < Date.now()) return refuse(403, "AccessDenied");
+    const held = this.#held.get(link.id) as Held;
+    const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
+    return {
+      status: 200,
+      body: JSON.stringify(held.rows.slice(link.part * size, (link.part + 1) * size)),
+    };
+  }
+}
+
+interface Reply {
+  status: number;
+  body: string;
+}

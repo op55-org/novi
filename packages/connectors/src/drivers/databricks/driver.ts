@@ -525,7 +525,7 @@ class DatabricksConnection implements Connection {
       lease.complete = statement.ended && control.reason === null;
       this.#release(lease);
       const place = (message: string) => placeIn(text, message);
-      throw control.settle(this.#workspace.translate(error, place));
+      throw control.settle(this.#closed ? closed() : this.#workspace.translate(error, place));
     }
     lease.result = result;
     control.timeoutMessage = undefined;

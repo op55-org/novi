@@ -91,11 +91,13 @@ export function pause(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-/** Whether a connection broke under a request, which may be sent again where it changes nothing. */
-export function broken(error: unknown): boolean {
-  const code = errorField(error, "code");
-  return code === "ECONNRESET" || code === "EPIPE" || code === "ETIMEDOUT";
-}
+const BROKEN = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ERR_STREAM_PREMATURE_CLOSE"]);
+
+/**
+ * Whether a connection broke under a request or its answer: what was asked
+ * may have been done, and may be asked again where it changes nothing.
+ */
+export const broken = (error: unknown): boolean => BROKEN.has(String(errorField(error, "code")));
 
 export class Workspace {
   readonly #settings: WorkspaceSettings;
@@ -238,6 +240,8 @@ export class Workspace {
    * is (`STORAGE_CALLER`), and by a request of its own.
    */
   async storage(link: string, signal: AbortSignal): Promise<http.IncomingMessage> {
+    // One that is none must not be quoted by what refuses it.
+    if (!URL.canParse(link)) throw unreadable();
     const target = await prepareOutbound(
       link,
       { caller: STORAGE_CALLER, resolveHost: this.#context.resolveHost, loopbackHttp: [] },

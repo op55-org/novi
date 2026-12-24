@@ -84,7 +84,8 @@ export function databricksTemporalStorage(type: string): TemporalStorage | null 
 export const isInstant = (type: string): boolean => databricksTemporalStorage(type) === "instant";
 
 /** Whether an instant's text says its own offset. */
-export const zoned = (text: string): boolean => /(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(text);
+export const zoned = (text: string): boolean =>
+  /:\d{2}(?:\.\d+)?\s*(?:Z|[+-]\d{2}(?::?\d{2})?)$/i.test(text);
 
 const asWritten = (text: string): DriverValue => text;
 
@@ -95,15 +96,19 @@ export function databricksReader(type: string): (text: string) => DriverValue {
       // Up to 15 digits every whole number is a double; past them it stays its digits.
       return (text) => (text.length <= 15 ? Number(text) : text);
     case "float":
-      return Number;
+      // As the 32-bit float it is, not the double nearest its text.
+      return nameOf(type) === "DOUBLE" ? Number : (text) => Math.fround(Number(text));
     case "decimal":
       // Plain digits, whichever notation the service writes a small one in.
       return (text) => (/e/i.test(text) ? (plainDecimal(text) ?? text) : text);
     case "boolean":
       return (text) => text.toLowerCase() === "true";
     case "datetime":
-      // A reading without a zone is not made an instant by how it is written.
-      return isInstant(type) ? asWritten : (text) => text.replace(/Z$/i, "");
+      // An instant without an offset is a reading of UTC's clock, which the driver makes sure of
+      // first; a reading without a zone is not made an instant by how it is written.
+      return isInstant(type)
+        ? (text) => (zoned(text) ? text : `${text}Z`)
+        : (text) => text.replace(/Z$/i, "");
     case "binary":
       return binaryLength;
     default:

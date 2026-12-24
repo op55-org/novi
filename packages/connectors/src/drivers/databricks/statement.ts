@@ -422,12 +422,17 @@ export class Result {
   async row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
     while (this.#more) {
       this.#rows ??= await this.#open();
-      const row = await this.#rows.row(limit);
-      if (row !== null) {
-        if (typeof row === "string") this.#count += 1;
-        return row;
+      try {
+        const row = await this.#rows.row(limit);
+        if (row !== null) {
+          if (typeof row === "string") this.#count += 1;
+          return row;
+        }
+        await this.#next(this.#rows);
+      } catch (error) {
+        // Rows were handed over already, so what is missing cannot be asked for again.
+        throw broken(error) ? endedEarly() : error;
       }
-      await this.#next(this.#rows);
     }
     // Every row the service counted must have arrived.
     if (this.manifest.rows !== null && this.#count !== this.manifest.rows) throw endedEarly();
