@@ -254,7 +254,12 @@ export class ResultMemory {
     waitUntil?: number,
   ): Promise<MemoryHold> {
     const wanted = Math.max(0, Math.min(bytes, this.#limit));
-    return this.#reserve(person, wanted, signal, waitUntil);
+    return new Promise<MemoryHold>((resolve, reject) => {
+      const waiter = this.#waiter(person, wanted, null, reject, this.arrival());
+      waiter.admitted = () => resolve(this.#hold(person, wanted, waiter.order));
+      lineUp(this.#starting, waiter);
+      this.#wait(waiter, signal, waitUntil);
+    });
   }
 
   /**
@@ -288,7 +293,7 @@ export class ResultMemory {
     waiter.offered = false;
     let left = false;
     const join = () => {
-      if (!this.#starting.includes(waiter)) this.#line(waiter);
+      if (!this.#starting.includes(waiter)) lineUp(this.#starting, waiter);
     };
     return {
       take: () => {
@@ -326,20 +331,6 @@ export class ResultMemory {
     };
   }
 
-  #reserve(
-    person: MemoryPerson,
-    bytes: number,
-    signal: AbortSignal,
-    waitUntil: number | undefined,
-  ): Promise<MemoryHold> {
-    return new Promise<MemoryHold>((resolve, reject) => {
-      const waiter = this.#waiter(person, bytes, null, reject, this.arrival());
-      waiter.admitted = () => resolve(this.#hold(person, bytes, waiter.order));
-      this.#line(waiter);
-      this.#wait(waiter, signal, waitUntil);
-    });
-  }
-
   /** A waiter that admitting resolves (set by its caller), and that leaving rejects. */
   #waiter(
     person: MemoryPerson,
@@ -357,13 +348,6 @@ export class ResultMemory {
       reject,
       unwatch: ignore,
     };
-  }
-
-  /** Puts `waiter` among those asking to start, before those that asked after it. */
-  #line(waiter: Waiter): void {
-    const at = this.#starting.findIndex((other) => other.order > waiter.order);
-    if (at < 0) this.#starting.push(waiter);
-    else this.#starting.splice(at, 0, waiter);
   }
 
   /**
@@ -452,10 +436,7 @@ export class ResultMemory {
       const waiter = this.#waiter(hold.person, target - hold.bytes, hold, reject, hold.order);
       waiter.admitted = resolve;
       hold.waiting = waiter;
-      // In the order of the holds' age.
-      const at = this.#growing.findIndex((other) => other.order > hold.order);
-      if (at < 0) this.#growing.push(waiter);
-      else this.#growing.splice(at, 0, waiter);
+      lineUp(this.#growing, waiter);
       this.#wait(waiter, signal, waitUntil);
     });
   }
@@ -632,6 +613,13 @@ export class ResultMemory {
 }
 
 const ignore = (): void => undefined;
+
+/** Puts `waiter` in `line` before those whose run asked after its own. */
+function lineUp(line: Waiter[], waiter: Waiter): void {
+  const at = line.findIndex((other) => other.order > waiter.order);
+  if (at < 0) line.push(waiter);
+  else line.splice(at, 0, waiter);
+}
 
 /** The words of a refusal of room the server does not have. */
 const busyWords =
