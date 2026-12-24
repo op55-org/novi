@@ -11,6 +11,7 @@ import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "..
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
+  axisTitlesSection,
   type CommonSettings,
   columnsSection,
   columnTitle,
@@ -75,13 +76,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
           },
         ],
       },
-      {
-        title: "Axes",
-        controls: [
-          { kind: "text", key: "xTitle", label: "X axis title" },
-          { kind: "text", key: "yTitle", label: "Y axis title" },
-        ],
-      },
+      axisTitlesSection(),
       titleSection(),
       columnsSection(),
     ],

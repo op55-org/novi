@@ -11,13 +11,13 @@ import {
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   legendOption,
   requireColumn,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
-import { colorScale } from "../../colors.ts";
 import {
   columnNamed,
   isDimension,
@@ -222,14 +222,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     const name = columnNamed(result.columns, settings.name);
 
     const keys = color ? categoryValues(table, color.name) : [];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { titles, scale } = chosenFor(keys, settings, context.theme);
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
     const pointName = color ? valueNames(fields, color.name) : (key: string) => key;
     const series: SeriesInfo[] = keys.map((key) => ({

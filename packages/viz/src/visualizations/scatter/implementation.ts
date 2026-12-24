@@ -5,6 +5,7 @@ import {
   axisTitle,
   baseOptions,
   categoryValues,
+  chosenFor,
   legendOption,
   requireColumn,
   valueAxisFormat,
@@ -12,7 +13,7 @@ import {
   wholeTicks,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { chosenColor, colorScale } from "../../colors.ts";
+import { chosenColor } from "../../colors.ts";
 import {
   columnNamed,
   isDimension,
@@ -262,14 +263,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         : undefined;
 
     const keys = color ? categoryValues(table, color.name) : [y.name];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { overrides, titles, scale } = chosenFor(keys, settings, context.theme);
     if (!color) {
       const own = overrides[y.name];
       scale.map[y.name] =

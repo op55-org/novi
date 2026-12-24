@@ -492,6 +492,15 @@ export const axesSection = (options: { yScale?: boolean; yRange?: boolean } = {}
   return { title: "Axes", controls };
 };
 
+/** The titles of a chart's two axes, where nothing else of them can be set. */
+export const axisTitlesSection = (): PanelSection => ({
+  title: "Axes",
+  controls: [
+    { kind: "text", key: "xTitle", label: "X axis title" },
+    { kind: "text", key: "yTitle", label: "Y axis title" },
+  ],
+});
+
 export const legendControl = (): PanelControl => ({
   kind: "choice",
   key: "legend",

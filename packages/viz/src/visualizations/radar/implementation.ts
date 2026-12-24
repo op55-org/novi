@@ -4,6 +4,7 @@ import { partsOf, summedRows } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   legendOption,
   requireColumn,
   valueNames,
@@ -11,7 +12,6 @@ import {
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
-import { colorScale } from "../../colors.ts";
 import { columnNamed, isAdditive, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { labelOf } from "../../fields.ts";
@@ -132,14 +132,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
       );
     }
     const keys = series ? categoryValues(input.table, series.name) : [value.name];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { titles, scale } = chosenFor(keys, settings, context.theme);
     // One shape is named and colored as its measure is; several, as the
     // values of their grouping are.
     const rules = series

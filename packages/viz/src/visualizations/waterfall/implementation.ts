@@ -29,6 +29,7 @@ import { formatOf, labelOf, valueWriter } from "../../fields.ts";
 import { IssueList, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
+  axesSection,
   type CommonSettings,
   columnsSection,
   columnTitle,
@@ -145,15 +146,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       { title: "Data", controls: panelControls.data },
       { title: "Display", controls: panelControls.display },
       { title: "Colors", controls: panelControls.colors },
-      {
-        title: "Axes",
-        controls: [
-          { kind: "toggle", key: "showXAxis", label: "Show the x axis" },
-          { kind: "text", key: "xTitle", label: "X axis title" },
-          { kind: "toggle", key: "showYAxis", label: "Show the y axis" },
-          { kind: "text", key: "yTitle", label: "Y axis title" },
-        ],
-      },
+      axesSection({ yScale: false, yRange: false }),
       titleSection(),
       columnsSection(),
     ],

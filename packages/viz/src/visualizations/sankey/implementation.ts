@@ -5,6 +5,7 @@ import { layoutAmounts } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   requireColumn,
   valueNames,
   withSeriesTitles,
@@ -15,7 +16,7 @@ import {
   isPartMeasure,
   requireAdditive,
 } from "../../charts/parts.ts";
-import { colorScale, emptyColor } from "../../colors.ts";
+import { emptyColor } from "../../colors.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
@@ -138,14 +139,7 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const keys = [
       ...new Set([...categoryValues(rows, source.name), ...categoryValues(rows, target.name)]),
     ];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, input.context.theme, overrides);
+    const { overrides, titles, scale } = chosenFor(keys, settings, input.context.theme);
     // The empty target is the empty group too: neutral, as the empty source is.
     if (keys.includes(EMPTY_TARGET) && overrides[EMPTY_TARGET] === undefined) {
       scale.map[EMPTY_TARGET] = emptyColor(input.context.theme);

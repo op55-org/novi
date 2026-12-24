@@ -12,6 +12,7 @@ import { layoutAmounts, partsOf, summedRows } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   isSmall,
   legendOption,
   requireColumn,
@@ -26,7 +27,7 @@ import {
   requireAdditive,
 } from "../../charts/parts.ts";
 import { compactFormat } from "../../charts/single.ts";
-import { chosenColor, colorScale } from "../../colors.ts";
+import { chosenColor } from "../../colors.ts";
 import type {
   ChartDrawing,
   SeriesInfo,
@@ -233,14 +234,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
         ]
       : totals;
     const keys = gathered ? parts.map((part) => part.name) : categoryValues(rows, dimension.name);
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
-    for (const key of keys) {
-      const own = settings.seriesSettings[key];
-      if (own?.color) overrides[key] = own.color;
-      if (own?.title) titles[key] = own.title;
-    }
-    const scale = colorScale(keys, context.theme, overrides);
+    const { overrides, titles, scale } = chosenFor(keys, settings, context.theme);
     if (gathered) {
       const own = overrides[OTHER];
       scale.map[OTHER] =

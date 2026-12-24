@@ -1,6 +1,5 @@
 import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
-import { colorScale } from "../colors.ts";
 import { isAdditive, isMeasure, isNumber, type VizColumn } from "../columns.ts";
 import type {
   BuildInput,
@@ -30,6 +29,7 @@ import { layoutAmounts, summedRows } from "./amounts.ts";
 import {
   baseOptions,
   categoryValues,
+  chosenFor,
   requireColumn,
   valueNames,
   withSeriesTitles,
@@ -193,14 +193,7 @@ export function buildHierarchy(
   // A funnel's steps are one measure: each takes the chart's accent (the
   // empty step its neutral color) unless a person colors it.
   const keys = categoryValues(rows, top);
-  const overrides: Record<string, string> = {};
-  const titles: Record<string, string> = {};
-  for (const key of keys) {
-    const own = settings.seriesSettings[key];
-    if (own?.color) overrides[key] = own.color;
-    if (own?.title) titles[key] = own.title;
-  }
-  const scale = colorScale(keys, context.theme, overrides);
+  const { overrides, titles, scale } = chosenFor(keys, settings, context.theme);
   if (kind === "funnel") {
     for (const key of keys) {
       if (key !== EMPTY && overrides[key] === undefined) {

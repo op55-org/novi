@@ -10,14 +10,16 @@ import {
 } from "herceg";
 import type { FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
+import { colorScale } from "../colors.ts";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
 import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
 import { IssueList } from "../issues.ts";
+import type { SeriesSettings } from "../settings.ts";
 import type { ResultStats } from "../stats.ts";
 import { statsOf } from "../stats.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
-import { themeFor } from "../theme.ts";
+import { type Appearance, themeFor } from "../theme.ts";
 import { wordsOf } from "../words.ts";
 
 /** Helpers every chart's build shares. */
@@ -127,6 +129,26 @@ export function valueAxisFormat(
   if (measures.some((column) => column.semanticType === "currency"))
     return { maximumFractionDigits: 2 };
   return undefined;
+}
+
+/**
+ * What a person chose for a chart's values, by the value: the colors and
+ * the titles they gave, and the scale that colors every value, theirs in
+ * the colors they chose.
+ */
+export function chosenFor(
+  keys: readonly string[],
+  { seriesSettings }: { seriesSettings: Readonly<Record<string, SeriesSettings>> },
+  appearance: Appearance,
+) {
+  const overrides: Record<string, string> = {};
+  const titles: Record<string, string> = {};
+  for (const key of keys) {
+    const own = seriesSettings[key];
+    if (own?.color) overrides[key] = own.color;
+    if (own?.title) titles[key] = own.title;
+  }
+  return { overrides, titles, scale: colorScale(keys, appearance, overrides) };
 }
 
 /** Rules that name series values (a person's titles for them), kept with the column's own mappings. */
