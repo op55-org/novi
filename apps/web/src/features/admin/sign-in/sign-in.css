@@ -120,6 +120,17 @@
   margin-top: var(--space-7);
 }
 
+.signin-trial__form {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.signin-trial__typed {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 420px;
+}
+
 .signin-trial__start {
   display: flex;
   flex-wrap: wrap;

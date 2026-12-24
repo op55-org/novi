@@ -336,6 +336,8 @@ export const signInProviderKindSchema = z.strictObject({
   type: z.string(),
   displayName: z.string(),
   shape: providerShapeSchema,
+  /** What a kind that takes a name and a password calls the name; absent for the others. */
+  prompt: z.strictObject({ name: z.string() }).optional(),
   form: formSpecSchema,
   /** The address a new provider of this kind is given: its callback is `/auth/<slug>/callback`. */
   slug: z.string(),

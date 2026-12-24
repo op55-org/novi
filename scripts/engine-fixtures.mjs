@@ -52,6 +52,7 @@ const kinds = builtinSignInProviders()
     type: provider.type,
     displayName: provider.displayName,
     shape: provider.shape,
+    ...(provider.shape === "credentials" ? { prompt: { name: provider.nameLabel } } : {}),
     form: provider.form,
   }));
 

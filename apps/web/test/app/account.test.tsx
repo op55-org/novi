@@ -24,7 +24,7 @@ describe("how a person signs in", () => {
   it("names their providers, and offers no password change without a password of theirs", async () => {
     const api = new FakeBrowserNovi();
     const ana = api.addPerson("Ana");
-    const okta = { id: newId(), name: "Okta" };
+    const okta = { id: newId(), name: "Okta", shape: "redirect" as const };
     api.signInWays.set(ana.id, {
       canChangePassword: false,
       password: false,
@@ -45,7 +45,7 @@ describe("how a person signs in", () => {
     api.signInWays.set(ana.id, {
       canChangePassword: true,
       password: true,
-      providers: [{ id: newId(), name: "Okta" }],
+      providers: [{ id: newId(), name: "Okta", shape: "redirect" }],
       sessionProvider: null,
     });
     api.signedIn = ana.id;
@@ -92,7 +92,7 @@ describe("making a token", () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();
     const ana = api.addPerson("Ana");
-    const okta = { id: newId(), name: "Okta" };
+    const okta = { id: newId(), name: "Okta", shape: "redirect" as const };
     api.providers.push({ ...okta, enabled: true });
     api.signInWays.set(ana.id, {
       canChangePassword: false,
@@ -124,6 +124,69 @@ describe("making a token", () => {
     await user.click(within(again).getByRole("button", { name: "Make token" }));
     expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
+  });
+
+  it("asks for the name and password their provider checks, and keeps what is typed", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const acme = { id: newId(), name: "Acme", shape: "credentials" as const };
+    api.providers.push({ ...acme, enabled: true });
+    api.directory.set("ana", { password: "from the directory", personId: ana.id });
+    api.signInWays.set(ana.id, {
+      canChangePassword: false,
+      password: false,
+      providers: [acme],
+      sessionProvider: acme,
+    });
+    api.signedIn = ana.id;
+    api.signedInRecently = false;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    await user.click(await within(dialog).findByRole("button", { name: "Continue with Acme" }));
+
+    const asked = await screen.findByRole("dialog", { name: "Sign in with Acme" });
+    await user.type(await within(asked).findByLabelText("User name"), "ana");
+    await user.type(within(asked).getByLabelText("Password"), "wrong");
+    await user.click(within(asked).getByRole("button", { name: "Sign in" }));
+    expect((await within(asked).findByRole("alert")).textContent).toMatch(/does not take that name/);
+    await user.clear(within(asked).getByLabelText("Password"));
+    await user.type(within(asked).getByLabelText("Password"), "from the directory");
+    await user.click(within(asked).getByRole("button", { name: "Sign in" }));
+
+    const again = await screen.findByRole("dialog", { name: "New token" });
+    expect((within(again).getByLabelText("Name") as HTMLInputElement).value).toBe("Claude");
+    expect(goAway).not.toHaveBeenCalled();
+    await user.click(within(again).getByRole("button", { name: "Make token" }));
+    expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
+    expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
+  });
+
+  it("goes on in place with a provider that knows who the request is from", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const door = { id: newId(), name: "Front door", shape: "per-request" as const };
+    api.providers.push({ ...door, enabled: true });
+    api.carried = ana.id;
+    api.signInWays.set(ana.id, {
+      canChangePassword: false,
+      password: false,
+      providers: [door],
+      sessionProvider: door,
+    });
+    api.signedIn = ana.id;
+    api.signedInRecently = false;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    await user.click(
+      await within(dialog).findByRole("button", { name: "Continue with Front door" }),
+    );
+    await waitFor(() => expect(within(dialog).queryByRole("alert")).toBeNull());
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
   });
 
   it("lists each token with when it was made and when it was last used", async () => {

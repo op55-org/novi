@@ -17,7 +17,7 @@ import {
   signInSettingsRoutes,
   type TrialAnswer,
 } from "@novi/core";
-import { type Answer, type Call, ok, refuse, Wire } from "../../wire.ts";
+import { type Answer, type Call, messageOf, ok, refuse, Wire } from "../../wire.ts";
 import served from "../sign-in-kinds.json" with { type: "json" };
 
 /**
@@ -30,9 +30,13 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * required, which only an administrator whose session began through a
  * provider that is on may turn on; turning one off or deleting it is
  * refused when it would leave no administrator who can sign in
- * (`strandsAdministrators`); its issuer and client ID do not change while
- * anyone signs in through it; a trial completes once, for the
- * administrator who began it. Only administrators get answers. The kinds
+ * (`strandsAdministrators`); what says whose its subjects are does not
+ * change while anyone signs in through it; a stored secret is asked for
+ * again where the settings that say where it goes change, saving and
+ * checking alike; a kind this server cannot use (`cannotUse`) is not
+ * turned on; a trial completes once, for the administrator who began it,
+ * and one that sends the browser nowhere is answered where it is asked,
+ * never for a password that is missing. Only administrators get answers. The kinds
  * and their forms are the server's own (`sign-in-kinds.json`, written by
  * `pnpm fixtures`).
  */
@@ -75,8 +79,20 @@ export interface StoredProvider {
   strandsAdministrators: { turnOff: boolean; delete: boolean };
 }
 
-/** The settings whose change re-identifies a provider's people (the kind's `identifies`). */
-const IDENTIFYING = ["issuer", "clientId"];
+/** The settings whose change re-identifies a provider's people, by kind (its `identifies`). */
+const IDENTIFYING: Record<string, readonly string[]> = {
+  oidc: ["issuer", "clientId"],
+  ldap: ["idAttribute"],
+  proxy: ["userHeader"],
+};
+
+/** The settings that say where a kind's secrets go, by kind (its `resetOn`). */
+const RESETTING: Record<string, readonly string[]> = {
+  ldap: ["host", "port", "security", "caCertificate"],
+};
+
+const changedAmong = (keys: readonly string[], from: FormValue, to: FormValue) =>
+  keys.filter((key) => JSON.stringify(from[key] ?? null) !== JSON.stringify(to[key] ?? null));
 
 /** What a contract found wrong with a body. */
 interface Issues {
@@ -115,6 +131,11 @@ export class FakeSignInNovi {
     failure: "cancelled",
     problem: null,
   });
+  /** What trying one that sends the browser nowhere shows, for the name and password typed. */
+  tryHere: (typed: { name?: string | undefined; password?: string | undefined }) => TrialAnswer =
+    () => ({ status: "failed", failure: "refused", problem: null });
+  /** Why this server cannot use a kind, by its type, in the server's words. */
+  cannotUse = new Map<string, string>();
   /** Trials begun, by the state the provider sends back: whose, and whether completed. */
   trials = new Map<string, { providerId: string; by: string; done: boolean }>();
   readonly wire = new Wire((call) => this.answer(call));
@@ -193,10 +214,15 @@ export class FakeSignInNovi {
       signIn: {
         canChangePassword: !this.required,
         password: !this.required,
-        providers: through ? [{ id: through.id, name: through.name }] : [],
-        sessionProvider: through ? { id: through.id, name: through.name } : null,
+        providers: through ? [this.own(through)] : [],
+        sessionProvider: through ? this.own(through) : null,
       },
     };
+  }
+
+  private own(provider: StoredProvider) {
+    const shape = this.kindOf(provider.type)?.shape ?? null;
+    return { id: provider.id, name: provider.name, shape };
   }
 
   private nextSlug(type: string): string {
@@ -210,8 +236,14 @@ export class FakeSignInNovi {
   private kinds(): SignInProviderKind[] {
     return KINDS.map((kind) => {
       const slug = this.nextSlug(kind.type);
-      return { ...kind, slug, callbackUrl: `${SITE}/auth/${slug}/callback` };
+      return { ...kind, slug, callbackUrl: this.callbackUrl(kind.type, slug) };
     });
+  }
+
+  /** Where a kind that sends the browser away has it come back to; null for one that does not. */
+  private callbackUrl(type: string, slug: string): string | null {
+    const shape = this.kindOf(type)?.shape ?? "redirect";
+    return shape === "redirect" ? `${SITE}/auth/${slug}/callback` : null;
   }
 
   private kindOf(type: string) {
@@ -243,7 +275,7 @@ export class FakeSignInNovi {
       ...this.summary(provider),
       typeAvailable: this.kindOf(provider.type) !== undefined,
       slug: provider.slug,
-      callbackUrl: `${SITE}/auth/${provider.slug}/callback`,
+      callbackUrl: this.callbackUrl(provider.type, provider.slug),
       settings: provider.settings,
       secrets: Object.fromEntries(
         Object.entries(provider.secrets).map(([key, set]) => [key, { set }]),
@@ -285,6 +317,8 @@ export class FakeSignInNovi {
       });
     }
     const secrets = this.secretKeys(provider.type);
+    const moved = this.moved(provider, settings);
+    if (moved) return moved;
     const kept: Record<string, FormValue[string]> = {};
     for (const [key, value] of Object.entries(settings)) {
       if (secrets.includes(key)) {
@@ -296,6 +330,16 @@ export class FakeSignInNovi {
     }
     provider.settings = kept;
     return null;
+  }
+
+  /** The refusal of settings that would take a stored secret somewhere it was not entered for. */
+  private moved(provider: StoredProvider, settings: FormValue): Answer | null {
+    const left = this.secretKeys(provider.type).find(
+      (key) => provider.secrets[key] && settings[key] === undefined,
+    );
+    const changed = changedAmong(RESETTING[provider.type] ?? [], provider.settings, settings);
+    if (left === undefined || changed.length === 0) return null;
+    return refuse(400, "invalid-request", `Enter the ${left} again.`, { field: left });
   }
 
   private lastOnWhileRequired(provider: StoredProvider): boolean {
@@ -360,7 +404,15 @@ export class FakeSignInNovi {
     if (route === "POST /api/v1/sign-in-providers/check") {
       const parsed = signInProviderRoutes.check.body?.safeParse(body);
       if (!parsed?.success) return invalid(parsed?.error ?? missing());
-      return ok(this.check(parsed.data.settings));
+      const { saved, settings } = parsed.data;
+      const from = saved ? this.providers.get(saved.id) : undefined;
+      if (saved && !from) return refuse(404, "not-found", "There is no such sign-in provider.");
+      if (from && from.revision !== saved?.revision) {
+        return refuse(409, "conflict", `Someone changed ${from.name} while you were editing.`);
+      }
+      const moved = from ? this.moved(from, settings) : null;
+      if (moved) return ok({ ok: false, problem: messageOf(moved) });
+      return ok(this.check(settings));
     }
     if (route === "POST /api/v1/sign-in-providers") return this.create(body);
     if (route === "GET /api/v1/sign-in-settings") return ok(this.settingsAnswer());
@@ -389,7 +441,24 @@ export class FakeSignInNovi {
         this.providers.delete(provider.id);
         return ok({ ok: true });
       }
+      if (method === "POST" && rest === "/trial/here") {
+        const parsed = signInProviderRoutes.tryHere.body?.safeParse(body);
+        if (!parsed?.success) return invalid(parsed?.error ?? missing());
+        const shape = this.kindOf(provider.type)?.shape;
+        if (shape === "redirect") {
+          return refuse(501, "unsupported", "This provider is tried by signing in at it.");
+        }
+        const cannot = this.cannotUse.get(provider.type);
+        if (cannot) return refuse(409, "conflict", cannot);
+        if (shape === "credentials" && !parsed.data.password?.trim()) {
+          return refuse(400, "invalid-request", "Enter your password.");
+        }
+        return ok(this.tryHere(parsed.data));
+      }
       if (method === "POST" && rest === "/trial") {
+        if (this.kindOf(provider.type)?.shape !== "redirect") {
+          return refuse(404, "not-found", "This way of signing in is not available.");
+        }
         const state = `t${this.trials.size + 1}`;
         this.trials.set(state, { providerId: provider.id, by: ADMIN_ID, done: false });
         return ok({ redirectUrl: `https://login.example.com/authorize?state=${state}` });
@@ -465,11 +534,8 @@ export class FakeSignInNovi {
     if (input.settings !== undefined) {
       const refused = this.takeSettings(next, input.settings);
       if (refused) return refused;
-      const changed = IDENTIFYING.filter(
-        (key) =>
-          JSON.stringify(next.settings[key] ?? null) !==
-          JSON.stringify(provider.settings[key] ?? null),
-      );
+      const identifying = IDENTIFYING[provider.type] ?? [];
+      const changed = changedAmong(identifying, provider.settings, next.settings);
       if (changed.length > 0 && provider.people > 0) {
         return refuse(
           409,
@@ -498,6 +564,8 @@ export class FakeSignInNovi {
       // Its sessions end with it.
       provider.impact = { ...provider.impact, signedOut: 0, endsYourSession: false };
     }
+    const cannot = parsed.data.enabled ? this.cannotUse.get(provider.type) : undefined;
+    if (cannot) return refuse(409, "conflict", cannot);
     provider.enabled = parsed.data.enabled;
     return ok(this.detail(provider));
   }

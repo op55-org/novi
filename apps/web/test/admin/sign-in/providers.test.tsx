@@ -23,6 +23,28 @@ vi.mock("../../../src/features/auth/away.ts", () => ({ goAway: vi.fn(() => true)
 beforeEach(() => vi.mocked(goAway).mockClear());
 afterEach(() => vi.unstubAllGlobals());
 
+/** A directory, as a provider that is saved holds it. */
+const DIRECTORY = {
+  type: "ldap",
+  slug: "ldap",
+  settings: {
+    host: "ldap.example.com",
+    security: "tls",
+    bindAs: "account",
+    bindDn: "cn=novi",
+    base: "ou=people",
+    loginAttributes: "uid",
+    idAttribute: "entryUUID",
+    nameAttribute: "cn",
+    emailAttribute: "mail",
+    wrongPasswords: 4,
+    groups: "attribute",
+    groupAttribute: "memberOf",
+    nested: false,
+  },
+  secrets: { bindPassword: true },
+};
+
 const patches = (api: FakeSignInNovi) => api.callsTo("PATCH", /^\/api\/v1\/sign-in-providers\//);
 
 describe("adding a provider", () => {
@@ -33,7 +55,7 @@ describe("adding a provider", () => {
       settings.issuer === "https://login.example.com"
         ? { ok: true }
         : { ok: false, problem: "Novi could not reach id.example.com." };
-    const app = openApp("/admin/sign-in/new", api);
+    const app = openApp("/admin/sign-in/new?type=oidc", api);
 
     const callback = await screen.findByRole("textbox", { name: "Callback address" });
     expect((callback as HTMLInputElement).value).toBe(
@@ -77,7 +99,7 @@ describe("adding a provider", () => {
   it("says what the server found wrong with a setting, beside it", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    openApp("/admin/sign-in/new", api);
+    openApp("/admin/sign-in/new?type=oidc", api);
     await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Okta");
     await user.type(screen.getByRole("textbox", { name: /^Issuer/ }), "http://id.example.com");
     await user.type(screen.getByRole("textbox", { name: /^Client ID/ }), "novi");
@@ -86,6 +108,132 @@ describe("adding a provider", () => {
       (await screen.findAllByText("The issuer must be an https address.")).length,
     ).toBeGreaterThan(0);
     expect(api.providers.size).toBe(0);
+  });
+});
+
+describe("a kind that sends the browser nowhere", () => {
+  it("is chosen among the kinds, and has no address to register", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const app = openApp("/admin/sign-in/new", api);
+    await user.click(await screen.findByRole("link", { name: "LDAP" }));
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Acme");
+    expect(screen.queryByRole("textbox", { name: "Callback address" })).toBeNull();
+
+    await user.type(screen.getByRole("textbox", { name: /^Server/ }), "ldap.example.com");
+    await user.type(screen.getByRole("textbox", { name: /^Account(?! password)/ }), "cn=novi");
+    await user.type(screen.getByLabelText(/^Account password/), "s3cret");
+    await user.type(screen.getByRole("textbox", { name: /^Search base/ }), "ou=people");
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/admin\/sign-in\/0/));
+    const [created] = api.callsTo("POST", /^\/api\/v1\/sign-in-providers$/);
+    expect(created?.body).toMatchObject({
+      type: "ldap",
+      slug: "ldap",
+      settings: {
+        host: "ldap.example.com",
+        security: "tls",
+        bindDn: "cn=novi",
+        bindPassword: "s3cret",
+        base: "ou=people",
+      },
+    });
+    expect(screen.queryByDisplayValue("s3cret")).toBeNull();
+  });
+
+  it("says in one line what an unencrypted connection means", async () => {
+    openApp("/admin/sign-in/new?type=ldap", new FakeSignInNovi());
+    const open = await screen.findByRole("radio", { name: /^Not encrypted/ });
+    expect((open as HTMLInputElement).checked).toBe(false);
+    expect(
+      screen.getByText(
+        "Anyone on the network between Novi and the directory can read everyone's password.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("checks a saved one with its stored password, which it asks for again where it would go elsewhere", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Novi can use this provider")).toBeTruthy();
+    const [checked] = api.callsTo("POST", /\/check$/);
+    expect(checked?.body).toMatchObject({ saved: { id: acme.id, revision: 1 } });
+    expect(JSON.stringify(checked?.body)).not.toContain("bindPassword");
+
+    await user.type(screen.getByRole("textbox", { name: /^Server/ }), ".elsewhere.example");
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Novi cannot use this provider")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Novi could not save the changes")).toBeTruthy();
+    expect(api.providers.get(acme.id)?.settings.host).toBe("ldap.example.com");
+  });
+
+  it("is tried with a name and a password, and says what was wrong in its own words", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+    api.tryHere = ({ name, password }) =>
+      name === "bo" && password === "right"
+        ? {
+            status: "signed-in",
+            identity: { subject: "id-1", email: "bo@example.com", emailVerified: null, name: "Bo" },
+            claims: [{ name: "groups", value: ["cn=sales"] }],
+            decision: { admitted: false, failure: "not-admitted", user: null },
+          }
+        : {
+            status: "failed",
+            failure: "refused",
+            problem: null,
+            said: "The directory did not take the password.",
+          };
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    const trial = await screen.findByRole("region", { name: "Try it" });
+    await user.type(within(trial).getByLabelText("User name"), "bo");
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(within(trial).getByText("Enter a password.")).toBeTruthy();
+    expect(api.callsTo("POST", /\/trial/)).toHaveLength(0);
+
+    await user.type(within(trial).getByLabelText("Password"), "wrong");
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(await within(trial).findByText("The directory did not take the password.")).toBeTruthy();
+
+    // An answer to another password is out of date.
+    await user.clear(within(trial).getByLabelText("Password"));
+    expect(within(trial).queryByText("The directory did not take the password.")).toBeNull();
+    await user.type(within(trial).getByLabelText("Password"), "right");
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(
+      await within(trial).findByText("bo@example.com, verification not said"),
+    ).toBeTruthy();
+    expect(goAway).not.toHaveBeenCalled();
+  });
+
+  it("says why this server cannot turn one on, or try it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    api.cannotUse.set("proxy", "This server trusts no proxy, so it believes no header.");
+    const door = api.addProvider({
+      name: "Front door",
+      type: "proxy",
+      slug: "proxy",
+      settings: { userHeader: "X-Acme-User", groupsSeparator: "comma" },
+      secrets: {},
+    });
+    openApp(`/admin/sign-in/${door.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(
+      await screen.findByText("This server trusts no proxy, so it believes no header."),
+    ).toBeTruthy();
+    expect(api.providers.get(door.id)?.enabled).toBe(false);
+    const trial = screen.getByRole("region", { name: "Try it" });
+    expect(within(trial).queryByLabelText("Password")).toBeNull();
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(
+      await within(trial).findByText("This server trusts no proxy, so it believes no header."),
+    ).toBeTruthy();
   });
 });
 

@@ -32,6 +32,7 @@
     "type": "ldap",
     "displayName": "LDAP",
     "shape": "credentials",
+    "prompt": { "name": "User name" },
     "form": {
       "sections": [
         {

@@ -260,6 +260,141 @@ describe("signing in through a provider", () => {
   });
 });
 
+describe("signing in with a name and password a provider checks", () => {
+  function withDirectory() {
+    const all = browser();
+    const acme = { id: newId(), name: "Acme", enabled: true, shape: "credentials" as const };
+    all.api.providers.push(acme);
+    all.api.directory.set("bo", { password: "from the directory", personId: all.bo.id });
+    return { ...all, acme };
+  }
+
+  it("opens its own form in place of the others, and goes where the person was going", async () => {
+    const user = userEvent.setup();
+    const { api, acme } = withDirectory();
+    const tab = openTab(api, "/auth/sign-in?next=%2Ftrash");
+    await user.click(await tab.page().findByRole("button", { name: "Continue with Acme" }));
+    await tab.page().findByRole("heading", { name: "Sign in with Acme" });
+    expect(tab.page().queryByLabelText("Email")).toBeNull();
+    expect(tab.page().queryByRole("button", { name: "Continue with Okta" })).toBeNull();
+
+    await user.type(tab.page().getByLabelText("User name"), " bo ");
+    await user.type(tab.page().getByLabelText("Password"), "from the directory");
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(tab.path()).toBe("/trash"));
+    expect(api.callsTo("POST", /\/sign-in$/).map(({ path, body }) => [path, body])).toEqual([
+      [`/api/v1/auth/providers/${acme.id}/sign-in`, { name: "bo", password: "from the directory" }],
+    ]);
+  });
+
+  it("sends nothing without a password, and says the same of a wrong one as of a wrong name", async () => {
+    const user = userEvent.setup();
+    const { api } = withDirectory();
+    const tab = openTab(api, "/auth/sign-in");
+    await user.click(await tab.page().findByRole("button", { name: "Continue with Acme" }));
+    await user.type(await tab.page().findByLabelText("User name"), "bo");
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    expect(tab.page().getByText("Enter your password.")).toBeTruthy();
+    expect(api.callsTo("POST", /\/sign-in$/)).toHaveLength(0);
+
+    const said = [];
+    for (const name of ["bo", "nobody"]) {
+      await user.clear(tab.page().getByLabelText("User name"));
+      await user.type(tab.page().getByLabelText("User name"), name);
+      await user.clear(tab.page().getByLabelText("Password"));
+      await user.type(tab.page().getByLabelText("Password"), "wrong");
+      await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+      await waitFor(() => expect(api.callsTo("POST", /\/sign-in$/)).toHaveLength(said.length + 1));
+      said.push((await tab.page().findByRole("alert")).textContent);
+    }
+    expect(said[0]).toMatch(/^Acme does not take that name and password\./);
+    expect(said[1]).toBe(said[0]);
+  });
+
+  it("says how long to wait after too many attempts", async () => {
+    const user = userEvent.setup();
+    const { api } = withDirectory();
+    api.guessesLeft = 0;
+    const tab = openTab(api, "/auth/sign-in");
+    await user.click(await tab.page().findByRole("button", { name: "Continue with Acme" }));
+    await user.type(await tab.page().findByLabelText("User name"), "bo");
+    await user.type(tab.page().getByLabelText("Password"), "x");
+    await user.click(tab.page().getByRole("button", { name: "Sign in" }));
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Too many attempts to sign in. Try again in 10 minutes.",
+    );
+  });
+
+  it("goes back to the other ways", async () => {
+    const user = userEvent.setup();
+    const { api } = withDirectory();
+    const tab = openTab(api, "/auth/sign-in");
+    await user.click(await tab.page().findByRole("button", { name: "Continue with Acme" }));
+    await user.click(await tab.page().findByRole("button", { name: "Sign in another way" }));
+    expect(tab.page().getByLabelText("Email")).toBeTruthy();
+    expect(tab.page().getByRole("button", { name: "Continue with Okta" })).toBeTruthy();
+  });
+
+  it("shows its form at once where it is the only form there is", async () => {
+    const { api } = withDirectory();
+    api.ssoRequired = true;
+    const tab = openTab(api, "/auth/sign-in");
+    expect(await tab.page().findByLabelText("User name")).toBeTruthy();
+    expect(tab.page().queryByRole("button", { name: "Continue with Acme" })).toBeNull();
+    expect(tab.page().getByRole("button", { name: "Continue with Okta" })).toBeTruthy();
+    expect(tab.page().getByRole("heading", { name: "Sign in to Novi" })).toBeTruthy();
+  });
+});
+
+describe("a proxy that has signed the person in already", () => {
+  function behindProxy() {
+    const all = browser();
+    const door = { id: newId(), name: "Front door", enabled: true, shape: "per-request" as const };
+    all.api.providers.push(door);
+    all.api.carried = all.bo.id;
+    return { ...all, door };
+  }
+
+  it("never meets the sign-in page", async () => {
+    const { api, bo } = behindProxy();
+    const tab = openTab(api, "/trash");
+    await tab.page().findByRole("heading", { name: "Trash" });
+    expect(api.signedIn).toBe(bo.id);
+  });
+
+  it("stays signed out after signing out, until they go on", async () => {
+    const user = userEvent.setup();
+    const { api, bo } = behindProxy();
+    const tab = openTab(api, "/trash");
+    await tab.page().findByRole("heading", { name: "Trash" });
+    await signOut(user, tab);
+    await waitFor(() => expect(tab.path()).toBe("/auth/sign-in"));
+    const go = await tab.page().findByRole("button", { name: "Continue with Front door" });
+    expect(api.signedIn).toBeNull();
+    await user.click(go);
+    await waitFor(() => expect(tab.path()).toBe("/"));
+    expect(api.signedIn).toBe(bo.id);
+  });
+
+  it("is told why it does not sign them in", async () => {
+    const { api } = behindProxy();
+    api.carriedRefused = "not-admitted";
+    const tab = openTab(api, "/trash");
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Front door signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to Front door.",
+    );
+  });
+
+  it("goes round no loop when only some requests say who they are from", async () => {
+    const { api } = behindProxy();
+    api.carriedAtFirstOnly = true;
+    const tab = openTab(api, "/trash");
+    await tab.page().findByRole("heading", { name: "Sign in to Novi" });
+    expect(tab.path()).toBe("/auth/sign-in");
+    expect(api.callsTo("GET", /auth\/status$/).length).toBeLessThan(6);
+  });
+});
+
 describe("a link sent to someone", () => {
   const TOKEN = "invitation-token-0001";
 

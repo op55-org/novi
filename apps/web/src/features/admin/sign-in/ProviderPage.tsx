@@ -118,6 +118,7 @@ export function ProviderPage() {
           trial={(tools) => (
             <Trial
               provider={detail}
+              kind={kind}
               tools={tools}
               failed={search["trial-failed"]}
               groups={groups.data.groups}

@@ -37,6 +37,16 @@ export async function guardSignedOut(
 ): Promise<void> {
   const status = await queryClient.fetchQuery(authStatusQuery());
   if (status.setupRequired) throw redirect({ to: "/setup" });
-  if (status.signedIn) throw redirect({ href: next ?? "/" });
+  if (status.signedIn) {
+    // Asked before leaving: a session another request does not carry (a proxy that says who is
+    // signed in on some requests only) would come back here, and leave again, without end.
+    try {
+      await queryClient.ensureQueryData(meQuery());
+    } catch (error) {
+      if (isNoviError(error) && error.code === "unauthenticated") return session.foundNoOne();
+      throw error;
+    }
+    throw redirect({ href: next ?? "/" });
+  }
   session.foundNoOne();
 }

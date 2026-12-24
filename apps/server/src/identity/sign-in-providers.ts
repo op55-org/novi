@@ -239,6 +239,7 @@ export async function listKinds(services: Services): Promise<SignInProviderKind[
       type: kind.type,
       displayName: kind.displayName,
       shape: kind.shape,
+      ...(kind.shape === "credentials" ? { prompt: { name: kind.nameLabel } } : {}),
       form: kind.form,
       slug,
       callbackUrl: comesBack(kind) ? callbackUrl(services, slug) : null,

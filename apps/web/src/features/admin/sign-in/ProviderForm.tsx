@@ -46,7 +46,7 @@ import { Rules } from "./Rules.tsx";
 
 /**
  * Adding or changing a sign-in provider: the callback address to register
- * first, its name, its kind's own settings form (drawn from the form the
+ * first, for one that sends people away and back, its name, its kind's own settings form (drawn from the form the
  * kind declares, never written per kind), and, once it exists, who gets in
  * and what it gives them.
  *
@@ -59,8 +59,7 @@ import { Rules } from "./Rules.tsx";
  * - Save takes one snapshot of the form and sends it; what is typed while
  *   it is on its way stays a change on top of what was saved.
  * - A secret is never shown: left alone it is kept, typed it is replaced.
- * - Check reads what the provider publishes about itself with the settings
- *   as typed; a change to the settings drops what it found.
+ * - Check asks the provider about itself with the settings as typed; a change to the settings drops what it found.
  * - Leaving the screen ends what was pending.
  */
 
@@ -179,7 +178,14 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     setCheck({ state: "checking" });
     call(
       signInProviderRoutes.check,
-      { body: { type: kind.type, settings: formValueToSubmit(spec, draft.settings) } },
+      {
+        body: {
+          type: kind.type,
+          settings: formValueToSubmit(spec, draft.settings),
+          // Its stored secrets stand in for those left alone.
+          ...(base ? { saved: { id: base.id, revision: base.revision } } : {}),
+        },
+      },
       { signal: attempt.signal },
     ).then(
       (result) => {
@@ -329,7 +335,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       })),
   };
 
-  const callbackUrl = base?.callbackUrl ?? kind.callbackUrl;
+  const callbackUrl = base ? base.callbackUrl : kind.callbackUrl;
   return (
     <>
       <form
@@ -338,7 +344,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         onSubmit={(event) => void submit(event)}
         noValidate
       >
-        <CallbackAddress url={callbackUrl} />
+        {callbackUrl === null ? null : <CallbackAddress url={callbackUrl} />}
         <Field label={t("Name")} error={nameError} required>
           <TextField
             value={draft.name}
