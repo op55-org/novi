@@ -6796,9 +6796,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
   has no changes; it is saved with that read's revision, which the server
-  checks: permissions, people, settings, and a data source, whose
-  connection and other properties each have a revision of their own.
-  Each takes a save's answer
+  checks: permissions, people, settings, and a data source's connection.
+  A data source's other properties carry no revision, so its form reads
+  them again just before saving and compares. Each takes a save's answer
   through one helper (`app/drafts.ts`), as the question page and the
   dashboard's editor do: what changed since the save was sent, a field
   put back included, stays a change. A save sends only what changed. On
