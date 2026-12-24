@@ -41,9 +41,10 @@ import { describe, expect, it } from "vitest";
  *
  * What an item stands for is this suite's own reading. An item of rows
  * of a mark's table stands for the result's rows holding the same values
- * of every column of the result the table holds; a dial and a tile for the
- * row they show (the first, or the one the tile names). A result's row of
- * a summary stands for the source rows whose groupings, worked out here
+ * of every column of the result the table holds, or for the rows the mark
+ * says it gathered (`members`, which the visualizations' own suite holds
+ * to the result); a dial and a tile for the row they show (the first, or
+ * the one the tile names). A result's row of a summary stands for the source rows whose groupings, worked out here
  * from the source's values, are its own; a row of a question of rows is
  * its source row. The rows a click selects are those of the drill that
  * shows them ("See these …").
@@ -408,6 +409,39 @@ function radarRows(result: ResultSet, rows: number[], shape: Record<string, unkn
   return [...groups.values()].sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
 }
 
+/**
+ * The rows a network draws or names a thing of, in order: those with a
+ * width above zero that name an end, and are not from a thing to itself.
+ */
+function linkRows(result: ResultSet, rows: number[], shape: Record<string, unknown>): number[] {
+  return rows.filter((row) => {
+    const [from, to] = [shape.source, shape.target].map((name) =>
+      valueIn(result, String(name), row),
+    );
+    const width =
+      typeof shape.value === "string" && result.columns.some(({ name }) => name === shape.value)
+        ? valueIn(result, shape.value, row)
+        : 1;
+    return from !== to && width !== null && Number(width) > 0;
+  });
+}
+
+/**
+ * The rows a network's thing stands for: those that start from it, or
+ * where none does, those that end there.
+ */
+function thingRows(
+  result: ResultSet,
+  rows: number[],
+  shape: Record<string, unknown>,
+  name: unknown,
+): number[] {
+  const naming = (end: unknown) =>
+    rows.filter((row) => alike(valueIn(result, String(end), row), name));
+  const starting = naming(shape.source);
+  return starting.length > 0 ? starting : naming(shape.target);
+}
+
 /** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
 function chartClicks(
   drawing: ChartDrawing,
@@ -442,7 +476,9 @@ function chartClicks(
           })
         : shape?.type === "radar"
           ? radarRows(result, original, shape)
-          : undefined;
+          : shape?.type === "graph"
+            ? linkRows(result, original, shape)
+            : undefined;
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
       ? items.filter((item) => item.markId === id && item.rowTable === "data")
@@ -503,22 +539,49 @@ function chartClicks(
           group !== null && typeof group === "object" && "from" in group,
       );
       const rows =
-        spec(drawing, id)?.type === "gauge"
+        shape?.type === "gauge"
           ? result.rowCount > 0
             ? [0]
             : []
-          : bin !== undefined
-            ? inRange(result, bin)
-            : [
-                ...new Set(
-                  positions.flatMap((position) =>
-                    eligible === undefined
-                      ? heldBy(result, info.table, position)
-                      : (eligible[position] ?? []),
+          : // No condition on two numbers says which rows lie nearest a hexagon's
+            // center, and none is needed for the group that holds every other.
+            shape?.type === "hexbin" || namesNoGroup(info, positions)
+            ? []
+            : bin !== undefined
+              ? inRange(result, bin)
+              : [
+                  ...new Set(
+                    positions.flatMap((position) =>
+                      eligible !== undefined
+                        ? (eligible[position] ?? [])
+                        : (info.members?.[position] ?? heldBy(result, info.table, position)),
+                    ),
                   ),
-                ),
-              ];
+                ];
       clicks.push({ what: `${id} ${item.key ?? `row ${item.row}`}`, values, rows });
+    }
+    if (shape?.type === "graph") {
+      const { nodes } = marks[index] as unknown as { nodes: typeof info.table };
+      for (const item of items) {
+        if (item.markId !== id || item.rowTable !== "nodes") continue;
+        const name = nodes.value(String(shape.node), item.row);
+        const target = {
+          kind: "item",
+          mark: index,
+          markId: id,
+          item: item.key ?? undefined,
+          row: item.row,
+          panel: "",
+          box: { x: 0, y: 0, width: 1, height: 1 },
+          provenance: { groups: [], condition: null },
+          rows: () => ({ table: nodes, positions: Uint32Array.from(item.rows) }),
+        } as unknown as ItemTarget;
+        clicks.push({
+          what: `the thing ${String(name)}`,
+          values: clickedValues({ target }, { drawing, result }),
+          rows: thingRows(result, linkRows(result, original, shape), shape, name),
+        });
+      }
     }
     // The result's rows the mark draws in none of its items.
     const drawn = new Set(clicks.flatMap((click) => click.rows));
@@ -547,6 +610,13 @@ function chartClicks(
   }
   return out;
 }
+
+/** Whether a gathering mark's items hold no value of any grouping: a tree's whole. */
+const namesNoGroup = (info: ChartDrawing["marks"][string], positions: number[]): boolean =>
+  info.members !== undefined &&
+  positions.every((position) =>
+    info.dimensions.every((field) => info.table.value(field, position) == null),
+  );
 
 /** The result's rows whose value of a column lies in a bin. */
 function inRange(
@@ -745,6 +815,8 @@ const QUESTIONS: {
     // Rows of every amount are left out, so a filter before the limit would choose others.
     name: "the first five rows",
     query: question({ orderBy: [{ by: col("id"), direction: "asc" }], limit: 5 }),
+    // Hexagons, which name nothing; squares are drawn of all the rows.
+    settings: { density: { shape: "hexagons" } },
   },
   {
     // A later filter on the summary, written about months: February's second week falls under it.
@@ -782,6 +854,16 @@ const QUESTIONS: {
     // Two groupings: a zoom on the month keeps the region, narrowed to the clicked one.
     name: "amount by region and month",
     query: question({ breakouts: [by("region"), month("at")], aggregations: [sum("amount")] }),
+  },
+  {
+    name: "count by bins of amount and of value",
+    query: question({
+      breakouts: [
+        { name: "amounts", expr: call("bin", [col("amount")], { width: 2, origin: 0 }) },
+        { name: "values", expr: call("bin", [col("value")], { width: 4, origin: 0 }) },
+      ],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    }),
   },
 ];
 
@@ -987,6 +1069,31 @@ describe("the clicks at the edges", () => {
     if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
     const target = { kind: "item", markId: "countries", row: 0, provenance: { groups: [] } };
     expect(clickedValues({ target } as never, { drawing: drawn.drawing, result })).toEqual([]);
+  });
+
+  it("a network's thing selects the links from it, or to it where none starts there", async () => {
+    const byNameAndOther = QUESTIONS[3]?.query ?? question({});
+    const clicks = await followed(byNameAndOther, "network");
+    const of = (name: string) => clicks.find((click) => click.what === `the thing ${name}`);
+    expect(of("London")).toMatchObject({ want: [1, 2, 3], got: [1, 2, 3] });
+    expect(of("x")).toMatchObject({ want: [1, 2, 7], got: [1, 2, 7] });
+    // Paris's links below zero are not drawn: its rows hold them all the same.
+    expect(of("Paris")).toMatchObject({ want: [5], apart: [4], got: [4, 5] });
+  });
+
+  it("a tree's group selects every row inside it, and the whole names nothing", async () => {
+    const clicks = await followed(byNameAndRegion, "tree", { path: ["name", "region"] });
+    expect(clicks.filter((click) => click.values.length === 0)).toHaveLength(1);
+    expect(clicks.map((click) => click.got)).toContainEqual([1, 2, 3]);
+    for (const click of clicks) {
+      expect(click.got?.filter((id) => !click.apart.includes(id))).toEqual(click.want);
+    }
+  });
+
+  it("a square of rows selects the rows between its edges, the last holding its end", async () => {
+    const clicks = await followed(rows, "density", { x: "amount", y: "value" });
+    expect(clicks.flatMap((click) => click.want).sort()).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    for (const click of clicks) expect(click.got).toEqual(click.want);
   });
 
   it("a pivot's total stands for every row of its row's group", async () => {
