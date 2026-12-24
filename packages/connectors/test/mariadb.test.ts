@@ -232,6 +232,15 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       expect(odd.big).toEqual(["integer", expect.stringMatching(/^bigint(\(20\))? unsigned$/)]);
       if (target.name === "MariaDB") expect(odd.hidden?.[0]).toBe("integer");
       expect(Object.keys(columns("parted"))).toEqual(["id", "at"]);
+      // Partitioned by YEAR(at): a filter on `at` leaves partitions unread.
+      expect(tables.find((table) => table.name === "parted")).toMatchObject({
+        partitionKey: ["at"],
+        mainTime: "at",
+      });
+      expect(tables.find((table) => table.name === "odd_dates")).toMatchObject({
+        partitionKey: [],
+        mainTime: null,
+      });
       expect(Object.keys(columns("Mixed Case"))).toEqual(["Ünïcode"]);
       expect(tables.map((table) => table.name)).toEqual(
         [...tables.map((table) => table.name)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),

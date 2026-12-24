@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
 import { MYSQL_SERVER } from "../src/drivers/mysql/driver.ts";
+import { partitionColumns } from "../src/drivers/mysql-family/catalog.ts";
 import {
   checkServer,
   GATE_SQL_MODE,
@@ -50,6 +51,25 @@ const config = (port: number) => ({
   user: "reader",
   password: "secret-password",
   tls: "disable",
+});
+
+describe("the columns a table is partitioned by", () => {
+  it.each([
+    ["to_days(`at`)", ["at"]],
+    ["`region`,`at`", ["region", "at"]],
+    // An older server writes the expression as it was typed.
+    ["TO_DAYS(At)", ["at"]],
+    ["unix_timestamp ( at )", ["at"]],
+    ["year(`odd``name`)", ["odd`name"]],
+    ["(`id` + `id` DIV 2)", ["id"]],
+    // A function is not the column of its name.
+    ["year(`at`)", ["at"]],
+    ["", []],
+  ])("are read from %j", (expression, columns) => {
+    expect(partitionColumns(expression, ["id", "at", "region", "year", "odd`name"])).toEqual(
+      columns,
+    );
+  });
 });
 
 describe.each([

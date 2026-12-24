@@ -65,6 +65,7 @@ export { serveDriver } from "./host/serve.ts";
 export { HostGroup } from "./host/slots.ts";
 export { type CheckedAgentOptions, checkedAgent } from "./http-agent.ts";
 export { Lines, NO_ROOM, TOO_LONG } from "./lines.ts";
+export { timeOfKeys } from "./main-time.ts";
 export { MESSAGE_BYTES, MessageHead, readMessage } from "./message.ts";
 export { checkedSocket, connectChecked } from "./net.ts";
 export { type PoolHooks, ResourcePool } from "./pool.ts";

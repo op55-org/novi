@@ -1235,6 +1235,15 @@ export function describeConformance(
             known: true,
           });
         }
+        // A main time is one the engine keeps the table by, never a guess from a name.
+        if (table.mainTime !== null) {
+          const main = table.columns.find((column) => column.name === table.mainTime);
+          expect({ table: table.name, holds: main?.baseType }).toEqual({
+            table: table.name,
+            holds: expect.stringMatching(/^date(time)?$/),
+          });
+          expect(table.partitionKey.length + table.sortKey.length).toBeGreaterThan(0);
+        } else expect(table.mainTime).toBeNull();
       }
       if (engine.driver.capabilities.foreignKeys) {
         const orders = tables.find((table) => table.name === "orders");

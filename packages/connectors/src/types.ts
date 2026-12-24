@@ -93,6 +93,9 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   a key the engine enforces as unique; a key it only declares is
  *   `declaredPrimaryKey`, and a sort key that is not unique is neither
  *   (it is `sortKey`).
+ * - **A main time column is one the engine keeps the table by**
+ *   (`mainTime`): a time in its partition or sort key, never a guess from a
+ *   column's name.
  * - **No connection is left behind** by a run that ends, fails, or is
  *   stopped, and connections return to the pool with their session reset.
  */
@@ -440,6 +443,15 @@ export interface IntrospectedTable {
    * not say. Filters on its first columns read the least.
    */
   sortKey: string[];
+  /**
+   * The table's main time column: the one the engine keeps its rows by in
+   * time, so a filter on a recent period of it reads the least (a time it
+   * partitions by, or else sorts by; `timeOfKeys` finds it among the keys).
+   * One of the table's columns that hold dates or dates and times; null
+   * where the engine keeps the table by none, or does not say. A large
+   * table opens on a recent period of it.
+   */
+  mainTime: string | null;
 }
 
 /** A parameter of a statement, in the form the dialect bound it (see `ParamKind`). */

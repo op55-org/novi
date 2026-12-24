@@ -580,6 +580,8 @@ async function readCatalog(
       foreignKeys: foreign.get(id) ?? [],
       partitionKey: [],
       sortKey: [],
+      // A DuckDB file keeps rows in the order they were written, by no key it could name.
+      mainTime: null,
     };
   });
   return tables;

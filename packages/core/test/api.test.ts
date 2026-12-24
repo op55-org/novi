@@ -88,9 +88,10 @@ describe("toRelationInfo", () => {
       kind: "table",
       visible: true,
       active: true,
-      rowEstimate: null,
+      rowEstimate: 4_000_000_000,
       partitionKey: [],
       sortKey: [],
+      mainTime: "created_at",
       fields: [
         field("customer_id", 2, {
           foreignKey: { schema: "public", table: "customers", column: "id", declaredBy: "admin" },
@@ -101,6 +102,8 @@ describe("toRelationInfo", () => {
     };
     const relation = core.toRelationInfo(table);
     expect(relation).toMatchObject({ schema: "public", name: "orders", displayName: "Orders" });
+    // What decides how a question on it opens.
+    expect(relation).toMatchObject({ rowEstimate: 4_000_000_000, mainTime: "created_at" });
     expect(relation.columns.map((column) => column.name)).toEqual(["id", "customer_id"]);
     expect(relation.columns[1]?.foreignKey).toEqual({
       schema: "public",
@@ -108,5 +111,29 @@ describe("toRelationInfo", () => {
       column: "id",
     });
     expect(core.relationInfoSchema.safeParse(relation).success).toBe(true);
+  });
+});
+
+describe("the settings that say how large tables open", () => {
+  const settings = (changes: Record<string, unknown>) =>
+    core.instanceSettingsSchema.safeParse({ ...core.DEFAULT_INSTANCE_SETTINGS, ...changes })
+      .success;
+
+  it("take a number of rows, or none, and a period of days or longer", () => {
+    expect(settings({})).toBe(true);
+    expect(settings({ largeTableRows: null })).toBe(true);
+    expect(settings({ largeTableRows: 1 })).toBe(true);
+    for (const rows of [0, -1, 1.5, "10"]) expect(settings({ largeTableRows: rows })).toBe(false);
+    expect(settings({ largeTablePeriod: { amount: 1, unit: "quarter" } })).toBe(true);
+    for (const period of [
+      null,
+      { amount: 0, unit: "day" },
+      { amount: 2.5, unit: "day" },
+      { amount: 10_001, unit: "day" },
+      // The builder's own periods are of days or longer.
+      { amount: 6, unit: "hour" },
+    ]) {
+      expect(settings({ largeTablePeriod: period })).toBe(false);
+    }
   });
 });

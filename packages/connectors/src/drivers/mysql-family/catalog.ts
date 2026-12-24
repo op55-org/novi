@@ -1,4 +1,5 @@
 import { NoviError } from "@novi/core";
+import { timeOfKeys } from "../../main-time.ts";
 import type { IntrospectedTable } from "../../types.ts";
 import { mysqlColumnType, mysqlDatabaseType } from "./types.ts";
 
@@ -34,6 +35,23 @@ function perTable(
   };
 }
 
+/**
+ * The columns a partition expression names, in its order, each once: the
+ * server writes it as "to_days(`at`)", or as "`region`,`at`" for a table
+ * partitioned by columns, and an older one may write names without quotes.
+ */
+export function partitionColumns(expression: string, names: readonly string[]): string[] {
+  const byName = new Map(names.map((name) => [name.toLowerCase(), name]));
+  const found = new Set<string>();
+  // A word before a parenthesis is a function's name.
+  const parts = /`((?:[^`]|``)+)`|([\p{L}_$][\p{L}\p{N}_$]*)(?![\p{L}\p{N}_$]|\s*\()/gu;
+  for (const [, quoted, word] of expression.matchAll(parts)) {
+    const name = byName.get((quoted?.replaceAll("``", "`") ?? word ?? "").toLowerCase());
+    if (name !== undefined) found.add(name);
+  }
+  return [...found];
+}
+
 const text = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
@@ -49,7 +67,7 @@ const NAME = "CONVERT(TABLE_NAME USING utf8mb4) COLLATE utf8mb4_bin";
  * named), a page at a time, each schema's together and in order of schema
  * and then name. Each page lists the next names after the last page's
  * (which opens no table), then reads only those tables' kinds, comments,
- * columns, and keys, so neither Novi nor the server holds every table at
+ * columns, keys, and partitions, so neither Novi nor the server holds every table at
  * once, and a listing that stops early has asked for nothing past its
  * page. Cancelling (`signal`) stops before the next statement (the
  * driver's `ask` stops the one under way). Row estimates are not read:
@@ -101,7 +119,7 @@ export async function* readCatalog(
   }
 }
 
-/** One page of a schema's tables, named in order, with their kinds, comments, columns, and keys. */
+/** One page of a schema's tables, named in order, with all the listing says of them. */
 async function readPage(
   ask: CatalogAsk,
   schema: string,
@@ -140,6 +158,7 @@ async function readPage(
       foreignKeys: [],
       partitionKey: [],
       sortKey: [],
+      mainTime: null,
     };
     tables.set(relation.name, table);
     folded.set(relation.name.toLowerCase(), table);
@@ -212,6 +231,21 @@ async function readPage(
       // InnoDB checks the keys it lists; engines that ignore keys list none.
       enforced: true,
     });
+  }
+
+  // The keys above opened these tables, so reading how they are partitioned opens no more.
+  const partitions = perTable(
+    "SELECT TABLE_NAME, PARTITION_EXPRESSION FROM information_schema.PARTITIONS",
+    schema,
+    keyed,
+    " AND PARTITION_ORDINAL_POSITION = 1",
+  );
+  for (const [name, expression] of await ask(partitions.sql, partitions.values)) {
+    const table = tableOf(name);
+    if (table === undefined) continue;
+    const columns = table.columns.map((column) => column.name);
+    table.partitionKey = partitionColumns(text(expression) ?? "", columns);
+    table.mainTime = timeOfKeys(table.columns, table.partitionKey);
   }
   return [...tables.values()];
 }

@@ -430,8 +430,10 @@ if (server.url === null) {
         rowEstimate: 3,
         partitionKey: ["created_at"],
         sortKey: ["id"],
+        mainTime: "created_at",
         foreignKeys: [],
       });
+      expect(tables.find((table) => table.name === "customers")?.mainTime).toBeNull();
       const customer = orders?.columns.find((column) => column.name === "customer_id");
       expect(customer).toMatchObject({
         databaseType: "Nullable(Int32)",
@@ -442,6 +444,41 @@ if (server.url === null) {
       });
       // Only the databases this user may read.
       expect(new Set(tables.map((table) => table.schema))).toEqual(new Set([database]));
+    });
+
+    it("reports the time a table is partitioned by, or else sorted by, as its main time", async () => {
+      const schema = `${database}_times`;
+      const make = (name: string, keys: string) =>
+        admin(
+          `CREATE TABLE \`${schema}\`.${name} (site Int32, day Date, at DateTime, kind String, sent UInt32)
+             ENGINE = MergeTree ${keys}`,
+        );
+      await admin(`CREATE DATABASE \`${schema}\``);
+      try {
+        await make("parted", "PARTITION BY toYYYYMM(day) ORDER BY (site, at)");
+        await make("sorted", "ORDER BY (site, at)");
+        await make("by_hour", "ORDER BY (site, toStartOfHour(at), kind)");
+        await make("by_kind", "PARTITION BY kind ORDER BY (site, at)");
+        await make("by_number", "ORDER BY (sent, site)");
+        await make("unsorted", "ORDER BY tuple()");
+        await admin(`GRANT SELECT ON \`${schema}\`.* TO \`${user}\``);
+        const tables = [];
+        for await (const page of connection.introspect({ schemas: [schema] })) {
+          tables.push(...page);
+        }
+        expect(Object.fromEntries(tables.map((table) => [table.name, table.mainTime]))).toEqual({
+          parted: "day",
+          sorted: "at",
+          // The sort key's columns end before a function; the time in it still orders the rows.
+          by_hour: "at",
+          by_kind: "at",
+          // Seconds kept as a number are a time only an administrator can name.
+          by_number: null,
+          unsorted: null,
+        });
+      } finally {
+        await admin(`DROP DATABASE IF EXISTS \`${schema}\``);
+      }
     });
   });
 }
