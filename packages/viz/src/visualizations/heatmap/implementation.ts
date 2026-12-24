@@ -144,10 +144,13 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
-      ...rampKey(context, cells, {
-        title: write.label,
-        write: (value) => write.text(value),
-      }),
+      ...rampKey(
+        context,
+        cells,
+        { name: color.name, title: write.label, write: (value) => write.text(value) },
+        issues,
+        result.rowCount,
+      ),
       marks: [
         heatmap(data, {
           id: "heatmap",

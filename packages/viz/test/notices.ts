@@ -134,6 +134,21 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { x: "point_x", y: "point_y", size: "count", legend: "right" },
   },
   {
+    source: "Color shows {column}. There is no room for its key.",
+    where: "beside",
+    type: "heatmap",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "East", 3],
+          ["B", "West", 10],
+        ],
+      ),
+    settings: {},
+    context: { ...withResources, width: 125, height: 62 },
+  },
+  {
     source: "Shares of {column} in the chart are approximate.",
     where: "beside",
     type: "bar",

@@ -2,7 +2,7 @@ import type { ResultSet } from "@novi/core";
 import { estimateText } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import { chartToSVG } from "../src/index.ts";
+import { chartToSVG, noticeTexts } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { draw, staticContext } from "./helpers.ts";
 
@@ -87,6 +87,26 @@ describe("the key of a color ramp", () => {
           expect(own?.from).toBeGreaterThanOrEqual(0);
           expect(own?.to).toBeLessThanOrEqual(width);
         }
+      });
+    }
+
+    // The least a dashboard's card may be made: what is colored keeps the room.
+    for (const [width, height] of [
+      [125, 62],
+      [125, 90],
+      [458, 62],
+    ] as const) {
+      it(`gives its room to the ${type}, and says so, on ${width} by ${height}`, async () => {
+        const context = { ...staticContext(), width, height };
+        const { drawing, notices } = await draw(type, result, {}, context);
+        if (drawing.kind !== "chart") throw new Error("not a chart");
+        const read = readDrawing(chartToSVG(drawing, { width, height }));
+        expect(read.ramps).toEqual([]);
+        const [plot] = read.plots;
+        expect((plot?.y1 ?? 0) - (plot?.y0 ?? 0)).toBeGreaterThanOrEqual(26);
+        expect(noticeTexts(notices)).toContain(
+          `Color shows ${title}. There is no room for its key.`,
+        );
       });
     }
 

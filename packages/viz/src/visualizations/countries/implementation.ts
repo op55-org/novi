@@ -173,10 +173,13 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
         { match: color.name, missing: { text: missingText(fields, color.name) ?? "–" } },
       ],
       projection: view,
-      ...rampKey(context, data.numbers(color.name), {
-        title: write.label,
-        write: (value) => write.text(value),
-      }),
+      ...rampKey(
+        context,
+        data.numbers(color.name),
+        { name: color.name, title: write.label, write: (value) => write.text(value) },
+        issues,
+        result.rowCount,
+      ),
       marks: [
         outlines(context.theme, { inspect: false }),
         geoshape(data, {

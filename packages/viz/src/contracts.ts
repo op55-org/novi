@@ -243,6 +243,7 @@ export type DrawingIssueReason =
   | "lossy"
   | "not-finite"
   | "size-key"
+  | "color-key"
   | "unnamed"
   | "unbalanced";
 

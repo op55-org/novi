@@ -76,6 +76,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   lossy: "{column} values are approximate because the data source rounded them.",
   "not-finite": "Some {column} values are infinite or cannot be shown, and appear as missing.",
   "size-key": "Point size shows {column}. There is no room for its key.",
+  "color-key": "Color shows {column}. There is no room for its key.",
   unnamed:
     "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
   unbalanced: "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}.",
@@ -91,6 +92,7 @@ export const DAYS_WITHOUT_ROOM = "{count} earlier days are not shown, for want o
 export const SAID_FOR_ROOM: ReadonlySet<string> = new Set([
   ISSUE_MESSAGES.unnamed,
   ISSUE_MESSAGES["size-key"],
+  ISSUE_MESSAGES["color-key"],
   ISSUE_MESSAGES["no-room"],
   DAYS_WITHOUT_ROOM,
 ]);
@@ -115,6 +117,7 @@ export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "lossy",
   "not-finite",
   "size-key",
+  "color-key",
   "unbalanced",
 ]);
 

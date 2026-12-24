@@ -293,7 +293,10 @@ export function cellFaults(
     const log = spec.colorType === "log";
     const ramp = read.ramps[0];
     if (ramp === undefined) {
-      faults.push("its cells' colors are drawn with no scale to read them by");
+      // One with no room for its key says so.
+      if (!issues.some(({ reason }) => reason === "color-key")) {
+        faults.push("its cells' colors are drawn with no scale to read them by");
+      }
       continue;
     }
     const low = writtenNumber(ramp.low ?? "");

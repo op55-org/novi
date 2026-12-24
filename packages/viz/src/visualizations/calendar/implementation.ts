@@ -2,8 +2,8 @@ import { shiftBucket, startOf, type WeekStart } from "@novi/core";
 import { type ChartConfig, type ChartMark, heatmap, rule, table, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { partsOf, summedRows } from "../../charts/amounts.ts";
-import { baseOptions, isSmall, requireColumn, weeksFrom } from "../../charts/common.ts";
-import { RAMP_BELOW, type RampScale, rampControl, rampKey, readRamp } from "../../charts/ramp.ts";
+import { baseOptions, requireColumn, weeksFrom } from "../../charts/common.ts";
+import { type RampScale, rampControl, rampKey, rampRoom, readRamp } from "../../charts/ramp.ts";
 import { isAdditive, isMeasure } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation, VizContext } from "../../contracts.ts";
 import { timeFormat, valueWriter } from "../../fields.ts";
@@ -191,10 +191,13 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
       ...baseOptions(input, settings),
       ...weeksFrom(weekStart),
       fields,
-      ...rampKey(context, data.numbers(color.name), {
-        title: write.label,
-        write: (value) => write.text(value),
-      }),
+      ...rampKey(
+        context,
+        data.numbers(color.name),
+        { name: color.name, title: write.label, write: (value) => write.text(value) },
+        issues,
+        result.rowCount,
+      ),
       ...(edges === undefined
         ? {}
         : {
@@ -263,8 +266,8 @@ const MONTH_HEIGHT = 5;
 
 /** CSS pixels beside the days: the weekdays' names and the drawing's padding. */
 const BESIDE = 56;
-/** CSS pixels above and below them: the color key, the days' numbers, and the padding. */
-const AROUND = 64;
+/** CSS pixels under them, the color key over them aside: the days' numbers, and the padding. */
+const UNDER = 36;
 
 /**
  * Herceg draws up to 4,096 cells one by one in a picture, more as an
@@ -276,9 +279,7 @@ const weeksThatFit = ({ width }: Pick<VizContext, "width">): number =>
   Math.max(1, Math.min(Math.floor((width - BESIDE) / WEEK_WIDTH), Math.floor(MOST_CELLS / 7)));
 
 const monthsThatFit = (context: Pick<VizContext, "width" | "height">): number => {
-  // A small card may write the key's values under it (`rampKey`).
-  const around = AROUND + (isSmall(context) ? RAMP_BELOW : 0);
-  const rows = Math.floor((context.height - around) / MONTH_HEIGHT);
+  const rows = Math.floor((context.height - UNDER - rampRoom(context)) / MONTH_HEIGHT);
   return Math.max(1, Math.min(rows, Math.floor(MOST_CELLS / 31)));
 };
 
