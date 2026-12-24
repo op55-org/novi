@@ -3,6 +3,7 @@ import type pg from "pg";
 import { describe, expect, it } from "vitest";
 import { ROW_VALUE_BYTES, RowGate, rowGate } from "../src/drivers/postgres/row-gate.ts";
 import type { RunRoom } from "../src/room.ts";
+import { mulberry32 } from "./support/random.ts";
 
 /**
  * The gate that keeps a PostgreSQL client from taking in a row larger than
@@ -40,15 +41,6 @@ function missing(fields: number): Buffer {
 
 /** `PortalSuspended`: the server has sent the rows a read asked for, and there are more. */
 const SUSPENDED = message("s", Buffer.alloc(0));
-
-/** A small random number generator, so a failure can be run again. */
-function random(seed: number): () => number {
-  let state = seed;
-  return () => {
-    state = (state * 1103515245 + 12345) % 2147483648;
-    return state / 2147483648;
-  };
-}
 
 /**
  * A gate with what it passed on, whether its socket is stopped, what its
@@ -122,7 +114,7 @@ describe("the PostgreSQL row gate", () => {
     ]);
     for (let seed = 1; seed < 50; seed++) {
       const { gate, passed } = gated();
-      feed(gate, stream, random(seed));
+      feed(gate, stream, mulberry32(seed));
       expect(passed().equals(stream)).toBe(true);
       expect(gate.take()).toEqual([]);
     }
@@ -130,7 +122,7 @@ describe("the PostgreSQL row gate", () => {
 
   it("keeps out rows past what the read may take in, whatever the pieces", () => {
     for (let seed = 1; seed < 300; seed++) {
-      const next = random(seed);
+      const next = mulberry32(seed);
       const limit = 200 + Math.floor(next() * 400);
       const { gate, watch, passed } = gated();
       watch(limit);
@@ -186,7 +178,7 @@ describe("the PostgreSQL row gate", () => {
       ["an error", message("E", Buffer.from("SERROR\0C57014\0\0"))],
     ] as const) {
       for (let seed = 1; seed <= 20; seed++) {
-        const next = random(seed);
+        const next = mulberry32(seed);
         const { gate, watch, passed } = gated();
         watch(16);
         feed(gate, dataRow(["ab"]), next);
@@ -221,7 +213,7 @@ describe("the PostgreSQL row gate", () => {
 
   it("holds a row the room has no space for at the server, and passes it once there is", () => {
     for (let seed = 1; seed < 200; seed++) {
-      const next = random(seed);
+      const next = mulberry32(seed);
       const rows = Array.from({ length: 10 }, () => ["x".repeat(Math.floor(next() * 600)), "y"]);
       const space = room(400 + Math.floor(next() * 800));
       const { gate, socket, asked, watch, passed } = gated();
@@ -286,7 +278,7 @@ describe("the other messages on the PostgreSQL connection", () => {
       const packet = message(kind, Buffer.from(`SERROR\0C22003\0M${words}\0D${words}\0\0`));
       for (const seed of [1, 2, 3]) {
         const { gate, passed } = gated();
-        feed(gate, Buffer.concat([packet, next]), random(seed));
+        feed(gate, Buffer.concat([packet, next]), mulberry32(seed));
         const output = passed();
         const size = output.readInt32BE(1) + 1;
         expect(size).toBeLessThanOrEqual(16 * 1024 + 64);

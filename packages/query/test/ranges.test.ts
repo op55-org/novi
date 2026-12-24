@@ -3,6 +3,7 @@ import { call, clockStart, col, isDateOnly, lit, parseTime } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { drills, narrowedFilters } from "../src/index.ts";
 import { metadata, ordersQuery } from "./fixtures.ts";
+import { mulberry32 } from "./random.ts";
 
 /**
  * A drill that narrows a column the question already filters says so once:
@@ -122,18 +123,6 @@ describe("a drill on a column the question already filters", () => {
   });
 });
 
-/** A seeded source of randomness (mulberry32), so a case can be replayed. */
-function random(seed: number) {
-  let state = seed >>> 0;
-  return () => {
-    state = (state + 0x6d2b79f5) >>> 0;
-    let t = state;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
 const ZONES = ["UTC", "America/New_York", "Asia/Kolkata", "Pacific/Chatham", "Europe/London"];
 const DAY = 86_400_000;
 const START = Date.parse("2026-02-20T00:00:00Z");
@@ -171,7 +160,7 @@ function holdsAll(outer: Expr, inner: Expr, timeZone: string): boolean {
 describe("narrowing generated ranges", () => {
   it("selects the rows both ranges select, keeping one only where one holds the other", () => {
     for (let seed = 1; seed <= 600; seed++) {
-      const next = random(seed);
+      const next = mulberry32(seed);
       const zone = ZONES[Math.floor(next() * ZONES.length)] ?? "UTC";
       const pick = () => {
         const roll = next();

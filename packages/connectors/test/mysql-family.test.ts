@@ -1,5 +1,4 @@
 import { EventEmitter } from "node:events";
-import { createServer } from "node:net";
 import { describe, expect, it } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
@@ -24,6 +23,8 @@ import { type DriverValue, mariadbDriver, mysqlDriver } from "../src/index.ts";
 import { type RunRoom, unboundedRoom } from "../src/room.ts";
 import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
+import { closedPort } from "./support/loopback.ts";
+import { mulberry32 } from "./support/random.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 import { processorMs, until } from "./support/waiting.ts";
@@ -32,17 +33,6 @@ import { processorMs, until } from "./support/waiting.ts";
  * The MySQL and MariaDB drivers without a server: what they share, checked
  * on its own. What needs a server is in `mariadb.test.ts`.
  */
-
-function closedPort(): Promise<number> {
-  return new Promise((resolve) => {
-    const server = createServer();
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      const port = typeof address === "object" && address !== null ? address.port : 1;
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 const config = (port: number) => ({
   host: "127.0.0.1",
@@ -559,15 +549,6 @@ describe("the MySQL packet gate", () => {
     return Buffer.concat([head, payload]);
   }
 
-  /** A small random number generator, so a failure can be run again. */
-  function random(seed: number): () => number {
-    let state = seed;
-    return () => {
-      state = (state * 1103515245 + 12345) % 2147483648;
-      return state / 2147483648;
-    };
-  }
-
   function gated(limit = Number.MAX_SAFE_INTEGER) {
     const out: Buffer[] = [];
     const socket = { paused: false, pause() {}, resume() {} };
@@ -607,14 +588,14 @@ describe("the MySQL packet gate", () => {
     const stream = Buffer.concat([packet(Buffer.from("fields")), packet(Buffer.alloc(5000, 1))]);
     for (let seed = 1; seed < 50; seed++) {
       const { gate, passed } = gated();
-      feed(gate, stream, random(seed));
+      feed(gate, stream, mulberry32(seed));
       expect(passed().equals(stream)).toBe(true);
     }
   });
 
   it("holds a packet the room has no space for at the server, and passes it once there is", () => {
     for (let seed = 1; seed < 200; seed++) {
-      const next = random(seed);
+      const next = mulberry32(seed);
       const sizes = Array.from({ length: 12 }, () => Math.floor(next() * 900));
       const input = Buffer.concat(sizes.map((size, n) => packet(Buffer.alloc(size, n), n)));
       const room = new RecordingRoom(300 + Math.floor(next() * 400));
