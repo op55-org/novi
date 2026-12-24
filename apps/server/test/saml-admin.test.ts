@@ -67,7 +67,7 @@ const entered = (changes: FormValue = {}): FormValue => ({
   certificates: world.idp.key.certificate,
   ...changes,
 });
-const document = (changes: Partial<Parameters<typeof metadataXml>[0]> = {}): string =>
+const metadataOf = (changes: Partial<Parameters<typeof metadataXml>[0]> = {}): string =>
   metadataXml({
     issuer: world.idp.issuer,
     signOnUrl: world.idp.signOnUrl,
@@ -91,7 +91,7 @@ describe("setting up", () => {
 
   it("reads it pasted, and as entered by hand, to the same settings, asking nobody", async () => {
     const asked = world.idp.requests.length;
-    for (const settings of [pasted(document()), entered()]) {
+    for (const settings of [pasted(metadataOf()), entered()]) {
       const { status, body } = await create(settings);
       expect(status).toBe(200);
       expect((body as SignInProvider).settings).toEqual(world.provider.settings);
@@ -101,7 +101,7 @@ describe("setting up", () => {
 
   it("takes every signing certificate metadata names, each once, and several entered by hand", async () => {
     const both = `${world.idp.key.certificate}\n${other.certificate}`;
-    const metadata = document({ keys: [world.idp.key, other, world.idp.key] });
+    const metadata = metadataOf({ keys: [world.idp.key, other, world.idp.key] });
     for (const settings of [pasted(metadata), entered({ certificates: both })]) {
       const { body } = await create(settings);
       expect((body as SignInProvider).settings.certificates).toBe(both);
@@ -110,7 +110,7 @@ describe("setting up", () => {
     const bare = await create(entered({ certificates: other.base64 }));
     expect((bare.body as SignInProvider).settings.certificates).toBe(other.certificate);
     // One that is for encrypting is not one it signs with.
-    const encrypting = document({ keys: [world.idp.key, other] }).replace(
+    const encrypting = metadataOf({ keys: [world.idp.key, other] }).replace(
       /use="signing"(?![\s\S]*use="signing")/,
       'use="encryption"',
     );
@@ -146,7 +146,7 @@ describe("setting up", () => {
 describe("Check", () => {
   it("passes what sign-in needs, wherever it comes from", async () => {
     const address = { source: "address", metadataUrl: world.idp.metadataUrl };
-    for (const settings of [address, pasted(document()), entered()]) {
+    for (const settings of [address, pasted(metadataOf()), entered()]) {
       expect(await check(settings)).toBeNull();
     }
   });
@@ -225,18 +225,18 @@ describe("Check", () => {
     ["text that is no XML", () => pasted("our metadata"), /not SAML metadata/],
     [
       "metadata with a document type",
-      () => pasted(`<!DOCTYPE m [<!ENTITY e SYSTEM "file:///etc/hosts">]>${document()}`),
+      () => pasted(`<!DOCTYPE m [<!ENTITY e SYSTEM "file:///etc/hosts">]>${metadataOf()}`),
       /not SAML metadata/,
     ],
     [
       "an application's metadata",
-      () => pasted(document().replaceAll("IDPSSODescriptor", "SPSSODescriptor")),
+      () => pasted(metadataOf().replaceAll("IDPSSODescriptor", "SPSSODescriptor")),
       /describes no SAML 2.0 identity provider/,
     ],
     [
       "several providers' metadata",
       () => {
-        const one = document().slice(document().indexOf("<md:EntityDescriptor"));
+        const one = metadataOf().slice(metadataOf().indexOf("<md:EntityDescriptor"));
         return pasted(
           `<md:EntitiesDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata">${one}${one}</md:EntitiesDescriptor>`,
         );
@@ -244,18 +244,23 @@ describe("Check", () => {
       /several identity providers/,
     ],
     [
+      "a federation's metadata",
+      () => pasted(`<a>${"<b></b>".repeat(11_000)}</a>`),
+      /larger than Novi reads.*not a federation's/,
+    ],
+    [
       "metadata without a certificate",
-      () => pasted(document({ keys: [] })),
+      () => pasted(metadataOf({ keys: [] })),
       /holds no certificate/,
     ],
     [
       "metadata that offers forms alone",
-      () => pasted(document().replaceAll("bindings:HTTP-Redirect", "bindings:HTTP-POST")),
+      () => pasted(metadataOf().replaceAll("bindings:HTTP-Redirect", "bindings:HTTP-POST")),
       /HTTP redirect binding/,
     ],
     [
       "metadata whose sign-on address is plain http",
-      () => pasted(document({ signOnUrl: "http://login.example.com/sso" })),
+      () => pasted(metadataOf({ signOnUrl: "http://login.example.com/sso" })),
       /In this metadata: The sign-on address starts with https/,
     ],
     [

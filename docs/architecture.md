@@ -5638,7 +5638,7 @@ apart.
 
 | Rule | How |
 | --- | --- |
-| It is read one way | One parser (`@xmldom/xmldom`, `xml-crypto`'s own) reads all XML. A document type or a processing instruction is refused before it reads any, so there are no entities but XML's five and nothing is fetched. At most 250,000 characters, 40 levels, and 40,000 elements and attributes. |
+| It is read one way | One parser (`@xmldom/xmldom`, `xml-crypto`'s own) reads all XML. A document type or a processing instruction is refused before it reads any, so there are no entities but XML's five and nothing is fetched. At most 250,000 characters, 20,000 tags, 20,000 attributes, and 40 levels. |
 | It holds one assertion | One `Response`, one `Assertion` directly in it, none anywhere else, no `ID` twice in any spelling. |
 | Every signature in it stands where it should and verifies | Directly in the assertion or the response, over exactly that element by its `ID`, with the two transforms SAML names (enveloped signature, exclusive canonical form). At least one; both when there are two. |
 | By an algorithm on the list | RSA with SHA-256 or SHA-512, or RSA-PSS with SHA-256; digests SHA-256 or SHA-512. |

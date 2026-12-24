@@ -616,9 +616,25 @@ describe("refuses a document it does not read:", () => {
     ],
     ["one too long", "too-large", (kit) => extended(kit, "x".repeat(260_000))],
     ["one too deep", "too-large", (kit) => extended(kit, deep(2_000))],
-    ["one of too many parts", "too-large", (kit) => extended(kit, "<a/>".repeat(41_000))],
+    ["one of too many tags", "too-large", (kit) => extended(kit, "<a/>".repeat(21_000))],
+    [
+      "one of too many attributes",
+      "too-large",
+      (kit) =>
+        extended(kit, `<a ${Array.from({ length: 21_000 }, (_, n) => `a${n}=""`).join(" ")}/>`),
+    ],
+    [
+      "one with a character XML does not allow",
+      "malformed",
+      (kit) => kit.genuine().replace(">victim<", ">victim&#0;<"),
+    ],
     ["one that is no XML", "malformed", () => "SAMLResponse"],
     ["one cut short", "malformed", (kit) => kit.genuine().slice(0, -20)],
+    [
+      "one that never ends its first element",
+      "malformed",
+      (kit) => kit.genuine().replace("</samlp:Response>", ""),
+    ],
     ["one with more after its end", "malformed", (kit) => `${kit.genuine()}<more></more>`],
     [
       "one that is no response",
