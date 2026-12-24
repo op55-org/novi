@@ -1545,7 +1545,7 @@ function compileWindow(
   context: RunContext,
   own: NestedQuestion,
   nested: Record<string, NestedQuestion>,
-  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions">,
+  options: Omit<Parameters<typeof compile>[2], "maxRows" | "offset" | "questions" | "reads">,
 ): void {
   const { services } = context.env;
   const run = context.spec.window as WindowRun;
@@ -1621,6 +1621,7 @@ function compileWindow(
     ...options,
     maxRows: prepared.maxRows + 1,
     offset: built.offset,
+    reads: run.view.pivot ? "pivot" : undefined,
   });
   context.window = { built, columns, list, place };
   context.statement = {

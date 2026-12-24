@@ -155,7 +155,6 @@ export const implementation: VisualizationImplementation<PivotSettings> = {
                 )
                   ? [say("Numeric keys show their digits without formatting.")]
                   : []),
-                ...(apart.length ? [say("Cells with several values are blank.")] : []),
               ].join(" "),
             },
           }
@@ -196,15 +195,6 @@ function pivotReadsOn(result: ResultSet, measures: string[], keys: string[]): Re
       return {
         code: "invalid",
         message: `“${column.displayName}” cannot be used in a pivot in the database.`,
-      };
-    if (
-      measures.includes(column.name) &&
-      (column.baseType === "string" || column.baseType === "boolean")
-    )
-      return {
-        code: "invalid",
-        message:
-          "A pivot with text or yes and no in its cells can only show these rows. Choose a number or a time to read on.",
       };
   }
   return true;
