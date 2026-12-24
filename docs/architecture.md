@@ -6544,9 +6544,10 @@ a logo or a page it names is not read, fetched, or shown.
 
 **The question.** `/connect` sends whoever is not signed in to sign in,
 and back to the same request (`safeReturnPath`). It says what the app
-calls itself, the host its document is at, the host the answer goes to, and
-what reading gives (the scope every token has), and offers what making a
-token offers, with nothing beyond that chosen:
+calls itself, the host its document is at, the host the answer goes to,
+what reading gives (the scope every token has), and how long the app stays
+connected, and offers what making a token offers, with nothing beyond
+reading chosen:
 what the app asked for, narrowed by what results may hold and by what the
 person may do (`access/agent-scopes.ts`).
 

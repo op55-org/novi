@@ -1986,7 +1986,8 @@ An app that speaks the protocol and signs people in needs
    they sign in if they are not.
 2. Novi asks: which app (in its own words), where it is, where it sends them
    back to, and what it may do beyond reading. The choices are those of
-   [making a token](#making-a-token), and nothing is chosen in advance.
+   [making a token](#making-a-token), and nothing is chosen in advance. The
+   page says what reading gives, and how long the app stays connected.
 3. **Allow** asks for their password, or a recent sign-in through their
    provider, and sends them back connected. **Decline** sends them back and
    keeps nothing.
@@ -2001,7 +2002,16 @@ request.
 | Reachable | An app that runs on someone's servers (a chat app on the web) must be able to reach `NOVI_SITE_URL` from there: `/mcp`, `/oauth/…`, and `/.well-known/…`. One on the person's computer needs only what their browser does. |
 | Apps known by a web address | Novi must be able to reach that address: public, and among `NOVI_ALLOWED_HOSTS` where that is set. |
 | Addresses to be sent back to | `https`, or `http` on the person's own computer (`127.0.0.1`, `[::1]`, `localhost`, on any port). An address of an app's own scheme is refused: any program can claim one. |
-| How long | As a token: the person chooses, up to the administrator's longest. The app renews its access in between by itself, every hour. |
+| How long | As a token: the person chooses, up to the administrator's longest. |
+
+What an app holds until then depends on whether it renews its access,
+which it says when it makes itself known. One registered by hand is taken
+to.
+
+| App | Holds | If a copy of it is taken |
+| --- | --- | --- |
+| Renews its access, as most do | An access token for an hour, and what it trades for the next, which changes each time | The access token works for an hour at most. The other, used by two, ends the connection. |
+| Does not | One access token for as long as it stays connected | It works until the connection ends: at the time chosen, or by **Disconnect**. |
 
 ### Connecting a client with a token
 

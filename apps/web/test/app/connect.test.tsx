@@ -116,6 +116,7 @@ describe("what a person allows", () => {
       ),
     ).toBeTruthy();
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    expect(screen.getByText("It stays connected for 30 days.")).toBeTruthy();
   });
 
   it("is nothing beyond reading until they choose, whatever the app asked for", async () => {
@@ -166,8 +167,11 @@ describe("what a person allows", () => {
     await user.click(sources());
     await user.click(await screen.findByRole("option", { name: "Weather" }));
     expect(sources().textContent).toBe("Weather");
+    // How long it lasts is said with the choices closed, and follows them.
+    expect(screen.getByText("It stays connected for 30 days.")).toBeTruthy();
     await user.click(screen.getByRole("combobox", { name: "Expires after" }));
     await user.click(await screen.findByRole("option", { name: "7 days" }));
+    expect(screen.getByText("It stays connected for 7 days.")).toBeTruthy();
     await user.click(screen.getByRole("checkbox", { name: /^Only one collection/ }));
     await user.click(screen.getByLabelText("Collection"));
     await user.click(await screen.findByRole("button", { name: "My items" }));

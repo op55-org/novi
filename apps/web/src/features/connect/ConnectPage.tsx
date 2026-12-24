@@ -236,6 +236,11 @@ function Question({
           tried={tried}
         />
         <ProofFields proof={proof} error={answer.error} tried={tried} back={back} />
+        <p className="connect__note">
+          {choices.days === 1
+            ? t("It stays connected for a day.")
+            : t("It stays connected for {count} days.", { count: choices.days })}
+        </p>
         <DialogError error={stuck ? nowhere() : proof.refused ? null : answer.error} />
         <div className="connect__answers">
           <Button
