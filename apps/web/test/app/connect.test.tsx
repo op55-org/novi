@@ -107,6 +107,17 @@ describe("what the page says of an app", () => {
 });
 
 describe("what a person allows", () => {
+  it("is reading at least, which the page says before anything is chosen", async () => {
+    asked({ scopes: ["content:read"] });
+    await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
+    expect(
+      screen.getByText(
+        "It can read the questions, dashboards, and collections you can see, and the names of data sources and their tables. What it reads leaves Novi.",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+  });
+
   it("is nothing beyond reading until they choose, whatever the app asked for", async () => {
     const { user, api } = asked();
     await screen.findByRole("heading", { name: "Let an app use Novi as you?" });

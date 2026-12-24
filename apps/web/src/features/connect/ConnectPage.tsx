@@ -199,7 +199,11 @@ function Question({
     <>
       <div className="auth__head">
         <h1 className="auth__title">{t("Let an app use Novi as you?")}</h1>
-        <p className="auth__lead">{t("What it reads leaves Novi.")}</p>
+        <p className="auth__lead">
+          {t(
+            "It can read the questions, dashboards, and collections you can see, and the names of data sources and their tables. What it reads leaves Novi.",
+          )}
+        </p>
       </div>
       <dl className="connect__facts">
         <dt>{app.kind === "registered" ? t("Registered here as") : t("It calls itself")}</dt>
