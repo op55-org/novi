@@ -169,6 +169,51 @@ describe("the browser that asked", () => {
     expect(landing.browser.cookieHeader("/", true)).toBeNull();
   });
 
+  it("is taken with the headers its browser sends from the provider's site, refused without its cookie, and signed in on the next page", async () => {
+    const who = someone();
+    const { browser, fields } = await toCallback(who);
+    const peer = { incoming: { socket: { remoteAddress: "198.19.0.3" } } };
+    const send = (cookie: string | null) =>
+      world.server.app.request(
+        new URL(CALLBACK).pathname,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/x-www-form-urlencoded",
+            origin: "https://login.provider.test",
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "document",
+            ...(cookie === null ? {} : { cookie }),
+          },
+          body: new URLSearchParams(fields).toString(),
+        },
+        peer,
+      );
+    const sessionSet = (response: Response) =>
+      response.headers.getSetCookie().find((line) => line.startsWith("__Host-novi_session="));
+
+    const without = await send(null);
+    expect(without.status).toBe(303);
+    expect(without.headers.get("location")).toMatch(/^\/auth\/sign-in\?failed=other-browser/);
+    expect(sessionSet(without)).toBeUndefined();
+
+    const binding = browser.cookieHeader(new URL(CALLBACK).pathname, true);
+    expect(binding).toMatch(/^__Host-novi_sign_in_/);
+    const taken = await send(binding);
+    expect(taken.status).toBe(303);
+    expect(taken.headers.get("location")).toBe("/");
+    const session = sessionSet(taken) ?? "";
+    expect(session).toMatch(/; HttpOnly; Secure; SameSite=Lax$/);
+    const next = await world.server.app.request(
+      meRoutes.get.path,
+      { headers: { cookie: session.split(";")[0] ?? "" } },
+      peer,
+    );
+    expect(next.status).toBe(200);
+    expect(await next.json()).toMatchObject({ user: { email: who.attributes.email } });
+  });
+
   it("alone may bring the answer", async () => {
     const { fields } = await toCallback(someone());
     const before = await sessions();

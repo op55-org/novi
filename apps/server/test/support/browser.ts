@@ -188,6 +188,9 @@ export class Browser {
         headers: {
           "content-type": options.contentType ?? "application/x-www-form-urlencoded",
           origin: options.from ?? "https://login.elsewhere.test",
+          "sec-fetch-site": "cross-site",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-dest": "document",
         },
         body: typeof form === "string" ? form : new URLSearchParams(form).toString(),
       },
