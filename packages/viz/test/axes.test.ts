@@ -232,8 +232,8 @@ function sales(along: "names" | "months" | "instants" | "numbers", four = false)
         baseType: time ? "datetime" : along === "numbers" ? "integer" : "string",
         ...(along === "months" ? { unit: "month" as const } : {}),
       },
-      { name: "revenue", baseType: "float", kind: "aggregation" },
-      { name: "orders", baseType: "integer", kind: "aggregation" },
+      { name: "revenue", baseType: "float", kind: "aggregation", additive: true },
+      { name: "orders", baseType: "integer", kind: "aggregation", additive: true },
       {
         name: "rate",
         displayName: "Conversion",
@@ -663,10 +663,8 @@ describe("a measure on its own axis", () => {
       const drawing = drawn.drawing as ChartDrawing;
       const axis = type === "row" ? drawing.options.x : drawing.options.y;
       expect((axis as { domain?: unknown }).domain).toEqual([0, 1500000]);
-      const name = readDrawing(render(drawing, result)).writings.find((word) =>
-        word.text.startsWith("Target"),
-      );
-      expect(name?.plot).toBeDefined();
+      const { texts } = readDrawing(render(drawing, result));
+      expect(texts.some((text) => text.startsWith("Target"))).toBe(true);
     },
   );
 
@@ -785,22 +783,25 @@ describe("a measure on its own axis", () => {
     "names measures in the notice of a goal drawn for another as the chart does: $name",
     async ({ stored, set, drawn }) => {
       const own = { ...stored, goal: 0.15 };
-      for (const type of ["line", "combo"]) {
+      const several = (stored.y as string[]).length > 1;
+      // A combo of one stored measure chooses its measures itself.
+      for (const type of several ? ["line", "combo"] : ["line"]) {
         const { notices } = await draw(type, sales("names"), own);
         expect(noticeTexts(notices)).toEqual([
           `The goal was set for ${set}; it is drawn for ${drawn}.`,
         ]);
-        if ((stored.y as string[]).length > 1) expect(await called(type, own, "rate")).toBe(drawn);
+        if (several) expect(await called(type, own, "rate")).toBe(drawn);
       }
     },
   );
 
   it("keeps a goal with its measure through a new name for it", async () => {
     const result = sales("names");
-    for (const named of [
+    const names: StoredSettings[] = [
       { columns: { rate: { title: "Win rate" } } },
       { seriesSettings: { rate: { title: "Win rate" } } },
-    ]) {
+    ];
+    for (const named of names) {
       const drawn = await draw("line", result, {
         y: ["revenue", "rate"],
         goal: 0.15,

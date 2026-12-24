@@ -52,11 +52,10 @@ describe("on a chart too narrow for its axes", () => {
 
   it.each(NAMES)("the axis %s is said by its name", async (name) => {
     drawn(measures(name), "line", ownAxis(name));
-    // A series' own axis is the first left out, so its notice is the line shown.
-    await waitFor(() =>
-      expect(screen.getByRole("note").querySelector(".viz__notice")?.textContent).toBe(
-        `The ${name} axis does not fit. Its values are still shown.`,
-      ),
+    await userEvent.setup().click(await screen.findByRole("button", { name: /more$/i }));
+    const said = await screen.findByRole("dialog", { name: "What the drawing does not show" });
+    expect(said.textContent).toContain(
+      `The ${name} axis does not fit. Its values are still shown.`,
     );
   });
 });
@@ -96,8 +95,11 @@ describe("with room", () => {
     renderWithRegistry(<Panel />);
     const user = userEvent.setup();
     const stored = () => screen.getByTestId("stored").textContent ?? "";
-    await user.click(await screen.findByRole("button", { name }));
-    const entry = screen.getByRole("button", { name }).closest("li");
+    // The column of the same name has an entry too, in a list of its own.
+    const list = within(await screen.findByRole("list", { name: "Colors and names" }));
+    const opens = list.getByRole("button", { name });
+    await user.click(opens);
+    const entry = opens.closest("li");
     if (!(entry instanceof HTMLElement)) throw new Error("The series has no entry.");
     expect(entry.dataset.changed).toBeUndefined();
     const swatch = within(entry).getAllByRole("radio")[2];

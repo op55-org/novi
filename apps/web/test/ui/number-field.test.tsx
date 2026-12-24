@@ -163,8 +163,9 @@ describe("a number field", () => {
     await user.clear(field);
     await user.type(field, "600{Enter}");
     await user.type(field, "K");
+    expect(field.value).toBe("600K");
     expect(held()).toBe("600");
-    await user.tab();
+    await user.keyboard("{Escape}");
     expect(field.value).toBe("600");
   });
 
@@ -279,7 +280,7 @@ describe("a number field", () => {
     await user.type(field, "12K");
     await user.tab();
     expect(given).toEqual([12]);
-    expect(field.value).toBe("12");
+    expect(field.value).toBe("12K");
     await user.clear(field);
     await user.tab();
     expect(given).toEqual([12, null]);

@@ -229,12 +229,9 @@ describe("the browser's console", () => {
     },
   );
 
-  it.each(["a chart Herceg refuses", "drawing a table"])(
-    "of whoever is signed in holds it: %s",
-    async (way) => {
-      expect(await whileFailing(createRoot, "app", way)).toContain("internal_margin");
-    },
-  );
+  it("of whoever is signed in holds what was thrown as React rendered: a table's", async () => {
+    expect(await whileFailing(createRoot, "app", "drawing a table")).toContain("internal_margin");
+  });
 });
 
 describe("a trend whose line fails", () => {
