@@ -377,16 +377,16 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const [editing, setEditing] = useState(!!creating || stash !== null || waiting.length > 0);
   // The kept changes stay in the tab until what came with them is placed, so a reload before that
   // brings both back; after that, only a save on its way or waiting for a choice is kept there.
-  const stashSettled = useRef(false);
-  const settle = () => {
-    if (stashSettled.current) return;
-    stashSettled.current = true;
+  const released = useRef(false);
+  const release = () => {
+    if (released.current) return;
+    released.current = true;
     if (stash ? !asking : peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
       clearStashedEdit(keep, dashboard.id);
     }
   };
   useEffect(() => {
-    if (waiting.length === 0) settle();
+    if (waiting.length === 0) release();
   }, [waiting.length === 0]);
   const dirty = !!creating || waiting.length > 0 || isDirty(state);
   // How many questions are built on each of the saved dashboard's own questions, read while it
@@ -2597,7 +2597,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         onLeave={() => {
           endPlacing(true);
           // Changes brought here that what waited held in the tab: they are left too.
-          if (!stashSettled.current) clearStashedEdit(keep, dashboard.id);
+          if (!released.current) clearStashedEdit(keep, dashboard.id);
         }}
       />
     </Page>
