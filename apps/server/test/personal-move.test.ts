@@ -226,7 +226,7 @@ describe("a collection that holds what its mover may not see", () => {
     const lena = await world.server.addUser(world.admin, {
       email: "lena@example.com",
       name: "Lena Leaver",
-      groupIds: [editors],
+      groupIds: [editors, world.ids.analysts],
     });
     const { user } = await lena.me();
     const kept = await lena.ok(questionRoutes.create, {
