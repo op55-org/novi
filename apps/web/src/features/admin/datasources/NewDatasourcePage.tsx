@@ -1,12 +1,11 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { isForbidden } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
   EmptyState,
-  ErrorState,
   Link,
   LinkList,
   LinkListItem,
@@ -54,16 +53,11 @@ export function NewDatasourcePage() {
           </div>
         </Loading>
       ) : engines.isError ? (
-        isForbidden(engines.error) ? (
-          <DataNoAccess />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the kinds of database it connects to")}
-            error={engines.error}
-            onRetry={() => void engines.refetch()}
-            retrying={engines.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[engines]}
+          title={t("Novi could not load the kinds of database it connects to")}
+          noAccess={<DataNoAccess />}
+        />
       ) : search.engine === undefined ? (
         <EnginePicker
           engines={engines.data.engines.filter((engine) => !engine.synced?.managedFiles)}

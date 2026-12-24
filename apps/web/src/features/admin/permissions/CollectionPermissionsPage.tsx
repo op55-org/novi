@@ -11,13 +11,13 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, isForbidden, useMe } from "../../../api/index.ts";
+import { apiQuery, call, useMe } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
   Button,
   EmptyState,
-  ErrorState,
   IconButton,
   LoadMore,
   matches,
@@ -39,22 +39,16 @@ import { contentChoices, contentLevelWords } from "./words.ts";
 /** What each group may see and edit in the collections, from the top one down. */
 export function CollectionPermissionsPage() {
   const permissions = useQuery(apiQuery(permissionRoutes.content));
-  const error = permissions.error;
   return (
     <PermissionsScreen view="collections">
       {permissions.isPending ? (
         <ListSkeleton label={t("Loading permissions")} />
       ) : permissions.data === undefined ? (
-        isForbidden(error) ? (
-          <EmptyState title={t("You don't have access to permissions")} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the permissions on collections")}
-            error={error}
-            onRetry={() => void permissions.refetch()}
-            retrying={permissions.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[permissions]}
+          title={t("Novi could not load the permissions on collections")}
+          noAccess={<EmptyState title={t("You don't have access to permissions")} />}
+        />
       ) : (
         <ContentGrantsEditor initial={permissions.data} />
       )}

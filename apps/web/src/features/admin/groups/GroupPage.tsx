@@ -5,7 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { isForbidden } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -58,17 +58,12 @@ export function GroupPage() {
           <Skeleton width={240} height={28} />
         </Loading>
       ) : groups.data === undefined ? (
-        isForbidden(groups.error) ? (
-          <EmptyState title={t("You don't have access to groups")} headingLevel={1} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load this group")}
-            error={groups.error}
-            onRetry={() => void groups.refetch()}
-            retrying={groups.isRefetching}
-            headingLevel={1}
-          />
-        )
+        <ReadFailure
+          reads={[groups]}
+          title={t("Novi could not load this group")}
+          noAccess={<EmptyState title={t("You don't have access to groups")} headingLevel={1} />}
+          headingLevel={1}
+        />
       ) : group === undefined ? (
         <EmptyState
           title={t("This group does not exist")}

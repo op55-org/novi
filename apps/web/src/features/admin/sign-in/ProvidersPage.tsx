@@ -4,7 +4,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
-import { call, isForbidden } from "../../../api/index.ts";
+import { call } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { useOneAtATime } from "../../../app/saving.tsx";
 import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -13,7 +14,6 @@ import {
   ButtonLink,
   ConfirmDialog,
   EmptyState,
-  ErrorState,
   Link,
   Loading,
   type MenuEntry,
@@ -37,7 +37,6 @@ export function ProvidersPage() {
       {t("Add a provider")}
     </ButtonLink>
   );
-  const error = providers.error ?? settings.error;
   return (
     <AdminScreen area="sign-in" title={t("Sign-in")} crumbs={[t("Sign-in")]}>
       <PageHeader
@@ -56,19 +55,11 @@ export function ProvidersPage() {
           </div>
         </Loading>
       ) : providers.data === undefined || settings.data === undefined ? (
-        isForbidden(error) ? (
-          <EmptyState title={t("You don't have access to sign-in")} headingLevel={1} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the sign-in providers")}
-            error={error}
-            onRetry={() => {
-              void providers.refetch();
-              void settings.refetch();
-            }}
-            retrying={providers.isRefetching || settings.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[providers, settings]}
+          title={t("Novi could not load the sign-in providers")}
+          noAccess={<EmptyState title={t("You don't have access to sign-in")} headingLevel={1} />}
+        />
       ) : (
         <div className="signin-page">
           {providers.data.providers.length === 0 ? (

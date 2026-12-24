@@ -7,11 +7,11 @@ import {
   addressOf,
   failedReads,
   isForbidden,
-  isNotFound,
   tableByIdQuery,
   useListParts,
   useTables,
 } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -35,7 +35,6 @@ import {
   SyncSummary,
   useSyncEnd,
 } from "../datasources/index.ts";
-
 import { ModelSavesProvider } from "./saves.tsx";
 import { TableDetail } from "./TableDetail.tsx";
 import { TableList } from "./TableList.tsx";
@@ -57,16 +56,11 @@ export function DataModelSourcesPage() {
           </div>
         </Loading>
       ) : sources.isError ? (
-        isForbidden(sources.error) ? (
-          <DataNoAccess />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the data sources")}
-            error={sources.error}
-            onRetry={() => void sources.refetch()}
-            retrying={sources.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[sources]}
+          title={t("Novi could not load the data sources")}
+          noAccess={<DataNoAccess />}
+        />
       ) : sources.data.datasources.length === 0 ? (
         <EmptyState
           title={t("No data sources yet")}
@@ -191,28 +185,30 @@ export function DataModelPage() {
   if (error) {
     return (
       <AdminDataPage title={name} crumbs={crumbs}>
-        {isForbidden(error) ? (
-          <DataNoAccess />
-        ) : isNotFound(error) ? (
-          <EmptyState
-            title={t("This data source does not exist")}
-            description={t("It may have been removed, or the link is mistyped.")}
-            action={
-              <ButtonLink to="/admin/data-model" variant="primary">
-                {t("Choose a data source")}
-              </ButtonLink>
-            }
-            headingLevel={1}
-          />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load this data source's tables")}
-            error={error}
-            onRetry={failure.retry}
-            retrying={source.isRefetching || tables.refetching}
-            headingLevel={1}
-          />
-        )}
+        <ReadFailure
+          reads={[
+            {
+              error,
+              isRefetching: source.isRefetching || tables.refetching,
+              refetch: failure.retry,
+            },
+          ]}
+          title={t("Novi could not load this data source's tables")}
+          noAccess={<DataNoAccess />}
+          missing={
+            <EmptyState
+              title={t("This data source does not exist")}
+              description={t("It may have been removed, or the link is mistyped.")}
+              action={
+                <ButtonLink to="/admin/data-model" variant="primary">
+                  {t("Choose a data source")}
+                </ButtonLink>
+              }
+              headingLevel={1}
+            />
+          }
+          headingLevel={1}
+        />
       </AdminDataPage>
     );
   }

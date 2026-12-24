@@ -11,7 +11,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { call, isForbidden, isNotFound, useMe } from "../../../api/index.ts";
+import { call, useMe } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
 import { useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative, joinNames } from "../../../i18n/format.ts";
@@ -23,7 +24,6 @@ import {
   DialogError,
   EmptyState,
   Entries,
-  ErrorState,
   Field,
   IconButton,
   Link,
@@ -71,33 +71,27 @@ export function PersonPage() {
       </Loading>
     );
   } else if (person.data === undefined || groups.data === undefined) {
-    const error = person.error ?? groups.error;
-    body = isForbidden(error) ? (
-      <EmptyState title={t("You don't have access to people")} headingLevel={1} />
-    ) : isNotFound(person.error) ? (
-      <EmptyState
-        title={t("This person does not exist")}
-        description={t("The link may be mistyped.")}
-        action={
-          <ButtonLink to="/admin/people" variant="primary">
-            {t("See everyone")}
-          </ButtonLink>
+    body = (
+      <ReadFailure
+        reads={[person, groups]}
+        title={t("Novi could not load this person")}
+        noAccess={<EmptyState title={t("You don't have access to people")} headingLevel={1} />}
+        missing={
+          <EmptyState
+            title={t("This person does not exist")}
+            description={t("The link may be mistyped.")}
+            action={
+              <ButtonLink to="/admin/people" variant="primary">
+                {t("See everyone")}
+              </ButtonLink>
+            }
+            headingLevel={1}
+          />
         }
         headingLevel={1}
       />
-    ) : (
-      <ErrorState
-        title={t("Novi could not load this person")}
-        error={error}
-        onRetry={() => {
-          void person.refetch();
-          void groups.refetch();
-        }}
-        retrying={person.isRefetching || groups.isRefetching}
-        headingLevel={1}
-      />
     );
-  } else if (person.data && groups.data) {
+  } else {
     body = (
       <>
         <PersonHeader person={person.data} />

@@ -8,7 +8,8 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
-import { apiQuery, isForbidden, isNotFound } from "../../../api/index.ts";
+import { apiQuery, isNotFound } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
@@ -53,16 +54,11 @@ export function AccessPage() {
       {sources.isPending ? (
         <ListSkeleton label={t("Loading data sources")} />
       ) : sources.data === undefined ? (
-        isForbidden(sources.error) ? (
-          <EmptyState title={t("You don't have access to permissions")} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the data sources")}
-            error={sources.error}
-            onRetry={() => void sources.refetch()}
-            retrying={sources.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[sources]}
+          title={t("Novi could not load the data sources")}
+          noAccess={<EmptyState title={t("You don't have access to permissions")} />}
+        />
       ) : source === undefined ? (
         <EmptyState
           title={t("No data sources yet")}

@@ -2,12 +2,11 @@ import "./sign-in.css";
 import type { SignInProviderKind } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { isForbidden } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
   EmptyState,
-  ErrorState,
   Link,
   LinkList,
   LinkListItem,
@@ -55,19 +54,11 @@ export function NewProviderPage() {
           </div>
         </Loading>
       ) : kinds.isError || groups.isError ? (
-        isForbidden(kinds.error ?? groups.error) ? (
-          <EmptyState title={t("You don't have access to sign-in")} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the kinds of provider")}
-            error={kinds.error ?? groups.error}
-            onRetry={() => {
-              void kinds.refetch();
-              void groups.refetch();
-            }}
-            retrying={kinds.isRefetching || groups.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[kinds, groups]}
+          title={t("Novi could not load the kinds of provider")}
+          noAccess={<EmptyState title={t("You don't have access to sign-in")} />}
+        />
       ) : chosen ? (
         <NewProviderForm kind={chosen} groups={groups.data.groups} several={offered.length > 1} />
       ) : search.type === undefined ? (

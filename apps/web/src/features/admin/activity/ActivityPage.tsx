@@ -3,7 +3,8 @@ import { type ActivityEvent, AUDIT_ACTIONS, activityRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
-import { isForbidden, isNotFound, useListParts } from "../../../api/index.ts";
+import { isNotFound, useListParts } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { formatDateTime, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -11,7 +12,6 @@ import {
   Combobox,
   Dialog,
   EmptyState,
-  ErrorState,
   Loading,
   LoadMore,
   NoAccess,
@@ -66,14 +66,11 @@ export function ActivityPage() {
         <Loading label={t("Loading the activity")}>
           <SkeletonText lines={6} />
         </Loading>
-      ) : list.firstError && list.items.length === 0 && isForbidden(list.firstError) ? (
-        <NoAccess what={t("the activity")} />
       ) : list.firstError && list.items.length === 0 ? (
-        <ErrorState
+        <ReadFailure
+          reads={[{ error: list.firstError, isRefetching: list.refetching, refetch: list.refetch }]}
           title={t("Novi could not load the activity")}
-          error={list.firstError}
-          onRetry={list.refetch}
-          retrying={list.refetching}
+          noAccess={<NoAccess what={t("the activity")} />}
         />
       ) : list.items.length === 0 ? (
         <EmptyState title={t("Nothing was done that matches.")} size="compact" />

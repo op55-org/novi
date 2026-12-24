@@ -12,8 +12,9 @@ import {
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
-import { apiQuery, authStatusQuery, call, isForbidden } from "../../../api/index.ts";
+import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
 import { sameValue } from "../../../app/drafts.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
@@ -21,7 +22,6 @@ import {
   Checkbox,
   Combobox,
   DialogError,
-  ErrorState,
   Field,
   FieldSet,
   Loading,
@@ -51,16 +51,11 @@ export function SettingsPage() {
           <SkeletonText lines={6} />
         </Loading>
       ) : settings.data === undefined ? (
-        isForbidden(settings.error) ? (
-          <NoAccess what={t("settings")} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the settings")}
-            error={settings.error}
-            onRetry={() => void settings.refetch()}
-            retrying={settings.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[settings]}
+          title={t("Novi could not load the settings")}
+          noAccess={<NoAccess what={t("settings")} />}
+        />
       ) : (
         <SettingsForm saved={settings.data} />
       )}

@@ -10,6 +10,7 @@ import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
 import { call, isForbidden, isNotFound } from "../../../api/index.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -77,28 +78,24 @@ export function ProviderPage() {
   if (lost || provider.data === undefined) {
     return (
       <AdminScreen area="sign-in" title={title} crumbs={crumbs}>
-        {isForbidden(provider.error) ? (
-          <EmptyState title={t("You don't have access to sign-in")} headingLevel={1} />
-        ) : isNotFound(provider.error) ? (
-          <EmptyState
-            title={t("This provider does not exist")}
-            description={t("It may have been deleted, or the link is mistyped.")}
-            action={
-              <ButtonLink to="/admin/sign-in" variant="primary">
-                {t("See all providers")}
-              </ButtonLink>
-            }
-            headingLevel={1}
-          />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load this provider")}
-            error={provider.error}
-            onRetry={() => void provider.refetch()}
-            retrying={provider.isRefetching}
-            headingLevel={1}
-          />
-        )}
+        <ReadFailure
+          reads={[provider]}
+          title={t("Novi could not load this provider")}
+          noAccess={<EmptyState title={t("You don't have access to sign-in")} headingLevel={1} />}
+          missing={
+            <EmptyState
+              title={t("This provider does not exist")}
+              description={t("It may have been deleted, or the link is mistyped.")}
+              action={
+                <ButtonLink to="/admin/sign-in" variant="primary">
+                  {t("See all providers")}
+                </ButtonLink>
+              }
+              headingLevel={1}
+            />
+          }
+          headingLevel={1}
+        />
       </AdminScreen>
     );
   }

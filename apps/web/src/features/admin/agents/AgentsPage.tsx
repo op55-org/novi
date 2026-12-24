@@ -10,8 +10,9 @@ import {
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
-import { apiKey, apiQuery, call, isForbidden, useListParts } from "../../../api/index.ts";
+import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
 import { sameValue } from "../../../app/drafts.ts";
+import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -50,16 +51,11 @@ export function AgentsPage() {
           <SkeletonText lines={6} />
         </Loading>
       ) : settings.data === undefined ? (
-        isForbidden(settings.error) ? (
-          <NoAccess what={t("agents")} />
-        ) : (
-          <ErrorState
-            title={t("Novi could not load the settings")}
-            error={settings.error}
-            onRetry={() => void settings.refetch()}
-            retrying={settings.isRefetching}
-          />
-        )
+        <ReadFailure
+          reads={[settings]}
+          title={t("Novi could not load the settings")}
+          noAccess={<NoAccess what={t("agents")} />}
+        />
       ) : (
         <>
           <AgentsForm saved={settings.data} />
