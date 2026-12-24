@@ -1,9 +1,10 @@
-import { call, col, type StructuredQuery } from "@novi/core";
+import { call, col } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Holds } from "./support/holds.ts";
-import { ORIGIN, type TestClient } from "./support/server.ts";
+import { combinedCount, countOf, startRun } from "./support/leaving.ts";
+import type { TestClient } from "./support/server.ts";
 import { waitFor } from "./support/waiting.ts";
 
 /**
@@ -30,72 +31,6 @@ beforeAll(async () => {
 });
 afterAll(() => world?.stop());
 
-const count = { name: "n", expr: call("count", []) };
-const ordersCount = (): StructuredQuery => ({
-  ...world.table("shop", "orders"),
-  stages: [{ aggregations: [count] }],
-});
-const customersCount = (): StructuredQuery => ({
-  ...world.table("shop", "customers"),
-  stages: [{ aggregations: [count] }],
-});
-/** Orders of Shop with their customers of Shop copy, counted: two inputs. */
-const combinedCount = (): StructuredQuery => ({
-  ...world.table("shop", "orders"),
-  stages: [
-    {
-      joins: [
-        {
-          alias: "c",
-          strategy: "left",
-          source: world.joined("copy", "customers"),
-          on: call("=", [col("customer_id"), col("id", { join: "c" })]),
-        },
-      ],
-      aggregations: [count],
-    },
-  ],
-});
-
-/**
- * A run as the app starts one; its answer: "answered", the error's code, or
- * "left" once its signal aborts. A request made in the process has no
- * connection to close, so the one who left stops reading rather than waiting
- * for an end of the answer nobody sends.
- */
-async function start(who: TestClient, query: StructuredQuery, signal?: AbortSignal) {
-  const left = new Promise<"left">((resolve) => {
-    if (signal?.aborted) resolve("left");
-    signal?.addEventListener("abort", () => resolve("left"), { once: true });
-  });
-  return Promise.race([left, answer(who, query, signal)]);
-}
-
-async function answer(who: TestClient, query: StructuredQuery, signal?: AbortSignal) {
-  try {
-    const response = await world.server.app.request("/api/v1/queries/run", {
-      method: "POST",
-      ...(signal ? { signal } : {}),
-      headers: {
-        origin: ORIGIN,
-        "x-novi-request": "1",
-        "content-type": "application/json",
-        ...(who.cookie ? { cookie: who.cookie } : {}),
-      },
-      body: JSON.stringify({ query }),
-    });
-    const events = (await response.text())
-      .split("\n")
-      .filter((line) => line.trim() !== "")
-      .map((line) => JSON.parse(line) as { type: string; error?: { code: string } });
-    const error = events.find((event) => event.type === "error");
-    if (error?.error) return { error: error.error.code };
-    return events.some((event) => event.type === "result") ? "answered" : { events };
-  } catch {
-    return "left";
-  }
-}
-
 /**
  * Everything a run holds on this server, which must all be given back:
  * waited for in rounds, failing if it never comes.
@@ -111,12 +46,12 @@ describe("the run an execution runs as leaving", () => {
     const builder = (await world.clients.builder.me()).user.id;
     // The builder's one place is taken by a statement of theirs, held at its source.
     const theirs = holds.hold({ at: "statement", text: /"customers"/ });
-    const occupying = start(world.clients.builder, customersCount());
+    const occupying = startRun(world, world.clients.builder, countOf(world, "customers"));
     await theirs.reached;
     const leaving = new AbortController();
-    const first = start(world.clients.builder, ordersCount(), leaving.signal);
+    const first = startRun(world, world.clients.builder, countOf(world, "orders"), leaving.signal);
     await waitFor(() => gate.waiting(`user:${builder}`) === 1, "the run to wait for its place");
-    const second = start(other, ordersCount());
+    const second = startRun(world, other, countOf(world, "orders"));
     await waitFor(() => executions.waiters === 3, "the second run to join");
     leaving.abort();
     await waitFor(() => executions.waiters === 2, "the first run to leave");
@@ -132,9 +67,9 @@ describe("the run an execution runs as leaving", () => {
     const statement = holds.hold({ at: "statement", text: /"orders"/ });
     const stopped = holds.seen.stopped;
     const leaving = new AbortController();
-    const first = start(world.clients.builder, ordersCount(), leaving.signal);
+    const first = startRun(world, world.clients.builder, countOf(world, "orders"), leaving.signal);
     await statement.reached;
-    const second = start(other, ordersCount());
+    const second = startRun(world, other, countOf(world, "orders"));
     await waitFor(() => executions.waiters === 2, "the second run to join");
     leaving.abort();
     await waitFor(() => executions.waiters === 1, "the first run to leave");
@@ -157,9 +92,9 @@ describe("the run an execution runs as leaving", () => {
       const stopped = holds.seen.stopped;
       const closed = holds.seen.closed;
       const leaving = new AbortController();
-      const first = start(world.clients.builder, combinedCount(), leaving.signal);
+      const first = startRun(world, world.clients.builder, combinedCount(world), leaving.signal);
       await hold.reached;
-      const second = start(other, combinedCount());
+      const second = startRun(world, other, combinedCount(world));
       await waitFor(() => executions.waiters === joined, "the second run to join");
       leaving.abort();
       await waitFor(() => executions.waiters === joined - 1, "the first run to leave");
@@ -184,9 +119,9 @@ describe("the run an execution runs as leaving", () => {
       await combining.enter("someone else", never, far),
     ];
     const leaving = new AbortController();
-    const first = start(world.clients.builder, combinedCount(), leaving.signal);
+    const first = startRun(world, world.clients.builder, combinedCount(world), leaving.signal);
     await waitFor(() => combining.waiting === 1, "the run to wait for a place to combine");
-    const second = start(other, combinedCount());
+    const second = startRun(world, other, combinedCount(world));
     await waitFor(() => executions.waiters === 2, "the second run to join");
     leaving.abort();
     await waitFor(() => executions.waiters === 1, "the first run to leave");
@@ -203,9 +138,9 @@ describe("the time of a question over several data sources", () => {
     const builder = (await world.clients.builder.me()).user.id;
     // The builder's one place is taken; the question's first input waits for it.
     const theirs = holds.hold({ at: "statement", text: /"customers"/ });
-    const occupying = start(world.clients.builder, customersCount());
+    const occupying = startRun(world, world.clients.builder, countOf(world, "customers"));
     await theirs.reached;
-    const question = start(world.clients.builder, combinedCount());
+    const question = startRun(world, world.clients.builder, combinedCount(world));
     await waitFor(() => gate.waiting(`user:${builder}`) === 1, "the first input to wait");
     // The wait outlasts the run's whole time limit (five minutes) on the clock deadlines read.
     vi.setSystemTime(Date.now() + 10 * 60_000);
@@ -231,11 +166,11 @@ describe("places to combine, a person's", () => {
       holds.hold({ at: "combine", text: counted }),
     ];
     const twenty = Array.from({ length: 20 }, (_, at) =>
-      start(world.clients.builder, {
-        ...combinedCount(),
+      startRun(world, world.clients.builder, {
+        ...combinedCount(world),
         stages: [
           {
-            ...combinedCount().stages[0],
+            ...combinedCount(world).stages[0],
             filters: [call(">", [col("id"), { type: "literal", value: -at }])],
           },
         ],
@@ -248,11 +183,11 @@ describe("places to combine, a person's", () => {
     );
     expect(combining.holding(builder)).toBe(1);
     // Another person's question over several sources, counting nothing, is combined at once.
-    const theirs = await start(other, {
+    const theirs = await startRun(world, other, {
       ...world.table("shop", "orders"),
       stages: [
         {
-          ...combinedCount().stages[0],
+          ...combinedCount(world).stages[0],
           aggregations: undefined,
           fields: [col("id"), col("name", { join: "c" })],
         },

@@ -6,6 +6,7 @@ import {
   valueAt,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { influxdbAdmin } from "./support/influxdb.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -28,17 +29,6 @@ const influxdb = inject("influxdb");
 const DATABASE = `novi_security_${process.pid}`;
 const OTHER = `novi_private_${process.pid}`;
 
-/** One request to InfluxDB's API as its administrator. */
-async function admin(method: string, path: string, body: unknown): Promise<void> {
-  const response = await fetch(`${influxdb.url}${path}`, {
-    method,
-    headers: { Authorization: `Bearer ${influxdb.token}`, "Content-Type": "application/json" },
-    body: typeof body === "string" ? body : JSON.stringify(body),
-  });
-  if (!response.ok)
-    throw new Error(`${method} ${path}: ${response.status} ${await response.text()}`);
-}
-
 describe.skipIf(influxdb.url === null)(
   influxdb.reason ?? "questions written by hand on InfluxDB, against what must not get through",
   () => {
@@ -47,8 +37,9 @@ describe.skipIf(influxdb.url === null)(
     let datasourceId: string;
 
     beforeAll(async () => {
-      for (const db of [DATABASE, OTHER]) await admin("POST", "/api/v3/configure/database", { db });
-      await admin(
+      for (const db of [DATABASE, OTHER])
+        await influxdbAdmin("POST", "/api/v3/configure/database", { db });
+      await influxdbAdmin(
         "POST",
         `/api/v3/write_lp?db=${DATABASE}&precision=nanosecond`,
         [
@@ -57,7 +48,7 @@ describe.skipIf(influxdb.url === null)(
           "cpu,host=alpha usage=23.25 1772326800000000000",
         ].join("\n"),
       );
-      await admin(
+      await influxdbAdmin(
         "POST",
         `/api/v3/write_lp?db=${OTHER}&precision=nanosecond`,
         "secret,password=hidden value=42i 1772323200000000000",
@@ -87,9 +78,11 @@ describe.skipIf(influxdb.url === null)(
     afterAll(async () => {
       await server?.stop();
       for (const db of [DATABASE, OTHER]) {
-        await admin("DELETE", `/api/v3/configure/database?db=${db}&hard_delete_at=now`, "").catch(
-          () => undefined,
-        );
+        await influxdbAdmin(
+          "DELETE",
+          `/api/v3/configure/database?db=${db}&hard_delete_at=now`,
+          "",
+        ).catch(() => undefined);
       }
     });
 

@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PrepareTurns, type Turn, type TurnLimits } from "../src/pipeline/turns.ts";
+import { settled } from "./support/waiting.ts";
 
 /**
  * Each person's turns to prepare runs: at most `perUser` of one person's
@@ -25,21 +26,6 @@ const turnsOf = (overrides: Partial<TurnLimits> = {}, lifetime = new AbortContro
   new PrepareTurns({ ...limits, ...overrides }, lifetime.signal);
 
 const signal = () => new AbortController().signal;
-
-/** Whether a promise has settled after the event loop has turned twice. */
-async function settled(promise: Promise<unknown>): Promise<boolean> {
-  let done = false;
-  promise.then(
-    () => {
-      done = true;
-    },
-    () => {
-      done = true;
-    },
-  );
-  for (let i = 0; i < 2; i++) await new Promise((resolve) => setImmediate(resolve));
-  return done;
-}
 
 afterEach(() => {
   vi.useRealTimers();

@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +22,7 @@ import { jobs } from "../src/db/schema.ts";
 import { createSchemaWatch } from "../src/db/schema-watch.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
+import { freePort } from "./support/ports.ts";
 import { createTestServer } from "./support/server.ts";
 import { sleep, waitFor } from "./support/waiting.ts";
 
@@ -48,16 +48,6 @@ async function upgradeByNewerRelease(db: Database): Promise<void> {
 
 async function undoUpgrade(db: Database): Promise<void> {
   await db.execute(sql`delete from drizzle.__drizzle_migrations where hash = 'future'`);
-}
-
-/** A port nothing listens on now. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  if (address === null || typeof address === "string") throw new Error("No port.");
-  return address.port;
 }
 
 const roots: string[] = [];

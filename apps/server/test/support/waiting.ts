@@ -48,3 +48,14 @@ export function opening(): { promise: Promise<void>; open: () => void } {
   });
   return { promise, open };
 }
+
+/** Whether a promise has settled after the event loop has turned twice. */
+export async function settled(promise: Promise<unknown>): Promise<boolean> {
+  let done = false;
+  const settle = () => {
+    done = true;
+  };
+  promise.then(settle, settle);
+  for (let i = 0; i < 2; i++) await new Promise((resolve) => setImmediate(resolve));
+  return done;
+}

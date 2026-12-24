@@ -1,9 +1,10 @@
-import { call, col, type StructuredQuery } from "@novi/core";
+import type { StructuredQuery } from "@novi/core";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { buildCombinedWorld, type CombinedWorld } from "./support/combined-world.ts";
 import { NOTHING, nothingHeld } from "./support/held.ts";
 import { createHolds, type Held, type HoldPoint, type Holds } from "./support/holds.ts";
-import { ORIGIN, type TestClient } from "./support/server.ts";
+import { combinedCount, countOf, startRun } from "./support/leaving.ts";
+import type { TestClient } from "./support/server.ts";
 import { waitFor } from "./support/waiting.ts";
 
 /**
@@ -48,73 +49,8 @@ beforeAll(async () => {
 });
 afterAll(() => world?.stop());
 
-const count = { name: "n", expr: call("count", []) };
-/** Orders of Shop, counted: one data source. */
-const oneSource = (): StructuredQuery => ({
-  ...world.table("shop", "orders"),
-  stages: [{ aggregations: [count] }],
-});
-/** Orders of Shop with their customers of Shop copy, counted: two inputs, then combined. */
-const severalSources = (): StructuredQuery => ({
-  ...world.table("shop", "orders"),
-  stages: [
-    {
-      joins: [
-        {
-          alias: "c",
-          strategy: "left",
-          source: world.joined("copy", "customers"),
-          on: call("=", [col("customer_id"), col("id", { join: "c" })]),
-        },
-      ],
-      aggregations: [count],
-    },
-  ],
-});
-
-type Answer = "answered" | "left" | { error: string };
-
-/**
- * A run as the app starts one; its answer: "answered", the error's code, or
- * "left" once its signal aborts (the person left, or pressed Stop, which
- * closes the run's request).
- */
-async function start(who: TestClient, query: StructuredQuery, signal?: AbortSignal) {
-  const left = new Promise<"left">((resolve) => {
-    if (signal?.aborted) resolve("left");
-    signal?.addEventListener("abort", () => resolve("left"), { once: true });
-  });
-  return Promise.race([left, answer(who, query, signal)]);
-}
-
-async function answer(
-  who: TestClient,
-  query: StructuredQuery,
-  signal?: AbortSignal,
-): Promise<Answer> {
-  try {
-    const response = await world.server.app.request("/api/v1/queries/run", {
-      method: "POST",
-      ...(signal ? { signal } : {}),
-      headers: {
-        origin: ORIGIN,
-        "x-novi-request": "1",
-        "content-type": "application/json",
-        ...(who.cookie ? { cookie: who.cookie } : {}),
-      },
-      body: JSON.stringify({ query }),
-    });
-    const events = (await response.text())
-      .split("\n")
-      .filter((line) => line.trim() !== "")
-      .map((line) => JSON.parse(line) as { type: string; error?: { code: string } });
-    const error = events.find((event) => event.type === "error");
-    if (error?.error) return { error: error.error.code };
-    return events.some((event) => event.type === "result") ? "answered" : { error: "none" };
-  } catch {
-    return "left";
-  }
-}
+const oneSource = () => countOf(world, "orders");
+const severalSources = () => combinedCount(world);
 
 /** Lets `share` of the time limit pass, in rounds; a busy machine only makes it longer. */
 async function outlast(share: number): Promise<void> {
@@ -207,7 +143,7 @@ describe("a run waiting past its time limit for a turn", () => {
     ["several data sources", "a place to combine", severalSources, placeToCombine],
   ] as const)("is answered, over %s, after waiting for %s", async (_, __, query, turn) => {
     const giveBack = await turn.take();
-    const run = start(world.clients.builder, query());
+    const run = startRun(world, world.clients.builder, query());
     await waitFor(turn.waiting, "the run to wait for its turn");
     await outlast(1.5);
     // Still waiting: its time did not run out while it waited.
@@ -222,7 +158,7 @@ describe("a run waiting past its time limit for a turn", () => {
     // Held as its inputs load, so the room is taken before the answer asks: all but what the
     // inputs' values hold, which they give back once loaded.
     const loading = holdAt({ at: "load" });
-    const run = start(world.clients.builder, severalSources());
+    const run = startRun(world, world.clients.builder, severalSources());
     await loading.reached;
     const room = await memory.reserve("someone", limits.heldResultBytes - memory.held, never);
     const giveBack = owned(() => room.release());
@@ -243,7 +179,7 @@ describe("a run waiting past its time limit for a turn", () => {
     async (_, query) => {
       const statement = holdAt({ at: "statement", text: /"orders"/ });
       const giveBack = await personsPlace.take();
-      const run = start(world.clients.builder, query());
+      const run = startRun(world, world.clients.builder, query());
       await waitFor(personsPlace.waiting, "the run to wait for its place");
       await outlast(1.5);
       giveBack();
@@ -268,10 +204,10 @@ describe("a run waiting past its time limit for a turn", () => {
       const { executions } = world.server.services.pipeline;
       const giveBack = await personsPlace.take();
       const started = holds.seen.started;
-      const first = start(world.clients.builder, query());
+      const first = startRun(world, world.clients.builder, query());
       await waitFor(personsPlace.waiting, "the first run to wait for its place");
       await outlast(0.6);
-      const late = start(second, query());
+      const late = startRun(world, second, query());
       await waitFor(
         () => executions.waiters === 2 + inputs(query),
         "the second run to join the first's execution",
@@ -297,7 +233,7 @@ describe("a run waiting past its time limit for a turn", () => {
     const started = holds.seen.started;
     const leaving = [new AbortController(), new AbortController(), new AbortController()];
     const runs = [world.clients.builder, second, third].map((who, at) =>
-      start(who, query(), leaving[at]?.signal),
+      startRun(world, who, query(), leaving[at]?.signal),
     );
     const extra = inputs(query);
     await waitFor(() => executions.waiters === 3 + extra, "the three runs to wait together");
@@ -320,7 +256,7 @@ describe("a run waiting past its time limit for a turn", () => {
 
   it("is refused at its wait's own limit, holding nothing", async () => {
     const giveBack = await personsPlace.take();
-    const run = start(world.clients.builder, oneSource());
+    const run = startRun(world, world.clients.builder, oneSource());
     await waitFor(personsPlace.waiting, "the run to wait for its place");
     // Past `queueWaitMs` it is refused for its turn; its stopped time does not keep it waiting.
     expect(await run).toEqual({ error: "rate-limited" });
@@ -346,9 +282,12 @@ describe("three people on one execution leaving in turn while it works", () => {
     const hold = holdAt(point);
     const stopped = holds.seen.stopped;
     const leaving = [new AbortController(), new AbortController()];
-    const first = start(world.clients.builder, query(), leaving[0]?.signal);
+    const first = startRun(world, world.clients.builder, query(), leaving[0]?.signal);
     await hold.reached;
-    const others = [start(second, query(), leaving[1]?.signal), start(third, query())];
+    const others = [
+      startRun(world, second, query(), leaving[1]?.signal),
+      startRun(world, third, query()),
+    ];
     await waitFor(() => executions.waiters === 3 + extra, "the others to join");
     leaving[0]?.abort();
     await waitFor(() => executions.waiters === 2 + extra, "the first to leave");
@@ -365,7 +304,7 @@ describe("three people on one execution leaving in turn while it works", () => {
 describe("the server stopping", () => {
   it("ends a wait whose time is stopped at once, holding nothing", async () => {
     const giveBack = await personsPlace.take();
-    const run = start(world.clients.builder, severalSources());
+    const run = startRun(world, world.clients.builder, severalSources());
     await waitFor(personsPlace.waiting, "the run to wait for its place");
     await outlast(1.5);
     world.server.services.pipeline.cancel();

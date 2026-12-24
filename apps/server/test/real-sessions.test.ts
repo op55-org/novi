@@ -32,6 +32,7 @@ import {
   watch,
 } from "./support/postgres.ts";
 import { createTestServer, makeGroup, type TestClient, type TestServer } from "./support/server.ts";
+import { sqlStateOf } from "./support/sql-state.ts";
 import { readField, tablesWithFields } from "./support/tables.ts";
 import { inRounds, waitFor } from "./support/waiting.ts";
 
@@ -281,16 +282,6 @@ describe.skipIf(!hasPostgres)(`sync and edits ${ON_REAL_SESSIONS}`, () => {
 });
 
 /** How many deadlocks the database has broken so far. */
-/** The SQLSTATE of an error or of what it wraps (Drizzle wraps the driver's in `cause`). */
-function sqlStateOf(error: unknown): string | undefined {
-  for (let current = error, depth = 0; current && depth < 4; depth++) {
-    if (typeof current !== "object") return undefined;
-    if ("code" in current && typeof current.code === "string") return current.code;
-    current = "cause" in current ? current.cause : undefined;
-  }
-  return undefined;
-}
-
 async function deadlocks(session: TestSession): Promise<number> {
   const [row] = await session.query(
     "select deadlocks::int as n from pg_stat_database where datname = current_database()",

@@ -12,6 +12,7 @@ import { databaseFailure, openPostgresDatabase } from "../src/db/database.ts";
 import { openDataDirectory } from "../src/platform/data-dir.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { POSTGRES_URL } from "./support/cluster.ts";
+import { freePort } from "./support/ports.ts";
 import { hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 
 /**
@@ -37,16 +38,6 @@ async function scratch(): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), "novi-start-"));
   roots.push(dir);
   return dir;
-}
-
-/** A port nothing listens on now. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise<void>((resolve) => probe.close(() => resolve()));
-  if (address === null || typeof address === "string") throw new Error("No port.");
-  return address.port;
 }
 
 /** Runs the server's command with `env`; what it printed, and how it ended. */

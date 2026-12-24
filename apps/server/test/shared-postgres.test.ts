@@ -18,6 +18,7 @@ import {
 } from "./support/cluster.ts";
 import { run } from "./support/cluster-runs.ts";
 import { TestClient } from "./support/server.ts";
+import { sqlStateOf } from "./support/sql-state.ts";
 import { opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
@@ -563,14 +564,4 @@ async function lifetimeAgainstAWrite(at: "before its insert" | "after its insert
       return Number(left?.n);
     },
   };
-}
-
-/** The SQLSTATE of an error or of what it wraps (Drizzle wraps the driver's in `cause`). */
-function sqlStateOf(error: unknown): string | undefined {
-  for (let current = error, depth = 0; current && depth < 4; depth++) {
-    if (typeof current !== "object") return undefined;
-    if ("code" in current && typeof current.code === "string") return current.code;
-    current = "cause" in current ? current.cause : undefined;
-  }
-  return undefined;
 }
