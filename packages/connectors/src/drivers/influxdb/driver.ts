@@ -21,6 +21,7 @@ import {
   emptyStatement,
   errorField,
   invalidSetting,
+  listingCancelled,
   messageOf,
   multipleStatements,
   networkMessage,
@@ -505,9 +506,7 @@ class InfluxdbConnection implements Connection {
       );
       return await readAll(response);
     } catch (error) {
-      if (signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (signal?.aborted) throw listingCancelled();
       if (controller.signal.aborted) throw noAnswer();
       throw this.#translate(error);
     } finally {
@@ -550,9 +549,7 @@ class InfluxdbConnection implements Connection {
     let after = options.after?.name ?? "";
     const deleted = await this.#deletedTables(options.signal);
     while (true) {
-      if (options.signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (options.signal?.aborted) throw listingCancelled();
       const names = await this.#rows(
         `SELECT table_name FROM information_schema.tables
          WHERE table_schema = 'iox' AND table_name > $1

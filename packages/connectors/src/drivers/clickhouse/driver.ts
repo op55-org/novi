@@ -26,6 +26,7 @@ import {
 import {
   errorField,
   invalidSetting,
+  listingCancelled,
   messageOf,
   networkMessage,
   notReadOnly,
@@ -48,11 +49,12 @@ import {
   cutBy,
   RunControl,
   runLabel,
+  stoppedError,
   unconfirmed,
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { checkStatement } from "../../statement-gate.ts";
+import { checkStatement, sqlRequest } from "../../statement-gate.ts";
 import {
   type ConnectContext,
   type Connection,
@@ -382,12 +384,9 @@ class ClickHouseConnection implements Connection {
         );
       case 159:
       case 160:
-        return new NoviError(
-          "query-timeout",
-          "The query took longer than allowed and was stopped. Narrow it with filters, or ask an administrator to raise the time limit.",
-        );
+        return stoppedError("timeout");
       case 394:
-        return new NoviError("query-cancelled", "The query was cancelled.");
+        return stoppedError("cancelled");
       // MEMORY_LIMIT_EXCEEDED, NOT_ENOUGH_SPACE: past what the server gives one query.
       case 241:
       case 243:
@@ -725,9 +724,7 @@ class ClickHouseConnection implements Connection {
       ? [options.after.schema ?? "", options.after.name]
       : ["", ""];
     while (true) {
-      if (options.signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
+      if (options.signal?.aborted) throw listingCancelled();
       const page = await this.#catalogPage(schemas, after);
       if (page.length === 0) return;
       yield page;
@@ -838,17 +835,8 @@ class ClickHouseConnection implements Connection {
   }
 
   async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
-    if (
-      request.kind !== "sql" ||
-      typeof request.text !== "string" ||
-      !Array.isArray(request.params)
-    ) {
-      throw new NoviError("unsupported", "ClickHouse runs SQL statements only.");
-    }
+    const { text, params, kinds } = sqlRequest(request, "ClickHouse");
     checkSession(this.#context.session);
-    const text = request.text;
-    const params = request.params as SqlParam[];
-    const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     checkClauses(
       checkStatement(text, {
         syntax: this.#context.syntax(SQL_LANGUAGE),

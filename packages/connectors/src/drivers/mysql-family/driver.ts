@@ -6,6 +6,7 @@ import {
   databaseDetails,
   errorField,
   invalidSetting,
+  listingCancelled,
   messageOf,
   multipleStatements,
   networkMessage,
@@ -22,11 +23,12 @@ import {
   COMPLETE,
   RunControl,
   runLabel,
+  stoppedError,
   unconfirmed,
   untilStopped,
   waitedOut,
 } from "../../run-control.ts";
-import { checkStatement } from "../../statement-gate.ts";
+import { checkStatement, sqlRequest } from "../../statement-gate.ts";
 import {
   type ConnectContext,
   type Connection,
@@ -39,7 +41,6 @@ import {
   type RunHandle,
   type RunOptions,
   type RunRequest,
-  type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
 import {
@@ -455,10 +456,7 @@ class MysqlFamilyConnection implements Connection {
     const errno = errorField(error, "errno");
     const message = String(errorField(error, "sqlMessage") ?? messageOf(error));
     if (typeof errno === "number" && this.#server.timeoutErrors.includes(errno)) {
-      return new NoviError(
-        "query-timeout",
-        "The query took longer than allowed and was stopped. Narrow it with filters, or ask an administrator to raise the time limit.",
-      );
+      return stoppedError("timeout");
     }
     switch (errno) {
       // ER_DATA_OUT_OF_RANGE: a whole number or a double past its range.
@@ -468,7 +466,7 @@ class MysqlFamilyConnection implements Connection {
       }
       // ER_QUERY_INTERRUPTED: KILL QUERY.
       case 1317:
-        return new NoviError("query-cancelled", "The query was cancelled.");
+        return stoppedError("cancelled");
       // ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION.
       case 1792:
         return notReadOnly();
@@ -642,16 +640,15 @@ class MysqlFamilyConnection implements Connection {
   async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
     const signal = options.signal;
     const session = sessionStatement({}, this.#server.timeLimit(CATALOG_LIMIT_MS));
-    const cancelled = () => new NoviError("query-cancelled", "Reading the tables was cancelled.");
     yield* readCatalog(
       async (sql, values) => {
         // Waiting for a place in the pool ends with the cancel too.
         const connection = await this.#acquire((connecting) =>
-          untilAborted(connecting, signal, cancelled),
+          untilAborted(connecting, signal, listingCancelled),
         );
         if (signal?.aborted) {
           connection.release();
-          throw cancelled();
+          throw listingCancelled();
         }
         let stopped = false;
         let stop = ignore;
@@ -659,7 +656,7 @@ class MysqlFamilyConnection implements Connection {
           stop = () => {
             stopped = true;
             this.#kill(connection, Date.now() + CATALOG_LIMIT_MS, undefined);
-            reject(cancelled());
+            reject(listingCancelled());
           };
         });
         aborted.catch(ignore);
@@ -669,7 +666,7 @@ class MysqlFamilyConnection implements Connection {
           return await Promise.race([aborted, ask(connection, sql, values)]);
         } catch (error) {
           // A statement stopped by the cancel fails as it ends; the cancel is what happened.
-          throw stopped ? cancelled() : this.#translate(error);
+          throw stopped ? listingCancelled() : this.#translate(error);
         } finally {
           signal?.removeEventListener("abort", stop);
           if (!stopped) connection.release();
@@ -683,22 +680,15 @@ class MysqlFamilyConnection implements Connection {
   }
 
   async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
-    if (
-      request.kind !== "sql" ||
-      typeof request.text !== "string" ||
-      !Array.isArray(request.params)
-    ) {
-      throw new NoviError("unsupported", `${this.#server.product} runs SQL statements only.`);
-    }
-    checkStatement(request.text, {
+    const { text: written, params } = sqlRequest(request, this.#server.product);
+    checkStatement(written, {
       syntax: this.#context.syntax(SQL_LANGUAGE),
       reads: READS,
       refusedWords: REFUSED_WORDS,
     });
     // The run's id as a comment, which the server's process list and logs show.
     const label = runLabel(options.runId);
-    const text = `/* ${label} */ ${request.text}`;
-    const params = request.params as SqlParam[];
+    const text = `/* ${label} */ ${written}`;
     const control = new RunControl(options);
     this.#runs.add(control);
     const ended = () => this.#runs.delete(control);
