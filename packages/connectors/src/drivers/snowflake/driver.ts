@@ -169,6 +169,13 @@ interface Settings {
   size: number;
 }
 
+/**
+ * The hosts of accounts, private connections and regions included
+ * (docs.snowflake.com/en/user-guide/admin-account-identifier); China's have
+ * a domain of their own.
+ */
+const SNOWFLAKE_HOST = /\.snowflakecomputing\.(?:com|cn)$/i;
+
 /** What signs in, which a form's lists need, and the rest where it is there. */
 function readSettings(config: FormValue): Settings {
   const account = requiredText(config, "account", "Enter the account identifier.");
@@ -182,6 +189,12 @@ function readSettings(config: FormValue): Settings {
   const host = textSetting(config, "host");
   if (host !== undefined && !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/i.test(host)) {
     throw invalidSetting("Enter the host alone, without https:// or a path.");
+  }
+  // Every request there carries a token that signs in as the user.
+  if (host !== undefined && !SNOWFLAKE_HOST.test(host)) {
+    throw invalidSetting(
+      "Enter a host of Snowflake's: a name that ends in .snowflakecomputing.com, or .snowflakecomputing.cn in China.",
+    );
   }
   return {
     account,

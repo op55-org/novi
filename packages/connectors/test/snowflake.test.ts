@@ -1080,6 +1080,33 @@ describe("reaching Snowflake", () => {
     expect(error.message).toMatch(/host alone/);
   });
 
+  it("sends a token to Snowflake's own hosts only", async () => {
+    const to = (host: string) => snowflakeDriver().connect({ ...SETTINGS, host }, context());
+    for (const host of [
+      "snowflake.example",
+      "snowflakecomputing.com.example",
+      "evilsnowflakecomputing.com",
+      "myorg-myaccount.snowflakecomputing.com.",
+      "snowflakecomputing.com",
+      "10.0.0.7",
+    ]) {
+      const error = await failure(to(host));
+      expect({ host, code: error.code }).toEqual({ host, code: "invalid-request" });
+    }
+    expect((await failure(to("snowflake.example"))).message).toMatch(
+      /ends in \.snowflakecomputing\.com, or \.snowflakecomputing\.cn/,
+    );
+    for (const host of [
+      "myorg-myaccount.privatelink.snowflakecomputing.com",
+      "xy12345.us-west-2.privatelink.snowflakecomputing.com",
+      "xy12345.cn-northwest-1.aws.snowflakecomputing.cn",
+      "MyOrg-MyAccount.SnowflakeComputing.com",
+    ]) {
+      // Reads the settings alone: nothing is sent before a connection is used.
+      open.push(await to(host));
+    }
+  });
+
   it("goes unencrypted only to a stand-in on this machine", async () => {
     await expect(
       snowflakeDriver({ origin: "http://example.com" }).connect(SETTINGS, context()),

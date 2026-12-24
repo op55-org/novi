@@ -952,7 +952,7 @@ in as a user with a key pair; passwords and OAuth are not supported.
 | Warehouse | | The warehouse questions run on. |
 | Database | | A data source reads one database. |
 | Role | The user's default role | The role statements run with. It does not keep two data sources apart: give each a user of its own ([below](#one-user-for-each-reach)). |
-| Host, for a private connection (advanced) | The account's own | For AWS PrivateLink, Azure Private Link, or an account in China: the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. |
+| Host, for a private connection (advanced) | The account's own | For AWS PrivateLink, Azure Private Link, Google Cloud Private Service Connect, or an account in China: the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. Only names under `snowflakecomputing.com` and `snowflakecomputing.cn` are taken, since each request there carries a token that signs in as the user. |
 | CA certificate (PEM) (advanced) | | Only behind a proxy that presents its own certificate. Connections are always encrypted and verified. |
 | Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. A warehouse runs eight at once unless its `MAX_CONCURRENCY_LEVEL` says otherwise, and queues the rest. |
 
