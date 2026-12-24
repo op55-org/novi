@@ -85,7 +85,8 @@ const FORM: FormSpec = {
         {
           kind: "text",
           key: "certificates",
-          label: "Signing certificates",
+          label: "Signing certificate",
+          help: "Two or more while the provider changes from one to the next.",
           placeholder: "-----BEGIN CERTIFICATE-----",
           multiline: true,
           required: true,

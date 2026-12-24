@@ -88,7 +88,7 @@ describe("adding a SAML provider", () => {
     expect(await screen.findByRole("textbox", { name: /^Sign-on address/ })).toBeTruthy();
     expect(valueOf(/^Sign-on address/)).toBe(SAML_METADATA.says.signOnUrl);
     expect(valueOf(/^Issuer/)).toBe(SAML_METADATA.says.issuer);
-    expect(valueOf(/^Signing certificates/)).toBe(CERTIFICATE);
+    expect(valueOf(/^Signing certificate/)).toBe(CERTIFICATE);
     expect(screen.queryByRole("textbox", { name: /^Metadata address/ })).toBeNull();
   });
 
@@ -102,9 +102,9 @@ describe("adding a SAML provider", () => {
     await user.type(field(/^Sign-on address/), SAML_METADATA.says.signOnUrl);
     await user.type(field(/^Issuer/), SAML_METADATA.says.issuer);
     await user.click(screen.getByRole("button", { name: "Add provider" }));
-    expect((await screen.findAllByText("Signing certificates is needed.")).length).toBe(1);
+    expect((await screen.findAllByText("Signing certificate is needed.")).length).toBe(1);
     expect(api.callsTo("POST", /sign-in-providers$/)).toHaveLength(0);
-    await user.click(field(/^Signing certificates/));
+    await user.click(field(/^Signing certificate/));
     await user.paste(`${CERTIFICATE}\n${NEXT_CERTIFICATE}`);
     await user.click(screen.getByRole("button", { name: "Add provider" }));
     await waitFor(() => expect(api.providers.size).toBe(1));
@@ -137,7 +137,7 @@ describe("a SAML provider's page", () => {
     await user.type(field(/^Name/), " SSO");
     held.end();
     // What was read replaces the way it was read; the name typed since is still to be saved.
-    await waitFor(() => expect(valueOf(/^Signing certificates/)).toBe(CERTIFICATE));
+    await waitFor(() => expect(valueOf(/^Signing certificate/)).toBe(CERTIFICATE));
     expect(valueOf(/^Name/)).toBe("Acme SSO");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(patches(api)).toHaveLength(2));

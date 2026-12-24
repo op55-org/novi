@@ -20,7 +20,7 @@
   shot=02-checked
   click=role=button[name="Add provider"]
   expect=role=heading[name="Acme SAML"]
-  expect=role=textbox[name=/^Signing certificates/]
+  expect=role=textbox[name=/^Signing certificate/]
   shot=03-added
 # Who gets in: anyone it signs in gets an account, and someone who has one
 # joins it by their address, which the provider vouches for: SAML has no

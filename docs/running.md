@@ -1683,7 +1683,7 @@ over HTTPS. (Trying it on one machine works over `http` where both are at
 
 **A new certificate.** Novi keeps the certificates it read and does not
 look again. When the provider announces a new one, add it beside the old
-one in **Signing certificates** (up to ten), or read the metadata again
+one in **Signing certificate** (up to ten), or read the metadata again
 once it names both; take the old one out after the change. If the
 provider changed first, sign-ins stop, and **Try it** says so.
 
