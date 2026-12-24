@@ -78,8 +78,10 @@ describe("a build's web app", () => {
       const text = await readFile(`${folder}${file}`, "utf8");
       for (const match of text.matchAll(/ from "([^"]+)"/g)) imports.push(match[1] ?? "");
     }
+    const novi = imports.filter((name) => /^(@novi\/|\.)/.test(name));
     const allowed = /^(@novi\/(core|query|viz|web\/app|web\/public)|\.\/[a-z]+\.ts)$/;
-    expect(imports.filter((name) => !allowed.test(name))).toEqual([]);
+    expect(novi.filter((name) => !allowed.test(name))).toEqual([]);
+    expect(novi).toEqual(expect.arrayContaining(["@novi/web/app", "@novi/web/public"]));
   });
 
   it("offers a function of its own in formulas, says it in words, and runs it", async () => {

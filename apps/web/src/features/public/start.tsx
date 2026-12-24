@@ -2,11 +2,7 @@ import "../../noEval.ts";
 import "@fontsource-variable/atkinson-hyperlegible-next";
 import "../../ui/tokens.css";
 import "../../ui/base.css";
-import {
-  builtinVisualizations,
-  createVisualizationRegistry,
-  type VisualizationRegistry,
-} from "@novi/viz";
+import type { VisualizationRegistry } from "@novi/viz";
 import { createRoot } from "react-dom/client";
 import { adoptStyleNonce } from "../../ui/styleNonce.ts";
 import { PublicView } from "./PublicView.tsx";
@@ -27,12 +23,12 @@ export function startPublicPage(options: StartPublicPageOptions = {}): void {
   const element = document.getElementById("root");
   if (!element) throw new Error("Missing page root.");
   const root = createRoot(element);
-  const visualizations =
-    options.visualizations ?? createVisualizationRegistry(builtinVisualizations());
   let visit = 0;
   function open() {
     const fragment = window.location.hash.slice(1);
-    root.render(<PublicView key={++visit} token={fragment} visualizations={visualizations} />);
+    root.render(
+      <PublicView key={++visit} token={fragment} visualizations={options.visualizations} />,
+    );
   }
   window.addEventListener("hashchange", open);
   open();
