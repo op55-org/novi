@@ -123,7 +123,8 @@ const sizeOf = (rows: Held["rows"]): number =>
 /** The port a server listens at. */
 function portOf(server: https.Server | undefined): number {
   const address = server?.address();
-  if (typeof address !== "object" || address === null) throw new Error("The stand-in is not started.");
+  if (typeof address !== "object" || address === null)
+    throw new Error("The stand-in is not started.");
   return address.port;
 }
 

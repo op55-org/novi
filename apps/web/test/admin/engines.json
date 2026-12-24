@@ -879,6 +879,7 @@
               "key": "caCertificate",
               "kind": "secret",
               "multiline": true,
+              "certificates": true,
               "label": "CA certificate (PEM)",
               "advanced": true
             },
