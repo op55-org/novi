@@ -135,7 +135,7 @@ describe("the numbers the arrows go between", () => {
   });
 
   it("are else the first two of one kind", async () => {
-    const money = { semanticType: "currency" };
+    const money = { semanticType: "currency" } as const;
     const settings = await picked(
       number("orders", "Orders"),
       number("east", "East", money),
