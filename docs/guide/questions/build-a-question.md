@@ -9,15 +9,16 @@ follows every change. **Undo** and **Redo** go back and forth.
 ## Start from data
 
 **New**, then **Question** lists what you may ask about: the tables you
-used lately, saved questions, then every table by data source. Type to
+used lately, every table by data source, then saved questions. Type to
 search. **Browse data**, in the sidebar, lists the tables too, and one
 click there starts a question. The rows it says a table has are the
 database's own estimate.
 
 ## Add to it
 
-The words at the end of a phrase, such as **group by**, add the most common
-parts. **add**, at the end of the sentence, lists them all.
+Quiet words in the sentence, such as **group by**, add the most common
+parts. **add**, at its end, lists them all. On a phone, all are under
+**add**.
 
 | Part | What it does | Example |
 | --- | --- | --- |

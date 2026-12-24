@@ -37,7 +37,7 @@ Open the menu at a card's corner while you edit.
 | --- | --- |
 | **Change title** | Names the card here, and leaves the question's name. |
 | **Change visualization** | Draws it differently here, and leaves the question. |
-| **Edit question** | Opens the question itself. |
+| **Edit question** | Opens a question made for this dashboard, to change it. A saved question is changed on its own page. |
 | **Replace question** | Puts another in its place. |
 | **Duplicate**, **Remove** | Copies the card, or takes it off. **Remove** leaves a saved question where it is saved. |
 
