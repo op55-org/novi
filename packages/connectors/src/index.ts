@@ -1,3 +1,5 @@
+export { trustedBeside } from "./authorities.ts";
+export { certificatesProblem } from "./certificates.ts";
 export {
   type Collected,
   type CollectedColumn,

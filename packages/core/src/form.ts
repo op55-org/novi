@@ -131,7 +131,16 @@ export const formControlSchema = z.discriminatedUnion("kind", [
    * A secret: a password, a key, a certificate. Stored encrypted, never sent
    * back; the form shows whether one is set and offers to replace it.
    */
-  z.strictObject({ ...controlBase, kind: z.literal("secret"), multiline: z.boolean().optional() }),
+  z.strictObject({
+    ...controlBase,
+    kind: z.literal("secret"),
+    multiline: z.boolean().optional(),
+    /**
+     * Certificates in PEM, and nothing else: the server refuses any other
+     * text, a private key above all, before it is stored.
+     */
+    certificates: z.boolean().optional(),
+  }),
   z.strictObject({
     ...controlBase,
     kind: z.literal("number"),

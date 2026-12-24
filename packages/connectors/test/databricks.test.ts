@@ -211,6 +211,36 @@ describe("Databricks' connection form", () => {
     }
   });
 
+  it("takes certificates alone as the authority to trust, and shows nothing else it was given", async () => {
+    const { cert, key } = standin.certificate;
+    const body = key.split("\n")[1] ?? "";
+    expect(body.length).toBeGreaterThan(40);
+    // The server holds what is sent to it to the same before it stores it (`checkFormValue`).
+    const control = controls.find((each) => each.key === "caCertificate");
+    expect(control).toMatchObject({ kind: "secret", certificates: true });
+    const cases: [string, RegExp][] = [
+      [key, /holds a private key/],
+      [`${cert}${key}`, /holds a private key/],
+      // Without its marks a key is still nothing a certificate may be beside.
+      [`${cert}\n${body}`, /certificates in PEM format and nothing else/],
+      [body, /certificates in PEM format and nothing else/],
+      ["ca.pem", /certificates in PEM format and nothing else/],
+      [cert.replace(/(?:.+\n){4}(?=-----END)/, ""), /cannot read: it may have been cut short/],
+    ];
+    for (const [caCertificate, message] of cases) {
+      const error = await failure(connect({ caCertificate }));
+      expect(error).toMatchObject({
+        code: "invalid-request",
+        message: expect.stringMatching(message),
+      });
+      expect(JSON.stringify([error.message, error.details])).not.toContain(body);
+    }
+    expect(standin.requests).toEqual([]);
+    // Several, however a file of them ends its lines.
+    const several = `${cert}\n${cert}`.replaceAll("\n", "\r\n");
+    expect((await rowsOf(await connect({ caCertificate: several }))).rows).toEqual([[1]]);
+  });
+
   it("refuses settings that cannot be right, before anything is sent", async () => {
     const cases: [FormValue, RegExp][] = [
       [{ host: "" }, /address of the Databricks workspace/],

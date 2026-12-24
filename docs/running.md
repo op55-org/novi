@@ -956,7 +956,7 @@ documentation, and tested against a stand-in for its API. A SQL warehouse
 | Access token | | With the second. |
 | Catalogs, one a line (advanced) | Every catalog the account may see, but `system` and `samples` | The catalogs whose tables are listed. Name `samples` here to try Databricks' example data. |
 | Read results from (advanced) | Cloud storage | Where a question's result is fetched from (below): the cloud storage Databricks leaves it in, or the workspace, which hands over at most 25 MB of one. |
-| CA certificate (PEM) (advanced) | | Only where a proxy inspects encrypted traffic: its authority's certificate, trusted besides the public ones, for the workspace and the storage. |
+| CA certificate (PEM) (advanced) | | Only where a proxy inspects encrypted traffic: its authority's certificate, for the workspace and the storage. It is trusted besides the public ones and those the server was started with (`NODE_EXTRA_CA_CERTS`, `--use-system-ca`), so where one of these has it, leave this empty. Certificates only: text that holds a private key, or anything else, is refused and not stored. |
 | Connections at most (advanced) | 10 | How many statements each of Novi's servers runs on the warehouse at once. |
 
 The connection is always encrypted and verified: it carries a credential.

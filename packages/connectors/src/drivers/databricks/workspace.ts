@@ -1,8 +1,8 @@
 import type http from "node:http";
 import https from "node:https";
 import type { Readable } from "node:stream";
-import { rootCertificates } from "node:tls";
 import { NoviError } from "@novi/core";
+import { trustedBeside } from "../../authorities.ts";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
@@ -34,7 +34,7 @@ export interface WorkspaceSettings {
   host: string;
   port: number;
   credentials: Credentials;
-  /** An authority to trust beside those Node trusts (PEM). */
+  /** An authority to trust beside the usual ones (PEM). */
   ca: string | undefined;
   /** Connections at most. */
   size: number;
@@ -137,7 +137,7 @@ export class Workspace {
         {
           port: settings.port,
           tls: "verify",
-          ca: settings.ca === undefined ? undefined : [...rootCertificates, settings.ca].join("\n"),
+          ca: settings.ca === undefined ? undefined : trustedBeside(settings.ca).join("\n"),
           size,
           idleMs: IDLE_SOCKET_MS,
         },

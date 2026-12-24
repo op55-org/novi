@@ -8,6 +8,7 @@ import {
 } from "@novi/core";
 import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
 import {
+  certificatesSetting,
   choiceSetting,
   integerSetting,
   requiredText,
@@ -95,6 +96,8 @@ const WAITING =
 const STARTING =
   "The SQL warehouse is still starting, which can take a few minutes. Novi has asked it to: try again shortly.";
 
+const CA_LABEL = "CA certificate (PEM)";
+
 /** The connection form. What its settings mean is in "Connecting data sources" in docs/running.md. */
 const FORM: FormSpec = {
   sections: [
@@ -176,7 +179,8 @@ const FORM: FormSpec = {
           key: "caCertificate",
           kind: "secret",
           multiline: true,
-          label: "CA certificate (PEM)",
+          certificates: true,
+          label: CA_LABEL,
           advanced: true,
         },
         {
@@ -260,7 +264,7 @@ function readSettings(config: FormValue): Settings {
   return {
     ...readHost(config),
     credentials: readCredentials(config),
-    ca: textSetting(config, "caCertificate"),
+    ca: certificatesSetting(config, "caCertificate", CA_LABEL),
     size: integerSetting(config, "maxConnections", STATEMENTS_AT_ONCE, {
       min: 1,
       max: 50,
@@ -566,7 +570,10 @@ class DatabricksConnection implements Connection {
           }
           const written = readRow(row, columns.length);
           // A missing one says no time.
-          if (!inUtc && instants.some((index) => written[index] != null && !zoned(written[index]))) {
+          if (
+            !inUtc &&
+            instants.some((index) => written[index] != null && !zoned(written[index]))
+          ) {
             await untilAborted(this.#showsUtc(), controller.signal);
             inUtc = true;
           }

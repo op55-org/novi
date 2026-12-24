@@ -18,6 +18,7 @@ export {
   valueBytes,
 } from "./batch-bytes.ts";
 export {
+  certificatesSetting,
   choiceSetting,
   integerSetting,
   requiredText,

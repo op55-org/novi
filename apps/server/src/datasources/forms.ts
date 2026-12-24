@@ -1,3 +1,4 @@
+import { certificatesProblem } from "@novi/connectors";
 import {
   type FormControl,
   type FormSpec,
@@ -10,8 +11,8 @@ import {
 /**
  * Checking a connection form's value against the driver's `FormSpec`
  * before it is stored or used: no unknown keys, each value of its control's
- * kind and within its bounds, and every required control that is shown
- * given a value.
+ * kind and within its bounds, certificates that are certificates and hold no
+ * private key, and every required control that is shown given a value.
  */
 
 function controls(spec: FormSpec): FormControl[] {
@@ -29,6 +30,10 @@ function checkControl(control: FormControl, raw: Json): void {
     case "secret":
       if (typeof raw !== "string") throw invalid(`${label} must be text.`, control.key);
       if (raw.length > 100_000) throw invalid(`${label} is too long.`, control.key);
+      if (control.kind === "secret" && control.certificates === true) {
+        const problem = certificatesProblem(raw, label);
+        if (problem !== null) throw invalid(problem, control.key);
+      }
       return;
     case "number":
       if (typeof raw !== "number" || !Number.isFinite(raw))
