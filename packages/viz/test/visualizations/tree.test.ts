@@ -82,7 +82,8 @@ function clicked(drawing: ChartDrawing, result: ResultSet, row: number) {
 const at = (drawing: ChartDrawing, name: string) => {
   const path = drawing.marks.groups?.table;
   const texts = said(drawing);
-  if (path === undefined || texts.length !== path.length) throw new Error("not every group is said");
+  if (path === undefined || texts.length !== path.length)
+    throw new Error("not every group is said");
   return texts.findIndex((text) => text.startsWith(`${name} |`));
 };
 
@@ -142,14 +143,21 @@ describe("a tree's groups", () => {
   it("past the most drawn are in the group around them alone, which keeps its sum", async () => {
     const count = MOST_LEAVES + 2;
     const result = sales(
-      Array.from({ length: count }, (_, row) => ["North", `City ${row % 2}`, `Shop ${row}`, row + 1]),
+      Array.from({ length: count }, (_, row) => [
+        "North",
+        `City ${row % 2}`,
+        `Shop ${row}`,
+        row + 1,
+      ]),
     );
     const { drawn, drawing } = await chart(result);
     expect(noticeTexts(drawn.notices)).toEqual([
       `2 rows are drawn in their group alone: their Shop is not among the ${MOST_LEAVES} largest.`,
     ]);
     const texts = said(drawing);
-    expect(texts).toContain(`North | Sales: ${((count * (count + 1)) / 2).toLocaleString("en-US")}`);
+    expect(texts).toContain(
+      `North | Sales: ${((count * (count + 1)) / 2).toLocaleString("en-US")}`,
+    );
     expect(texts.some((text) => text.startsWith("North / City 0 / Shop 0 |"))).toBe(false);
     expect(texts.some((text) => text.startsWith("North / City 0 / Shop 2 |"))).toBe(true);
   });

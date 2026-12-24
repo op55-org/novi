@@ -5249,8 +5249,9 @@ fifty things at most.
   still add up all their rows, and a notice says how many rows are drawn
   there alone.
 - Names stand beside their points in room kept at both sides, cut short
-  where it is too narrow, and left out where two would meet; the tooltip
-  writes each whole, with the names that lead to it.
+  where it is too narrow, and left out where two would meet or under four
+  letters would be left; the tooltip writes each whole, with the names that
+  lead to it.
 - A click on a group stands for the values that lead to it; on the point
   of all, for nothing.
 - It is offered under a treemap for groupings one inside the other, and

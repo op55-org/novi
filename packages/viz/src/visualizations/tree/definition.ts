@@ -17,7 +17,9 @@ import { fit, misfit, nestedNames, shapeOf } from "../../suitability.ts";
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
   const shape = shapeOf(columns, stats);
   if (shape.names.length < 2) {
-    return misfit("Needs two groupings of names, one inside the other, such as category and product.");
+    return misfit(
+      "Needs two groupings of names, one inside the other, such as category and product.",
+    );
   }
   if (!shape.summary) return fit(0.05);
   return fit(nestedNames(columns, stats) === undefined ? 0.09 : 0.29);

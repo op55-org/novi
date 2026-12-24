@@ -85,9 +85,7 @@ export function branchesOf(
 export function foldSmallest(root: Branch, levels: number, most: number): number {
   const inner = walk(root).filter((branch) => branch.keys.length === levels);
   if (inner.length <= most) return 0;
-  const small = new Set(
-    [...inner].sort((a, b) => compareDigits(b.total, a.total)).slice(most),
-  );
+  const small = new Set([...inner].sort((a, b) => compareDigits(b.total, a.total)).slice(most));
   let rows = 0;
   for (const branch of small) {
     rows += branch.rows.length;
@@ -117,7 +115,8 @@ export function placeBranches(root: Branch): { leaves: number; columns: number }
     for (const child of branch.children) place(child, depth + 1);
     const first = branch.children[0];
     const last = branch.children.at(-1);
-    branch.place = first === undefined || last === undefined ? leaves++ : (first.place + last.place) / 2;
+    branch.place =
+      first === undefined || last === undefined ? leaves++ : (first.place + last.place) / 2;
   };
   place(root, 0);
   return { leaves, columns };
