@@ -125,7 +125,10 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
     const days = Float64Array.from({ length: input.table.length }, (_, row) =>
       kept[row] ? startOf(times[row] ?? Number.NaN, "day", zone) : Number.NaN,
     );
-    const last = days.reduce((late, day) => (day > late ? day : late), Number.NEGATIVE_INFINITY);
+    const last = days.reduce(
+      (late, day) => (Number.isNaN(day) ? late : Math.max(late, day)),
+      Number.NEGATIVE_INFINITY,
+    );
     // Weeks or months with no room are the earliest, left out and said.
     if (Number.isFinite(last)) {
       const from =

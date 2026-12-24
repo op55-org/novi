@@ -234,14 +234,14 @@ function sortedBy({ spec, table, info }: DataMark, result: ResultSet): SortedBy 
 function keysByValue(
   result: ResultSet,
   field: string,
-  { value: valueOf, adds }: SortedBy,
+  { value: valueAt, adds }: SortedBy,
   falling: boolean,
 ): string[] {
   const totals = new Map<string, number>();
   for (const key of keysInOrder(result, field)) totals.set(key, Number.NEGATIVE_INFINITY);
   for (let row = 0; row < result.rowCount; row++) {
     const key = keyOf(rowValue(result, field, row));
-    const value = valueOf(row);
+    const value = valueAt(row);
     if (value === undefined) continue;
     const before = totals.get(key) ?? Number.NEGATIVE_INFINITY;
     totals.set(

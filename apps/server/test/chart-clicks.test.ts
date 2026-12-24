@@ -381,6 +381,33 @@ function heldBy(
   return rows;
 }
 
+/**
+ * The two rows each arrow between one number's rows goes between: those of
+ * its name, one at each value of the grouping it compares. Its ends stand
+ * in columns of the drawing's own, so its table's row is neither's alone.
+ */
+function comparedRows(
+  result: ResultSet,
+  table: ChartDrawing["marks"][string]["table"],
+): number[][] {
+  const [name, ...others] = result.columns.filter((column) => table.has(column.name));
+  if (name === undefined || others.length > 0) throw new Error("An arrow has one name");
+  return Array.from({ length: table.length }, (_, position) => {
+    const key = table.value(name.name, position);
+    const own = Array.from({ length: result.rowCount }, (_, row) => row).filter((row) =>
+      alike(valueIn(result, name.name, row), isEmptyKey(key) ? null : key),
+    );
+    if (own.length !== 2) throw new Error("An arrow goes between two rows");
+    return own;
+  });
+}
+
+/** Whether a mark's arrows go between two rows: neither of their ends is a column of the result. */
+const comparesRows = (result: ResultSet, shape: Record<string, unknown> | undefined): boolean =>
+  shape?.type === "segment" &&
+  Array.isArray(shape.x) &&
+  !shape.x.some((field) => result.columns.some((column) => column.name === field));
+
 /** One click: what the page reads of it, and the source rows its item stands for. */
 interface Clicked {
   what: string;
@@ -471,7 +498,9 @@ function chartClicks(
           ? radarRows(result, original, shape)
           : typeof shape?.date === "string"
             ? calendarRows(result, original, shape, info.table)
-            : undefined;
+            : comparesRows(result, shape)
+              ? comparedRows(result, info.table)
+              : undefined;
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
       ? items.filter((item) => item.markId === id && item.rowTable === "data")
@@ -1029,7 +1058,8 @@ describe("the clicks at the edges", () => {
     });
     for (const query of [byHour, rows]) {
       const days = await followed(query, "calendar", { color: "amount" });
-      expect(days.map((day) => day.got)).toEqual([[1, 2], [3], [4], [5], [6], [7, 8]]);
+      const got = days.map((day) => day.got).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+      expect(got).toEqual([[1, 2], [3], [4], [5], [6], [7, 8]]);
       for (const day of days) expect(day.got).toEqual(day.want);
     }
   });

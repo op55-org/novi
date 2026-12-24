@@ -210,7 +210,8 @@ export function columnsTold(drawing: Drawing, result: ResultSet): string[] {
     if (compared) return [compared.measure, compared.by, compared.name];
     const own = [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y")].filter((name) => !names.has(name));
     if (own.length === 0) return [];
-    const labels = new Set(own.map(labelled).filter((label) => label !== undefined));
+    const labels = new Set(own.map(labelled));
+    labels.delete(undefined);
     return [
       ...tooltipFields(spec, ["heading", "content"]),
       ...tooltipFields(spec, ["fields"]).filter((name) => labels.has(labelled(name))),
