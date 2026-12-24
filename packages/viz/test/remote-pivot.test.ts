@@ -1,4 +1,4 @@
-import type { ViewWindowAnswer } from "@novi/core";
+import { pivotColumns, type ViewWindowAnswer } from "@novi/core";
 import { createPivotGridModel } from "herceg/grid/pivot";
 import type { GridPivotSort } from "herceg/grid/remote";
 import { describe, expect, it, vi } from "vitest";
@@ -6,7 +6,12 @@ import { clickedValues } from "../src/click.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import { pivotCellClick, pivotModelOptions } from "../src/grid.ts";
 import { remotePivotModelOptions, tableSource } from "../src/remote.ts";
-import { pivotAggregates, ReadingPivotModel, remotePivotClick } from "../src/remote-pivot.ts";
+import {
+  PivotHeadingMismatch,
+  pivotAggregates,
+  ReadingPivotModel,
+  remotePivotClick,
+} from "../src/remote-pivot.ts";
 import { toHercegTable } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 import { draw } from "./helpers.ts";
@@ -371,14 +376,19 @@ it("leaves several blank beside custom missing text, a value and an absent cell"
   }
 });
 
-function reading(data: FixtureRow[], change?: (answer: ViewWindowAnswer) => void) {
+/** A pivot's source over the fixture, a row at a time, telling `answered` of each answer before it is read. */
+function reading(
+  data: FixtureRow[],
+  answered?: (answer: ViewWindowAnswer, part: string) => void,
+  maxKeys = 64,
+) {
   const { columns } = makeResult([down, across, amount], []);
   const server = new WindowsFixture({ columns, rows: data });
   const source = tableSource({
     columns,
     read: async (ask) => {
       const answer = server.answer(ask);
-      if (ask.window.part === "pivot") change?.(answer);
+      answered?.(answer, ask.window.part);
       return answer;
     },
   });
@@ -403,6 +413,7 @@ function reading(data: FixtureRow[], change?: (answer: ViewWindowAnswer) => void
             across: "across",
             aggregate: [{ op: "sum", field: "amount", as: "amount" }],
             totals: true,
+            maxKeys,
             sort,
           },
         },
@@ -427,6 +438,116 @@ it.each([
   server.rows.push(added);
   await expect(page(first.snapshot, offset)).rejects.toMatchObject({ code: "snapshot-expired" });
 });
+
+describe("the records a pivot's opening counted", () => {
+  const record = (down: string, across: string | null, amount: number | null = 1) => ({
+    down,
+    across,
+    amount,
+  });
+  /** The first page, the data changed to `then` between the headings and the totals. */
+  const opened = (first: FixtureRow[], then: FixtureRow[], maxKeys?: number) => {
+    const { page, server } = reading(
+      first,
+      (_, part) => {
+        if (part === "across") server.rows = then;
+      },
+      maxKeys,
+    );
+    return { first: page(null, 0), server };
+  };
+  it.each([
+    [
+      "a heading is replaced, the headings, groups and records the same in number",
+      [record("A", "East"), record("B", "West", 2)],
+      [record("A", "East"), record("B", "North", 2)],
+      undefined,
+    ],
+    [
+      "a heading is gone, though others are left out",
+      [record("A", "East"), record("B", "West"), record("C", "Yak"), record("D", "Zed")],
+      [record("A", "Xu"), record("B", "West"), record("C", "Yak"), record("D", "Zed")],
+      2,
+    ],
+  ])("refuses a totals row where %s", async (_, before, after, maxKeys) => {
+    const { first, server } = opened(before, after, maxKeys);
+    await expect(first).rejects.toBeInstanceOf(PivotHeadingMismatch);
+    // The contradiction is the totals' own. No page of rows is asked.
+    expect(server.asked.map((a) => a.window.part)).toEqual(["across", "totals"]);
+  });
+  it("refuses a totals row that counts more records under the headings than there are", async () => {
+    const { page } = reading(initial, (answer, part) => {
+      const at = answer.result.columns.findIndex((c) => c.name === pivotColumns.count(0));
+      if (part === "totals") answer.result.data[at] = [3];
+    });
+    await expect(page(null, 0)).rejects.toBeInstanceOf(PivotHeadingMismatch);
+  });
+  it.each([
+    ["headings past the bound", [record("A", "East"), record("A", "West"), record("B", "Zed")], 2],
+    ["a missing heading", [record("A", null), record("A", "West")], undefined],
+    ["no value at all", [record("A", "East", null), record("B", "West", null)], undefined],
+    ["a heading without a value", [record("A", "East"), record("B", "West", null)], undefined],
+  ])("draws a totals row over %s", async (_, rows, maxKeys) => {
+    const first = await opened(rows, rows, maxKeys).first;
+    const total = (records: FixtureRow[]) => {
+      const values = records.flatMap((row) => (typeof row.amount === "number" ? row.amount : []));
+      return [values.length ? values.reduce((a, b) => a + b, 0) : null];
+    };
+    expect(first.columnTotals).toEqual(
+      first.across.map((key) => total(rows.filter((row) => row.across === key))),
+    );
+    expect(first.grandTotal).toEqual(total(rows));
+  });
+
+  it.each([
+    [
+      "more records than the other groups leave room for",
+      [record("A", "East"), record("B", "West", 2)],
+      [record("A", "East"), record("B", "West", 2), record("B", "West", 2)],
+    ],
+    [
+      "more records under a heading than it had in all",
+      [record("A", "East"), record("B", "West"), ...Array(5).fill(record("C", "East"))],
+      [
+        record("A", "East"),
+        record("B", "West"),
+        record("B", "West"),
+        ...Array(5).fill(record("C", "East")),
+      ],
+    ],
+    [
+      "a record under a heading the reading does not have",
+      [record("A", "East"), record("B", "West")],
+      [record("A", "East"), record("B", "North")],
+    ],
+    [
+      "an end that comes short",
+      [record("A", "East"), record("B", "East")],
+      [record("A", "East")],
+    ],
+    [
+      "an end that comes long",
+      [record("A", "East"), record("B", "East")],
+      [record("A", "East"), record("B", "East"), record("C", "East")],
+    ],
+  ])("ends the reading on a continued page that shows %s", async (_, before, after) => {
+    const { page, server } = reading(before);
+    const first = await page(null, 0);
+    server.rows = after;
+    await expect(page(first.snapshot, 1)).rejects.toMatchObject({ code: "snapshot-expired" });
+    // Read from the place after the first page, so without a count of the whole answer.
+    expect(server.asked.at(-1)).toMatchObject({ placeAt: 1, window: { part: "pivot", skip: 0 } });
+  });
+  it("reads a continued page on where only a measure changed", async () => {
+    const { page, server } = reading([record("A", "East"), record("B", "West", 2)]);
+    const first = await page(null, 0);
+    server.rows = [record("A", "East"), record("B", "West", 50)];
+    const next = await page(first.snapshot, 1);
+    expect(next.rows[0]?.cells).toEqual([null, [50]]);
+    expect(next.grandTotal).toEqual([3]);
+  });
+});
+
 it("ends a reading before using two headings returned as the same key", async () => {
   const { columns } = makeResult([down, across, amount], []);
   const server = new WindowsFixture({
@@ -473,8 +594,8 @@ it("keeps a returned pivot page when the next place is too long", async () => {
   const reason = "The key is too long. Filter the table.";
   const { page } = reading(
     [{ ...initial[0], down: "A".repeat(4000), across: "East", amount: 1 }, initial[1] ?? {}],
-    (answer) => {
-      if (answer.more) {
+    (answer, part) => {
+      if (part === "pivot" && answer.more) {
         answer.stop = reason;
         answer.next = null;
       }

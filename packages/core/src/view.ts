@@ -260,6 +260,7 @@ export const pivotColumns = {
   members: "__members",
   /** Whether the non-missing inputs disagree. */
   several: (key: number, measure: number) => `__s${key}_${measure}`,
+  /** Records under a heading, whatever their measures: this group's, or beside a totals row every one. */
   count: (key: number) => `__n${key}`,
   cell: (key: number, measure: number) => `__c${key}_${measure}`,
   total: (measure: number) => `__t${measure}`,

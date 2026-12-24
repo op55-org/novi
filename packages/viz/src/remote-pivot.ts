@@ -35,6 +35,8 @@ export interface PivotReading {
   across: Key[];
   list: { total: number; places: Map<number, string> };
   totals: ResultSet;
+  /** Records under each heading, where the reading has a totals row to say so. */
+  headings: bigint[] | undefined;
   /** Low two bits are membership capped at two. One bit per measure marks disagreement. */
   counts: Map<number, Uint8Array>;
   count: number;
@@ -79,7 +81,15 @@ function keyOf(schema: GridSchema, field: string, value: ViewGroupValue): Key {
   return Number(value);
 }
 
-/** Open the two axes of one reading, fetching its counts and requested totals once. */
+/**
+ * Open the two axes of one reading, fetching its counts and requested
+ * totals once. The keys across come from a statement before the totals,
+ * so one can be gone, or another come, in between. A totals row then
+ * holds records under no heading shown. The statement that makes the row
+ * also counts the records under each heading, and its counts must add up.
+ * They are counts of records, never of a measure's values. A record whose
+ * measure is missing is still under its heading.
+ */
 export async function openPivot(
   pivot: ViewPivot,
   schema: GridSchema,
@@ -123,20 +133,47 @@ export async function openPivot(
     keys.length > acrossCount
   )
     changed();
+  const records = count(read(0, names.records));
+  const headings = pivot.totals.row
+    ? keys.map((_, i) => count(read(0, names.count(i))))
+    : undefined;
+  if (headings) {
+    // Every heading, shown or left out, holds a record at least.
+    const omitted = BigInt(acrossCount - keys.length);
+    const shown = headings.reduce((sum, each) => sum + each, 0n);
+    if (
+      headings.includes(0n) ||
+      shown + omitted > records ||
+      (omitted === 0n && shown !== records)
+    )
+      throw new PivotHeadingMismatch();
+  }
   return {
     pivot,
     schema,
     keys,
     across,
     totals,
+    headings,
     list: { total, places: new Map() },
     counts: new Map(),
     count: total,
-    records: count(read(0, names.records)),
+    records,
   };
 }
 
-/** Verify each window, including those crossed in a jump and those past the counted end. */
+/**
+ * Verify each window, including those crossed in a jump and those past the
+ * counted end. A page read from a place by the key down narrows its input,
+ * so it carries no count of the whole answer. What it holds is still
+ * bounded by the opening's counts, each group it does not hold having a
+ * record at least and each heading no more than its own.
+ *
+ * This finds a page that cannot be of the answer that was counted. It does
+ * not find every change. A record added is not seen while the groups off
+ * the page leave room for it, nor one added as another is removed, nor a
+ * measure that changed under the same keys.
+ */
 export function checkPivotPage(
   held: PivotReading,
   answer: ViewWindowAnswer,
@@ -156,13 +193,22 @@ export function checkPivotPage(
   )
     changed();
   const all = Number(readRow(held.totals)(0, names.across)) === held.keys.length;
+  const under = held.keys.map(() => 0n);
+  let records = 0n;
   for (let row = 0; row < result.rowCount; row++) {
     const members = count(read(row, names.members));
     let shown = 0n;
-    for (let i = 0; i < held.keys.length; i++) shown += count(read(row, names.count(i)));
+    for (let i = 0; i < under.length; i++) {
+      const cell = count(read(row, names.count(i)));
+      shown += cell;
+      under[i] = (under[i] ?? 0n) + cell;
+    }
     if (!members) changed();
     if (shown > members || (all && shown !== members)) throw new PivotHeadingMismatch();
+    records += members;
   }
+  if (records + BigInt(held.count - result.rowCount) > held.records) changed();
+  if (held.headings?.some((most, i) => (under[i] ?? 0n) > most)) changed();
 }
 
 /** The flags for a loaded cell. An evicted block cannot establish a single record. */

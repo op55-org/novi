@@ -886,7 +886,9 @@ describe("the queries of a pivot", () => {
         "__rows",
         "__across",
         "__records",
+        "__n0",
         "__c0_0",
+        "__n1",
         "__c1_0",
         "__t0",
       ]);

@@ -310,7 +310,7 @@ export class WindowsFixture {
         ? []
         : [...keys.keys(), ...(pivot.totals.columns ? [-1] : [])];
     for (const i of indexes) {
-      if (i >= 0 && !summary) names.push(this.#number(pivotColumns.count(i)));
+      if (i >= 0) names.push(this.#number(pivotColumns.count(i)));
       for (const [j, each] of pivot.aggregates.entries()) {
         names.push({
           ...this.#aggregated(each),
@@ -360,7 +360,7 @@ export class WindowsFixture {
       ...indexes.flatMap((i) => {
         const group = members(groupRows, i);
         return [
-          ...(i >= 0 && !summary ? [group.length] : []),
+          ...(i >= 0 ? [group.length] : []),
           ...pivot.aggregates.flatMap((each) => {
             const { value, several } = cell(each, group);
             return i >= 0 && each.of.kind === "column" && each.of.function === "only"
@@ -378,13 +378,14 @@ export class WindowsFixture {
             .slice(start, start + limit)
             .map(([key, group]) => draw(key, group));
     const more = !summary && start + limit < (heading ? labels.length : grouped.size);
-    const next = more ? place(start + limit) : null;
+    // The last heading within the bound has no place after it, even where more are left out.
+    const full = heading && keys.length + kept.length === pivot.maxKeys;
+    const next = more && !full ? place(start + limit) : null;
     if (heading) {
       const read = [...keys, ...kept.map((row) => row[0])];
-      const continues = more && read.length < pivot.maxKeys;
       this.#pivots.set(
         readingId,
-        JSON.stringify([pivotShape(pivot), read, continues ? next : null, continues]),
+        JSON.stringify([pivotShape(pivot), read, next, next !== null]),
       );
     }
     return { reading, result: this.#result(names, kept, more), next, more };

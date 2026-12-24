@@ -1156,7 +1156,7 @@ function pivotQuery(subject: WindowSubject, pivot: ViewPivot): WindowQuery | Vie
     for (const [index, key] of window.keys.entries()) {
       const condition = matches(key);
       if (!condition) return null;
-      if (!summary) add(names.count(index), call("count-if", [condition]));
+      add(names.count(index), call("count-if", [condition]));
       for (const [i, each] of pivot.aggregates.entries())
         measure(names.cell(index, i), each, condition, names.several(index, i));
     }
