@@ -13,17 +13,8 @@
               "placeholder": "https://login.example.com",
               "required": true
             },
-            {
-              "kind": "text",
-              "key": "clientId",
-              "label": "Client ID",
-              "required": true
-            },
-            {
-              "kind": "secret",
-              "key": "clientSecret",
-              "label": "Client secret"
-            },
+            { "kind": "text", "key": "clientId", "label": "Client ID", "required": true },
+            { "kind": "secret", "key": "clientSecret", "label": "Client secret" },
             {
               "kind": "text",
               "key": "scopes",
@@ -36,10 +27,7 @@
       ]
     },
     "registration": [
-      {
-        "label": "Callback address",
-        "value": "https://novi.example.com/auth/oidc/callback"
-      }
+      { "label": "Callback address", "value": "https://novi.example.com/auth/oidc/callback" }
     ],
     "identifies": ["issuer", "clientId"]
   },
@@ -55,18 +43,9 @@
               "key": "source",
               "label": "Provider's settings",
               "options": [
-                {
-                  "value": "address",
-                  "label": "Read its metadata at an address"
-                },
-                {
-                  "value": "document",
-                  "label": "Read its metadata, pasted"
-                },
-                {
-                  "value": "entered",
-                  "label": "As entered here"
-                }
+                { "value": "address", "label": "Read its metadata at an address" },
+                { "value": "document", "label": "Read its metadata, pasted" },
+                { "value": "entered", "label": "As entered here" }
               ],
               "default": "address",
               "required": true
@@ -77,10 +56,7 @@
               "label": "Metadata address",
               "placeholder": "https://login.example.com/metadata",
               "required": true,
-              "visibleWhen": {
-                "key": "source",
-                "in": ["address"]
-              }
+              "visibleWhen": { "key": "source", "in": ["address"] }
             },
             {
               "kind": "text",
@@ -89,10 +65,7 @@
               "placeholder": "<EntityDescriptor …",
               "multiline": true,
               "required": true,
-              "visibleWhen": {
-                "key": "source",
-                "in": ["document"]
-              }
+              "visibleWhen": { "key": "source", "in": ["document"] }
             },
             {
               "kind": "text",
@@ -100,20 +73,14 @@
               "label": "Sign-on address",
               "placeholder": "https://login.example.com/sso",
               "required": true,
-              "visibleWhen": {
-                "key": "source",
-                "in": ["entered"]
-              }
+              "visibleWhen": { "key": "source", "in": ["entered"] }
             },
             {
               "kind": "text",
               "key": "issuer",
               "label": "Issuer",
               "required": true,
-              "visibleWhen": {
-                "key": "source",
-                "in": ["entered"]
-              }
+              "visibleWhen": { "key": "source", "in": ["entered"] }
             },
             {
               "kind": "text",
@@ -123,10 +90,7 @@
               "placeholder": "-----BEGIN CERTIFICATE-----",
               "multiline": true,
               "required": true,
-              "visibleWhen": {
-                "key": "source",
-                "in": ["entered"]
-              }
+              "visibleWhen": { "key": "source", "in": ["entered"] }
             },
             {
               "kind": "text",
@@ -134,12 +98,7 @@
               "label": "Email attribute",
               "advanced": true
             },
-            {
-              "kind": "text",
-              "key": "nameAttribute",
-              "label": "Name attribute",
-              "advanced": true
-            },
+            { "kind": "text", "key": "nameAttribute", "label": "Name attribute", "advanced": true },
             {
               "kind": "text",
               "key": "subjectAttribute",
