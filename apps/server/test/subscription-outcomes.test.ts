@@ -14,12 +14,14 @@ import { applicationDatabaseError, BUSY_MESSAGE } from "../src/db/errors.ts";
 import {
   auditEvents,
   deliveries,
+  jobs,
   questions,
   rateLimits,
   sendings,
   subscriptions,
 } from "../src/db/schema.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
+import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
 import { type ReportWorld, reportTest as test } from "./support/reports.ts";
 
 afterEach(() => vi.restoreAllMocks());
@@ -286,6 +288,25 @@ test("a group grown past the limit says so to everyone, without a count or a fau
   expect(after.streak).toBe(5);
   expect(after.paused).toMatch(/five/);
   expect(await places(w)).toBe(before);
+});
+
+test("a sending that ends before its readers are counted claims neither a count nor that nobody is left", async (w) => {
+  const id = await w.save();
+  const queue = (revision: number) =>
+    w.admin.ok(routes.change, { params: { id }, body: { action: "send", revision } });
+  await queue(1);
+  await w.admin.ok(routes.change, { params: { id }, body: { action: "pause", revision: 1 } });
+  await w.jobs.runDue();
+  const paused = await told(w);
+  await w.admin.ok(routes.change, { params: { id }, body: { action: "resume", revision: 2 } });
+  await queue(3);
+  await w.db.update(jobs).set({ status: "failed" }).where(eq(jobs.status, "queued"));
+  await dueSubscriptions(w.services);
+  const stopped = await told(w);
+  expect(paused.manager).toMatch(/^Not sent.*changed while sending/i);
+  expect(stopped.manager).toMatch(/^Not sent.*stopped before it finished/i);
+  for (const words of [paused.owner, paused.manager, stopped.owner, stopped.manager])
+    expect(words).not.toMatch(/of 0|nobody/i);
 });
 
 test("a dashboard nobody could read names every fault, whichever card is first", async (w) => {

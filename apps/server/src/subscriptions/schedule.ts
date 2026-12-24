@@ -321,14 +321,19 @@ export async function finishSending(
   const counted = receipts.length + denied + stopped + unconfirmed + unread + changed + busy;
   const total = Math.max(sending.recipients, counted);
   const left = total - counted;
-  const empty = stopped + unconfirmed === total && !problem && !tooMany;
-  const summary = unsent.late
+  const { late, timeout } = unsent;
+  // It ended before the readers were counted, which is not that there were none.
+  const uncounted = !total && (ending !== "finished" || !!problem || !!timeout);
+  const empty = stopped + unconfirmed === total && !problem && !tooMany && !late && !uncounted;
+  const summary = late
     ? missed
     : tooMany
       ? `Not sent. This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`
-      : total && delivered === total
-        ? "Sent"
-        : `${delivered} of ${total} sent.`;
+      : uncounted
+        ? "Not sent."
+        : total && delivered === total
+          ? "Sent"
+          : `${delivered} of ${total} sent.`;
   const ownerResult = [
     summary,
     ...remedies,
@@ -347,14 +352,14 @@ export async function finishSending(
     !delivered && (refused || problem)
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
-    unsent.timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
+    timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
   ]
     .filter(Boolean)
     .join(" ");
   const result = [
     summary,
     ...remedies,
-    empty && !unsent.late ? "Nobody is left to receive this report." : null,
+    empty ? "Nobody is left to receive this report." : null,
     denied ? `${denied} could not open the item.` : null,
     stopped ? `${stopped} stopped receiving.` : null,
     unconfirmed ? `${unconfirmed} have no confirmed destination.` : null,
@@ -364,7 +369,11 @@ export async function finishSending(
     busy ? `${busy} not sent because Novi’s database was busy.` : null,
     refused ? `${refused} not reached.` : null,
     unknown ? `${unknown} not confirmed. A message may have arrived.` : null,
-    unsent.timeout ? `${left} could not be sent in time.` : null,
+    timeout
+      ? uncounted
+        ? "Sending ran out of time."
+        : `${left} could not be sent in time.`
+      : null,
     problem,
     ending === "changed" ? "Changed while sending." : ending === "stopped" ? "Stopped." : null,
   ]
@@ -400,10 +409,10 @@ export async function finishSending(
   if (!row) return;
   const now = services.clock.now();
   await advance(services, db, row, now);
-  const fault = failed || unknown || problem || unsent.timeout || tooMany;
+  const fault = failed || unknown || problem || timeout || tooMany;
   // A sending that ended early, or met only changes and contention, says nothing of the next one.
   const failures =
-    ending !== "finished" || unsent.late || (!delivered && !fault && (changed || busy))
+    ending !== "finished" || late || (!delivered && !fault && (changed || busy))
       ? row.failures
       : delivered || !fault
         ? 0
