@@ -1800,7 +1800,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift), and says so in its status until it runs against a server.
+(Redshift, SQL Server), and says so in its status until it runs against a server.
 
 ### The engines' example
 
