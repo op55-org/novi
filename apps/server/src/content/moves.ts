@@ -35,32 +35,12 @@ async function decided(
 ): Promise<string | null> {
   try {
     if (kind === "collection") {
-      await moveCollection(
-        services,
-        checker,
-        actor,
-        id,
-        { revision: null, parentId: to },
-        { decideOnly: true },
-      );
-    } else if (kind === "dashboard") {
-      await moveDashboard(
-        services,
-        checker,
-        actor,
-        id,
-        { revision: null, collectionId: to },
-        { decideOnly: true },
-      );
+      const input = { revision: null, parentId: to };
+      await moveCollection(services, checker, actor, id, input, { decideOnly: true });
     } else {
-      await moveQuestion(
-        services,
-        checker,
-        actor,
-        id,
-        { revision: null, collectionId: to },
-        { decideOnly: true },
-      );
+      const move = kind === "dashboard" ? moveDashboard : moveQuestion;
+      const input = { revision: null, collectionId: to };
+      await move(services, checker, actor, id, input, { decideOnly: true });
     }
     return null;
   } catch (error) {
@@ -175,51 +155,26 @@ async function alongWith(
   dashboardId: string,
   to: string,
 ): Promise<MovePreview["questions"]> {
-  const shown = await services.db
-    .selectDistinct({ id: dashboardCards.questionId })
-    .from(dashboardCards)
-    .where(and(eq(dashboardCards.dashboardId, dashboardId), isNotNull(dashboardCards.questionId)));
-  const ids = shown.flatMap((card) => (card.id ? [card.id] : []));
+  const ids = await questionsOf(services, "dashboard", dashboardId);
   if (ids.length === 0) return [];
   const rows = await services.db
-    .select({
-      id: questions.id,
-      name: questions.name,
-      revision: questions.revision,
-      collectionId: questions.collectionId,
-      personalOwnerId: collections.personalOwnerId,
-    })
+    .select({ question: questions, owner: { id: users.id, name: users.name } })
     .from(questions)
     .innerJoin(collections, eq(collections.id, questions.collectionId))
-    .where(and(inIds(questions.id, ids), isNotNull(collections.personalOwnerId)));
-  const ownerIds = [
-    ...new Set(rows.flatMap((row) => (row.personalOwnerId ? [row.personalOwnerId] : []))),
-  ];
-  const owners = new Map(
-    ownerIds.length === 0
-      ? []
-      : (
-          await services.db
-            .select({ id: users.id, name: users.name })
-            .from(users)
-            .where(inIds(users.id, ownerIds))
-        ).map((user) => [user.id, user]),
-  );
-  const me = actor.subject.userId;
+    .innerJoin(users, eq(users.id, collections.personalOwnerId))
+    .where(inIds(questions.id, ids));
   const out: MovePreview["questions"] = [];
-  for (const row of rows) {
-    const owner = row.personalOwnerId ? owners.get(row.personalOwnerId) : undefined;
-    if (!owner) continue;
-    const [whole] = await services.db.select().from(questions).where(eq(questions.id, row.id));
-    if (!whole || !(await canSeeQuestion(services, checker, whole))) continue;
+  for (const { question, owner } of rows) {
+    if (!(await canSeeQuestion(services, checker, question))) continue;
+    const { id, name, revision } = question;
     out.push({
-      id: row.id,
-      name: row.name,
-      revision: row.revision,
-      owner: { id: owner.id, name: owner.name },
-      offered: owner.id === me,
+      id,
+      name,
+      revision,
+      owner,
+      offered: owner.id === actor.subject.userId,
       ownerCanOpen: await ownerCanOpen(services, owner.id, to),
-      allowed: (await decided(services, checker, actor, "question", row.id, to)) === null,
+      allowed: (await decided(services, checker, actor, "question", id, to)) === null,
     });
   }
   return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
