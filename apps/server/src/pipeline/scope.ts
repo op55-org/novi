@@ -4,8 +4,9 @@ import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
-import { ownerDashboards, questionTrash } from "../content/placement.ts";
+import { type OwnerDashboard, ownerDashboards, questionTrash } from "../content/placement.ts";
 import { newerVersion } from "../content/unreadable.ts";
+import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import { dataSources, questions } from "../db/schema.ts";
@@ -123,16 +124,52 @@ export class QueryScope {
         .from(questions)
         .where(eq(questions.id, id))
         .then(
-          async ([row]) => {
-            if (!row) return undefined;
-            const owner = (await ownerDashboards(this.db, [row])).get(row.dashboardId ?? "");
-            return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
-          },
+          async ([row]) => row && this.#placed(row, await ownerDashboards(this.db, [row])),
           (error: unknown) => this.#unreadable(id, error),
         );
       this.#questions.set(id, stored);
     }
     return stored;
+  }
+
+  /**
+   * Reads together saved questions about to be asked for one by one (a
+   * dashboard's cards), as `stored` reads each. When this version cannot
+   * read a document of one, none is kept, and each is read when asked for,
+   * so that one alone is refused.
+   */
+  async loadQuestions(ids: readonly string[]): Promise<void> {
+    const missing = [...new Set(ids)].filter((id) => !this.#questions.has(id));
+    if (missing.length === 0) return;
+    let rows: QuestionRow[];
+    try {
+      rows = await this.db.select().from(questions).where(inIds(questions.id, missing));
+    } catch (error) {
+      if (!isUnreadableDocument(error)) throw error;
+      return;
+    }
+    const owners = await ownerDashboards(this.db, rows);
+    // One read of every path these need.
+    await this.checker.collectionLevels(
+      rows.flatMap(
+        (row) => row.collectionId ?? owners.get(row.dashboardId ?? "")?.collectionId ?? [],
+      ),
+    );
+    const read = new Map(rows.map((row) => [row.id, row]));
+    for (const id of missing) {
+      const row = read.get(id);
+      const stored = row && (await this.#placed(row, owners));
+      if (!this.#questions.has(id)) this.#questions.set(id, Promise.resolve(stored));
+    }
+  }
+
+  /** A question's row with whether it is in the trash, `owners` holding the dashboard it belongs to. */
+  async #placed(
+    row: QuestionRow,
+    owners: ReadonlyMap<string, OwnerDashboard>,
+  ): Promise<StoredQuestion> {
+    const trash = await questionTrash(this.checker, row, owners.get(row.dashboardId ?? ""));
+    return { row, trashed: isTrashed(trash) };
   }
 
   /**

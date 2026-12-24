@@ -190,6 +190,8 @@ export class AccessChecker {
   #everyContentGrant: Promise<ContentGrantIndex> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
+  /** The collection each dashboard met is in, by the dashboard's id. */
+  readonly #dashboardPlaces = new Map<string, string>();
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
   readonly #dataReach = new Map<string, Promise<DataReach>>();
@@ -698,11 +700,15 @@ export class AccessChecker {
   async questionCollection(place: QuestionPlace): Promise<string | null> {
     if (place.collectionId !== null) return place.collectionId;
     if (place.dashboardId === null) return null;
+    const known = this.#dashboardPlaces.get(place.dashboardId);
+    if (known !== undefined) return known;
     const [dashboard] = await this.#services.db
       .select({ collectionId: dashboards.collectionId })
       .from(dashboards)
       .where(eq(dashboards.id, place.dashboardId));
-    return dashboard?.collectionId ?? null;
+    if (!dashboard) return null;
+    this.#dashboardPlaces.set(place.dashboardId, dashboard.collectionId);
+    return dashboard.collectionId;
   }
 
   /**
