@@ -45,8 +45,8 @@ export interface AppEnv {
   Bindings: { incoming?: unknown };
   Variables: {
     request: RequestInfo;
-    /** Whether the connection came from an address in `NOVI_TRUSTED_PROXIES`. */
-    fromTrustedProxy: boolean;
+    /** Whether the connection came from an address in `NOVI_SIGN_IN_PROXIES`. */
+    fromSignInProxy: boolean;
     /** Loaded once, on first use: who the request is from, or null. */
     auth: Promise<Authenticated | null>;
     /** Set on a page Novi serves: the nonce its `<style>` elements carry (`http/web.ts`). */

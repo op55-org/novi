@@ -214,7 +214,7 @@ describe("a kind that sends the browser nowhere", () => {
   it("says why this server cannot turn one on, or try it", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    api.cannotUse.set("proxy", "This server trusts no proxy, so it believes no header.");
+    api.cannotUse.set("proxy", "This server takes no proxy's word for who someone is.");
     const door = api.addProvider({
       name: "Front door",
       type: "proxy",
@@ -225,14 +225,14 @@ describe("a kind that sends the browser nowhere", () => {
     openApp(`/admin/sign-in/${door.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Turn on" }));
     expect(
-      await screen.findByText("This server trusts no proxy, so it believes no header."),
+      await screen.findByText("This server takes no proxy's word for who someone is."),
     ).toBeTruthy();
     expect(api.providers.get(door.id)?.enabled).toBe(false);
     const trial = screen.getByRole("region", { name: "Try it" });
     expect(within(trial).queryByLabelText("Password")).toBeNull();
     await user.click(within(trial).getByRole("button", { name: "Try it" }));
     expect(
-      await within(trial).findByText("This server trusts no proxy, so it believes no header."),
+      await within(trial).findByText("This server takes no proxy's word for who someone is."),
     ).toBeTruthy();
   });
 });

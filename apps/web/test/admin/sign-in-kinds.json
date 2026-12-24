@@ -226,7 +226,7 @@
               "kind": "text",
               "key": "userHeader",
               "label": "Header with the person's name or address",
-              "help": "Novi believes it from the addresses in NOVI_TRUSTED_PROXIES. The proxy must remove it from every request it receives, or anyone can sign in as anyone.",
+              "help": "Novi believes it from the addresses in NOVI_SIGN_IN_PROXIES alone. The proxy must remove it from every request it receives, or anyone can sign in as anyone.",
               "required": true
             },
             { "kind": "text", "key": "emailHeader", "label": "Header with their email" },

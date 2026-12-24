@@ -2086,7 +2086,7 @@ A `PerRequestProvider`:
 
 | Member | Does |
 | --- | --- |
-| `read(settings, arrival)` | Who the request says it is from; null when it says nothing the kind may believe; throws `SignInError` when it says it in a way that cannot be believed. Runs at every request of a session begun through it, so it reads the request and nothing else. `arrival.fromTrustedProxy` says whether the connection came from an address in `NOVI_TRUSTED_PROXIES`, and `arrival.header(name)` gives a header once for each time it was sent. |
+| `read(settings, arrival)` | Who the request says it is from; null when it says nothing the kind may believe; throws `SignInError` when it says it in a way that cannot be believed. Runs at every request of a session begun through it, so it reads the request and nothing else. `arrival.fromSignInProxy` says whether the connection came from an address in `NOVI_SIGN_IN_PROXIES`, and `arrival.header(name)` gives a header once for each time it was sent. |
 
 What every kind must hold to:
 

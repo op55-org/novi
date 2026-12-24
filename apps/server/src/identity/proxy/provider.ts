@@ -20,11 +20,13 @@ import {
  *
  * A header is only text anyone can send, so it is believed on one
  * condition, checked at every request: the connection came from an address
- * the operator listed in `NOVI_TRUSTED_PROXIES`. From anywhere else the
- * request is read as naming no one. What Novi cannot see is whether that
- * proxy takes the same header away from the requests it is sent: where it
- * does not, anyone may name themselves anyone, which is why the form says
- * so and why there is no header by default, not even one proxies often use.
+ * the operator listed for it in `NOVI_SIGN_IN_PROXIES`. From anywhere else
+ * the request is read as naming no one. `NOVI_TRUSTED_PROXIES` counts for
+ * nothing here: it lists load balancers, which pass on every header a
+ * visitor sends. What Novi cannot see is whether the proxy takes the same
+ * header away from the requests it is sent: where it does not, anyone may
+ * name themselves anyone, which is why the form says so and why there is
+ * no header by default, not even one proxies often use.
  *
  * The person's header must be sent once and hold one name or address. Two
  * of them, or a list, is what a proxy that adds its header beside a
@@ -45,7 +47,7 @@ const FORM: FormSpec = {
           kind: "text",
           key: "userHeader",
           label: "Header with the person's name or address",
-          help: "Novi believes it from the addresses in NOVI_TRUSTED_PROXIES. The proxy must remove it from every request it receives, or anyone can sign in as anyone.",
+          help: "Novi believes it from the addresses in NOVI_SIGN_IN_PROXIES alone. The proxy must remove it from every request it receives, or anyone can sign in as anyone.",
           required: true,
         },
         { kind: "text", key: "emailHeader", label: "Header with their email" },
@@ -183,25 +185,11 @@ function addressIn(text: string | null): string | null {
   return parsed.success ? parsed.data : null;
 }
 
-/**
- * Networks wider than this many bits are no list of proxies: half of all
- * addresses, or all of them. (The private ranges are 7 bits and more.)
- */
-const NARROWEST_PREFIX = 7;
-
-/** Why this server believes no proxy, or too many, in words for the administrator. */
-function trustProblem({ config }: Pick<Services, "config">): string | null {
-  if (config.trustedProxies.length === 0) {
-    return "This server trusts no proxy, so it believes no header. Its operator lists the proxy's address in NOVI_TRUSTED_PROXIES.";
-  }
-  const wide = config.trustedProxies.find((entry) => {
-    const [, prefix] = entry.split("/");
-    return prefix !== undefined && Number(prefix) < NARROWEST_PREFIX;
-  });
-  return wide === undefined
+/** Why this server believes no proxy, in words for the administrator. */
+const trustProblem = ({ config }: Pick<Services, "config">): string | null =>
+  config.signInProxies.length > 0
     ? null
-    : `NOVI_TRUSTED_PROXIES trusts ${wide}, which is nearly everyone, so anyone could say who they are. Its operator lists only the proxy's own address.`;
-}
+    : "This server takes no proxy's word for who someone is. Its operator lists the addresses of a proxy that signs people in, and of nothing else, in NOVI_SIGN_IN_PROXIES.";
 
 /** The provider that believes a proxy's header. */
 export function createProxyProvider(): PerRequestProvider {
@@ -231,7 +219,7 @@ export function createProxyProvider(): PerRequestProvider {
     },
 
     read(value, arrival): ExternalIdentity | null {
-      if (!arrival.fromTrustedProxy) return null;
+      if (!arrival.fromSignInProxy) return null;
       const settings = readSettings(value);
       const user = valueOf(arrival, settings.userHeader);
       if (user === null) return null;

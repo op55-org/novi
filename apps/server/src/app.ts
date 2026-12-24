@@ -17,7 +17,7 @@ import { momentaryFailure } from "./db/errors.ts";
 import { createSchemaWatch } from "./db/schema-watch.ts";
 import type { Signals } from "./db/signals.ts";
 import { createEngineRegistry, type EngineDefinition } from "./engines.ts";
-import { createProxyTrust, peerAddress } from "./http/client-address.ts";
+import { createAddressList, createAddressResolver, peerAddress } from "./http/client-address.ts";
 import { type AppEnv, createRouter } from "./http/router.ts";
 import { crossSiteCheck, securityHeaders } from "./http/security.ts";
 import { mountWebApp } from "./http/web.ts";
@@ -197,7 +197,8 @@ export function createApp(deps: AppDependencies): NoviApp {
   };
 
   const app = new Hono<AppEnv>();
-  const proxies = createProxyTrust(deps.config.trustedProxies);
+  const clientAddress = createAddressResolver(deps.config.trustedProxies);
+  const isSignInProxy = createAddressList(deps.config.signInProxies);
 
   app.use("*", async (c, next) => {
     const started = performance.now();
@@ -205,10 +206,10 @@ export function createApp(deps: AppDependencies): NoviApp {
     const peer = peerAddress(c.env);
     c.set("request", {
       requestId,
-      ipAddress: proxies.clientAddress(peer, c.req.header("x-forwarded-for")),
+      ipAddress: clientAddress(peer, c.req.header("x-forwarded-for")),
       userAgent: c.req.header("user-agent") ?? null,
     });
-    c.set("fromTrustedProxy", proxies.trusts(peer));
+    c.set("fromSignInProxy", isSignInProxy(peer));
     await next();
     c.res.headers.set("X-Request-Id", requestId);
     if (c.req.path.startsWith("/api/")) c.res.headers.set("Cache-Control", "no-store");

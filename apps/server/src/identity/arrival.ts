@@ -53,7 +53,7 @@ import {
 
 /** What this request carries, for a kind that reads it. */
 const arrivalOf = (c: Context<AppEnv>): Arrival => ({
-  fromTrustedProxy: c.get("fromTrustedProxy") === true,
+  fromSignInProxy: c.get("fromSignInProxy") === true,
   header: (name) => headerValues(c.env, c.req.raw.headers, name),
 });
 

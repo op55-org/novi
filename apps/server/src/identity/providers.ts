@@ -264,8 +264,8 @@ export interface CredentialsProvider extends ProviderKind {
 
 /** What a kind that reads each request is given of one. */
 export interface Arrival {
-  /** Whether it came straight from an address in `NOVI_TRUSTED_PROXIES`. */
-  fromTrustedProxy: boolean;
+  /** Whether it came straight from an address in `NOVI_SIGN_IN_PROXIES`. */
+  fromSignInProxy: boolean;
   /** A header's values, one for each time it was sent; none when it was not. */
   header(name: string): readonly string[];
 }

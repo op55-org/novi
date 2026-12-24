@@ -85,6 +85,7 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 | `NOVI_SECRET_KEY` | The key that encrypts data source passwords (`openssl rand -base64 32`). Keep a copy somewhere safe. |
 | `NOVI_ALLOWED_HOSTS` | Optional: the only hosts data sources may connect to. |
 | `NOVI_TRUSTED_PROXIES` | Optional: the [proxy in front of Novi](#behind-a-proxy). |
+| `NOVI_SIGN_IN_PROXIES` | Optional: a [proxy that signs people in](#behind-a-proxy-that-signs-people-in), and nothing else. |
 | `NOVI_PUBLISH` | Where Novi is published: `127.0.0.1:3000` by default, for a proxy on the same machine. |
 
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
@@ -1668,11 +1669,14 @@ of your network first, or anyone can sign in as anyone:**
    [`proxy_set_header`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
    replaces what a visitor sent, where it applies: a `location` with
    directives of its own does not inherit them.)
-2. **`NOVI_TRUSTED_PROXIES` lists the proxy's own address and nothing
-   else.** Novi believes the header from every address on it: another
-   program on that machine, another container on that network, or a load
-   balancer that passes on what it is sent could name anyone. A list with
-   a network of nearly everyone (wider than a `/7`) is refused.
+2. **`NOVI_SIGN_IN_PROXIES` lists that proxy's own addresses and nothing
+   else**, separated by commas. Novi believes the header from every one of
+   them: another program on that machine, another container on that
+   network, or a load balancer that passes on what it is sent could name
+   anyone. A small network can be listed where the proxies have it to
+   themselves (`10.0.4.0/28`); one wider than a `/24`, or a `/64` for
+   IPv6, stops the server at start. In Docker, give the proxy's container
+   an address of its own.
 3. **The address Novi sees is the proxy's.** Something in between that
    makes connections from the proxy's address, such as a gateway every
    container's traffic comes through, makes everyone the proxy.
@@ -1680,6 +1684,18 @@ of your network first, or anyone can sign in as anyone:**
    write to.**
 5. **Novi's port is open to the proxy alone.** A request that comes
    another way is not believed, but it does reach Novi.
+
+`NOVI_SIGN_IN_PROXIES` and [`NOVI_TRUSTED_PROXIES`](#behind-a-proxy) say
+different things, and neither stands in for the other:
+
+| Setting | Novi takes the word of an address on it for |
+| --- | --- |
+| `NOVI_SIGN_IN_PROXIES` | Who a person is |
+| `NOVI_TRUSTED_PROXIES` | Which address a person comes from (`X-Forwarded-For`), and nothing more |
+
+A proxy that signs people in usually belongs on both: on the first alone,
+everyone behind it shares its address in the sign-in limits and the
+activity log.
 
 Then:
 
@@ -1706,7 +1722,7 @@ Then:
 | Other ways in | Go on beside it: passwords, other providers. Leave them reachable for an administrator, or keep to the [recovery command](#locked-out). |
 | Agents | Use [their tokens](#agents) as ever; the header stands in for none. A proxy that asks everyone to sign in must let requests to `/mcp` with a bearer token through. |
 | Public links, and unsubscribing | Are for people who may not sign in: the proxy must let `/public`, `/assets/`, `/api/v1/public/`, and `/unsubscribe` through for them to work. |
-| Turned off by the operator | When `NOVI_TRUSTED_PROXIES` is emptied, no one is signed in this way, and their sessions end. |
+| Turned off by the operator | When `NOVI_SIGN_IN_PROXIES` is emptied, no one is signed in this way, and their sessions end. |
 
 ### What an administrator relies on
 
@@ -2146,9 +2162,9 @@ terminates TLS in front of it.
   have no prefix.
 - Set `NOVI_TRUSTED_PROXIES` to the proxy's address, so sign-in limits
   count each person's own address and not the proxy's. Keep it narrow:
-  anything at a trusted address can claim to be any address, and, where a
-  [proxy signs people in](#behind-a-proxy-that-signs-people-in), any
-  person.
+  anything at a trusted address can claim to be any address. It signs no
+  one in: a proxy that does is listed
+  [by itself](#behind-a-proxy-that-signs-people-in).
 - Publish Novi's own port only where the proxy can reach it, so nothing
   goes around the proxy.
 - Limit open connections per client address at the proxy. Novi sets no

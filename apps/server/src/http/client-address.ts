@@ -1,8 +1,7 @@
 import { BlockList, isIP } from "node:net";
 
 /**
- * Which peers are the operator's proxies (`NOVI_TRUSTED_PROXIES`), and the
- * client's address. The peer's address is the client's unless the peer
+ * The client's address. The peer's address is the client's unless the peer
  * is a proxy the operator listed in `NOVI_TRUSTED_PROXIES`; then the
  * `X-Forwarded-For` chain is read from the right, skipping trusted proxies,
  * and the first address that is not one is the client's. Headers from
@@ -22,27 +21,25 @@ export type AddressResolver = (
   forwardedFor: string | undefined,
 ) => string | null;
 
-/** What the operator's list of proxies decides about a request. */
-export interface ProxyTrust {
-  /** Whether a peer (the address the connection came from) is a proxy on the list. */
-  trusts(peer: string | null): boolean;
-  clientAddress: AddressResolver;
-}
-
-export function createProxyTrust(trustedProxies: readonly string[]): ProxyTrust {
-  const trusted = new BlockList();
-  for (const entry of trustedProxies) {
+/** Whether an address is one of `entries`, or in a network of theirs; no address is on no list. */
+export function createAddressList(entries: readonly string[]): (address: string | null) => boolean {
+  const listed = new BlockList();
+  for (const entry of entries) {
     const [address, prefix] = entry.split("/") as [string, string | undefined];
     const type = isIP(address) === 6 ? "ipv6" : "ipv4";
-    if (prefix === undefined) trusted.addAddress(address, type);
-    else trusted.addSubnet(address, Number(prefix), type);
+    if (prefix === undefined) listed.addAddress(address, type);
+    else listed.addSubnet(address, Number(prefix), type);
   }
-  const isTrusted = (address: string) => {
+  return (given) => {
+    const address = given === null ? "" : normalize(given);
     const family = isIP(address);
-    return family !== 0 && trusted.check(address, family === 6 ? "ipv6" : "ipv4");
+    return family !== 0 && listed.check(address, family === 6 ? "ipv6" : "ipv4");
   };
+}
 
-  const clientAddress: AddressResolver = (peer, forwardedFor) => {
+export function createAddressResolver(trustedProxies: readonly string[]): AddressResolver {
+  const isTrusted = createAddressList(trustedProxies);
+  return (peer, forwardedFor) => {
     if (peer === null) return null;
     const client = normalize(peer);
     if (!isTrusted(client) || forwardedFor === undefined) return client;
@@ -56,7 +53,6 @@ export function createProxyTrust(trustedProxies: readonly string[]): ProxyTrust 
     }
     return chain[0] ?? client;
   };
-  return { trusts: (peer) => peer !== null && isTrusted(normalize(peer)), clientAddress };
 }
 
 /**

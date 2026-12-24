@@ -12,9 +12,10 @@ import {
   type SignInProvider,
   signInProviderRoutes,
 } from "@novi/core";
-import { sql } from "drizzle-orm";
+import { desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
+import { auditEvents } from "../src/db/schema.ts";
 import { createHttpServer } from "../src/start.ts";
 import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { Browser } from "./support/browser.ts";
@@ -35,8 +36,9 @@ import {
  * header offered in place of a token.
  */
 
-/** The proxy the operator listed, and somewhere else. */
+/** The proxy the operator listed as one that signs people in, a load balancer, and somewhere else. */
 const PROXY = "10.0.0.7";
+const BALANCER = "10.0.0.8";
 const ELSEWHERE = "203.0.113.77";
 
 const HEADERS = {
@@ -63,7 +65,7 @@ async function proxyWorld(
     enabled?: boolean;
   } = {},
 ): Promise<ProxyWorld> {
-  const server = await createTestServer({ env: { NOVI_TRUSTED_PROXIES: PROXY, ...options.env } });
+  const server = await createTestServer({ env: { NOVI_SIGN_IN_PROXIES: PROXY, ...options.env } });
   const admin = await server.setupAdmin();
   let provider = await admin.ok(signInProviderRoutes.create, {
     body: {
@@ -202,15 +204,54 @@ describe("a header from anywhere but the listed proxy", () => {
     expect((await arrive(browser)).signedIn).toBe(false);
   });
 
-  it("believes no one where no proxy is listed, and cannot be turned on there", async () => {
-    const other = await proxyWorld({ env: { NOVI_TRUSTED_PROXIES: "" }, enabled: false });
+  it("is ignored from a load balancer trusted for people's addresses, which passes on what visitors send", async () => {
+    const other = await proxyWorld({ env: { NOVI_TRUSTED_PROXIES: "10.0.0.0/8" } });
+    try {
+      const browser = other.behind("ada", { "x-forwarded-for": ELSEWHERE });
+      browser.ip = BALANCER;
+      const status = await arrive(browser);
+      expect(status.signedIn).toBe(false);
+      expect(status).not.toHaveProperty("refused");
+      expect(browser.jar.size).toBe(0);
+      const goOn = await browser.fails(authRoutes.continueThrough, {
+        params: { id: other.provider.id },
+      });
+      expect(goOn.code).toBe("not-found");
+      // Nor does a session begun through the proxy go on through it.
+      browser.ip = PROXY;
+      expect((await arrive(browser)).signedIn).toBe(true);
+      browser.ip = BALANCER;
+      expect((await browser.call(meRoutes.get, {})).status).toBe(401);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("is believed from the listed proxy, whose word for where people are is not", async () => {
+    const browser = world.behind("ivy", { "x-forwarded-for": ELSEWHERE });
+    expect((await arrive(browser)).signedIn).toBe(true);
+    const { user } = await browser.ok(meRoutes.get, {});
+    const [event] = await world.server.services.db
+      .select()
+      .from(auditEvents)
+      .where(eq(auditEvents.entityId, user.id))
+      .orderBy(desc(auditEvents.at))
+      .limit(1);
+    expect(event).toMatchObject({ action: "session.sign-in", ipAddress: PROXY });
+  });
+
+  it("believes no one where no such proxy is listed, and cannot be turned on there", async () => {
+    const other = await proxyWorld({
+      env: { NOVI_SIGN_IN_PROXIES: "", NOVI_TRUSTED_PROXIES: PROXY },
+      enabled: false,
+    });
     try {
       const refused = await other.admin.fails(
         signInProviderRoutes.setEnabled,
         { params: { id: other.provider.id }, body: { enabled: true } },
         "conflict",
       );
-      expect(refused.message).toMatch(/trusts no proxy.*NOVI_TRUSTED_PROXIES/);
+      expect(refused.message).toMatch(/no proxy's word.*NOVI_SIGN_IN_PROXIES/);
       const checked = await other.admin.ok(signInProviderRoutes.check, {
         body: { type: "proxy", settings: HEADERS },
       });
@@ -230,26 +271,6 @@ describe("a header from anywhere but the listed proxy", () => {
       await other.stop();
     }
   });
-
-  it.each(["0.0.0.0/0", "::/0", "128.0.0.0/1"])(
-    "believes no one where nearly every address is listed: %s",
-    async (network) => {
-      const other = await proxyWorld({
-        env: { NOVI_TRUSTED_PROXIES: `${PROXY}, ${network}` },
-        enabled: false,
-      });
-      try {
-        const refused = await other.admin.fails(
-          signInProviderRoutes.setEnabled,
-          { params: { id: other.provider.id }, body: { enabled: true } },
-          "conflict",
-        );
-        expect(refused.message).toContain(network);
-      } finally {
-        await other.stop();
-      }
-    },
-  );
 });
 
 describe("a header that does not name one person", () => {
@@ -296,7 +317,7 @@ describe("a header sent twice", () => {
   let served: ProxyWorld;
   let http: ServerType;
   beforeAll(async () => {
-    served = await proxyWorld({ env: { NOVI_TRUSTED_PROXIES: "127.0.0.1" } });
+    served = await proxyWorld({ env: { NOVI_SIGN_IN_PROXIES: "127.0.0.1" } });
     http = createHttpServer(served.server.app.fetch);
     http.listen(0, "127.0.0.1");
     await once(http, "listening");
@@ -505,7 +526,7 @@ describe("what an administrator sets", () => {
       expect(control).not.toHaveProperty("default");
       expect(control).not.toHaveProperty("placeholder");
     }
-    expect(headers[0]?.help).toMatch(/NOVI_TRUSTED_PROXIES.*anyone can sign in as anyone/);
+    expect(headers[0]?.help).toMatch(/NOVI_SIGN_IN_PROXIES alone.*anyone can sign in as anyone/);
     expect((await make({})).status).toBe(400);
   });
 

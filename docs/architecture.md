@@ -5688,16 +5688,27 @@ administrator's trial says which it was.
 
 **Proxy header** (`identity/proxy/`) signs in whoever a proxy in front of
 Novi names in a header the administrator chose. A header is text anyone
-can send, so it is believed on one condition: the connection came from an
-address in `NOVI_TRUSTED_PROXIES`, read as the
-client's address is (`http/client-address.ts`). From anywhere else, the
-request is read as naming no one. A server that lists no proxy, or a
-network so wide that it is nearly everyone, cannot turn the provider on,
-and one already on is not believed there. Whether the proxy removes the
-same header from what it is sent, Novi cannot see; the form says that it
-must, and there is no header by default, not even one proxies commonly
-send. [Running Novi](running.md#behind-a-proxy-that-signs-people-in) says
-what must be true of the network.
+can send, so it is believed on one condition: the connection itself came
+from an address the operator listed for this, in `NOVI_SIGN_IN_PROXIES`.
+From anywhere else, the request is read as naming no one.
+
+- **A list of its own.** `NOVI_TRUSTED_PROXIES` counts for nothing here.
+  It says whose `X-Forwarded-For` is believed, so it holds load balancers,
+  or the network they are in, and a load balancer passes on every header a
+  visitor sends. An administrator who adds this provider is often not who
+  wrote that list; whose word signs people in is for the operator to say,
+  by itself.
+- **A narrow one.** A network wider than a /24 (a /64 of IPv6) stops the
+  server at start: that is one network of machines at most, and any larger
+  one holds others than the proxies.
+- **Without it**, the provider cannot be turned on, and one already on
+  signs no one in.
+
+Whether the proxy removes the same header from what it is sent, Novi
+cannot see; the form says that it must, and there is no header by default,
+not even one proxies commonly send.
+[Running Novi](running.md#behind-a-proxy-that-signs-people-in) says what
+must be true of the network.
 
 - **One name.** The header must be sent once and hold one name or address,
   in UTF-8, without blanks, commas, or characters that show nothing. Two
@@ -6654,7 +6665,7 @@ logged by its kind alone.
 | Guessing at a directory, or locking people out of it, through Novi | The limits passwords have, and a few wrong passwords in a row for one person, by the directory's own id for them ([Limits](#limits)). |
 | Passwords on their way to a directory | TLS from the start or StartTLS, checked before anything is sent; unencrypted only by an administrator's choice. |
 | Sending a stored provider secret somewhere else | A changed issuer, or a changed directory server, port, security, or certificate, asks for the secret again before it is used. |
-| Someone writing a trusted proxy's header themselves | Believed from the addresses in `NOVI_TRUSTED_PROXIES` alone, sent once, holding one name; read again at every request of the session; never in place of a token. |
+| Someone writing a trusted proxy's header themselves | Believed from the addresses in `NOVI_SIGN_IN_PROXIES` alone, a short list apart from the load balancers', sent once, holding one name; read again at every request of the session; never in place of a token. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
@@ -7163,7 +7174,8 @@ startup.
 | `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
-| `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed, and whose header may [sign people in](#a-proxy-that-has-signed-people-in) where an administrator set that up. |
+| `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
+| `NOVI_SIGN_IN_PROXIES` | | Comma-separated addresses, or networks no wider than a /24 (a /64 for IPv6), of proxies whose header may [sign people in](#a-proxy-that-has-signed-people-in) where an administrator set that up. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
