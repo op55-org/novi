@@ -26,7 +26,7 @@ export interface PageSource {
   part?: string;
   /** Whether only what stands before the section's first subheading is on it, its parts having pages of their own. */
   opening?: boolean;
-  /** What the sidebar calls it, where its title is too long for one. */
+  /** What the sidebar calls it, where that is not its title. */
   label?: string;
 }
 

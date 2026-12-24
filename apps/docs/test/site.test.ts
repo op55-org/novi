@@ -7,7 +7,7 @@ import { helpPages, SCREENS, screenOf } from "../src/help.ts";
 import type { PageGroup, PageSource, PartsSource } from "../src/map.ts";
 import { headings } from "../src/markdown.ts";
 import { pagesOf } from "../src/pages.ts";
-import { DOCS, siteBase, sitePages } from "../src/site.ts";
+import { DOCS, sidebar, siteBase, sitePages } from "../src/site.ts";
 import { DocsError, fileOf, stage } from "../src/stage.ts";
 import { FILES, textOf } from "./support/repository.ts";
 
@@ -119,6 +119,14 @@ describe("the pages", () => {
   ])("refuses a link to %s that is not there", (_what, there, gone) => {
     const broken = { ...files, "docs/guide.md": GUIDE.replace(there, gone) };
     expect(problems(broken, pages)).toEqual([`docs/guide.md: there is no ${gone} to link to.`]);
+  });
+
+  it("are named in the sidebar in words, no two alike in one group", () => {
+    const names = sidebar().map((group) => group.items.map((item) => "text" in item && item.text));
+    expect(names.flat().filter((name) => !name || /^[a-z]|\/|`/.test(name))).toEqual([]);
+    expect(names.filter((group) => new Set(group).size < group.length)).toEqual([]);
+    expect(names.flat()).toContain("Build a question");
+    expect(names.flat()).toContain("Amazon DynamoDB");
   });
 
   it("are every page of the map, none twice, and the whole guide", () => {

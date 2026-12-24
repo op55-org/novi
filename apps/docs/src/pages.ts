@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PageGroup, PageSource, PartsSource } from "./map.ts";
-import { headings, plainText, slugOf } from "./markdown.ts";
+import { headings, slugOf } from "./markdown.ts";
 import { DocsError } from "./stage.ts";
 
 /**
@@ -37,11 +37,5 @@ function partsOf(source: PartsSource, named: readonly PageSource[], docs: string
   return after
     .slice(0, end === -1 ? undefined : end)
     .filter((heading) => heading.level === 3 && !elsewhere.has(heading.text))
-    .map(({ text }) => ({
-      path: `${path}/${slugOf(text)}`,
-      file,
-      section,
-      part: text,
-      label: plainText(text),
-    }));
+    .map(({ text }) => ({ path: `${path}/${slugOf(text)}`, file, section, part: text }));
 }

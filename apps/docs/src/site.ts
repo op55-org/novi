@@ -1,11 +1,11 @@
 import { existsSync, mkdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import type { RspressPlugin } from "@rspress/core";
+import type { RspressPlugin, SidebarGroup } from "@rspress/core";
 import { faultsOf } from "./built.ts";
 import { helpPages } from "./help.ts";
 import { GROUPS, type PageGroup, type PageSource } from "./map.ts";
 import { pagesOf } from "./pages.ts";
-import { DocsError, writeStage } from "./stage.ts";
+import { DocsError, stage, writeStage } from "./stage.ts";
 
 /** The repository's root. */
 export const ROOT = resolve(import.meta.dirname, "../../..");
@@ -22,6 +22,22 @@ export const SITE = join(HERE, "dist/site");
 export const siteGroups = (): PageGroup[] => pagesOf(GROUPS, DOCS);
 /** Every page, in the sidebar's order. */
 export const sitePages = (): PageSource[] => siteGroups().flatMap((group) => group.pages);
+
+/** The sidebar: each page by its label, or by its title when it has none. */
+export function sidebar(): SidebarGroup[] {
+  const titles = new Map(
+    stage({ docs: DOCS, pages: sitePages() }).map((page) => [page.source.path, page.title]),
+  );
+  return siteGroups().map((group) => ({
+    text: group.title,
+    collapsible: true,
+    collapsed: group.closed === true,
+    items: group.pages.map((page) => ({
+      text: page.label ?? titles.get(page.path) ?? page.path,
+      link: `/${page.path}`,
+    })),
+  }));
+}
 
 /**
  * The path the site is served under, from `NOVI_DOCS_BASE`: `/` for a host

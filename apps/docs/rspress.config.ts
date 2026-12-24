@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { defineConfig } from "@rspress/core";
-import { STAGED, siteBase, siteGroups, sitePlugin } from "./src/site.ts";
+import { STAGED, sidebar, siteBase, sitePlugin } from "./src/site.ts";
 
 /**
  * The documentation site. Its pages are made from `docs/` before every
@@ -23,20 +23,12 @@ export default defineConfig({
   webMcp: false,
   sitemap: false,
   mediumZoom: false,
+  // The generator writes this one in capitals.
+  i18nSource: { outlineTitle: { en: "On this page" } },
   themeConfig: {
     darkMode: "auto",
     lastUpdated: false,
-    sidebar: {
-      "/": siteGroups().map((group) => ({
-        text: group.title,
-        collapsible: true,
-        collapsed: group.closed === true,
-        items: group.pages.map((page) => ({
-          text: page.label ?? page.part ?? page.section ?? page.path,
-          link: `/${page.path}`,
-        })),
-      })),
-    },
+    sidebar: { "/": sidebar() },
   },
   plugins: [sitePlugin()],
 });
