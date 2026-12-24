@@ -215,7 +215,8 @@ describe("a provider's page", () => {
     expect(screen.queryByText(toastSaying("Saved"))).toBeNull();
   });
 
-  it("keeps what was changed while a provider was being added, to be saved to it", async () => {
+  /** The form of a new provider named Okta, whose adding waits for its answer. */
+  async function adding() {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
     const held = api.wire.hold("POST", /^\/api\/v1\/sign-in-providers$/);
@@ -227,6 +228,26 @@ describe("a provider's page", () => {
     await user.type(screen.getByLabelText(/^Client secret/), "s3cret");
     await user.click(screen.getByRole("button", { name: "Add provider" }));
     await waitFor(() => expect(held.count()).toBe(1));
+    return { user, api, app, held, name };
+  }
+
+  it("does not bring back a person who chose to leave while a provider was being added", async () => {
+    const { user, api, app, held } = await adding();
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    // The answer comes once they said so, before the page they chose is shown.
+    const stop = app.router.history.subscribe(() => {
+      stop();
+      held.end();
+    });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    await waitFor(() => expect(api.providers.size).toBe(1));
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+  });
+
+  it("keeps what was changed while a provider was being added, to be saved to it", async () => {
+    const { user, api, app, held, name } = await adding();
     await user.type(name, " main");
     held.end();
     expect(await screen.findByText(toastSaying("Added Okta"))).toBeTruthy();
