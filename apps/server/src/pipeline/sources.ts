@@ -9,11 +9,9 @@ import {
   type ResolveOptions,
   requiredMetadata,
 } from "@novi/query";
-import { eq } from "drizzle-orm";
 import type { QuestionRow } from "../content/items.ts";
 import { MAX_DEPTH } from "../db/question-reads.ts";
 import { knownColumns } from "../db/result-columns.ts";
-import { dataSources } from "../db/schema.ts";
 import { inspectAccess, lowestLevel } from "./authorize.ts";
 import type {
   OtherSource,
@@ -158,17 +156,7 @@ export async function resolveSources(
   const loadSources = async (ids: Iterable<string>) => {
     for (const id of ids) {
       if (sources.has(id)) continue;
-      const [row] = await scope.db
-        .select({
-          id: dataSources.id,
-          name: dataSources.name,
-          engine: dataSources.engine,
-          settingsVersion: dataSources.settingsVersion,
-          metadataGeneration: dataSources.metadataGeneration,
-          grantsRevision: dataSources.grantsRevision,
-        })
-        .from(dataSources)
-        .where(eq(dataSources.id, id));
+      const row = await scope.source(id);
       if (row === undefined) continue;
       await scope.checker.report?.access?.source(scope.checker, row);
       sources.set(id, {

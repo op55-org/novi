@@ -1,4 +1,4 @@
-import { querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
+import { type Query, querySchema, type SourceQuestion, SQL_LANGUAGE } from "@novi/core";
 import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
@@ -6,6 +6,7 @@ import { canChangeQuery, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import {
   DEFAULT_PART,
@@ -113,8 +114,8 @@ export async function questionSources(
       if (rows.length > 0) {
         await checker.collectionLevels(rows.flatMap((row) => row.collectionId ?? []));
       }
-      return Promise.all(
-        rows.map(async (row): Promise<SourceQuestion | null> => {
+      const queries = await Promise.all(
+        rows.map(async (row): Promise<Query | null> => {
           const facts = await questionFacts(checker, row, null);
           if (!contentAllows(facts.level, "view") || isTrashed(facts.trash)) return null;
           const query = querySchema.safeParse(row.query);
@@ -122,14 +123,22 @@ export async function questionSources(
             noteLeftOut(services.logger, "question", row.id);
             return null;
           }
-          const native = query.data.type === "native";
-          if (
-            query.data.type === "native" &&
+          return query.data.type === "native" &&
             queryLanguage(engine, query.data.language)?.id !== SQL_LANGUAGE
-          ) {
-            return null;
-          }
-          if (!canChangeQuery(await queryAccess(services, checker, query.data))) return null;
+            ? null
+            : query.data;
+        }),
+      );
+      // Administrators' access reads no table (`queryAccess`).
+      if (!checker.isAdmin) {
+        await scopeFor(services, checker).loadTablesOf(queries.filter((query) => query !== null));
+      }
+      return Promise.all(
+        rows.map(async (row, index): Promise<SourceQuestion | null> => {
+          const query = queries[index] ?? null;
+          if (query === null) return null;
+          if (!canChangeQuery(await queryAccess(services, checker, query))) return null;
+          const native = query.type === "native";
           return {
             id: row.id,
             name: row.name,

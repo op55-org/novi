@@ -1,9 +1,20 @@
-import { nameSortKey, newId, type StructuredQuery, searchRoutes } from "@novi/core";
+import {
+  collectionRoutes,
+  metadataRoutes,
+  nameSortKey,
+  newId,
+  type StructuredQuery,
+  searchRoutes,
+} from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { namedReads } from "../src/db/question-reads.ts";
 import { questions, tables } from "../src/db/schema.ts";
-import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
+import {
+  type Counted,
+  type CountedDatabase,
+  openCountedDatabase,
+} from "./support/counted-database.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -59,6 +70,9 @@ beforeAll(async () => {
 }, 300_000);
 afterAll(() => world.server.stop());
 
+/** The statements a piece of work ran that read a table of Novi's own first. */
+const read = (work: Counted, table: string) => work.byTable[table]?.statements ?? 0;
+
 /** The rows every step of a statement went over, those it left out included, as the database counted them. */
 async function rowsGoneOver(query: { text: string; params: unknown[] }): Promise<number> {
   type Step = Record<string, unknown> & { Plans?: Step[] };
@@ -90,5 +104,39 @@ describe("what deciding many questions reads", () => {
     // A few steps go over each question and each table once; one over every table for
     // each question would be MANY times MANY.
     expect(await rowsGoneOver(list)).toBeLessThan(10 * MANY);
+  });
+
+  it("reads a data source once, and its tables together, for a part of a collection", async () => {
+    const few = await counted.measure(() =>
+      world.viewer.ok(collectionRoutes.items, {
+        params: { id: world.ids.shared },
+        query: { limit: 5 },
+      }),
+    );
+    const many = await counted.measure(() =>
+      world.viewer.ok(collectionRoutes.items, {
+        params: { id: world.ids.shared },
+        query: { limit: 100 },
+      }),
+    );
+    expect(many.value.items).toHaveLength(100);
+    expect(read(many, "data_sources")).toBeLessThanOrEqual(1);
+    expect(read(many, "fields")).toBeLessThanOrEqual(1);
+    expect(many.statements).toBeLessThanOrEqual(few.statements + 1);
+  });
+
+  it("reads a data source once, and its tables together, for the questions a builder offers", async () => {
+    const offered = (limit: number) =>
+      counted.measure(() =>
+        world.analyst.ok(metadataRoutes.questions, {
+          params: { id: world.ids.source },
+          query: { limit },
+        }),
+      );
+    const few = await offered(5);
+    const many = await offered(100);
+    expect(many.value.questions).toHaveLength(100);
+    expect(read(many, "fields")).toBeLessThanOrEqual(1);
+    expect(many.statements).toBeLessThanOrEqual(few.statements + 1);
   });
 });
