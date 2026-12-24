@@ -1,5 +1,6 @@
 import { NoviError } from "@novi/core";
 import type { RunLimits } from "./limits.ts";
+import { cancelled, watchWait } from "./waits.ts";
 
 /** What the places to combine are held to. */
 export type CombiningLimits = Pick<
@@ -11,9 +12,8 @@ interface Waiter {
   person: string;
   resolve(release: () => void): void;
   reject(error: unknown): void;
-  timer: NodeJS.Timeout;
-  signal: AbortSignal;
-  onAbort: () => void;
+  /** Ends the watching of its time and signal (`watchWait`). */
+  unwatch: () => void;
 }
 
 /** The person the system's work counts as: one more person, held to a person's share. */
@@ -102,12 +102,13 @@ export class CombiningPlaces {
         person: who,
         resolve,
         reject,
-        signal,
-        timer: setTimeout(() => this.#leave(waiter, this.#refusal(who)), waitMs),
-        onAbort: () => this.#leave(waiter, cancelled()),
+        unwatch: watchWait(
+          waitMs,
+          [signal],
+          () => this.#refusal(who),
+          (error) => this.#leave(waiter, error),
+        ),
       };
-      waiter.timer.unref();
-      signal.addEventListener("abort", waiter.onAbort, { once: true });
       const line = this.#lines.get(who);
       if (line === undefined) {
         this.#lines.set(who, [waiter]);
@@ -150,8 +151,7 @@ export class CombiningPlaces {
       this.#turns.splice(at, 1);
       if (line.length > 0) this.#turns.push(person);
       else this.#lines.delete(person);
-      clearTimeout(next.timer);
-      next.signal.removeEventListener("abort", next.onAbort);
+      next.unwatch();
       next.resolve(this.#take(person));
     }
   }
@@ -166,8 +166,7 @@ export class CombiningPlaces {
       this.#lines.delete(waiter.person);
       this.#turns.splice(this.#turns.indexOf(waiter.person), 1);
     }
-    clearTimeout(waiter.timer);
-    waiter.signal.removeEventListener("abort", waiter.onAbort);
+    waiter.unwatch();
     waiter.reject(error);
   }
 
@@ -196,5 +195,3 @@ export class CombiningPlaces {
     );
   }
 }
-
-const cancelled = () => new NoviError("query-cancelled", "The query was cancelled.");
