@@ -130,13 +130,15 @@ export function typeOnDuckdb(type: string): string {
 
 /** A Snowflake statement as DuckDB parses it: its types, and the syntax stand-ins above. */
 export function onDuckdb(text: string): string {
-  return typeOnDuckdb(withExactRemainders(withoutDecfloat(text)))
-    // DuckDB adds a number to a name a subquery repeats, and not at the top.
-    .replace(/^SELECT \* FROM (\(\n[\s\S]*\n\)) AS \S+ LIMIT 0$/, "$1 LIMIT 0")
-    .replaceAll("COLLATE(", "novi_uncollated(")
-    .replace(/\bSUBSTR\(/g, "novi_substr(")
-    .replaceAll("CURRENT_TIMESTAMP()", "now()")
-    .replaceAll("'dayofweekiso'", "'isodow'")
-    .replace(/TABLE\(GENERATOR\(ROWCOUNT => (\d+)\)\)/g, "range($1)")
-    .replaceAll("SEQ8()", "1");
+  return (
+    typeOnDuckdb(withExactRemainders(withoutDecfloat(text)))
+      // DuckDB adds a number to a name a subquery repeats, and not at the top.
+      .replace(/^SELECT \* FROM (\(\n[\s\S]*\n\)) AS \S+ LIMIT 0$/, "$1 LIMIT 0")
+      .replaceAll("COLLATE(", "novi_uncollated(")
+      .replace(/\bSUBSTR\(/g, "novi_substr(")
+      .replaceAll("CURRENT_TIMESTAMP()", "now()")
+      .replaceAll("'dayofweekiso'", "'isodow'")
+      .replace(/TABLE\(GENERATOR\(ROWCOUNT => (\d+)\)\)/g, "range($1)")
+      .replaceAll("SEQ8()", "1")
+  );
 }
