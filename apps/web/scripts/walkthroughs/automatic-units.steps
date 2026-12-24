@@ -57,7 +57,7 @@
   click=role=button[name=/^Filter: Created at/]
   fill=role=dialog >> role=spinbutton[name="How many"]::12
   press=Enter
-  expect=role=button[name=/^Filter: Created at.*previous 12 months/]
+  expect=role=button[name="Filter: Created at is in the previous 12 months"]
   expect=role=button[name="Grouping: Created at: Automatic (Week)"]
   expect=css=.viz-chart
   wait=600
@@ -65,7 +65,7 @@
   # A shorter one: yesterday, by hour.
   click=role=button[name=/^Filter: Created at/]
   click=role=dialog >> role=button[name="Yesterday"]
-  expect=role=button[name=/^Filter: Created at.*previous day/]
+  expect=role=button[name="Filter: Created at is yesterday"]
   expect=role=button[name="Grouping: Created at: Automatic (Hour)"]
   expect=css=.viz-chart
   wait=600
