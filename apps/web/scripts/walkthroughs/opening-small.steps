@@ -18,6 +18,7 @@
   expect=role=group[name="A large table opens on the previous"]
   shot=01-settings
   click=role=button[name="Save changes"]
+  expect=text=Saved
   expect=role=button[name="Save changes"][disabled]
 
 # The table's main time, which SQLite does not know of.
@@ -50,6 +51,7 @@
   click=role=group[name="A large table opens on the previous"] >> role=combobox[name="Unit"]
   click=role=option[name="years"]
   click=role=button[name="Save changes"]
+  expect=text=Saved
   expect=role=button[name="Save changes"][disabled]
 /browse
   click=role=list[name="Tables in Shop events"] >> role=link[name=/^Events/]
@@ -74,4 +76,5 @@
   click=role=group[name="A large table opens on the previous"] >> role=combobox[name="Unit"]
   click=role=option[name="days"]
   click=role=button[name="Save changes"]
+  expect=text=Saved
   expect=role=button[name="Save changes"][disabled]
