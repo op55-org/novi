@@ -31,7 +31,9 @@ import { t } from "../../i18n/index.ts";
 
 /**
  * Keys of the address the page itself keeps: the tab shown, the
- * auto-refresh interval, a question being placed, and a card expanded.
+ * auto-refresh interval, a saved question to add (`add`, from a link), the
+ * question built for the dashboard on its way back (`built`, which this
+ * tab keeps and no link can bring), and a card expanded.
  * Each starts with `~`, which a filter's slug never holds (`[a-z0-9_-]`,
  * `parameterSchema`), so what the page keeps never meets a filter's value,
  * whatever a filter is called.
@@ -40,6 +42,7 @@ export const PAGE_KEYS = {
   tab: "~tab",
   refresh: "~refresh",
   add: "~add",
+  built: "~built",
   expand: "~expand",
 } as const;
 

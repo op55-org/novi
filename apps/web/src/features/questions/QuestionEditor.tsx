@@ -88,7 +88,7 @@ import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
 import {
   keepStashedEditForSignIn,
-  peekStashedEdit,
+  keptUnmade,
   returnQuestion,
   stashedEditKey,
 } from "../dashboards/stash.ts";
@@ -934,7 +934,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   }
 
   const dashboardPath = (id: string) =>
-    peekStashedEdit(keep, id)?.creatingIn ? "/drafts/$id" : "/dashboard/$id";
+    keptUnmade(keep, id) ? "/drafts/$id" : "/dashboard/$id";
   const undoLabel = isMac() ? "⌘Z" : "Ctrl Z";
   const actions = (
     <>
@@ -1303,7 +1303,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             void navigate({
               to: dashboardPath(forDashboard),
               params: { id: forDashboard },
-              search: { [PAGE_KEYS.add]: id },
+              search: { [PAGE_KEYS.built]: id },
               ignoreBlocker: true,
             });
           }}

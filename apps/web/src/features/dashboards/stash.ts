@@ -1,13 +1,13 @@
 import {
   cardOverridesSchema,
-  cardQuestionSchema,
-  cardWiringSchema,
-  dashboardDocumentSchema,
+  cardSchema,
   idSchema,
   type OwnedQuestion,
   ownedQuestionSchema,
+  parameterSchema,
   type QueryColumn,
   queryColumnSchema,
+  tabSchema,
 } from "@novi/core";
 import { z } from "zod";
 import type { KeptIn, KeptWork } from "../../app/keep.ts";
@@ -20,9 +20,10 @@ import type { DashboardDraft } from "./document.ts";
  * brings the changes back; and while a save of them is on its way or
  * waits for the person's choice, so a reload brings them back as they
  * were. In memory first, and in session storage so a reload survives (see
- * `KeptWork`). Kept for an hour at most while a question is built, and
- * until the person signs in again or chooses otherwise; read as any
- * outside input is: checked against the document's schemas.
+ * `KeptWork`). Kept as long as the page building the question is open and
+ * for an hour after it was left, and until the person signs in again or
+ * chooses otherwise; read as any outside input is: checked against the
+ * schemas a dashboard is read under (`readDraft`).
  */
 export interface StashedEdit {
   /** The revision the changes were made on. */
@@ -43,8 +44,31 @@ export interface StashedEdit {
   fromDraft?: string | undefined;
   /** Where a dashboard with no saved revision will be made. Its draft id is the tab's key. */
   creatingIn?: string | undefined;
+  /** The page building a question for it is open (`holdStashedEdit`): kept whatever its age. */
+  building?: boolean | undefined;
+  /** Saved questions the person chose for the dashboard that are not on it yet. */
+  confirmed?: KeptChoice[] | undefined;
   at: number;
 }
+
+const chosenQuestionSchema = z.strictObject({ id: idSchema, name: z.string().nullable() });
+
+/** What a person chose to put on a dashboard, as its kept changes hold it. */
+const keptChoiceSchema = z.discriminatedUnion("kind", [
+  /** Saved questions, each for a new card on a tab, in the order chosen. */
+  z.strictObject({
+    kind: z.literal("add"),
+    questions: z.array(chosenQuestionSchema).min(1),
+    tabId: z.string().nullable(),
+  }),
+  /** A saved question for a card, in place of the one it shows. */
+  z.strictObject({
+    kind: z.literal("replace"),
+    question: chosenQuestionSchema,
+    cardId: z.string(),
+  }),
+]);
+export type KeptChoice = z.infer<typeof keptChoiceSchema>;
 
 const key = (dashboardId: string) => `dashboard-edit.${dashboardId}`;
 const HOUR = 60 * 60 * 1000;
@@ -69,13 +93,19 @@ export function stashedEditKey(dashboardId: string): string {
 
 /** The changes kept for a dashboard; null when there are none, they are old, or they do not read as a draft. */
 export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | null {
+  const kept = readStashedEdit(keep, dashboardId);
+  if (!kept) return null;
+  const waits = kept.forSignIn || kept.building || kept.saving !== undefined;
+  return !waits && Date.now() - kept.at > HOUR ? null : kept;
+}
+
+/** The changes kept for a dashboard, whatever their age. */
+function readStashedEdit(keep: KeptWork, dashboardId: string): StashedEdit | null {
   const json = keep.get(key(dashboardId));
   if (typeof json !== "object" || json === null) return null;
   const kept = json as Record<string, unknown>;
   if (typeof kept.revision !== "number" || typeof kept.at !== "number") return null;
-  const forSignIn = kept.forSignIn === true;
   const saving = kept.saving === "sent" || kept.saving === "asked" ? kept.saving : undefined;
-  if (!forSignIn && saving === undefined && Date.now() - kept.at > HOUR) return null;
   if (kept.tabId !== null && typeof kept.tabId !== "string") return null;
   const base = readDraft(kept.base);
   const draft = readDraft(kept.draft);
@@ -90,12 +120,16 @@ export function peekStashedEdit(keep: KeptWork, dashboardId: string): StashedEdi
     return null;
   const fromDraft = kept.fromDraft;
   if (fromDraft !== undefined && !idSchema.safeParse(fromDraft).success) return null;
+  const confirmed = z.array(keptChoiceSchema).optional().safeParse(kept.confirmed);
+  if (!confirmed.success) return null;
   return {
     revision: kept.revision,
     at: kept.at,
     tabId: kept.tabId,
-    forSignIn,
+    forSignIn: kept.forSignIn === true,
     ...(saving ? { saving } : {}),
+    ...(kept.building === true ? { building: true } : {}),
+    ...(confirmed.data?.length ? { confirmed: confirmed.data } : {}),
     ...(typeof creatingIn === "string" ? { creatingIn } : {}),
     ...(typeof fromDraft === "string" ? { fromDraft } : {}),
     base,
@@ -116,6 +150,33 @@ export function keepStashedEditForSignIn(keep: KeptWork, dashboardId: string): b
   return stashEdit(keep, dashboardId, { ...edit, forSignIn: true }) !== null;
 }
 
+/**
+ * Keeps a dashboard's changes for as long as the page building a question
+ * for it is open, however long that is, and brings back ones that aged
+ * while the person was elsewhere. The page calls what it returns when it
+ * is left: their hour starts then.
+ */
+export function holdStashedEdit(keep: KeptWork, dashboardId: string): () => void {
+  const mark = (building: boolean) => {
+    const kept = readStashedEdit(keep, dashboardId);
+    if (!kept || (!building && !kept.building)) return;
+    const { at: _at, building: _building, ...edit } = kept;
+    stashEdit(keep, dashboardId, building ? { ...edit, building } : edit);
+  };
+  mark(true);
+  return () => mark(false);
+}
+
+/**
+ * Whether what is kept under `id` is of a dashboard not made yet, whose
+ * editor is at its draft's address: read even where the rest is too old,
+ * or not readable, to open with.
+ */
+export function keptUnmade(keep: KeptWork, id: string): boolean {
+  const json = keep.get(key(id));
+  return typeof json === "object" && json !== null && "creatingIn" in json;
+}
+
 /** Forgets the changes kept for a dashboard, once they are back in its page. */
 export function clearStashedEdit(keep: KeptWork, dashboardId: string): void {
   keep.remove(key(dashboardId));
@@ -124,7 +185,9 @@ export function clearStashedEdit(keep: KeptWork, dashboardId: string): void {
 /**
  * The dashboard's own question as the person left it on the question page,
  * for the dashboard's draft: one to add on a new card, or one of its own
- * changed. Nothing is saved until the dashboard is.
+ * changed. Nothing is saved until the dashboard is. The person confirmed
+ * it, so it does not age: it is kept until its card is on the dashboard,
+ * or they take it back.
  */
 export interface ReturnedQuestion {
   question: Omit<OwnedQuestion, "revision">;
@@ -132,24 +195,17 @@ export interface ReturnedQuestion {
   resultColumns: QueryColumn[];
 }
 
-/** A kept question, read as any outside input is; null when it does not read as one. */
-function readReturned(json: unknown): (ReturnedQuestion & { at: number }) | null {
-  if (typeof json !== "object" || json === null) return null;
-  const kept = json as Record<string, unknown>;
-  const question = ownedQuestionSchema.omit({ revision: true }).safeParse(kept.question);
-  if (!question.success || typeof kept.at !== "number" || !Array.isArray(kept.resultColumns)) {
-    return null;
-  }
-  const resultColumns: QueryColumn[] = [];
-  for (const column of kept.resultColumns) {
-    const read = queryColumnSchema.safeParse(column);
-    if (!read.success) return null;
-    resultColumns.push(read.data);
-  }
-  return { question: question.data, resultColumns, at: kept.at };
-}
+const returnedQuestionSchema = z.object({
+  question: ownedQuestionSchema.omit({ revision: true }),
+  resultColumns: z.array(queryColumnSchema),
+});
 
 const returnKey = (dashboardId: string) => `dashboard-return.${dashboardId}`;
+
+/** Where a question built for a dashboard is kept, for a page that waits for it (`useShownKept`). */
+export function returnedQuestionKey(dashboardId: string): string {
+  return returnKey(dashboardId);
+}
 
 /** Keeps a question for its dashboard to take, and says where; null when nowhere. */
 export function returnQuestion(
@@ -157,71 +213,60 @@ export function returnQuestion(
   dashboardId: string,
   returned: ReturnedQuestion,
 ): KeptIn | null {
-  return keep.put(returnKey(dashboardId), { ...returned, at: Date.now() });
+  return keep.put(returnKey(dashboardId), returned);
 }
 
-/** The question kept for a dashboard until the editor has placed it. */
-export function peekReturnedQuestion(
-  keep: KeptWork,
-  dashboardId: string,
-  questionId: string,
-): ReturnedQuestion | null {
-  const read = readReturned(keep.get(returnKey(dashboardId), HOUR));
-  if (!read || read.question.id !== questionId || Date.now() - read.at > HOUR) return null;
-  return { question: read.question, resultColumns: read.resultColumns };
+/** The question built for a dashboard and not on it yet, read as any outside input is. */
+export function peekReturnedQuestion(keep: KeptWork, dashboardId: string): ReturnedQuestion | null {
+  return returnedQuestionSchema.safeParse(keep.get(returnKey(dashboardId))).data ?? null;
 }
 
-/** A confirmed question leaves the tab's storage only after placement or explicit discard. */
-export function clearReturnedQuestion(
-  keep: KeptWork,
-  dashboardId: string,
-  questionId: string,
-): void {
-  if (peekReturnedQuestion(keep, dashboardId, questionId)) keep.remove(returnKey(dashboardId));
+/** Forgets the question built for a dashboard: its card is drawn, or the person took it back. */
+export function clearReturnedQuestion(keep: KeptWork, dashboardId: string): void {
+  keep.remove(returnKey(dashboardId));
 }
 
-/** One of the dashboard's own questions as its kept changes have it; null when they do not. */
+/**
+ * One of the dashboard's own questions as its kept changes have it, for the
+ * page that changes it (`holdStashedEdit`); null when they do not.
+ */
 export function stashedQuestion(
   keep: KeptWork,
   dashboardId: string,
   questionId: string,
 ): OwnedQuestion | null {
-  const kept = peekStashedEdit(keep, dashboardId);
+  const kept = readStashedEdit(keep, dashboardId);
   return kept?.draft.questions.find((question) => question.id === questionId) ?? null;
 }
 
-// A first save can finish between clearing the name and typing its replacement.
-// The name still has to be complete when the person next saves.
-const editingDocument = dashboardDocumentSchema.extend({
-  name: dashboardDocumentSchema.shape.name.or(z.string().max(255).trim().length(0)),
+// Words a person may still be typing: the save checks them when it is asked for.
+const words = z.string();
+const [questionCardSchema, ...contentCardSchemas] = cardSchema.options;
+
+/**
+ * A draft as a tab keeps it. Both what was read and what was made of it
+ * are held to the contract a dashboard is read under, not to what a save
+ * takes: a dashboard saved under an older rule can be mended and carried
+ * through a question's page, a reload, or a sign-in, and so can a name
+ * still too long. The save checks what is sent.
+ */
+const keptDraftSchema = z.object({
+  name: words,
+  description: words.nullable(),
+  parameters: z.array(parameterSchema.extend({ name: words })),
+  tabs: z.array(tabSchema.extend({ name: words })),
+  cards: z.array(
+    z.discriminatedUnion("kind", [
+      questionCardSchema.extend({
+        overrides: cardOverridesSchema.extend({ title: words.nullable().optional() }),
+      }),
+      ...contentCardSchemas,
+    ]),
+  ),
+  questions: z.array(ownedQuestionSchema),
 });
 
 /** A draft as kept: the document being edited and each question card's question. */
 function readDraft(json: unknown): DashboardDraft | null {
-  if (typeof json !== "object" || json === null) return null;
-  const draft = json as DashboardDraft;
-  if (!Array.isArray(draft.cards)) return null;
-  const document = editingDocument.safeParse({
-    revision: 1,
-    name: draft.name,
-    description: draft.description,
-    parameters: draft.parameters,
-    tabs: draft.tabs,
-    cards: draft.cards.map((card) => {
-      if (typeof card !== "object" || card === null || card.kind !== "question") return card;
-      const { question: _question, ...rest } = card;
-      return rest;
-    }),
-    questions: draft.questions,
-  });
-  if (!document.success) return null;
-  const questions = draft.cards.every(
-    (card) =>
-      card.kind !== "question" ||
-      (cardQuestionSchema.safeParse(card.question).success &&
-        cardOverridesSchema.safeParse(card.overrides).success &&
-        Array.isArray(card.wiring) &&
-        card.wiring.every((wire) => cardWiringSchema.safeParse(wire).success)),
-  );
-  return questions ? { ...draft, questions: document.data.questions ?? [] } : null;
+  return keptDraftSchema.safeParse(json).data ?? null;
 }
