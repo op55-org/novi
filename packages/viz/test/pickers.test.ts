@@ -272,3 +272,70 @@ describe("a picker of times down to a unit", () => {
     }
   });
 });
+
+describe("a picker of a chart that draws two numbers of one grouping, or one number of two", () => {
+  const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
+  const YEAR = { name: "year", displayName: "Year", baseType: "string" } as const;
+  const number = (name: string) =>
+    ({ name, displayName: name, baseType: "integer", kind: "aggregation" }) as const;
+  /** The columns each picker of the chart offers over a result, by its key. */
+  const offers = async (result: ResultSet) => {
+    const implementation = await registry.load("change");
+    const stats = resultStats(result);
+    const { settings } = resolveSettings(implementation, result.columns, stats, {});
+    return Object.fromEntries(
+      columnPickers(implementation.panel).map((picker) => [
+        picker.key,
+        offeredColumns(picker, {
+          panel: implementation.panel,
+          columns: result.columns,
+          stats,
+          stored: {},
+          resolved: (key) => resolvedOf(settings, key),
+        }).map((column) => column.name),
+      ]),
+    );
+  };
+
+  it("offers the two numbers of one grouping, and nothing to split by", async () => {
+    const result = fixtures.makeResult([TEAM, number("a"), number("b")], [["A", 1, 2]]);
+    expect(await offers(result)).toEqual({
+      name: ["team"],
+      from: ["a", "b"],
+      to: ["a", "b"],
+      value: [],
+      split: [],
+    });
+  });
+
+  it("offers the number of two groupings, and only the one of two values to split by", async () => {
+    const result = fixtures.makeResult(
+      [TEAM, YEAR, number("a"), number("b")],
+      [
+        ["A", "2025", 1, 2],
+        ["A", "2026", 1, 2],
+        ["B", "2025", 1, 2],
+        ["C", "2025", 1, 2],
+      ],
+    );
+    expect(await offers(result)).toEqual({
+      name: ["team"],
+      from: [],
+      to: [],
+      value: ["a", "b"],
+      split: ["year"],
+    });
+  });
+
+  it("offers either grouping where both hold two values", async () => {
+    const result = fixtures.makeResult(
+      [TEAM, YEAR, number("a")],
+      [
+        ["A", "2025", 1],
+        ["A", "2026", 1],
+        ["B", "2025", 1],
+      ],
+    );
+    expect(await offers(result)).toMatchObject({ name: ["team", "year"], split: ["team", "year"] });
+  });
+});

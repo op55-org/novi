@@ -11,7 +11,7 @@ import {
   type VizContext,
 } from "../../src/index.ts";
 import { paletteColor } from "../../src/theme.ts";
-import { change } from "../../src/visualizations/change/definition.ts";
+import { change, inOrder } from "../../src/visualizations/change/definition.ts";
 import { revenueByYear } from "../../src/visualizations/change/example.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { readDrawing } from "../drawn.ts";
@@ -97,7 +97,7 @@ describe("whether before and after fits", () => {
     );
     const region = { name: "region", displayName: "Region", baseType: "string" } as const;
     expect(reason(fixtures.makeResult([TEAM, region, before, after], [["A", "X", 1, 2]]))).toBe(
-      "Needs one grouping: an arrow for each of its values.",
+      "Needs a second grouping of just two values to compare, such as two years: filter the results to the two.",
     );
     expect(
       reason(
@@ -294,6 +294,196 @@ describe("what before and after says", () => {
     const large = await seen(result, { sort: "descending" }, { width: 960, height: 540 });
     expect(large.notices).toEqual([]);
     expect(large.names).toHaveLength(30);
+  });
+});
+
+/** Revenue by category and a second grouping, each value of it a row of each category. */
+const YEAR = { name: "year", displayName: "Year", baseType: "date", unit: "year" } as const;
+const REVENUE = number("revenue", "Revenue");
+const newYear = (year: number) => Date.UTC(year, 0, 1);
+const byYear = (rows: readonly (readonly [string | null, number | null, number | null])[]) =>
+  fixtures.makeResult(
+    [TEAM, YEAR, REVENUE],
+    rows.map(([team, year, value]) => [team, year === null ? null : newYear(year), value]),
+  );
+const twoYears = () =>
+  byYear([
+    ["A", 2026, 25],
+    ["B", 2025, 30],
+    ["A", 2025, 10],
+    ["B", 2026, 8],
+  ]);
+
+describe("one number split by two values", () => {
+  const fit = (result: ResultSet) => change.suitability(result.columns, resultStats(result));
+  const titled = async (result: ResultSet, settings: StoredSettings = {}) =>
+    (await seen(result, settings)).drawing.options.x;
+
+  it("fits best between two periods, less between two other values, and is never automatic", () => {
+    const years = twoYears();
+    expect(fit(years)).toMatchObject({ fits: true, score: 0.55 });
+    expect(registry.automatic(years.columns, resultStats(years))).not.toBe("change");
+    const region = { name: "region", displayName: "Region", baseType: "string" } as const;
+    const regions = fixtures.makeResult(
+      [TEAM, region, REVENUE],
+      [
+        ["A", "East", 1],
+        ["A", "West", 2],
+        ["B", "East", 3],
+      ],
+    );
+    expect(fit(regions)).toMatchObject({ fits: true, score: 0.3 });
+    expect(registry.automatic(regions.columns, resultStats(regions))).not.toBe("change");
+  });
+
+  it("says what it needs of three years, of one, and of three groupings", () => {
+    const three = byYear([
+      ["A", 2024, 1],
+      ["A", 2025, 2],
+      ["A", 2026, 3],
+      ["B", 2026, 3],
+      ["C", 2026, 3],
+    ]);
+    const needs =
+      "Needs a second grouping of just two values to compare, such as two years: filter the results to the two.";
+    expect(fit(three)).toEqual({ fits: false, reason: needs });
+    const one = byYear([
+      ["A", 2026, 1],
+      ["B", 2026, 2],
+      ["C", 2026, 2],
+    ]);
+    expect(fit(one)).toEqual({ fits: false, reason: needs });
+    const region = { name: "region", displayName: "Region", baseType: "string" } as const;
+    expect(
+      fit(fixtures.makeResult([TEAM, region, YEAR, REVENUE], [["A", "X", newYear(2026), 1]])),
+    ).toEqual({
+      fits: false,
+      reason: "Needs two groupings at most: one to name the arrows, and one of two values.",
+    });
+  });
+
+  it("says so in place of a saved chart whose results came to hold a third year", async () => {
+    const three = byYear([
+      ["A", 2024, 1],
+      ["A", 2025, 2],
+      ["A", 2026, 3],
+    ]);
+    await expect(draw("change", three, { name: "team", split: "year" })).rejects.toThrow(
+      /just two values/,
+    );
+  });
+
+  it("draws no arrow, and refuses nothing, where a saved chart's results hold no rows", async () => {
+    const { names, notices } = await seen(byYear([]), { name: "team", split: "year" });
+    expect(names).toEqual([]);
+    expect(notices).toEqual([]);
+  });
+
+  it("goes from the earlier year to the later, whatever order the rows are in", async () => {
+    const { changes, svg } = await seen(twoYears());
+    expect(Object.fromEntries(changes)).toEqual({ A: "+15", B: "-22" });
+    expect(svg).toContain("A, 2025: 10, 2026: 25, Change: +15");
+    expect(await titled(twoYears())).toMatchObject({ title: "Revenue: 2025 → 2026" });
+  });
+
+  it("goes the other way where a person swaps them", async () => {
+    const { changes } = await seen(twoYears(), { swap: true });
+    expect(Object.fromEntries(changes)).toEqual({ A: "-15", B: "+22" });
+    expect(await titled(twoYears(), { swap: true })).toMatchObject({
+      title: "Revenue: 2026 → 2025",
+    });
+  });
+
+  it("names both ends on a phone, and as a person writes them", async () => {
+    const phone = await seen(twoYears(), {}, { width: 358, height: 300 });
+    expect(phone.svg).toContain("Revenue: 2025 → 2026");
+    expect(await titled(twoYears(), { xTitle: "In a year" })).toMatchObject({ title: "In a year" });
+    expect(await titled(twoYears(), { xTitle: "" })).not.toHaveProperty("title");
+  });
+
+  it("goes from the value that names a before, and from neither by its text", () => {
+    const text = (value: string) => value;
+    expect(inOrder(["Actual", "Plan"], text)).toEqual(["Plan", "Actual"]);
+    expect(inOrder(["Last year", "This year"], text)).toEqual(["Last year", "This year"]);
+    expect(inOrder(["Current", "Restated"], text)).toEqual(["Restated", "Current"]);
+    expect(inOrder(["East", "West"], text)).toEqual(["East", "West"]);
+  });
+
+  it("counts the rows of a name with one of the two, of no year, and of no number", async () => {
+    const { names, notices } = await seen(
+      byYear([
+        ["A", 2025, 10],
+        ["A", 2026, 25],
+        ["New", 2026, 5],
+        ["Unknown", null, 7],
+        ["Empty", 2025, null],
+        ["Empty", 2026, 9],
+      ]),
+    );
+    expect(names).toEqual(["A"]);
+    expect([...notices].sort()).toEqual([
+      "1 row has no Revenue and is not shown.",
+      "1 row has no Year and is not shown.",
+      "2 rows have no other Year to compare with and are not shown.",
+    ]);
+  });
+
+  it("counts both rows of each arrow there is no line for", async () => {
+    const result = byYear(
+      Array.from({ length: 60 }, (_, index) => [
+        `Team ${Math.floor(index / 2) + 1}`,
+        2025 + (index % 2),
+        index,
+      ]),
+    );
+    const { names, notices } = await seen(result, {}, { width: 240, height: 160 });
+    expect(notices).toEqual([
+      `${60 - 2 * names.length} rows are not shown, for want of room.`,
+    ]);
+  });
+
+  it("tells two numbers apart that no double does", async () => {
+    const digits = { baseType: "decimal", encoding: "string" } as const;
+    const result = fixtures.makeResult(
+      [TEAM, YEAR, number("revenue", "Revenue", digits)],
+      [
+        ["A", newYear(2025), "9007199254740992"],
+        ["A", newYear(2026), "9007199254740993"],
+      ],
+    );
+    expect((await seen(result)).changes.get("A")).toMatch(/^\+1(\.0+)?$/);
+  });
+
+  it("stands for both rows of its name when clicked", async () => {
+    const result = twoYears();
+    const { drawing } = await seen(result);
+    const info = drawing.marks.arrows;
+    if (info === undefined) throw new Error("no arrows");
+    const click = itemClick(info.table, { markId: "arrows", row: 0, groups: [] });
+    expect(clickedValues(click, { result, drawing })).toEqual([{ column: "team", value: "A" }]);
+    // The row before first, wherever the result holds it.
+    expect(info.members).toEqual([
+      [2, 0],
+      [1, 3],
+    ]);
+  });
+
+  it("says of a chart saved of two numbers that they can no longer be used", async () => {
+    const result = fixtures.makeResult(
+      [TEAM, YEAR, number("before", "Before"), number("after", "After")],
+      [
+        ["A", newYear(2025), 1, 2],
+        ["A", newYear(2026), 3, 5],
+      ],
+    );
+    const resolved = (await change.load()).resolve(result.columns, resultStats(result), {
+      from: "before",
+      to: "after",
+    });
+    expect(resolved.issues.map(({ key, reason }) => [key, reason])).toEqual([
+      ["from", "unfit"],
+      ["to", "unfit"],
+    ]);
   });
 });
 

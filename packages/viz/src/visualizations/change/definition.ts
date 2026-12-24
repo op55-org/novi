@@ -1,18 +1,34 @@
-import { isMeasure, isNamedBy, isTemporal, type VizColumn } from "../../columns.ts";
+import {
+  holdsWord,
+  isDimension,
+  isMeasure,
+  isTemporal,
+  type VizColumn,
+} from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
   type VisualizationDefinition,
   type VisualizationImplementation,
 } from "../../contracts.ts";
-import type { ResultStats } from "../../stats.ts";
-import { fit, misfit, onePerPlace, shapeOf } from "../../suitability.ts";
+import { type ResultStats, statsOf } from "../../stats.ts";
+import {
+  comparedBy,
+  fit,
+  misfit,
+  NEEDS_NUMBER,
+  onePerPlace,
+  shapeOf,
+} from "../../suitability.ts";
 
 /** Why arrows cannot be drawn of a result whose names repeat. */
 export const ONE_ROW_A_NAME =
   "Needs one row for each name: an arrow goes from one number to one other.";
+/** Why arrows cannot be drawn where the second grouping has one value, or more than two. */
+export const JUST_TWO =
+  "Needs a second grouping of just two values to compare, such as two years: filter the results to the two.";
 
-/** Words that name the number before and the number after, in a column's names. */
+/** Words that name the number before and the number after, in a column's names or a grouping's values. */
 const BEFORES = new Set(
   "before previous prior last old earlier first start starting opening baseline plan planned target budget forecast expected".split(
     " ",
@@ -21,6 +37,14 @@ const BEFORES = new Set(
 const AFTERS = new Set(
   "after current this new now later latest end ending closing actual final".split(" "),
 );
+
+/** Whether a text names a before and not an after, an after and not a before, or neither. */
+function saysEnd(texts: readonly string[]): "before" | "after" | undefined {
+  const [before, after] = [BEFORES, AFTERS].map((words) =>
+    texts.some((text) => holdsWord(text, words)),
+  );
+  return before === after ? undefined : before ? "before" : "after";
+}
 
 /** The two numbers the arrows go between by default. */
 export interface Ends {
@@ -37,8 +61,9 @@ export interface Ends {
  */
 export function endsOf(columns: readonly VizColumn[]): Ends | undefined {
   const numbers = columns.filter(isMeasure);
-  const from = numbers.find((one) => isNamedBy(one, BEFORES) && !isNamedBy(one, AFTERS));
-  const to = numbers.find((one) => isNamedBy(one, AFTERS) && !isNamedBy(one, BEFORES));
+  const named = (end: "before" | "after") =>
+    numbers.find((one) => saysEnd([one.name, one.displayName]) === end);
+  const [from, to] = [named("before"), named("after")];
   if (from !== undefined && to !== undefined) return { from, to, by: "names" };
   for (const [index, first] of numbers.entries()) {
     const second = numbers
@@ -52,24 +77,82 @@ export function endsOf(columns: readonly VizColumn[]): Ends | undefined {
     : { from: first, to: second, by: "order" };
 }
 
-const SCORES = { names: 0.55, kind: 0.3, order: 0.1 } as const;
+/** The grouping that names the arrows, and the one whose two values they go between. */
+export interface Pair {
+  name: VizColumn;
+  split: VizColumn;
+}
 
 /**
- * How well it fits a result: one grouping with a row for each of its
- * values, and two numbers. Best where the numbers are named as a before and
- * an after, and less over time, which a line shows better. Never drawn of
- * itself: two numbers of a row need not measure the same thing.
+ * How a result of one number and two groupings is compared: between the
+ * two values of one, a time's before another's, for each value of the
+ * other. Undefined where neither grouping holds just two.
+ */
+export function pairOf(columns: readonly VizColumn[], stats: ResultStats): Pair | undefined {
+  const pairs = columns.filter(isDimension).flatMap((name): Pair[] => {
+    const split = comparedBy(columns, stats, name);
+    return split === undefined ? [] : [{ name, split }];
+  });
+  return pairs.find(({ split }) => isPeriod(split, stats)) ?? pairs[0];
+}
+
+/** Whether a grouping's two values are periods, or say which is before: times, years, "Plan" and "Actual". */
+function isPeriod(split: VizColumn, stats: ResultStats): boolean {
+  if (isTemporal(split)) return true;
+  const { min, max } = statsOf(stats, split.name);
+  const texts = [min, max].map(String);
+  if (texts.every((text) => /^(19|20)\d\d$/.test(text))) return true;
+  const ends = texts.map((text) => saysEnd([text]));
+  return ends.includes("before") && ends.includes("after");
+}
+
+/**
+ * Two values in the order an arrow goes from one to the other: the one
+ * whose text names a before first, or the other's an after; else the
+ * earlier or the lesser first, as `given`.
+ */
+export function inOrder<V>(given: readonly [V, V], textOf: (value: V) => string): [V, V] {
+  const [first, second] = given;
+  const [one, other] = [saysEnd([textOf(first)]), saysEnd([textOf(second)])];
+  const turned =
+    one !== other && (other === "before" || (one === "after" && other === undefined));
+  return turned ? [second, first] : [first, second];
+}
+
+const SCORES = { names: 0.55, kind: 0.3, order: 0.1 } as const;
+/** Over time a line shows two numbers better. */
+const OVER_TIME = 0.2;
+
+/**
+ * How well it fits a result: a grouping with a row for each of its values
+ * and two numbers, or one number and a second grouping of two values. Best
+ * where the numbers are named as a before and an after, or the values are
+ * periods. Never drawn of itself: two numbers of a row need not measure
+ * the same thing, and two values need not be a before and an after.
  */
 function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
+  const { dimensions, measures } = shapeOf(columns, stats);
+  const [name, second, ...others] = dimensions;
+  if (measures.length === 0) return misfit(NEEDS_NUMBER);
+  if (name === undefined) return misfit("Needs a grouping: an arrow for each of its values.");
+  if (second !== undefined) {
+    if (others.length > 0) {
+      return misfit("Needs two groupings at most: one to name the arrows, and one of two values.");
+    }
+    if (stats.uniqueGroups === false) return misfit(ONE_ROW_A_NAME);
+    const pair = pairOf(columns, stats);
+    if (pair === undefined) return misfit(JUST_TWO);
+    const score = isPeriod(pair.split, stats) ? SCORES.names : SCORES.kind;
+    return fit(isTemporal(pair.name) ? Math.min(OVER_TIME, score) : score);
+  }
   const ends = endsOf(columns);
   if (ends === undefined) {
-    return misfit("Needs two numbers to compare, such as last year's and this year's.");
+    return misfit(
+      "Needs two numbers to compare, such as last year's and this year's, or a second grouping of two values.",
+    );
   }
-  const [name, ...others] = shapeOf(columns, stats).dimensions;
-  if (name === undefined) return misfit("Needs a grouping: an arrow for each of its values.");
-  if (others.length > 0) return misfit("Needs one grouping: an arrow for each of its values.");
   if (!onePerPlace(stats, name)) return misfit(ONE_ROW_A_NAME);
-  return fit(isTemporal(name) ? Math.min(0.2, SCORES[ends.by]) : SCORES[ends.by]);
+  return fit(isTemporal(name) ? Math.min(OVER_TIME, SCORES[ends.by]) : SCORES[ends.by]);
 }
 
 /**

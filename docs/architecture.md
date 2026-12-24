@@ -5099,6 +5099,7 @@ worse than no chart.
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell, a calendar's day, a map's country); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
+| A row of one of the two values an arrow goes between, with no row of the other for its name | Not drawn, and counted ("2 rows have no other Year to compare with and are not shown"). |
 | A country the map does not know | Not drawn, and counted ("2 rows have a Country that is not on the map and are not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | A row from a start to an end with no end | Drawn as still open: on to the axis' end, with an arrowhead, and counted ("3 rows have no Closed at and are drawn as still open"). |
@@ -5223,18 +5224,21 @@ far.
 
 | Part | Is |
 | --- | --- |
-| Names | The one grouping of the result, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
-| Before, after | Two numbers. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two. A row with no number at either end is not drawn, and counted. |
+| Names | A grouping, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
+| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two. |
+| Before, after: one number | In a result of two groupings, one of just two values ("revenue by category and year"): the number at each. The earlier time or the lesser value is before, unless the values' words say otherwise; a person may swap them. With one value, or more than two, the chart says that it needs two. |
+| Left out | A row with no number, or with no value of the two, and a name's row with no other to compare with: each counted. |
 | Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot. An arrow points the way its color says, so there is no legend. |
 | The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
-| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction. |
+| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 → 2026"), on a phone too. |
 | Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
-| A click | Stands for its name and the number after. |
+| A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
 
-It is offered where a result has one grouping with a row for each value,
-and two numbers, best where their names say before and after, and is
-never chosen of itself: two numbers of a row need not measure the same
-thing.
+It is offered where a result has a grouping with a row for each value and
+two numbers, or a number and a second grouping of two values; best where
+the numbers' names say before and after, or the two values are periods.
+It is never chosen of itself: two numbers of a row need not measure the
+same thing, and two values need not be a before and an after.
 
 **The colors of a heatmap, a calendar, and a map of countries** run
 evenly from the lowest value to the highest, or, where a person chooses

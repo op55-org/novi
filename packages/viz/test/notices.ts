@@ -375,6 +375,26 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source: "{count} rows have no other {column} to compare with and are not shown.",
+    where: "beside",
+    type: "change",
+    // B has no count before.
+    result: () =>
+      fixtures.makeResult(
+        [
+          { name: "team", displayName: "Team", baseType: "string" },
+          { name: "version", displayName: "Version", baseType: "string" },
+          COUNT,
+        ],
+        [
+          ["A", "Plan", 3],
+          ["A", "Actual", 5],
+          ["B", "Actual", 4],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "{count} rows end before they start and are not shown.",
     where: "beside",
     type: "timeline",

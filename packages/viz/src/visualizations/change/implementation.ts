@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import { category, type ChartConfig, segment } from "herceg";
+import { category, type ChartConfig, type ColumnInput, estimateText, segment } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import {
   axisTitle,
@@ -12,10 +12,15 @@ import {
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
-import { besidePlot, NAME_HEIGHT, namedLines, plotRoom } from "../../charts/room.ts";
+import { besidePlot, NAME_FONT, NAME_HEIGHT, namedLines, plotRoom } from "../../charts/room.ts";
 import { colorScale } from "../../colors.ts";
-import { isDimension, isMeasure, rowDimensions, type VizColumn } from "../../columns.ts";
-import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
+import { isDimension, isMeasure, type VizColumn } from "../../columns.ts";
+import type {
+  BuildInput,
+  ChartDrawing,
+  VisualizationImplementation,
+  VizContext,
+} from "../../contracts.ts";
 import { amountsOf, carriedAsDigits, compareDigits, difference, writeDigits } from "../../exact.ts";
 import { formatOf, labelOf, valueWriter } from "../../fields.ts";
 import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
@@ -27,25 +32,36 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { MARK } from "../../table.ts";
+import { EMPTY, type HercegTable, keyText, MARK } from "../../table.ts";
 import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
-import { endsOf, ONE_ROW_A_NAME } from "./definition.ts";
+import { endsOf, inOrder, JUST_TWO, ONE_ROW_A_NAME, pairOf } from "./definition.ts";
 
 /** The order the names run down the side: the result's, or by the change, the largest rise or fall first. */
 export type ChangeOrder = "data" | "descending" | "ascending";
 
+/**
+ * An arrow goes between two numbers of a name's row (`from`, `to`), or, in
+ * a result of two groupings, between one number's rows of the two values of
+ * the second (`value`, `split`): the other two are then null.
+ */
 export interface ChangeSettings extends CommonSettings {
   /** The grouping whose values each have an arrow. */
   name: string | null;
   /** The numbers each arrow goes from and to. */
   from: string | null;
   to: string | null;
+  /** The number compared, and the grouping whose two values it is compared between. */
+  value: string | null;
+  split: string | null;
+  /** The second value is the one before. */
+  swap: boolean;
   sort: ChangeOrder;
   /** Colors of arrows that rise and that fall; null for the theme's. */
   increase: string | null;
   decrease: string | null;
-  xTitle: string;
+  /** Null for the two ends' own names, where they are values the drawing reads. */
+  xTitle: string | null;
 }
 
 export const implementation: VisualizationImplementation<ChangeSettings> = {
@@ -58,7 +74,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
             kind: "column",
             key: "name",
             label: "Names",
-            accepts: { role: "dimension" },
+            accepts: { role: "dimension", rowsPlaced: "pair" },
             min: 1,
             max: 1,
           },
@@ -66,7 +82,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
             kind: "column",
             key: "from",
             label: "Before",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], groupings: 1 },
             min: 1,
             max: 1,
             owns: ["xTitle"],
@@ -75,11 +91,36 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
             kind: "column",
             key: "to",
             label: "After",
-            accepts: { role: "measure", families: ["number"] },
+            accepts: { role: "measure", families: ["number"], groupings: 1 },
             min: 1,
             max: 1,
             owns: ["xTitle"],
             apartFrom: ["from"],
+          },
+          {
+            kind: "column",
+            key: "value",
+            label: "Number",
+            accepts: { role: "measure", families: ["number"], groupings: 2 },
+            min: 1,
+            max: 1,
+            owns: ["xTitle"],
+          },
+          {
+            kind: "column",
+            key: "split",
+            label: "Compare",
+            accepts: { role: "dimension", values: 2, groupings: 2 },
+            min: 1,
+            max: 1,
+            owns: ["xTitle"],
+            apartFrom: ["name"],
+          },
+          {
+            kind: "toggle",
+            key: "swap",
+            label: "Swap before and after",
+            visibleWhen: { key: "split", set: true },
           },
         ],
       },
@@ -111,32 +152,59 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     ],
   },
 
-  resolve(columns, _stats, stored) {
+  resolve(columns, stats, stored) {
     const reader = new SettingsReader(columns, stored, implementation.panel);
     const common = readCommon(reader);
-    const ends = endsOf(columns);
+    const groupings = columns.filter(isDimension);
     const numbers = columns.filter(isMeasure);
-    const pick = (wanted: VizColumn | undefined, free: (column: VizColumn) => boolean) =>
-      (wanted !== undefined && free(wanted) ? wanted : numbers.find(free))?.name ?? null;
-    const from = reader.column("from", isMeasure, (free) => pick(ends?.from, free));
-    const to = reader.column("to", isMeasure, (free) =>
-      pick(ends?.to.name === from ? ends?.from : ends?.to, free),
+    // Two groupings: one names the arrows, and they go between the other's values.
+    const paired = groupings.length > 1;
+    const pair = paired ? pairOf(columns, stats) : undefined;
+    const ends = paired ? undefined : endsOf(columns);
+    const first = (
+      list: readonly (VizColumn | undefined)[],
+      free: (column: VizColumn) => boolean,
+    ) => list.find((column) => column !== undefined && free(column))?.name ?? null;
+    const name = reader.column("name", isDimension, (free) =>
+      first([pair?.name, ...groupings], free),
     );
-    const title = (name: string | null) => columnTitle(columns, common.columns, name);
+    const from = reader.column(
+      "from",
+      (column) => !paired && isMeasure(column),
+      (free) => (paired ? null : first([ends?.from, ...numbers], free)),
+    );
+    const to = reader.column(
+      "to",
+      (column) => !paired && isMeasure(column),
+      (free) => (paired ? null : first([ends?.to, ends?.from, ...numbers], free)),
+    );
+    const value = reader.column(
+      "value",
+      (column) => paired && isMeasure(column),
+      (free) => (paired ? first(numbers, free) : null),
+    );
+    const split = reader.column(
+      "split",
+      (column) => paired && isDimension(column),
+      (free) => (paired ? first([pair?.split, ...groupings.toReversed()], free) : null),
+    );
+    const title = (column: string | null) => columnTitle(columns, common.columns, column);
+    // Which end is which, as the arrows point. Values are read where they are drawn.
+    const between = from === null || to === null ? "" : `${title(from)} → ${title(to)}`;
     return {
       settings: {
         ...common,
-        name: reader.column("name", isDimension, () => columns.find(isDimension)?.name ?? null),
+        name,
         from,
         to,
+        value,
+        split,
+        swap: reader.boolean("swap", false),
         sort: reader.choice("sort", ["data", "descending", "ascending"] as const, "data"),
         increase: reader.color("increase"),
         decrease: reader.color("decrease"),
-        // Which end is which, as the arrows point.
-        xTitle: reader.text(
-          "xTitle",
-          from === null || to === null ? "" : `${title(from)} → ${title(to)}`,
-        ),
+        xTitle:
+          paired && !reader.has("xTitle") ? null : reader.text("xTitle", between),
       },
       issues: reader.issues,
     };
@@ -150,48 +218,43 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
   build(input): ChartDrawing {
     const { result, settings, stats, context } = input;
     const name = requireColumn(result.columns, settings.name, "a grouping to name the arrows");
-    const from = requireColumn(result.columns, settings.from, "a number each arrow starts at");
-    const to = requireColumn(result.columns, settings.to, "a number each arrow ends at");
     const say = wordsOf(context);
     const issues = new IssueList(input);
     // Names are bands down the side: a time or a number as its column writes it.
     const named = withNames(input, input.table, name);
-    const source = named.table;
-    // A row with no time or number to name it has no line, as on an axis of
-    // them; one with no name has the empty group's.
-    const byValue = input.table.kind(name.name) !== "category";
-    const kept = rowsMeeting(
-      input.table,
-      [
-        ...(byValue ? [{ column: name.name, need: "value" } as const] : []),
-        { column: from.name, need: "value" },
-        { column: to.name, need: "value" },
-      ],
-      issues,
-    );
-    const moves = movesOf(result, source, kept, { name, from, to }, settings.sort);
+    const compared =
+      settings.value === null && settings.split === null
+        ? betweenNumbers(input, issues, name, named)
+        : betweenValues(input, issues, name, named);
+    const { from, to, measure } = compared;
+    const moves = inPlaces(compared.moves, named.table, name, settings.sort);
 
     const fields = withSeriesTitles(named.fields, name.name, named.titles);
     const nameOf = valueNames(fields, name.name);
-    const title = axisTitle(settings.xTitle, context);
+    const title = endsTitle(settings.xTitle ?? compared.title, context);
     // As many lines as fit a name each, so every arrow is named.
     const plot = plotRoom(context, [], title);
     const drawn = moves.slice(0, Math.max(1, Math.floor(plot.height / NAME_HEIGHT)));
-    issues.add("no-room", name.name, moves.length - drawn.length);
+    issues.add(
+      "no-room",
+      name.name,
+      moves.slice(drawn.length).reduce((sum, { rows }) => sum + rows.length, 0),
+    );
     const lines = drawn.map((move) => besidePlot(nameOf(move.key), context.width));
 
     // How far each went, as the column of the number after writes its values.
-    const write = valueWriter(named.fields, to, context);
-    const format = formatOf(named.fields, to.name);
+    const write = valueWriter(named.fields, measure, context);
+    const format = formatOf(named.fields, measure.name);
     const written = (digits: string) =>
-      carriedAsDigits(to) || carriedAsDigits(from)
+      compared.digits
         ? writeDigits(digits, format, context.locale)
         : write.amount(Number(digits));
     const rows = rowsOf(
-      source,
-      drawn.map((move) => move.row),
-      [...new Set([name.name, from.name, to.name, ...rowDimensions(result.columns)])],
+      named.table,
+      drawn.map((move) => move.rows[0]),
+      compared.columns,
       {
+        ...compared.ends(drawn),
         [LINE]: category(drawn.map((move) => move.key)),
         [DIRECTION]: category(drawn.map((move) => move.direction)),
         [CHANGE]: category(
@@ -209,6 +272,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       ...baseOptions(input, settings),
       fields: [
         ...fields,
+        ...compared.fields,
         {
           match: DIRECTION,
           mappings: [
@@ -241,15 +305,15 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         nice: true,
         padding: { px: head / 2 },
         ...title,
-        ...formatted(valueAxisFormat([from, to], settings.columns, stats)),
-        ...wholeTicks([from, to]),
+        ...formatted(valueAxisFormat(compared.measures, settings.columns, stats)),
+        ...wholeTicks(compared.measures),
       },
       y: { domain: drawn.map((move) => move.key) },
       ...namedLines(lines, plot.height),
       marks: [
         segment(rows, {
           id: "arrows",
-          x: [from.name, to.name],
+          x: [from, to],
           y: LINE,
           series: DIRECTION,
           width: Math.max(1.5, head / 4),
@@ -260,7 +324,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
           },
           tooltip: {
             content: [{ field: name.name }],
-            fields: [from.name, to.name, CHANGE],
+            fields: [from, to, CHANGE],
           },
         }),
       ],
@@ -270,8 +334,14 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       options,
       series: [],
       marks: {
-        // Of its two numbers, a click names the one an arrow points at.
-        arrows: { table: rows, dimensions: [name.name], measures: [to.name] },
+        // Of two numbers of a row, a click names the one an arrow points at;
+        // of two rows, it stands for both, by their name.
+        arrows: {
+          table: rows,
+          dimensions: [name.name],
+          measures: [measure.name],
+          ...(compared.pairs ? { members: drawn.map((move) => move.rows) } : {}),
+        },
       },
       truncated: result.truncated,
       issues: issues.issues,
@@ -279,7 +349,13 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
   },
 };
 
-/** The fields of the drawing's own: the line an arrow stands on, which way it points, and how far it goes, written. */
+/**
+ * The fields of the drawing's own: the two ends where they are one column's
+ * values, the line an arrow stands on, which way it points, and how far it
+ * goes, written.
+ */
+const FROM = `${MARK}from`;
+const TO = `${MARK}to`;
 const LINE = `${MARK}line`;
 const DIRECTION = `${MARK}direction`;
 const CHANGE = `${MARK}change`;
@@ -296,42 +372,209 @@ const FALL = 4;
 const LEAST_HEAD = 7;
 const LARGEST_HEAD = 11;
 
+/** CSS pixels a drawing is high at least to name the two ends under its axis. */
+const TITLED_HEIGHT = 220;
+
+/**
+ * The axis' title, which says what the arrows go from and to: kept on a
+ * phone too, where other charts leave theirs out (`axisTitle`), since
+ * nothing else says it before an arrow is pointed at.
+ */
+function endsTitle(
+  text: string,
+  context: Pick<VizContext, "width" | "height">,
+): { title?: string } {
+  const fits = estimateText(text, NAME_FONT) <= context.width - 2 * PADDING;
+  return fits && text.trim() !== "" && context.height >= TITLED_HEIGHT
+    ? { title: text }
+    : axisTitle(text, context);
+}
+
+/** CSS pixels Herceg leaves around a drawing. */
+const PADDING = 8;
+
 const formatted = (format: ReturnType<typeof valueAxisFormat>) =>
   format === undefined ? {} : { format };
 
-/** A name's row, and how its number changed: the digits of the difference, exact. */
+/** A name's arrow: how its number changed, by the digits of the difference, exact. */
 interface Move {
-  row: number;
+  /** The result's row of both numbers, or its rows of the one before and the one after. */
+  rows: readonly [number] | readonly [before: number, after: number];
   /** The name's key in the chart's table. */
   key: string;
   change: string;
   direction: Direction;
 }
 
-/** How each kept row's number changed, in the order asked for; ties keep the result's. */
-function movesOf(
-  result: Parameters<typeof amountsOf>[0],
-  source: Parameters<typeof categoryValues>[0],
-  kept: Uint8Array,
-  { name, from, to }: { name: VizColumn; from: VizColumn; to: VizColumn },
-  order: ChangeOrder,
-): Move[] {
-  const { codes, dictionary } = source.categories(name.name);
-  const starts = source.numbers(from.name);
-  const ends = source.numbers(to.name);
-  const before = amountsOf(result, from.name);
-  const after = amountsOf(result, to.name);
-  const byKey = new Map<string, Move>();
-  for (let row = 0; row < source.length; row++) {
+/** What is compared: each name's arrow, and what the drawing reads its ends from. */
+interface Compared {
+  moves: Map<string, Move>;
+  /** The fields of the ends, and columns of the drawing's own that hold them. */
+  from: string;
+  to: string;
+  ends: (moves: readonly Move[]) => Record<string, ColumnInput>;
+  /** The result's columns in the arrows' table. */
+  columns: readonly string[];
+  /** Rules that name the ends and write them as their column does. */
+  fields: readonly FieldRule[];
+  /** The number after's column, which writes the change; every number along the axis. */
+  measure: VizColumn;
+  measures: readonly VizColumn[];
+  /** Whether a number is carried as digits, so the change is written from its own. */
+  digits: boolean;
+  /** The two ends, named as the arrows point. */
+  title: string;
+  /** Whether an arrow stands for two rows. */
+  pairs: boolean;
+}
+
+type Input = BuildInput<ChangeSettings>;
+type Named = ReturnType<typeof withNames>;
+
+const moveOf = (rows: Move["rows"], key: string, before: string, after: string): Move => {
+  const change = difference(after, before);
+  const direction = change === "0" ? "same" : change.startsWith("-") ? "fall" : "rise";
+  return { rows, key, change, direction };
+};
+
+/** What each row needs to be drawn: a time or a number that names it, as on an axis of them, and its numbers. */
+const needsOf = (input: Input, named: readonly VizColumn[], numbers: readonly VizColumn[]) => [
+  ...named.filter(({ name }) => input.table.kind(name) !== "category"),
+  ...numbers,
+].map(({ name }) => ({ column: name, need: "value" as const }));
+
+/** Arrows between two numbers of each row. */
+function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named: Named): Compared {
+  const { result, settings, table } = input;
+  const from = requireColumn(result.columns, settings.from, "a number each arrow starts at");
+  const to = requireColumn(result.columns, settings.to, "a number each arrow ends at");
+  const kept = rowsMeeting(table, needsOf(input, [name], [from, to]), issues);
+  const { codes, dictionary } = named.table.categories(name.name);
+  const [starts, ends] = [table.numbers(from.name), table.numbers(to.name)];
+  const [before, after] = [amountsOf(result, from.name), amountsOf(result, to.name)];
+  const moves = new Map<string, Move>();
+  for (let row = 0; row < table.length; row++) {
     if (!kept[row]) continue;
     const key = dictionary[codes[row] ?? -1] ?? "";
-    if (byKey.has(key)) throw new NoviError("unsupported", ONE_ROW_A_NAME);
-    const change = difference(after(ends[row] ?? 0), before(starts[row] ?? 0));
-    const direction = change === "0" ? "same" : change.startsWith("-") ? "fall" : "rise";
-    byKey.set(key, { row, key, change, direction });
+    if (moves.has(key)) throw new NoviError("unsupported", ONE_ROW_A_NAME);
+    moves.set(key, moveOf([row], key, before(starts[row] ?? 0), after(ends[row] ?? 0)));
   }
-  const moves = categoryValues(source, name.name).flatMap((key) => byKey.get(key) ?? []);
-  if (order === "data") return moves;
+  return {
+    moves,
+    from: from.name,
+    to: to.name,
+    ends: () => ({}),
+    columns: [name.name, from.name, to.name],
+    fields: [],
+    measure: to,
+    measures: [from, to],
+    digits: carriedAsDigits(from) || carriedAsDigits(to),
+    // The settings name them, as they name every column.
+    title: "",
+    pairs: false,
+  };
+}
+
+/** Arrows between one number's rows of the two values of a grouping, for each name. */
+function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: Named): Compared {
+  const { result, settings, table, fields, context } = input;
+  const split = requireColumn(result.columns, settings.split, "a grouping of two values to compare");
+  const value = requireColumn(result.columns, settings.value, "a number to compare");
+  const kept = rowsMeeting(table, needsOf(input, [name, split], [value]), issues);
+  const sides = valuesOf(table, split.name);
+  const found = [...new Set(sides)].filter((side) => side !== undefined);
+  const write = valueWriter(fields, split, { locale: context.locale, timeZone: result.timeZone });
+  const [one, other, ...more] = found.sort((a, b) => (a < b ? -1 : 1));
+  if (more.length > 0 || (one !== undefined && other === undefined)) {
+    throw new NoviError("unsupported", JUST_TWO);
+  }
+  const textOf = (side: string | number) =>
+    typeof side === "string" ? keyText(side) : write.text(side);
+  const ordered = one === undefined || other === undefined ? [] : inOrder([one, other], textOf);
+  const [before, after] = settings.swap ? ordered.toReversed() : ordered;
+
+  // The rows of each name at either end.
+  const { codes, dictionary } = named.table.categories(name.name);
+  const rowsAt = new Map<string, { before?: number; after?: number }>();
+  let nowhere = 0;
+  for (let row = 0; row < table.length; row++) {
+    if (!kept[row]) continue;
+    const side = sides[row];
+    if (side === undefined) {
+      nowhere++;
+      continue;
+    }
+    const key = dictionary[codes[row] ?? -1] ?? "";
+    const own = rowsAt.get(key) ?? {};
+    const end = side === before ? "before" : "after";
+    if (own[end] !== undefined) throw new NoviError("unsupported", ONE_ROW_A_NAME);
+    rowsAt.set(key, { ...own, [end]: row });
+  }
+  issues.add("missing", split.name, nowhere);
+
+  const amounts = table.numbers(value.name);
+  const amount = amountsOf(result, value.name);
+  const moves = new Map<string, Move>();
+  let alone = 0;
+  for (const [key, own] of rowsAt) {
+    if (own.before === undefined || own.after === undefined) {
+      alone++;
+      continue;
+    }
+    const digits = [own.before, own.after].map((row) => amount(amounts[row] ?? 0));
+    moves.set(key, moveOf([own.before, own.after], key, digits[0] ?? "0", digits[1] ?? "0"));
+  }
+  issues.add("unpaired", split.name, alone);
+
+  const nameOf = (side: string | number | undefined) =>
+    side === undefined
+      ? ""
+      : typeof side === "string"
+        ? valueNames(fields, split.name)(side)
+        : write.text(side);
+  const [first, last] = [nameOf(before), nameOf(after)];
+  const own = fields.filter((rule) => rule.match === value.name);
+  const at = (end: 0 | 1) => (all: readonly Move[]) =>
+    Float64Array.from(all, ({ rows }) => amounts[rows[end] ?? -1] ?? Number.NaN);
+  const measured = labelOf(fields, value);
+  return {
+    moves,
+    from: FROM,
+    to: TO,
+    ends: (all) => ({ [FROM]: at(0)(all), [TO]: at(1)(all) }),
+    columns: [name.name],
+    fields: [
+      ...own.map((rule) => ({ ...rule, match: FROM })),
+      { match: FROM, label: first },
+      ...own.map((rule) => ({ ...rule, match: TO })),
+      { match: TO, label: last },
+    ],
+    measure: value,
+    measures: [value],
+    digits: carriedAsDigits(value),
+    title: found.length === 0 ? measured : `${measured}: ${first} → ${last}`,
+    pairs: true,
+  };
+}
+
+/** Each row's value of a grouping as the chart's table holds it; undefined for a row with none. */
+function valuesOf(table: HercegTable, name: string): (string | number | undefined)[] {
+  return Array.from({ length: table.length }, (_, row) => {
+    const value = table.value(name, row);
+    if (value === null || value === EMPTY || Number.isNaN(value)) return undefined;
+    return value;
+  });
+}
+
+/** The arrows down the side in the order asked for; ties keep the result's. */
+function inPlaces(
+  moves: ReadonlyMap<string, Move>,
+  source: HercegTable,
+  name: VizColumn,
+  order: ChangeOrder,
+): Move[] {
+  const own = categoryValues(source, name.name).flatMap((key) => moves.get(key) ?? []);
+  if (order === "data") return own;
   const sign = order === "descending" ? -1 : 1;
-  return moves.sort((a, b) => sign * compareDigits(a.change, b.change));
+  return own.sort((a, b) => sign * compareDigits(a.change, b.change));
 }

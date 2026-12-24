@@ -2004,6 +2004,45 @@ describe("arrows that do not go from the number before to the number after", () 
     ]);
   });
 
+  it("fails where an arrow between two rows is another name's: it is not between its rows", async () => {
+    const mutant = await changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.arrows;
+      if (info?.members === undefined) throw new Error("no pairs");
+      const [first = [], ...others] = info.members;
+      return { ...drawing, marks: { arrows: { ...info, members: [...others, first] } } };
+    });
+    const result = base("count by team and region");
+    expect(faultsOf(await registry.load("change"), "change", result, {})).toEqual([]);
+    expect(faultsOf(mutant, "change", result, {})).toContainEqual(
+      expect.stringMatching(/not drawn between two rows of one number/),
+    );
+  });
+
+  it("fails where a swap turns the names of the two ends and not the arrows", async () => {
+    const mutant = await changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const { fields = [] } = drawing.options;
+      const [from, to] = (specOf(drawing.options.marks[0])?.x ?? []) as string[];
+      return {
+        ...drawing,
+        options: {
+          ...drawing.options,
+          fields: fields.map((rule) =>
+            rule.match === from
+              ? { ...rule, match: to ?? "" }
+              : rule.match === to
+                ? { ...rule, match: from ?? "" }
+                : rule,
+          ),
+        },
+      };
+    });
+    expect(faultsOf(mutant, "change", base("count by team and region"), {})).toEqual([
+      expect.stringMatching(/^3 tooltips say what no row is/),
+    ]);
+  });
+
   it("fails where the names run in another order than the results do", async () => {
     const mutant = await changed("change", (input, build) => {
       const drawing = chart(build(input));
