@@ -322,8 +322,11 @@ export function markTextFaults(
   const write = (field: string, values: readonly number[]) => {
     for (const value of values) ownWords.add(naming.written(field, value));
   };
-  for (const { spec } of marks) {
+  for (const { spec, info } of marks) {
     const type = String(spec.type);
+    // Points of groups are named by the groupings they are of; all of them, "Total".
+    const grouped = isBranching(spec, info) ? info.dimensions : [];
+    if (grouped.length > 0) allowedNames.add("Total");
     // The numbers it draws: along the value axis of marks along an axis, else its value channels.
     const fields = [
       ...(["bar", "line", "area", "point"].includes(type) ? valueFields(spec) : []),
@@ -349,7 +352,7 @@ export function markTextFaults(
           .reduce((sum, value) => sum + value, 0),
       );
     }
-    for (const field of namedFields(spec)) {
+    for (const field of [...namedFields(spec), ...grouped]) {
       if (columnNamed(result.columns, field) === undefined) continue;
       for (const key of keysInOrder(result, field)) {
         allowedNames.add(naming.value(field, key));
