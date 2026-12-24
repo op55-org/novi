@@ -143,6 +143,29 @@ describe("the click contract", () => {
     expect(clicks()[0]?.values).toContainEqual({ column: "started_at", value: day(1) });
   });
 
+  it("an arrow from one number to another: its name and the number after, from the keyboard", async () => {
+    const count = { baseType: "integer", kind: "aggregation", additive: true } as const;
+    const moves = makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string" },
+        { name: "last_year", displayName: "Last year", ...count },
+        { name: "this_year", displayName: "This year", ...count },
+      ],
+      [
+        ["Design", 4, 9],
+        ["Data", 12, 7],
+      ],
+    );
+    const { container, clicks } = await drawn(moves, "change");
+    figureOf(container).focus();
+    await userEvent.setup().keyboard("{ArrowRight}{Home}{Enter}");
+    expect(clicks()).toHaveLength(1);
+    expect(clicks()[0]?.values).toEqual([
+      { column: "team", value: "Design" },
+      { column: "this_year", value: 9 },
+    ]);
+  });
+
   it("a table's cell: its value, anchored where the pointer was", async () => {
     const { container, clicks } = await drawn("orders", "table");
     const cell = [...container.querySelectorAll("[role=gridcell]")].find(

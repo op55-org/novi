@@ -34,6 +34,7 @@ import {
   type StoredSettings,
   type VisualizationImplementation,
 } from "../src/index.ts";
+import { revenueByYear } from "../src/visualizations/change/example.ts";
 import { type Spec, specOf } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing, SYMBOLS } from "./drawn.ts";
@@ -1935,5 +1936,86 @@ describe("a map whose regions are not their countries'", () => {
     expect(faultsOf(mutant, "countries", result(), {})).toContainEqual(
       expect.stringMatching(/regions are not drawn in the color their value takes on the scale/),
     );
+  });
+});
+
+describe("arrows that do not go from the number before to the number after", () => {
+  /** Arrows made again, of their table's columns and their options. */
+  const arrowsChanged = (
+    change: (
+      columns: Record<string, ColumnInput>,
+      options: Parameters<typeof segment>[1],
+    ) => ReturnType<typeof segment>,
+  ) =>
+    changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const spec = specOf(drawing.options.marks[0]);
+      const info = drawing.marks.arrows;
+      if (spec === undefined || info === undefined) throw new Error("no arrows");
+      const columns: Record<string, ColumnInput> = {};
+      for (const name of info.table.fields()) {
+        if (info.table.kind(name) === "category") {
+          const { codes, dictionary } = info.table.categories(name);
+          columns[name] = encodedCategory(Int32Array.from(codes), [...dictionary]);
+        } else columns[name] = Float64Array.from(info.table.numbers(name));
+      }
+      const mark = change(columns, optionsOf<Parameters<typeof segment>[1]>(spec));
+      const { table: own } = mark as unknown as { table: HercegTable };
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [mark] },
+        marks: { arrows: { ...info, table: own } },
+      };
+    });
+
+  it("passes as it is, in each order", async () => {
+    const own = await registry.load("change");
+    for (const sort of ["data", "descending", "ascending"]) {
+      expect(faultsOf(own, "change", revenueByYear(), { sort }), sort).toEqual([]);
+    }
+  });
+
+  it("fails where they go from the number after to the one before: their tooltips say otherwise", async () => {
+    const mutant = await arrowsChanged((columns, options) =>
+      segment(table(columns), { ...options, x: ["this_year", "last_year"] }),
+    );
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      expect.stringMatching(/^7 tooltips say what no row is/),
+    ]);
+  });
+
+  it("fails where they have no heads: nothing says which way they go", async () => {
+    const mutant = await arrowsChanged((columns, options) =>
+      segment(table(columns), { ...options, caps: { from: "dot" } }),
+    );
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      "7 rows have no arrowhead where they end",
+    ]);
+  });
+
+  it("fails where rises and falls are one series: their color says nothing", async () => {
+    const mutant = await arrowsChanged((columns, options) => {
+      const direction = String((options as { series?: unknown }).series);
+      const one = encodedCategory(new Int32Array(8), ["rise"]);
+      return segment(table({ ...columns, [direction]: one }), options);
+    });
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      "arrows that point one way are not one series, apart from the others",
+    ]);
+  });
+
+  it("fails where the names run in another order than the results do", async () => {
+    const mutant = await changed("change", (input, build) => {
+      const drawing = chart(build(input));
+      const { y } = drawing.options;
+      const domain = y !== undefined && "domain" in y && Array.isArray(y.domain) ? y.domain : [];
+      return {
+        ...drawing,
+        options: { ...drawing.options, y: { domain: domain.map(String).reverse() } },
+      };
+    });
+    expect(faultsOf(mutant, "change", revenueByYear(), {})).toEqual([
+      expect.stringMatching(/^its axis runs Beauty, Sports, .*; the results run Electronics, /),
+    ]);
   });
 });

@@ -19,6 +19,7 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   bar: ["bar: crowded-bars"],
   row: ["bar: crowded-bars"],
   candlestick: ["candlestick: unsupported-mark"],
+  change: ["segment: unsupported-mark"],
   gauge: ["gauge: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
   timeline: ["segment: unsupported-mark"],

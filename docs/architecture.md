@@ -5103,7 +5103,7 @@ worse than no chart.
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | A row from a start to an end with no end | Drawn as still open: on to the axis' end, with an arrowhead, and counted ("3 rows have no Closed at and are drawn as still open"). |
 | A row that ends before it starts | Not drawn, and counted ("1 row ends before it starts and is not shown"). |
-| Rows a drawing has no room for at its size (a calendar's earliest weeks or months, a timeline's lines past those that fit) | Not drawn, and counted ("26 earlier days are not shown, for want of room", "34 rows are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
+| Rows a drawing has no room for at its size (a calendar's earliest weeks or months, a timeline's lines past those that fit, the names of a before and after past those that can be written) | Not drawn, and counted ("26 earlier days are not shown, for want of room", "34 rows are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -5162,7 +5162,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar, timeline |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar, timeline, before and after |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points, map of countries |
@@ -5215,6 +5215,26 @@ a service, shifts of a person.
 It is offered where a result has two times and a grouping, best where
 their names say start and end, and is never chosen of itself: two times
 of a row need not be the ends of anything.
+
+**Before and after** draws an arrow from one number to another for each
+name (Herceg's `segment`): last year to this, plan to actual. Bars side by
+side show the two numbers; an arrow shows which way each went, and how
+far.
+
+| Part | Is |
+| --- | --- |
+| Names | The one grouping of the result, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
+| Before, after | Two numbers. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two. A row with no number at either end is not drawn, and counted. |
+| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot. An arrow points the way its color says, so there is no legend. |
+| The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
+| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction. |
+| Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
+| A click | Stands for its name and the number after. |
+
+It is offered where a result has one grouping with a row for each value,
+and two numbers, best where their names say before and after, and is
+never chosen of itself: two numbers of a row need not measure the same
+thing.
 
 **The colors of a heatmap, a calendar, and a map of countries** run
 evenly from the lowest value to the highest, or, where a person chooses

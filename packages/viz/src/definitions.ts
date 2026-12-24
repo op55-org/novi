@@ -4,6 +4,7 @@ import { bar } from "./visualizations/bar/definition.ts";
 import { boxplot } from "./visualizations/boxplot/definition.ts";
 import { calendar } from "./visualizations/calendar/definition.ts";
 import { candlestick } from "./visualizations/candlestick/definition.ts";
+import { change } from "./visualizations/change/definition.ts";
 import { combo } from "./visualizations/combo/definition.ts";
 import { countries } from "./visualizations/countries/definition.ts";
 import { funnel } from "./visualizations/funnel/definition.ts";
@@ -49,6 +50,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   waterfall,
   calendar,
   timeline,
+  change,
   pie,
   funnel,
   treemap,
