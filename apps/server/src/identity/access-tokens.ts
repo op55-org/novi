@@ -242,9 +242,9 @@ export async function insertToken(
  * which is not kept. Refused as `heldChoices` refuses, past the most tokens
  * one person may hold, and unless the person shows it is them
  * (`confirmPerson`): a token outlasts the session it is made in, so a
- * session someone took must not be able to make one. Whether the person may use what it is limited to is
- * not decided here: a limit only ever narrows, and each call is decided as
- * the person is then.
+ * session someone took must not be able to make one. Whether the person may
+ * use what it is limited to is not decided here: a limit only ever narrows,
+ * and each call is decided as the person is then.
  */
 export async function createAccessToken(
   services: Pick<Services, "db" | "clock" | "passwords">,
@@ -284,10 +284,10 @@ export async function createAccessToken(
 }
 
 /**
- * Tokens a person may make in a day, apps they allow among them. Revoking one makes room under
- * `MAX_TOKENS_PER_PERSON`, and a revoked token is kept 30 days with its
- * audit events for good, so this is what bounds the rows a person can make
- * by making and revoking tokens in a loop.
+ * Tokens a person may make in a day, apps they allow among them. Revoking
+ * one makes room under `MAX_TOKENS_PER_PERSON`, and a revoked token is kept
+ * 30 days with its audit events for good, so this is what bounds the rows a
+ * person can make by making and revoking tokens in a loop.
  */
 export const TOKENS_MADE_PER_PERSON: RateLimit = {
   name: "agent-tokens-made",
@@ -483,14 +483,14 @@ export async function mayActThroughToken(executor: Executor, userId: string): Pr
 }
 
 /**
- * Revokes every token of a person not yet revoked, an app's among them, as by `by` (the person,
- * an administrator, or null for Novi itself), and returns how many of them
- * still let an agent in until then (one expired is revoked too, and not
- * counted). For
- * deactivation (a token dies with its person's ability to sign in, and
- * stays dead if they are reactivated), and for the person's own answer to
- * a session someone took: signing out everywhere, changing their password,
- * setting a new one from a link.
+ * Revokes every token of a person not yet revoked, an app's among them, and
+ * drops what an app was about to trade for one, as by `by` (the person, an
+ * administrator, or null for Novi itself). Returns how many of them still
+ * let an agent in until then (one expired is revoked too, and not counted).
+ * For deactivation (a token dies with its person's ability to sign in, and
+ * stays dead if they are reactivated), and for the person's own answer to a
+ * session someone took: signing out everywhere, changing their password,
+ * setting a new one from a link. Run in a transaction.
  */
 export async function revokePersonTokens(
   executor: Executor,
@@ -498,8 +498,10 @@ export async function revokePersonTokens(
   by: string | null,
   at: Date,
 ): Promise<number> {
-  // Codes first: one being traded at this moment is waited for, and the token it gave is then
-  // among those revoked below; one not yet traded is gone.
+  // The person first, as whoever makes or trades for a token of theirs locks them; then codes: one
+  // being traded at this moment is waited for, and the token it gave is among those revoked below;
+  // one not yet traded is gone.
+  await executor.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
   await executor.delete(agentCodes).where(eq(agentCodes.userId, userId));
   const revoked = await executor
     .update(accessTokens)
