@@ -9,8 +9,8 @@ import { useSubmit } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
 import { type ThemePreference, useThemePreference } from "../../app/theme.ts";
-import { formatDateTime } from "../../i18n/format.ts";
-import { locale, t } from "../../i18n/index.ts";
+import { formatDateTime, joinNames } from "../../i18n/format.ts";
+import { t } from "../../i18n/index.ts";
 import {
   Badge,
   Button,
@@ -102,7 +102,7 @@ function signInWays(me: Me): string | null {
     ...me.signIn.providers.map((provider) => provider.name),
   ];
   if (ways.length === 0) return null;
-  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(ways);
+  return joinNames(ways);
 }
 
 function NameForm() {

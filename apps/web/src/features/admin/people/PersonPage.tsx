@@ -14,8 +14,8 @@ import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
-import { formatRelative } from "../../../i18n/format.ts";
-import { locale, t } from "../../../i18n/index.ts";
+import { formatRelative, joinNames } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
 import {
   Button,
   ButtonLink,
@@ -129,7 +129,7 @@ function PersonHeader({ person }: { person: UserDetail }) {
     isAdministrator(person) ? t("Administrator") : null,
     providers.length > 0
       ? t("Signs in with {providers}", {
-          providers: new Intl.ListFormat(locale(), { type: "conjunction" }).format(providers),
+          providers: joinNames(providers),
         })
       : null,
     person.emailVerified ? null : t("Address not verified"),

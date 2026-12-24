@@ -6,7 +6,8 @@ import { Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
 import { call } from "../../../api/index.ts";
 import { useOneAtATime } from "../../../app/saving.tsx";
-import { locale, t } from "../../../i18n/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
 import {
   Badge,
   ButtonLink,
@@ -150,7 +151,7 @@ function peopleWords(people: SignInSettings["stranded"]): string {
   const names = people.people.map((person) => person.name);
   const more = people.total - names.length;
   const parts = more > 0 ? [...names, t("{count} more", { count: more })] : names;
-  return new Intl.ListFormat(locale(), { type: "conjunction" }).format(parts);
+  return joinNames(parts);
 }
 
 /**

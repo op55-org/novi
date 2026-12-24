@@ -12,7 +12,8 @@ import { useLocation, useRouter } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import { isAbort, useSubmit } from "../../../app/saving.tsx";
-import { locale, t } from "../../../i18n/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
 import {
   Button,
   Dialog,
@@ -296,8 +297,6 @@ function DecisionWords({
       </>
     );
   }
-  const list = (items: string[]) =>
-    new Intl.ListFormat(locale(), { type: "conjunction" }).format(items);
   const { account } = decision;
   const lines = [
     account.kind === "existing"
@@ -314,11 +313,13 @@ function DecisionWords({
               { name: account.name, email: account.email },
             ),
     decision.groups.length > 0
-      ? t("Put them in {groups}.", { groups: list(decision.groups.map((group) => group.name)) })
+      ? t("Put them in {groups}.", {
+          groups: joinNames(decision.groups.map((group) => group.name)),
+        })
       : null,
     Object.keys(decision.attributes).length > 0
       ? t("Give them {attributes}.", {
-          attributes: list(
+          attributes: joinNames(
             Object.entries(decision.attributes).map(([name, value]) =>
               t("{name} {value}", {
                 name,
@@ -330,7 +331,7 @@ function DecisionWords({
       : null,
     decision.removedAttributes.length > 0
       ? t("Remove {attributes}, which the claims do not give.", {
-          attributes: list(decision.removedAttributes),
+          attributes: joinNames(decision.removedAttributes),
         })
       : null,
     decision.keptAdministrator

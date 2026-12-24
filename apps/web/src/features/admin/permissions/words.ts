@@ -1,5 +1,5 @@
 import type { ContentLevel, DataGrant, DataLevel } from "@novi/core";
-import { locale, t } from "../../../i18n/index.ts";
+import { t } from "../../../i18n/index.ts";
 import type { SourceChoice } from "./draft.ts";
 
 /**
@@ -68,13 +68,4 @@ export function grantWords(grant: DataGrant | undefined): string {
     return sourceChoiceWords(grant.level === "query" && grant.native ? "native" : grant.level);
   }
   return dataLevelWords(grant.level);
-}
-
-/** Names joined for a sentence: "Sales", "Sales and Finance", "Sales, Finance, and Ops". */
-export function joinNames(names: readonly string[]): string {
-  try {
-    return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
-  } catch {
-    return names.join(", ");
-  }
 }

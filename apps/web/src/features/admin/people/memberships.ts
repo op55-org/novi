@@ -8,7 +8,8 @@ import {
 } from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import { apiQuery, call } from "../../../api/index.ts";
-import { locale, t } from "../../../i18n/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
+import { t } from "../../../i18n/index.ts";
 import { invalidatePeople } from "./data.ts";
 
 /**
@@ -114,15 +115,6 @@ export function membershipSource(membership: {
   return membership.byPerson
     ? t("Added, and from {providers}", { providers })
     : t("From {providers}", { providers });
-}
-
-/** Names joined for a sentence: "Okta", "Okta and Google". */
-function joinNames(names: readonly string[]): string {
-  try {
-    return new Intl.ListFormat(locale(), { style: "long", type: "conjunction" }).format(names);
-  } catch {
-    return names.join(", ");
-  }
 }
 
 /** A group's members, as the server lists them. */

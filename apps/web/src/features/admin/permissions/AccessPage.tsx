@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { apiQuery } from "../../../api/index.ts";
+import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -28,7 +29,7 @@ import {
 import { isForbidden, isNotFound, personQuery, usePeople } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
-import { dataLevelWords, joinNames } from "./words.ts";
+import { dataLevelWords } from "./words.ts";
 
 /**
  * What one person may do with each table of a data source, and which of
