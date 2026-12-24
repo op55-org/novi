@@ -5,6 +5,7 @@ import {
   col,
   dashboardRoutes,
   type Expr,
+  type Fingerprint,
   lit,
   newId,
   type ParameterValue,
@@ -32,6 +33,7 @@ import {
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
+import type { TestClient } from "./support/server.ts";
 
 /**
  * Time groupings that leave their unit to Novi, through the pipeline: the
@@ -93,6 +95,31 @@ const save = async (name: string, query: Query) =>
       body: { name, collectionId: world.ids.shared, query },
     })
   ).id;
+
+/** Has a column's profile say it goes on for `days` from its first; gives what puts the profile back. */
+async function profiledOver(table: string, column: string, days: number) {
+  const { db } = world.server.services;
+  const [field] = await db
+    .select({ id: fields.id, fingerprint: fields.fingerprint })
+    .from(fields)
+    .innerJoin(tables, eq(tables.id, fields.tableId))
+    .where(
+      and(
+        eq(tables.datasourceId, world.ids.source),
+        eq(tables.name, table),
+        eq(fields.name, column),
+      ),
+    );
+  if (!field?.fingerprint?.complete || field.fingerprint.min === null) {
+    throw new Error(`The profile of ${table}.${column} is not of the whole table.`);
+  }
+  const { fingerprint } = field;
+  const say = async (next: Fingerprint) => {
+    await db.update(fields).set({ fingerprint: next }).where(eq(fields.id, field.id));
+  };
+  await say({ ...fingerprint, max: field.fingerprint.min + days * 86_400_000 });
+  return () => say(fingerprint);
+}
 
 describe("the unit a run takes", () => {
   it("is the one its period fits, and what is compiled is that unit's own statement", async () => {
@@ -180,7 +207,6 @@ describe("the unit a run takes", () => {
   });
 
   it("ends the reading of a table where a profile made since gives another unit", async () => {
-    const { db } = world.server.services;
     const query = { ...overOrders(automatic()), source: world.table("visits").source };
     const read = (after: string | null, reading: string | null) =>
       runEvents(world.clients.admin, runRoutes.queryWindow, {
@@ -201,30 +227,31 @@ describe("the unit a run takes", () => {
     expect(second.more).toBe(true);
 
     // The profile now says the visits go on for three years, which are by month.
-    const [field] = await db
-      .select({ id: fields.id, fingerprint: fields.fingerprint })
-      .from(fields)
-      .innerJoin(tables, eq(tables.id, fields.tableId))
-      .where(
-        and(
-          eq(tables.datasourceId, world.ids.source),
-          eq(tables.name, "visits"),
-          eq(fields.name, "created_at"),
-        ),
-      );
-    if (!field?.fingerprint?.min) throw new Error("The visits are not profiled.");
-    const { fingerprint } = field;
-    const max = Number(fingerprint.min) + 3 * 365 * 86_400_000;
-    const profiled = (next: typeof fingerprint) =>
-      db.update(fields).set({ fingerprint: next }).where(eq(fields.id, field.id));
-    await profiled({ ...fingerprint, max });
+    const undo = await profiledOver("visits", "created_at", 3 * 365);
     try {
       const refused = (await read(second.next, second.reading.token)).find(
         (event) => event.type === "error",
       );
       expect(refused).toMatchObject({ error: { code: "conflict" } });
     } finally {
-      await profiled(fingerprint);
+      await undo();
+    }
+  });
+
+  it("does not say how far a column goes to a person whose rows of it are limited", async () => {
+    const signups = {
+      ...overOrders(automatic(col("signup_date"))),
+      source: world.table("customers").source,
+    };
+    const undo = await profiledOver("customers", "signup_date", 30);
+    const { admin, regional } = world.clients;
+    const unitFor = async (client: TestClient) =>
+      cut(await runResult(client, runRoutes.adHoc, { body: { query: signups } }))[0];
+    try {
+      expect(await unitFor(admin)).toBe("day");
+      expect(await unitFor(regional)).toBe("month");
+    } finally {
+      await undo();
     }
   });
 
