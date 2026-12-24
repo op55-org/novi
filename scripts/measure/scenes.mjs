@@ -246,6 +246,21 @@ export const SCENES = [
   ...dashboard("duckdb", "the file"),
   ...dashboard("postgres", "PostgreSQL"),
   {
+    name: "filter-choices",
+    says: "A filter's choices opened: 24 cards are wired to it",
+    as: "mia",
+    async before({ page, installation, settled }) {
+      await page.goto(`/dashboard/${installation.dashboards.duckdb}`);
+      await cardsAnswered(page);
+      await settled();
+    },
+    act: ({ page }) => page.locator(".dash-filter", { hasText: "Channel" }).click(),
+    marks: {
+      content: () => document.querySelector("[role=dialog]") !== null,
+      answer: () => document.querySelectorAll("[role=dialog] .ui-choice").length > 2,
+    },
+  },
+  {
     name: "builder-open",
     says: "New question in a new browser: the tables to choose from, a data source of 2,000 among them",
     as: "ana",
@@ -307,6 +322,26 @@ export const SCENES = [
           /Account ID/.test(one.textContent),
         ),
     },
+  },
+  {
+    name: "builder-columns",
+    says: "One of the columns to show taken off, of a table of 20 and the table it points to",
+    as: "ana",
+    async before(given) {
+      await openLedger(given);
+      const { page } = given;
+      await page.getByRole("button", { name: "Add to the question" }).click();
+      await page.getByRole("option", { name: "Which columns to show" }).click();
+      await page.locator(".question-fields__row").nth(3).waitFor();
+    },
+    act: ({ page }) =>
+      page.locator(".question-fields__row").nth(3).locator("input[type=checkbox]").click(),
+    marks: {
+      answer: () =>
+        document.querySelectorAll(".question-fields__row input[type=checkbox]")[3]?.checked ===
+        false,
+    },
+    part: ".question-fields__row",
   },
   {
     name: "builder-run",
@@ -434,6 +469,33 @@ export const SCENES = [
       answer: () => document.querySelectorAll("main tbody tr").length > 20,
     },
     part: "main tbody tr",
+  },
+  {
+    name: "model-edit",
+    says: "The meaning of one field changed and saved, in a table of 20",
+    as: "admin",
+    async before({ page, installation }) {
+      await page.goto(`/admin/data-model/${installation.sources.catalog}`);
+      const tables = page.getByRole("searchbox", { name: "Search tables" });
+      // A table no other scene reads.
+      await tables.fill("ledger_1700");
+      await page.getByRole("link", { name: /Ledger 1700/ }).click();
+      await page.getByRole("combobox", { name: "Meaning of Measure 1", exact: true }).click();
+      await page.getByRole("option").nth(4).waitFor();
+    },
+    // One it does not have yet, whichever the pass before chose.
+    act: ({ page }) =>
+      page
+        .getByRole("option", { name: /^(Quantity|Score)$/, selected: false })
+        .first()
+        .click(),
+    marks: {
+      answer: () =>
+        [...document.querySelectorAll(".ui-toast__title")].some(
+          (one) => one.textContent === "Saved",
+        ),
+    },
+    part: ".dm-field",
   },
   {
     name: "data-access",
