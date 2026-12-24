@@ -1870,7 +1870,8 @@ describe("a timeline whose bars are not its rows' spans", () => {
   it("fails where a bar starts an hour late: Herceg is handed other times", async () => {
     const mutant = await barsChanged((columns, options, rows) => {
       const late = Float64Array.from(rows.numbers("started_at"), (at) => at + 3_600_000);
-      return segment(table({ ...columns, started_at: time(late) }), options);
+      const moved: Record<string, ColumnInput> = { ...columns, started_at: time(late) };
+      return segment(table(moved), options);
     });
     expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
       expect.stringContaining("bars hands Herceg 6 rows the result does not hold"),
@@ -1915,14 +1916,12 @@ describe("a map whose regions are not their countries'", () => {
       const { codes, set } = rows.geometries(shape);
       const next = Int32Array.from(codes, (_, row) => codes[(row + 1) % codes.length] ?? -1);
       const { codes: names, dictionary } = rows.categories("country");
-      return geoshape(
-        table({
-          country: encodedCategory(Int32Array.from(names), [...dictionary]),
-          count: Float64Array.from(rows.numbers("count")),
-          [shape]: geometry(set, next),
-        }),
-        options,
-      );
+      const columns: Record<string, ColumnInput> = {
+        country: encodedCategory(Int32Array.from(names), [...dictionary]),
+        count: Float64Array.from(rows.numbers("count")),
+        [shape]: geometry(set, next),
+      };
+      return geoshape(table(columns), options);
     });
     expect(faultsOf(mutant, "countries", result(), {})).toContainEqual(
       expect.stringMatching(/regions stand where another country does/),
@@ -2022,7 +2021,7 @@ describe("arrows that do not go from the number before to the number after", () 
   it("fails where a swap turns the names of the two ends and not the arrows", async () => {
     const mutant = await changed("change", (input, build) => {
       const drawing = chart(build(input));
-      const { fields = [] } = drawing.options;
+      const fields = (drawing.options.fields ?? []) as FieldRule[];
       const [from, to] = (specOf(drawing.options.marks[0])?.x ?? []) as string[];
       return {
         ...drawing,

@@ -1,4 +1,5 @@
 import { type Json, type ResultSet, viewGroups } from "@novi/core";
+import type { FieldRule } from "herceg/fields";
 import {
   accepts,
   type ColumnControl,
@@ -197,9 +198,9 @@ export function columnsRead(drawing: Drawing, result: ResultSet): Map<string, st
 export function columnsTold(drawing: Drawing, result: ResultSet): string[] {
   if (drawing.kind !== "chart") return [];
   const names = new Set(result.columns.map((column) => column.name));
+  const rules = (drawing.options.fields ?? []) as FieldRule[];
   const labelled = (name: string) =>
-    drawing.options.fields?.findLast((rule) => rule.match === name && rule.label !== undefined)
-      ?.label;
+    rules.findLast((rule) => rule.match === name && rule.label !== undefined)?.label;
   const told = drawing.options.marks.flatMap((mark) => {
     const spec = specOf(mark);
     if (typeof spec?.id !== "string" || drawing.marks[spec.id] === undefined) return [];

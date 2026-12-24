@@ -358,7 +358,12 @@ function monthEdges({
           from: time(Float64Array.from(across, (line) => line.from)),
           to: time(Float64Array.from(across, (line) => line.to)),
         }),
-        { id: "month edges across", y: { fraction: { field: "y" } }, span: ["from", "to"], ...style },
+        {
+          id: "month edges across",
+          y: { fraction: { field: "y" } },
+          span: [{ field: "from" }, { field: "to" }],
+          ...style,
+        },
       ),
     );
     annotations.push("month edges across");
