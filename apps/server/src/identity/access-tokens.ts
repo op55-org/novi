@@ -150,17 +150,7 @@ export async function createAccessToken(
       .from(users)
       .where(eq(users.id, actor.subject.userId))
       .for("update");
-    const [held] = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(accessTokens)
-      .where(
-        and(
-          eq(accessTokens.userId, actor.subject.userId),
-          isNull(accessTokens.revokedAt),
-          gt(accessTokens.expiresAt, now),
-        ),
-      );
-    if ((held?.count ?? 0) >= MAX_TOKENS_PER_PERSON) {
+    if ((await liveTokenCount(tx, actor.subject.userId, now)) >= MAX_TOKENS_PER_PERSON) {
       throw new NoviError(
         "conflict",
         `You have ${MAX_TOKENS_PER_PERSON} tokens already. Revoke one you no longer use first.`,
