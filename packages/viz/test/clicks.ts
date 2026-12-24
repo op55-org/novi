@@ -21,8 +21,8 @@ import {
 } from "../src/index.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
-import type { Rect } from "./drawn.ts";
 import { isBranching } from "./branches.ts";
+import type { Rect } from "./drawn.ts";
 import { isEdged } from "./edges.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
@@ -224,7 +224,8 @@ function nodeFaults(
   const strays = drawn.filter((name) => !expected.has(name) && !loops.has(name));
   const faults: string[] = [];
   if (missing.length > 0) faults.push(`${id} draws no thing for ${missing.slice(0, 3).join(", ")}`);
-  if (strays.length > 0) faults.push(`${id} draws ${strays.slice(0, 3).join(", ")}, in no row drawn`);
+  if (strays.length > 0)
+    faults.push(`${id} draws ${strays.slice(0, 3).join(", ")}, in no row drawn`);
   if (new Set(drawn).size !== drawn.length) faults.push(`${id} draws a thing twice`);
   let wrong = 0;
   let first: string | undefined;
@@ -992,7 +993,8 @@ function heldRows(
       : isEdged(spec) || isBranching(spec, info)
         ? // The rows a cell's edges or a group hold, which `preparedFaults` holds these to.
           [...(info.members?.[position] ?? [])]
-      : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ?? []);
+        : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ??
+          []);
   // The rows drawn of each value field a mark draws apart, or of all.
   const drawn = new Map<string | undefined, Set<number>>();
   const x = fieldOf(spec, "x");

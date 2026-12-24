@@ -3,7 +3,7 @@ import { columnNamed, type HercegTable, type MarkInfo } from "../src/index.ts";
 import { fieldOf, type Spec } from "./accounting.ts";
 import { apart, COLOR_SLACK, rampAt, rgb } from "./cells.ts";
 import type { DrawingRead } from "./drawn.ts";
-import { rowSum } from "./numbers.ts";
+import { amountIn } from "./numbers.ts";
 import { type DataMark, type Naming, rowValue } from "./placed.ts";
 import { says, writtenNumber } from "./texts.ts";
 
@@ -29,8 +29,8 @@ export interface EdgedCell {
   y: readonly [number, number];
   rows: number[];
   amount: number;
-  /** The amount's digits, where it adds a measure up. */
-  digits: string | undefined;
+  /** What a measure adds up to, in digits where they can write it; undefined where rows are counted. */
+  digits: string | number | undefined;
 }
 
 interface Edged {
@@ -90,7 +90,7 @@ export function edgedCells(
     }
   }
   for (const cell of cells) {
-    cell.digits = measure === undefined ? undefined : rowSum(result, measure, cell.rows);
+    cell.digits = measure === undefined ? undefined : amountIn(result, measure, cell.rows);
     cell.amount = measure === undefined ? cell.rows.length : Number(cell.digits ?? 0);
   }
   return { cells, across, up, measure };
@@ -160,10 +160,8 @@ export function edgedDrawingFaults(
     [Math.min(...edges.map(([from]) => from)), Math.max(...edges.map(([, to]) => to))] as const;
   const [lowX, highX] = ends(cells.map((cell) => cell.x));
   const [lowY, highY] = ends(cells.map((cell) => cell.y));
-  const atX = (value: number) =>
-    plot.x0 + ((value - lowX) / (highX - lowX)) * (plot.x1 - plot.x0);
-  const atY = (value: number) =>
-    plot.y1 - ((value - lowY) / (highY - lowY)) * (plot.y1 - plot.y0);
+  const atX = (value: number) => plot.x0 + ((value - lowX) / (highX - lowX)) * (plot.x1 - plot.x0);
+  const atY = (value: number) => plot.y1 - ((value - lowY) / (highY - lowY)) * (plot.y1 - plot.y0);
   const amounts = cells.map((cell) => cell.amount);
   const most = Math.max(...amounts);
   const least = Math.min(...amounts);

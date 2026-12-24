@@ -5,10 +5,10 @@ import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { aggregatedField, fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
-import type { DrawingRead, Writing } from "./drawn.ts";
 import { branchRows, isBranching } from "./branches.ts";
+import type { DrawingRead, Writing } from "./drawn.ts";
 import { edgedRows, isEdged } from "./edges.ts";
-import { rowSum, sumTexts } from "./numbers.ts";
+import { amountIn, rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
 import {
   type DataMark,
@@ -778,7 +778,7 @@ function titleNumberFaults(
     ...marks.flatMap(({ spec }) => {
       const added =
         spec.type === "graph" ? knownField(result, fieldOf(spec, "value")) : aggregatedField(spec);
-      return added === undefined ? [] : [Number(rowSum(result, added, everyRow(result)) ?? 0)];
+      return added === undefined ? [] : [Number(amountIn(result, added, everyRow(result)))];
     }),
   );
   // A scale's ends hold what the mark draws; one from zero (a radar's)

@@ -1,4 +1,11 @@
-import { type ChartConfig, category, type ColumnInput, encodedCategory, graph, table } from "herceg";
+import {
+  type ChartConfig,
+  type ColumnInput,
+  category,
+  encodedCategory,
+  graph,
+  table,
+} from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { layoutAmounts } from "../../charts/amounts.ts";
 import { baseOptions, isSmall, requireColumn } from "../../charts/common.ts";
@@ -148,7 +155,8 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       [SIZE]: Float64Array.from(found.totals.values()),
     });
     const say = wordsOf(context);
-    const format = value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
+    const format =
+      value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
     const fields: FieldRule[] = [
       ...input.fields,
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
@@ -248,7 +256,9 @@ function linksOf(
 ): Found {
   const from = endOf(input.table, source.name);
   const to = endOf(input.table, target.name);
-  const widths = value ? Float64Array.from(input.table.numbers(value.name)) : new Float64Array(kept.length).fill(1);
+  const widths = value
+    ? Float64Array.from(input.table.numbers(value.name))
+    : new Float64Array(kept.length).fill(1);
   const pairs = new Map<string, { total: number; rows: number[] }>();
   // Names in the order rows first hold them, with those of no link among them.
   const order: { name: string; pair: string | undefined }[] = [];
@@ -285,9 +295,7 @@ function linksOf(
     order.push({ name: a, pair: key }, { name: b, pair: key });
   }
   if (pairs.size > MOST_LINKS) {
-    const thin = [...pairs]
-      .sort(([, one], [, other]) => other.total - one.total)
-      .slice(MOST_LINKS);
+    const thin = [...pairs].sort(([, one], [, other]) => other.total - one.total).slice(MOST_LINKS);
     for (const [key, pair] of thin) {
       pairs.delete(key);
       for (const row of pair.rows) kept[row] = 0;

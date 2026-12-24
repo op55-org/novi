@@ -564,7 +564,7 @@ function chartClicks(
       const { nodes } = marks[index] as unknown as { nodes: typeof info.table };
       for (const item of items) {
         if (item.markId !== id || item.rowTable !== "nodes") continue;
-        const name = nodes.value(String(shape.node), item.row);
+        const name = nodes.value(String(shape.node), item.rows[0] ?? -1);
         const target = {
           kind: "item",
           mark: index,

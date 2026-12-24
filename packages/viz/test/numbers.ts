@@ -191,6 +191,29 @@ export function rowSum(
   return sumTexts(values);
 }
 
+/**
+ * What a measure adds up to over some rows, whichever way the result
+ * carries it: digits, or doubles by the shortest decimals that name them
+ * (0.1 and 0.2 are 0.3). Rows with no number add nothing; numbers written
+ * with an exponent are added as doubles.
+ */
+export function amountIn(
+  result: ResultSet,
+  field: string,
+  rows: readonly number[],
+): string | number {
+  const data = result.data[result.columns.findIndex((column) => column.name === field)];
+  const texts = rows.flatMap((row) => {
+    const value = data === undefined ? null : valueAt(data, row);
+    const digits = rowDigits(result, field, row);
+    if (digits !== undefined) return [digits];
+    return typeof value === "number" && Number.isFinite(value) ? [String(value)] : [];
+  });
+  return texts.some((text) => text.includes("e"))
+    ? texts.reduce((sum, text) => sum + Number(text), 0)
+    : (sumTexts(texts) ?? 0);
+}
+
 /** Add decimal text at a common precision using the suite's integer parser. */
 export function sumTexts(values: readonly string[]): string | undefined {
   if (!values.length) return undefined;

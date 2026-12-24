@@ -3,7 +3,7 @@ import type { MarkInfo } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { fieldOf, type Spec } from "./accounting.ts";
 import type { DrawingRead } from "./drawn.ts";
-import { rowSum } from "./numbers.ts";
+import { amountIn } from "./numbers.ts";
 import { type DataMark, type Naming, rowValue } from "./placed.ts";
 import { NONE, resultKey, tableKey } from "./prepared.ts";
 
@@ -92,7 +92,7 @@ export function branchFaults(mark: Marked, result: ResultSet, folded: number): s
         ? Number.NaN
         : measure === undefined
           ? rows.length
-          : Number(rowSum(result, measure, rows) ?? 0);
+          : Number(amountIn(result, measure, rows));
     const drawn = table.numbers(size)[row] ?? Number.NaN;
     if (
       rows === undefined ||
@@ -105,7 +105,8 @@ export function branchFaults(mark: Marked, result: ResultSet, folded: number): s
     }
     seen.add(key);
   });
-  if (wrong > 0) faults.push(`${id} hands Herceg ${wrong} rows the result does not hold (${first})`);
+  if (wrong > 0)
+    faults.push(`${id} hands Herceg ${wrong} rows the result does not hold (${first})`);
   // Every group is drawn; one group outermost is the whole, and needs none
   // around it; innermost ones may be folded where the drawing says so.
   const outermost = [...groups.keys()].filter((key) => (JSON.parse(key) as string[]).length === 1);
@@ -118,9 +119,12 @@ export function branchFaults(mark: Marked, result: ResultSet, folded: number): s
     hidden += rows.length;
     return false;
   });
-  if (missing.length > 0) faults.push(`${id} leaves out ${missing.length} groups (${missing[0]?.[0]})`);
+  if (missing.length > 0)
+    faults.push(`${id} leaves out ${missing.length} groups (${missing[0]?.[0]})`);
   if (hidden !== folded) {
-    faults.push(`${id} draws ${hidden} rows in no group of the innermost level; its issues say ${folded}`);
+    faults.push(
+      `${id} draws ${hidden} rows in no group of the innermost level; its issues say ${folded}`,
+    );
   }
   // Placed: a column a level, no two in one place, each amid those inside it.
   const at = new Map(paths.map((keys, row) => [pathKey(keys), row]));
@@ -177,7 +181,7 @@ export function branchRows(
       value:
         measure === undefined
           ? rows.length.toLocaleString("en-US")
-          : naming.amount(measure, rowSum(result, measure, rows) ?? 0),
+          : naming.amount(measure, amountIn(result, measure, rows)),
       place:
         keys.length === 0
           ? "Total"

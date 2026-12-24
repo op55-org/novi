@@ -92,10 +92,10 @@ function onThing(drawing: ChartDrawing, result: ResultSet, name: string) {
 function onLink(drawing: ChartDrawing, result: ResultSet, positions: number[]) {
   const info = drawing.marks.network;
   if (info === undefined) throw new Error("no network");
-  return clickedValues(
-    itemClick(info.table, { markId: "network", groups: [], positions }),
-    { result, drawing },
-  );
+  return clickedValues(itemClick(info.table, { markId: "network", groups: [], positions }), {
+    result,
+    drawing,
+  });
 }
 
 describe("a network's links", () => {
@@ -244,12 +244,7 @@ describe("a network in the app", () => {
   it("zooms where it has room, and in a small card lets a page scroll past it", async () => {
     const result = fixtures.itemsBetweenShops();
     const at = async (width: number, height: number) => {
-      const drawn = await draw(
-        "network",
-        result,
-        {},
-        { ...interactiveContext(), width, height },
-      );
+      const drawn = await draw("network", result, {}, { ...interactiveContext(), width, height });
       if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
       return drawn.drawing.options.interaction;
     };
