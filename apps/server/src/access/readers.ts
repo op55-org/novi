@@ -159,10 +159,18 @@ export async function dataAudience(
   if (openers.kind === "groups" && openers.groupIds.length === 0) return null;
   if (questionIds.length === 0) return null;
 
-  const readings: Reading[] = [];
-  for (const id of new Set(questionIds)) {
+  const ids = [...new Set(questionIds)];
+  const scope = scopeFor(services, checker);
+  await scope.loadQuestions(ids);
+  const queries: Query[] = [];
+  for (const id of ids) {
     const query = await shownQuery(services, checker, id);
-    const reading = query === null ? null : await readingOf(services, checker, query);
+    if (query !== null) queries.push(query);
+  }
+  await scope.loadTablesOf(queries);
+  const readings: Reading[] = [];
+  for (const query of queries) {
+    const reading = await readingOf(services, checker, query);
     if (reading !== null) readings.push(reading);
   }
   if (readings.length === 0) return null;

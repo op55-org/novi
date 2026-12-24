@@ -94,6 +94,27 @@ describe("what a dashboard asks of the application database", () => {
     },
   );
 
+  it.each(["saved", "own"] as const)(
+    "is the same to say who could see it elsewhere with many cards of %s questions as with one",
+    async (kind) => {
+      const one = await board(1, kind);
+      const many = await board(CARDS, kind);
+      const preview = (id: string) =>
+        counted.measure(() =>
+          world.admin.ok(dashboardRoutes.movePreview, {
+            params: { id },
+            query: { to: world.ids.finance },
+          }),
+        );
+      const few = await preview(one.id);
+      const all = await preview(many.id);
+      expect(all.value.allowed).toBe(true);
+      // Those its cards show, and those of them in someone's own items.
+      expect(all.byTable.questions?.statements).toBe(2);
+      expect(all.statements).toBeLessThanOrEqual(few.statements);
+    },
+  );
+
   it("writes its tabs together and its cards together, however many there are", async () => {
     const dashboard = await board(CARDS, "saved");
     const tabs = ["First", "Second", "Third"].map((name) => ({ id: newId(), name }));
