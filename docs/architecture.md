@@ -6065,8 +6065,12 @@ compiled, up to one attachment budget in the job's memory.
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
 fonts and system fonts disabled. The server reads the two fonts' Unicode
-character maps once. A label or visible glyph outside their coverage
-selects a text table so the reader's mail program can supply its fonts.
+character maps once. A glyph outside their coverage, visible or in a
+label of a column the chart shows, selects a text table so the reader's
+mail program can supply its fonts. The table is the chart told as one
+(`asTable` in `@novi/viz`): its title and description, the columns it is
+drawn from with groupings first, by the names it gives them, and a note
+that it is shown as a table.
 Grids and pivots use the same Herceg models as the app, including the
 model's group and measure titles and totals. A cell over 4 KiB becomes
 an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
@@ -6084,7 +6088,8 @@ label's writing direction from the destination, formats the content
 and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
 Its counter charges the formatted alternatives and attachments as
-each part arrives. Collection stops on the first part that cannot fit.
+each part arrives. Collection stops on the first part that cannot fit,
+and the note in its place says whether more was left out after it.
 
 ### Scheduling and several servers
 

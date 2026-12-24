@@ -2116,7 +2116,8 @@ the registry.
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
   `resetOn`. The settings service encrypts secrets, supplies unchanged
-  ones and refuses to move them to a different destination.
+  ones and refuses to move them to a different destination. It asks for
+  one again by its label in the form.
 - In `check`, parse the whole form, apply defaults and refuse invalid
   combinations with an actionable `NoviError`. Return only the declared
   fields. The successful test saves exactly that configuration.
@@ -2130,6 +2131,17 @@ the registry.
   Use the outbound module for every connection, including upgrades.
   Honor the signal, bound silence and total time, and verify the
   original host on a secured socket.
+- A sending may declare `budget`, the room one message has. The report
+  reader calls it with the address of the item for each copy, and gives the
+  counter it returns each part in reading order as soon as it is read. A
+  counter that answers false ends the reading: the part is replaced by an
+  `omitted` one, with `rest` set when more was to follow, and no later
+  question runs or is drawn. Charge what your format makes of a part, and
+  leave room for what surrounds the parts. Without a budget, every part is
+  read and `send` has to deal with the size.
+- A chart that cannot be drawn arrives as a `table` with the chart's own
+  `title` and `description`. Show them with it: they may be all that
+  tells two charts apart.
 - Report text arrives through `messageText` in `subscriptions/text.ts`.
   Use it for text the channel adds too. It removes C0 controls except
   tabs and intentional line feeds, DEL and C1. It turns carriage returns,

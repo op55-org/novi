@@ -3,6 +3,7 @@
  * query result and settings into something Herceg draws.
  */
 
+export { asTable, type ToldAsTable } from "./as-table.ts";
 export {
   FALLBACK,
   PREFERRED,

@@ -119,6 +119,10 @@ export async function reportMessage(
       full = part.kind === "omitted" || (!!fits && !fits(part));
       parts.push(full ? { kind: "omitted" } : part);
     };
+    /** Something after the part that did not fit is left out with it. */
+    const leaveRest = () => {
+      parts[parts.length - 1] = { kind: "omitted", rest: true };
+    };
     const say = (text: string) => add({ kind: "text", text });
     const title = (text: string) => add({ kind: "heading", text });
     const zone = (await readInstanceSettings(services.db)).reportTimeZone;
@@ -144,7 +148,9 @@ export async function reportMessage(
           const part = held.result.rowCount
             ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
             : null;
-          if (part?.kind !== "picture" && spec.item.kind === "dashboard") title(name);
+          // A picture and a chart told as a table carry the chart's own title, the card's in its absence.
+          const named = part?.kind === "picture" || (part?.kind === "table" && !!part.title);
+          if (!named && spec.item.kind === "dashboard") title(name);
           if (part) add(part);
           else say("No rows match.");
           success++;
@@ -178,7 +184,8 @@ export async function reportMessage(
       if (missing(parameters)) return failed("definition");
       const env = forQuestions([[q.id, q.revision]]);
       await answer(env, q.name, q.id, q.visualization);
-      if (success && spec.csv && !full) {
+      if (spec.csv && full) leaveRest();
+      else if (success && spec.csv) {
         try {
           const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
           if (content) add({ kind: "csv", content });
@@ -212,7 +219,10 @@ export async function reportMessage(
         ),
       );
       for (const c of cards) {
-        if (full) break;
+        if (full) {
+          leaveRest();
+          break;
+        }
         signal.throwIfAborted();
         if (c.kind === "question") {
           if (!c.question.available) {

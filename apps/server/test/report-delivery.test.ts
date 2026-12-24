@@ -890,11 +890,115 @@ test("an email that cannot fit stops reading and drawing the remaining cards", a
     expect(
       await db.select().from(queryExecutions).where(eq(queryExecutions.context, "subscription")),
     ).toHaveLength(1);
-    expect(relay.messages[1]).toMatch(/did not fit/);
+    expect(relay.messages[1]?.replaceAll("=\r\n", "")).toMatch(
+      /This part and the rest of the report did not fit/,
+    );
   } finally {
     picture.mockRestore();
   }
 });
+test("a last part that cannot fit does not claim to leave others out", async ({
+  owner,
+  save,
+  send,
+  relay,
+}) => {
+  const picture = vi.spyOn(Pictures.prototype, "answer").mockResolvedValue({
+    kind: "picture",
+    title: "Report",
+    summary: "",
+    description: "",
+    content: Buffer.alloc(8 * 1024 * 1024),
+  });
+  try {
+    await send(await save({ people: [owner] }));
+    expect(relay.messages[1]).toMatch(/This part did not fit/);
+    await send(await save({ people: [owner], csv: true }));
+    expect(relay.messages[2]?.replaceAll("=\r\n", "")).toMatch(/This part and the rest/);
+  } finally {
+    picture.mockRestore();
+  }
+});
+
+test("a chart told as a table keeps its own title in place of its card's", async ({
+  db,
+  owner,
+  services,
+  spec,
+  ids,
+}) => {
+  const person = await loadUserSubject(db, owner, null);
+  if (!person) throw new Error();
+  const [card] = await db
+    .select()
+    .from(dashboardCards)
+    .where(eq(dashboardCards.questionId, ids.questions.byStatus));
+  if (!card) throw new Error();
+  const read = async (title: string) => {
+    await db
+      .update(dashboardCards)
+      .set({
+        overrides: { title: "Card name", visualization: { type: "bar", settings: { title } } },
+      })
+      .where(eq(dashboardCards.id, card.id));
+    const { signal } = new AbortController();
+    const pictures = new Pictures(signal);
+    const { report } = await reportMessage(
+      services,
+      person,
+      { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
+      "Owner",
+      newId(),
+      Date.now(),
+      signal,
+      pictures,
+    ).finally(() => pictures.close());
+    return report?.parts ?? [];
+  };
+  const own = await read("東京");
+  expect(own).toContainEqual(expect.objectContaining({ kind: "table", title: "東京" }));
+  expect(own).not.toContainEqual({ kind: "heading", text: "Card name" });
+});
+
+test("a channel's own form names the secret a changed connection needs again", async ({
+  services,
+  admin,
+}) => {
+  services.channels = new Map([
+    [
+      "example",
+      {
+        id: "example",
+        name: "Example",
+        form: {
+          sections: [
+            {
+              controls: [
+                { key: "place", kind: "text", label: "Place" },
+                { key: "address", kind: "secret", label: "Webhook address" },
+              ],
+            },
+          ],
+        },
+        resetOn: ["place"],
+        check: (v) => v,
+        destination: (person) => person.userId,
+        async test() {},
+        open: () => ({ async send() {}, close() {} }),
+      },
+    ],
+  ]);
+  const body = { id: "example", revision: 0, value: { place: "one", address: "https://a" } };
+  await admin.ok(routes.test, { body });
+  const { message } = await admin.fails(
+    routes.test,
+    { body: { ...body, revision: 1, value: { place: "two" } } },
+    "invalid-request",
+  );
+  expect(message).toContain("Webhook address");
+  expect(message).not.toMatch(/password/i);
+});
+
 for (const proof of ["invitation", "replacement invitation", "password reset", "recovery"] as const)
   test(`an edited address needs its own evidence after ${proof}`, async ({
     admin,

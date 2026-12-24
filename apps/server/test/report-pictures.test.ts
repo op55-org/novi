@@ -131,7 +131,7 @@ it("keeps XML controls and apparent markup in a category out of the drawing", as
     .find((d) => d.id === "bar")
     ?.example?.();
   if (!example) throw new Error();
-  const title = 'control \u0000\u0008 </text><image href="/tmp/report.png"/> online = 1';
+  const title = 'control \u0001\u0008 </text><image href="/tmp/report.png"/> online = 1';
   const changed = {
     ...example.result,
     data: [
@@ -157,6 +157,21 @@ it("keeps XML controls and apparent markup in a category out of the drawing", as
   }
 });
 
+it("tells a chart whose label holds a NUL as a table, with the mark the app shows for it", async () => {
+  const result = await exampleOf("bar");
+  const labels = Array.from({ length: result.rowCount }, (_, i) => `north\u0000${i}`);
+  const part = await answerPart(
+    "Sales",
+    { ...result, data: [labels, ...result.data.slice(1)] },
+    { type: "bar", settings: {} },
+  );
+  expect(part.files).toEqual([]);
+  for (const body of [part.text, part.html]) {
+    expect(body).toContain("north\u24000");
+    expect(body).not.toContain("\u0000");
+  }
+});
+
 it("keeps controls out of message fields, alternative text and cells", () => {
   const bad = Array.from({ length: 160 }, (_, i) => i).filter(
     (n) => (n < 32 && n !== 9 && n !== 10 && n !== 13) || n >= 127,
@@ -179,7 +194,14 @@ it("keeps controls out of message fields, alternative text and cells", () => {
             summary: name,
             content: Buffer.from("png"),
           },
-          { kind: "table", lines: [[name], [name]], align: ["start"], notes: [name] },
+          {
+            kind: "table",
+            title: name,
+            description: name,
+            lines: [[name], [name]],
+            align: ["start"],
+            notes: [name],
+          },
         ],
       },
       id: "id",
@@ -359,4 +381,70 @@ it.each([1, 6, 12])("matches the totals to the displayed groups for %i measures"
     expect(body).toContain("8,616");
     if (n > 1) expect(body).toContain("Only some columns");
   }
+});
+
+it("keeps what named a chart its fonts cannot draw, and says why it is a table", async () => {
+  const result = await exampleOf("bar");
+  const show = (title: string, description = "Orders not cancelled") =>
+    answerPart("Sales", result, { type: "bar", settings: { title, description } });
+  const tokyo = await show("東京");
+  const osaka = await show("大阪");
+  expect(tokyo.answer).toMatchObject({ kind: "table", title: "東京" });
+  for (const [part, name] of [
+    [tokyo, "東京"],
+    [osaka, "大阪"],
+  ] as const) {
+    expect(part.files).toEqual([]);
+    for (const body of [part.text, part.html]) {
+      expect(body).toContain(name);
+      expect(body).toContain("Orders not cancelled");
+      expect(body).toMatch(/shown as a table/i);
+    }
+  }
+  expect(tokyo.text).not.toBe(osaka.text);
+  // A description alone can hold what the fonts lack.
+  const described = await show("Sales by city", "東京を除く");
+  expect(described.text).toContain("Sales by city");
+  expect(described.text).toContain("東京を除く");
+  // A table chosen as one needs no such words.
+  const table = await answerPart("Sales", result, { type: "table", settings: {} });
+  expect(table.text).not.toMatch(/shown as a table/i);
+});
+
+it("shows the columns the chart was drawn from, by the names it gave them", async () => {
+  const example = await exampleOf("bar");
+  const [category, amount] = example.columns;
+  if (!category || !amount) throw new Error();
+  const rows = Array.from({ length: example.rowCount }, (_, i) => `東京 ${i}`);
+  const result: ResultSet = {
+    ...example,
+    columns: [
+      { ...category, name: "first", displayName: "First" },
+      { ...category, name: "second", displayName: "Second" },
+      { ...category, name: "third", displayName: "Third" },
+      { ...category, name: "city", displayName: "City" },
+      { ...amount, name: "a", displayName: "Amount A" },
+      { ...amount, name: "b", displayName: "Amount B" },
+    ],
+    data: [
+      ...[0, 1, 2].map(() => rows.map((_, i) => `plain ${i}`)),
+      rows,
+      example.data[1] ?? [],
+      example.data[1] ?? [],
+    ],
+  };
+  const settings = {
+    x: "city",
+    y: ["a", "b"],
+    columns: { a: { title: "Paid" } },
+    seriesSettings: { b: { title: "Refunded" } },
+  };
+  const { answer } = await answerPart("Sales", result, { type: "bar", settings });
+  if (answer.kind !== "table") throw new Error(answer.kind);
+  expect(answer.lines[0]).toEqual(["City", "Paid", "Refunded"]);
+  expect(answer.lines[1]?.[0]).toBe("東京 0");
+  // Text in a column the chart does not show takes no picture away.
+  const elsewhere = { ...result, data: [rows, ...result.data.slice(1, 3), result.data[0] ?? []] };
+  const other = { ...elsewhere, data: [...elsewhere.data, ...result.data.slice(4)] };
+  expect((await answerPart("Sales", other, { type: "bar", settings })).answer.kind).toBe("picture");
 });
