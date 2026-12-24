@@ -217,9 +217,9 @@ export const SNOWFLAKE: EngineDescriptor = {
         why: "no order is kept: every row is sorted, by the double read as finite",
       },
       "a wall-clock time moved a day": {
-        aim: 20,
+        aim: 40,
         text: 50,
-        why: "its zones' conversions are written out from UTC alone, and are ICU's on the stand-in, each costing several plain moves",
+        why: "a reading's instant is found with conversions from UTC alone, 18 of them where DuckDB's own dialect writes 4, and each is ICU's on the stand-in",
       },
       "a wall-clock time moved 5 times": {
         refused: /too deeply for Snowflake/,
