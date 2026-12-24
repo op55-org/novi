@@ -550,7 +550,11 @@ function startServing(serve, base, env, log) {
   });
 }
 
-/** Creates the administrator through the API, where no walkthrough does it through the page. */
+/**
+ * Creates the administrator through the API, where no walkthrough does it
+ * through the page, and waits until the sample data's tables are read: a
+ * preparation saves questions on them at once.
+ */
 async function setUp(base, token) {
   const response = await fetch(`${base}/api/v1/setup`, {
     method: "POST",
@@ -558,6 +562,18 @@ async function setUp(base, token) {
     body: JSON.stringify({ token, ...ADMIN }),
   });
   if (!response.ok) throw new Error(`Setting up failed: ${response.status}`);
+  const cookies = response.headers.getSetCookie().map((line) => line.split(";")[0]);
+  const deadline = Date.now() + 60_000;
+  for (;;) {
+    const read = await fetch(`${base}/api/v1/datasources`, {
+      headers: { Cookie: cookies.join("; ") },
+    });
+    if (!read.ok) throw new Error(`Reading the data sources failed: ${read.status}`);
+    const { datasources } = await read.json();
+    if (datasources.every((source) => source.sync.lastSyncedAt)) return;
+    if (Date.now() > deadline) throw new Error("The sample data was not read within a minute.");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
 }
 
 /** The variables a preparation printed as `export NAME=value` lines. */
