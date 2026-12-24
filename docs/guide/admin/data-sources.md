@@ -44,6 +44,9 @@ yet, **Connect anyway** saves the settings all the same.
 | **Sync tables and fields** | How often Novi reads the list of tables and columns. It reads no rows. |
 | **Sample tables after each sync** | Reads up to 10,000 rows of each table, to offer lists of values and good bins. Off at first where a query costs money. |
 
+How many questions run on it at once, and how long answers are kept to be
+served again, are set [through the API](../../running.md#with-postgresql).
+
 ## Sync
 
 New tables and columns appear at the next sync. **Sync now** does it at

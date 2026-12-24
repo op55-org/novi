@@ -33,8 +33,7 @@ Each card's menu has:
 **Refresh** asks the database again for every card. **More**, then
 **Refresh automatically**, does so every 1, 5, 15, or 60 minutes, while the
 page is open and in view. The page's address holds the choice, so a link
-carries it. Otherwise an answer may
-be one worked out a little earlier, for you or someone else.
+carries it.
 
 **Full screen** shows the dashboard alone. With refreshing on, that suits a
 screen on a wall.

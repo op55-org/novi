@@ -8,7 +8,7 @@ worked out.
 | A number of rows | All of the answer is here. |
 | Showing the first 2,000 rows. | There are more. Scroll a table for the rest, or [download it](download.md). Better: summarize or filter. |
 | **Ran 5 minutes ago** | The database answered this then. |
-| **From the cache, computed 5 minutes ago** | Someone asked the same shortly before, and this is that answer. **Refresh** asks the database again. |
+| **From the cache, computed 5 minutes ago** | Someone asked the same shortly before, and this is that answer. Data sources keep answers only where an administrator [set how long](../../running.md#with-postgresql). **Refresh** asks the database again. |
 | Data as of a time | The data is a copy, taken then. [Synced sources](../admin/data-sources.md#synced-sources) work so. |
 | **Stopped: this answer is from before your last change.** | You stopped the run. **Run** starts it again. |
 

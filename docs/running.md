@@ -140,8 +140,8 @@ still works):
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
 
-**What an administrator sets per data source** (the admin form shows neither yet; set them through the API,
-`PATCH /api/v1/datasources/:id`):
+**What an administrator sets per data source** through the API, which the
+admin form does not show (`PATCH /api/v1/datasources/:id`):
 
 | Setting | Default | Means |
 | --- | --- | --- |

@@ -7,7 +7,7 @@ make it, and never touches the database.
 | Change | Where | Effect |
 | --- | --- | --- |
 | **Display name** | Table or field | What people see everywhere. |
-| **Description** | Table or field | Shown where the table or field is chosen. |
+| **Description** | Table or field | A table's is shown where people choose it. A field's is kept here, and [agents](../../running.md#agents) that may read rows read both. |
 | **People see this table** | Table | Off leaves it out of lists. |
 | **Shown**, **Only in details**, **Hidden** | Field | Whether it is offered. **Only in details** leaves it out of a table's first columns. |
 | **Meaning** | Field | What it holds: a category, a currency amount, a latitude. Charts and filters follow it: a latitude and a longitude give a map. |

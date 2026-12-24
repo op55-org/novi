@@ -39,6 +39,13 @@ The limit holds everywhere: charts, totals, a filter's list of values,
 downloads, email, and agents. It also takes away writing SQL for that
 group.
 
+## Files people upload
+
+**Who can upload files**, at the top of the page, turns
+[uploading](../questions/upload-a-file.md) on for a group. The tables they
+make are in a data source of their own, Uploaded files, with access like
+any other: sending a file gives nobody a look at its rows.
+
 ## Collections
 
 Under **Collections**, a group **cannot see**, **can see**, or **can edit**
