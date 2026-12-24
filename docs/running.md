@@ -956,7 +956,10 @@ Novi speaks its REST API as a service account, by the account's key.
 | API host (advanced) | `bigquery.googleapis.com` | Another of Google's: a region's (`bigquery.europe-west3.rep.googleapis.com`), so that queries are answered within it, or a private endpoint's. Only hosts under `googleapis.com` are taken, since the account's token goes there. |
 | Connections at most (advanced) | 5 | How many statements each Novi server runs on BigQuery at once. |
 
-**An account that can only read.** In the project that pays, with the
+**An account that can only read.** Give Novi an account nothing else uses:
+an account may stop whatever it started, and read the results BigQuery keeps
+of it for a day, so a question written in SQL could read what another tool
+had asked. In the project that pays, with the
 [Google Cloud CLI](https://cloud.google.com/sdk/gcloud), for a project
 `my-project` and a dataset `sales`:
 
