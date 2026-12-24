@@ -29,8 +29,7 @@ const NAMES = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueO
 const FOUND_ON_OBJECTS = /function|native code|\[object/;
 
 /** A record with one entry, whose key can be "__proto__". */
-const under = <T>(name: string, value: T): Record<string, T> =>
-  Object.fromEntries([[name, value]]);
+const under = <T>(name: string, value: T): Record<string, T> => Object.fromEntries([[name, value]]);
 
 /** Settings with a column's name written as another, as a value and as a key. */
 function renamed(value: Json, from: string, to: string): Json {
@@ -109,7 +108,13 @@ function teams() {
     [
       { name: "month", displayName: "Month", baseType: "datetime", unit: "month" },
       { name: "team", displayName: "Team", baseType: "string" },
-      { name: "sales", displayName: "Sales", baseType: "float", kind: "aggregation" },
+      {
+        name: "sales",
+        displayName: "Sales",
+        baseType: "float",
+        kind: "aggregation",
+        additive: true,
+      },
     ],
     months.flatMap((month, at) => NAMES.map((name, index) => [month, name, 10 + index * 5 + at])),
   );
@@ -120,7 +125,7 @@ describe("a series with a name every object answers to", () => {
     ["line", {}],
     ["bar", {}],
     ["area", {}],
-    ["row", {}],
+    ["row", { x: "month", series: "team" }],
     ["pie", { dimension: "team" }],
     ["pivot", {}],
     ["table", {}],

@@ -532,7 +532,7 @@ export function withNames(
   column: VizColumn,
 ): { table: HercegTable; fields: FieldRule[]; titles: Record<string, string> } {
   if (source.kind(column.name) === "category") {
-    return { table: source, fields: [...input.fields], titles: {} };
+    return { table: source, fields: [...input.fields], titles: recordByName() };
   }
   const values = source.numbers(column.name);
   const write = valueWriter(input.fields, column, {

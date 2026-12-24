@@ -915,7 +915,7 @@ export function buildCartesian(
   // measure and value ("Revenue, North", `pairs.ts`).
   const named = seriesColumn
     ? withNames(input, input.table, seriesColumn)
-    : { table: input.table, fields: input.fields, titles: {} };
+    : { table: input.table, fields: input.fields, titles: recordByName<string>() };
   const source = named.table;
   const yNames = measures.map((column) => column.name);
   const values = seriesColumn ? categoryValues(source, seriesColumn.name) : [];
