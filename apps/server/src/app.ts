@@ -5,10 +5,7 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { publicSettings, warnClosedLinks } from "./access/public-links.ts";
-import {
-  type AppDocumentOptions,
-  createAppDocuments,
-} from "./agents/authorization/documents.ts";
+import { type AppDocumentOptions, createAppDocuments } from "./agents/authorization/documents.ts";
 import { mountAuthorization } from "./agents/authorization/endpoints.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";

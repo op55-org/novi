@@ -26,7 +26,7 @@ import {
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { hashToken } from "../platform/tokens.ts";
-import { audit } from "../services/audit.ts";
+import { type AuditActor, audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
 import { confirmPerson } from "./presence.ts";
@@ -203,7 +203,7 @@ export function noRoomForToken(): NoviError {
 export async function insertToken(
   services: Pick<Services, "clock">,
   tx: Executor,
-  actor: Actor & { subject: Pick<UserSubject, "type" | "userId" | "invocation"> },
+  actor: AuditActor & { subject: { type: "user" } },
   token: Omit<typeof accessTokens.$inferInsert, "id" | "userId" | "createdAt" | "expiresAt"> & {
     scopes: AgentScope[];
   },
@@ -296,7 +296,10 @@ export const TOKENS_MADE_PER_PERSON: RateLimit = {
 };
 
 /** Counts a token about to be made against its person's day, or refuses it. */
-export async function takeTokenMade(services: Pick<Services, "db">, userId: string): Promise<Attempt> {
+export async function takeTokenMade(
+  services: Pick<Services, "db">,
+  userId: string,
+): Promise<Attempt> {
   try {
     return await takeAttempt(services, TOKENS_MADE_PER_PERSON, userId);
   } catch (error) {

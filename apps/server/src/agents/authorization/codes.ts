@@ -57,12 +57,7 @@ export interface Allowed {
 }
 
 /** Keeps what a person allowed and returns its code, or null when the question was answered already. */
-export async function makeCode(
-  services: Pick<Services, "clock">,
-  tx: Executor,
-  id: string,
-  allowed: Allowed,
-): Promise<string | null> {
+export async function makeCode(tx: Executor, id: string, allowed: Allowed): Promise<string | null> {
   const code = newToken();
   const [made] = await tx
     .insert(agentCodes)

@@ -210,7 +210,7 @@ async function allow(
     return await transaction(services.db, async (tx) => {
       const now = services.clock.now();
       if (!(await roomForToken(tx, userId, now))) throw noRoomForToken();
-      const code = await makeCode(services, tx, newId(now.getTime()), {
+      const code = await makeCode(tx, newId(now.getTime()), {
         ...chosen,
         questionId: ticket.id,
         clientId: await keepApp(services, tx, asked.app),

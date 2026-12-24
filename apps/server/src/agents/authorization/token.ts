@@ -115,9 +115,7 @@ async function refresh(
   if (!found || found.row.clientId !== app.id) throw notValid();
   const { row } = found;
   const reused = () =>
-    transaction(services.db, (tx) =>
-      endReused(services, tx, row.id, "refresh-token", at.request),
-    );
+    transaction(services.db, (tx) => endReused(services, tx, row.id, "refresh-token", at.request));
   if (found.spent) {
     await reused();
     throw notValid();

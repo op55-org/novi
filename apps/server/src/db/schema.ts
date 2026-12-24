@@ -1290,15 +1290,15 @@ export const agentClients = pgTable(
   (t) => [
     index("agent_clients_kind_idx").on(t.kind, t.createdAt),
     check("agent_clients_kind_check", sql`${t.kind} in (${oneOf(AGENT_CLIENT_KINDS)})`),
-    check("agent_clients_address_check", sql`(${t.kind} = 'document') = (${t.address} is not null)`),
+    check(
+      "agent_clients_address_check",
+      sql`(${t.kind} = 'document') = (${t.address} is not null)`,
+    ),
     check(
       "agent_clients_registration_check",
       sql`(${t.kind} in ('dynamic', 'registered')) = (${t.redirectUris} is not null) and (${t.redirectUris} is null) = (${t.refreshes} is null)`,
     ),
-    check(
-      "agent_clients_secret_check",
-      sql`${t.secretHash} is null or ${t.kind} = 'registered'`,
-    ),
+    check("agent_clients_secret_check", sql`${t.secretHash} is null or ${t.kind} = 'registered'`),
   ],
 );
 

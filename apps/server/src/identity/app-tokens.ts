@@ -180,7 +180,8 @@ export async function endAppToken(
   clientId: string,
   request: RequestInfo,
 ): Promise<"ended" | "none" | "another's"> {
-  const row = (await findRefreshToken(services.db, text))?.row ?? (await findAccess(services, text));
+  const row =
+    (await findRefreshToken(services.db, text))?.row ?? (await findAccess(services, text));
   if (!row) return "none";
   if (row.clientId !== clientId) return "another's";
   if (!isLive(row, services.clock.now())) return "none";
