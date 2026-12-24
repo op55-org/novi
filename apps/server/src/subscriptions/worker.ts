@@ -128,7 +128,7 @@ export function registerReports(services: Services) {
         const { channel, value } = await configured(services, row.spec.channel);
         const attachments = new Map<string, Buffer>();
         const session = channel.open(value, signal);
-        const pictures = new Pictures(signal);
+        const pictures = new Pictures(signal, services.visualizations);
         try {
           for (const person of [...audience.slice(first), ...audience.slice(0, first)]) {
             signal.throwIfAborted();

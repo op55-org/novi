@@ -1,5 +1,5 @@
-import { builtinFunctions, type FunctionRegistry } from "@novi/query";
-import { type Dialect, supportedFunctions } from "@novi/sql";
+import type { FunctionRegistry } from "@novi/query";
+import { createFunctions, type Dialect, supportedFunctions } from "@novi/sql";
 import type { Database } from "../db/database.ts";
 import type { Signals } from "../db/signals.ts";
 import type { Membership } from "../jobs/servers.ts";
@@ -128,12 +128,16 @@ export const STOP_DRAIN_MS = 3_000;
 /** Results in memory are at most this share of the memory tier when a shared store is behind it. */
 const SMALL_SHARE = 16;
 
+/**
+ * A server's pipeline: its limits, what it shares with other servers (null
+ * for one alone), and the functions queries may call, Novi's own when absent.
+ */
 export function createPipeline(
   limits: Partial<RunLimits> = {},
   shared: SharedDeps | null = null,
+  functions: FunctionRegistry = createFunctions(),
 ): Pipeline {
   const resolved = resolveRunLimits(limits);
-  const functions = builtinFunctions();
   const hooks = new Map<HookPoint, AnyHook[]>();
   const supports = new Map<string, ReadonlySet<string>>();
   const lifetime = new AbortController();

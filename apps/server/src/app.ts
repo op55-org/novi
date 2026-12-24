@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { createSyncedKindRegistry } from "@novi/connectors";
 import { isNoviError, NoviError, newId } from "@novi/core";
+import type { FunctionRegistry } from "@novi/query";
 import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -8,7 +9,11 @@ import { publicSettings, warnClosedLinks } from "./access/public-links.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";
 import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
-import { builtinChannels, type ChannelRegistry } from "./channels/registry.ts";
+import {
+  builtinChannels,
+  type ChannelRegistry,
+  createChannelRegistry,
+} from "./channels/registry.ts";
 import type { Config } from "./config.ts";
 import { type ConnectContextFactory, createConnectionManager } from "./datasources/connections.ts";
 import { SYNC_JOB_TIMEOUT_MS } from "./datasources/sync.ts";
@@ -39,6 +44,7 @@ import { reportingStop, type StopStep } from "./platform/stopping.ts";
 import { readBaseMap } from "./services/settings.ts";
 import type { Services } from "./services.ts";
 import { mountOneClick } from "./subscriptions/routes.ts";
+import { BUILTIN_VISUALIZATIONS } from "./subscriptions/visualizations.ts";
 
 /**
  * The HTTP application, built from its dependencies so that tests can build
@@ -55,6 +61,10 @@ export interface AppDependencies {
    * adds), registered in this order.
    */
   engines: readonly EngineDefinition[];
+  /** The functions questions may call; Novi's own (`createFunctions()` of `@novi/sql`) when absent. */
+  functions?: FunctionRegistry | undefined;
+  /** The module that lists the visualizations reports are drawn with; Novi's own when absent. */
+  visualizations?: URL | undefined;
   /** Limits of query runs beyond those configuration sets (tests lower them). */
   runLimits?: Partial<RunLimits>;
   connectContext: ConnectContextFactory;
@@ -62,10 +72,12 @@ export interface AppDependencies {
   secrets: SecretBox;
   clock?: Clock;
   passwords?: PasswordHasher;
-  signIn?: SignInRegistry;
-  channels?: ChannelRegistry;
+  /** The sign-in providers. Novi's own (`builtinSignInProviders()`) are added where it has none of their kind. */
+  signIn?: SignInRegistry | undefined;
+  /** The channels reports go out by; Novi's own (`builtinChannels()`) when absent. */
+  channels?: ChannelRegistry | undefined;
   /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
-  tools?: ToolRegistry;
+  tools?: ToolRegistry | undefined;
   /** The built web app to serve; nothing is served when null or missing. */
   webDist?: string | null;
   /** Check each response against its contract (tests). */
@@ -155,6 +167,7 @@ export function createApp(deps: AppDependencies): NoviApp {
             engines.get(engine)?.driver.defaultStatementLimit ??
             DEFAULT_STATEMENT_LIMIT,
         },
+    deps.functions,
   );
   /** Whether stopping has begun: readiness answers not ready from then on. */
   let stopping = false;
@@ -191,8 +204,11 @@ export function createApp(deps: AppDependencies): NoviApp {
     }),
     jobs: createJobQueue({ db: deps.db, clock, logger: deps.logger, ready: deps.ready }),
     signIn,
-    channels: deps.channels ?? builtinChannels(deps.config.allowedHosts),
+    channels:
+      deps.channels ??
+      createChannelRegistry(builtinChannels({ allowedHosts: deps.config.allowedHosts })),
     tools: deps.tools ?? createToolRegistry(builtinTools()),
+    visualizations: deps.visualizations ?? BUILTIN_VISUALIZATIONS,
     membership,
     ready: async () =>
       stopping ? { ok: false as const, reason: "This server is stopping." } : deps.ready(),

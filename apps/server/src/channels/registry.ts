@@ -30,10 +30,24 @@ export interface Channel {
   test(value: FormValue, person: DeliveryPerson, signal: AbortSignal): Promise<void>;
   open(value: FormValue, signal: AbortSignal): Sending;
 }
-/** Channels offered on this installation. */
+/** The operator's rules a server's channels are made with, and hold every connection to. */
+export interface ChannelRules {
+  /** The hosts Novi may reach (`NOVI_ALLOWED_HOSTS`), for `createConnectContext`. */
+  allowedHosts: readonly string[];
+}
+/** The channels Novi ships. This is the one list a channel joins. */
+export function builtinChannels(rules: ChannelRules): Channel[] {
+  return [email({ allowedHosts: rules.allowedHosts })];
+}
+/** Channels offered on this installation, by id. */
 export type ChannelRegistry = ReadonlyMap<string, Channel>;
-/** Registration is local to one server. */
-export function builtinChannels(allowedHosts: readonly string[]): ChannelRegistry {
-  const channels = [email({ allowedHosts })];
-  return new Map(channels.map((c) => [c.id, c]));
+/** A server's registry of `channels`. An id used twice is a programming error. */
+export function createChannelRegistry(channels: readonly Channel[]): ChannelRegistry {
+  const byId = new Map<string, Channel>();
+  for (const channel of channels) {
+    if (byId.has(channel.id))
+      throw new Error(`A channel with the id "${channel.id}" is already registered.`);
+    byId.set(channel.id, channel);
+  }
+  return byId;
 }

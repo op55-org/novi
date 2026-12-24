@@ -185,11 +185,12 @@ export interface SignInRegistry {
   list(): SignInProvider[];
 }
 
-export function createSignInRegistry(): SignInRegistry {
+/** A registry of `providers`; `builtinSignInProviders()` holds Novi's. */
+export function createSignInRegistry(providers: readonly SignInProvider[] = []): SignInRegistry {
   const credentials = new Map<string, CredentialsProvider>();
   const redirect = new Map<string, RedirectProvider>();
   const perRequest = new Map<string, PerRequestProvider>();
-  return {
+  const registry: SignInRegistry = {
     register(provider) {
       const [map, key] =
         provider.shape === "credentials"
@@ -206,6 +207,8 @@ export function createSignInRegistry(): SignInRegistry {
     perRequest: () => [...perRequest.values()],
     list: () => [...credentials.values(), ...redirect.values(), ...perRequest.values()],
   };
+  for (const provider of providers) registry.register(provider);
+  return registry;
 }
 
 /** Email and password, checked against the scrypt hash stored with the person. */

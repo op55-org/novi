@@ -1,9 +1,13 @@
 import { IncomingMessage, ServerResponse } from "node:http";
+import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
+import type { FunctionRegistry } from "@novi/query";
 import { sql } from "drizzle-orm";
-import { createApp, type NoviApp } from "./app.ts";
+import { type AnyTool, createToolRegistry } from "./agents/registry.ts";
+import { type AppDependencies, createApp, type NoviApp } from "./app.ts";
+import { type Channel, type ChannelRules, createChannelRegistry } from "./channels/registry.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
@@ -14,22 +18,27 @@ import type { EngineDefinition } from "./engines.ts";
 import { createRemainderHandler } from "./http/remainder.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
+import { createSignInRegistry, type SignInProvider } from "./identity/providers.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
-import { fileFailure, listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
+import {
+  fileFailure,
+  listenFailure,
+  ownWords,
+  StartError,
+  saysEnough,
+  startStep,
+} from "./starting.ts";
+import { loadVisualizations } from "./subscriptions/visualizations.ts";
 
 /**
- * Starting the server: the commands of `main.ts`, for any set of engines.
- * Novi's own entry point starts it with the built-in engines; a build that
- * adds engines of its own calls `startNovi` with those too:
- *
- * ```ts
- * import { builtinEngines } from "./engines.ts";
- * import { startNovi } from "./start.ts";
- * await startNovi({ engines: [...builtinEngines(), myEngine] });
- * ```
+ * Starting the server: the commands of `main.ts`, for any set of engines,
+ * functions, visualizations, tools, channels, and sign-in providers. Novi's
+ * own entry point starts it with the built-in ones; a build that adds its
+ * own calls `startNovi` with those too (docs/extending.md, "A build of
+ * one's own").
  *
  * ```sh
  * node src/main.ts                       # serve (the default)
@@ -38,10 +47,52 @@ import { fileFailure, listenFailure, StartError, saysEnough, startStep } from ".
  * ```
  */
 
-/** What the server starts with. */
+/**
+ * What the server starts with. Each list is the whole of what the server
+ * offers of its kind, Novi's own spread first; a kind left out is Novi's own
+ * alone.
+ */
 export interface StartOptions {
   /** The engines data sources may use, in the order the admin screen lists them. */
   engines: readonly EngineDefinition[];
+  /** The functions questions may call: `createFunctions([...])` of `@novi/sql`, which holds Novi's own. */
+  functions?: FunctionRegistry | undefined;
+  /**
+   * The module whose default export lists the visualizations reports are
+   * drawn with: `new URL("./visualizations.ts", import.meta.url)`. A module,
+   * not a list, since charts are drawn in a thread that shares no objects.
+   */
+  visualizations?: URL | undefined;
+  /** The tools agents may call, in the order clients list them. */
+  tools?: readonly AnyTool[] | undefined;
+  /** Makes the channels reports go out by, given the operator's rules for what they may reach. */
+  channels?: ((rules: ChannelRules) => readonly Channel[]) | undefined;
+  /**
+   * The ways to sign in. Passwords and Novi's other kinds are there whether
+   * listed or not: accounts and providers already set up need them.
+   */
+  signInProviders?: readonly SignInProvider[] | undefined;
+  /** The folder of the built web app to serve; Novi's own when absent. */
+  webDist?: URL | undefined;
+}
+
+/** What the app is made with of what a build adds, each kind as the registry the server uses everywhere. */
+function registriesOf(
+  options: StartOptions,
+  config: Config,
+): Pick<
+  AppDependencies,
+  "engines" | "functions" | "visualizations" | "tools" | "channels" | "signIn"
+> {
+  const { engines, functions, visualizations, tools, channels, signInProviders } = options;
+  return {
+    engines,
+    functions,
+    visualizations,
+    tools: tools && createToolRegistry(tools),
+    channels: channels && createChannelRegistry(channels({ allowedHosts: config.allowedHosts })),
+    signIn: signInProviders && createSignInRegistry(signInProviders),
+  };
 }
 
 /**
@@ -142,11 +193,19 @@ function listen(novi: NoviApp, config: Config): Promise<ServerType> {
   });
 }
 
-async function runServer(
-  config: Config,
-  logger: Logger,
-  engines: readonly EngineDefinition[],
-): Promise<void> {
+async function runServer(config: Config, logger: Logger, options: StartOptions): Promise<void> {
+  const { visualizations } = options;
+  if (visualizations !== undefined) {
+    // The drawing thread loads it for the first report: what is wrong with it is said now.
+    await startStep(
+      {
+        doing: `loading the visualizations of ${visualizations.href}`,
+        cause: ownWords,
+        left: "Nothing was changed.",
+      },
+      () => loadVisualizations(visualizations),
+    );
+  }
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
   if (config.baseMapLoopbackHttp.length > 0) {
@@ -190,11 +249,11 @@ async function runServer(
       config,
       db: runtime.database.db,
       ready: runtime.database.ready,
-      engines,
+      ...registriesOf(options, config),
       connectContext: connectContextOf(config),
       logger,
       secrets: createSecretBox(runtime.secretKeys),
-      webDist: DEFAULT_WEB_DIST,
+      webDist: options.webDist ? fileURLToPath(options.webDist) : DEFAULT_WEB_DIST,
       cluster: signals === null ? null : { signals, heartbeat: runtime.database.heartbeat },
     });
     begun = novi;
@@ -344,7 +403,7 @@ async function runMigrations(config: Config, logger: Logger): Promise<void> {
 async function printRecoveryLink(
   config: Config,
   logger: Logger,
-  engines: readonly EngineDefinition[],
+  options: StartOptions,
   email: string | undefined,
 ) {
   if (!email) throw new Error("Give the person's email: recovery-link <email>.");
@@ -355,7 +414,7 @@ async function printRecoveryLink(
       config,
       db: runtime.database.db,
       ready: runtime.database.ready,
-      engines,
+      ...registriesOf(options, config),
       connectContext: connectContextOf(config),
       logger,
       secrets: createSecretBox(runtime.secretKeys),
@@ -374,7 +433,7 @@ async function printRecoveryLink(
   }
 }
 
-/** Runs the command in `process.argv` (serving by default) with `options.engines`. */
+/** Runs the command in `process.argv` (serving by default) with what `options` offers. */
 export async function startNovi(options: StartOptions): Promise<void> {
   const [command = "serve", ...args] = process.argv.slice(2);
   let config: Config;
@@ -386,10 +445,10 @@ export async function startNovi(options: StartOptions): Promise<void> {
   }
   const logger = createLogger({ level: config.logLevel });
   try {
-    if (command === "serve") await runServer(config, logger, options.engines);
+    if (command === "serve") await runServer(config, logger, options);
     else if (command === "migrate") await runMigrations(config, logger);
     else if (command === "recovery-link") {
-      await printRecoveryLink(config, logger, options.engines, args[0]);
+      await printRecoveryLink(config, logger, options, args[0]);
     } else {
       process.stderr.write(
         `Unknown command "${command}". Commands: serve (the default), migrate, recovery-link <email>.\n`,

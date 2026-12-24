@@ -1,8 +1,6 @@
 import { NoviError, REPORT_LIMITS } from "@novi/core";
 import {
-  builtinVisualizations,
   checkPicture,
-  createVisualizationRegistry,
   drawPicture,
   drawsAsPicture,
   drawVisualization,
@@ -12,14 +10,14 @@ import {
   TABLE_VISUALIZATION,
   toHercegTable,
   upgradeSettings,
+  type VisualizationRegistry,
 } from "@novi/viz";
 import { Resvg } from "@resvg/resvg-js";
 import { createGridModel } from "herceg/grid/model";
 import { createPivotGridModel } from "herceg/grid/pivot";
-import { canDraw, coveredText, fontCoverage, fontFiles } from "./fonts.ts";
+import { canDraw, coveredText, fontFiles } from "./fonts.ts";
 import type { Answer, PictureRequest } from "./pictures.ts";
 
-const registry = createVisualizationRegistry(builtinVisualizations());
 const font = "Atkinson Hyperlegible Next";
 
 /** Only a checked, bounded static drawing may reach the native rasterizer. */
@@ -35,10 +33,11 @@ export function rasterize(svg: string) {
   return image.render().asPng();
 }
 
-/** Build a drawing from a result that was authorized for this recipient. */
+/** Build a drawing from a result that was authorized for this recipient, with the server's visualizations. */
 export async function draw(
+  registry: VisualizationRegistry,
   { title, result, choice, locale }: PictureRequest,
-  coverage = fontCoverage(),
+  coverage: Uint8Array,
 ): Promise<Answer> {
   const context = {
     theme: "light" as const,

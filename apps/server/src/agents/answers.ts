@@ -54,7 +54,8 @@ export function toolColumn(column: QueryColumn): ToolColumn {
   };
 }
 
-type Cell = string | number | boolean | null;
+/** A value of a tool's rows. */
+export type Cell = string | number | boolean | null;
 
 /** One cell of a result: times as ISO 8601 text, a dictionary's codes as their text. */
 function cell(result: ResultSet, column: number, row: number): Cell {
