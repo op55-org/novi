@@ -1,8 +1,10 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
+  Badge,
   ButtonLink,
   EmptyState,
   ErrorState,
@@ -41,7 +43,7 @@ export function NewDatasourcePage() {
 
   return (
     <AdminDataPage title={title} crumbs={crumbs}>
-      <PageHeader title={title} />
+      <PageHeader title={chosen ? <WithStatus engine={chosen}>{title}</WithStatus> : title} />
       {engines.isPending ? (
         <Loading label={t("Loading the kinds of database")}>
           <div className="app-list-skeleton ds-engines">
@@ -83,6 +85,17 @@ export function NewDatasourcePage() {
   );
 }
 
+/** An engine's name, or words that end in it, and beside it that it has not met the real thing yet, where it declares so. */
+function WithStatus({ engine, children }: { engine: Engine; children: ReactNode }) {
+  if (!engine.experimental) return children;
+  return (
+    <span className="ds-engine-status">
+      <span className="ds-engine-status__name">{children}</span>{" "}
+      <Badge>{t("Experimental")}</Badge>
+    </span>
+  );
+}
+
 /** The engines the server offers, each a link to its form. */
 function EnginePicker({ engines }: { engines: Engine[] }) {
   if (engines.length === 0) {
@@ -99,7 +112,7 @@ function EnginePicker({ engines }: { engines: Engine[] }) {
         <LinkListItem
           key={engine.id}
           link={<Link to="/admin/datasources/new" search={{ engine: engine.id }} quiet />}
-          name={engine.displayName}
+          name={<WithStatus engine={engine}>{engine.displayName}</WithStatus>}
           description={engine.form.sections.find((section) => section.description)?.description}
         />
       ))}

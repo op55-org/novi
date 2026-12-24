@@ -82,6 +82,7 @@ function ledgerKind(ledger: Ledger): SyncedKind {
   return {
     id: "ledger",
     displayName: "Ledger",
+    experimental: false,
     form: {
       sections: [
         {
@@ -206,6 +207,7 @@ describe("a synced source", () => {
     expect(syncLoopback).toEqual(["127.0.0.1:3241", "[::1]:3242"]);
     expect(engines.find((engine) => engine.id === "ledger")).toMatchObject({
       displayName: "Ledger",
+      experimental: false,
       synced: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
     });
     const id = await addLedger("Intervals");

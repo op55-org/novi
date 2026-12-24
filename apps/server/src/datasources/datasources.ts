@@ -51,6 +51,7 @@ export function describeEngine(engine: EngineDefinition): Engine {
   return {
     id: driver.id,
     displayName: driver.displayName,
+    experimental: driver.experimental,
     form: driver.form,
     ...(driver.schemaChoices ? { schemaChoices: driver.schemaChoices } : {}),
     capabilities: driver.capabilities,

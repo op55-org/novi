@@ -97,6 +97,7 @@ export function duckdbDriver(options: DuckdbDriverOptions = {}): Driver {
     {
       id: "duckdb",
       displayName: "DuckDB",
+      experimental: false,
       form,
       // A file each server opens, which may be on storage they share.
       defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

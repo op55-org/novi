@@ -19,6 +19,7 @@ afterEach(() => {
 const NEWCOMER: Engine = {
   id: "newcomer",
   displayName: "Newcomer DB",
+  experimental: true,
   capabilities: {
     structured: true,
     native: true,

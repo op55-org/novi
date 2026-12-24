@@ -43,6 +43,7 @@ export function sqliteDriver(): Driver {
     {
       id: "sqlite",
       displayName: "SQLite",
+      experimental: false,
       form,
       // A file each server opens, which may be on storage they share.
       defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

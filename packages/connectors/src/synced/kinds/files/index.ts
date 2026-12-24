@@ -18,6 +18,7 @@ export function uploadedFiles(): SyncedKind {
   return {
     id: "uploaded-files",
     displayName: "Uploaded files",
+    experimental: false,
     managedFiles: true,
     form: { sections: [] },
     limits: { defaultIntervalMinutes: 1440, minIntervalMinutes: 1 },

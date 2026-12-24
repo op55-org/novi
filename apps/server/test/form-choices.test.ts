@@ -52,6 +52,7 @@ const service = createServer((req, res) => {
 const kind: SyncedKind = {
   id: "library",
   displayName: "Library",
+  experimental: false,
   form,
   limits: { minIntervalMinutes: 10, defaultIntervalMinutes: 60 },
   scope: (config) => [String(config.address), String(config.book)],

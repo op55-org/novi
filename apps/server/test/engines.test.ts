@@ -94,6 +94,7 @@ function toyDriver(id: string, options: ToyOptions): Driver {
   return {
     id,
     displayName: `Toy (${id})`,
+    experimental: true,
     form: {
       sections: [{ controls: [{ key: "region", kind: "text", label: "Only this region" }] }],
     },
@@ -292,6 +293,8 @@ describe("an engine registered from outside", () => {
     const toy = engines.find((engine) => engine.id === "toy");
     expect(toy?.form.sections[0]?.controls[0]?.key).toBe("region");
     expect(toy?.capabilities).toMatchObject({ billsByRead: true, cancellation: "abandon" });
+    // Its own word that it has not run against the real thing, for the form to say.
+    expect(toy?.experimental).toBe(true);
     // How many statements its sources run at once unless an administrator says, as its driver has it.
     expect(toy?.defaultStatementLimit).toBe(DEFAULT_STATEMENT_LIMIT);
 

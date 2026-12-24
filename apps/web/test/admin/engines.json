@@ -2,6 +2,7 @@
   {
     "id": "postgres",
     "displayName": "PostgreSQL",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -124,7 +125,8 @@
   },
   {
     "id": "mysql",
-    "displayName": "MySQL (experimental)",
+    "displayName": "MySQL",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -246,6 +248,7 @@
   {
     "id": "mariadb",
     "displayName": "MariaDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -369,6 +372,7 @@
   {
     "id": "sqlite",
     "displayName": "SQLite",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -427,6 +431,7 @@
   {
     "id": "duckdb",
     "displayName": "DuckDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -539,6 +544,7 @@
   {
     "id": "clickhouse",
     "displayName": "ClickHouse",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -691,6 +697,7 @@
   {
     "id": "redshift",
     "displayName": "Amazon Redshift",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -806,6 +813,7 @@
   {
     "id": "influxdb",
     "displayName": "InfluxDB",
+    "experimental": false,
     "form": {
       "sections": [
         {
@@ -914,6 +922,7 @@
   {
     "id": "azure-devops-boards",
     "displayName": "Azure DevOps Boards",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1081,6 +1090,7 @@
   {
     "id": "amazon-dynamodb",
     "displayName": "Amazon DynamoDB",
+    "experimental": true,
     "form": {
       "sections": [
         {
@@ -1238,6 +1248,7 @@
   {
     "id": "uploaded-files",
     "displayName": "Uploaded files",
+    "experimental": false,
     "form": { "sections": [] },
     "capabilities": {
       "structured": true,

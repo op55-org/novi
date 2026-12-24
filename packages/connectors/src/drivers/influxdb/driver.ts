@@ -324,6 +324,7 @@ export function influxdbDriver(): Driver {
   return {
     id: "influxdb",
     displayName: "InfluxDB",
+    experimental: false,
     form: FORM,
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

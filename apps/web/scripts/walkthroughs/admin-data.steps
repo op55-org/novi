@@ -10,7 +10,9 @@
 
 # Adding a DuckDB source: choosing the engine, a failed test, a corrected one, saving.
 /admin/datasources|shot=list
-  |click=role=link[name="Add a data source"]|expect=text=DuckDB|shot=engines
+  |click=role=link[name="Add a data source"]|expect=text=DuckDB
+# One that has not met the real thing yet says so beside its name.
+  |expect=role=link[name=/^MySQL Experimental/]|expect-none=text=(experimental)|shot=engines
   |click=role=link[name=/DuckDB/]|expect=role=textbox[name=/Data files/]|shot=form
   |click=role=button[name="Advanced options"]|expect=role=switch[name=/^Use disk when memory runs out/]
   |shot=advanced

@@ -164,6 +164,10 @@ Novi lists its tables and fields (a sync), and people can ask questions of
 them. To add one you need the database's address, its name, and an account
 that can only read it.
 
+**Experimental** beside a kind of database means Novi's connection to it
+has only been tried against a stand-in or a close relative, never the
+real thing. Check its first answers against figures you know.
+
 **Adding one.** Fill in how Novi reaches it, test the connection, then
 connect. Saving a connection that changed tests it first. When the test
 fails because the database cannot be reached, the source can be saved

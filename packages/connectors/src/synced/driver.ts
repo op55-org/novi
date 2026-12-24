@@ -74,6 +74,7 @@ export function syncedDriver(kind: SyncedKind): Driver {
   return {
     id: kind.id,
     displayName: kind.displayName,
+    experimental: kind.experimental,
     form: kind.form,
     // The copy's tables live in one schema, which people need not see.
     capabilities: { ...duckdb.capabilities, schemas: false },

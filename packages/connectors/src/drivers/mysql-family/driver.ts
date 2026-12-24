@@ -84,6 +84,8 @@ export interface MysqlFamilyServer {
   id: string;
   /** Its name in the list of engines. */
   displayName: string;
+  /** Whether it has never run against a server of the product (`Driver.experimental`). */
+  experimental: boolean;
   /** The product, as messages name it and as the connection test tells it (`PROBES`). */
   product: Product;
   /**
@@ -327,6 +329,7 @@ export function mysqlFamilyDriver(server: MysqlFamilyServer): Driver {
   return {
     id: server.id,
     displayName: server.displayName,
+    experimental: server.experimental,
     form: serverForm(FORM_OPTIONS),
     // A server, which every server of an installation shares.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

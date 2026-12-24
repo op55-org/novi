@@ -88,6 +88,8 @@ export type SourceLanguage = z.infer<typeof sourceLanguageSchema>;
 export const engineSchema = z.strictObject({
   id: z.string(),
   displayName: z.string(),
+  /** Whether it has never run against the engine or service itself, as its driver declares it. */
+  experimental: z.boolean(),
   form: formSpecSchema,
   /** Schema names for the sync settings, stored apart from the connection form. */
   schemaChoices: formListSchema.optional(),
