@@ -11,6 +11,8 @@ import {
   type GroupOverlap,
   grantChangeEffect,
   groupGrantAt,
+  resolveSourceAccess,
+  resolveTableAccess,
 } from "../src/index.ts";
 
 /**
@@ -271,6 +273,93 @@ describe("the tables that decide a change, without every table", () => {
       compared += 1;
     }
     expect(compared).toBe(2000);
+  });
+
+  /**
+   * The effect as its words say it: what a member has in the group, and in
+   * it and one other, on the source and on every table, before and after.
+   */
+  function asDefined(before: DataGrant[], after: DataGrant[]): GrantChangeEffect {
+    const access = (grants: DataGrant[], groupIds: string[]) => [
+      resolveSourceAccess(grants, new Set(groupIds), source),
+      ...catalog.map((table) => resolveTableAccess(grants, new Set(groupIds), source, table)),
+    ];
+    const same = (...groupIds: string[]) =>
+      JSON.stringify(access(before, groupIds)) === JSON.stringify(access(after, groupIds));
+    if (same(sales)) return { kind: "own" };
+    const whole = [EVERYONE_GROUP_ID, ...overlap.within].find((other) => same(sales, other));
+    if (whole !== undefined) return { kind: "nothing", groupId: whole };
+    const groupIds = overlap.sharing.filter((other) => same(sales, other));
+    return groupIds.length > 0 ? { kind: "some", groupIds } : { kind: "changes" };
+  }
+
+  it("is what the access rules give, whichever of a group's grants change", () => {
+    const pick = random(11);
+    const kinds = new Set<string>();
+    for (let round = 0; round < 2000; round += 1) {
+      const before = grantsFrom(pick);
+      // Some of Sales's grants go, one changes its level, and one of its places gets its first.
+      const after = before.flatMap((each) => {
+        if (each.groupId !== sales || pick(2) === 0) return [each];
+        return pick(2) === 0 ? [] : [grant(sales, each.scope, levels[pick(3)] ?? "none")];
+      });
+      const added = grantsFrom(pick).find(
+        (each) =>
+          each.groupId === sales &&
+          !after.some(
+            (held) =>
+              held.groupId === sales && JSON.stringify(held.scope) === JSON.stringify(each.scope),
+          ),
+      );
+      if (added && pick(2) === 0) after.push(added);
+      const effect = grantChangeEffect(before, after, sales, source, catalog, overlap);
+      expect(effect, JSON.stringify({ before, after })).toEqual(asDefined(before, after));
+      kinds.add(effect.kind);
+    }
+    expect([...kinds].sort()).toEqual(["changes", "nothing", "own", "some"]);
+  });
+
+  it("goes over a source's grants once for each exception judged, not once for each table", () => {
+    /** Times a grant's place is read while each group's exception is judged, as a page of them is. */
+    function readsFor(groupCount: number): number {
+      let reads = 0;
+      const counted = (groupId: string, scope: DataGrant["scope"], level: DataGrant["level"]) => ({
+        groupId,
+        datasourceId: source,
+        level,
+        get scope() {
+          reads += 1;
+          return scope;
+        },
+      });
+      const each = Array.from({ length: groupCount }, (_, n) => n);
+      const grants = each.flatMap((n) => [
+        counted(`g-${n}`, { kind: "schema", schema: `s-${n % 10}` }, "view"),
+        counted(`g-${n}`, { kind: "table", tableId: `t-${n}` }, "query"),
+      ]);
+      const places: GrantedPlaces = {
+        tables: new Map(each.map((n) => [`t-${n}`, `s-${n % 10}`])),
+        schemas: new Map(each.map((n) => [`s-${n % 10}`, 100])),
+        tableCount: 2000,
+      };
+      for (const n of each) {
+        const before = grants.filter((_, at) => at !== n * 2 + 1);
+        const effect = grantChangeEffect(
+          before,
+          grants,
+          `g-${n}`,
+          source,
+          decidingTables([...before, ...grants], source, places),
+          undefined,
+        );
+        expect(effect).toEqual({ kind: "changes" });
+      }
+      return reads / (groupCount * grants.length);
+    }
+    // Reads of each grant for each exception: as many with four times the grants.
+    const few = readsFor(20);
+    expect(readsFor(80)).toBeLessThanOrEqual(few);
+    expect(few).toBeLessThan(15);
   });
 
   /** Changes each stand-in decides: what they do shows only on tables no grant names. */
