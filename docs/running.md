@@ -1695,7 +1695,8 @@ choose any active person or group. Membership is read at sending time,
 once per active person even if groups overlap. Remove unavailable
 recipients when editing. If a tab is gone, choose another tab or the
 whole dashboard when no tabs remain. Review each unavailable filter
-before removing it. The report can include more rows without it.
+before removing it. The report can include more rows without it. Saving
+asks once when a filter that had a value is left without one.
 
 An address entered by an administrator reserves it for account sign-in
 and recovery. Reports and test messages also require use of that address
@@ -1705,8 +1706,9 @@ establishes account use. It does not prove who controls the mailbox.
 A provider's unverified address alone is insufficient. A replacement address waits
 for fresh evidence. Saving a changed address ends an outstanding
 invitation. Choose **New invitation link** on that person's page to
-issue one for the new address. A password reset or recovery link alone
-does not confirm a replacement address.
+issue one for the new address. Someone who has a password signs in again.
+The page keeps the one that applies in view after saving. A password
+reset or recovery link alone does not confirm a replacement address.
 
 When upgrading, have people with existing accounts sign in again.
 Invitation records do not store the address at issuance. If an address
@@ -1728,6 +1730,7 @@ includes the data and the link to stop receiving. Losing access later
 cannot recall a copy. Opening the item in Novi requires sign-in.
 
 Use **Account → Subscriptions** for results, changes and **Send now**.
+A row names the dashboard's tab as its report does.
 Administrators can manage everyone's schedules under **Admin →
 Subscriptions**. **Stop** ends the subscription for everyone.
 **Stop receiving** affects just that person's copy, including through a

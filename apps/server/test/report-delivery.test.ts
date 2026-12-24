@@ -477,6 +477,50 @@ test("lists page through authorized summaries and fetch a definition only on edi
   const next = await admin.ok(routes.preview, { body: spec.schedule });
   expect(new Date(next.nextAt).getTime()).toBeGreaterThan(server.clock.now().getTime());
 });
+test("names the tab a subscription sends to whoever may open the dashboard", async ({
+  admin,
+  analyst,
+  save,
+  ids,
+  db,
+}) => {
+  const tabs = ["East", "West"].map((name, position) => ({
+    id: newId(),
+    dashboardId: ids.dashboard,
+    position,
+    name,
+  }));
+  await db.insert(dashboardTabs).values(tabs);
+  const item = { kind: "dashboard" as const, id: ids.dashboard };
+  const me = (await analyst.me()).user.id;
+  for (const { id } of tabs) await save({ item, tabId: id, people: [me] }, analyst);
+  const names = async (route: typeof routes.list | typeof routes.all, client = analyst) =>
+    (await client.ok(route, { query: {} })).subscriptions.map((row) => [row.name, row.tab]);
+  const [{ name } = { name: "" }] = await db
+    .select({ name: dashboards.name })
+    .from(dashboards)
+    .where(eq(dashboards.id, ids.dashboard));
+  const both = [
+    [name, "East"],
+    [name, "West"],
+  ];
+  expect(await names(routes.list)).toEqual(both);
+  expect(await names(routes.all, admin)).toEqual(both);
+  // An owner who can no longer open the dashboard learns neither name.
+  await db
+    .update(dashboards)
+    .set({ collectionId: (await admin.me()).user.personalCollectionId })
+    .where(eq(dashboards.id, ids.dashboard));
+  expect(await names(routes.list)).toEqual([
+    ["Unavailable item", null],
+    ["Unavailable item", null],
+  ]);
+  await db.delete(dashboardTabs).where(eq(dashboardTabs.name, "East"));
+  expect(await names(routes.all, admin)).toEqual([
+    [name, null],
+    [name, "West"],
+  ]);
+});
 test("both signed-out stop endpoints share the address limit", async ({ server }) => {
   const token = "x".repeat(43);
   for (let i = 0; i < 60; i++)

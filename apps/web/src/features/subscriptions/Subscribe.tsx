@@ -5,17 +5,19 @@ import {
   type Parameter,
   type ParameterValues,
   questionRoutes,
+  type RouteInput,
   type RouteResponse,
   subscriptionRoutes as routes,
   type SubscriptionRow,
   type SubscriptionSpec,
   tagParameter,
 } from "@novi/core";
+import { hasValue } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
-import { t } from "../../i18n/index.ts";
+import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   Checkbox,
@@ -52,6 +54,9 @@ export function useSubscriptionEntry(kind: HistoryTarget["kind"], id?: string) {
   };
 }
 
+/** What a save sends, held as it was asked about while a person answers. */
+type SaveBody = RouteInput<typeof routes.save>["body"];
+
 interface Props {
   item: HistoryTarget;
   tabId?: string | null;
@@ -60,6 +65,10 @@ interface Props {
   edit?: SubscriptionRow;
   close: () => void;
 }
+
+/** The value a filter has in a report: one that is not in the subscription goes by its default. */
+const valueIn = (values: ParameterValues, p: Parameter) =>
+  Object.hasOwn(values, p.id) ? values[p.id] : p.default;
 
 /** Create from the open item's tab and filters or edit a frozen account row. */
 export function Subscribe(props: Props) {
@@ -110,6 +119,9 @@ function Editor({
   const toast = useToast();
   const [revision] = useState(definition?.revision);
   const [removing, setRemoving] = useState<string | null>(null);
+  const [widening, setWidening] = useState<{ filters: Parameter[]; body: SaveBody } | null>(null);
+  // Filters a person agreed to save without; a save that fails does not ask again.
+  const [agreed, setAgreed] = useState<readonly string[]>([]);
   const [spec, setSpec] = useState<SubscriptionSpec>(
     () =>
       definition?.spec ?? {
@@ -170,10 +182,22 @@ function Editor({
   const toggle = (field: "people" | "groups", id: string, on: boolean) =>
     change({ [field]: on ? [...spec[field], id] : spec[field].filter((i) => i !== id) });
   const save = () => {
-    const body = {
+    const body: SaveBody = {
       edit: edit && revision !== undefined ? { id: edit.id, revision } : null,
       spec: { ...spec, channel },
     };
+    // A filter the item no longer has was asked about when it was removed.
+    const saved = definition?.spec.parameters;
+    const dropped = (saved && data ? data.filters : []).filter(
+      (p) =>
+        hasValue(valueIn(saved ?? {}, p)) &&
+        !hasValue(valueIn(spec.parameters, p)) &&
+        !agreed.includes(p.id),
+    );
+    if (dropped.length) setWidening({ filters: dropped, body });
+    else send(body);
+  };
+  const send = (body: SaveBody) => {
     void submit.run(({ signal }) => call(routes.save, { body }, { signal }), {
       done: () => {
         for (const route of [routes.all, routes.list, routes.options, routes.status])
@@ -320,6 +344,27 @@ function Editor({
                 const parameters = { ...spec.parameters };
                 delete parameters[removing];
                 change({ parameters });
+              }}
+            />
+          ) : null}
+          {widening ? (
+            <ConfirmDialog
+              open
+              title={t("Save without {names}?", {
+                names: new Intl.ListFormat(locale(), { type: "conjunction" }).format(
+                  widening.filters.map((p) => p.name),
+                ),
+              })}
+              description={t("The report may include more rows for everyone who receives it.")}
+              confirmLabel={
+                widening.filters.length === 1 ? t("Save without it") : t("Save without them")
+              }
+              onOpenChange={(open) => {
+                if (!open) setWidening(null);
+              }}
+              onConfirm={async () => {
+                setAgreed([...agreed, ...widening.filters.map((p) => p.id)]);
+                send(widening.body);
               }}
             />
           ) : null}

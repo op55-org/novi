@@ -175,6 +175,24 @@ function PersonHeader({ person }: { person: UserDetail }) {
 }
 
 /**
+ * What a new address asks for, before it is saved and after, until the
+ * page is left: whoever can sign in does so again, and whoever cannot yet
+ * needs a new invitation. Null where neither is open to them.
+ */
+function nextForAddress(person: UserDetail, saved: boolean): string | null {
+  if (!person.active) return null;
+  if (person.hasPassword || person.identities.length > 0)
+    return saved
+      ? t("Reports wait until {name} signs in again with this address.", { name: person.name })
+      : null;
+  return saved
+    ? t("Choose New invitation link and share it with {name}.", { name: person.name })
+    : t(
+        "Saving a different address ends the invitation. After saving, choose New invitation link and share it with this person.",
+      );
+}
+
+/**
  * Disconnecting a person from a provider they sign in through: their
  * identity there goes, with the groups and attributes it gave them and the
  * sessions begun through it, and their tokens are revoked. The server
@@ -271,6 +289,8 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const [tried, setTried] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [theirs, setTheirs] = useState<UserDetail | null>(null);
+  // Whether the last save gave a new address, which reports wait to see used.
+  const [readdressed, setReaddressed] = useState(false);
   const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
 
   const changes = changesOf(base, draft);
@@ -284,6 +304,10 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
     setBase(person);
     setDraft((current) => rebaseDraft(base, current, person));
   }
+  const next =
+    changes.email !== undefined || readdressed
+      ? nextForAddress(base, changes.email === undefined)
+      : null;
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
@@ -316,6 +340,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
         const now = cache(saved);
         setBase(now);
         setDraft((current) => keepFieldChangesSince(sent, current, draftOf(now)));
+        if (now.email !== from.email) setReaddressed(true);
         toast({ tone: "success", title: t("Saved") });
       } catch (caught) {
         if (isAbort(caught)) return;
@@ -391,13 +416,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
           maxLength={254}
         />
       </Field>
-      {changes.email !== undefined && !base.hasPassword ? (
-        <p>
-          {t(
-            "Saving a different address ends the invitation. After saving, choose New invitation link and share it with this person.",
-          )}
-        </p>
-      ) : null}
+      {next ? <p role="status">{next}</p> : null}
       {offerAdmin ? (
         <Switch checked={draft.admin} onCheckedChange={(admin) => change({ admin })}>
           {t("Administrator")}

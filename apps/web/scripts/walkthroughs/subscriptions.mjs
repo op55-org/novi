@@ -92,7 +92,7 @@ async function walk(viewport) {
   await page.getByText("Unprotected (this machine only)", { exact: true }).click();
   await page.getByLabel("From address", { exact: true }).fill("reports@example.org");
   await button(page, "Send a test").click();
-  await page.getByText("Test sent to your address. Settings saved.").waitFor();
+  await page.getByText("Test sent to your address.").waitFor();
   await page.getByText("A successful test saves these settings.").waitFor();
   assert.ok((await mail()).includes(email));
   await shot("settings");
@@ -257,6 +257,15 @@ async function walk(viewport) {
     .click();
   await page.getByText("Free", { exact: true }).last().waitFor();
   await page.keyboard.press("Escape");
+  // Resetting a saved filter to nothing widens the report, so saving asks.
+  await dialog.getByRole("button", { name: "Reset filters" }).click();
+  if (viewport.width === 390) await page.keyboard.press("Escape");
+  await button(dialog, "Save").click();
+  const widening = page.getByRole("alertdialog", { name: "Save without Plan?" });
+  await widening.getByText(/may include more rows/).waitFor();
+  await shot("filter-reset");
+  await button(widening, "Cancel").click();
+  await widening.waitFor({ state: "hidden" });
   await button(dialog, "Cancel").click();
   await shot("account");
   const preview = await context.newPage();

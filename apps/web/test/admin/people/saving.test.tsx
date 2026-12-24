@@ -522,4 +522,45 @@ it("explains how to replace an invitation before changing its address", async ()
   await user.click(screen.getByRole("button", { name: "Save changes" }));
   await waitFor(() => expect(mia.email).toBe("new@example.com"));
   expect(await screen.findByRole("button", { name: "New invitation link" })).toBeTruthy();
+  // The next step stays once the form has nothing left to save.
+  expect(await screen.findByText("Choose New invitation link and share it with Mia.")).toBeTruthy();
+  expect(screen.queryByText(/ends the invitation/)).toBeNull();
+});
+
+it("says that someone with a password signs in again before reports reach a new address", async () => {
+  const user = userEvent.setup();
+  const api = new FakePeopleNovi();
+  const mia = api.addPerson({ name: "Mia", email: "mia@example.com" });
+  openApp(`/admin/people/${mia.id}`, api);
+  const save = async (field: string, text: string) => {
+    const box = await screen.findByRole("textbox", { name: field });
+    await user.clear(box);
+    await user.type(box, text);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+  };
+  await save("Name", "Mia Horvat");
+  await waitFor(() => expect(mia.name).toBe("Mia Horvat"));
+  expect(screen.queryByText(/Reports wait/)).toBeNull();
+  await save("Email", "new@example.com");
+  await screen.findByText("Reports wait until Mia Horvat signs in again with this address.");
+  expect(screen.queryByText(/invitation/)).toBeNull();
+});
+
+it("offers no next step for an address where the person cannot sign in", async () => {
+  const user = userEvent.setup();
+  const api = new FakePeopleNovi();
+  const mia = api.addPerson({
+    name: "Mia",
+    email: "mia@example.com",
+    hasPassword: false,
+    active: false,
+  });
+  openApp(`/admin/people/${mia.id}`, api);
+  const address = await screen.findByRole("textbox", { name: "Email" });
+  await user.clear(address);
+  await user.type(address, "new@example.com");
+  await user.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(mia.email).toBe("new@example.com"));
+  expect(screen.queryByRole("button", { name: "New invitation link" })).toBeNull();
+  await waitFor(() => expect(screen.queryByText(/invitation/)).toBeNull());
 });
