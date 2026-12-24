@@ -13,6 +13,7 @@ import {
   connectRoutes,
   type Dashboard,
   type DataAudience,
+  type DatasourceSummary,
   type DraftSummary,
   type Item,
   isThisComputer,
@@ -44,9 +45,10 @@ import { FakeReports } from "./report-fake.ts";
  * sign-in; signing out everywhere and changing a password revoke the
  * person's tokens unless told not to. An app's request to connect
  * (`addAppRequest`) is answered as the server answers it: one that is not
- * known is refused, a ticket is the person's it was made for and allows
- * once, what was not offered is refused, and allowing asks for the proof
- * making a token asks for. Every answer passes the real
+ * known is refused, a ticket is good in the session it was made for, for
+ * half an hour, for what its page showed, and allows once; what was not
+ * offered is refused, and allowing asks for the proof making a token asks
+ * for. A token keeps the scopes, limits, and lifetime chosen. Every answer passes the real
  * contracts (the client checks each one).
  */
 
@@ -100,7 +102,7 @@ interface StoredThing {
 }
 
 /** An app's request to connect, as the server would find it behind the address it came with. */
-interface AppRequest {
+export interface AppRequest {
   app: { name: string; kind: AppKind; address: string | null };
   /** The address the answer goes to. */
   sendTo: string;
@@ -109,6 +111,22 @@ interface AppRequest {
   /** What is wrong with the request, where its app may be told; null for one that can be answered. */
   wrong: string | null;
 }
+
+/** What a person chose for a token, or for an app. */
+interface Chosen {
+  scopes: AgentScope[];
+  dataSourceIds?: string[] | null | undefined;
+  collectionIds?: string[] | null | undefined;
+  expiresInDays?: number | undefined;
+}
+
+const DAY_MS = 24 * 60 * 60_000;
+
+/** How long a question may be looked at, as on the server. */
+export const TICKET_MS = 30 * 60_000;
+
+/** What a page shows of a request, which an answer to it is held to. */
+const shownOf = (asked: AppRequest) => JSON.stringify([asked.app.name, asked.sendTo, asked.scopes]);
 
 /** The server's refusal of an answer to a page that no longer shows what it would do. */
 const outOfDate = () =>
@@ -153,9 +171,17 @@ export class FakeBrowserNovi {
   dataSeen = new Map<string, DataAudience>();
   /** Content grants: a collection's id, then each person's level there. */
   grants = new Map<string, Map<string, Level>>();
-  /** Whose the browser's session cookie is; null when no one is signed in. */
   reports = new FakeReports();
-  signedIn: string | null = null;
+  /** Whose the browser's session cookie is; null when no one is signed in. Set, it begins a session. */
+  get signedIn(): string | null {
+    return this.session?.personId ?? null;
+  }
+  set signedIn(personId: string | null) {
+    this.session = personId === null ? null : { id: newId(), personId };
+  }
+  private session: { id: string; personId: string } | null = null;
+  /** The server's clock, in milliseconds. */
+  private clock = Date.parse(NOW);
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
   /** The sign-in providers, by name. */
@@ -184,8 +210,13 @@ export class FakeBrowserNovi {
   };
   /** Apps' requests to connect, by what the page's address carries of each. */
   appRequests = new Map<string, AppRequest>();
-  /** Tickets given out: for which request, whom, and whether one was allowed. */
-  tickets = new Map<string, { request: string; ownerId: string; shown: string; used: boolean }>();
+  /** Tickets given out: for which request and session, what was shown, until when, and whether one was allowed. */
+  tickets = new Map<
+    string,
+    { request: string; sessionId: string; shown: string; until: number; used: boolean }
+  >();
+  /** The data sources everyone may use. */
+  sources: DatasourceSummary[] = [];
   /** Whether the browser's session began recently enough to vouch for its person. */
   signedInRecently = true;
   /** Passwords refused as among the most used, as the server's list refuses them. */
@@ -219,6 +250,11 @@ export class FakeBrowserNovi {
     return person;
   }
 
+  /** Moves the server's clock on. */
+  pass(ms: number): void {
+    this.clock += ms;
+  }
+
   /**
    * Adds an app's request to connect and returns the address of the page
    * that asks: `/connect?request=…`.
@@ -239,20 +275,21 @@ export class FakeBrowserNovi {
   addToken(
     person: Person,
     name: string,
-    options: { revoked?: boolean; app?: AccessToken["app"]; scopes?: AgentScope[] } = {},
+    { revoked, ...held }: { revoked?: boolean } & Partial<AccessToken> = {},
   ): AccessToken {
     const token: AccessToken = {
       id: newId(),
       name,
-      app: options.app ?? null,
-      scopes: options.scopes ?? ["content:read"],
+      app: null,
+      scopes: ["content:read"],
       dataSources: null,
       collections: null,
       createdAt: "2026-11-20T09:00:00.000Z",
       expiresAt: "2099-01-01T00:00:00.000Z",
       lastUsedAt: null,
       lastClient: null,
-      revokedAt: options.revoked ? NOW : null,
+      revokedAt: revoked ? NOW : null,
+      ...held,
     };
     this.tokens.push({ ownerId: person.id, token });
     return token;
@@ -316,7 +353,7 @@ export class FakeBrowserNovi {
         );
   }
 
-  private readAppRequest(person: Person, request: string): Answer {
+  private readAppRequest(request: string): Answer {
     if (!this.tokenPolicy.enabled) return refuse(404, "not-found", "There is no such page.");
     const asked = this.appRequests.get(request);
     if (!asked) {
@@ -339,8 +376,9 @@ export class FakeBrowserNovi {
     const ticket = `ticket-${newId()}`;
     this.tickets.set(ticket, {
       request,
-      ownerId: person.id,
-      shown: `${asked.app.name} ${asked.sendTo}`,
+      sessionId: this.session?.id ?? "",
+      shown: shownOf(asked),
+      until: this.clock + TICKET_MS,
       used: false,
     });
     return ok({
@@ -355,14 +393,7 @@ export class FakeBrowserNovi {
 
   private answerAppRequest(
     person: Person,
-    answer: {
-      ticket: string;
-      allow: {
-        scopes: AgentScope[];
-        expiresInDays?: number | undefined;
-        password?: string | undefined;
-      } | null;
-    },
+    answer: { ticket: string; allow: (Chosen & { password?: string | undefined }) | null },
   ): Answer {
     if (!this.tokenPolicy.enabled) return refuse(404, "not-found", "There is no such page.");
     const ticket = this.tickets.get(answer.ticket);
@@ -370,19 +401,16 @@ export class FakeBrowserNovi {
     if (
       !ticket ||
       !asked ||
-      ticket.ownerId !== person.id ||
-      ticket.shown !== `${asked.app.name} ${asked.sendTo}`
+      ticket.sessionId !== this.session?.id ||
+      ticket.until <= this.clock ||
+      ticket.shown !== shownOf(asked)
     ) {
       return outOfDate();
     }
     const { allow } = answer;
     if (allow === null) return ok({ location: `${asked.sendTo}?error=access_denied` });
-    const complete = completeScopes(allow.scopes);
-    if (
-      !complete.ok ||
-      (allow.expiresInDays ?? 0) > this.tokenPolicy.tokenMaxDays ||
-      allow.scopes.some((scope) => !asked.scopes.includes(scope))
-    ) {
+    const held = this.held(allow);
+    if (held === null || allow.scopes.some((scope) => !asked.scopes.includes(scope))) {
       return refuse(400, "invalid-request", "That was not offered.", {
         issues: [{ path: "body.allow.scopes", message: "Not offered." }],
       });
@@ -392,7 +420,7 @@ export class FakeBrowserNovi {
     if (ticket.used) return refuse(409, "conflict", "You have answered this already.");
     ticket.used = true;
     this.addToken(person, asked.app.name, {
-      scopes: complete.scopes,
+      ...held,
       app: {
         kind: asked.app.kind,
         address: asked.app.address,
@@ -400,6 +428,46 @@ export class FakeBrowserNovi {
       },
     });
     return ok({ location: `${asked.sendTo}?code=fake` });
+  }
+
+  /** What a token made now holds of a person's choices; null when it could not be made. */
+  private held(chosen: Chosen): Partial<AccessToken> | null {
+    const { tokenDefaultDays, tokenMaxDays } = this.tokenPolicy;
+    const complete = completeScopes(chosen.scopes);
+    const days = chosen.expiresInDays ?? tokenDefaultDays;
+    if (!complete.ok || days > tokenMaxDays) return null;
+    const named = (
+      ids: readonly string[] | null | undefined,
+      nameOf: (id: string) => string | undefined,
+    ) => ids?.map((id) => ({ id, name: nameOf(id) ?? null })) ?? null;
+    return {
+      scopes: complete.scopes,
+      dataSources: named(
+        chosen.dataSourceIds,
+        (id) => this.sources.find((each) => each.id === id)?.name,
+      ),
+      collections: named(chosen.collectionIds, (id) => this.collections.get(id)?.name),
+      createdAt: new Date(this.clock).toISOString(),
+      expiresAt: new Date(this.clock + days * DAY_MS).toISOString(),
+    };
+  }
+
+  /** Adds a data source everyone may use. */
+  addSource(name: string): DatasourceSummary {
+    const source: DatasourceSummary = {
+      id: newId(),
+      name,
+      description: null,
+      engine: "sqlite",
+      engineName: "SQLite",
+      engineAvailable: true,
+      access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
+      sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
+      capabilities: null,
+      tableCount: 1,
+    };
+    this.sources.push(source);
+    return source;
   }
 
   private revokeTokens(person: Person): void {
@@ -913,14 +981,15 @@ export class FakeBrowserNovi {
       }
       const unproved = this.refuseUnproved(person, parsed.data.password, "make a token");
       if (unproved) return unproved;
-      const token = this.addToken(person, parsed.data.name);
-      token.createdAt = NOW;
+      const held = this.held(parsed.data);
+      if (held === null) return refuse(400, "invalid-request", "That cannot be chosen.");
+      const token = this.addToken(person, parsed.data.name, held);
       return ok({ token, secret: `novi_pat_${token.id}` });
     }
     if (route === "POST /api/v1/agents/connect") {
       const parsed = connectRoutes.read.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "The request is not valid.");
-      return this.readAppRequest(person, parsed.data.request);
+      return this.readAppRequest(parsed.data.request);
     }
     if (route === "POST /api/v1/agents/connect/answer") {
       const parsed = connectRoutes.answer.body?.safeParse(body);
@@ -996,7 +1065,7 @@ export class FakeBrowserNovi {
         ? ok({ collections: part.items, nextCursor: part.nextCursor })
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
     }
-    if (route === "GET /api/v1/datasources") return ok({ datasources: [] });
+    if (route === "GET /api/v1/datasources") return ok({ datasources: this.sources });
     if (route === "GET /api/v1/trash") {
       const collections = [...this.collections.values()]
         .filter((row) => row.archived && this.level(who, row.id) === "edit")

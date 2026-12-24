@@ -18,8 +18,11 @@ import {
   DialogError,
   Field,
   FieldSet,
+  ListFailure,
+  Loading,
   PasswordField,
   Select,
+  SkeletonText,
   serverFieldErrors,
 } from "../../ui/index.ts";
 import { useStartProvider } from "../auth/startProvider.ts";
@@ -34,8 +37,8 @@ import { CollectionPicker } from "../collections/CollectionPicker.tsx";
 
 export interface AgentChoices {
   scopes: ReadonlySet<AgentScope>;
-  /** One data source, or "" for every one. */
-  sourceId: string;
+  /** One data source, or null for every one. */
+  sourceId: string | null;
   oneCollection: boolean;
   collectionId: string | null;
   days: number;
@@ -44,7 +47,7 @@ export interface AgentChoices {
 /** Nothing beyond reading, no limits, and the usual lifetime: what a person starts from, always. */
 export const firstChoices = (policy: TokenPolicy): AgentChoices => ({
   scopes: new Set(),
-  sourceId: "",
+  sourceId: null,
   oneCollection: false,
   collectionId: null,
   days: policy.tokenDefaultDays,
@@ -62,11 +65,14 @@ const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope }[] =
   { scope: "content:publish", label: () => t("Publish its drafts"), needs: "drafts:write" },
 ];
 
+/** What the field of data sources holds for every one of them. No id is this, and it is never sent. */
+const EVERY_SOURCE = "every";
+
 /** The choices as the server takes them. */
 export function sentChoices(choices: AgentChoices) {
   return {
     scopes: CHOSEN.map((each) => each.scope).filter((scope) => choices.scopes.has(scope)),
-    dataSourceIds: choices.sourceId === "" ? null : [choices.sourceId],
+    dataSourceIds: choices.sourceId === null ? null : [choices.sourceId],
     collectionIds:
       choices.oneCollection && choices.collectionId !== null ? [choices.collectionId] : null,
     expiresInDays: choices.days,
@@ -111,12 +117,15 @@ export function AgentChoicesFields({
   };
   const shown = CHOSEN.filter((each) => offered.includes(each.scope));
   const collectionError = tried && !choicesMade(choices) ? t("Choose a collection.") : undefined;
+  const listed = sources.data?.datasources ?? [];
+  const { sourceId } = choices;
   const sourceOptions = [
-    { value: "", label: t("Every data source") },
-    ...(sources.data?.datasources ?? []).map((source) => ({
-      value: source.id,
-      label: source.name,
-    })),
+    { value: EVERY_SOURCE, label: t("Every data source") },
+    ...listed.map((source) => ({ value: source.id, label: source.name })),
+    // Chosen, and gone from the list since: the field says so, and is never blank.
+    ...(sourceId !== null && !listed.some((source) => source.id === sourceId)
+      ? [{ value: sourceId, label: t("A data source you no longer see") }]
+      : []),
   ];
   return (
     <>
@@ -137,11 +146,22 @@ export function AgentChoicesFields({
       <AdvancedOptions hasError={collectionError !== undefined}>
         <Field label={t("Data sources")}>
           <Select
-            value={choices.sourceId}
-            onValueChange={(sourceId) => onChange({ ...choices, sourceId })}
+            value={sourceId ?? EVERY_SOURCE}
+            onValueChange={(value) =>
+              onChange({ ...choices, sourceId: value === EVERY_SOURCE ? null : value })
+            }
             options={sourceOptions}
           />
         </Field>
+        {sources.isPending ? (
+          <Loading label={t("Loading the data sources")}>
+            <SkeletonText lines={1} />
+          </Loading>
+        ) : sources.isLoadingError ? (
+          <ListFailure onRetry={() => void sources.refetch()} retrying={sources.isRefetching}>
+            {t("Data sources could not be loaded.")}
+          </ListFailure>
+        ) : null}
         <Checkbox
           checked={choices.oneCollection}
           onCheckedChange={(oneCollection) => onChange({ ...choices, oneCollection })}

@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
 import { refuse } from "../wire.ts";
-import { FakeBrowserNovi, newId, type Person } from "./fake.ts";
+import { type AppRequest, FakeBrowserNovi, newId, type Person, TICKET_MS } from "./fake.ts";
 import { openTab, signIn } from "./harness.tsx";
 
 /**
@@ -30,13 +30,18 @@ beforeEach(() => {
 
 const ANSWER = /^\/api\/v1\/agents\/connect\/answer$/;
 const READ = /^\/api\/v1\/agents\/connect$/;
+const SOURCES = /^\/api\/v1\/datasources$/;
 
 /** Ana, signed in, at the page an app sent her to. */
-function asked(options: Parameters<FakeBrowserNovi["addAppRequest"]>[0] = {}) {
+function asked(
+  options: Parameters<FakeBrowserNovi["addAppRequest"]>[0] = {},
+  prepare: (api: FakeBrowserNovi) => void = () => {},
+) {
   const user = userEvent.setup();
   const api = new FakeBrowserNovi();
   const ana = api.addPerson("Ana");
   api.signedIn = ana.id;
+  prepare(api);
   const address = api.addAppRequest(options);
   const tab = openTab(api, address);
   return { user, api, ana, address, tab };
@@ -137,6 +142,79 @@ describe("what a person allows", () => {
     expect(api.liveTokens(ana).map((token) => token.scopes)).toEqual([
       ["content:read", "drafts:write"],
     ]);
+  });
+
+  it("is every data source, by that name, until they choose one; and is kept to what they choose", async () => {
+    const { user, api, ana } = asked({}, (novi) => {
+      novi.addSource("Shop");
+      novi.addSource("Weather");
+    });
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    const sources = () => screen.getByRole("combobox", { name: "Data sources" });
+    expect(sources().textContent).toBe("Every data source");
+    await user.click(sources());
+    await user.click(await screen.findByRole("option", { name: "Weather" }));
+    expect(sources().textContent).toBe("Weather");
+    await user.click(screen.getByRole("combobox", { name: "Expires after" }));
+    await user.click(await screen.findByRole("option", { name: "7 days" }));
+    await user.click(screen.getByRole("checkbox", { name: /^Only one collection/ }));
+    await user.click(screen.getByLabelText("Collection"));
+    await user.click(await screen.findByRole("button", { name: "My items" }));
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(allow());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    const [token] = api.liveTokens(ana);
+    expect(token?.dataSources?.map((each) => each.name)).toEqual(["Weather"]);
+    expect(token?.collections?.map((each) => each.id)).toEqual([ana.personalCollectionId]);
+    const life = Date.parse(token?.expiresAt ?? "") - Date.parse(token?.createdAt ?? "");
+    expect(life).toBe(7 * 24 * 60 * 60_000);
+  });
+
+  it("goes back to every data source, which is sent as no limit", async () => {
+    const { user, api } = asked({}, (novi) => novi.addSource("Shop"));
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    for (const name of ["Shop", "Every data source"]) {
+      await user.click(screen.getByRole("combobox", { name: "Data sources" }));
+      await user.click(await screen.findByRole("option", { name }));
+    }
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(allow());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
+    expect(answers(api).map((each) => each?.dataSourceIds)).toEqual([null]);
+  });
+
+  it("says that the data sources are loading", async () => {
+    let held: ReturnType<FakeBrowserNovi["wire"]["hold"]> | undefined;
+    const { user } = asked({}, (novi) => {
+      novi.addSource("Shop");
+      held = novi.wire.hold("GET", SOURCES);
+    });
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    expect(screen.getByText("Loading the data sources")).toBeTruthy();
+    held?.end();
+    await waitFor(() => expect(screen.queryByText("Loading the data sources")).toBeNull());
+    await user.click(screen.getByRole("combobox", { name: "Data sources" }));
+    expect(await screen.findByRole("option", { name: "Shop" })).toBeTruthy();
+  });
+
+  it("says that the data sources could not be loaded, and reads them again when asked", async () => {
+    let mend = () => {};
+    const { user } = asked({}, (novi) => {
+      novi.addSource("Shop");
+      mend = novi.wire.failWhile("GET", SOURCES, () =>
+        refuse(503, "unavailable", "Novi cannot reach its database."),
+      );
+    });
+    await user.click(await screen.findByRole("button", { name: "Advanced options" }));
+    expect(await screen.findByText("Data sources could not be loaded.")).toBeTruthy();
+    // What is sent meanwhile is still said.
+    const sources = screen.getByRole("combobox", { name: "Data sources" });
+    expect(sources.textContent).toBe("Every data source");
+    mend();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.queryByText("Data sources could not be loaded.")).toBeNull());
+    await user.click(sources);
+    expect(await screen.findByRole("option", { name: "Shop" })).toBeTruthy();
   });
 
   it("is offered only as far as the server says it can be given", async () => {
@@ -248,6 +326,29 @@ describe("what a person's answer does", () => {
     held.end();
     await Promise.resolve();
     expect(goAway).not.toHaveBeenCalled();
+  });
+
+  it.each<[string, (api: FakeBrowserNovi, request: AppRequest) => void]>([
+    ["the page was open too long", (api) => api.pass(TICKET_MS)],
+    ["the app may be given more since", (_, request) => void request.scopes.push("data:read")],
+    ["the app may be given less since", (_, request) => void request.scopes.pop()],
+  ])("is refused when %s, and nothing is given", async (_, since) => {
+    const { user, api, ana, address } = asked({ scopes: ["content:read", "drafts:write"] });
+    await screen.findByRole("heading", { name: "Let an app use Novi as you?" });
+    const request = api.appRequests.get(address.split("request=")[1] ?? "");
+    if (!request) throw new Error("The request is gone.");
+    since(api, request);
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(allow());
+    expect(await screen.findByText(/^This page is out of date/)).toBeTruthy();
+    expect(goAway).not.toHaveBeenCalled();
+    expect(api.liveTokens(ana)).toHaveLength(0);
+    // Read again, it is asked as it is now, and can be answered.
+    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await waitFor(() => expect(screen.queryByText(/^This page is out of date/)).toBeNull());
+    await user.type(screen.getByLabelText("Your password"), "correct horse");
+    await user.click(allow());
+    await waitFor(() => expect(goAway).toHaveBeenCalledTimes(1));
   });
 
   it("is refused when the app is not what the page showed, and reading again shows what it is now", async () => {
