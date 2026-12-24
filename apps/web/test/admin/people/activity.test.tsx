@@ -108,6 +108,18 @@ describe("the sentences", () => {
     ).toBe(
       "Ana Novak changed the settings (Site name: “Novi” to “Acme�”; Time zone: UTC to America/New York; Weeks start on: Monday to Sunday; Runs kept: 1 day to everything)",
     );
+    expect(
+      said([
+        { setting: "largeTableRows", from: 10_000_000, to: null },
+        {
+          setting: "largeTablePeriod",
+          from: { amount: 30, unit: "day" },
+          to: { amount: 1, unit: "quarter" },
+        },
+      ]),
+    ).toBe(
+      "Ana Novak changed the settings (Rows of a large table: 10,000,000 to no table is large; A large table opens on: the previous 30 days and today to the previous quarter and this quarter)",
+    );
     const map = {
       version: 1,
       tiles: "https://tiles.example/{z}/{x}/{y}",

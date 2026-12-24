@@ -5,9 +5,11 @@ import {
   agentSettingChangeSchema,
   type InstanceSettings,
   type Json,
+  largeTablePeriodSchema,
   settingChangeSchema,
   withHiddenCharactersAs,
 } from "@novi/core";
+import { relativeText } from "@novi/query";
 import { locale, t } from "../../../i18n/index.ts";
 
 /**
@@ -123,6 +125,17 @@ const SETTINGS: Record<keyof InstanceSettings, SettingWords> = {
             new Date(Date.UTC(1970, 0, 4 + day)),
           )
         : null,
+  },
+  largeTableRows: {
+    label: () => t("Rows of a large table"),
+    value: (rows) => (rows === null ? t("no table is large") : wholeNumber(rows)),
+  },
+  largeTablePeriod: {
+    label: () => t("A large table opens on"),
+    value: (value) => {
+      const period = largeTablePeriodSchema.safeParse(value).data;
+      return period ? relativeText({ direction: "last", ...period, includeCurrent: true }) : null;
+    },
   },
   runsKeptDays: { label: () => t("Runs kept"), value: keptFor },
   auditKeptDays: { label: () => t("Audit trail kept"), value: keptFor },

@@ -51,6 +51,71 @@ describe("settings", () => {
     expect(screen.queryByRole("spinbutton", { name: /combined/i })).toBeNull();
   });
 
+  it("says how many rows make a table large, and the period one opens on", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const rows = await screen.findByRole("group", { name: "Rows of a large table" });
+    const count = within(rows).getByRole("spinbutton", { name: "Rows" }) as HTMLInputElement;
+    expect(count.value).toBe("10000000");
+    const period = screen.getByRole("group", { name: "A large table opens on the previous" });
+    const amount = within(period).getByRole("spinbutton", { name: "How many" });
+    expect((amount as HTMLInputElement).value).toBe("30");
+    const unit = within(period).getByRole("combobox", { name: "Unit" });
+    expect(unit.textContent).toContain("days");
+
+    // Neither is sent while it is empty.
+    await user.clear(count);
+    await user.clear(amount);
+    const save = screen.getByRole("button", { name: "Save changes" });
+    await user.click(save);
+    expect(within(rows).getByText("A number of rows is needed.")).toBeTruthy();
+    expect(within(period).getByText("A number is needed.")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+
+    await user.type(count, "250000");
+    await user.type(amount, "3");
+    await user.click(unit);
+    expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "days",
+      "weeks",
+      "months",
+      "quarters",
+      "years",
+    ]);
+    await user.click(screen.getByRole("option", { name: "months" }));
+    await user.click(save);
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      largeTableRows: 250_000,
+      largeTablePeriod: { amount: 3, unit: "month" },
+    });
+  });
+
+  it("counts no table as large, and then has no period to say", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const none = await screen.findByRole("checkbox", { name: "No table is large" });
+    await user.clear(screen.getByRole("spinbutton", { name: "How many" }));
+    await user.click(none);
+    expect(
+      screen.queryByRole("group", { name: "A large table opens on the previous" }),
+    ).toBeNull();
+    // The period left empty is not shown, and does not stand in the way.
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      largeTableRows: null,
+    });
+    await user.click(none);
+    expect(
+      (screen.getByRole("spinbutton", { name: "Rows" }) as HTMLInputElement).value,
+    ).toBe("10000000");
+  });
+
   it("keeps runs and the audit trail for the days given, or everything", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
