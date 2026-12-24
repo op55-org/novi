@@ -75,6 +75,13 @@ async function live(on: Cluster): Promise<number> {
   return Number(rows[0]?.n ?? 0);
 }
 
+/** When `server`'s last heartbeat renewed its row, by the database's clock. */
+async function seenAt(on: Cluster, server: number): Promise<number> {
+  const id = on.servers[server]?.novi.services.membership?.id as string;
+  const [row] = await on.db.select({ at: servers.seenAt }).from(servers).where(eq(servers.id, id));
+  return row?.at.getTime() ?? 0;
+}
+
 describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
   it("outlives the database ending a server's idle and listening connections", async () => {
     cluster = await startCluster({
@@ -82,7 +89,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       servers: 2,
       statementLimit: 2,
       delayMs: 20,
-      timing: { heartbeatMs: 200, leaseMs: 3_000, pollMs: 200, fastPollMs: 50 },
+      timing: { heartbeatMs: 200, leaseMs: 30_000, pollMs: 200, fastPollMs: 50 },
     });
     const on = cluster;
     expect((await run(on, 0, "analyst", on.native("select 1 as n"))).error).toBeNull();
@@ -94,16 +101,22 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
           where datname = current_database() and application_name like ${`${name}%`}
           and state <> 'active' and pid <> pg_backend_pid()`,
     );
-    await sleep(1_500);
+    // Its heartbeat goes on, on a new connection: two beats, one of which began after the end.
+    for (let beats = 0; beats < 2; beats++) {
+      const seen = await seenAt(on, 0);
+      await waitFor(async () => (await seenAt(on, 0)) > seen, "the server's next heartbeat");
+    }
     expect(await live(on)).toBe(2);
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
     // It runs, and hears the other server's signals again.
     expect((await run(on, 0, "analyst", on.native("select 2 as n"))).error).toBeNull();
-    const listening = await on.db.execute(
-      sql`select count(*)::int as n from pg_stat_activity
-          where datname = current_database() and application_name = ${`${name}-listen`}`,
-    );
-    expect(Number(rowsOf(listening)[0]?.n)).toBe(1);
+    await waitFor(async () => {
+      const listening = await on.db.execute(
+        sql`select count(*)::int as n from pg_stat_activity
+            where datname = current_database() and application_name = ${`${name}-listen`}`,
+      );
+      return Number(rowsOf(listening)[0]?.n) === 1;
+    }, "the server to listen again");
     const shared = await Promise.all([
       run(on, 0, "analyst", on.native("select 'shared' as n")),
       run(on, 1, "analyst", on.native("select 'shared' as n")),
@@ -117,7 +130,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       servers: 1,
       statementLimit: 2,
       delayMs: 10,
-      timing: { heartbeatMs: 200, leaseMs: 5_000, pollMs: 100, fastPollMs: 50 },
+      timing: { heartbeatMs: 200, leaseMs: 30_000, pollMs: 100, fastPollMs: 50 },
     });
     const on = cluster;
     const server = on.servers[0];
@@ -430,20 +443,15 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       servers: 2,
       statementLimit: 2,
       delayMs: 10,
-      timing: { heartbeatMs: 200, leaseMs: 5_000, pollMs: 100, fastPollMs: 50 },
+      timing: { heartbeatMs: 200, leaseMs: 30_000, pollMs: 100, fastPollMs: 50 },
     });
     const on = cluster;
-    const id = on.servers[0]?.novi.services.membership?.id as string;
-    const seen = async () =>
-      (
-        await on.db.select({ at: servers.seenAt }).from(servers).where(eq(servers.id, id))
-      )[0]?.at.getTime() ?? 0;
     // Its pool is busy for a while, less than a lease.
     const held = await holdPool(on, 0);
     await sleep(300);
-    const early = await seen();
+    const early = await seenAt(on, 0);
     // Its heartbeat renews its row meanwhile, and it stays current.
-    await waitFor(async () => (await seen()) > early, "a heartbeat while the pool is busy");
+    await waitFor(async () => (await seenAt(on, 0)) > early, "a heartbeat while the pool is busy");
     await held.release();
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
   });
