@@ -28,8 +28,9 @@ import type { AddressInfo, Socket } from "node:net";
  * A test makes it late, wrong, or lost with `next`.
  */
 
-export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
-type JsonObject = { [key: string]: Json };
+/** JSON as it is written: a member that is undefined is left out. */
+export type Json = string | number | boolean | null | Json[] | JsonObject;
+type JsonObject = { [key: string]: Json | undefined };
 
 /** A request it was sent, as it arrived. */
 export interface Seen {

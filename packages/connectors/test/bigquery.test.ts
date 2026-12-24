@@ -691,8 +691,8 @@ describe("a statement", () => {
 
   it("takes from its dialect a zone, and nothing it does not know", async () => {
     const connection = await connect({}, { session: { settings: { time_zone: "UTC", other: 1 } } });
-    for (const work of [connection.test(), read(connection, "SELECT 1 AS one")]) {
-      expect(await failure(work)).toMatchObject({ code: "unsupported" });
+    for (const work of [() => connection.test(), () => read(connection, "SELECT 1 AS one")]) {
+      expect(await failure(work())).toMatchObject({ code: "unsupported" });
     }
     expect(service.seen).toEqual([]);
   });
@@ -1323,8 +1323,9 @@ describe("what BigQuery refuses", () => {
     const error = await failure(read(connection, "SELECT long"));
     const kept = String(error.details?.databaseMessage);
     expect(Buffer.byteLength(kept)).toBeLessThanOrEqual(16 * 1024);
-    expect(kept).toMatch(/message cut, \d+ bytes in full/);
-    expect(error.details?.databaseCode).toBe("invalidQuery");
+    expect(kept).toMatch(/^Syntax error: bad bad .*message cut, \d+ bytes in full/s);
+    // Its reason comes after the message, past what is kept: the status stands for it.
+    expect(error.details?.databaseCode).toBe("400");
   });
 });
 

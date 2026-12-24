@@ -42,21 +42,26 @@ export class ServiceError extends Error {
 }
 
 /**
- * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`. One cut
- * short, or that is not JSON, keeps its text and the reason it names.
+ * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`. Of one
+ * cut short, the message as far as it goes; of one that is not JSON, its text.
  */
 export function readRefusal(text: string): { reason: string; message: string } {
   try {
     const error = objectOf(objectOf(JSON.parse(text)).error);
+    const reason = textOf(objectOf(listOf(error.errors)[0]).reason) ?? "";
     const message = textOf(error.message);
-    if (message !== undefined) {
-      const reason = textOf(objectOf(listOf(error.errors)[0]).reason);
-      return { reason: reason ?? "", message };
-    }
+    if (message !== undefined) return { reason, message };
   } catch {
     // Not JSON, or not all of it.
   }
-  return { reason: /"reason":\s*"(\w+)"/.exec(text)?.[1] ?? "", message: text };
+  const reason = /"reason":\s*"(\w+)"/.exec(text)?.[1] ?? "";
+  const begun = /"message":\s*("(?:[^"\\]|\\.)*)/.exec(text)?.[1];
+  try {
+    if (begun !== undefined) return { reason, message: String(JSON.parse(`${begun}"`)) };
+  } catch {
+    // Cut within a character written by its number.
+  }
+  return { reason, message: text };
 }
 
 /** Whether BigQuery refused a request it took no part of: asked for too much at once, or not ready for it. */

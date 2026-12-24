@@ -332,7 +332,8 @@ interface Lease {
   ended: boolean;
   /** The page being read. */
   page: PageReader | null;
-  /** The job's own time limit, as epoch milliseconds: nothing of it runs long after. */
+  /** The time limit its job is given, in milliseconds, and when that is up, as epoch milliseconds. */
+  readonly limitMs: number;
   deadline: number;
   lingering: RunOptions["lingering"];
   report: RunOptions["reportRead"];
@@ -606,7 +607,7 @@ class BigqueryConnection implements Connection {
       throw new NoviError("unsupported", "BigQuery runs SQL statements only.");
     }
     if (this.#closed) throw closedError();
-    const { text } = request;
+    const text = request.text;
     const properties = connectionProperties(this.#context.session);
     const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     const params = queryParameters(request.params as SqlParam[], kinds);
@@ -650,6 +651,7 @@ class BigqueryConnection implements Connection {
       job: null,
       ended: true,
       page: null,
+      limitMs: limit,
       deadline: Date.now() + limit,
       lingering: options.lingering,
       report: options.reportRead,
@@ -772,9 +774,12 @@ class BigqueryConnection implements Connection {
       (opened) => {
         lease.job = jobOf(opened.around, this.#settings);
         lease.ended = isDone(opened);
+        lease.deadline = Date.now() + lease.limitMs;
       },
       (error) => {
         lease.ended = startedNothing(error);
+        // Sent again where it was refused, a job may have begun as late as now.
+        lease.deadline = Date.now() + lease.limitMs;
       },
     );
     let opened = await first;
@@ -1000,9 +1005,7 @@ class BigqueryConnection implements Connection {
     const lost = unconfirmed(
       "The request that started the statement was lost, and with it the statement's name in BigQuery, so it could not be stopped by it. BigQuery ends it at the time limit it was given, which Novi waited for.",
     );
-    const late = waitedOut(lease.deadline, lost);
-    const answered = await Promise.race([lease.asking, late]);
-    if (answered !== undefined && answered !== null) return lost;
+    await Promise.race([lease.asking, waitedOut(lease.deadline, lost)]);
     const { job } = lease;
     if (lease.ended) {
       // It had ended by itself, and what it read is still to be said.
@@ -1011,7 +1014,7 @@ class BigqueryConnection implements Connection {
       }
       return CONFIRMED;
     }
-    if (job === null) return late;
+    if (job === null) return waitedOut(lease.deadline, lost);
     await this.#rest.json("control", {
       method: "POST",
       path: `${pathOf("projects", job.project, "jobs", job.id)}/cancel`,
