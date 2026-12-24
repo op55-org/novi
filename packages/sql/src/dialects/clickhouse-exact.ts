@@ -78,7 +78,7 @@ const unplaceable = (value: Compiled): boolean =>
 const ROW_DIGITS = 15;
 
 /** A ClickHouse type without `Nullable(...)` and `LowCardinality(...)` around it. */
-function bare(type: string): string {
+export function bare(type: string): string {
   let inner = type.trim();
   for (;;) {
     const wrapped = /^(?:Nullable|LowCardinality)\((.*)\)$/.exec(inner);
@@ -92,11 +92,16 @@ function typeDigits(type: string): Digits | null {
   const name = bare(type);
   const whole = WHOLE[name];
   if (whole !== undefined) return { precision: whole, scale: 0 };
-  const general = /^Decimal\((\d+)(?:,\s*(\d+))?\)$/.exec(name);
+  return decimalDigits(name);
+}
+
+/** The digits of a ClickHouse decimal type (`Decimal(19, 4)`, `Decimal64(4)`), or null for any other. */
+export function decimalDigits(type: string): Digits | null {
+  const general = /^Decimal\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)$/.exec(type);
   if (general !== null) {
     return { precision: Number(general[1]), scale: Number(general[2] ?? 0) };
   }
-  const sized = /^Decimal(32|64|128|256)\((\d+)\)$/.exec(name);
+  const sized = /^Decimal(32|64|128|256)\(\s*(\d+)\s*\)$/.exec(type);
   if (sized !== null) {
     return { precision: DECIMAL_SIZES[sized[1] as string] as number, scale: Number(sized[2]) };
   }
@@ -137,20 +142,10 @@ const isExactType = (type: string): boolean => type === "integer" || type === "d
 
 /** The type to compute a result of `digits` in, as a conversion of an operand of `scale`; null past 76 digits. */
 function holder(digits: Digits, whole: boolean): ((value: Sql, scale: number) => Sql) | null {
-  if (whole && digits.scale === 0) {
-    const name =
-      digits.precision <= 18 ? "toInt64" : digits.precision <= 38 ? "toInt128" : "toInt256";
-    if (digits.precision > 76) return null;
-    return (value) => sql`${raw(name)}(${value})`;
-  }
   if (digits.precision > 76) return null;
-  const name =
-    digits.precision <= 18
-      ? "toDecimal64"
-      : digits.precision <= 38
-        ? "toDecimal128"
-        : "toDecimal256";
-  return (value, scale) => sql`${raw(name)}(${value}, ${raw(String(scale))})`;
+  const bits = digits.precision <= 18 ? 64 : digits.precision <= 38 ? 128 : 256;
+  if (whole && digits.scale === 0) return (value) => sql`${raw(`toInt${bits}`)}(${value})`;
+  return (value, scale) => sql`${raw(`toDecimal${bits}`)}(${value}, ${raw(String(scale))})`;
 }
 
 const TOO_WIDE =
@@ -205,26 +200,44 @@ const grown = (digits: Digits): Digits => ({
   scale: digits.scale,
 });
 
-/** A function of one exact value computed where its result may grow by a digit. */
-const growing =
-  (name: string, fallback: FunctionWriter): FunctionWriter =>
+const first = (context: CallContext): Compiled => context.args[0] as Compiled;
+
+/**
+ * The digits of a function's first argument; null where it is not exact or
+ * they are not known, and refused where nothing says how wide it is.
+ */
+function firstDigits(context: CallContext): Digits | null {
+  const value = first(context);
+  if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
+  return isExact(value) ? digitsOf(value) : null;
+}
+
+/** `write` over the first argument, of `digits`, in a type that holds the `needed` digits of the result. */
+function within(
+  context: CallContext,
+  digits: Digits,
+  needed: Digits,
+  write: (value: Sql) => Sql,
+): Compiled {
+  const value = first(context);
+  const convert = holder(needed, value.type === "integer");
+  if (convert === null) return context.unsupported(TOO_WIDE);
+  return {
+    sql: write(convert(value.sql, digits.scale)),
+    type: context.call.type,
+    digits: needed,
+  };
+}
+
+/** A decimal's floor or ceiling, which may have a digit more; a whole number is its own. */
+const wholeOf =
+  (name: "floor" | "ceil"): FunctionWriter =>
   (context) => {
-    const value = context.args[0] as Compiled;
-    if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
-    if (!isExact(value)) return fallback(context);
-    const digits = digitsOf(value);
-    if (digits === null) return fallback(context);
-    if (value.type === "integer" && (name === "floor" || name === "ceil")) {
-      return { sql: value.sql, type: context.call.type, digits };
-    }
-    const needed = grown(digits);
-    const convert = holder(needed, value.type === "integer");
-    if (convert === null) return context.unsupported(TOO_WIDE);
-    return {
-      sql: sql`${raw(name)}(${convert(value.sql, digits.scale)})`,
-      type: context.call.type,
-      digits: needed,
-    };
+    const digits = firstDigits(context);
+    if (digits === null) return (STANDARD_FUNCTIONS[name] as FunctionWriter)(context);
+    const value = first(context);
+    if (value.type === "integer") return { sql: value.sql, type: context.call.type, digits };
+    return within(context, digits, grown(digits), (held) => sql`${raw(name)}(${held})`);
   };
 
 /** The digits of the widest of `values` that is exact, for a choice between them (a case, a coalesce). */
@@ -276,8 +289,6 @@ const oneType =
     return { ...writer({ ...context, args }), digits };
   };
 
-const first = (context: CallContext): Compiled => context.args[0] as Compiled;
-
 /**
  * The exact-number writers of the ClickHouse dialect. `sum` is given as the
  * aggregate ClickHouse should apply (`sumOrNull`), `round` as the writer of
@@ -319,28 +330,24 @@ export function exactWriters(options: {
       (context) => digitsOf(first(context)) ?? undefined,
     ),
     round: (context) => {
-      const value = first(context);
-      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
-      if (!isExact(value)) return options.roundDouble(context);
-      const digits = digitsOf(value);
+      const digits = firstDigits(context);
       if (digits === null) return options.roundDouble(context);
       const places = roundDigits(context);
-      if (places >= digits.scale) return { sql: value.sql, type: context.call.type, digits };
-      const needed = grown(digits);
-      const convert = holder(needed, value.type === "integer");
-      if (convert === null) return context.unsupported(TOO_WIDE);
-      return {
-        sql: sql`round(${convert(value.sql, digits.scale)}, ${raw(String(places))})`,
-        type: context.call.type,
-        digits: needed,
-      };
+      if (places >= digits.scale) {
+        return { sql: first(context).sql, type: context.call.type, digits };
+      }
+      return within(
+        context,
+        digits,
+        grown(digits),
+        (value) => sql`round(${value}, ${raw(String(places))})`,
+      );
     },
-    floor: growing("floor", STANDARD_FUNCTIONS.floor as FunctionWriter),
-    ceil: growing("ceil", STANDARD_FUNCTIONS.ceil as FunctionWriter),
+    floor: wholeOf("floor"),
+    ceil: wholeOf("ceil"),
     bin: (context) => {
       const value = first(context);
-      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
-      const digits = isExact(value) ? digitsOf(value) : null;
+      const digits = firstDigits(context);
       const binning = context.call.binning;
       const whole =
         binning !== undefined &&
@@ -375,7 +382,7 @@ export function exactWriters(options: {
     },
     sum: (context) => {
       const value = first(context);
-      if (unplaceable(value)) return context.unsupported(WIDTH_UNKNOWN);
+      const digits = firstDigits(context);
       if (value.type === "float") return { sql: options.sum(value.sql, context), type: "float" };
       // A column of 32 bits or fewer sums in 64 bits over fewer than 2^32
       // rows, which costs far less than 128 bits; a group of more rows is
@@ -388,16 +395,9 @@ export function exactWriters(options: {
           digits: { precision: 19, scale: 0 },
         };
       }
-      const digits = isExact(value) ? digitsOf(value) : null;
       if (digits === null) return { sql: options.sum(value.sql, context), type: context.call.type };
       const needed = { precision: digits.precision + ROW_DIGITS, scale: digits.scale };
-      const convert = holder(needed, value.type === "integer");
-      if (convert === null) return context.unsupported(TOO_WIDE);
-      return {
-        sql: options.sum(convert(value.sql, digits.scale), context),
-        type: context.call.type,
-        digits: needed,
-      };
+      return within(context, digits, needed, (held) => options.sum(held, context));
     },
     // ClickHouse's average of whole numbers sums them in their own type.
     avg: (context) => {
