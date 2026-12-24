@@ -46,6 +46,7 @@ import type {
 import { amountsOf, carriedAsDigits, compareDigits, ratio, sumDigits } from "../exact.ts";
 import { labelOf } from "../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
+import { measureNames, numberedName } from "../names.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
 import { recordByName } from "../records.ts";
@@ -1750,12 +1751,21 @@ function valueAxes(
   const named: [string, VizColumn[]][] = [];
   const byMeasure = new Map<string, string>();
   const reserved = new Set(["x", "y", "yRight", "y_right", "color"]);
+  const names = measureNames(
+    measures.map((measure) => measure.name),
+    measureName,
+  );
   for (const measure of measures) {
     let side: string = settings[measure.name]?.axis ?? "left";
     if (side === "own") {
-      const title = measureName(measure.name).trim() || measure.name;
-      side = title;
-      for (let i = 2; reserved.has(side) || groups.has(side); i++) side = `${title} (${i})`;
+      // The name its measure goes by everywhere, unless the chart keeps that name for itself.
+      const others = new Set(
+        [...names].flatMap(([each, name]) => (each === measure.name ? [] : [name])),
+      );
+      side = numberedName(
+        measureName(measure.name).trim() || measure.name,
+        (name) => reserved.has(name) || groups.has(name) || others.has(name),
+      );
       const members: VizColumn[] = [];
       groups.set(side, members);
       named.push([side, members]);

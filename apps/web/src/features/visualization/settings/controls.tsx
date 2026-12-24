@@ -6,6 +6,7 @@ import {
   family,
   holdersOf,
   isAdditive,
+  measureNames,
   type MemberControl,
   membersOf,
   offeredColumns,
@@ -231,8 +232,8 @@ export function fittingColumns(
 /**
  * One of the columns a picker holds (`MemberControl`), each under the name
  * the chart shows it by: its series' where the chart draws it as one, else
- * the column's. A stored name the picker no longer holds shows as the one
- * the chart reads in its place.
+ * the column's, and namesakes numbered as their axes are. A stored name the
+ * picker no longer holds shows as the one the chart reads in its place.
  */
 export function MemberSetting({ control, path, current, context }: ControlProps<MemberControl>) {
   const names = membersOf(control, panelState(context));
@@ -243,13 +244,14 @@ export function MemberSetting({ control, path, current, context }: ControlProps<
       : typeof current === "string"
         ? current
         : null;
-  const options = names.map((name) => ({
-    value: name,
-    label:
+  const labels = measureNames(
+    names,
+    (name) =>
       context.series.find((series) => (series.settingKey ?? series.key) === name)?.label ??
       context.result.columns.find((column) => column.name === name)?.displayName ??
       name,
-  }));
+  );
+  const options = names.map((name) => ({ value: name, label: labels.get(name) ?? name }));
   return (
     <SettingRow {...rowProps(control, path, context)}>
       {(ids) => (

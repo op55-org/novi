@@ -213,6 +213,41 @@ describe("the panel's fields", () => {
     expect(stored).toEqual(gone);
   });
 
+  it("tells measures of one name apart where a goal's is chosen, with the keyboard alone", async () => {
+    let stored: StoredSettings = {};
+    function Kept() {
+      const [settings, setSettings] = useState<StoredSettings>({
+        y: ["sum_total", "count", "avg_total"],
+        columns: { count: { title: "Sales" }, avg_total: { title: "Sales" } },
+        goal: 500,
+      });
+      stored = settings;
+      return (
+        <VisualizationSettings
+          result={fixtures.revenueByMonth()}
+          type="line"
+          settings={settings}
+          onChange={setSettings}
+        />
+      );
+    }
+    renderWithRegistry(<Kept />);
+    const user = userEvent.setup();
+    const whose = await screen.findByLabelText("Goal for");
+    whose.focus();
+    await user.keyboard("{Enter}");
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual([
+      "Sum of Total",
+      "Sales",
+      "Sales (2)",
+    ]);
+    await user.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await waitFor(() => expect(stored.goalFor).toBe("avg_total"));
+    const chosen = await screen.findByLabelText("Goal for, changed");
+    expect(chosen.textContent).toContain("Sales (2)");
+    expect(document.activeElement).toBe(chosen);
+  });
+
   it("offers no order or way out for the only measure, and both for two", async () => {
     renderWithRegistry(
       <Panel result={fixtures.revenueByMonth()} type="line" start={{ y: ["sum_total"] }} />,

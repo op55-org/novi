@@ -4878,7 +4878,10 @@ says how.
   the left (`withAxes`). Measures split by a grouping share one axis.
 - **A measure's own axis** (`seriesSettings[measure].axis` set to `own`)
   stands outside the shared right axis. Each stands alone, in measure
-  order. `valueAxes` groups the marks and their labels. A goal is one
+  order. `valueAxes` groups the marks and their labels. An axis is named
+  by its measure, and measures of one name are numbered in the chart's
+  order ("Sales", "Sales (2)", `measureNames`), as they are where a
+  goal's measure is chosen. A goal is one
   measure's (`goalFor`; the first where none is stored) and reads on
   that measure's axis, whichever it is, written as that axis writes its
   values. A stored measure the chart no longer draws stays stored and is
