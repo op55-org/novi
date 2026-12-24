@@ -298,6 +298,26 @@ describe("what a timeline says", () => {
   });
 });
 
+describe("lanes that read alike", () => {
+  it("are lanes of their own: none, the text (empty), and the text null", async () => {
+    const drawn = await seen(
+      tasks([
+        ["None", null, 1, 9],
+        ["Text", "(empty)", 1, 9],
+        ["Null", "null", 1, 9],
+      ]),
+      { lane: "team", label: "task" },
+    );
+    const lines = ["Text", "Null", "None"].map((task) => middle(bar(drawn, task)));
+    expect(new Set(lines).size).toBe(3);
+    // The empty group's lane is the last.
+    expect([...lines].sort((a, b) => a - b)).toEqual(lines);
+    const written = drawn.read.labels.map((label) => label.text);
+    expect(written.filter((text) => text === "(empty)")).toHaveLength(2);
+    expect(written.filter((text) => text === "null")).toHaveLength(1);
+  });
+});
+
 describe("the names on a timeline's bars", () => {
   it("are written on the bars they fit, and left to the tooltip on the others", async () => {
     const result = tasks([
