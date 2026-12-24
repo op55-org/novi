@@ -278,7 +278,9 @@ describe("a copy of a dashboard", () => {
       cards: dashboard.cards.filter((card) => card.kind !== "question" || card.questionId !== pay),
     });
     expect(copy.cards.map(shape)).toEqual(without(seen).cards.map(shape));
-    const hidden = copy.cards.filter((card) => card.kind === "question" && !card.question.available);
+    const hidden = copy.cards.filter(
+      (card) => card.kind === "question" && !card.question.available,
+    );
     expect(hidden).toMatchObject([
       { questionId: ids.salariesQuestion, question: { available: false }, overrides: {} },
     ]);
