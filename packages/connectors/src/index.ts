@@ -64,6 +64,7 @@ export { type SyncedCopy, type SyncedSourceContext, syncedDriver } from "./synce
 export {
   DEFAULT_WAIT_SECONDS,
   errorWithoutSecrets,
+  holdsSecret,
   keepsServiceWords,
   MAX_SERVICE_TEXT,
   MAX_WAIT_SECONDS,

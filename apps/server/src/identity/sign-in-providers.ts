@@ -31,6 +31,7 @@ import {
 } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
+import { callPart, type PartCall } from "../services/parts.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
@@ -274,6 +275,20 @@ async function checkGroupMappings(
   }
 }
 
+const UNCHECKED =
+  "These settings could not be checked. Look them over and try again. If it goes on, ask whoever runs Novi to look at its log.";
+
+/** How a provider's implementation is called (`callPart`) with `secrets`: its own, and an attempt's. */
+export const providerCall = (
+  implementation: RedirectProvider,
+  secrets: readonly (string | null)[],
+  failed: string,
+): PartCall => ({
+  failed,
+  secrets: secrets.filter((secret) => secret !== null),
+  about: { signInProvider: implementation.type },
+});
+
 /**
  * The form's value, checked by the form and the kind, with the secrets it
  * will have: those given, and the stored ones it leaves alone.
@@ -291,7 +306,10 @@ async function readForm(
     if (secret === null) delete secrets[key];
     else secrets[key] = secret;
   }
-  const settings = await implementation.normalize(services, split.settings, secrets);
+  const call = providerCall(implementation, Object.values(secrets), UNCHECKED);
+  const settings = await callPart(services, call, () =>
+    implementation.normalize(services, split.settings, secrets),
+  );
   return { settings, secrets };
 }
 
@@ -716,6 +734,7 @@ export async function checkProvider(
   input: { type: string; settings: FormValue },
 ): Promise<ProviderCheck> {
   const implementation = implementationOf(services, input.type);
-  const { settings } = splitSecrets(implementation.form, input.settings);
-  return implementation.check(services, settings);
+  const { settings, secrets } = splitSecrets(implementation.form, input.settings);
+  const call = providerCall(implementation, Object.values(secrets), UNCHECKED);
+  return callPart(services, call, () => implementation.check(services, settings));
 }

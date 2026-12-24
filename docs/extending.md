@@ -2406,6 +2406,11 @@ What every kind must hold to:
   not in an error's message, a log line, or storage. Failures are
   `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
   those lists (in `core`) only for a failure no existing name covers.
+  The routes take the provider's secrets, the attempt's, and what the
+  callback's query held out of a `NoviError`'s words, and tell anything
+  else thrown in Novi's own, its class alone in the log
+  (`services/parts.ts`): a net under this rule, since a secret Novi was
+  not given is not one it can find.
 - **The subject is stable and the provider's own**: the same person
   always has the same one, and it is never an address. Whatever settings
   it depends on are in `identifies`.
@@ -2499,9 +2504,11 @@ gateway. Its connections go through `outboundSocket` of
   Keep subjects, labels and picture alternatives on one line. Escape
   text for the destination format after this step. Write the parsed
   address and isolate the label's writing direction from its destination.
-- Return after acceptance. Translate failures to safe messages and a
-  fixed failure kind. Keep addresses, secrets, protocol replies and
-  bodies out of logs. Test against a local stand-in with refusal, time
+- Return after acceptance. Translate failures to a `NoviError` with a
+  message that says what to do and a fixed failure kind
+  (`details.kind`). Its form's secrets are taken out of the words;
+  anything else thrown is told as "Delivery failed.", its class alone in
+  the log. Keep addresses, protocol replies and bodies out of both. Test against a local stand-in with refusal, time
   limit, cancellation, credential changes and a repeated delivery.
 
 The [report reader](architecture.md#subscriptions) supplies the view a

@@ -17,6 +17,7 @@ import type { Attempt } from "../identity/rate-limit.ts";
 import { loadUserSubject } from "../identity/subject.ts";
 import type { JobRun } from "../jobs/queue.ts";
 import { hashToken } from "../platform/tokens.ts";
+import { callPart } from "../services/parts.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, recipients, tooManyRecipients } from "./items.ts";
 import { reportMessage } from "./message.ts";
@@ -125,9 +126,11 @@ export function registerReports(services: Services) {
         );
         // The random suffix rotates priority but stays the same on takeover.
         const first = Number.parseInt(run.id.slice(-8), 16) % Math.max(1, audience.length);
-        const { channel, value } = await configured(services, row.spec.channel);
+        const { channel, value, call } = await configured(services, row.spec.channel);
+        const part = <T>(run: () => T) => callPart(services, call, run);
         const attachments = new Map<string, Buffer>();
-        const session = channel.open(value, signal);
+        const session = part(() => channel.open(value, signal));
+        const { budget } = session;
         const pictures = new Pictures(signal, services.visualizations);
         try {
           for (const person of [...audience.slice(first), ...audience.slice(0, first)]) {
@@ -150,7 +153,7 @@ export function registerReports(services: Services) {
               place ??= await messagePlace(services, signal);
               const subject = await loadUserSubject(db, person.id, null);
               const authorized = subject && (await deliveryPerson(db, subject));
-              if (!subject || !authorized || !channel.destination(authorized)) {
+              if (!subject || !authorized || !part(() => channel.destination(authorized))) {
                 await place.giveBack();
                 if (!uncertain) unsent.unconfirmed++;
                 break;
@@ -165,7 +168,11 @@ export function registerReports(services: Services) {
                 signal,
                 pictures,
                 attachments,
-                session.budget,
+                budget &&
+                  ((origin) => {
+                    const fits = part(() => budget(origin));
+                    return (each) => part(() => fits(each));
+                  }),
               );
               if (reading.kind !== "read") {
                 await place.giveBack();
@@ -196,7 +203,7 @@ export function registerReports(services: Services) {
                     return "stopped" as const;
                   }
                   const fresh = await deliveryPerson(tx, subject);
-                  const target = fresh && channel.destination(fresh);
+                  const target = fresh && part(() => channel.destination(fresh));
                   if (!target) return "unconfirmed" as const;
                   if (!(await sameReportAccess(tx, subject, row.spec.item, access)))
                     return "stale" as const;
@@ -232,12 +239,14 @@ export function registerReports(services: Services) {
               signal.throwIfAborted();
               let outcome: "sent" | "failed" | "unknown" = "sent";
               try {
-                await session.send(handoff.target, {
-                  id: deliveryId,
-                  report,
-                  token,
-                  origin: services.config.site.origin,
-                });
+                await part(() =>
+                  session.send(handoff.target, {
+                    id: deliveryId,
+                    report,
+                    token,
+                    origin: services.config.site.origin,
+                  }),
+                );
               } catch (error) {
                 run.signal.throwIfAborted();
                 const kind =
@@ -265,8 +274,11 @@ export function registerReports(services: Services) {
             }
           }
         } finally {
-          session.close();
-          await pictures.close();
+          try {
+            part(() => session.close());
+          } finally {
+            await pictures.close();
+          }
         }
       }
       try {

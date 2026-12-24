@@ -18,6 +18,7 @@ import { transaction } from "../db/transactions.ts";
 import type { AppEnv } from "../http/router.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
+import { callPart } from "../services/parts.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
 import { applyPlan, describePlan, planSignIn } from "./admission.ts";
@@ -28,7 +29,7 @@ import {
   setSessionCookie,
 } from "./cookies.ts";
 import { confirmDeliveryAddress } from "./delivery.ts";
-import { type RedirectProvider, SignInError } from "./providers.ts";
+import { type ExternalIdentity, type RedirectProvider, SignInError } from "./providers.ts";
 import {
   type Attempt,
   addressKey,
@@ -43,6 +44,7 @@ import {
   configOf,
   findProvider,
   type ProviderRow,
+  providerCall,
   rulesOf,
 } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
@@ -78,6 +80,10 @@ export const ATTEMPT_LIFETIME_MS = 10 * 60_000;
 
 /** The longest `state` a callback is read with; Novi's are 43 characters. */
 const MAX_STATE = 512;
+
+/** Said when a provider's own part of Novi fails without a reason. */
+const NOT_THROUGH =
+  "Novi could not sign anyone in through this provider. If it goes on, ask whoever runs Novi to look at its log.";
 
 const sealedVerifier = (id: string) => ({ entity: "sign-in-transaction", id, field: "verifier" });
 
@@ -122,14 +128,21 @@ export async function beginAttempt(
   const verifier = newToken();
   const binding = newToken();
   const id = newId(services.clock.now().getTime());
+  const config = configOf(services, row);
+  const attempt = { state, nonce, verifier };
+  const call = providerCall(
+    implementation,
+    [...Object.values(config.secrets), state, nonce, verifier],
+    NOT_THROUGH,
+  );
   let redirectUrl: string;
   try {
-    ({ redirectUrl } = await implementation.begin(services, configOf(services, row), {
-      state,
-      nonce,
-      verifier,
-      redirectUri: callbackUrl(services, row.slug),
-    }));
+    ({ redirectUrl } = await callPart(services, call, () =>
+      implementation.begin(services, config, {
+        ...attempt,
+        redirectUri: callbackUrl(services, row.slug),
+      }),
+    ));
   } catch (error) {
     const failure = error instanceof SignInError ? error.failure : "unreachable";
     services.logger.info("A sign-in through a provider could not begin.", {
@@ -215,6 +228,28 @@ async function consume(
   if (found.consumedAt !== null) return "used";
   if (found.expired) return "expired";
   return "other-browser";
+}
+
+/**
+ * Who the provider says came back, from its implementation. What the
+ * callback's query holds is as sealed as the provider's secrets are: a code
+ * in it is worth a sign-in until it is exchanged.
+ */
+function completeAttempt(
+  services: Services,
+  implementation: RedirectProvider,
+  row: ProviderRow,
+  attempt: TransactionRow,
+  { state, search }: { state: string; search: string },
+): Promise<ExternalIdentity> {
+  const config = configOf(services, row);
+  const { nonce } = attempt;
+  const verifier = services.secrets.open(attempt.verifier, sealedVerifier(attempt.id));
+  const came = new URL(`${callbackUrl(services, row.slug)}${search}`);
+  const sealed = [...Object.values(config.secrets), ...came.searchParams.values(), nonce, verifier];
+  return callPart(services, providerCall(implementation, sealed, NOT_THROUGH), () =>
+    implementation.complete(services, config, { callbackUrl: came, state, nonce, verifier }),
+  );
 }
 
 /** Where a failed sign-in sends the browser: the sign-in page, which says what happened. */
@@ -334,11 +369,9 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
 
   let signedIn: SignedIn | Refused;
   try {
-    const identity = await implementation.complete(services, configOf(services, provider), {
-      callbackUrl: new URL(`${callbackUrl(services, provider.slug)}${url.search}`),
+    const identity = await completeAttempt(services, implementation, provider, consumed, {
       state,
-      nonce: consumed.nonce,
-      verifier: services.secrets.open(consumed.verifier, sealedVerifier(consumed.id)),
+      search: url.search,
     });
     signedIn = await signInThrough(
       services,
@@ -509,11 +542,9 @@ export async function completeTrial(
   });
   let identity: Parameters<typeof planSignIn>[2];
   try {
-    identity = await implementation.complete(services, configOf(services, row), {
-      callbackUrl: new URL(`${callbackUrl(services, row.slug)}?${params}`),
+    identity = await completeAttempt(services, implementation, row, attempt, {
       state,
-      nonce: attempt.nonce,
-      verifier: services.secrets.open(attempt.verifier, sealedVerifier(attempt.id)),
+      search: `?${params}`,
     });
   } catch (error) {
     if (error instanceof SignInError) {

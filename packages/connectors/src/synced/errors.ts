@@ -81,9 +81,9 @@ const NOT_KEPT = `Novi keeps none of the service's own words for this source: on
  * (standard and for URLs), whole, and at each of the three places it can
  * begin inside a longer text, as in Basic authentication's `user:secret`:
  * the characters that hold only the secret's bits. Escaped for JSON, it is
- * found by `jsonEchoOf`.
+ * found by `jsonEchoOf`. Forms shorter than `shortest` are left out.
  */
-function echoesOf(secret: string): string[] {
+function echoesOf(secret: string, shortest = MIN_REMOVED_SECRET): string[] {
   const forms = new Set<string>([secret]);
   const url = encodeURIComponent(secret);
   forms.add(url);
@@ -102,7 +102,7 @@ function echoesOf(secret: string): string[] {
     forms.add(core);
     forms.add(core.replaceAll("+", "-").replaceAll("/", "_"));
   }
-  return [...forms].filter((form) => form.length >= MIN_REMOVED_SECRET);
+  return [...forms].filter((form) => form.length >= shortest);
 }
 
 /** JSON's short escapes, by the character each stands for. */
@@ -174,6 +174,19 @@ export function withoutSecrets(
   return chars.length <= MAX_SERVICE_TEXT
     ? out
     : `${chars.slice(0, MAX_SERVICE_TEXT - 1).join("")}…`;
+}
+
+/**
+ * Whether `text` may hold one of `secrets`, however short, in a form an
+ * honest echo of it takes. A short one is found in ordinary words too: for
+ * a caller that then keeps none of the text.
+ */
+export function holdsSecret(text: string, secrets: readonly string[]): boolean {
+  return secrets.some(
+    (secret) =>
+      secret !== "" &&
+      (jsonEchoOf(secret).test(text) || echoesOf(secret, 1).some((form) => text.includes(form))),
+  );
 }
 
 /**

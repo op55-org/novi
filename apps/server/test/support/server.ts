@@ -20,6 +20,7 @@ import { eq } from "drizzle-orm";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
 import { createApp, type NoviApp } from "../../src/app.ts";
+import type { ChannelRegistry } from "../../src/channels/registry.ts";
 import { loadConfig } from "../../src/config.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
 import { collections, dashboards, questions } from "../../src/db/schema.ts";
@@ -91,6 +92,8 @@ export interface TestServerOptions {
   passwords?: PasswordHasher;
   /** The sign-in providers; the built-in ones when absent. */
   signIn?: SignInRegistry;
+  /** The channels reports go out by; Novi's own when absent. */
+  channels?: ChannelRegistry;
   /** The tools agents may call; Novi's own when absent. */
   tools?: ToolRegistry;
   /** The functions questions may call; Novi's own when absent. */
@@ -124,6 +127,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     webDist: options.webDist ?? null,
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.signIn ? { signIn: options.signIn } : {}),
+    ...(options.channels ? { channels: options.channels } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
     ...(options.functions ? { functions: options.functions } : {}),
   });
