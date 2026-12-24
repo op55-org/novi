@@ -40,7 +40,7 @@ export function useFullScreenElement(): Element | null {
 }
 
 /** The last layer in the portal stack takes focus and covers the page below it. */
-function upperLayer(page: Document): Element | undefined {
+export function upperLayer(page: Document): Element | undefined {
   const layers = page.querySelectorAll('[role="dialog"], [role="alertdialog"]');
   return layers[layers.length - 1];
 }

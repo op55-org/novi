@@ -102,6 +102,64 @@ describe("a confirmation whose action is on its way", () => {
   });
 });
 
+describe("focus after a confirmation removes what opened it", () => {
+  /** Rows removed after a confirmation, in a dialog or on the page itself. */
+  function Removing({ inDialog }: { inDialog: boolean }) {
+    const [kept, setKept] = useState(true);
+    const [asking, setAsking] = useState(false);
+    const rows = (
+      <>
+        {kept ? (
+          <button type="button" onClick={() => setAsking(true)}>
+            Remove filter
+          </button>
+        ) : null}
+        <button type="button">Save</button>
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          title="Remove the filter?"
+          description="The report may include more rows."
+          confirmLabel="Remove"
+          onConfirm={async () => setKept(false)}
+        />
+      </>
+    );
+    return (
+      <TooltipProvider>
+        <main tabIndex={-1}>{inDialog ? null : rows}</main>
+        <Dialog open={inDialog} onOpenChange={() => {}} title="Edit subscription">
+          {rows}
+        </Dialog>
+      </TooltipProvider>
+    );
+  }
+  const remove = async () => {
+    const user = userEvent.setup();
+    await user.click(screen.getByRole("button", { name: "Remove filter" }));
+    await user.click(screen.getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).not.toBe(document.body));
+    return user;
+  };
+
+  it("stays in the dialog that is still open, never on the page hidden behind it", async () => {
+    render(<Removing inDialog />);
+    const user = await remove();
+    expect(document.activeElement?.closest('[aria-hidden="true"]')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("dialog", { name: "Edit subscription" }));
+    // The keyboard carries on from there.
+    await user.tab();
+    expect(document.activeElement?.closest('[role="dialog"]')).not.toBeNull();
+  });
+
+  it("goes to the page's main area when no dialog covers it", async () => {
+    render(<Removing inDialog={false} />);
+    await remove();
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+  });
+});
+
 it("reports the layer covering the page, leaving the top drawer or dialog visible", async () => {
   const view = (drawer: boolean, dialog: boolean) => (
     <TooltipProvider>

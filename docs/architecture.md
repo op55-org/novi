@@ -6117,8 +6117,12 @@ compiled, up to one attachment budget in the job's memory.
 The server uses the visualization registry's static light drawing and
 notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
 fonts and system fonts disabled. The server reads the two fonts' Unicode
-character maps once. A label or visible glyph outside their coverage
-selects a text table so the reader's mail program can supply its fonts.
+character maps once. A glyph outside their coverage, visible or in a
+label of a column the chart shows, selects a text table so the reader's
+mail program can supply its fonts. The table is the chart told as one
+(`asTable` in `@novi/viz`): its title and description, the columns it is
+drawn from with groupings first, by the names it gives them, and a note
+that it is shown as a table.
 Grids and pivots use the same Herceg models as the app, including the
 model's group and measure titles and totals. A cell over 4 KiB becomes
 an omission notice before the worker sends the table back. Each of two sending slots has at most one drawing
@@ -6136,36 +6140,74 @@ label's writing direction from the destination, formats the content
 and supplies a way to stop receiving. Email uses
 one relay connection per sending and reconnects on a disconnect.
 Its counter charges the formatted alternatives and attachments as
-each part arrives. Collection stops on the first part that cannot fit.
+each part arrives. Collection stops on the first part that cannot fit,
+and the note in its place says whether more was left out after it.
 
 ### Scheduling and several servers
 
 `nextOccurrence` in core uses the report zone and the same clock rules
 as the rest of Novi for calendar schedules. Hourly matches actual minutes,
 including both copies of a repeated minute. Each server checks due times every 30 seconds.
-A zone edit locks schedules in pages, settles due times on the old
-calendar through the instant of the edit and sets each next time from
-that instant in the new zone in the same transaction. A shared advisory
-lock on creation keeps an insert from missing a zone edit. A sweep that
-finds pending calendar changes uses the setting's stored timestamp and
-the same locked update. A short transaction locks
-a due row with `SKIP LOCKED`, advances its cursor and enqueues a job
-deduplicated by subscription. A sending already in progress skips the
-next occurrence. The [running guide](running.md#email-and-subscriptions)
-describes missed times and limits.
+
+A subscription's next time is a cursor: every time before it was sent or
+recorded, and no later one was. A sweep, the end of a sending, an edit,
+a pause and a zone edit are all that move it. Each locks the
+subscription's row and reads the clock after that, so for one schedule
+they follow each other in the order of the lock:
+
+| What happens | The cursor |
+| --- | --- |
+| A sweep finds it due (`SKIP LOCKED`) | Moves on. A job is queued, deduplicated by subscription. |
+| A sending ends after it came due | Moves on. The time is recorded as skipped. |
+| An edit keeps the schedule | Stays, due or not. A due report goes as last saved. |
+| An edit changes the schedule, or the report zone changes | What is due is settled first, then the new calendar starts at the instant read under the lock. |
+| A pause | A time already due is recorded as skipped. Later ones pass unrecorded, and resuming starts from now. |
+| The item is in the trash or gone, or its owner is inactive | Moves on. The first time passed over is recorded, once for each such pause. |
+
+A new calendar never starts before a time the old cursor has passed, even
+one ahead of this server's clock, so servers whose clocks differ do not
+send it twice. No lock is shared by all schedules for this: nothing is
+decided across them, and one would hold every sweep and every sending's
+end on every server for as long as a zone edit takes.
+
+A zone edit locks schedules in the order of their ids, 500 at a time, in
+the transaction that saves the setting, and keeps them locked until it
+commits. A shared advisory lock on creation keeps an insert from missing
+a zone edit. A sweep that finds a zone saved without its schedules uses
+the setting's stored timestamp and the same locked update. A sending
+frees its deduplication key in the transaction that records its end, so
+the next one can be queued before the job itself is marked done. The
+[running guide](running.md#email-and-subscriptions) describes missed
+times, limits and what a zone edit costs.
 
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
-audience before sending. Each attempt takes its minute allowance before
-reading and returns it if the reading ends without a handoff. The
-opening and run scopes record the questions and data sources
-they actually reach, including joins and dependencies. The handoff checks
-the active subject and address, collection access, item and question
-revisions, grants and policies, and source connection, metadata and grant
-versions together at repeatable read. A change discards the message and
-allows one fresh reading. A retry or takeover reads for itself. No database
-lock spans the relay exchange.
+audience before sending. The opening and run scopes record the questions
+and data sources they actually reach, including joins and dependencies.
+The handoff checks the active subject and address, collection access,
+item and question revisions, grants and policies, and source connection,
+metadata and grant versions together at repeatable read. A retry or
+takeover reads for itself. No database lock spans the relay exchange.
+
+Each preparation of a copy takes its place in the minute before reading.
+Whatever ends it before its handoff is committed gives the place back. A
+preparation can end without settling its reader in two ways: what was
+read is no longer what holds, or the database gave up the handoff for
+other work four times over (`db/transactions.ts`). Either way the message
+is discarded, the rest of the audience goes first, and the reader's report
+is prepared afresh, three times at most. After that the reader is
+counted as `changed` or `busy`. Neither is a denial, a fault of the item
+or a failed delivery, and neither moves the count that pauses a
+subscription. A connection to the application database that is lost ends
+the attempt, and the queue runs the sending again, up to its three
+attempts and within the sending's 15 minutes. It goes on from its receipts.
+
+A reading ends as read, denied or failed. A failed one carries every
+fault met on the way: a definition that no longer fits, a statement that
+could not run, a drawing that could not be made. The reader is counted
+once, and each kind of fault once for each reader.
+
 The delivery is unique by job and user. A successor skips a finished
 delivery and retries an unfinished one with its original id. Writing the
 retry's token digest before that handoff prevents a third attempt even
