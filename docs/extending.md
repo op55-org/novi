@@ -1239,8 +1239,9 @@ covers. What most often needs care:
   columns once. A fence that makes the engine gather rows in
   one place (a `LIMIT` on a distributed engine) costs more than it saves.
 - **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
-  the language writes strings (each quote, and whether a backslash escapes
-  in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
+  the language writes strings (each quote, whether a backslash escapes
+  in it, and whether three of it open a string only three more end,
+  `triple`), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
   whether a backslash escapes in them), dollar quoting, its own
   placeholders, comments (`--` and whether it needs a space after it, `#`,
   nested `/* */`, and comments the server runs, `/*! … */`), and what its

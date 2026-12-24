@@ -146,7 +146,10 @@ export function lex(
           char === "'" &&
           (previous === "E" || previous === "e") &&
           !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
-      const end = quotedEnd(text, i, char, escaped);
+      const end =
+        stringSyntax.triple === true && text.startsWith(char.repeat(3), i)
+          ? tripledEnd(text, i, char, escaped)
+          : quotedEnd(text, i, char, escaped);
       span?.("literal", i, end);
       keep(i, end);
       operand(end);
@@ -372,6 +375,17 @@ function quotedEnd(text: string, from: number, quote: string, backslash: boolean
       return i + 1;
     }
     i += 1;
+  }
+  return text.length;
+}
+
+/** The end of a string opened by three of `quote`, which three more end. */
+function tripledEnd(text: string, from: number, quote: string, backslash: boolean): number {
+  let i = from + 3;
+  while (i < text.length) {
+    if (backslash && text[i] === "\\") i += 2;
+    else if (text.startsWith(quote.repeat(3), i)) return i + 3;
+    else i += 1;
   }
   return text.length;
 }

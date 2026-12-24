@@ -85,6 +85,11 @@ describe("templateTags", () => {
       }),
     ).toEqual(["b"]);
     expect(names("select E'\\' {{a}}', {{b}}", { ...plain, escapeStrings: true })).toEqual(["b"]);
+    // Three quotes open a string that one, or two, do not end.
+    const triple = "select '''it's {{a}} '' {{b}}''', '', {{c}}, '''\\''' {{d}}''', {{e}}";
+    expect(
+      names(triple, { ...plain, strings: [{ quote: "'", backslash: true, triple: true }] }),
+    ).toEqual(["c", "e"]);
     expect(names("select $q$ {{a}} $q$, {{b}}", { ...plain, dollarQuotes: true })).toEqual(["b"]);
     expect(names('select "{{a}}", {{b}}', { ...plain, identifiers: ["`"] })).toEqual(["a", "b"]);
     expect(

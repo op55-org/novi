@@ -89,6 +89,33 @@ describe("lex", () => {
     expect(lex("SELECT /*! 1 */ 2", POSTGRES).executableComment).toBe(false);
   });
 
+  it("reads a string of three quotes where a language declares one, whatever quotes it holds", () => {
+    const syntax = {
+      ...MYSQL,
+      strings: [
+        { quote: "'" as const, backslash: true, triple: true },
+        { quote: '"' as const, backslash: true, triple: true },
+      ],
+    };
+    // Read as strings of one quote, the text after `a'b` would seem to be inside one.
+    const two = "SELECT '''a'b'''; DROP TABLE t --'";
+    expect(lex(two, syntax).statements).toHaveLength(2);
+    expect(lex(two, MYSQL).statements).toHaveLength(1);
+    for (const text of [
+      `SELECT '''a;'b\\''';''', ''`,
+      `SELECT """a;"b;""", ''''''`,
+      "SELECT r'''a;''' , 'x'",
+    ]) {
+      const { statements, unterminated } = lex(text, syntax);
+      expect({ text, n: statements.length, unterminated }).toEqual({
+        text,
+        n: 1,
+        unterminated: false,
+      });
+    }
+    expect(lex("SELECT '''a'", syntax).unterminated).toBe(true);
+  });
+
   it("reports unterminated strings and comments", () => {
     expect(lex("SELECT 'abc", SQLITE).unterminated).toBe(true);
     expect(lex("SELECT 1 /* open", SQLITE).unterminated).toBe(true);

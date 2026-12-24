@@ -366,8 +366,20 @@ export const nativeSyntaxSchema = z.strictObject({
    * nothing: its text holds no tags.
    */
   tagKinds: z.array(templateTagSchema.shape.kind).max(2),
-  /** String quotes; `backslash` when a backslash escapes the next character. */
-  strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
+  /**
+   * String quotes; `backslash` when a backslash escapes the next character,
+   * `triple` when three of the quote also open a string, which only three
+   * more end (GoogleSQL's `'''it's'''`).
+   */
+  strings: z
+    .array(
+      z.strictObject({
+        quote: z.enum(["'", '"']),
+        backslash: z.boolean(),
+        triple: z.boolean().optional(),
+      }),
+    )
+    .max(2),
   /** `E'…'` strings, where a backslash escapes. */
   escapeStrings: z.boolean(),
   /** `$tag$ … $tag$` strings. */
