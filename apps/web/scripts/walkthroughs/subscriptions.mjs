@@ -363,6 +363,8 @@ async function walk(viewport) {
   const confirmRemoval = page.getByRole("alertdialog");
   await confirmRemoval.getByText(/may include more rows/).waitFor();
   await button(confirmRemoval, "Remove and continue").press("Enter");
+  // The button that asked is gone with its filter: the keyboard goes on from the dialog.
+  await page.locator('[role="dialog"]:focus, [role="dialog"] :focus').waitFor();
   await button(dialog, "Save").press("Enter");
   await dialog.waitFor({ state: "hidden" });
   const saved = await send(`subscriptions/${after.id}/edit`);
