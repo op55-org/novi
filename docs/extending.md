@@ -2411,8 +2411,8 @@ What every kind must hold to:
 
 The routes hold every kind, a build's own too, to the attempt, to who
 gets in, and to what is logged and sent back; the points above are the
-kind's to keep. `@novi/server` exports what they name: `createOutbound`,
-`SignInError`, and the types.
+kind's to keep, with `createOutbound` and `SignInError` of
+`@novi/server`.
 
 A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
 one that reads each request (a trusted proxy header) a
@@ -2616,8 +2616,9 @@ export const countRows = defineTool({
     data: z.strictObject({ rows: holds("rows", z.number().nullable()) }).describe(DATA_FIELD),
     note: toolNoteSchema,
   }),
-  handler: (context, { datasourceId, table }) =>
-    runForCall(
+  async handler(context, { datasourceId, table }) {
+    if (table === "") throw refuse("invalid-request", "Name the table to count.");
+    return runForCall(
       context,
       {
         query: {
@@ -2629,7 +2630,8 @@ export const countRows = defineTool({
         },
       },
       ({ rows: [row] }) => ({ data: { rows: Number(row?.[0] ?? 0) }, note: "Counted." }),
-    ),
+    );
+  },
 });
 ```
 

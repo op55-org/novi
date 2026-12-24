@@ -317,6 +317,12 @@ describe("a build of Novi with parts of its own", () => {
       arguments: { datasourceId: source, table: "sales" },
     });
     expect(structured(counted)).toEqual({ data: { rows: 4 }, note: "Counted." });
+    const refused = await reader.callTool({
+      name: "count_rows",
+      arguments: { datasourceId: source, table: "" },
+    });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("Name the table to count.");
 
     // A tool that reads data is not there for a token that may not.
     const outsider = await agentWith("content:read");

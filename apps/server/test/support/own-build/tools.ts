@@ -1,5 +1,5 @@
 import { call, DATA_FIELD, holds, idSchema, toolNoteSchema } from "@novi/core";
-import { defineTool, runForCall } from "@novi/server";
+import { defineTool, refuse, runForCall } from "@novi/server";
 import { z } from "zod";
 
 /** A tool that answers from what it is given. */
@@ -37,8 +37,9 @@ export const countRows = defineTool({
     data: z.strictObject({ rows: holds("rows", z.number().nullable()) }).describe(DATA_FIELD),
     note: toolNoteSchema,
   }),
-  handler: (context, { datasourceId, table }) =>
-    runForCall(
+  async handler(context, { datasourceId, table }) {
+    if (table === "") throw refuse("invalid-request", "Name the table to count.");
+    return runForCall(
       context,
       {
         query: {
@@ -50,5 +51,6 @@ export const countRows = defineTool({
         },
       },
       ({ rows: [row] }) => ({ data: { rows: Number(row?.[0] ?? 0) }, note: "Counted." }),
-    ),
+    );
+  },
 });

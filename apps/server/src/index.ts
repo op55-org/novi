@@ -14,25 +14,18 @@ export { builtinEngines, type EngineDefinition, syncedEngine } from "./engines.t
 
 // Tools for agents.
 export { builtinTools } from "./agents/builtin.ts";
-export { defineTool, refuse, type ToolContext, type ToolDefinition } from "./agents/registry.ts";
-export { type CallAnswer, type CallQuery, runForCall } from "./agents/runs.ts";
+export { defineTool, refuse } from "./agents/registry.ts";
+export { runForCall } from "./agents/runs.ts";
 
 // Channels for reports. Their connections go through `outboundSocket` or `sendOutbound` of `@novi/connectors`.
-export {
-  builtinChannels,
-  type Channel,
-  type ChannelRules,
-  type DeliveryPerson,
-  type Sending,
-} from "./channels/registry.ts";
+export { builtinChannels, type Channel, type ChannelRules } from "./channels/registry.ts";
 export type { Report } from "./subscriptions/message.ts";
 export { messageText } from "./subscriptions/text.ts";
 
 // Sign-in providers.
 export { builtinSignInProviders } from "./identity/builtin.ts";
-export { createOutbound, type OutboundOptions } from "./identity/outbound.ts";
+export { createOutbound } from "./identity/outbound.ts";
 export {
-  type ExternalIdentity,
   type RedirectProvider,
   type RedirectProviderConfig,
   SignInError,
