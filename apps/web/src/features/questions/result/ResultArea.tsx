@@ -25,13 +25,11 @@ import { t } from "../../../i18n/index.ts";
 import {
   Button,
   EmptyState,
-  errorMessage,
   IconButton,
   LinkButton,
   Menu,
   NoAccess,
   SegmentedControl,
-  useToast,
 } from "../../../ui/index.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
@@ -47,14 +45,13 @@ import {
   type ColumnSort,
   type HeaderSort,
   keptView,
-  pictureEntries,
   storedVisualization,
   type TableReads,
+  usePictureMenu,
   Visualization,
   type VisualizationClickEvent,
   VisualizationPicker,
   VisualizationPickerButton,
-  type VisualizationPicture,
   VisualizationSettings,
 } from "../../visualization/index.ts";
 import type { QuestionMetadata } from "../metadata.ts";
@@ -136,9 +133,7 @@ export function ResultArea({
   const view = chosenView ?? (tableFirst && visualization.type === "auto" ? "table" : "chart");
   const [panel, setPanel] = useState<"picker" | "settings" | null>(null);
   const [menu, setMenu] = useState<MenuState | null>(null);
-  // The drawing on screen as a picture, while it can be one.
-  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
-  const toast = useToast();
+  const picture = usePictureMenu();
   const result = snapshot.result;
   // How a person left the answer's table as it reads on: its sort, its groups. Kept through a run
   // again, and followed by its download.
@@ -344,7 +339,7 @@ export function ResultArea({
         }
         onReading={setReading}
         emptyDescription={emptyDescription}
-        onPicture={setPicture}
+        onPicture={picture.onPicture}
       />
     );
   }
@@ -405,13 +400,7 @@ export function ResultArea({
                 onSelect: () => downloadAs("jsonl"),
               },
               // A picture of what is drawn, while it answers the question as it stands.
-              ...pictureEntries(current && !notice ? picture : null, (error) =>
-                toast({
-                  title: t("Novi could not make the picture"),
-                  description: errorMessage(error),
-                  tone: "error",
-                }),
-              ),
+              ...picture.entries(current && !notice),
             ]}
           />
         ) : null}

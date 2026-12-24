@@ -25,7 +25,7 @@ export {
   VisualizationPickerButton,
   type VisualizationPickerButtonProps,
 } from "./PickerButton.tsx";
-export { pictureEntries } from "./pictureMenu.tsx";
+export { usePictureMenu } from "./pictureMenu.tsx";
 export { useVisualizationRegistry, VisualizationRegistryProvider } from "./registry.tsx";
 export {
   VisualizationSettings,

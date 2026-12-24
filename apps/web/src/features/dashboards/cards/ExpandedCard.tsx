@@ -1,29 +1,24 @@
-import type { ClickedValue } from "@novi/core";
 import { useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig, Download, ExternalLink, Table2 } from "lucide-react";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
   Dialog,
-  errorMessage,
   Menu,
   type MenuEntry,
   NoAccess,
   SegmentedControl,
-  useToast,
 } from "../../../ui/index.ts";
 import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
-  pictureEntries,
+  usePictureMenu,
   useVisualizationRegistry,
   Visualization,
-  type VisualizationClickEvent,
-  type VisualizationPicture,
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
 import { type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
-import { cardAnswer } from "./QuestionCard.tsx";
+import { cardAnswer, useCardDrawing } from "./QuestionCard.tsx";
 
 export interface ExpandedCardProps {
   card: QuestionCardData;
@@ -63,21 +58,8 @@ export function ExpandedCard({
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
-  // The drawing on screen as a picture, while it can be one.
-  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
-  const toast = useToast();
-  const state = useSyncExternalStore(
-    useCallback((listener: () => void) => runner.subscribe(card.id, listener), [runner, card.id]),
-    () => runner.snapshot(card.id),
-  );
-  const onClick = useCallback(
-    (event: VisualizationClickEvent) => actions.click(card.id, event),
-    [actions, card.id],
-  );
-  const takesClick = useCallback(
-    (values: readonly ClickedValue[]) => actions.takes(card.id, values),
-    [actions, card.id],
-  );
+  const picture = usePictureMenu();
+  const { state, onClick, takesClick } = useCardDrawing(card.id);
   // Opened from an address, the card may be far down the page and not asked for yet: it is now.
   useEffect(() => {
     runner.setVisibility(card.id, "visible");
@@ -96,13 +78,7 @@ export function ExpandedCard({
         ]
       : []),
     // A picture of what is drawn, while that answers the card as the page shows it.
-    ...pictureEntries(outOfDate ? null : picture, (error) =>
-      toast({
-        title: t("Novi could not make the picture"),
-        description: errorMessage(error),
-        tone: "error",
-      }),
-    ),
+    ...picture.entries(!outOfDate),
   ];
   // With no rows to offer, the picture's entries open the menu: nothing to set them apart from.
   if (offers[0]?.kind === "separator") offers.shift();
@@ -175,7 +151,7 @@ export function ExpandedCard({
               onDownload={downloads ? () => actions.download(card.id, "csv") : undefined}
               reads={downloads ? actions.reads(card.id) : undefined}
               emptyDescription={filtered || undefined}
-              onPicture={setPicture}
+              onPicture={picture.onPicture}
             />
           )}
         </div>

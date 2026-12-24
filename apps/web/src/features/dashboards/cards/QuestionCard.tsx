@@ -19,22 +19,13 @@ import {
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
-import {
-  Button,
-  EmptyState,
-  errorMessage,
-  IconButton,
-  type MenuEntry,
-  NoAccess,
-  useToast,
-} from "../../../ui/index.ts";
+import { Button, EmptyState, IconButton, type MenuEntry, NoAccess } from "../../../ui/index.ts";
 import { RunStatus, useDownloadLimitLabel } from "../../runs/index.ts";
 import {
-  pictureEntries,
+  usePictureMenu,
   useVisualizationRegistry,
   Visualization,
   type VisualizationClickEvent,
-  type VisualizationPicture,
   type VisualizationRun,
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
@@ -136,6 +127,24 @@ export function cardAnswer(
   };
 }
 
+/** A card's run as it goes, and what a click on its drawing does, for the card and its expanded view. */
+export function useCardDrawing(id: string) {
+  const { runner, actions } = useDashboard();
+  const state = useSyncExternalStore(
+    useCallback((listener: () => void) => runner.subscribe(id, listener), [runner, id]),
+    () => runner.snapshot(id),
+  );
+  const onClick = useCallback(
+    (event: VisualizationClickEvent) => actions.click(id, event),
+    [actions, id],
+  );
+  const takesClick = useCallback(
+    (values: readonly ClickedValue[]) => actions.takes(id, values),
+    [actions, id],
+  );
+  return { state, onClick, takesClick };
+}
+
 /**
  * A card that shows a question: its title, its answer drawn as the
  * question's visualization (or the card's own), its own progress, error,
@@ -157,22 +166,9 @@ export const QuestionCard = memo(function QuestionCard({
   const navigate = useNavigate();
   const [table, setTable] = useState(false);
   const [renaming, setRenaming] = useState(false);
-  // The drawing on screen as a picture, while it can be one.
-  const [picture, setPicture] = useState<VisualizationPicture | null>(null);
-  const toast = useToast();
-  const state = useSyncExternalStore(
-    useCallback((listener: () => void) => runner.subscribe(card.id, listener), [runner, card.id]),
-    () => runner.snapshot(card.id),
-  );
+  const picture = usePictureMenu();
+  const { state, onClick, takesClick } = useCardDrawing(card.id);
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
-  const onClick = useCallback(
-    (event: VisualizationClickEvent) => actions.click(card.id, event),
-    [actions, card.id],
-  );
-  const takesClick = useCallback(
-    (values: readonly ClickedValue[]) => actions.takes(card.id, values),
-    [actions, card.id],
-  );
   const onRetry = useCallback(() => runner.retry(card.id), [runner, card.id]);
   const onDownload = useCallback(() => actions.download(card.id, "csv"), [actions, card.id]);
   const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
@@ -278,15 +274,7 @@ export const QuestionCard = memo(function QuestionCard({
       );
     }
     // A picture of what the card draws, while that answers the card as the page shows it.
-    menu.push(
-      ...pictureEntries(outOfDate ? null : picture, (error) =>
-        toast({
-          title: t("Novi could not make the picture"),
-          description: errorMessage(error),
-          tone: "error",
-        }),
-      ),
-    );
+    menu.push(...picture.entries(!outOfDate));
   } else {
     menu.push(
       { label: t("Change title"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
@@ -395,7 +383,7 @@ export const QuestionCard = memo(function QuestionCard({
         reads={saved && !editing && !outOfDate ? actions.reads(card.id) : undefined}
         onEditSettings={editing ? () => actions.openVisualization(card.id) : undefined}
         emptyDescription={filtered || undefined}
-        onPicture={setPicture}
+        onPicture={picture.onPicture}
       />
     );
   }
