@@ -295,6 +295,11 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  {
+    name: "time-and-place-charts",
+    script: "time-and-place-charts.mjs",
+    prepare: { script: "time-and-place-charts-prepare.mjs", dataDir: true },
+  },
 ];
 
 function parseArgs(argv) {
