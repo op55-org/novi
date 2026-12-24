@@ -8,7 +8,7 @@ import {
   userRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useParams } from "@tanstack/react-router";
+import { useBlocker, useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
@@ -121,7 +121,13 @@ export function PersonPage() {
 
 /** The person's name, what is known of them, and their actions. */
 function PersonHeader({ person }: { person: UserDetail }) {
-  const actions = usePersonActions({ includeLink: false, people: [person] });
+  const navigate = useNavigate();
+  const actions = usePersonActions({
+    includeLink: false,
+    people: [person],
+    // Changes to someone who is gone are not asked about.
+    onRemoved: () => navigate({ to: "/admin/people", replace: true, ignoreBlocker: true }),
+  });
   const disconnect = useDisconnect(person);
   const status = statusOf(person);
   const providers = person.identities.map((identity) => identity.providerName);

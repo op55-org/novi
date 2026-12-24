@@ -7,6 +7,7 @@ import {
   MAX_KEPT_DAYS,
   MIN_AUDIT_KEPT_DAYS,
   type SettingsRead,
+  SUGGESTED_TRASH_KEPT_DAYS,
   settingsRoutes,
   type WeekStart,
 } from "@novi/core";
@@ -42,7 +43,8 @@ import { BaseMapFields, type MapDraft, mapDraft, mapOf } from "./BaseMapFields.t
 
 /**
  * The instance's settings: its name, the time zone reports are computed in,
- * the day weeks start, and how long runs and the audit trail are kept.
+ * the day weeks start, and how long runs, the audit trail, and what is in
+ * the trash are kept.
  */
 export function SettingsPage() {
   const settings = useQuery(apiQuery(settingsRoutes.get));
@@ -110,6 +112,7 @@ interface Draft {
   weekStart: InstanceSettings["weekStart"];
   runsKept: Kept;
   auditKept: Kept;
+  trashKept: Kept;
   map: MapDraft;
 }
 
@@ -133,6 +136,8 @@ function changesOf(base: InstanceSettings, draft: Draft): Partial<InstanceSettin
   if (runs !== base.runsKeptDays) changes.runsKeptDays = runs;
   const audit = daysOf(draft.auditKept);
   if (audit !== base.auditKeptDays) changes.auditKeptDays = audit;
+  const trash = daysOf(draft.trashKept);
+  if (trash !== base.trashKeptDays) changes.trashKeptDays = trash;
   const map = mapOf(draft.map);
   if (!sameValue(map, base.baseMap)) changes.baseMap = map;
   return changes;
@@ -149,6 +154,7 @@ function rebaseSettings(base: InstanceSettings, draft: Draft, next: InstanceSett
     weekStart: "weekStart" in changes ? draft.weekStart : fresh.weekStart,
     runsKept: "runsKeptDays" in changes ? draft.runsKept : fresh.runsKept,
     auditKept: "auditKeptDays" in changes ? draft.auditKept : fresh.auditKept,
+    trashKept: "trashKeptDays" in changes ? draft.trashKept : fresh.trashKept,
   };
 }
 
@@ -161,7 +167,19 @@ function fieldsOf(settings: InstanceSettings): Draft {
     weekStart: settings.weekStart,
     runsKept: keptOf(settings.runsKeptDays, DEFAULT_INSTANCE_SETTINGS.runsKeptDays),
     auditKept: keptOf(settings.auditKeptDays, DEFAULT_INSTANCE_SETTINGS.auditKeptDays),
+    trashKept: keptOf(settings.trashKeptDays, SUGGESTED_TRASH_KEPT_DAYS),
   };
+}
+
+/**
+ * The days after which `changes` would have things in the trash deleted
+ * for good, where they are let go sooner than `base` has it; null where
+ * nothing goes that would not go anyway.
+ */
+function sooner(base: InstanceSettings, changes: Partial<InstanceSettings>): number | null {
+  const days = changes.trashKeptDays ?? null;
+  if (days === null) return null;
+  return base.trashKeptDays === null || days < base.trashKeptDays ? days : null;
 }
 
 /** What is wrong with days kept, at least `least`; nothing when everything is kept. */
@@ -193,6 +211,10 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const tried = attempts > 0;
   const [error, setError] = useState<unknown>(null);
   const [theirs, setTheirs] = useState<SettingsRead | null>(null);
+  // What was submitted, held while the person is asked about what it deletes for good.
+  const [asked, setAsked] = useState<{ from: SettingsRead; sent: Draft; days: number } | null>(
+    null,
+  );
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
   const changes = changesOf(base, draft);
@@ -259,17 +281,22 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const auditProblem = keptProblem(draft.auditKept, MIN_AUDIT_KEPT_DAYS);
   const runsError = (tried ? runsProblem : undefined) ?? server.runsKeptDays;
   const auditError = (tried ? auditProblem : undefined) ?? server.auditKeptDays;
+  const trashProblem = keptProblem(draft.trashKept, 1);
+  const trashError = (tried ? trashProblem : undefined) ?? server.trashKeptDays;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setAttempts((count) => count + 1);
-    if (draft.siteName.trim() === "" || runsProblem || auditProblem || !dirty) return;
+    if (draft.siteName.trim() === "" || !dirty) return;
+    if (runsProblem || auditProblem || trashProblem) return;
     if (draft.map.enabled && !baseMapSchema.safeParse(mapOf(draft.map)).success) return;
-    void save(base, draft);
+    const days = sooner(base, changes);
+    if (days !== null && !saving) setAsked({ from: base, sent: draft, days });
+    else void save(base, draft);
   };
   /** Days kept, with "Keep everything". */
   const kept = (
     legend: string,
-    which: "runsKept" | "auditKept",
+    which: "runsKept" | "auditKept" | "trashKept",
     least: number,
     error: string | undefined,
   ) => {
@@ -328,6 +355,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       </Field>
       {kept(t("Runs kept (days)"), "runsKept", 1, runsError)}
       {kept(t("Audit trail kept (days)"), "auditKept", MIN_AUDIT_KEPT_DAYS, auditError)}
+      {kept(t("Trash kept (days)"), "trashKept", 1, trashError)}
       <BaseMapFields
         draft={draft.map}
         change={(map) => {
@@ -363,6 +391,19 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
           if (theirs) moveTo(base, theirs);
         }}
       />
+      {asked ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => (open ? undefined : setAsked(null))}
+          title={t("Delete what is in the trash after {count} days?", { count: asked.days })}
+          description={t(
+            "What has been there longer is deleted for good within the hour. This cannot be undone.",
+          )}
+          confirmLabel={t("Save changes")}
+          tone="danger"
+          onConfirm={() => save(asked.from, asked.sent)}
+        />
+      ) : null}
       <ConfirmDialog
         open={blocker.status === "blocked"}
         onOpenChange={(open) => {

@@ -119,6 +119,66 @@ export const en: Catalog = {
   "{count} hours": { one: "{count} hour", other: "{count} hours" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
+  "{count} dashboards": { one: "{count} dashboard", other: "{count} dashboards" },
+  "{count} questions": { one: "{count} question", other: "{count} questions" },
+  "{count} subscriptions": { one: "{count} subscription", other: "{count} subscriptions" },
+  "{count} subscriptions they made": {
+    one: "{count} subscription they made",
+    other: "{count} subscriptions they made",
+  },
+  "{count} public links published as them": {
+    one: "{count} public link published as them",
+    other: "{count} public links published as them",
+  },
+  "{count} public links": { one: "{count} public link", other: "{count} public links" },
+  "{count} drafts from agents": {
+    one: "{count} draft from an agent",
+    other: "{count} drafts from agents",
+  },
+  "{count} tokens that open nothing else": {
+    one: "{count} token that opens nothing else",
+    other: "{count} tokens that open nothing else",
+  },
+  "{count} versions in its history, and its kept results": {
+    one: "{count} version in its history, and its kept results",
+    other: "{count} versions in its history, and its kept results",
+  },
+  "{count} questions kept only for a dashboard's history": {
+    one: "{count} question kept only for a dashboard's history",
+    other: "{count} questions kept only for a dashboard's history",
+  },
+  "The {count} questions saved on it": {
+    one: "The question saved on it",
+    other: "The {count} questions saved on it",
+  },
+  "Its cards on {count} dashboards": {
+    one: "Its cards on {count} dashboard",
+    other: "Its cards on {count} dashboards",
+  },
+  "Cards of its questions on {count} other dashboards": {
+    one: "Cards of its questions on {count} other dashboard",
+    other: "Cards of its questions on {count} other dashboards",
+  },
+  "{count} questions are built on it. Change or delete them first": {
+    one: "{count} question is built on it. Change or delete it first",
+    other: "{count} questions are built on it. Change or delete them first",
+  },
+  "{count} questions are built on what is in it. Change or delete them first": {
+    one: "{count} question is built on what is in it. Change or delete it first",
+    other: "{count} questions are built on what is in it. Change or delete them first",
+  },
+  "{count} public links to something else show it. Stop them first": {
+    one: "{count} public link to something else shows it. Stop it first",
+    other: "{count} public links to something else show it. Stop them first",
+  },
+  "Delete what is in the trash after {count} days?": {
+    one: "Delete what is in the trash after a day?",
+    other: "Delete what is in the trash after {count} days?",
+  },
+  "What is here is deleted for good after {count} days.": {
+    one: "What is here is deleted for good after a day.",
+    other: "What is here is deleted for good after {count} days.",
+  },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },
   "{count} data sources": { one: "{count} data source", other: "{count} data sources" },
   "Its {count} people leave it.": {

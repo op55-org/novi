@@ -130,6 +130,39 @@ describe("the sentences", () => {
     expect(said([])).toBe("Ana Novak changed the settings");
   });
 
+  it("names what was deleted for good as it was, with what it went with, and nobody who was removed", () => {
+    const gone = (action: string, details: Record<string, Json>) =>
+      sentenceOf(
+        event(action, 0, {
+          entity: { id: "x", name: typeof details.name === "string" ? details.name : null },
+          details,
+        }),
+      );
+    expect(gone("question.delete", { name: "Weekly totals" })).toBe(
+      "Ana Novak deleted the question Weekly totals for good",
+    );
+    expect(gone("dashboard.delete", { name: "Board", with: "Old reports" })).toBe(
+      "Ana Novak deleted the dashboard Board for good, with Old reports",
+    );
+    expect(gone("collection.delete", { name: "Old reports" })).toBe(
+      "Ana Novak deleted the collection Old reports for good",
+    );
+    // The trash emptied itself: Novi did it.
+    expect(
+      sentenceOf(
+        event("question.delete", 0, {
+          actor: null,
+          entity: { id: "x", name: "Old" },
+          details: { name: "Old" },
+        }),
+      ),
+    ).toBe("Novi deleted the question Old for good");
+    expect(gone("user.remove", { items: "moved" })).toBe(
+      "Ana Novak removed a person for good and moved their own items",
+    );
+    expect(gone("user.remove", { items: "deleted" })).toBe("Ana Novak removed a person for good");
+  });
+
   it("says what a change of the agents' settings changed, a budget a part at a time", () => {
     const actor = { id: ME_ID, name: "Ana Novak" };
     const said = (changed: Json) =>

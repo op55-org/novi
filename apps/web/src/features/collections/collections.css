@@ -83,6 +83,36 @@
   margin-bottom: var(--space-5);
 }
 
+/* What can be done with something in the trash, at the end of its row. */
+.app-trash-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* What goes with something deleted for good: a line for each kind of thing. */
+.app-deletion {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.app-deletion__label {
+  font-weight: 650;
+}
+
+.app-deletion__lines {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding-left: var(--space-5);
+  overflow-wrap: anywhere;
+}
+
+/* Each thing that stands in the way of a deletion is a line of its own. */
+.app-deletion__held {
+  display: block;
+}
+
 /* A collection picker with Retry beside it when the collections could not be loaded. */
 .app-picker {
   display: flex;

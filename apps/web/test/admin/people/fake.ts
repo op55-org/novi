@@ -10,6 +10,7 @@ import {
   type DataGrant,
   type DatasourceSummary,
   DEFAULT_INSTANCE_SETTINGS,
+  type DeletionAccount,
   EVERYONE_GROUP_ID,
   explainTableAccess,
   type InstanceSettings,
@@ -18,6 +19,7 @@ import {
   nameSortKey,
   normalizeEmail,
   permissionRoutes,
+  type RemovalPreview,
   ROOT_COLLECTION_ID,
   resolveContentLevel,
   resolveSourceAccess,
@@ -43,7 +45,9 @@ const LIMITS = { downloadRows: 1_000_000, combineValues: 100_000 };
  * same rules the server uses. Attributes Okta gives (`given`) are refused
  * when a change would alter them, and while single sign-on is required
  * (`ssoRequired`) adding someone makes no invitation and no one-time link is
- * made. Every answer passes the real contracts (the client checks each one).
+ * made. Only someone deactivated is removed for good, never oneself, and only
+ * at the revision and with the seal the removal's preview gave. Every answer
+ * passes the real contracts (the client checks each one).
  */
 
 export const ME_ID = "01a24000-0000-7000-8000-00000000a001";
@@ -75,6 +79,13 @@ export interface Person {
   emailVerified?: boolean;
   /** Whether disconnecting them from Okta would leave no administrator who can sign in. */
   lastWayIn?: boolean;
+}
+
+/** What goes with a person, as the server would find it from what the fake does not keep. */
+export interface Theirs {
+  items?: Partial<DeletionAccount>;
+  subscriptions?: RemovalPreview["subscriptions"];
+  publicLinks?: RemovalPreview["publicLinks"];
 }
 
 interface Group {
@@ -123,6 +134,10 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
+  /** What goes with a person removed for good, by their id; nothing where a test says nothing. */
+  theirs = new Map<string, Theirs>();
+  /** The seals given, by the account each is of. */
+  private seals = new Map<string, string>();
   /** One-time links made so far. */
   links = 0;
   /** Whether single sign-on is required: no invitations and no one-time links. */
@@ -711,6 +726,8 @@ export class FakePeopleNovi {
         });
       }
       if (method === "POST" && user[2] === "/sign-out-everywhere") return ok({ ok: true });
+      if (method === "GET" && user[2] === "/remove-preview") return this.removal(person, null);
+      if (method === "POST" && user[2] === "/remove") return this.removal(person, body);
     }
     if (route === "GET /api/v1/groups") return ok({ groups: this.groupList() });
     if (route === "POST /api/v1/groups") return this.makeGroup(body);
@@ -890,6 +907,79 @@ export class FakePeopleNovi {
       return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
+  }
+
+  /**
+   * Removing a person for good, and its account when nothing is
+   * `confirmed`, in the server's order and words: who may be removed, then
+   * whether what was confirmed is what is there now, then their items.
+   */
+  private removal(person: Person, confirmed: Record<string, unknown> | null): Answer {
+    if (person.id === ME_ID) {
+      return refuse(
+        403,
+        "forbidden",
+        "You cannot remove yourself. Ask another administrator to do it.",
+      );
+    }
+    if (person.active) {
+      return refuse(
+        409,
+        "conflict",
+        `${person.name} can still sign in. Deactivate them before removing them for good.`,
+      );
+    }
+    const none = { count: 0, named: [] };
+    const theirs = this.theirs.get(person.id);
+    const account: Omit<RemovalPreview, "revision" | "seal"> = {
+      items: {
+        inside: { collections: 0, dashboards: 0, questions: 0 },
+        leftOff: 0,
+        dashboards: none,
+        subscriptions: 0,
+        publicLinks: none,
+        drafts: 0,
+        tokens: 0,
+        versions: 0,
+        heldBy: { questions: none, publicLinks: none },
+        ...theirs?.items,
+      },
+      subscriptions: theirs?.subscriptions ?? none,
+      publicLinks: theirs?.publicLinks ?? none,
+    };
+    const sealed = JSON.stringify([person.id, person.revision, account]);
+    const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
+    this.seals.set(sealed, seal);
+    if (!confirmed) return ok({ ...account, revision: person.revision, seal });
+    if (confirmed.revision !== person.revision || confirmed.seal !== seal) {
+      return refuse(
+        409,
+        "conflict",
+        `${person.name} or what is theirs changed since you looked, so nobody was removed. Look at it again.`,
+      );
+    }
+    const items = confirmed.items as { do: string; collectionId?: string };
+    const { heldBy } = account.items;
+    if (items.do === "delete" && heldBy.questions.count + heldBy.publicLinks.count > 0) {
+      return refuse(
+        409,
+        "conflict",
+        `What is in ${person.name}'s personal collection cannot be deleted: something is built on it.`,
+      );
+    }
+    if (
+      items.do === "move" &&
+      !this.collections.some((node) => node.id === items.collectionId && node.canEdit)
+    ) {
+      return refuse(
+        404,
+        "not-found",
+        "There is no such collection, or you do not have access to it.",
+      );
+    }
+    this.people.delete(person.id);
+    this.memberships = this.memberships.filter((row) => row.userId !== person.id);
+    return ok({ ok: true });
   }
 
   private conflict(): Answer {
