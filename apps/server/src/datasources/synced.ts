@@ -278,6 +278,14 @@ type CopyRow = typeof syncedCopies.$inferSelect;
 type Working = NonNullable<CopyRow["working"]>;
 type LastRun = NonNullable<CopyRow["lastRun"]>;
 
+/** The copies no question starts on, once the one `row` names is let go at `at`. */
+const superseding = ({ superseded, file }: CopyRow, at: Date): CopyRow["superseded"] => ({
+  version: 1,
+  files: [...superseded.files, ...(file === null ? [] : [{ file, at: at.toISOString() }])].slice(
+    -1000,
+  ),
+});
+
 /** What a sync says of itself once it has ended at `at`. */
 const recordOf = (
   run: Run,
@@ -849,13 +857,7 @@ async function syncHeld(
             marks: { version: 1, tables: marks },
             working: null,
             // The claim is kept: what follows the publish is written under it (`syncCopy`).
-            superseded: {
-              version: 1,
-              files: [
-                ...current.superseded.files,
-                ...(current.file === null ? [] : [{ file: current.file, at: now.toISOString() }]),
-              ].slice(-1000),
-            },
+            superseded: superseding(current, now),
             lastRun: recordOf(run, now, {
               ...ran,
               requests: left.requests,
@@ -1196,6 +1198,20 @@ async function fail(run: Run, failure: Failure): Promise<unknown> {
   return cleaned;
 }
 
+/** Refuses, with `otherwise`, a data source Novi does not copy. */
+async function requireCopied(
+  services: Services,
+  datasourceId: string,
+  otherwise: string,
+): Promise<void> {
+  const [source] = await services.db
+    .select({ engine: dataSources.engine })
+    .from(dataSources)
+    .where(eq(dataSources.id, datasourceId));
+  if (!source) throw new NoviError("not-found", "There is no such data source.");
+  if (!services.syncedKinds.get(source.engine)) throw new NoviError("unsupported", otherwise);
+}
+
 /**
  * Asks the sync of a synced source that is waiting or running to stop.
  * It stops within a batch, keeping what it wrote; the next sync goes on
@@ -1206,17 +1222,11 @@ export async function stopCopySync(
   datasourceId: string,
   syncJobKey: string,
 ): Promise<void> {
-  const [source] = await services.db
-    .select({ engine: dataSources.engine })
-    .from(dataSources)
-    .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
-  if (!services.syncedKinds.get(source.engine)) {
-    throw new NoviError(
-      "unsupported",
-      "Only the sync of a data source Novi copies can be stopped. A database's sync reads only its list of tables.",
-    );
-  }
+  await requireCopied(
+    services,
+    datasourceId,
+    "Only the sync of a data source Novi copies can be stopped. A database's sync reads only its list of tables.",
+  );
   const pending = await services.jobs.pending(services.db, syncJobKey);
   if (pending === null) return;
   await copyRow(services.db, datasourceId, services.clock.now());
@@ -1240,17 +1250,11 @@ export async function startCopyOver(
   datasourceId: string,
   syncJobKey: string,
 ): Promise<void> {
-  const [source] = await services.db
-    .select({ engine: dataSources.engine })
-    .from(dataSources)
-    .where(eq(dataSources.id, datasourceId));
-  if (!source) throw new NoviError("not-found", "There is no such data source.");
-  if (!services.syncedKinds.get(source.engine)) {
-    throw new NoviError(
-      "unsupported",
-      "Only a data source Novi copies has a copy to start over. A database is read where it is.",
-    );
-  }
+  await requireCopied(
+    services,
+    datasourceId,
+    "Only a data source Novi copies has a copy to start over. A database is read where it is.",
+  );
   const now = services.clock.now();
   const pending = await services.jobs.pending(services.db, syncJobKey);
   await transaction(services.db, async (tx) => {
@@ -1275,13 +1279,7 @@ export async function startCopyOver(
         // No sync holds this claim: one under way writes nothing more.
         claim: `over-${token()}`,
         unendedPasses: 0,
-        superseded: {
-          version: 1,
-          files: [
-            ...row.superseded.files,
-            ...(row.file === null ? [] : [{ file: row.file, at: now.toISOString() }]),
-          ].slice(-1000),
-        },
+        superseded: superseding(row, now),
         stopJobId: pending?.status === "running" ? pending.id : row.stopJobId,
         waitUntil: null,
         updatedAt: now,
