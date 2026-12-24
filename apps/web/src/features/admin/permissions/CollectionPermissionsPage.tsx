@@ -12,6 +12,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { apiQuery, call, useMe } from "../../../api/index.ts";
+import { useLeaveSignal } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -89,6 +90,7 @@ function placeOf(collection: {
 
 function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
   const toast = useToast();
+  const leaving = useLeaveSignal();
   const draft = useGrantDraft<ContentGrant, ContentPermissions>({
     initial,
     queryKey: apiQuery(permissionRoutes.content).queryKey,
@@ -170,7 +172,10 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
         }}
         onDiscard={() => {
           const undo = draft.discard();
-          toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
+          toast({
+            title: t("Discarded"),
+            action: { label: t("Undo"), onAction: undo, until: leaving() },
+          });
         }}
         onTakeTheirs={draft.takeTheirs}
         onKeepMine={draft.keepMine}

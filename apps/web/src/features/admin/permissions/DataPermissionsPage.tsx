@@ -23,6 +23,7 @@ import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { apiQuery, call, useListParts, useTables } from "../../../api/index.ts";
+import { useLeaveSignal } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -153,6 +154,7 @@ function DataGrantsEditor({
 }) {
   const navigate = useNavigate();
   const toast = useToast();
+  const leaving = useLeaveSignal();
   const draft = useGrantDraft<DataGrant, DataPermissions>({
     initial,
     queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
@@ -326,7 +328,10 @@ function DataGrantsEditor({
         }}
         onDiscard={() => {
           const undo = draft.discard();
-          toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
+          toast({
+            title: t("Discarded"),
+            action: { label: t("Undo"), onAction: undo, until: leaving() },
+          });
         }}
         onTakeTheirs={draft.takeTheirs}
         onKeepMine={draft.keepMine}

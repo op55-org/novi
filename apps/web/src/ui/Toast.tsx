@@ -23,7 +23,19 @@ export interface ToastOptions {
   /** `success` confirms an action; `error` says one failed. */
   tone?: "success" | "error" | "info";
   /** One action, such as Undo. */
-  action?: { label: string; onAction: () => void };
+  action?: ToastAction;
+}
+
+export interface ToastAction {
+  label: string;
+  onAction: () => void;
+  /**
+   * Aborted when the action can no longer be done, such as an undo that
+   * needs the screen it was offered on (`useLeaveSignal`): the action goes
+   * at once, and the toast stays to be read. Left out for an action that
+   * works from anywhere.
+   */
+  until?: AbortSignal;
 }
 
 interface ToastItem extends ToastOptions {
@@ -66,9 +78,18 @@ export interface Toaster {
   subscribe(listener: () => void): () => void;
   /** Starts closing a toast; it is forgotten once its closing motion has had time. */
   close(id: number): void;
-  /** Runs a toast's action, if its scope is still the current one. */
+  /** Runs a toast's action, if its scope is still the current one and it can still be done. */
   act(item: ToastItem): void;
 }
+
+/** The toasts as they are, the one of `id` without its action. */
+const withoutAction =
+  (id: number) =>
+  (item: ToastItem): ToastItem => {
+    if (item.id !== id) return item;
+    const { action: _action, ...rest } = item;
+    return rest;
+  };
 
 /** A place to keep toasts, starting in scope 0. */
 export function createToaster(): Toaster {
@@ -89,6 +110,10 @@ export function createToaster(): Toaster {
     show(options, from) {
       if (from !== scope) return;
       made++;
+      const id = made;
+      options.action?.until?.addEventListener("abort", () => set(items.map(withoutAction(id))), {
+        once: true,
+      });
       const at = Date.now();
       const failure = (item: ToastOptions) => item.tone === "error";
       const failures = items.filter(failure);
@@ -117,7 +142,7 @@ export function createToaster(): Toaster {
       );
       set([
         ...items.filter((item) => !gone.has(item)),
-        { ...options, title, id: made, open: true, scope: from, at },
+        { ...options, title, id, open: true, scope: from, at },
       ]);
     },
     items: () => items,
@@ -133,7 +158,7 @@ export function createToaster(): Toaster {
       window.setTimeout(() => set(items.filter((item) => item.id !== id)), 400);
     },
     act(item) {
-      if (item.scope === scope) item.action?.onAction();
+      if (item.scope === scope && !item.action?.until?.aborted) item.action?.onAction();
     },
   };
 }
