@@ -100,9 +100,7 @@ describe("settings", () => {
     const none = await screen.findByRole("checkbox", { name: "No table is large" });
     await user.clear(screen.getByRole("spinbutton", { name: "How many" }));
     await user.click(none);
-    expect(
-      screen.queryByRole("group", { name: "A large table opens on the previous" }),
-    ).toBeNull();
+    expect(screen.queryByRole("group", { name: "A large table opens on the previous" })).toBeNull();
     // The period left empty is not shown, and does not stand in the way.
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByText("Saved")).toBeTruthy();

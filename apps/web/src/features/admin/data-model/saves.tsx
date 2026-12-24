@@ -381,8 +381,7 @@ export class ModelSaves {
             : undoFieldChange(target.expected, sending.change as FieldChange);
         this.#notices.saved(
           sending.what,
-          () =>
-            this.#add({ ...sending, target: saved, change: undo, value: null, undoing: true }),
+          () => this.#add({ ...sending, target: saved, change: undo, value: null, undoing: true }),
           sending.note,
         );
       }

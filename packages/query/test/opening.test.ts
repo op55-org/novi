@@ -183,9 +183,7 @@ describe("other data chosen for a question", () => {
       call("count", []),
       context,
     ).query;
-    expect(setSource(counted, on(small), context).query.stages[0]?.filters).toEqual([
-      recent("at"),
-    ]);
+    expect(setSource(counted, on(small), context).query.stages[0]?.filters).toEqual([recent("at")]);
   });
 
   it("opens the table whole where the page does not say how tables open", () => {
@@ -230,9 +228,7 @@ describe("the period that alone leaves an answer empty", () => {
       addFilter(base, 0, filter, context).query;
     const bare = newQuery(DATASOURCE, on(events));
     expect(onlyPeriod(bare, metadata)).toBeUndefined();
-    expect(
-      onlyPeriod(filtered(call("=", [col("kind"), lit("view")])), metadata),
-    ).toBeUndefined();
+    expect(onlyPeriod(filtered(call("=", [col("kind"), lit("view")])), metadata)).toBeUndefined();
     expect(onlyPeriod(filtered(recent("day"), bare), metadata)).toBeUndefined();
     const range = call("time-range", [col("at"), lit("2026-01-01", "date"), lit(null)]);
     expect(onlyPeriod(filtered(range, bare), metadata)).toBeUndefined();
