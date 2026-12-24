@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileOf } from "./stage.ts";
 import type { PageSource } from "./map.ts";
+import { fileOf } from "./stage.ts";
 
 /**
  * The screens of the app and the page that explains each
@@ -16,6 +16,8 @@ export interface Screen {
   name: string;
   /** The app's own address of the screen, as its router writes it. */
   route: string;
+  /** The part of that screen it is about, in words, where it is not the whole: what "Learn more" would stand beside. */
+  at?: string;
   /** The page that explains it, by its address in the map. */
   page: string;
   /** The heading there, by its anchor. */

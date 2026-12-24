@@ -1,1 +1,262 @@
-[]
+[
+  {
+    "name": "setup",
+    "route": "/setup",
+    "page": "run/first-administrator"
+  },
+  {
+    "name": "sign-in",
+    "route": "/auth/sign-in",
+    "page": "account/signing-in"
+  },
+  {
+    "name": "invitation",
+    "route": "/auth/invitation",
+    "page": "account/signing-in"
+  },
+  {
+    "name": "reset-password",
+    "route": "/auth/reset-password",
+    "page": "account/signing-in"
+  },
+  {
+    "name": "unsubscribe",
+    "route": "/unsubscribe",
+    "page": "dashboards/subscriptions",
+    "anchor": "change-or-stop-it"
+  },
+  {
+    "name": "home",
+    "route": "/",
+    "page": "questions/first-question"
+  },
+  {
+    "name": "browse",
+    "route": "/browse",
+    "page": "questions/build-a-question",
+    "anchor": "start-from-data"
+  },
+  {
+    "name": "collection",
+    "route": "/collection/$id",
+    "page": "share/collections"
+  },
+  {
+    "name": "trash",
+    "route": "/trash",
+    "page": "share/collections",
+    "anchor": "the-trash"
+  },
+  {
+    "name": "upload",
+    "route": "/upload",
+    "page": "questions/upload-a-file"
+  },
+  {
+    "name": "new-question",
+    "route": "/question/new",
+    "page": "questions/build-a-question"
+  },
+  {
+    "name": "question",
+    "route": "/question/$id",
+    "page": "questions/build-a-question"
+  },
+  {
+    "name": "sql-question",
+    "route": "/question/new",
+    "at": "the SQL editor, here and on a saved question",
+    "page": "sql/editor"
+  },
+  {
+    "name": "dashboard",
+    "route": "/dashboard/$id",
+    "page": "dashboards/read"
+  },
+  {
+    "name": "edit-dashboard",
+    "route": "/dashboard/$id",
+    "at": "the dashboard while it is edited",
+    "page": "dashboards/build"
+  },
+  {
+    "name": "draft",
+    "route": "/drafts/$id",
+    "page": "account/agents",
+    "anchor": "what-it-makes"
+  },
+  {
+    "name": "account",
+    "route": "/account",
+    "page": "account/your-account"
+  },
+  {
+    "name": "admin",
+    "route": "/admin",
+    "page": "admin/first-steps"
+  },
+  {
+    "name": "data-sources",
+    "route": "/admin/datasources",
+    "page": "admin/data-sources"
+  },
+  {
+    "name": "new-data-source",
+    "route": "/admin/datasources/new",
+    "page": "admin/data-sources"
+  },
+  {
+    "name": "data-source",
+    "route": "/admin/datasources/$id",
+    "page": "admin/data-sources",
+    "anchor": "settings-worth-a-look"
+  },
+  {
+    "name": "data-model",
+    "route": "/admin/data-model",
+    "page": "admin/data-model"
+  },
+  {
+    "name": "data-model-source",
+    "route": "/admin/data-model/$datasourceId",
+    "page": "admin/data-model"
+  },
+  {
+    "name": "data-model-table",
+    "route": "/admin/data-model/$datasourceId/$tableId",
+    "page": "admin/data-model"
+  },
+  {
+    "name": "people",
+    "route": "/admin/people",
+    "page": "admin/people"
+  },
+  {
+    "name": "person",
+    "route": "/admin/people/$id",
+    "page": "admin/people",
+    "anchor": "change-someone"
+  },
+  {
+    "name": "groups",
+    "route": "/admin/groups",
+    "page": "admin/groups"
+  },
+  {
+    "name": "group",
+    "route": "/admin/groups/$id",
+    "page": "admin/groups"
+  },
+  {
+    "name": "permissions",
+    "route": "/admin/permissions",
+    "page": "admin/permissions",
+    "anchor": "data"
+  },
+  {
+    "name": "collection-permissions",
+    "route": "/admin/permissions/collections",
+    "page": "admin/permissions",
+    "anchor": "collections"
+  },
+  {
+    "name": "access",
+    "route": "/admin/permissions/access",
+    "page": "admin/permissions",
+    "anchor": "check-one-person"
+  },
+  {
+    "name": "sign-in-providers",
+    "route": "/admin/sign-in",
+    "page": "admin/single-sign-on"
+  },
+  {
+    "name": "new-sign-in-provider",
+    "route": "/admin/sign-in/new",
+    "page": "admin/single-sign-on",
+    "anchor": "common-providers"
+  },
+  {
+    "name": "sign-in-provider",
+    "route": "/admin/sign-in/$id",
+    "page": "admin/single-sign-on",
+    "anchor": "setting-up-a-provider"
+  },
+  {
+    "name": "settings",
+    "route": "/admin/settings",
+    "page": "admin/settings"
+  },
+  {
+    "name": "delivery",
+    "route": "/admin/subscriptions",
+    "page": "admin/email"
+  },
+  {
+    "name": "public-links",
+    "route": "/admin/public-links",
+    "page": "admin/public-links"
+  },
+  {
+    "name": "agents",
+    "route": "/admin/agents",
+    "page": "admin/agents"
+  },
+  {
+    "name": "activity",
+    "route": "/admin/activity",
+    "page": "admin/activity"
+  },
+  {
+    "name": "limit-rows",
+    "route": "/admin/permissions",
+    "at": "Limit rows",
+    "page": "admin/permissions",
+    "anchor": "limit-the-rows"
+  },
+  {
+    "name": "read-only-account",
+    "route": "/admin/datasources/new",
+    "at": "the connection settings, beside the account's password",
+    "page": "admin/data-sources"
+  },
+  {
+    "name": "remove-data-source",
+    "route": "/admin/datasources/$id",
+    "at": "the confirmation of Remove data source",
+    "page": "admin/data-sources",
+    "anchor": "remove-one"
+  },
+  {
+    "name": "require-single-sign-on",
+    "route": "/admin/sign-in",
+    "at": "the confirmation of Require single sign-on",
+    "page": "admin/single-sign-on",
+    "anchor": "requiring-single-sign-on"
+  },
+  {
+    "name": "street-map",
+    "route": "/admin/settings",
+    "at": "Use a street map",
+    "page": "admin/settings",
+    "anchor": "street-maps"
+  },
+  {
+    "name": "public-link",
+    "route": "/dashboard/$id",
+    "at": "Share, Public links",
+    "page": "admin/public-links"
+  },
+  {
+    "name": "new-token",
+    "route": "/account",
+    "at": "New token",
+    "page": "account/agents"
+  },
+  {
+    "name": "replace-rows",
+    "route": "/upload",
+    "at": "the preview of Replace rows and Add rows",
+    "page": "connect/uploaded-files"
+  }
+]

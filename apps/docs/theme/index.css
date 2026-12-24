@@ -98,14 +98,14 @@ html.rp-dark {
 
 /* Focus is seen on everything that takes it; the theme hides it on buttons. */
 :where(a, button, summary, input, [tabindex]):focus-visible {
-  outline: 2px solid var(--docs-focus-edge) !important;
+  outline: 2px solid var(--docs-focus-edge);
   outline-offset: 2px;
   border-radius: 4px;
   box-shadow: 0 0 0 4px var(--docs-focus);
 }
 #content:focus,
 #content:focus-visible {
-  outline: none !important;
+  outline: none;
   box-shadow: none;
 }
 
@@ -220,6 +220,26 @@ html.rp-dark {
     .rp-suggest-item__action-icon
   ) {
   color: #0d181b;
+}
+
+/* The page that is not there */
+
+.docs-missing {
+  max-width: 34rem;
+  margin: 0 auto;
+  padding: 96px 24px;
+}
+.docs-missing h1 {
+  margin-bottom: 1rem;
+  font-size: 2rem;
+  font-weight: 600;
+}
+.docs-missing p {
+  margin-bottom: 1rem;
+}
+.docs-missing a {
+  color: var(--rp-c-link);
+  text-decoration: underline;
 }
 
 /* The pages, by who reads them */
@@ -360,22 +380,4 @@ html.rp-dark {
   padding: 1px 5px;
   border: 0;
   border-radius: 4px;
-}
-
-.docs-missing {
-  max-width: 34rem;
-  margin: 0 auto;
-  padding: 96px 24px;
-}
-.docs-missing h1 {
-  margin-bottom: 1rem;
-  font-size: 2rem;
-  font-weight: 600;
-}
-.docs-missing p {
-  margin-bottom: 1rem;
-}
-.docs-missing a {
-  color: var(--rp-c-link);
-  text-decoration: underline;
 }

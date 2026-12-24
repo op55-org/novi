@@ -1,7 +1,7 @@
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, extname, join, normalize, posix } from "node:path";
-import { type Heading, headings, plainText, rewriteLinks, slugger } from "./markdown.ts";
 import type { PageSource } from "./map.ts";
+import { type Heading, headings, plainText, rewriteLinks, slugger } from "./markdown.ts";
 
 /**
  * Makes the site's pages from the Markdown in `docs/`: each page of the map
@@ -200,6 +200,10 @@ export function stage(options: StageOptions): StagedPage[] {
         return place.path === source.path && place.anchor === null
           ? link.words
           : `${words}(${toPage(place.path, place.anchor)})`;
+      }
+      if (!existsSync(join(docs, file))) {
+        problems.push(`docs/${source.file}: there is no ${link.target} to link to.`);
+        return original;
       }
       return outside(options, link.words, posix.normalize(posix.join("docs", file)), anchor);
     });

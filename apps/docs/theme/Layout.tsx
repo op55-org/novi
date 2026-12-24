@@ -1,4 +1,4 @@
-import { Layout as Original, type LayoutProps, Link } from "@rspress/core/theme-original";
+import { type LayoutProps, Link, Layout as Original } from "@rspress/core/theme-original";
 
 /** What the site answers an address it does not have with. */
 function NotFound() {

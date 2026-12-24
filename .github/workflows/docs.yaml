@@ -1,0 +1,66 @@
+# Builds the documentation site and publishes it to this repository's
+# GitHub Pages. It names no account: the site's path comes from the
+# repository's Pages settings and links into the repository from the run's
+# own context, so a fork publishes its own. Pages must be set to deploy
+# from GitHub Actions (Settings, Pages, Source).
+name: Documentation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - docs/**
+      - apps/docs/**
+      - scripts/docs-reference.mjs
+      - scripts/docs/**
+      - .github/workflows/docs.yaml
+      - pnpm-lock.yaml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and the last one wins: a site half replaced is never published.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      # The version is package.json's packageManager.
+      - uses: pnpm/action-setup@v6
+      - run: pnpm install --frozen-lockfile
+      # Dead links, commands and settings that are gone, and a reference that is out of date.
+      - run: pnpm --filter @novi/docs test
+      - id: pages
+        uses: actions/configure-pages@v5
+      - run: pnpm docs:build
+        env:
+          NOVI_DOCS_BASE: ${{ steps.pages.outputs.base_path }}
+          NOVI_DOCS_REPOSITORY: ${{ github.server_url }}/${{ github.repository }}
+          NOVI_DOCS_BRANCH: ${{ github.ref_name }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: apps/docs/dist/site
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.published.outputs.page_url }}
+    steps:
+      - id: published
+        uses: actions/deploy-pages@v4

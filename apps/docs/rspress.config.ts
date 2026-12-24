@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { defineConfig } from "@rspress/core";
 import { GROUPS, PAGES } from "./src/map.ts";
-import { siteBase, sitePlugin, STAGED } from "./src/site.ts";
+import { STAGED, siteBase, sitePlugin } from "./src/site.ts";
 
 /**
  * The documentation site. Its pages are made from `docs/` before every

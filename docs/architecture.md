@@ -70,13 +70,14 @@ npm (`pnpm vendor:herceg` rebuilds them from a checkout).
 ```
 apps/server          HTTP API, sign-in, access rules, query pipeline, application database
 apps/web             The single-page app
+apps/docs            The documentation site, made from docs/
 packages/core        Contracts: query model, results, metadata, access rules, forms, time, route contracts
 packages/query       Query semantics that run anywhere: check, describe, scopes, names, edits, drills
 packages/sql         Dialects and the compiler: resolved query -> SQL; native templates
 packages/connectors  Data source drivers and their registry
 packages/viz         Visualization registry and definitions: result + settings -> a drawing
 deploy/              Dockerfile, compose file, AWS templates
-docs/                This documentation
+docs/                This documentation; docs/guide is the guide for people who use Novi
 vendor/              Herceg tarballs
 ```
 
@@ -90,7 +91,7 @@ core <- query <- web
 ```
 
 - Packages never import apps. `web` never imports `server`, `sql`, or
-  `connectors`; they meet in `core`.
+  `connectors`; they meet in `core`. `docs` imports nothing of the others.
 - `core`, `query`, and `viz` do no I/O and use no Node-only APIs, so they
   run in the browser, the server, and tests alike.
 - A rule two packages need lives in the lower one. Query knowledge (what

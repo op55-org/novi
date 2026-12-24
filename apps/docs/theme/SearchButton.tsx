@@ -10,9 +10,9 @@ export function SearchButton({ setFocused }: SearchButtonProps) {
     <button type="button" className="docs-search" onClick={() => setFocused(true)}>
       <SvgWrapper icon={IconSearch} aria-hidden="true" />
       <span className="docs-search__word">Search</span>
-      <kbd className="docs-search__key" aria-hidden="true">
+      <span className="docs-search__key" aria-hidden="true">
         {key}
-      </kbd>
+      </span>
     </button>
   );
 }
