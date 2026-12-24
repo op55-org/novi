@@ -63,7 +63,9 @@ exploration are outside its scope. One installation serves one organization.
 | Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
-npm (`pnpm vendor:herceg` rebuilds them from a checkout).
+npm (`pnpm vendor:herceg` rebuilds them from a checkout, and refuses to
+where a package compiles against declarations other than those packed with
+it).
 
 ## Repository layout
 
