@@ -525,7 +525,8 @@ async function deletionEvents(
       const base = { action, entityType, entityId: id };
       if (id === how.within?.id) itself = { ...base, details: { name } };
       else {
-        const details = how.within === null ? { name } : { name, with: how.within.name };
+        const details: AuditEntry["details"] = { name };
+        if (how.within !== null) details.with = how.within.name;
         events.push({ ...base, details });
       }
     }
