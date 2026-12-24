@@ -138,23 +138,11 @@ async function count(
   return row ? { ...row, leftMs: Number(row.leftMs) } : null;
 }
 
-async function countCall(services: Pick<Services, "db">, key: string): Promise<Counted> {
-  const counted = await count(services.db, key, { calls: 1, statements: 0 });
-  if (!counted) throw new Error("Counting a call returned nothing.");
-  return counted;
-}
-
-/**
- * Takes `statements` from a key's budget of `most` in a day, before they
- * run. The counter as it is after, or null when too few were left.
- */
-async function takeStatementsOf(
-  executor: Executor,
-  key: string,
-  most: number,
-  statements: number,
-): Promise<Counted | null> {
-  return statements > most ? null : count(executor, key, { calls: 0, statements }, most);
+/** A budget a call counts against: its counter's key, and whose it is as a refusal says it. */
+interface Purse {
+  key: string;
+  budget: AgentBudget;
+  whose: string;
 }
 
 /**
@@ -225,60 +213,61 @@ export async function takeCall(
   who: { tokenId: string; userId: string },
   readsData: boolean,
 ): Promise<CountedCall> {
-  const keys = { token: `token:${who.tokenId}`, person: `person:${who.userId}` };
-  const before = await readCounters(services, [keys.token, keys.person]);
-  for (const [key, budget, whose] of [
-    [keys.token, settings.tokenBudget, "This token's"],
-    [keys.person, settings.personBudget, "Your"],
-  ] as const) {
+  const purses: Purse[] = [
+    { key: `token:${who.tokenId}`, budget: settings.tokenBudget, whose: "This token's" },
+    { key: `person:${who.userId}`, budget: settings.personBudget, whose: "Your" },
+  ];
+  const before = await readCounters(
+    services,
+    purses.map(({ key }) => key),
+  );
+  for (const { key, budget, whose } of purses) {
     const counted = before.get(key);
     if (!counted || counted.ended) continue;
     const part = spent(counted, budget, readsData, true);
     if (part) throw new BudgetSpent(counted, whose, part);
   }
-  const token = await countCall(services, keys.token);
-  const tokenSpent = spent(token, settings.tokenBudget, readsData);
-  if (tokenSpent) throw new BudgetSpent(token, "This token's", tokenSpent);
-  const person = await countCall(services, keys.person);
-  const personSpent = spent(person, settings.personBudget, readsData);
-  if (personSpent) throw new BudgetSpent(person, "Your", personSpent);
+  /** Each budget's counter with this call in it, by key. */
+  const taken = new Map<string, Counted>();
+  for (const { key, budget, whose } of purses) {
+    const counted = await count(services.db, key, { calls: 1, statements: 0 });
+    if (!counted) throw new Error("Counting a call returned nothing.");
+    const part = spent(counted, budget, readsData);
+    if (part) throw new BudgetSpent(counted, whose, part);
+    taken.set(key, counted);
+  }
   let charged = false;
   return {
-    async takeStatements(count) {
-      if (count <= 0) return;
-      const budgets = [
-        [keys.token, settings.tokenBudget, "This token's"],
-        [keys.person, settings.personBudget, "Your"],
-      ] as const;
-      const refused = await transaction(services.db, async (tx) => {
-        for (const [key, budget, whose] of budgets) {
-          if (await takeStatementsOf(tx, key, budget.statements, count)) continue;
-          // Gives back what the token's took, with the transaction.
-          throw new TooFew(key, whose, budget.statements);
-        }
-        return null;
-      }).catch((error: unknown) => {
-        if (error instanceof TooFew) return error;
-        throw error;
-      });
-      if (!refused) return;
-      // Said with when its day ends and what is left, as the counter is now.
-      const now = (await readCounters(services, [refused.key])).get(refused.key);
-      const counted = now ?? (refused.key === keys.token ? token : person);
-      const left = refused.budget - (now?.ended ? 0 : counted.statements);
-      throw new BudgetSpent(
-        counted,
-        refused.whose,
-        "queries",
-        left > 0 ? { left, needed: count } : undefined,
-      );
+    async takeStatements(statements) {
+      if (statements <= 0) return;
+      try {
+        await transaction(services.db, async (tx) => {
+          for (const purse of purses) {
+            const most = purse.budget.statements;
+            const wanted = { calls: 0, statements };
+            if (statements <= most && (await count(tx, purse.key, wanted, most))) continue;
+            // Gives back what the token's took, with the transaction.
+            throw new TooFew(purse);
+          }
+        });
+      } catch (error) {
+        if (!(error instanceof TooFew)) throw error;
+        const { key, budget, whose } = error.purse;
+        // Said with when its day ends and what is left, as the counter is now.
+        const now = (await readCounters(services, [key])).get(key);
+        const counted = now ?? taken.get(key);
+        if (!counted) throw error;
+        const left = budget.statements - (now?.ended ? 0 : counted.statements);
+        const short = left > 0 ? { left, needed: statements } : undefined;
+        throw new BudgetSpent(counted, whose, "queries", short);
+      }
     },
     async charge(usage) {
       if (charged) return;
       charged = true;
       if (usage.rows === 0 && usage.bytes === 0 && usage.bytesRead === 0) return;
       try {
-        for (const counted of [token, person]) {
+        for (const counted of taken.values()) {
           await services.db
             .update(agentUsage)
             .set({
@@ -299,16 +288,11 @@ export async function takeCall(
 
 /** Ends the transaction taking statements, naming the budget that had too few left. */
 class TooFew extends Error {
-  readonly key: string;
-  readonly whose: string;
-  /** The statements the budget holds in a day. */
-  readonly budget: number;
+  readonly purse: Purse;
 
-  constructor(key: string, whose: string, budget: number) {
-    super(`The budget ${key} has too few statements left.`);
-    this.key = key;
-    this.whose = whose;
-    this.budget = budget;
+  constructor(purse: Purse) {
+    super(`The budget ${purse.key} has too few statements left.`);
+    this.purse = purse;
   }
 }
 
