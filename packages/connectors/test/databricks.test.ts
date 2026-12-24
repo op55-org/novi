@@ -434,7 +434,7 @@ describe("a Databricks result", () => {
     expect(asked.filter((host) => host === storage)).toHaveLength(3);
   });
 
-  it("holds each type's values exactly, however it arrives", async () => {
+  it("holds each type's values, and says which it cannot hold, however it arrives", async () => {
     standin.answer = () => everything;
     for (const results of ["storage", "workspace"]) {
       for (const stateLast of [false, true]) {
@@ -442,7 +442,7 @@ describe("a Databricks result", () => {
         const { rows, columns } = await rowsOf(await connect({ results }));
         expect(rows[0]).toEqual([
           "9223372036854775807",
-          "123456789012345678901234567890.12",
+          Number("123456789012345678901234567890.12"),
           null,
           true,
           Date.parse("2026-03-08"),
@@ -453,6 +453,7 @@ describe("a Databricks result", () => {
           "<3 bytes>",
         ]);
         expect(rows[1]).toEqual(rows[1]?.map(() => null));
+        expect(columns.map(({ lossy }) => lossy === true).indexOf(true)).toBe(1);
         expect(columns[2]?.nonFinite).toBe(true);
         expect(columns.map(({ databaseType }) => databaseType)).toEqual(
           everything.columns?.map(([, type]) => type),
