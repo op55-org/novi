@@ -8,6 +8,7 @@ import {
   hexbin,
   table,
 } from "herceg";
+import type { FieldRule } from "herceg/fields";
 import {
   axisTitle,
   baseOptions,
@@ -24,7 +25,7 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { amountsOf, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
+import { amountsOf, carriedAsDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf, labelOf, valueWriter } from "../../fields.ts";
 import { countKept, IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -262,7 +263,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
-      fields: input.fields,
+      fields: [...input.fields, ...drawn.rules],
       marks: drawn.marks,
       x: {
         ...axisTitle(settings.xTitle, context),
@@ -297,6 +298,8 @@ interface Columns {
 interface Drawn {
   marks: ChartMark[];
   info: MarkInfo;
+  /** How amounts are written, where that is not as their column's are. */
+  rules: FieldRule[];
 }
 
 /** What amounts are called: the measure's name, or "Rows". */
@@ -310,6 +313,12 @@ const ROWS = `${MARK}rows`;
 const X_TEXT = `${MARK}x text`;
 const Y_TEXT = `${MARK}y text`;
 const AMOUNT_TEXT = `${MARK}amount text`;
+
+/** Two edges in a column's format; as they are where its places write both alike. */
+function range(from: number, to: number, write: (value: number) => string): string {
+  const [low, high] = [write(from), write(to)];
+  return low === high ? `${from} – ${to}` : `${low} – ${high}`;
+}
 
 /** An end of the ramp so far off that every amount drawn takes the color at its start. */
 const FAINT = Number.MAX_VALUE;
@@ -347,7 +356,7 @@ function squares(
       starts.map((start) =>
         one
           ? `${write.label}: ${write.amount(start)}`
-          : `${write.label}: ${write.amount(start)} – ${write.amount(endOf(cut, start))}`,
+          : `${write.label}: ${range(start, endOf(cut, start), write.amount)}`,
       ),
     );
   };
@@ -355,6 +364,7 @@ function squares(
   const startsY = cells.map((cell) => cell.y);
   const label = amountLabel(input, value);
   const format = value === undefined ? undefined : formatOf(fields, value.name);
+  const texts = sums.map((sum) => writeDigits(sum, format, context.locale));
   const color = value?.name ?? ROWS;
   const data: HercegTable = table(
     {
@@ -365,7 +375,7 @@ function squares(
       [color]: amounts,
       [X_TEXT]: places(cuts.x, x, startsX),
       [Y_TEXT]: places(cuts.y, y, startsY),
-      [AMOUNT_TEXT]: category(sums.map((sum) => `${label}: ${writeDigits(sum, format, context.locale)}`)),
+      [AMOUNT_TEXT]: category(texts.map((text) => `${label}: ${text}`)),
     },
     { origin: input.table },
   );
@@ -422,8 +432,19 @@ function squares(
       ...(closed ? { closed: true as const } : {}),
     };
   };
+  // The scale's ends and the description write an amount no double holds by its digits.
+  const rules =
+    value !== undefined && carriedAsDigits(value)
+      ? [
+          {
+            match: value.name,
+            mappings: texts.map((text, at) => ({ value: amounts[at] ?? Number.NaN, text })),
+          },
+        ]
+      : [];
   return {
     marks,
+    rules,
     info: {
       table: data,
       members: cells.map((cell) => cell.rows),
@@ -477,6 +498,7 @@ function hexagons(
         label: amountLabel(input, value),
       }),
     ],
+    rules: [],
     info: {
       table: data,
       dimensions: [x.name, y.name],
