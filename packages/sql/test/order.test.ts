@@ -6,6 +6,7 @@ import { compile } from "../src/index.ts";
 import { type EngineDescriptor, storedNonFinite } from "./engines/descriptor.ts";
 import { type Engine, expectAgreed, forEachEngine, run, tidy, type Value } from "./engines.ts";
 import { DATASOURCE, schemaOf } from "./fixtures.ts";
+import { limitsWhole, limitText } from "./row-limit.ts";
 
 /**
  * Which rows a limit takes. Where a stage is sorted, the order is complete
@@ -216,10 +217,18 @@ forEachEngine(({ engines, it }) => {
     it("are taken in the order a table is read in for nothing, where it has one, else in none", async () => {
       for (const engine of engines) {
         const { text, rows } = await on(engine, "keyed", [{ fields: [col("id")], limit: 2 }]);
-        expect(text, engine.name).toMatch(/LIMIT 2$/);
+        expect(limitsWhole(engine.dialect, text, 2), `${engine.name}: ${text}`).toBe(true);
         if (keyIsFree(engine)) {
           // Only the key, as stored and ascending as the engine reads it: no other key.
-          expect(text, engine.name).toMatch(/ORDER BY [^,\n]*id\W* ASC\nLIMIT 2$/);
+          const { tail } = limitText(engine.dialect, 2, { ordered: true });
+          const order = tail === "" ? text : text.slice(0, -tail.length).trimEnd();
+          // Where a select sorts by an output of its input alone, that output is the key as stored.
+          const output = engine.dialect.orderByInputs === "always" ? /\.(\w+) ASC$/.exec(order) : null;
+          if (output === null) expect(order, engine.name).toMatch(/ORDER BY [^,\n]*id\W* ASC$/);
+          else {
+            expect(order, engine.name).toMatch(/ORDER BY \w+\.\w+ ASC$/);
+            expect(order, engine.name).toMatch(new RegExp(`\\.\\W?id\\W? AS ${output[1]}\\b`));
+          }
           expect(rows, engine.name).toEqual([[1], [2]]);
         } else {
           expect(text, engine.name).not.toMatch(/ORDER BY/);

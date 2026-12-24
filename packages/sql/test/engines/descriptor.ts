@@ -58,7 +58,9 @@ export interface EngineDescriptor {
     /** A column whose own collation ignores case. */
     folded?: string;
     /** SQL types available for the other families of values. */
-    other?: Partial<Record<"date" | "time" | "binary" | "unknown" | "json", string>>;
+    other?: Partial<
+      Record<"date" | "time" | "datetime" | "binary" | "unknown" | "json", string>
+    >;
     /** Names in textTypes which have an exact comparison besides a UUID's. */
     strings?: string[];
     /** Widths too large to promote alongside another whole number. */
@@ -428,6 +430,11 @@ export interface Differences {
    */
   roundsShown?: { significant: number; why: string } | undefined;
   /**
+   * Why its tables hold no double nearer zero than the smallest normal one
+   * (2^-1022), where they do not: a result nearer zero is zero.
+   */
+  normalDoubles?: string | undefined;
+  /**
    * How the engine steps between two stored values for a median or a
    * percentile, where not as `a + f · (b - a)` at a position between them:
    * `weighted`, as `a · (1 - f) + b · f`, which leaves the range only where
@@ -462,6 +469,12 @@ export interface Differences {
    * case by those tables matches `letters`, and no other; with why.
    */
   caseDiffers?: { letters: RegExp; why: string } | undefined;
+  /**
+   * The most moves of a time in a zone, each of the one before, a question
+   * may hold where the engine's planner copies each into its uses
+   * (`Dialect.mergesSubqueries`) and it is not three; with why.
+   */
+  longestMove?: { moves: number; why: string } | undefined;
   /**
    * How the engine differs from what the cost test (`cost.test.ts`) holds
    * a question to, by the question's name.

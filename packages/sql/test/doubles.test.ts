@@ -95,6 +95,17 @@ function ieee(value: number): number | null {
   return value === 0 ? 0 : value;
 }
 
+/** Doubles nearer zero than this are not normal, and some engines hold none (`Differences.normalDoubles`). */
+const SMALLEST_NORMAL = 2 ** -1022;
+const isNormal = (value: number | null): boolean =>
+  value === null || value === 0 || !(Math.abs(value) < SMALLEST_NORMAL);
+/** Whether an engine's tables hold every one of `values`. */
+const holds = (engine: Engine, ...values: (number | null)[]): boolean =>
+  engine.descriptor.differences.normalDoubles === undefined || values.every(isNormal);
+/** `ieee` as the engine holds the answer: zero for one nearer zero than it holds. */
+const ieeeOn = (engine: Engine, value: number): number | null =>
+  holds(engine, value) ? ieee(value) : 0;
+
 const OPERATIONS: [string, (a: number, b: number) => number][] = [
   ["+", (a, b) => a + b],
   ["-", (a, b) => a - b],
@@ -346,11 +357,15 @@ forEachEngine(({ engines, it }) => {
           ["a", x],
           ["b", x],
         ],
-        PAIRS.map(([a, b], index): SqlParam[] => [index + 1, a, b]),
+        PAIRS.map(([a, b], index): SqlParam[] => [index + 1, a, b]).filter(([, a, b]) =>
+          holds(engine, a as number, b as number),
+        ),
       );
       const rows: SqlParam[][] = [];
       GROUPS.forEach((values, group) => {
-        for (const value of values) rows.push([rows.length + 1, group, value]);
+        for (const value of values) {
+          if (holds(engine, value)) rows.push([rows.length + 1, group, value]);
+        }
       });
       await engine.create(
         "summed",
@@ -369,7 +384,9 @@ forEachEngine(({ engines, it }) => {
           ["e", x],
           ["x", x],
         ],
-        POWERS.map(([b, e, argument], index): SqlParam[] => [index + 1, b, e, argument]),
+        POWERS.map(([b, e, argument], index): SqlParam[] => [index + 1, b, e, argument]).filter(
+          ([, b]) => holds(engine, b as number),
+        ),
       );
     }
   });
@@ -451,25 +468,31 @@ forEachEngine(({ engines, it }) => {
   }
 
   /** IEEE 754's answer for a chain, as Novi gives it: missing from the first step that is. */
-  function chained(steps: readonly string[], a: number, b: number): number | null {
+  function chained(
+    engine: Engine,
+    steps: readonly string[],
+    a: number,
+    b: number,
+  ): number | null {
     let value: number | null = a;
     for (const [step, name] of steps.entries()) {
       const operation = OPERATIONS.find(([op]) => op === name)?.[1];
       if (value === null || operation === undefined) return null;
-      value = ieee(operation(value, step % 2 === 0 ? b : a));
+      value = ieeeOn(engine, operation(value, step % 2 === 0 ? b : a));
     }
     return value;
   }
 
   /** The pairs whose answer differs from IEEE 754's (as Novi gives it), by id. */
   function differing(
+    engine: Engine,
     rows: Value[][],
     want: (pair: [number, number]) => number | null,
     ids?: ReadonlySet<number>,
   ): unknown[] {
     const got = new Map(rows.map((row) => [Number(row[0]), answer(row[1] ?? null)]));
     return PAIRS.flatMap(([a, b], index) => {
-      if (ids !== undefined && !ids.has(index + 1)) return [];
+      if (!holds(engine, a, b) || (ids !== undefined && !ids.has(index + 1))) return [];
       const expected = want([a, b]);
       const found = got.get(index + 1) ?? null;
       return Object.is(found, expected) ? [] : [{ a, b, want: expected, got: found }];
@@ -493,7 +516,7 @@ forEachEngine(({ engines, it }) => {
           if (engine.dialect.overflow === "infinity") {
             // IEEE 754's answer, with a result past the range missing.
             const rows = await rowsOf(engine, "pairs", perRow(expr));
-            const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
+            const differ = differing(engine, rows, ([a, b]) => ieeeOn(engine, operation(a, b)));
             expect({ engine: engine.name, name, differ }).toEqual({
               engine: engine.name,
               name,
@@ -503,13 +526,15 @@ forEachEngine(({ engines, it }) => {
           }
           // In range, IEEE 754's answer; past it, the question fails with one message.
           const inRange = new Set(
-            PAIRS.flatMap(([a, b], index) => (leaves(a, b, operation) ? [] : [index + 1])),
+            PAIRS.flatMap(([a, b], index) =>
+              leaves(a, b, operation) || !holds(engine, a, b, operation(a, b)) ? [] : [index + 1],
+            ),
           );
           const rows = await rowsOf(engine, "pairs", {
             ...perRow(expr),
             filters: [call("in", [col("id"), ...[...inRange].map((id) => lit(id))])],
           });
-          const differ = differing(rows, ([a, b]) => ieee(operation(a, b)), inRange);
+          const differ = differing(engine, rows, ([a, b]) => ieee(operation(a, b)), inRange);
           expect({ engine: engine.name, name, differ }).toEqual({
             engine: engine.name,
             name,
@@ -517,7 +542,7 @@ forEachEngine(({ engines, it }) => {
           });
           const failing: unknown[] = [];
           for (const [index, [a, b]] of PAIRS.entries()) {
-            if (inRange.has(index + 1)) continue;
+            if (inRange.has(index + 1) || !holds(engine, a, b)) continue;
             const outcome = await outcomeOf(engine, "pairs", {
               ...perRow(expr),
               filters: [call("=", [col("id"), lit(index + 1)])],
@@ -542,7 +567,7 @@ forEachEngine(({ engines, it }) => {
       for (const engine of engines) {
         for (const [name, operation] of OPERATIONS) {
           const rows = await rowsOf(engine, "pairs", perGroup(call(name, [col("a"), col("b")])));
-          const differ = differing(rows, ([a, b]) => ieee(operation(a, b)));
+          const differ = differing(engine, rows, ([a, b]) => ieeeOn(engine, operation(a, b)));
           expect({ engine: engine.name, name, differ }).toEqual({
             engine: engine.name,
             name,
@@ -566,7 +591,7 @@ forEachEngine(({ engines, it }) => {
             continue;
           }
           const grouped = await rowsOf(engine, "pairs", perGroup(chain(steps)));
-          const differ = differing(grouped, ([a, b]) => chained(steps, a, b));
+          const differ = differing(engine, grouped, ([a, b]) => chained(engine, steps, a, b));
           expect({ engine: engine.name, steps, differ }).toEqual({
             engine: engine.name,
             steps,
@@ -575,7 +600,7 @@ forEachEngine(({ engines, it }) => {
           // For each row, where the engine holds infinity: missing from the step past the range.
           if (engine.dialect.overflow !== "infinity") continue;
           const rows = await rowsOf(engine, "pairs", perRow(chain(steps)));
-          const each = differing(rows, ([a, b]) => chained(steps, a, b));
+          const each = differing(engine, rows, ([a, b]) => chained(engine, steps, a, b));
           expect({ engine: engine.name, steps, each }).toEqual({
             engine: engine.name,
             steps,
@@ -597,7 +622,10 @@ forEachEngine(({ engines, it }) => {
             ],
           });
           (["sum", "avg"] as const).forEach((name, index) => {
-            const want = expected(values, name === "avg");
+            const held = values.filter((value) => holds(engine, value));
+            const want = expected(held, name === "avg");
+            // Each addition may give zero for a total nearer zero than the engine holds.
+            if (!holds(engine, Number.MIN_VALUE)) want.bound += SMALLEST_NORMAL * held.length;
             const got = Array.isArray(outcome)
               ? answer(outcome[0]?.[index] ?? null)
               : { failed: outcome };
@@ -618,14 +646,23 @@ forEachEngine(({ engines, it }) => {
           fields: [col("id"), { type: "custom", name: "p" }, { type: "custom", name: "ex" }],
           orderBy: [{ by: col("id"), direction: "asc" }],
         });
+        const byId = new Map(rows.map((row) => [Number(row[0]), row]));
+        // A result nearer zero than the engine holds is zero, or the least it holds.
+        const near = (got: number | null, want: number): boolean =>
+          closeTo(got, want) ||
+          (!holds(engine, want) && got !== null && Math.abs(got) <= SMALLEST_NORMAL) ||
+          (!holds(engine, Number.MIN_VALUE) &&
+            got === 0 &&
+            Math.abs(want) <= SMALLEST_NORMAL * (1 + 2 ** -40));
         const differ = POWERS.flatMap(([b, e, argument], index) => {
-          const row = rows[index] ?? [];
+          if (!holds(engine, b)) return [];
+          const row = byId.get(index + 1) ?? [];
           const [power, exponential] = [row[1] ?? null, row[2] ?? null].map((value) =>
             value === null ? null : Number(value),
           ) as [number | null, number | null];
           return [
-            ...(closeTo(power, b ** e) ? [] : [{ b, e, want: b ** e, got: power }]),
-            ...(closeTo(exponential, Math.exp(argument))
+            ...(near(power, b ** e) ? [] : [{ b, e, want: b ** e, got: power }]),
+            ...(near(exponential, Math.exp(argument))
               ? []
               : [{ argument, want: Math.exp(argument), got: exponential }]),
           ];

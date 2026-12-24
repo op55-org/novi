@@ -44,6 +44,7 @@ import {
   type Value,
 } from "./engines.ts";
 import { DATASOURCE, nativeTable, schemaOf } from "./fixtures.ts";
+import { limitText } from "./row-limit.ts";
 
 /**
  * Windows of a question's rows (`windowQuery`), read a window at a time
@@ -1545,7 +1546,8 @@ forEachDialect(({ dialect }) => {
       questions: { [VIEW_SOURCE]: { type: "structured", resolved: question } },
     });
     const text = compiled.request.text;
-    expect(text).toMatch(/LIMIT 51 OFFSET 4\s*$/);
+    const { tail } = limitText(dialect, 51, { skip: 4, ordered: true });
+    expect(text.trimEnd().endsWith(tail), text).toBe(true);
     // The place's values are bound, never written.
     expect(text).not.toMatch(/1\.5/);
     // Some drivers are given a double as its text.
