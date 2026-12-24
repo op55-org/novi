@@ -12,7 +12,7 @@ import { join, once, raw, type Sql, sql, tableParam } from "../sql.ts";
  * (`clockChanges`), and writes them into the statement as a function of
  * time that changes in steps.
  *
- * Four functions are needed, each a number of seconds to add to a
+ * Six functions are needed, each a number of seconds to add to a
  * `datetime2` (`Steps`):
  *
  * | Of | Gives |
@@ -21,12 +21,16 @@ import { join, once, raw, type Sql, sql, tableParam } from "../sql.ts";
  * | a reading of the zone's clock | the offset it is read with: one shown twice as its first occurrence, one skipped with the offset before the change |
  * | a reading of the zone's clock | how far a skipped reading moves to be one the clock shows; 0 for any other |
  * | a reading of the zone's clock | how far another zone's clock is from it at the instant it stands for |
+ * | a bucket's first reading | the offset that gives the bucket's first moment, and how far that moment's own reading is from it |
  *
  * A zone that changed its clock a few times is written as a `CASE` over the
  * changes. One that changes them every year has hundreds, so they are
- * written as digits, a fixed number for each year, bound as text of at
- * most `TABLE_LIMIT` characters: the statement picks a year's digits out by
- * the year, and compares with the changes of that year alone.
+ * written as bytes, bound as one value of at most `TABLE_LIMIT`: a fixed
+ * number for each slot of so many months (`Run`), few enough that a slot
+ * holds one change. The statement picks a slot's bytes out by the month,
+ * and compares with that change alone. Where SQL Server copies a value into
+ * each place that reads it, a lookup read by the next grows by the places a
+ * lookup reads its time in, so the layout keeps those few.
  *
  * Times from 2100-01-01 UTC on read as missing in every zone but UTC
  * (`ZONES_END`): the table ends there. A time in the first two days of year
@@ -43,7 +47,7 @@ export const ZONES_END = CLOCK_CHANGES_SPAN[1];
 const TABLE_EPOCH = CLOCK_CHANGES_SPAN[0];
 const EPOCH_TEXT = "'18000101'";
 
-/** The most characters a table has: what a `varchar` holds without becoming a large object. */
+/** The most bytes a table has: what a `varbinary` holds without becoming a large object. */
 const TABLE_LIMIT = 8_000;
 
 /** A zone written as a `CASE` over its changes, rather than a table, has at most this many. */
@@ -98,6 +102,53 @@ export function skippedBy(zone: string): Steps {
   return { first: 0, steps, end: readingsEnd(zone) };
 }
 
+const HOUR = 3_600_000;
+
+/**
+ * The readings a bucket may start at that `zone` skips, though the bucket
+ * holds readings after the change: the midnights within each change, and
+ * the start of the hour it ends in. Each with the change and where its
+ * clock goes on from, all as epoch milliseconds.
+ */
+function skippedLabels(zone: string): { label: number; at: number; resumes: number }[] {
+  return clockChanges(zone).flatMap(({ at, before, after }) => {
+    const [stops, resumes] = [at + before, at + after];
+    const labels = new Set<number>();
+    for (let day = Math.ceil(stops / DAY) * DAY; day < resumes; day += DAY) labels.add(day);
+    labels.add(Math.floor(resumes / HOUR) * HOUR);
+    return [...labels]
+      .filter((label) => label >= stops && label < resumes)
+      .sort((a, b) => a - b)
+      .map((label) => ({ label, at, resumes }));
+  });
+}
+
+/** The offset that takes a bucket's first reading to its first moment: a skipped one to the change. */
+export function bucketOffsets(zone: string): Steps {
+  const read = offsetsRead(zone);
+  const labels = skippedLabels(zone);
+  if (labels.length === 0) return read;
+  const steps = [
+    ...read.steps,
+    ...labels.map(({ label, at }) => ({ at: label, seconds: (label - at) / 1000 })),
+  ].sort((a, b) => a.at - b.at);
+  return { ...read, steps };
+}
+
+/** How far a bucket's first reading moves to be the one its first moment shows. */
+export function bucketSkips(zone: string): Steps {
+  const steps = skippedLabels(zone).flatMap(({ label, resumes }) => [
+    { at: label, seconds: (resumes - label) / 1000 },
+    { at: resumes, seconds: 0 },
+  ]);
+  // Two labels in one change: only the last goes on to the reading after it.
+  return {
+    first: 0,
+    steps: steps.sort((a, b) => a.at - b.at).filter((step, i) => step.at !== steps[i + 1]?.at),
+    end: readingsEnd(zone),
+  };
+}
+
 /**
  * How far the clock of `to` is from a reading of `from`'s clock, at the
  * instant that reading stands for: a skipped reading moves past the change
@@ -130,33 +181,42 @@ export function shiftsBetween(from: string, to: string): Steps {
 }
 
 /**
- * A run of years whose steps are written the same way: `most` steps for
- * each year, as `digits`; or, with none, the one value they all have.
+ * A run of years whose steps are written the same way: in slots of `months`
+ * months from its first January, each with at most `most` steps; or, with
+ * none, the one value they all have.
+ *
+ * A slot's bytes are the value it starts with, then the time of each of
+ * its steps, each but the last with its value: after its last step a slot
+ * has the value the next one starts with, which follows it.
  */
 interface Run {
   from: number;
+  months: number;
   most: number;
-  digits: string;
+  /** The bytes, two hexadecimal digits each. */
+  bytes: string;
   seconds: number;
 }
 
-/** Steps as digits, and how a statement reads them. */
+/** Steps as bytes, and how a statement reads them. */
 export interface StepTable {
   /** What is subtracted from every number of seconds in the table, so none is negative. */
   bias: number;
+  /** The bytes of a number of seconds. */
+  width: number;
   runs: readonly Run[];
 }
 
-/** Digits of a number of seconds (less the bias), and of a step's time, in a table. */
-const SECONDS_DIGITS = 6;
-const AT_DIGITS = 10;
-const STEP_DIGITS = AT_DIGITS + SECONDS_DIGITS;
-/** Digits of a year whose steps are at most `most`: the value it starts with, then each step's time and value. */
-const yearDigits = (most: number): number => SECONDS_DIGITS + most * STEP_DIGITS;
-/** The time of a step a year has no use for: later than any time. */
-const NO_STEP = "9".repeat(AT_DIGITS);
-/** What another run costs a statement, in digits of a table: its test, and its own reading of its digits. */
-const RUN_COST = 1_500;
+/** Bytes of a step's time, in seconds since `TABLE_EPOCH`. */
+const AT_BYTES = 5;
+/** The time of a step a slot has no use for: later than any time. */
+const NO_STEP = "ff".repeat(AT_BYTES);
+/** The lengths a slot may have, in months. */
+const SLOTS = [12, 6, 4, 3, 2, 1] as const;
+/** What each place a statement reads its time in costs, in bytes of a table. */
+const READ_COST = 1_000;
+/** The places a run of at most `most` steps a slot reads its time in: its test, each comparison, time, and value. */
+const reads = (most: number): number => (most === 0 ? 1 : 2 + 3 * most);
 
 const yearOf = (at: number): number => new Date(at).getUTCFullYear();
 
@@ -164,64 +224,83 @@ const yearOf = (at: number): number => new Date(at).getUTCFullYear();
 export function stepTable(steps: Steps): StepTable {
   const values = [steps.first, ...steps.steps.map((step) => step.seconds)];
   const bias = Math.min(...values);
-  const digits = (value: number, width: number): string => {
-    const text = String(value);
-    if (!Number.isInteger(value) || value < 0 || text.length > width) {
-      throw new Error(`A zone's table cannot hold ${value} in ${width} digits.`);
+  const bytes = (value: number, count: number): string => {
+    const text = value.toString(16);
+    if (!Number.isInteger(value) || value < 0 || text.length > count * 2) {
+      throw new Error(`A zone's table cannot hold ${value} in ${count} bytes.`);
     }
-    return text.padStart(width, "0");
+    return text.padStart(count * 2, "0");
   };
-  const byYear = new Map<number, { at: number; seconds: number }[]>();
-  for (const step of steps.steps) {
-    const year = yearOf(step.at);
-    byYear.set(year, [...(byYear.get(year) ?? []), step]);
-  }
+  // A zone that never crossed the date line moves its clock by less than 18 hours.
+  const width = Math.max(...values) - bias < 2 ** 16 ? 2 : 3;
   const first = yearOf((steps.steps[0] as { at: number }).at);
-  const last = Math.max(...byYear.keys());
+  const last = yearOf((steps.steps.at(-1) as { at: number }).at);
   const count = last - first + 1;
-  const stepsIn = (index: number) => byYear.get(first + index)?.length ?? 0;
+  /** The steps of each month, counted from the first January. */
+  const byMonth: { at: number; seconds: number }[][] = Array.from({ length: count * 12 }, () => []);
+  for (const step of steps.steps) {
+    const date = new Date(step.at);
+    byMonth[(date.getUTCFullYear() - first) * 12 + date.getUTCMonth()]?.push(step);
+  }
+  const slot = (from: number, months: number) => byMonth.slice(from, from + months).flat();
+  /** The most steps a slot of each length has, for each year. */
+  const mostIn = SLOTS.map((months) =>
+    Array.from({ length: count }, (_, year) => {
+      let most = 0;
+      for (let from = year * 12; from < year * 12 + 12; from += months) {
+        most = Math.max(most, slot(from, months).length);
+      }
+      return most;
+    }),
+  );
   // The cheapest way to cut the years into runs: `best[i]` for the first `i` years.
-  const best: { cost: number; from: number; most: number }[] = [{ cost: 0, from: 0, most: 0 }];
+  interface Cut {
+    cost: number;
+    from: number;
+    months: number;
+    most: number;
+  }
+  const best: Cut[] = [{ cost: 0, from: 0, months: 12, most: 0 }];
   for (let end = 1; end <= count; end++) {
-    let most = 0;
-    let chosen = { cost: Number.POSITIVE_INFINITY, from: 0, most: 0 };
-    for (let from = end - 1; from >= 0; from--) {
-      most = Math.max(most, stepsIn(from));
-      const own = most === 0 ? 0 : (end - from) * yearDigits(most);
-      if (own > TABLE_LIMIT) break;
-      const cost = (best[from] as { cost: number }).cost + own + RUN_COST;
-      if (cost < chosen.cost) chosen = { cost, from, most };
-    }
+    let chosen: Cut = { cost: Number.POSITIVE_INFINITY, from: 0, months: 12, most: 0 };
+    SLOTS.forEach((months, index) => {
+      let most = 0;
+      for (let from = end - 1; from >= 0; from--) {
+        most = Math.max(most, mostIn[index]?.[from] ?? 0);
+        const slots = ((end - from) * 12) / months;
+        const own = most === 0 ? 0 : slots * most * (AT_BYTES + width) + width;
+        if (own > TABLE_LIMIT) break;
+        const cost = (best[from] as Cut).cost + own + reads(most) * READ_COST;
+        if (cost < chosen.cost) chosen = { cost, from, months, most };
+      }
+    });
     best.push(chosen);
   }
-  const cuts: { from: number; to: number; most: number }[] = [];
+  const cuts: (Cut & { to: number })[] = [];
   for (let end = count; end > 0; ) {
-    const cut = best[end] as { from: number; most: number };
-    cuts.unshift({ from: cut.from, to: end - 1, most: cut.most });
+    const cut = best[end] as Cut;
+    cuts.unshift({ ...cut, to: end });
     end = cut.from;
   }
   let current = steps.first;
-  const runs = cuts.map((cut): Run => {
-    const from = first + cut.from;
+  const runs = cuts.map(({ from, to, months, most }): Run => {
     const starts = current;
     let text = "";
-    for (let year = from; cut.most > 0 && year <= first + cut.to; year++) {
-      text += digits(current - bias, SECONDS_DIGITS);
-      const own = byYear.get(year) ?? [];
-      for (let index = 0; index < cut.most; index++) {
+    for (let month = from * 12; most > 0 && month < to * 12; month += months) {
+      const own = slot(month, months);
+      text += bytes(current - bias, width);
+      for (let index = 0; index < most; index++) {
         const step = own[index];
-        text +=
-          step === undefined
-            ? NO_STEP + digits(0, SECONDS_DIGITS)
-            : digits((step.at - TABLE_EPOCH) / 1000, AT_DIGITS) +
-              digits(step.seconds - bias, SECONDS_DIGITS);
+        text += step === undefined ? NO_STEP : bytes((step.at - TABLE_EPOCH) / 1000, AT_BYTES);
         if (step !== undefined) current = step.seconds;
+        if (index < most - 1) text += bytes(current - bias, width);
       }
     }
-    return { from, most: cut.most, digits: text, seconds: starts };
+    if (most > 0) text += bytes(current - bias, width);
+    return { from: first + from, months, most, bytes: text, seconds: starts };
   });
-  runs.push({ from: last + 1, most: 0, digits: "", seconds: current });
-  return { bias, runs };
+  runs.push({ from: last + 1, months: 12, most: 0, bytes: "", seconds: current });
+  return { bias, width, runs };
 }
 
 const number = (value: number): Sql => raw(String(value));
@@ -255,19 +334,22 @@ export function secondsAt(steps: Steps, time: Sql): Sql {
   const biased = (value: number) => number(value - table.bias);
   const read = (run: Run): Sql => {
     if (run.most === 0) return biased(run.seconds);
-    const width = yearDigits(run.most);
-    const digits = tableParam(run.digits, "zone");
-    // Characters count from 1, and years from the run's first.
-    const part = (offset: number, length: number, type: "int" | "bigint") =>
-      sql`CAST(SUBSTRING(${digits}, YEAR(${time}) * ${number(width)} - ${number(run.from * width - offset - 1)}, ${number(length)}) AS ${raw(type)})`;
+    const stride = AT_BYTES + table.width;
+    const length = run.most * stride;
+    const bytes = tableParam(run.bytes, "zone");
+    const place = sql`DATEDIFF(month, ${raw(EPOCH_TEXT)}, ${time}) / ${number(run.months)} * ${number(length)}`;
+    // Bytes count from 1, and slots from the run's first January.
+    const start = (((run.from - yearOf(TABLE_EPOCH)) * 12) / run.months) * length;
+    const part = (offset: number, count: number, type: "int" | "bigint") =>
+      sql`CAST(SUBSTRING(${bytes}, ${place} - ${number(start - offset - 1)}, ${number(count)}) AS ${raw(type)})`;
     const cases: Sql[] = [];
     for (let index = run.most - 1; index >= 0; index--) {
-      const offset = SECONDS_DIGITS + index * STEP_DIGITS;
+      const offset = table.width + index * stride;
       cases.push(
-        sql`WHEN ${seconds} >= ${part(offset, AT_DIGITS, "bigint")} THEN ${part(offset + AT_DIGITS, SECONDS_DIGITS, "int")}`,
+        sql`WHEN ${seconds} >= ${part(offset, AT_BYTES, "bigint")} THEN ${part(offset + AT_BYTES, table.width, "int")}`,
       );
     }
-    return sql`(CASE ${join(cases, " ")} ELSE ${part(0, SECONDS_DIGITS, "int")} END)`;
+    return sql`(CASE ${join(cases, " ")} ELSE ${part(0, table.width, "int")} END)`;
   };
   const cases = [...table.runs]
     .reverse()
@@ -285,15 +367,23 @@ interface ZoneSteps {
   offsets: Steps;
   read: Steps;
   skipped: Steps;
+  bucketOffsets: Steps;
+  bucketSkips: Steps;
 }
 
 const known = new Map<string, ZoneSteps>();
 
-/** `zone`'s functions of time (`offsetsAt`, `offsetsRead`, `skippedBy`), worked out once. */
+/** `zone`'s functions of time, worked out once. */
 export function zoneSteps(zone: string): ZoneSteps {
   const found = known.get(zone);
   if (found !== undefined) return found;
-  const steps = { offsets: offsetsAt(zone), read: offsetsRead(zone), skipped: skippedBy(zone) };
+  const steps = {
+    offsets: offsetsAt(zone),
+    read: offsetsRead(zone),
+    skipped: skippedBy(zone),
+    bucketOffsets: bucketOffsets(zone),
+    bucketSkips: bucketSkips(zone),
+  };
   known.set(zone, steps);
   return steps;
 }

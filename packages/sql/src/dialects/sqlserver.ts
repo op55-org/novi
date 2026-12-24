@@ -333,13 +333,15 @@ const inDoubles =
     });
 
 /**
- * A double from 0.0001 up to 10^15 as a decimal of its 15 significant
- * digits. SQL Server reads a `float` as a decimal of 17 digits, which is
- * not the shortest text that names it (0.1 is 0.10000000000000001), so it
- * is rounded to as many places as leave 15, by its magnitude.
+ * A double as a decimal of its 15 significant digits, `places` of the
+ * decimal's 38 after the point: with 18, a double from 0.0001 up to 10^15;
+ * with 30, one nearer zero, down to 10^-15. SQL Server reads a `float` as a
+ * decimal of 17 digits, which is not the shortest text that names it (0.1
+ * is 0.10000000000000001), so it is rounded to as many places as leave 15,
+ * by its magnitude.
  */
-const fifteenDigits = (value: Sql): Sql =>
-  sql`ROUND(CAST(${value} AS decimal(38, 18)), 14 - CAST(FLOOR(LOG10(ABS(${value}))) AS int))`;
+const fifteenDigits = (value: Sql, places: 18 | 30 = 18): Sql =>
+  sql`ROUND(CAST(${value} AS decimal(38, ${raw(String(places))})), 14 - CAST(FLOOR(LOG10(ABS(${value}))) AS int))`;
 
 /** Whether a double is written without an exponent, and rounded as it is written. */
 const ordinary = (value: Sql): Sql => sql`ABS(${value}) >= 0.0001 AND ABS(${value}) < 1e15`;
@@ -359,12 +361,15 @@ const round: FunctionWriter = (context) => {
   let rounded: Sql;
   if (value.type === "float") {
     const x = asDouble(value);
-    // A double of 1e15 or more has no digit after the point that 15 significant ones would keep.
-    const large =
+    const cut = (decimal: Sql) => sql`CAST(ROUND(${decimal}, ${digits}) AS float)`;
+    // The reference says nothing of how ROUND rounds a float, so none is given to it. No place
+    // is asked for past the tenth; 1e15 has no digit after the point that 15 significant ones
+    // would keep; and 1e27 none that ten places before it would change by their digits.
+    rounded = sql`(CASE WHEN ABS(${x}) < 1e-11 THEN 0e0 WHEN ABS(${x}) < 0.0001 THEN ${cut(fifteenDigits(x, 30))} WHEN ABS(${x}) < 1e15 THEN ${cut(fifteenDigits(x))}${
       places >= 0
-        ? sql`WHEN ABS(${x}) >= 1e15 THEN ${x}`
-        : sql`WHEN ABS(${x}) >= 1e27 THEN ${x}`;
-    rounded = sql`(CASE WHEN ${ordinary(x)} THEN CAST(ROUND(${fifteenDigits(x)}, ${digits}) AS float) ${large} ELSE ROUND(${x}, ${digits}) END)`;
+        ? raw("")
+        : sql` WHEN ABS(${x}) < 1e27 THEN ${cut(sql`CAST(${x} AS decimal(38, 0))`)}`
+    } ELSE ${x} END)`;
   } else if (value.type === "integer") {
     rounded =
       places >= 0 ? wide(value) : sql`ROUND(CAST(${value.sql} AS decimal(20, 0)), ${digits})`;
@@ -629,6 +634,16 @@ const datetime2 = (value: Sql): Sql => sql`CAST(${value} AS datetime2(7))`;
 const DAY_ONE = raw("'00010101'");
 const EPOCH = raw("CAST('19700101' AS datetime2(7))");
 
+/** The words `DATEADD` and `DATEDIFF` take for a unit a question names. */
+const UNITS: Record<Exclude<TimeUnit, "week">, string> = {
+  minute: "minute",
+  hour: "hour",
+  day: "day",
+  month: "month",
+  quarter: "quarter",
+  year: "year",
+};
+
 /** Whole days since 0001-01-01, a Monday. */
 const days = (local: Sql): Sql => sql`DATEDIFF(day, ${DAY_ONE}, ${local})`;
 
@@ -640,8 +655,9 @@ const days = (local: Sql): Sql => sql`DATEDIFF(day, ${DAY_ONE}, ${local})`;
 function moved(time: Sql, amount: Sql, unit: "day" | "month"): Sql {
   const local = once(time);
   const last = unit === "day" ? LAST_DAY : 9_999 * 12 - 1;
-  const place = sql`(DATEDIFF(${raw(unit)}, ${DAY_ONE}, ${local}) + CAST(${amount} AS bigint))`;
-  return sql`(CASE WHEN ${place} BETWEEN 0 AND ${raw(String(last))} THEN DATEADD(${raw(unit)}, ${amount}, ${local}) END)`;
+  const part = word(UNITS, unit);
+  const place = sql`(DATEDIFF(${part}, ${DAY_ONE}, ${local}) + CAST(${amount} AS bigint))`;
+  return sql`(CASE WHEN ${place} BETWEEN 0 AND ${raw(String(last))} THEN DATEADD(${part}, ${amount}, ${local}) END)`;
 }
 
 const MINUTES_HELD = (LAST_DAY + 1) * 24 * 60 - 1;
@@ -661,6 +677,22 @@ function fromMicroseconds(value: Sql, unit: string, perUnit: number): Sql {
   );
   return sql`DATEADD(microsecond, ${micro} % 1000000, DATEADD(second, (${micro} / 1000000) % 86400, DATEADD(day, ${micro} / 86400000000, ${EPOCH})))`;
 }
+
+/**
+ * A column of whole seconds or milliseconds since 1970 likewise, in two
+ * parts that `DATEADD` takes: the days, and what is left of the last.
+ */
+function fromWhole(column: Sql, unit: "second" | "millisecond"): Sql {
+  const scale = unit === "second" ? 1000 : 1;
+  const [low, high] = DATETIME2_RANGE.map((at) => raw(String(Math.floor(at / scale))));
+  const day = raw(String(86_400_000 / scale));
+  const count = once(
+    sql`(CASE WHEN ${column} >= ${low as Sql} AND ${column} <= ${high as Sql} THEN CAST(${column} AS bigint) END)`,
+  );
+  return sql`DATEADD(${raw(unit)}, ${count} % ${day}, DATEADD(day, ${count} / ${day}, ${EPOCH}))`;
+}
+/** The types of whole numbers. */
+const WHOLE_TYPE = /^(?:tiny|small|big)?int$/i;
 
 const DAY_TEXT = `${D(4)}-${D(2)}-${D(2)}`;
 const MINUTE_TEXT = `${DAY_TEXT}[T ]${D(2)}:${D(2)}`;
@@ -791,8 +823,10 @@ function truncateLocal(local: Sql, unit: TimeUnit, weekStart: Sql): Sql {
       const start = once(sql`((${days(local)} + ${before}) / 7 * 7 - ${before})`);
       return sql`DATEADD(day, CASE WHEN ${start} < 0 THEN 0 ELSE ${start} END, ${FIRST_MOMENT})`;
     }
-    default:
-      return sql`DATEADD(${raw(unit)}, DATEDIFF(${raw(unit)}, ${DAY_ONE}, ${local}), ${FIRST_MOMENT})`;
+    default: {
+      const part = word(UNITS, unit);
+      return sql`DATEADD(${part}, DATEDIFF(${part}, ${DAY_ONE}, ${local}), ${FIRST_MOMENT})`;
+    }
   }
 }
 
@@ -811,6 +845,9 @@ const fromLocal = (local: Sql, zone: string): Sql =>
 
 const constantTime = (at: number): Sql =>
   raw(`CAST('${new Date(at).toISOString().slice(0, 19)}' AS datetime2(0))`);
+
+/** The UTC reading of a `datetimeoffset`, or of a `datetime2`, which is taken to be one. */
+const utcReading = (column: Sql): Sql => sql`CAST(SWITCHOFFSET(${column}, 0) AS datetime2(7))`;
 
 /**
  * How a stored column is read (`Dialect.storedRead`):
@@ -852,7 +889,7 @@ function storedRead(
         : { sql: sql`CAST(${column} AS date)`, column };
     case "datetime":
       if (OFFSET_TYPE.test(type)) {
-        return { sql: sql`CAST(SWITCHOFFSET(${column}, 0) AS datetime2(7))`, column };
+        return { sql: utcReading(column), column };
       }
       if (TICKS_TYPE.test(type)) return { sql: sql`CAST(${column} AS datetime2(3))`, column };
       if (MINUTES_TYPE.test(type)) return { sql: sql`CAST(${column} AS datetime2(0))`, column };
@@ -1056,7 +1093,11 @@ export const sqlserver: Dialect = {
     read(column, storage, context) {
       switch (storage) {
         case "instant":
-          return { sql: column, time: "instant" };
+          // A column whose type is not known may name its own offset, which either type has read here.
+          return {
+            sql: context.databaseType ? column : utcReading(column),
+            time: "instant",
+          };
         case "local":
           return { sql: column, time: "source-local" };
         case "date":
@@ -1070,9 +1111,19 @@ export const sqlserver: Dialect = {
           };
         }
         case "epoch-seconds":
-          return { sql: fromMicroseconds(column, ".999999", 1_000_000), time: "instant" };
+          return {
+            sql: WHOLE_TYPE.test(context.databaseType ?? "")
+              ? fromWhole(column, "second")
+              : fromMicroseconds(column, ".999999", 1_000_000),
+            time: "instant",
+          };
         case "epoch-ms":
-          return { sql: fromMicroseconds(column, ".999", 1_000), time: "instant" };
+          return {
+            sql: WHOLE_TYPE.test(context.databaseType ?? "")
+              ? fromWhole(column, "millisecond")
+              : fromMicroseconds(column, ".999", 1_000),
+            time: "instant",
+          };
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
@@ -1106,6 +1157,14 @@ export const sqlserver: Dialect = {
     fromLocal,
     shownLocal: (local, zone) => shifted(zoneSteps(zone).skipped, local),
     betweenZones: (local, from, to) => shifted(shiftSteps(from, to), local),
+    bucketStart: {
+      at: (label, zone) => shifted(zoneSteps(zone).bucketOffsets, label, true),
+      shown: (label, zone) => {
+        const { bucketSkips } = zoneSteps(zone);
+        // Most zones skip no bucket's first reading.
+        return bucketSkips.steps.length === 0 ? label : shifted(bucketSkips, label);
+      },
+    },
     dateToLocal: (date) => sql`CAST(${date} AS datetime2(0))`,
     localToDate: (local) => sql`CAST(${local} AS date)`,
     truncate: truncateLocal,
@@ -1159,11 +1218,16 @@ export const sqlserver: Dialect = {
     { baseType: "decimal", pattern: "(?:small)?money", group: "money" },
     { baseType: "boolean", pattern: "bit", group: "flag" },
     { baseType: "date", pattern: "date", group: "day" },
-    { baseType: "time", pattern: "time\\(\\d\\)", group: "time" },
-    { baseType: "datetime", pattern: "datetime2\\(\\d\\)", group: "local" },
-    { baseType: "datetime", pattern: "datetime", group: "ticks" },
-    { baseType: "datetime", pattern: "smalldatetime", group: "minutes" },
-    { baseType: "datetime", pattern: "datetimeoffset\\(\\d\\)", group: "instant" },
+    { baseType: "time", pattern: "time\\((\\d)\\)", group: "time", identical: true },
+    { baseType: "datetime", pattern: "datetime2\\((\\d)\\)", group: "local", identical: true },
+    // Whole minutes, and ticks of 1/300 of a second: a minute is one of them.
+    { baseType: "datetime", pattern: "(?:small)?datetime", group: "ticks" },
+    {
+      baseType: "datetime",
+      pattern: "datetimeoffset\\((\\d)\\)",
+      group: "instant",
+      identical: true,
+    },
     { baseType: "string", pattern: "uniqueidentifier", group: "uuid" },
     {
       baseType: "string",
@@ -1206,6 +1270,7 @@ export const sqlserver: Dialect = {
     // Names are the same under the database's collation, which mostly ignores case.
     key: (name) => name.toLowerCase(),
     uniqueRequired: true,
+    plainSubqueries: true,
     // The server describes a statement's columns without running it.
     describe: (text, dialect) => ({ ...render(text, dialect), describeOnly: true }),
   },

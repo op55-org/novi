@@ -1,0 +1,429 @@
+import { PGlite } from "@electric-sql/pglite";
+import { type ParamKind, type SqlParam, sqlserver } from "../../src/index.ts";
+import { LOUD_UUID, OWN_SCHEMA, UUIDS } from "./common.ts";
+import {
+  decimal,
+  type Engine,
+  type EngineDescriptor,
+  FLOAT32,
+  FLOAT64,
+  float,
+  int,
+} from "./descriptor.ts";
+import { PARSERS, postgresPlan } from "./postgres.ts";
+import { onPostgres, STAND_INS } from "./sqlserver-stand-ins.ts";
+
+/** A name quoted as T-SQL quotes one. */
+const name = (identifier: string): string => `[${identifier.replaceAll("]", "]]")}]`;
+
+/** Why SQL Server's cases run on PostgreSQL, where no server is named. */
+const STAND_IN =
+  "SQL Server runs on PostgreSQL (PGlite): its T-SQL is rewritten and its functions are stand-ins, so its results check the dialect's logic, not SQL Server's collations, types, planner, or limits. Set NOVI_TEST_SQLSERVER_URL to run on a server.";
+
+/** Runs a statement and gives its rows, and its columns' names. */
+interface Session {
+  query(
+    text: string,
+    values: readonly SqlParam[],
+    kinds?: readonly ParamKind[],
+  ): Promise<{ rows: unknown[][]; names: string[] }>;
+  close(): Promise<void>;
+}
+
+/** SQL Server's numbers for what PostgreSQL's codes say: a number or a time out of range, and a division by zero. */
+const ERROR_NUMBERS: Readonly<Record<string, number>> = { "22003": 8115, "22008": 517, "22012": 8134 };
+
+/** A stand-in's error, with the number SQL Server would give it. */
+function numbered(error: unknown): unknown {
+  const code = (error as { code?: unknown } | null)?.code;
+  const number = typeof code === "string" ? ERROR_NUMBERS[code] : undefined;
+  return number === undefined
+    ? error
+    : Object.assign(new Error(String((error as Error).message), { cause: error }), { number });
+}
+
+/** SQL Server on PGlite: the stand-ins created, and each statement rewritten as PostgreSQL's. */
+async function standIn(): Promise<Session> {
+  const db = new PGlite();
+  await db.exec("SET TIME ZONE 'UTC'");
+  await db.exec(STAND_INS);
+  return {
+    async query(text, values, kinds) {
+      const statement = onPostgres(text, values, kinds);
+      const result = await db
+        .query<unknown[]>(statement.text, statement.values as unknown[], {
+          rowMode: "array",
+          parsers: PARSERS,
+        })
+        .catch((error: unknown) => {
+          throw numbered(error);
+        });
+      return { rows: result.rows, names: result.fields.map((field) => field.name) };
+    },
+    close: () => db.close(),
+  };
+}
+
+/**
+ * A SQL Server, or an Azure SQL Database, signed in to by the address's
+ * user, who may create a schema and tables in its database:
+ * `mssql://user:password@host:1433/database`, with `?trust=1` for a server
+ * whose certificate no authority signed. Values are bound and read as the
+ * driver binds and reads them (`packages/connectors`,
+ * `drivers/sqlserver/values.ts`).
+ */
+async function server(address: string): Promise<Session> {
+  const { Connection, Request, TYPES } = await import("tedious");
+  const url = new URL(address);
+  const connection = new Connection({
+    server: url.hostname,
+    authentication: {
+      type: "default",
+      options: {
+        userName: decodeURIComponent(url.username),
+        password: decodeURIComponent(url.password),
+      },
+    },
+    options: {
+      port: Number(url.port || 1433),
+      database: decodeURIComponent(url.pathname.slice(1)) || "master",
+      encrypt: true,
+      trustServerCertificate: url.searchParams.has("trust"),
+      requestTimeout: 0,
+      useUTC: true,
+    },
+  });
+  await new Promise<void>((resolve, reject) => {
+    connection.connect((error) => (error ? reject(error) : resolve()));
+  });
+  const query: Session["query"] = (text, values, kinds) =>
+    new Promise((resolve, reject) => {
+      const rows: unknown[][] = [];
+      let names: string[] = [];
+      const request = new Request(text, (error) =>
+        error ? reject(error) : resolve({ rows, names }),
+      );
+      request.on("columnMetadata", (columns) => {
+        names = (columns as { colName: string }[]).map((column) => column.colName);
+      });
+      request.on("row", (cells: { value: unknown }[]) => {
+        rows.push(
+          cells.map(({ value }) =>
+            value instanceof Date ? value.toISOString().replace(/Z$/, "") : value,
+          ),
+        );
+      });
+      values.forEach((value, index) => {
+        const kind = kinds?.[index];
+        // A table of a zone's is bytes, as hexadecimal digits.
+        if (kind === "zone") {
+          request.addParameter(`p${index + 1}`, TYPES.VarBinary, Buffer.from(String(value), "hex"));
+          return;
+        }
+        const type =
+          typeof value === "boolean"
+            ? TYPES.Bit
+            : typeof value === "number"
+              ? Number.isInteger(value) && kind !== "number"
+                ? Math.abs(value) < 2 ** 31
+                  ? TYPES.Int
+                  : TYPES.BigInt
+                : TYPES.Float
+              : TYPES.NVarChar;
+        request.addParameter(`p${index + 1}`, type, value);
+      });
+      if (values.length === 0) connection.execSqlBatch(request);
+      else connection.execSql(request);
+    });
+  for (const [setting, value] of Object.entries(sqlserver.session.settings ?? {})) {
+    await query(`SET ${setting} ${String(value)}`, []);
+  }
+  return {
+    query,
+    close: () =>
+      new Promise((resolve) => {
+        connection.on("end", () => resolve());
+        connection.close();
+      }),
+  };
+}
+
+const ADDRESS = process.env.NOVI_TEST_SQLSERVER_URL;
+const LIVE = ADDRESS !== undefined && ADDRESS !== "";
+
+/** The types a table was made with, by its name: PostgreSQL's catalog names its own. */
+const declared = new Map<string, [string, string][]>();
+
+/**
+ * SQL Server, in a schema of this process's own that is dropped when it
+ * closes: a server when `NOVI_TEST_SQLSERVER_URL` names one, PGlite with
+ * stand-ins otherwise.
+ */
+async function open(): Promise<Engine> {
+  const session = LIVE ? await server(ADDRESS) : await standIn();
+  const schema = name(OWN_SCHEMA);
+  const tables = new Set<string>();
+  await session.query(`CREATE SCHEMA ${schema}`, []);
+  // ISO 8601 with an offset is read by each of its types of time; a column with no zone takes
+  // the reading alone.
+  const instant = /^(\d{4}-\d\d-\d\dT[0-9:.]+)Z$/;
+  return {
+    id: "sqlserver",
+    name: "sqlserver",
+    dialect: sqlserver,
+    descriptor: SQLSERVER,
+    standIn: LIVE ? undefined : STAND_IN,
+    inProcess: !LIVE,
+    async create(table, columns, rows) {
+      const full = `${schema}.${name(table)}`;
+      tables.add(full);
+      declared.set(table, columns);
+      await session.query(
+        `CREATE TABLE ${full} (${columns.map(([column, type]) => `${name(column)} ${type} NULL`).join(", ")})`,
+        [],
+      );
+      if (rows.length === 0) return;
+      const zoneless = columns.map(([, type]) => /^(?:datetime2?|smalldatetime)\b(?!offset)/i.test(type));
+      const values = rows.map((row) =>
+        row.map((value, index) =>
+          value === null || value === undefined
+            ? null
+            : zoneless[index] && typeof value === "string"
+              ? value.replace(instant, "$1")
+              : typeof value === "number"
+                ? String(value)
+                : value,
+        ),
+      );
+      // Each value as text its column's type reads; 2,098 values in a statement, 1,000 rows in a list.
+      const most = Math.min(1_000, Math.floor(2_000 / columns.length));
+      for (let from = 0; from < values.length; from += most) {
+        const part = values.slice(from, from + most);
+        const tuples = part.map(
+          (_, row) =>
+            `(${columns.map(([, type], index) => cell(type, row * columns.length + index + 1)).join(", ")})`,
+        );
+        await session.query(`INSERT INTO ${full} VALUES ${tuples.join(", ")}`, part.flat());
+      }
+    },
+    names: async (text, params = []) => (await session.query(text, params)).names,
+    raw: async (text, params, kinds) => (await session.query(text, params, kinds)).rows,
+    async close() {
+      if (LIVE) {
+        for (const table of tables) await session.query(`DROP TABLE IF EXISTS ${table}`, []);
+        await session.query(`DROP SCHEMA ${schema}`, []);
+      }
+      await session.close();
+    },
+  };
+}
+
+/** A bound value as a column of `type` takes it: a double's text has an exponent, which only `float` reads. */
+function cell(type: string, index: number): string {
+  const own = type.replace(/\s+collate\s+\w+$/i, "");
+  return /^n?(?:var)?char/i.test(own) ? `@p${index}` : `CAST(@p${index} AS ${own})`;
+}
+
+/** The rows `from` to `to` by the digits of their places: `GENERATE_SERIES` came in 2022. */
+function sequence(from: number, to: number): { from: string; n: string } {
+  const count = to - from + 1;
+  const places = Math.max(1, String(count - 1).length);
+  const digits = "(VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9))";
+  const tables = Array.from({ length: places }, (_, i) => `${digits} AS d${i}(d)`);
+  const sum = Array.from({ length: places }, (_, i) => `d${i}.d * ${10 ** i}`).join(" + ");
+  return {
+    from: `(SELECT ${from} + ${sum} AS n FROM ${tables.join(" CROSS JOIN ")} WHERE ${sum} < ${count}) AS seq`,
+    n: "n",
+  };
+}
+
+/** Text under the collation most servers have, which ignores case. */
+const COLLATION = "SQL_Latin1_General_CP1_CI_AS";
+const TEXT = `nvarchar(255) collate ${COLLATION}`;
+
+/** Why SQL Server's dialect offers no variance or standard deviation. */
+const SPREAD =
+  "SQL Server's VAR and STDEV promise no numerically stable computation, and a stable one cannot be written in one aggregate";
+const PERCENTILES =
+  "SQL Server's PERCENTILE_CONT is a window function: it has no aggregate for a median or a percentile";
+const ZONES =
+  "its zones' conversions are written out from tables of their changes, and the stand-in's planner copies each part into each of its uses";
+
+export const SQLSERVER: EngineDescriptor = {
+  id: "sqlserver",
+  dialect: sqlserver,
+  languages: [sqlserver],
+  schema: OWN_SCHEMA,
+  instances: [{ name: "sqlserver", open }],
+  keys: {
+    async catalog(engine, table) {
+      if (engine.standIn !== undefined) return declared.get(table) ?? [];
+      const rows = await engine.raw(
+        `SELECT c.name, t.name, c.max_length, c.precision, c.scale, c.collation_name
+FROM sys.columns AS c JOIN sys.types AS t ON t.user_type_id = c.user_type_id
+WHERE c.object_id = OBJECT_ID(@p1)`,
+        [`${name(OWN_SCHEMA)}.${name(table)}`],
+      );
+      return rows.map(([column, type, length, precision, scale, collation]) => [
+        column,
+        spelled(String(type), Number(length), Number(precision), Number(scale), collation),
+      ]);
+    },
+    spellings: [
+      ["integer", "integer", "tinyint", "smallint", "int", "bigint"],
+      ["float", null, "real", "float"],
+      ["decimal", "money", "smallmoney"],
+      ["string", "text", "varchar(max)", "nvarchar(max) collate Latin1_General_100_BIN2"],
+      ["string", null, "ntext", "text", "xml"],
+      ["datetime", "datetime", "smalldatetime"],
+      ["binary", null, "varbinary(16)", "rowversion"],
+    ],
+    strings: ["code"],
+    other: { time: "time(7)", datetime: "datetime", binary: "varbinary(16)" },
+    refused: ["binary"],
+    text: (a, b, fieldType = TEXT, keyType = TEXT) => {
+      const [field, key] = [read(a, fieldType), read(b, keyType)];
+      const exact = `(${field} = ${key} AND DATALENGTH(${field}) = DATALENGTH(${key}))`;
+      // An index serves the columns as stored, which one collation compares.
+      return fieldType.split(" collate ")[1] === keyType.split(" collate ")[1]
+        ? `(${a} = ${b} AND ${exact})`
+        : exact;
+    },
+    numbers: "whole",
+  },
+  types: {
+    integer: "int",
+    bigint: "bigint",
+    double: "float",
+    text: TEXT,
+    shortText: `varchar(20) collate ${COLLATION}`,
+    tag: TEXT,
+    boolean: "bit",
+    date: "date",
+    wideDate: "date",
+    instant: "datetimeoffset(3)",
+    commonInstant: "datetimeoffset(3)",
+    local: "datetime2(3)",
+    wideInstant: "datetimeoffset(3)",
+  },
+  asDouble: (v) => `CAST(${v} AS float)`,
+  nullable: (type) => type,
+  asText: (c) => `CAST(${c} AS nvarchar(400))`,
+  decimals: { type: (p, s) => `decimal(${p},${s})`, most: 38, places: 38 },
+  numberTypes: [
+    int("tinyint", 8, false),
+    int("smallint", 16, true),
+    int("int", 32, true),
+    int("bigint", 64, true),
+    decimal("decimal(4,1)", 4, 1),
+    decimal("decimal(38,10)", 38, 10),
+    { sql: "money", kind: "decimal", min: "-922337203685477.5808", max: "922337203685477.5807" },
+    float("real", FLOAT32),
+    float("float", FLOAT64),
+  ],
+  nonFinite: {
+    lacking: "SQL Server's float holds neither an infinity nor not a number: making one is an error",
+  },
+  sequence,
+  textTypes: [
+    {
+      name: "uid",
+      type: "uniqueidentifier",
+      values: UUIDS,
+      foreign: ["nope", LOUD_UUID],
+      stored: true,
+    },
+    {
+      name: "code",
+      type: `char(4) collate ${COLLATION}`,
+      values: ["ab", "abc", "b", null],
+      // A char is padded with blanks, which its text is read without.
+      foreign: ["AB", "abcde"],
+      stored: true,
+      // A result's column is described without its collation.
+      native: { type: "char(4)", stored: false },
+    },
+  ],
+  flagTypes: { lacking: "SQL Server keeps true and false in bit, which holds nothing but 0 and 1" },
+  fineInstant: { type: "datetimeoffset(7)", storage: "instant", value: (iso) => iso },
+  fineLocal: { type: "datetime2(7)", storage: "local", value: (iso) => iso },
+  times: {
+    instant: (s) =>
+      `CAST(DATEADD(second, ${s}, CAST('19700101' AS datetime2(0))) AS datetimeoffset(3))`,
+    local: (s) => `DATEADD(second, ${s}, CAST('19700101' AS datetime2(0)))`,
+    date: (d) => `CAST(DATEADD(day, ${d}, CAST('19700101' AS datetime2(0))) AS date)`,
+    read: (c) => c,
+    add: (c, days, hours) => `DATEADD(hour, ${hours}, DATEADD(day, ${days}, ${c}))`,
+  },
+  rangeIndex: (table, index, column) => `CREATE INDEX ${name(index)} ON ${table} (${name(column)})`,
+  orderedTable: (table, columns) =>
+    `CREATE TABLE ${table} (${columns.map(([column, type], index) => `${name(column)} ${type}${index === 0 ? " NOT NULL PRIMARY KEY" : " NULL"}`).join(", ")})`,
+  ...(LIVE ? {} : { statistics: (table: string) => `ANALYZE ${table}` }),
+  plan: LIVE
+    ? { lacking: "SQL Server's plan is read by its own statements, which these tests do not send" }
+    : postgresPlan,
+  differences: {
+    costs: {
+      "a wall-clock time moved a day": { aim: 100, text: 150, why: ZONES },
+      "a wall-clock time moved 5 times": {
+        refused: /too deeply for SQL Server/,
+        why: "each move reads the one before it more than once: the dialect refuses a statement past a size",
+      },
+    },
+    normalDoubles:
+      "SQL Server's float holds 0 and numbers from 2.23E-308 up, so it is sent none nearer zero",
+    longestMove: {
+      moves: 2,
+      why: "a zone's offset is looked up in a table, which reads the time it is of in eight places",
+    },
+    roundsShown: {
+      significant: 15,
+      why: "SQL Server reads a double as a decimal of 17 digits, not as its shortest one: it is cut to 15 significant figures first",
+    },
+    refusedNumbers: {
+      by: {
+        "x * x": ["decimal(38,10)", "money"],
+        "x * 2": ["decimal(38,10)"],
+      },
+      why: "SQL Server cuts the places of a decimal product that needs more than 38 digits, without an error",
+    },
+    zoneRange: {
+      range: [Number.NEGATIVE_INFINITY, Date.parse("2099-12-31T23:59:59.999Z")],
+      why: "T-SQL's own zones are Windows's, so their changes are written as tables, which end with 2099",
+    },
+    lacks: {
+      variance: SPREAD,
+      stddev: SPREAD,
+      median: PERCENTILES,
+      percentile: PERCENTILES,
+      "approx-distinct": "APPROX_COUNT_DISTINCT came in SQL Server 2019, and Novi supports 2017",
+    },
+  },
+};
+
+/** A stored text column as a comparison reads it: as Unicode, without a `char`'s padding, by its characters. */
+function read(column: string, type: string): string {
+  const [own = "", size = ""] = type.split(/[()]/);
+  const unicode = own.startsWith("n") ? column : `CAST(${column} AS nvarchar(${size}))`;
+  const text = own.endsWith("varchar") ? unicode : `RTRIM(${unicode})`;
+  return `(${text} COLLATE Latin1_General_100_BIN2)`;
+}
+
+/** A type as the connector's catalog query names it. */
+function spelled(
+  type: string,
+  length: number,
+  precision: number,
+  scale: number,
+  collation: unknown,
+): string {
+  const collated = typeof collation === "string" ? ` collate ${collation}` : "";
+  if (/^n(?:var)?char$/.test(type)) {
+    return `${type}(${length === -1 ? "max" : length / 2})${collated}`;
+  }
+  if (/^(?:var)?char$/.test(type)) return `${type}(${length === -1 ? "max" : length})${collated}`;
+  if (/^(?:var)?binary$/.test(type)) return `${type}(${length === -1 ? "max" : length})`;
+  if (type === "decimal" || type === "numeric") return `${type}(${precision},${scale})`;
+  if (/^(?:time|datetime2|datetimeoffset)$/.test(type)) return `${type}(${scale})`;
+  return type;
+}

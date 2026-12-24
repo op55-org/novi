@@ -8,6 +8,7 @@ import { MYSQL } from "./mysql.ts";
 import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
 import { SQLITE } from "./sqlite.ts";
+import { SQLSERVER } from "./sqlserver.ts";
 
 /**
  * The engines the server registers, as the compiler's tests run on them:
@@ -23,6 +24,7 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   MARIADB,
   MYSQL,
   INFLUXDB,
+  SQLSERVER,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */
