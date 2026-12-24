@@ -1,0 +1,77 @@
+# A large table opening on a recent period. The administrator says from how
+# many rows a table is large and names the main time of "Events", 300,000
+# rows of 2025 (large-tables-prepare.mjs). Opened from Browse data, it holds
+# the previous 30 days: a phrase of the sentence, whose answer has no rows,
+# says which period left them out, and shows every date when asked to. With
+# a period of years it opens on rows, and the period is removed like any
+# filter. The settings and the main time are put back at the end, so the
+# installation is as it was.
+#
+#   node scripts/walkthroughs/large-tables-prepare.mjs --base <url> --data-dir <dir>
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/opening-small.steps
+
+# From how many rows a table is large.
+/admin/settings
+  expect=role=group[name="Rows of a large table"]
+  fill=role=group[name="Rows of a large table"] >> role=spinbutton::100000
+  expect=role=group[name="A large table opens on the previous"]
+  shot=01-settings
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+
+# The table's main time, which SQLite does not know of.
+/admin/data-model/${LARGE_SOURCE}
+  click=role=list[name="Tables"] >> role=link[name=/^Events/]
+  expect=role=combobox[name="Main time of Events"]
+  click=role=combobox[name="Main time of Events"]
+  expect=role=option[name="None"]
+  click=role=option[name="Happened at"]
+  expect=role=button[name="Put back what sync found for Main time of Events"]
+  wait=300
+  shot=02-main-time
+
+# Opened from Browse data: the period is in the sentence, and an answer without rows says so.
+/browse
+  click=role=list[name="Tables in Shop events"] >> role=link[name=/^Events/]
+  expect=role=button[name="Filter: Happened at is in the previous 30 days and today"]
+  expect=role=heading[name="No rows from the previous 30 days and today"]
+  wait=300
+  shot=03-no-rows
+  click=role=button[name="Show all dates"]
+  expect-none=role=button[name=/^Filter: Happened at/]
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  wait=600
+  shot=04-every-date
+
+# A period the table has rows in, chosen by the administrator.
+/admin/settings
+  fill=role=group[name="A large table opens on the previous"] >> role=spinbutton::20
+  click=role=group[name="A large table opens on the previous"] >> role=combobox[name="Unit"]
+  click=role=option[name="years"]
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+/browse
+  click=role=list[name="Tables in Shop events"] >> role=link[name=/^Events/]
+  expect=role=button[name="Filter: Happened at is in the previous 20 years and this year"]
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  wait=600
+  shot=05-recent-rows
+  # Removed like any filter, from the keyboard.
+  focus=role=button[name="Filter: Happened at is in the previous 20 years and this year"]
+  press=Delete
+  expect-none=role=button[name=/^Filter: Happened at/]
+  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+
+# As it was: the settings Novi starts with, and no main time.
+/admin/data-model/${LARGE_SOURCE}
+  click=role=list[name="Tables"] >> role=link[name=/^Events/]
+  click=role=button[name="Put back what sync found for Main time of Events"]
+  expect-none=role=button[name="Put back what sync found for Main time of Events"]
+/admin/settings
+  fill=role=group[name="Rows of a large table"] >> role=spinbutton::10000000
+  fill=role=group[name="A large table opens on the previous"] >> role=spinbutton::30
+  click=role=group[name="A large table opens on the previous"] >> role=combobox[name="Unit"]
+  click=role=option[name="days"]
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
