@@ -42,6 +42,7 @@ export function SignInPage() {
   };
 
   const signIn = useSaveMutation({
+    target: null,
     mutationFn: () => call(authRoutes.signIn, { body: { email: email.trim(), password } }),
     onSuccess: (me) => session.signedIn(me, session.whereAfterSignIn(me, next)),
   });

@@ -73,6 +73,8 @@ function DatasourceTable({ sources }: { sources: DatasourceSummary[] }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const sync = useSaveMutation({
+    // The list is one screen, whichever source is synced: each press names its own.
+    target: null,
     mutationFn: (source: DatasourceSummary) =>
       call(datasourceRoutes.sync, { params: { id: source.id } }),
     onSuccess: async (_, source) => {

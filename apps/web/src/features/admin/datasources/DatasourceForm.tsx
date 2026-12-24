@@ -19,6 +19,7 @@ import {
   type ConflictChange,
   ConflictDialog,
   isAbort,
+  LeaveDialog,
   shortValues,
   useAttempts,
 } from "../../../app/saving.tsx";
@@ -27,7 +28,6 @@ import { formControls } from "../../../ui/formValue.ts";
 import {
   Button,
   Combobox,
-  ConfirmDialog,
   Entries,
   Field,
   Form,
@@ -765,16 +765,12 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         }}
       />
 
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
-        }}
-        title={t("Leave without saving?")}
-        description={t("What you typed in this form will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
+      {/* Leaving during a save does not ask: its answer says what it made, wherever they are. */}
+      <LeaveDialog
+        blocker={blocker}
+        sent={false}
+        unsaved={dirty}
+        lost={t("What you typed in this form will be lost.")}
       />
     </form>
   );

@@ -13,7 +13,13 @@ import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import {
+  ConflictDialog,
+  isAbort,
+  LeaveDialog,
+  useLeaveSignal,
+  useOneAtATime,
+} from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import {
@@ -435,18 +441,11 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
           if (theirs) moveTo(base, theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to {name} will be lost.", { name: person.name })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to {name} will be lost.", { name: person.name })}
       />
     </form>
   );

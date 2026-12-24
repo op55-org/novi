@@ -1,3 +1,4 @@
+import { onlineManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,6 +13,7 @@ import { FakeNovi, ok, openApp, refuse, savedSource } from "./harness.tsx";
  */
 
 afterEach(() => {
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
 });
 
@@ -197,6 +199,75 @@ describe("connecting", () => {
       tests(api).map((call) => (call.body?.settings as { path?: string } | undefined)?.path),
     ).toEqual(["/data/a.db", "/data/b.db"]);
     expect(created(api)[0]?.body?.settings).toMatchObject({ path: "/data/b.db" });
+  });
+});
+
+describe("another data source shown in place of one", () => {
+  it("drops a sync asked for offline, and never syncs the next one for it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const [first, second] = ["Shop", "Items"].map((name) => {
+      const source = savedSource(engine("sqlite"), {
+        name,
+        settings: { path: `/data/${name.toLowerCase()}.db` },
+      });
+      api.seed(source);
+      return source;
+    });
+    if (!first || !second) throw new Error("No data sources.");
+    const syncs = () => api.callsTo("POST", /\/datasources\/[^/]+\/sync$/).map((call) => call.path);
+    const app = openApp(`/admin/datasources/${second.id}`, api);
+    const open = (id: string) =>
+      act(() => app.router.navigate({ to: "/admin/datasources/$id", params: { id } }));
+    // Read before, so going back to it shows it at once.
+    await screen.findByDisplayValue("Items");
+    await open(first.id);
+    await screen.findByDisplayValue("Shop");
+
+    act(() => onlineManager.setOnline(false));
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() =>
+      expect(
+        app.queryClient
+          .getMutationCache()
+          .getAll()
+          .some((each) => each.state.isPaused),
+      ).toBe(true),
+    );
+    await open(second.id);
+    await screen.findByDisplayValue("Items");
+    // It waits for no sync of its own.
+    expect(screen.getByRole("button", { name: "Sync now" }).getAttribute("aria-busy")).not.toBe(
+      "true",
+    );
+    await act(async () => onlineManager.setOnline(true));
+    await waitFor(() => expect(app.queryClient.isMutating()).toBe(0));
+    expect(syncs()).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(syncs()).toEqual([`/api/v1/datasources/${second.id}/sync`]));
+  });
+
+  it("a dialog open for one data source does not stay to ask about the next", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const first = savedSource(engine("sqlite"), { name: "Shop", settings: { path: "/a.db" } });
+    const second = savedSource(engine("sqlite"), { name: "Items", settings: { path: "/b.db" } });
+    api.seed(first);
+    api.seed(second);
+    const app = openApp(`/admin/datasources/${second.id}`, api);
+    const open = (id: string) =>
+      act(() => app.router.navigate({ to: "/admin/datasources/$id", params: { id } }));
+    await screen.findByDisplayValue("Items");
+    await open(first.id);
+    await screen.findByDisplayValue("Shop");
+    await user.click(screen.getByRole("button", { name: "More" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Remove data source" }));
+    await screen.findByRole("dialog", { name: "Remove “Shop”?" });
+    // Back, with the dialog open: it asked about Shop, and does not come to ask about Items.
+    await open(second.id);
+    await screen.findByDisplayValue("Items");
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 

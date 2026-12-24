@@ -360,6 +360,7 @@ function ArchivedNotice({ collection }: { collection: Collection }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const restore = useSaveMutation({
+    target: collection.id,
     mutationFn: () =>
       call(collectionRoutes.restore, {
         params: { id: collection.id },

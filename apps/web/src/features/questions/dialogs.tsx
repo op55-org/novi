@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
-import { useSaveMutation, useSubmit } from "../../app/saving.tsx";
+import { type Save, useSaveMutation, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -258,7 +258,8 @@ export function DashboardQuestionDialog({
  * Saves changes to a saved question, sending the revision the draft was
  * started from (or the one the page's own saves made of it since): refused
  * when someone else saved it since. `send` sends it in turn with the
- * page's other saves of the question, and takes its answer.
+ * page's other saves of the question, and takes its answer; the save is
+ * sent (`isSent`) once its turn has come.
  */
 export function useSaveChanges(
   question: Question | null,
@@ -267,10 +268,15 @@ export function useSaveChanges(
     change: (revision: number) => Promise<ChangedQuestion>,
     sent: QuestionDraft,
   ) => Promise<unknown>,
-  onSaved: () => void,
-) {
+  {
+    onSaved,
+    onRefused,
+  }: { onSaved: () => void; onRefused: (error: Error, sent: QuestionDraft) => void },
+): Save<unknown, { draft: QuestionDraft; revision: number }> {
   const queryClient = useQueryClient();
-  return useSaveMutation({
+  const [sending, setSending] = useState(false);
+  const save = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: (input: { draft: QuestionDraft; revision: number }) => {
       if (!question) throw new Error("There is no saved question to change.");
       const body = {
@@ -280,11 +286,13 @@ export function useSaveChanges(
       };
       return send(
         input.revision,
-        (revision) =>
-          call(questionRoutes.update, {
+        (revision) => {
+          setSending(true);
+          return call(questionRoutes.update, {
             params: { id: question.id },
             body: { revision, ...body },
-          }),
+          }).finally(() => setSending(false));
+        },
         input.draft,
       );
     },
@@ -292,7 +300,9 @@ export function useSaveChanges(
       await invalidateContent(queryClient);
       onSaved();
     },
+    onError: (error, { draft }) => onRefused(error, draft),
   });
+  return { ...save, isSent: save.isSent && sending };
 }
 
 /** Why saving changes failed, in words: someone else saved first, or the server's message. */

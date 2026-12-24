@@ -97,6 +97,7 @@ function RestoreButton({ item }: { item: Item }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const restore = useSaveMutation({
+    target: item.id,
     mutationFn: () => restoreItem(item),
     onSuccess: async () => {
       await invalidateContent(queryClient);

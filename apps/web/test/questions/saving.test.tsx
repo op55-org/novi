@@ -473,6 +473,31 @@ describe("a rename and Save changes of one question", () => {
     });
   });
 
+  it("says that Save changes may still finish once it is with the server", async () => {
+    const { api, counted } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await addLimit(user);
+    const held = api.wire.hold("PATCH", updates);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    void app.router.navigate({ to: "/" });
+    const asked = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    expect(asked.textContent).toContain("The save you sent may still finish.");
+    await user.click(within(asked).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/"));
+
+    held.end();
+    await new Promise((done) => setTimeout(done, 50));
+    // It was made, and nothing of it is said or done on the page they went to.
+    expect(api.questions.get(ID)).toMatchObject({
+      revision: 2,
+      query: { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] },
+    });
+    expect(screen.queryByText(toastSaying("Saved"))).toBeNull();
+    expect(app.router.state.location.pathname).toBe("/");
+  });
+
   it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {
     const { api } = shop();
     openQuestion(api, `/question/${ID}`);

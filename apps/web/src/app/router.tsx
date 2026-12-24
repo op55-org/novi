@@ -264,9 +264,17 @@ const adminNewDatasourceRoute = createRoute({
   component: lazyRouteComponent(datasources, "NewDatasourcePage"),
 });
 
+/**
+ * A page that holds what was typed, chosen, or asked for of one thing starts
+ * again for another: the router would otherwise keep it from one address of
+ * the route to the next.
+ */
+const ofOneThing = ({ params }: { params: { id: string } }) => params.id;
+
 const adminDatasourceRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "datasources/$id",
+  remountDeps: ofOneThing,
   component: lazyRouteComponent(datasources, "DatasourcePage"),
 });
 
@@ -310,6 +318,7 @@ const adminPeopleRoute = createRoute({
 const adminPersonRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "people/$id",
+  remountDeps: ofOneThing,
   component: lazyRouteComponent(people, "PersonPage"),
 });
 
@@ -322,6 +331,7 @@ const adminGroupsRoute = createRoute({
 const adminGroupRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "groups/$id",
+  remountDeps: ofOneThing,
   component: lazyRouteComponent(groups, "GroupPage"),
 });
 
@@ -374,6 +384,7 @@ const adminNewSignInProviderRoute = createRoute({
 const adminSignInProviderRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "sign-in/$id",
+  remountDeps: ofOneThing,
   validateSearch: (search: { "trial-failed"?: string } & SearchSchemaInput) => ({
     // Why a trial came back without the provider's answer; anything else is no answer.
     "trial-failed": signInFailureOf(search["trial-failed"]),

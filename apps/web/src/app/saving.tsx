@@ -1,13 +1,23 @@
-import { type MutationFunction, type UseMutationOptions, useMutation } from "@tanstack/react-query";
+import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { RUN_KEY } from "../api/index.ts";
 import { locale, t } from "../i18n/index.ts";
-import { Button, Dialog, DialogError, DialogFooter, type DialogProps } from "../ui/index.ts";
+import {
+  Button,
+  ConfirmDialog,
+  Dialog,
+  DialogError,
+  DialogFooter,
+  type DialogProps,
+} from "../ui/index.ts";
 
 /**
  * What every save in the app holds to. A save runs once at a time for each
  * thing it changes: pressing again, or Enter held down, while it is on its
- * way does nothing. Leaving drops work waiting to be sent, including
- * offline saves. Writes already sent may finish. When someone else saved first,
+ * way does nothing. What it acts on, ids and fields alike, is what the
+ * screen held when the person acted. Leaving the thing it acts on drops
+ * work waiting to be sent, including offline saves; writes already sent may
+ * finish, and whoever leaves is told so. When someone else saved first,
  * the person chooses between their changes and the other ones.
  */
 
@@ -17,16 +27,18 @@ function leftTheScreen(): DOMException {
 }
 
 /**
- * A signal for a screen's requests, aborted when the screen goes away. Read
- * it when a request starts (in an event, after the screen has mounted).
+ * A signal for a screen's requests, aborted when the screen goes away, or
+ * when it shows another thing: `target` names the one it shows, where one
+ * screen is kept from thing to thing. Read it when a request starts (in an
+ * event, after the screen has mounted).
  */
-export function useLeaveSignal(): () => AbortSignal {
+export function useLeaveSignal(target: string | null = null): () => AbortSignal {
   const controller = useRef<AbortController | null>(null);
   useEffect(() => {
     const made = new AbortController();
     controller.current = made;
     return () => made.abort(leftTheScreen());
-  }, []);
+  }, [target]);
   return useCallback(() => {
     controller.current ??= new AbortController();
     return controller.current.signal;
@@ -34,27 +46,104 @@ export function useLeaveSignal(): () => AbortSignal {
 }
 
 /**
- * A save that TanStack Query can pause. The function runs at the start
- * of each attempt, including after reconnecting or waiting behind another
- * write. Check here, before even remembering a request as sent. A request
- * already on the wire can still commit.
+ * Has what the app holds read again after a save whose answer nobody here
+ * takes: what it changed is not known. Answers of runs are kept, since they
+ * are costly to ask for again. With `none`, each is read when next shown.
  */
-export function useSaveMutation<Result, Input = void>({
-  mutationFn,
-  onError,
-  ...options
-}: UseMutationOptions<Result, Error, Input> & { mutationFn: MutationFunction<Result, Input> }) {
-  const leaving = useLeaveSignal();
-  return useMutation<Result, Error, Input>({
-    ...options,
-    mutationFn: (input, context) => {
-      leaving().throwIfAborted();
-      return mutationFn(input, context);
+function readAgain(queryClient: QueryClient, refetchType: "active" | "none") {
+  void queryClient.invalidateQueries({
+    predicate: ({ queryKey }) => queryKey[0] !== RUN_KEY,
+    refetchType,
+  });
+}
+
+/** A save, and what follows its answer (see `useSaveMutation`). */
+export interface SaveOptions<Result, Input> {
+  /**
+   * What the save changes: the id of the thing shown, or null for a screen
+   * that only ever shows one thing. Said by every caller, since a button
+   * can stay on screen while the thing under it changes.
+   */
+  target: string | null;
+  mutationFn: (input: Input) => Promise<Result>;
+  onSuccess?: (result: Result, input: Input) => unknown;
+  onError?: (error: Error, input: Input) => unknown;
+}
+
+/** A save as a person asked for it: everything it does, as the screen had it then. */
+interface AskedSave<Result, Input> extends SaveOptions<Result, Input> {
+  input: Input;
+  /** Aborted when the thing it changes leaves the screen. */
+  signal: AbortSignal;
+}
+
+/** The saves of one button or form (see `useSaveMutation`). */
+export interface Save<Result, Input> {
+  mutate: (input: Input) => void;
+  mutateAsync: (input: Input) => Promise<Result>;
+  /** Whether the last save has no answer yet, sent or not. */
+  isPending: boolean;
+  /** Whether it waits for a connection, so nothing was sent. */
+  isPaused: boolean;
+  /** Whether it is with the server now, which may make it whatever happens here. */
+  isSent: boolean;
+  isError: boolean;
+  error: Error | null;
+  /** Forgets the last save's error. */
+  reset: () => void;
+}
+
+/**
+ * A save that TanStack Query can pause while offline. What it does is held
+ * from when the person acted: one that goes out later, after a render or a
+ * reconnection, sends what was asked for then. It ends when its target
+ * leaves the screen: not sent yet, it never is; sent already, it can still
+ * be made, so its answer does nothing here but have what the app holds read
+ * again. What it shows (`isPending`, `error`) is of the thing on screen alone.
+ */
+export function useSaveMutation<Result, Input = void>(
+  options: SaveOptions<Result, Input>,
+): Save<Result, Input> {
+  const queryClient = useQueryClient();
+  const { target } = options;
+  const leaving = useLeaveSignal(target);
+  const latest = useRef(options);
+  latest.current = options;
+  // Query runs the options of the latest render, so these hold nothing of it: each asked save
+  // carries its own.
+  const mutation = useMutation<Result, Error, AskedSave<Result, Input>>({
+    mutationFn: ({ mutationFn, input, signal }) => {
+      signal.throwIfAborted();
+      return mutationFn(input);
     },
-    onError: (error, ...rest) => {
-      if (!isAbort(error)) return onError?.(error, ...rest);
+    onSuccess: (result, { onSuccess, input, signal }) =>
+      signal.aborted ? readAgain(queryClient, "active") : onSuccess?.(result, input),
+    onError: (error, { onError, input, signal }) => {
+      if (isAbort(error)) return;
+      return signal.aborted ? readAgain(queryClient, "active") : onError?.(error, input);
     },
   });
+  const asked = mutation.variables;
+  const shown = asked !== undefined && asked.target === target && !asked.signal.aborted;
+  const { mutate: start, mutateAsync: startAsync, reset } = mutation;
+  const mutate = useCallback(
+    (input: Input) => start({ ...latest.current, input, signal: leaving() }),
+    [start, leaving],
+  );
+  const mutateAsync = useCallback(
+    (input: Input) => startAsync({ ...latest.current, input, signal: leaving() }),
+    [startAsync, leaving],
+  );
+  return {
+    mutate,
+    mutateAsync,
+    isPending: shown && mutation.isPending,
+    isPaused: shown && mutation.isPaused,
+    isSent: shown && mutation.isPending && !mutation.isPaused,
+    isError: shown && mutation.isError,
+    error: shown ? mutation.error : null,
+    reset,
+  };
 }
 
 /** One try at what a person asked for: one press of Connect, one opening of a dialog. */
@@ -517,5 +606,65 @@ export function SavingDialog({
     >
       <ConflictChoice changed={conflict.changed} choice={choice} />
     </Dialog>
+  );
+}
+
+/** The part of a page's `useBlocker`, with its resolver, that asking needs. */
+interface Blocker {
+  status: "blocked" | "idle";
+  proceed: (() => void) | undefined;
+  reset: (() => void) | undefined;
+}
+
+/**
+ * Asked before a page with unsaved changes is left. It says what is true of
+ * them as it is read: lost when nothing was sent, perhaps saved when a save
+ * is with the server, and saved when the answer came while it was open.
+ */
+export function LeaveDialog({
+  blocker,
+  sent,
+  unsaved,
+  lost,
+  onLeave,
+}: {
+  blocker: Blocker;
+  /** Whether a save of the changes is with the server now, not one waiting to be sent. */
+  sent: boolean;
+  /** Whether the page still holds a change that is not saved. */
+  unsaved: boolean;
+  /** What leaving loses, as a sentence: "Your changes to “Sales” will be lost." */
+  lost: string;
+  /** Runs once the person chose to leave, before the page goes. */
+  onLeave?: () => void;
+}) {
+  const queryClient = useQueryClient();
+  const words = sent
+    ? {
+        title: t("Leave while saving?"),
+        description: t(
+          "The save you sent may still finish. Any changes made since then will be lost.",
+        ),
+      }
+    : unsaved
+      ? { title: t("Leave without saving?"), description: lost }
+      : { title: t("Leave this page?"), description: t("Your changes are saved.") };
+  return (
+    <ConfirmDialog
+      open={blocker.status === "blocked"}
+      onOpenChange={(open) => {
+        if (!open) blocker.reset?.();
+      }}
+      {...words}
+      confirmLabel={t("Leave")}
+      tone={sent || unsaved ? "danger" : "default"}
+      onConfirm={async () => {
+        if (blocker.status !== "blocked") return;
+        onLeave?.();
+        // Coming back shows what became of it, not what was read before it.
+        if (sent) readAgain(queryClient, "none");
+        blocker.proceed?.();
+      }}
+    />
   );
 }

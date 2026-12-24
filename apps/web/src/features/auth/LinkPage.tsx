@@ -121,6 +121,7 @@ function ChoosePassword({
   const [tried, setTried] = useState(false);
 
   const complete = useSaveMutation({
+    target: token,
     mutationFn: (sent: { password: string; revokeTokens: boolean }) =>
       call(authRoutes.completeLink, { body: { token, ...sent } }),
     // The page starts clean at home, in place of the used link and its token. A new password

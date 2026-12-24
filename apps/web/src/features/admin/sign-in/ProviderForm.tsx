@@ -15,12 +15,12 @@ import {
   type ConflictChange,
   ConflictDialog,
   isAbort,
+  LeaveDialog,
   useAttempts,
 } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
-  ConfirmDialog,
   Field,
   Form,
   formValueToSubmit,
@@ -419,16 +419,11 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         }}
       />
 
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
-        }}
-        title={t("Leave without saving?")}
-        description={t("What you typed in this form will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("What you typed in this form will be lost.")}
       />
     </>
   );

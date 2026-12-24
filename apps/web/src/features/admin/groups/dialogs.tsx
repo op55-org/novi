@@ -56,6 +56,7 @@ export function GroupNameDialog({
   // The read of the group the rename started from.
   const [from, setFrom] = useState(group);
   const save = useSaveMutation({
+    target: group?.id ?? null,
     mutationFn: ({ sent, of }: { sent: string; of: GroupDetail | undefined }) =>
       of
         ? call(

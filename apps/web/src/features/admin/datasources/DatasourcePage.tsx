@@ -288,6 +288,7 @@ function StartOverDialog({
   const queryClient = useQueryClient();
   const toast = useToast();
   const startOver = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.startCopyOver, { params: { id: detail.id } }),
     onSuccess: async () => {
       onOpenChange(false);
@@ -332,6 +333,7 @@ function StopSyncButton({ detail }: { detail: DatasourceDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const stop = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.stopSync, { params: { id: detail.id } }),
     onSuccess: async () => {
       await invalidateDatasources(queryClient);
@@ -361,6 +363,7 @@ function SyncNowButton({ detail }: { detail: DatasourceDetail }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const sync = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.sync, { params: { id: detail.id } }),
     onSuccess: async () => {
       await invalidateDatasources(queryClient);
@@ -395,6 +398,7 @@ function RemoveDialog({
   const toast = useToast();
   const [typed, setTyped] = useState("");
   const remove = useSaveMutation({
+    target: detail.id,
     mutationFn: () => call(datasourceRoutes.delete, { params: { id: detail.id } }),
     onSuccess: async () => {
       onOpenChange(false);

@@ -13,7 +13,13 @@ import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import {
+  ConflictDialog,
+  isAbort,
+  LeaveDialog,
+  useLeaveSignal,
+  useOneAtATime,
+} from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -338,18 +344,11 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
           if (theirs) setBase(theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to the settings will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to the settings will be lost.")}
       />
     </form>
   );

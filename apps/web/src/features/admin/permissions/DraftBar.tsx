@@ -1,9 +1,9 @@
 import { isNoviError } from "@novi/core";
 import { useBlocker } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
-import { ConflictDialog, isAbort, useOneAtATime } from "../../../app/saving.tsx";
+import { ConflictDialog, isAbort, LeaveDialog, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { Button, ConfirmDialog, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
+import { Button, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
 import { ReviewContext } from "./effects.tsx";
 
 export interface DraftBarProps {
@@ -123,18 +123,11 @@ export function DraftBar({
         onTakeTheirs={onTakeTheirs}
         onKeepMine={onKeepMine}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to {subject} will be lost.", { subject })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saving}
+        unsaved={dirty}
+        lost={t("Your changes to {subject} will be lost.", { subject })}
       />
     </>
   );

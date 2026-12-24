@@ -58,6 +58,7 @@ import {
   type Conflict,
   type ConflictChange,
   ConflictDialog,
+  LeaveDialog,
   useInTurn,
   useLeaveSignal,
   useSaveMutation,
@@ -721,9 +722,20 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       });
     }
   };
-  const saveChanges = useSaveChanges(question, sendChange, () =>
-    toast({ title: t("Saved"), tone: "success" }),
-  );
+  const saveChanges = useSaveChanges(question, sendChange, {
+    onSaved: () => toast({ title: t("Saved"), tone: "success" }),
+    onRefused: (error, sent) => {
+      if (isNoviError(error) && error.code === "conflict") {
+        void askAboutSave(sent, error);
+        return;
+      }
+      toast({
+        title: t("Novi could not save your changes"),
+        description: saveFailure(error),
+        tone: "error",
+      });
+    },
+  });
   // A save that waited for the person's choice when the page was loaded again is asked again,
   // while the draft is still the one on the revision it was sent from and someone else's is newer.
   useEffect(() => {
@@ -793,6 +805,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     );
   };
   const trash = useSaveMutation({
+    target: question?.id ?? null,
     mutationFn: (from: number) => {
       if (!question) throw new Error("There is no saved question.");
       const id = question.id;
@@ -1013,22 +1026,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               disabled={broken}
               loading={saveChanges.isPending}
               onClick={() =>
-                saveChanges.mutate(
-                  { draft: present, revision: present.revision ?? question.revision },
-                  {
-                    onError: (error, sent) => {
-                      if (isNoviError(error) && error.code === "conflict") {
-                        void askAboutSave(sent.draft, error);
-                        return;
-                      }
-                      toast({
-                        title: t("Novi could not save your changes"),
-                        description: saveFailure(error),
-                        tone: "error",
-                      });
-                    },
-                  },
-                )
+                saveChanges.mutate({
+                  draft: present,
+                  revision: present.revision ?? question.revision,
+                })
               }
             >
               {t("Save changes")}
@@ -1433,20 +1434,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       {conflict?.at === "page" ? (
         <ConflictDialog key={conflict.id} open {...choiceOf(conflict)} />
       ) : null}
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” will be lost.", {
-          name: question?.name ?? name,
-        })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
+      <LeaveDialog
+        blocker={blocker}
+        sent={saveChanges.isSent}
+        unsaved={changed}
+        lost={t("Your changes to “{name}” will be lost.", { name: question?.name ?? name })}
       />
     </Page>
   );

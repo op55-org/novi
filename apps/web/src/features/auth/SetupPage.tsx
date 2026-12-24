@@ -96,6 +96,7 @@ function SetupForm({ token }: { token: string }) {
   const [tried, setTried] = useState(false);
 
   const setup = useSaveMutation({
+    target: token,
     mutationFn: () =>
       call(authRoutes.setup, { body: { token, name: name.trim(), email: email.trim(), password } }),
     // The page starts clean at home, in place of the used link and its token.

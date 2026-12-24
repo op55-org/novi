@@ -66,14 +66,13 @@ import {
 import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog, useLeaveSignal, useSaveMutation } from "../../app/saving.tsx";
+import { ConflictDialog, LeaveDialog, useLeaveSignal, useSaveMutation } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
   ButtonLink,
-  ConfirmDialog,
   EmptyState,
   errorMessage,
   FloatingContainer,
@@ -261,7 +260,6 @@ interface SentDashboard {
   fromDraft: string | null;
   /** Where the first save makes the dashboard; undefined for one there is. */
   creatingIn: string | undefined;
-  signal: AbortSignal;
 }
 
 /** Why the page saves no more: what it holds is only there to copy. */
@@ -1224,8 +1222,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
 
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useSaveMutation({
+    target: dashboard.id,
     mutationFn: (sent: SentDashboard) => {
-      // A write sent before leaving can still commit. Disown its answer on this screen.
       keepSaving("sent", sent);
       if (sent.creatingIn) {
         return call(dashboardRoutes.create, {
@@ -1245,7 +1243,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       });
     },
     onSuccess: (saved, sent) => {
-      if (sent.signal.aborted) return;
       clearStashedEdit(keep, dashboard.id);
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
       // Changes made since, and questions confirmed since that are not on it yet, are not saved.
@@ -1290,7 +1287,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       toast({ title: t("Saved"), tone: "success" });
     },
     onError: (error, sent) => {
-      if (sent.signal.aborted) return;
       // The agent's draft this save names was saved already, as another dashboard: nothing was
       // saved, and there is nothing of someone else's to merge with.
       if (isNoviError(error) && error.code === "conflict" && error.details?.draftSaved === true) {
@@ -1658,6 +1654,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           // Saved or discarded since: there is no draft to put it back in.
           if (latest.current.editing) dispatch({ type: "restore-card", card, index });
         },
+        until: leaving(),
       },
     });
   };
@@ -1984,7 +1981,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
             revision: state.revision,
             fromDraft: state.fromDraft,
             creatingIn,
-            signal: leaving(),
           });
         }}
       >
@@ -2536,28 +2532,15 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           setPanel(null);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={
-          save.isPending && !save.isPaused ? t("Leave while saving?") : t("Leave without saving?")
-        }
-        description={
-          save.isPending && !save.isPaused
-            ? t("The save you sent may still finish. Any changes made since then will be lost.")
-            : t("Your changes to “{name}” will be lost.", { name: draft.name })
-        }
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") {
-            endPlacing(true);
-            // Changes brought here that what waited held in the tab: they are left too.
-            if (!settled.current) clearStashedEdit(keep, dashboard.id);
-            blocker.proceed();
-          }
+      <LeaveDialog
+        blocker={blocker}
+        sent={save.isSent}
+        unsaved={editing && dirty}
+        lost={t("Your changes to “{name}” will be lost.", { name: draft.name })}
+        onLeave={() => {
+          endPlacing(true);
+          // Changes brought here that what waited held in the tab: they are left too.
+          if (!settled.current) clearStashedEdit(keep, dashboard.id);
         }}
       />
     </Page>

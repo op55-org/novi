@@ -378,7 +378,7 @@ describe("what was confirmed is what is done", () => {
     const [people] = screen.getAllByRole("link", { name: "People" });
     if (!people) throw new Error("No link to People");
     await user.click(people);
-    const leave = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
     await user.click(within(leave).getByRole("button", { name: "Leave" }));
     expect(await screen.findByRole("heading", { name: "People", level: 1 })).toBeTruthy();
     act(() => patches.end());
@@ -386,6 +386,90 @@ describe("what was confirmed is what is done", () => {
     // One request carried the name and the group; nothing more was sent, nothing said.
     expect(api.callsTo("PATCH", /\/users\//)).toHaveLength(1);
     expect(screen.queryByText("Saved")).toBeNull();
+  });
+});
+
+describe("leaving while a save is with the server", () => {
+  const saves = [
+    {
+      what: "a person",
+      path: (api: FakePeopleNovi) =>
+        `/admin/people/${api.addPerson({ name: "Mia Horvat", email: "mia@example.com" }).id}`,
+      method: "PATCH",
+      route: /\/users\//,
+      change: async (user: ReturnType<typeof userEvent.setup>) =>
+        user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak"),
+      lost: "Your changes to Mia Horvat will be lost.",
+    },
+    {
+      what: "the settings",
+      path: () => "/admin/settings",
+      method: "PATCH",
+      route: /\/settings$/,
+      change: async (user: ReturnType<typeof userEvent.setup>) =>
+        user.type(await screen.findByRole("textbox", { name: "Site name" }), " BI"),
+      lost: "Your changes to the settings will be lost.",
+    },
+    {
+      what: "what agents may do",
+      path: () => "/admin/agents",
+      method: "PUT",
+      route: /\/agents\/settings$/,
+      change: async (user: ReturnType<typeof userEvent.setup>) =>
+        user.click(await screen.findByRole("switch", { name: "Agents may connect" })),
+      lost: "Your changes to the settings will be lost.",
+    },
+  ];
+
+  it.each(saves)("says that $what may still be saved, and before that that it is lost", async ({
+    path,
+    method,
+    route,
+    change,
+    lost,
+  }) => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const app = openApp(path(api), api);
+    await change(user);
+    const leave = () => void app.router.navigate({ to: "/admin/groups" });
+
+    act(leave);
+    const before = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+    expect(before.textContent).toContain(lost);
+    await user.click(within(before).getByRole("button", { name: "Cancel" }));
+
+    const held = api.hold(method, route);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    act(leave);
+    const during = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    expect(during.textContent).toContain("The save you sent may still finish.");
+    expect(during.textContent).not.toContain(lost);
+
+    // The answer comes while it asks: there is nothing left to lose, and it says so.
+    act(() => held.end());
+    const after = await screen.findByRole("alertdialog", { name: "Leave this page?" });
+    expect(after.textContent).toContain("Your changes are saved.");
+    await user.click(within(after).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
+  });
+
+  it("reads again what a save left on its way may have changed", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    const held = api.hold("PATCH", /\/settings$/);
+    const app = openApp("/admin/settings", api);
+    await user.type(await screen.findByRole("textbox", { name: "Site name" }), " BI");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
+
+    act(() => void app.router.navigate({ to: "/admin/settings" }));
+    await waitFor(() => expect(field("Site name").value).toBe("Novi BI"));
   });
 });
 
