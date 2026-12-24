@@ -295,6 +295,13 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  {
+    name: "guide-pictures",
+    script: "guide-pictures.steps",
+    sizes: "guide",
+    viewportOnly: true,
+    prepare: { script: "guide-pictures-prepare.mjs" },
+  },
 ];
 
 function parseArgs(argv) {
