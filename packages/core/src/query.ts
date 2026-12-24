@@ -381,6 +381,11 @@ export const nativeSyntaxSchema = z.strictObject({
   identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
+  /**
+   * `]]` inside a `[…]` name stands for one `]` and does not end it, as
+   * T-SQL reads it. Absent where the first `]` ends the name.
+   */
+  identifierBracketDoubled: z.boolean().optional(),
   /** `--` starts a comment only before a space. */
   dashCommentNeedsSpace: z.boolean(),
   /** `#` starts a comment. */

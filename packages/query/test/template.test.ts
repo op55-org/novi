@@ -94,7 +94,13 @@ describe("templateTags", () => {
         identifiers: ["`"],
       }),
     ).toEqual(["b"]);
-    expect(names("select [{{a}}], {{b}}", { ...plain, identifiers: ['"', "["] })).toEqual(["b"]);
+    const bracketed: NativeSyntax = { ...plain, identifiers: ['"', "["] };
+    expect(names("select [{{a}}], {{b}}", bracketed)).toEqual(["b"]);
+    // Where `]]` stands for one bracket, the name goes on after it.
+    const doubled: NativeSyntax = { ...bracketed, identifierBracketDoubled: true };
+    expect(names("select [a]]{{a}}], {{b}}", bracketed)).toEqual(["a", "b"]);
+    expect(names("select [a]]{{a}}], {{b}}", doubled)).toEqual(["b"]);
+    expect(names("select [a]]]]{{a}}]]], {{b}}", doubled)).toEqual(["b"]);
     expect(
       names("select 5--{{a}}\n, {{b}} -- {{c}}", { ...plain, dashCommentNeedsSpace: true }),
     ).toEqual(["a", "b"]);
@@ -131,6 +137,13 @@ describe("templateTags", () => {
         placeholders: { question: false, dollarNumber: true, named: [":", "@"] },
       }).diagnostics,
     ).toHaveLength(3);
+    // `@@name` is a value the server keeps, not one the statement is given.
+    expect(
+      templateTags("select @@version", {
+        ...plain,
+        placeholders: { question: false, dollarNumber: false, named: ["@"] },
+      }).diagnostics,
+    ).toEqual([]);
   });
 });
 
