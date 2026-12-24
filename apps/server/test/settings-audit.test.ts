@@ -37,6 +37,7 @@ const agentSecrets = vi.hoisted(
     tokenBudget: false,
     personBudget: false,
     requestsPerMinute: false,
+    apps: false,
     tokenDefaultDays: false,
     tokenMaxDays: false,
   }),

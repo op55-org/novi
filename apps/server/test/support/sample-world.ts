@@ -126,7 +126,11 @@ export type CardName =
 export const CLOCK_START = new Date("2026-03-02T09:00:00Z");
 
 export async function buildSampleWorld(
-  options: { runLimits?: Partial<RunLimits>; tools?: ToolRegistry } = {},
+  options: {
+    runLimits?: Partial<RunLimits>;
+    tools?: ToolRegistry;
+    env?: Record<string, string>;
+  } = {},
 ): Promise<SampleWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-pipeline-"));
   const path = join(dir, "sample.sqlite");
@@ -136,6 +140,7 @@ export async function buildSampleWorld(
     engines: [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
+    ...(options.env ? { env: options.env } : {}),
   });
   const admin = await server.setupAdmin();
 

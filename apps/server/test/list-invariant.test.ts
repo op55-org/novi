@@ -15,7 +15,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { callTool } from "../src/agents/registry.ts";
 import { readAgentSettings } from "../src/agents/settings.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
-import { makeToken, turnOnAgents } from "./support/agents.ts";
+import { HERE, makeToken, turnOnAgents } from "./support/agents.ts";
 import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { insertCollections } from "./support/rows.ts";
@@ -170,7 +170,7 @@ describe.each(DATABASES)("what a part of a list says, on %s", (database) => {
 
     await turnOnAgents(admin);
     const token = await makeToken(eve, ["content:read"]);
-    const verified = await verifyAccessToken(world.server.services, token.secret);
+    const verified = await verifyAccessToken(world.server.services, token.secret, HERE);
     const invocation = verified?.subject.invocation;
     if (!verified || !invocation) throw new Error("The token was not verified.");
     const subject = { ...verified.subject, invocation };

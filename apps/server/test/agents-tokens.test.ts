@@ -56,24 +56,23 @@ describe("the settings", () => {
     );
   });
 
-  it("read as their first version holds them, with the usual requests a minute", async () => {
-    const { requestsPerMinute: _left, ...first } = { ...DEFAULT_AGENT_SETTINGS, rowsPerCall: 7 };
-    const value = { version: 1, settings: first };
-    await server.services.db
-      .insert(settings)
-      .values({ key: "agents", value, updatedAt: new Date(), updatedBy: null })
-      .onConflictDoUpdate({ target: settings.key, set: { value } });
-    const read = await admin.ok(agentAdminRoutes.settings, {});
-    expect(read.settings).toEqual({ ...DEFAULT_AGENT_SETTINGS, rowsPerCall: 7 });
-    // A version this release does not know is the defaults: agents off.
-    const unknown = { version: 3, settings: { ...DEFAULT_AGENT_SETTINGS, enabled: true } };
-    await server.services.db
-      .update(settings)
-      .set({ value: unknown })
-      .where(eq(settings.key, "agents"));
-    expect((await admin.ok(agentAdminRoutes.settings, {})).settings).toEqual(
-      DEFAULT_AGENT_SETTINGS,
-    );
+  it("read as each earlier version holds them, with a new installation's choice of what it did not say", async () => {
+    const chosen = { ...DEFAULT_AGENT_SETTINGS, enabled: true, rowsPerCall: 7 };
+    const { apps: _ways, ...second } = chosen;
+    const { requestsPerMinute: _left, ...first } = second;
+    const stored = async (value: { version: number; settings: Record<string, unknown> }) => {
+      await server.services.db
+        .insert(settings)
+        .values({ key: "agents", value, updatedAt: new Date(), updatedBy: null })
+        .onConflictDoUpdate({ target: settings.key, set: { value } });
+      return (await admin.ok(agentAdminRoutes.settings, {})).settings;
+    };
+    expect(await stored({ version: 1, settings: first })).toEqual(chosen);
+    expect(await stored({ version: 2, settings: second })).toEqual(chosen);
+    // One that says what its version could not is no document of ours: the defaults, agents off.
+    expect(await stored({ version: 2, settings: chosen })).toEqual(DEFAULT_AGENT_SETTINGS);
+    // So is a version this release does not know.
+    expect(await stored({ version: 4, settings: chosen })).toEqual(DEFAULT_AGENT_SETTINGS);
     await turnOnAgents(admin);
   });
 
