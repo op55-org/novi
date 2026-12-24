@@ -2,7 +2,6 @@ import { type BaseType, type NamedExpr, typeFamily } from "@novi/core";
 import {
   addAggregation,
   addCustomColumn,
-  type EditResult,
   type FormulaCompletion,
   type FormulaProblem,
   type FormulaReading,
@@ -29,7 +28,7 @@ import { t } from "../../../i18n/index.ts";
 import { Button, cx, Field, TextField } from "../../../ui/index.ts";
 import { useSettled } from "../sources.ts";
 import { type EditorProps, StepHeader } from "./editors.tsx";
-import { ColumnIcon, useSentenceEnvironment } from "./environment.tsx";
+import { applied, ColumnIcon, Refusal, useSentenceEnvironment } from "./environment.tsx";
 
 /**
  * Formulas in the sentence: a column of one's own (a name and a formula),
@@ -334,30 +333,6 @@ function marks(text: string, problems: readonly FormulaProblem[]): ReactNode[] {
 function TypeLine({ reading }: { reading: FormulaReading | undefined }) {
   const words = reading && !hasErrorsIn(reading.problems) ? typeWords(reading.type) : undefined;
   return words ? <p className="question-formula__type">{words}</p> : null;
-}
-
-/** A refusal of the edit, or why the form cannot apply, in a line. */
-function Refusal({ children }: { children: ReactNode }) {
-  if (!children) return null;
-  return (
-    <p className="question-filter__error" role="alert">
-      {children}
-    </p>
-  );
-}
-
-/**
- * Applies `edit` when the library makes it; otherwise returns why not,
- * for the form to say while it stays open.
- */
-function applied(
-  env: ReturnType<typeof useSentenceEnvironment>,
-  edit: (query: typeof env.query) => EditResult,
-): string | undefined {
-  const result = edit(env.query);
-  if (result.refused !== undefined) return result.refused;
-  env.apply(edit);
-  return undefined;
 }
 
 // -- A column of one's own ------------------------------------------------------------

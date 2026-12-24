@@ -15,7 +15,6 @@ import {
   replacePart,
   type ScopeEntry,
   sameExpr,
-  scope,
 } from "@novi/query";
 import { type FormEvent, useId, useMemo, useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -30,7 +29,13 @@ import {
 } from "../../filters/index.ts";
 import { ChoiceList } from "./ChoiceList.tsx";
 import { type EditorProps, StepHeader } from "./editors.tsx";
-import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
+import {
+  columnChoices,
+  entryOf,
+  Refusal,
+  useScope,
+  useSentenceEnvironment,
+} from "./environment.tsx";
 
 /**
  * A filter: a column, then the editor for its type. Operators are the ones
@@ -40,10 +45,7 @@ import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.ts
  */
 export function FilterEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
-  const groups = useMemo(
-    () => scope(env.query, stage, "filters", env.metadata.provider, env.context),
-    [env.query, stage, env.metadata, env.context],
-  );
+  const groups = useScope(stage, "filters");
   const reading = useMemo(
     () => (at ? readFilter(env.query, at, env.metadata.provider) : undefined),
     [at, env.query, env.metadata],
@@ -258,11 +260,7 @@ function OperatorForm({
           {t("Match case")}
         </Checkbox>
       ) : null}
-      {tried && error ? (
-        <p className="question-filter__error" id={errorId} role="alert">
-          {error}
-        </p>
-      ) : null}
+      <Refusal id={errorId}>{tried && error}</Refusal>
       <div className="question-filter__actions">
         <Button type="submit" variant="primary" size="compact">
           {applyLabel}
@@ -457,11 +455,7 @@ function TimeFilter(props: ColumnFilterProps) {
           </Button>
         </form>
       ) : null}
-      {error ? (
-        <p className="question-filter__error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      <Refusal>{error}</Refusal>
       <Button size="compact" variant="quiet" onClick={() => setMode("more")}>
         {t("More conditions")}
       </Button>

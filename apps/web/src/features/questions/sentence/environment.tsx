@@ -1,7 +1,14 @@
 import { type BaseType, type StructuredQuery, typeFamily } from "@novi/core";
-import type { EditContext, EditResult, ScopeEntry, ScopeGroup } from "@novi/query";
+import {
+  type EditContext,
+  type EditResult,
+  type ScopeEntry,
+  type ScopeGroup,
+  type ScopePoint,
+  scope,
+} from "@novi/query";
 import { Braces, Calendar, Hash, Key, Link2, ToggleLeft, Type } from "lucide-react";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import type { QuestionMetadata } from "../metadata.ts";
 import type { Choice } from "./ChoiceList.tsx";
 
@@ -50,6 +57,39 @@ export function useSentenceEnvironment(): SentenceEnvironment {
   const value = useContext(Environment);
   if (!value) throw new Error("Part editors are used inside a question's sentence.");
   return value;
+}
+
+/** The columns offered in a clause of a step, by where they come from. */
+export function useScope(stage: number, clause: ScopePoint): ScopeGroup[] {
+  const { query, metadata, context } = useSentenceEnvironment();
+  return useMemo(
+    () => scope(query, stage, clause, metadata.provider, context),
+    [query, stage, clause, metadata, context],
+  );
+}
+
+/**
+ * Applies `edit` when the library makes it; otherwise returns why not,
+ * for the editor to say while it stays open.
+ */
+export function applied(
+  env: SentenceEnvironment,
+  edit: (query: StructuredQuery) => EditResult,
+): string | undefined {
+  const result = edit(env.query);
+  if (result.refused !== undefined) return result.refused;
+  env.apply(edit);
+  return undefined;
+}
+
+/** A refusal of an edit, or why an editor cannot apply it, in a line. */
+export function Refusal({ id, children }: { id?: string; children: ReactNode }) {
+  if (!children) return null;
+  return (
+    <p className="question-filter__error" id={id} role="alert">
+      {children}
+    </p>
+  );
 }
 
 /** An icon for a column: a key, a link to another table, or its type. */

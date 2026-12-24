@@ -14,7 +14,6 @@ import {
   resolve,
   type ScopeEntry,
   sameExpr,
-  scope,
   setLimit,
   setSource,
   underlyingColumn,
@@ -35,7 +34,13 @@ import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../.
 import { DataList, type DataOption } from "../DataList.tsx";
 import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
-import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
+import {
+  columnChoices,
+  entryOf,
+  Refusal,
+  useScope,
+  useSentenceEnvironment,
+} from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
 
 /**
@@ -127,10 +132,7 @@ function simpleMeasure(
  */
 export function MeasureEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
-  const groups = useMemo(
-    () => scope(env.query, stage, "aggregations", env.metadata.provider, env.context),
-    [env.query, stage, env.metadata, env.context],
-  );
+  const groups = useScope(stage, "aggregations");
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentCall = current?.expr.type === "call" ? current.expr : undefined;
   const [summary, setSummary] = useState<MeasureChoice | null>(null);
@@ -230,10 +232,7 @@ export function MeasureEditor({ stage, at, close }: EditorProps) {
  */
 export function GroupingEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
-  const groups = useMemo(
-    () => scope(env.query, stage, "breakouts", env.metadata.provider, env.context),
-    [env.query, stage, env.metadata, env.context],
-  );
+  const groups = useScope(stage, "breakouts");
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const currentColumn = useMemo(() => {
     if (!at) return undefined;
@@ -338,10 +337,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
 /** A sort: a column (a grouping or summary, when the step summarizes), and a direction. */
 export function SortEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
-  const groups = useMemo(
-    () => scope(env.query, stage, "orderBy", env.metadata.provider, env.context),
-    [env.query, stage, env.metadata, env.context],
-  );
+  const groups = useScope(stage, "orderBy");
   const current = at ? (partAt(env.query, at) as OrderBy | undefined) : undefined;
   const summarized = groups.some((group) => group.kind === "output");
   const [direction, setDirection] = useState<"asc" | "desc">(
@@ -531,11 +527,7 @@ export function SourceEditor({ close }: { close: () => void }) {
         emptyText={t("No table or saved question matches.")}
         onChoose={(option) => void choose(option)}
       />
-      {problem ? (
-        <p className="question-filter__error" role="alert">
-          {problem}
-        </p>
-      ) : null}
+      <Refusal>{problem}</Refusal>
       <div className="question-editor__aside">
         <Button
           size="compact"

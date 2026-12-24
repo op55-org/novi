@@ -32,7 +32,7 @@ import { useDatasources } from "../metadata.ts";
 import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { buildsQuestions } from "../start.ts";
 import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
-import { ColumnIcon, columnId, useSentenceEnvironment } from "./environment.tsx";
+import { applied, ColumnIcon, columnId, Refusal, useSentenceEnvironment } from "./environment.tsx";
 
 /**
  * Data from another table: a table or a saved question of the question's
@@ -199,11 +199,7 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
         emptyText={t("No table or saved question matches.")}
         onChoose={(option) => void choose(option)}
       />
-      {problem ? (
-        <p className="question-filter__error" role="alert">
-          {problem}
-        </p>
-      ) : null}
+      <Refusal>{problem}</Refusal>
     </>
   );
 }
@@ -437,11 +433,7 @@ function PairNewJoin({
         onChange={setStrategy}
       />
       <Problems diagnostics={said} />
-      {problem ? (
-        <p className="question-filter__error" role="alert">
-          {problem}
-        </p>
-      ) : null}
+      <Refusal>{problem}</Refusal>
       <div className="question-filter__actions">
         <Button type="submit" variant="primary" size="compact" loading={adding}>
           {t("Add {table}", { table: sides.joined })}
@@ -481,15 +473,9 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
   const replace = (change: Partial<Join>) => {
     const current = partAt(env.query, ref) as Join | undefined;
     if (!current) return;
-    const edit = (query: typeof env.query) =>
-      replacePart(query, ref, { ...current, ...change }, env.context);
-    const result = edit(env.query);
-    if (result.refused !== undefined) {
-      setProblem(result.refused);
-      return;
-    }
-    setProblem(undefined);
-    env.apply(edit);
+    setProblem(
+      applied(env, (query) => replacePart(query, ref, { ...current, ...change }, env.context)),
+    );
   };
   const readable = joinPairs(join.on, join.alias) !== undefined;
   let body: ReactNode;
@@ -525,11 +511,7 @@ function ChangeJoin({ stage, index }: { stage: number; index: number }) {
         joined={joined}
         onChange={(strategy) => replace({ strategy })}
       />
-      {problem ? (
-        <p className="question-filter__error" role="alert">
-          {problem}
-        </p>
-      ) : null}
+      <Refusal>{problem}</Refusal>
     </div>
   );
 }
