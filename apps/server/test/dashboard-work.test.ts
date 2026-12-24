@@ -1,0 +1,140 @@
+import {
+  type CardInput,
+  dashboardRoutes,
+  newId,
+  type OwnedQuestion,
+  questionRoutes,
+  runRoutes,
+  type StructuredQuery,
+} from "@novi/core";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { type CountedDatabase, openCountedDatabase } from "./support/counted-database.ts";
+import { documentOf } from "./support/dashboards.ts";
+import { runEvents } from "./support/sample-world.ts";
+import type { TestClient } from "./support/server.ts";
+import { buildWorld, type World } from "./support/world.ts";
+
+/**
+ * What a dashboard asks of the application database: opening it costs the
+ * same statements however many cards it has, and a run of its cards reads
+ * their questions together and writes to none that is as it was.
+ */
+
+const CARDS = 12;
+
+let counted: CountedDatabase;
+let world: World;
+
+beforeAll(async () => {
+  counted = await openCountedDatabase();
+  world = await buildWorld({ database: counted.database, rows: true });
+}, 120_000);
+afterAll(() => world.server.stop());
+
+/** The first `n` orders, each its own query so that no card's statement is another's. */
+const firstOrders = (n: number): StructuredQuery => ({
+  ...world.orders(),
+  stages: [{ limit: n }],
+});
+
+/** A dashboard in Shared of `count` cards, each on a question of a collection's or of the dashboard's own. */
+async function board(count: number, kind: "saved" | "own") {
+  const made = await world.analyst.ok(dashboardRoutes.create, {
+    body: { name: `${count} ${kind}`, collectionId: world.ids.shared },
+  });
+  const cards: CardInput[] = [];
+  const questions: OwnedQuestion[] = [];
+  for (let index = 0; index < count; index++) {
+    const name = `First ${index + 1} of ${count}, ${kind}`;
+    const query = firstOrders(index + 1);
+    let questionId = newId();
+    if (kind === "own") {
+      questions.push({
+        id: questionId,
+        name,
+        description: null,
+        query,
+        visualization: { type: "table", settings: {} },
+      });
+    } else {
+      const saved = await world.analyst.ok(questionRoutes.create, {
+        body: { name, collectionId: world.ids.shared, query },
+      });
+      questionId = saved.id;
+    }
+    const place = { x: 0, y: index * 4, w: 6, h: 4 };
+    cards.push({ id: newId(), tabId: null, kind: "question", questionId, ...place });
+  }
+  return world.analyst.ok(dashboardRoutes.save, {
+    params: { id: made.id },
+    body: { ...documentOf(made), cards, questions },
+  });
+}
+
+const run = (person: TestClient, id: string, cardIds: string[]) =>
+  runEvents(person, runRoutes.dashboard, { params: { id }, body: { cardIds } });
+
+describe("what a dashboard asks of the application database", () => {
+  it.each(["saved", "own"] as const)(
+    "is the same to open with many cards of %s questions as with one",
+    async (kind) => {
+      const one = await board(1, kind);
+      const many = await board(CARDS, kind);
+      for (const person of [world.viewer, world.analyst, world.admin]) {
+        const open = (id: string) =>
+          counted.measure(() => person.ok(dashboardRoutes.get, { params: { id } }));
+        const few = await open(one.id);
+        const all = await open(many.id);
+        expect(all.value.cards).toHaveLength(CARDS);
+        expect(
+          all.value.cards.every((card) => card.kind === "question" && card.question.available),
+        ).toBe(true);
+        expect(all.statements).toBeLessThanOrEqual(few.statements);
+      }
+    },
+  );
+
+  it("reads the questions of a run's cards together", async () => {
+    const dashboard = await board(CARDS, "saved");
+    const cardIds = dashboard.cards.map((card) => card.id);
+    const ran = await counted.measure(() => run(world.viewer, dashboard.id, cardIds));
+    const rows = ran.value.flatMap((event) =>
+      event.type === "result" ? [event.result.rowCount] : [],
+    );
+    // The world's four orders, cut at each card's limit.
+    expect(rows.toSorted((a, b) => a - b)).toEqual(
+      Array.from({ length: CARDS }, (_, index) => Math.min(index + 1, 4)),
+    );
+    expect(ran.byTable.questions?.statements).toBe(1);
+    expect(ran.byTable.tables?.statements).toBe(1);
+  });
+
+  it("writes to a question when its columns changed, and not when a run finds them as they were", async () => {
+    const dashboard = await board(3, "saved");
+    const cardIds = dashboard.cards.map((card) => card.id);
+    const writes = async () => {
+      const ran = await counted.measure(() => run(world.viewer, dashboard.id, cardIds));
+      expect(ran.value.filter((event) => event.type === "result")).toHaveLength(3);
+      return ran.queries.filter((query) => /^update "questions"/.test(query.text)).length;
+    };
+    await writes();
+    expect(await writes()).toBe(0);
+
+    // Someone changes one: what its columns are is learned again, once.
+    const [card] = dashboard.cards;
+    if (card?.kind !== "question") throw new Error("The card is not a question's.");
+    await counted.client.query(
+      `update questions set result_columns = '[]'::jsonb where id = $1::uuid`,
+      [card.questionId],
+    );
+    expect(await writes()).toBe(1);
+    const learned = await world.viewer.ok(questionRoutes.get, { params: { id: card.questionId } });
+    expect(learned.resultColumns.map((column) => column.name)).toEqual([
+      "id",
+      "customer_id",
+      "region",
+      "total",
+    ]);
+    expect(await writes()).toBe(0);
+  });
+});

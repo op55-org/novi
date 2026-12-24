@@ -191,6 +191,10 @@ async function runCards(
       .select()
       .from(dashboardCards)
       .where(and(eq(dashboardCards.dashboardId, dashboardId), inIds(dashboardCards.id, wanted)));
+    // A visitor's run reads the questions of its publication, not these.
+    if (!env.scope.checker.link) {
+      await env.scope.loadQuestions(cards.flatMap((card) => card.questionId ?? []));
+    }
     return { parameters, byId: new Map(cards.map((card) => [card.id, card])) };
   });
 

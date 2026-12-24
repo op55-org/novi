@@ -48,6 +48,7 @@ import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.
 import type { UserSubject } from "../identity/subject.ts";
 import { columnsAfterEdit } from "../pipeline/native-names.ts";
 import { targetKey } from "../pipeline/parameters.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
@@ -222,6 +223,9 @@ export async function cardQuestions(
     }
   }
   const owners = await ownerDashboards(services.db, rows);
+  if (!checker.isAdmin) {
+    await scopeFor(services, checker).loadTablesOf(rows.map((row) => row.query));
+  }
   for (const row of rows) {
     if (!(await canSeeQuestion(services, checker, row))) continue;
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
