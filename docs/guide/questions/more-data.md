@@ -17,22 +17,22 @@ data source.
 4. Under **Rows to keep**, choose what happens to rows with no match.
 5. Choose **Add**, with the table's name.
 
-| Rows to keep | Orders joined with Reviews gives |
+| Rows to keep | Orders joined with Reviews, by customer, gives |
 | --- | --- |
 | **Every row of Orders** | Every order; review columns are empty where there is none. |
-| **Only rows that match in both** | Orders that have a review. |
-| **Every row of both** | Also reviews with no order. Not on MySQL and MariaDB. |
+| **Only rows that match in both** | Orders of customers who wrote a review. |
+| **Every row of both** | Also reviews of customers without an order. Not on MySQL and MariaDB. |
 
 ## When rows repeat
 
-An order matched by three reviews becomes three rows, so its total is
-summed three times. When a join can do that to a summary, the join is
+An order whose customer wrote three reviews becomes three rows, so its
+total is summed three times. When a join can do that to a summary, the join is
 marked with a warning that names it. Two ways out:
 
 - Summarize the other table first, in a saved question with one row for
   each value you match on, and join that.
-- Ask from the other side: start from Reviews, and use **Order** columns
-  through the link.
+- Start from the table with the most rows, and reach the others through its
+  links: each of Order items has one order and one product.
 
 ## Two data sources in one question
 

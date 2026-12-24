@@ -22,11 +22,9 @@ work. **Cancel** stops both.
 
 | What | Limit |
 | --- | --- |
-| Rows a question returns, unless its **Row limit** says otherwise | 2,000 |
-| Time in the database | 5 minutes |
-| One person's questions at once | 4 |
-
-Whoever runs Novi can change them ([which settings](../reference/settings.md)).
+| Rows on the page | 2,000. A **Row limit** of the question's own raises it, up to 10,000. |
+| Time in the database | 5 minutes, unless whoever runs Novi [set another](../reference/settings.md) |
+| One person's questions at once | 4. The rest wait their turn. |
 
 A chart drawn from the first 2,000 rows of many shows only those. The
 notice under it says so. Group by something with fewer values, or filter.

@@ -1,6 +1,7 @@
 # Your account
 
-Open the menu with your initials, at the top, then **Account**.
+Open the menu with your initials, at the foot of the sidebar, then
+**Account**.
 
 | Part | For |
 | --- | --- |

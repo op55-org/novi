@@ -1,7 +1,7 @@
 # Add variables to a query
 
 Write `{{status}}` in a query and a control named Status appears above the
-answer. Its settings are under **Variables**, below the editor.
+answer. Its settings are under **Variables**, beside the editor.
 
 ```sql
 SELECT channel, sum(total) AS revenue

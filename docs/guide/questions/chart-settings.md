@@ -39,8 +39,9 @@ moves the column.
 
 ## Pivot tables
 
-Two groupings make one: the first down, the second across. **Totals** shows
-row and column totals, for values that add up. Up to 64 values go across.
+Two groupings make one. The grouping with fewer values goes across, unless
+**Rows** and **Columns** say otherwise. **Totals** shows row and column
+totals, for values that add up. Up to 64 values go across.
 Totals count the ones left out too, so filter to bring those into view.
 
 A cell with no records is blank. So is one whose value cannot be worked

@@ -8,7 +8,7 @@ prepared list to ask about.
 2. Choose **New**, then **Question**, and pick it under **Saved
    questions**. Its columns are now yours to summarize: Created at, and Sum
    of Total.
-3. Add **Average of…** the sum.
+3. Add the **Average** of the sum.
 
 A saved question can also be [joined](more-data.md) to a table.
 

@@ -29,7 +29,7 @@ sentence, or written in SQL.
 - **Not an alarm.** It shows and sends what a question answers. It does
   not watch a number and warn you.
 - **Not released yet.** There is no image to download: you build Novi from
-  its repository, which takes one command.
+  its repository.
 
 ## Try it
 

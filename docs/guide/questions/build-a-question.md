@@ -40,9 +40,9 @@ join, because each order names its customer.
 | Summary | Gives |
 | --- | --- |
 | **Count of rows** | How many rows. |
-| **Sum of…**, **Average of…**, **Minimum of…**, **Maximum of…** | Of one column. |
-| **Distinct values of…** | How many different values. |
-| **Median of…**, **Variance of…**, **Standard deviation of…** | Where the database has them ([which do](../reference/engines.md)). |
+| **Sum**, **Average**, **Minimum**, **Maximum** | Of a column you choose next. |
+| **Distinct values** | How many different values a column has. |
+| **Median**, **Variance**, **Standard deviation** | Where the database has them ([which do](../reference/engines.md)). |
 | **Formula** | Anything else: a ratio, a percentile, a count of some rows ([how](formulas.md)). |
 
 A question may have several summaries. Without a grouping, each is one

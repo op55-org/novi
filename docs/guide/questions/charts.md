@@ -43,7 +43,7 @@ group and summarize.
 | A line for each channel | Created at by month, then Channel | Sum of Total |
 | Bars split by status | Channel, then Status | Count of rows |
 | A combo | Created at by month | Sum of Total, and Count of rows |
-| A pivot of months across | Category, then Created at by month | Sum of Total |
+| A pivot table | Channel, and Created at by month | Sum of Total |
 | A histogram | Total, in 50 bins | Count of rows |
 | A box plot | Nothing: rows | Nothing |
 
