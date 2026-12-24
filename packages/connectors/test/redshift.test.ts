@@ -31,6 +31,7 @@ import { DIALECT_SETTINGS } from "./engines/redshift.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { contextFor } from "./support/languages.ts";
 import { startPglite } from "./support/pglite.ts";
+import { until } from "./support/waiting.ts";
 
 /**
  * The Redshift driver. Without a cluster, what can be checked without one:
@@ -662,9 +663,7 @@ INSERT INTO sys_query_detail VALUES
         timeZone: "UTC",
         sourceTimeZone: "UTC",
       });
-      for (let waited = 0; reads.length === 0 && waited < 5000; waited += 50) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await until(() => reads.length > 0, "the run's report");
       expect(reads).toEqual([{ rows: 500, bytes: null, billedBytes: null, final: true }]);
     } finally {
       await wire.close();

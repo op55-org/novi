@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { queryFailed, redact, resourcesExhausted, unavailable } from "../src/errors.ts";
+import { processorMs } from "./support/waiting.ts";
 
 const bound = 16 * 1024;
 describe("what an engine can put in an error", () => {
@@ -11,11 +12,16 @@ describe("what an engine can put in an error", () => {
     expect(redact(plain, [])).toBe(plain);
     expect(redact("word pass pass", ["word", "pass"])).toBe("[hidden] [hidden] [hidden]");
   });
-  it("scans a long sequence of possible schemes without trying each suffix", () => {
+  it("scans a long sequence of possible schemes without trying each suffix", async () => {
     const text = "a.".repeat(40_000);
-    const start = performance.now();
-    expect(redact(text, [])).toBe(text);
-    expect(performance.now() - start).toBeLessThan(500);
+    let shown = "";
+    // A few milliseconds; trying each suffix takes seconds.
+    expect(
+      await processorMs(() => {
+        shown = redact(text, []);
+      }),
+    ).toBeLessThan(500);
+    expect(shown).toBe(text);
   });
   it("bounds every detail and the words for a connection failure, in UTF-8 bytes", () => {
     const text = `${"é".repeat(bound)}!`;

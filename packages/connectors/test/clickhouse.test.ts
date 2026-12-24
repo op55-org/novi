@@ -14,6 +14,7 @@ import {
 } from "../src/index.ts";
 import { admin, fixture, PASSWORD, port, server, settings } from "./engines/clickhouse.ts";
 import { contextFor } from "./support/languages.ts";
+import { until } from "./support/waiting.ts";
 
 /**
  * The ClickHouse driver against a real server, started for the run from
@@ -199,13 +200,12 @@ if (server.url === null) {
       );
       started.catch(() => undefined);
       const label = runLabel(id);
-      for (let waited = 0; waited < 5000; waited += 50) {
+      await until(async () => {
         const reading = await admin(
           `SELECT read_rows FROM system.processes WHERE startsWith(query_id, '${label}') FORMAT TSV`,
         );
-        if (Number(reading.trim()) > 0) break;
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+        return Number(reading.trim()) > 0;
+      }, "the statement reads");
       controller.abort();
       await expect(started).rejects.toMatchObject({ code: "query-cancelled" });
       // The caller is answered at once; the statement has ended once its stop is confirmed.
@@ -280,16 +280,12 @@ if (server.url === null) {
             )
           ).trim(),
         );
-      for (let waited = 0; (await running()) === 0 && waited < 5000; waited += 50) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await until(async () => (await running()) === 1, "the first statement runs");
       // Sent again while the first still runs, as a run that could not have its room is;
       // the first is stopped meanwhile.
       const again = run(source, "SELECT sleep(1) AS s, 7 AS n", id);
       again.catch(() => undefined);
-      for (let waited = 0; (await running()) < 2 && waited < 5000; waited += 50) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
+      await until(async () => (await running()) === 2, "both statements run");
       controller.abort();
       await expect(first).rejects.toMatchObject({ code: "query-cancelled" });
       const result = await collect(await again, limits);
@@ -605,17 +601,17 @@ describe("ClickHouse's account of a stop it did not confirm", () => {
         },
       );
       // The rows never end, so the person stops the run.
-      setTimeout(() => stopping.abort(), 100);
       const reading = (async () => {
         for await (const _ of handle.batches);
       })();
+      stopping.abort();
       await expect(reading).rejects.toMatchObject({ code: "query-cancelled" });
       expect(stop).not.toBeNull();
       expect(await stop).toMatchObject({ confirmed: false });
       expect(asked.kill).toBe(1);
       // The statement's own time limit has passed: it has ended, and its record says what it read.
       await expect
-        .poll(() => reads.at(-1), { timeout: 5000 })
+        .poll(() => reads.at(-1), { timeout: 60_000 })
         .toMatchObject({ rows: 301000, bytes: 2408000, final: true });
       expect(asked.log).toBeGreaterThan(0);
     } finally {

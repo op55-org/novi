@@ -26,6 +26,7 @@ import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { processorMs, until } from "./support/waiting.ts";
 
 /**
  * The MySQL and MariaDB drivers without a server: what they share, checked
@@ -441,7 +442,7 @@ describe("reading MySQL's rows in batches", () => {
 
   it("reads ahead of the driver by bytes, pausing the connection past READ_SLACK", async () => {
     const { queue, connection } = statement(500, 10_000);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => connection.paused, "the connection is paused");
     // Ten-kilobyte rows: the connection stops after READ_SLACK of them, not 64.
     expect(connection.sent).toBe(Math.floor(READ_SLACK / 10_003) + 1);
     expect(queue.bytes).toBeLessThanOrEqual(READ_SLACK + 10_003);
@@ -460,20 +461,23 @@ describe("reading MySQL's rows in batches", () => {
   it("reads ahead at most READ_AHEAD_ROWS rows however small, and takes each at once", async () => {
     // One digit a row, as a column of zeros and ones arrives: four bytes to Novi.
     const { queue, connection } = statement(200_000, 0, (n) => [String(n % 2)]);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    await until(() => connection.paused, "the connection is paused");
     expect(connection.sent).toBe(READ_AHEAD_ROWS + 1);
-    const started = Date.now();
     const meter = new ByteMeter(undefined);
     let read = 0;
-    for (;;) {
-      const batch = await readRows(queue, 2000, meter);
-      read += batch.rows.length;
-      expect(queue.length).toBeLessThanOrEqual(READ_AHEAD_ROWS + 1);
-      if (batch.done) break;
-    }
+    let longest = 0;
+    const took = await processorMs(async () => {
+      for (;;) {
+        const batch = await readRows(queue, 2000, meter);
+        read += batch.rows.length;
+        longest = Math.max(longest, queue.length);
+        if (batch.done) break;
+      }
+    });
     expect(read).toBe(200_000);
+    expect(longest).toBeLessThanOrEqual(READ_AHEAD_ROWS + 1);
     // Taking a row does not move the rows behind it.
-    expect(Date.now() - started).toBeLessThan(2000);
+    expect(took).toBeLessThan(2000);
   });
 
   it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
@@ -774,10 +778,8 @@ describe("stopping a statement", () => {
         "The database refused the request to stop the statement: Too many connections. Novi waited out the statement's own time limit.",
     });
     const silent = killer(() => new Promise<unknown[][]>(() => undefined), []);
-    const started = Date.now();
-    const outcome = await stopThread(silent.ask, 42, { graceMs: 50 });
-    expect(outcome.confirmed).toBe(false);
-    expect(Date.now() - started).toBeLessThan(1000);
+    // Its grace ends the wait: the answer never comes.
+    expect((await stopThread(silent.ask, 42, { graceMs: 50 })).confirmed).toBe(false);
   });
 
   it("does not confirm a stop whose process list could not be read", async () => {

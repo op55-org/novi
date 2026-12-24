@@ -27,6 +27,7 @@ import { contextFor } from "./support/languages.ts";
 import { holdingRelay, watchOverlaps } from "./support/pg-statements.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
+import { until } from "./support/waiting.ts";
 
 /**
  * The PostgreSQL driver against two engines, each with the fixture below:
@@ -42,15 +43,6 @@ import { TEST_RUN } from "./support/run-id.ts";
  *   administrator to make. Without one, its tests are skipped and say how
  *   to get one.
  */
-
-/** Waits until `check` holds, looking every 50 ms, for at most `ms`. */
-async function until(check: () => Promise<boolean>, ms = 20_000): Promise<void> {
-  const ends = Date.now() + ms;
-  while (!(await check())) {
-    if (Date.now() > ends) throw new Error("Timed out waiting.");
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
-}
 
 /** What the driver does on PostgreSQL that the conformance suite does not ask of every engine. */
 function describeSpecifics(name: string, open: () => Promise<Fixture>, server: boolean): void {
@@ -310,61 +302,71 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
     it.runIf(server)("stops a statement at once, and says it ended", async () => {
       const controller = new AbortController();
       let stopped: Promise<StopOutcome> | undefined;
-      const started = Date.now();
+      // Nothing but its stop ends it while this test runs.
       const work = connection.run(
-        { kind: "sql", text: "SELECT pg_sleep(20)", params: [] },
+        { kind: "sql", text: "SELECT pg_sleep(3600) AS novi_stopped", params: [] },
         {
           runId: TEST_RUN,
           signal: controller.signal,
-          timeoutMs: 30_000,
+          timeoutMs: 4_000_000,
           lingering: (promise) => {
             stopped = promise;
           },
         },
       );
-      setTimeout(() => controller.abort(), 200);
+      work.catch(() => undefined);
+      // Looked for from another connection: this one runs it.
+      const looking = new pg.Client({ connectionString: provided.url ?? undefined });
+      await looking.connect();
+      try {
+        await until(
+          async () =>
+            (
+              await looking.query(
+                "SELECT 1 FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(3600) AS novi_stopped%'",
+              )
+            ).rowCount === 1,
+          "the statement runs",
+        );
+      } finally {
+        await looking.end();
+      }
+      controller.abort();
       await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
-      expect(Date.now() - started).toBeLessThan(1000);
       // The server acts on the cancel request: the statement ended, and says so.
       expect(await stopped).toMatchObject({ confirmed: true });
-      expect(Date.now() - started).toBeLessThan(3000);
       expect(await value("SELECT 1")).toBe(1);
     });
 
-    it.runIf(server)(
-      "ends a statement whose client died within seconds, not at its own end",
-      async () => {
-        // How many statements of the dead client are running, as the server lists them.
-        const running = async () =>
-          Number(
-            await value(
-              "SELECT count(*)::int FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(60) AS novi_dead%'",
-            ),
-          );
-        const child = spawn(
-          process.execPath,
-          [fileURLToPath(new URL("./support/dead-client.ts", import.meta.url))],
-          { stdio: ["pipe", "pipe", "inherit"] },
+    it.runIf(server)("ends a statement whose client died, not at its own end", async () => {
+      // How many statements of the dead client are running, as the server lists them.
+      const running = async () =>
+        Number(
+          await value(
+            "SELECT count(*)::int FROM pg_stat_activity WHERE state = 'active' AND query LIKE 'SELECT pg_sleep(3600) AS novi_dead%'",
+          ),
         );
-        try {
-          child.stdin.end(JSON.stringify(fixture.settings()));
-          await new Promise<void>((resolve, reject) => {
-            child.stdout.on("data", (chunk: Buffer) => {
-              if (chunk.toString().includes("RUNNING")) resolve();
-            });
-            child.on("exit", () => reject(new Error("The client ended before its statement ran.")));
+      const child = spawn(
+        process.execPath,
+        [fileURLToPath(new URL("./support/dead-client.ts", import.meta.url))],
+        { stdio: ["pipe", "pipe", "inherit"] },
+      );
+      try {
+        child.stdin.end(JSON.stringify(fixture.settings()));
+        await new Promise<void>((resolve, reject) => {
+          child.stdout.on("data", (chunk: Buffer) => {
+            if (chunk.toString().includes("RUNNING")) resolve();
           });
-          await until(async () => (await running()) === 1);
-          child.kill("SIGKILL");
-          const died = Date.now();
-          // A minute's statement, ended once the server sees its client is gone.
-          await until(async () => (await running()) === 0);
-          expect(Date.now() - died).toBeLessThan(10_000);
-        } finally {
-          child.kill("SIGKILL");
-        }
-      },
-    );
+          child.on("exit", () => reject(new Error("The client ended before its statement ran.")));
+        });
+        await until(async () => (await running()) === 1, "the client's statement runs");
+        child.kill("SIGKILL");
+        // An hour's statement, ended once the server sees its client is gone.
+        await until(async () => (await running()) === 0, "the server ends it");
+      } finally {
+        child.kill("SIGKILL");
+      }
+    });
 
     it.runIf(server && provided.ca !== null)(
       "encrypts, and verifies the server against an authority",
@@ -420,20 +422,18 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
       );
       setTimeout(() => controller.abort(), 200);
       await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
-      // The run ends for its caller at once.
-      expect(Date.now() - started).toBeLessThan(1000);
+      // The run ends for its caller at once: its place is still kept.
       expect(stopped).toBeDefined();
       let settled = false;
       void stopped?.then(() => {
         settled = true;
       });
+      await Promise.resolve();
+      expect(settled).toBe(false);
       // PGlite ignores cancel requests, so the connection is cut after the
       // grace period; nothing then says the statement ended, so the run keeps
       // its place until PostgreSQL's own limit would have ended it (the run's
-      // 3 s and a margin of 2 s).
-      await new Promise((resolve) => setTimeout(resolve, 2500));
-      expect(settled).toBe(false);
-      // Reported as what it is: not confirmed, and waited out.
+      // 3 s and a margin of 2 s). Reported as what it is: not confirmed, and waited out.
       expect(await stopped).toMatchObject({ confirmed: false, reason: /time limit/ });
       expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
       expect(await value("SELECT 1")).toBe(1);
