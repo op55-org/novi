@@ -57,6 +57,8 @@ async function changing() {
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByRole("button", { name: "Save" });
+  // The editor's grid is loaded when editing starts, and draws the cards anew.
+  await waitFor(() => expect(document.querySelector(".react-grid-layout")).not.toBeNull());
   await user.click(screen.getByRole("button", { name: "Options for By status" }));
   await user.click(await screen.findByRole("menuitem", { name: "Edit question" }));
   await screen.findByRole("button", { name: "Data: Orders" }, { timeout: 5000 });
@@ -74,6 +76,18 @@ const staysIts = (opened: Opened) => {
   expect(searchOf(opened)).toMatchObject({ dashboard: DASHBOARD_ID, owned: OWNED });
 };
 
+/** Chooses a table where data is chosen; a saved question may have the same name. */
+async function chooseTable({ user }: Pick<Opened, "user">, name: string) {
+  const table = await waitFor(() => {
+    const found = screen
+      .getAllByRole("option", { name: new RegExp(`^${name}`) })
+      .find((option) => option.querySelector(".lucide-table-2"));
+    if (!found) throw new Error(`There is no table called ${name} to choose yet.`);
+    return found;
+  });
+  await user.click(table);
+}
+
 /** The page says which of the dashboard's questions Apply changes, and Apply is described by it. */
 async function saysWhatItChanges() {
   const said = await screen.findByText("Changes “By status”");
@@ -90,7 +104,7 @@ async function startOver(opened: Opened) {
   // The question is gone from the address, and with it the list its sentence had open.
   await waitFor(() => expect(searchOf(opened).q).toBeUndefined());
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
-  await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+  await chooseTable(opened, "Customers");
   await screen.findByRole("button", { name: "Data: Customers" });
 }
 
@@ -130,7 +144,7 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     await user.click(screen.getByRole("button", { name: "Back to the dashboard" }));
     await user.click(await screen.findByRole("button", { name: "Add" }));
     await user.click(await screen.findByRole("menuitem", { name: "New question" }));
-    await user.click(await screen.findByRole("option", { name: /^Orders/ }));
+    await chooseTable(opened, "Orders");
     await startOver(opened);
     expect(searchOf(opened).dashboard).toBe(DASHBOARD_ID);
     // A new one, not a change of the one the dashboard has.
@@ -182,7 +196,10 @@ describe("a question built for a dashboard stays the dashboard's", () => {
     await screen.findByRole("button", { name: /^Filter: Status/ });
     staysIts(opened);
     await saysWhatItChanges();
-    expect(await apply(opened)).toMatchObject({ filters: [expect.anything()] });
+    expect(await apply(opened)).toMatchObject({
+      source: { type: "table", table: "orders" },
+      stages: [{ filters: [expect.anything()] }],
+    });
   });
 
   it("when this tab no longer keeps the question being built", async () => {
@@ -199,7 +216,7 @@ describe("a question built for a dashboard stays the dashboard's", () => {
       }),
     );
     await user.click(await screen.findByRole("link", { name: "Start a new question" }));
-    await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+    await chooseTable(opened, "Customers");
     await screen.findByRole("button", { name: "Data: Customers" });
     staysIts(opened);
   });

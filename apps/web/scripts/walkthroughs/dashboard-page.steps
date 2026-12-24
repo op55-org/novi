@@ -92,9 +92,9 @@
   click=role=menuitem[name="Edit question"]
   click=role=button[name="Data: Orders"]
   click=role=button[name="Start over with other data"]
-  expect=role=option[name=/^Customers/]
+  expect=role=option[name=/^Customers(?! by)/]
   eval=(() => { const search = new URLSearchParams(location.search); if (!(search.has("dashboard") && search.has("owned"))) throw new Error(`Starting over left the dashboard: ${location.search}`); })()
-  click=role=option[name=/^Customers/]
+  click=role=option[name=/^Customers(?! by)/]
   expect=role=button[name="Data: Customers"]
   expect=text=Changes “Orders by channel”
   wait=600
