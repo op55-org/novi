@@ -53,8 +53,15 @@ export const runStream = api.runStream;
 /** Asks for a file a route answers with, and reads it whole; see `client.ts`. */
 export const file = api.file;
 
-/** Stops every request on its way, for when the session they belong to ends; see `client.ts`. */
-export const endRequests = api.endRequests;
+/**
+ * Stops every request on its way, for when the session they belong to
+ * ends; see `client.ts`. The one the page's first script sent is that
+ * session's too: untaken, it would name its person to the next one.
+ */
+export function endRequests(): void {
+  window.noviStatus = undefined;
+  api.endRequests();
+}
 
 /**
  * Listens for a request finding that the session has ended. Returns what

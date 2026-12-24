@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { authRoutes } from "@novi/core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { call, isUnreachable } from "../src/api/index.ts";
+import { call, endRequests, isUnreachable } from "../src/api/index.ts";
 
 /**
  * The page's first script asks who is signed in while the app's code is on
@@ -56,6 +56,15 @@ describe("the page's first script", () => {
     expect(isUnreachable(error)).toBe(true);
     sent.mockImplementation(async () => answer("Novi"));
     expect(await call(authRoutes.status)).toMatchObject({ siteName: "Novi" });
+  });
+
+  it("is not answered for once the session it asked in has ended", async () => {
+    const sent = vi.fn<typeof fetch>(async () => answer("Before"));
+    vi.stubGlobal("fetch", sent);
+    await firstScript();
+    endRequests();
+    sent.mockImplementation(async () => answer("After"));
+    expect(await call(authRoutes.status)).toMatchObject({ siteName: "After" });
   });
 
   it("applies the theme chosen, and none for the system's", async () => {
