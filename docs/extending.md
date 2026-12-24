@@ -2093,7 +2093,8 @@ one that reads each request (a trusted proxy header) a
 
 - A provider of the protocol's own in `test/support/`, as strict as a real
   one, that can be made to misbehave in each way the kind must refuse (see
-  `test/support/oidc-provider.ts`).
+  `test/support/oidc-provider.ts` and `saml-provider.ts`). What it signs,
+  it signs without the library the kind verifies with.
 - The shared suites run a kind through the routes: `sso-flow.test.ts`
   (each attack and failure refused, with the right words, leaving nothing
   behind), `sso-admission.test.ts` (who gets in), and `sso-admin.test.ts`

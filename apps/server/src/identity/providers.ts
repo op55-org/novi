@@ -162,7 +162,7 @@ export type AnswersBy = { by: "query" } | { by: "form"; state: string };
  * protocol and its settings.
  *
  * An implementation makes every request to the provider through
- * `createOutbound` (`outbound.ts`), so it is held to the operator's host
+ * `outboundFor` (`outbound.ts`), so it is held to the operator's host
  * rules, and never puts anything the provider sent in an error's message,
  * a log, or storage.
  */
