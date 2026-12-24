@@ -1,5 +1,6 @@
 import {
   type CardInput,
+  col,
   dashboardRoutes,
   newId,
   type OwnedQuestion,
@@ -161,6 +162,47 @@ describe("what a dashboard asks of the application database", () => {
     );
     expect(ran.byTable.questions?.statements).toBe(1);
     expect(ran.byTable.tables?.statements).toBe(1);
+  });
+
+  it("reads the questions a filter's values come from together", async () => {
+    const dashboard = await board(CARDS, "saved");
+    const document = documentOf(dashboard);
+    await world.analyst.ok(dashboardRoutes.save, {
+      params: { id: dashboard.id },
+      body: {
+        ...document,
+        parameters: [
+          {
+            id: "region",
+            name: "Region",
+            slug: "region",
+            type: "text",
+            values: { source: "targets" },
+          },
+        ],
+        cards: document.cards.map((card) =>
+          card.kind === "question"
+            ? {
+                ...card,
+                wiring: [
+                  {
+                    parameterId: "region",
+                    target: { type: "column", stage: 0, column: col("region") },
+                  },
+                ],
+              }
+            : card,
+        ),
+      },
+    });
+    const read = await counted.measure(() =>
+      world.viewer.ok(runRoutes.parameterValues, {
+        params: { id: dashboard.id, parameterId: "region" },
+        body: {},
+      }),
+    );
+    expect(read.value.values.length).toBeGreaterThan(0);
+    expect(read.byTable.questions?.statements).toBe(1);
   });
 
   it("writes to a question when its columns changed, and not when a run finds them as they were", async () => {
