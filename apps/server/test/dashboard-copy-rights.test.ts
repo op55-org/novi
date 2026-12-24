@@ -154,8 +154,11 @@ beforeAll(async () => {
   const made = await admin.ok(dashboardRoutes.create, {
     body: {
       name: "Weekly",
+      description: null,
       collectionId: ids.shared,
       parameters: [{ id: "region", name: "Region", slug: "region", type: "text" }],
+      tabs: [],
+      cards: [],
     },
   });
   await addOwnedQuestion(admin, made.id, {
