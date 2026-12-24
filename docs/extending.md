@@ -796,6 +796,7 @@ outside the repository needs no import by source path:
 | Statements | `checkStatement` (one statement, reading only, read by the language's declared syntax), `lex`, `leadingKeyword`, `hasWord` |
 | PostgreSQL's protocol | `WirePool`, `WireEngine`, `POSTGRES_WIRE` (PostgreSQL's own differences, to spread), `postgresTypeParser`, `postgresTypeName`, `postgresBaseType`, `postgresTemporalStorage` |
 | Servers and their forms | `serverForm`, `readServerSettings`, `ServerSettings`, `tlsOptions`, `connectChecked`, `checkedSocket`, `checkedAgent`, `ResourcePool` |
+| Addresses a service gives | `prepareOutbound`, `openOutbound` (an answer read as it arrives), `sendOutbound` (one held whole), `STORAGE_CALLER`, `OutboundError` |
 | Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
@@ -1392,13 +1393,14 @@ hash join instead of a lookup by an ordinary index.
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
+| Databricks | Whole numbers, booleans, dates, identical decimals, timestamps of the same zone kind, and `STRING` of the default collation, which compares by bytes. No text of another collation, `CHAR`, or `VARCHAR`, and no floating keys. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
 let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
 qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL and Redshift declarations need verification against those servers.
+MySQL, Redshift, and Databricks declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1605,6 +1607,29 @@ What InfluxDB taught, beside the others' answers:
 | Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
 | How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
+What Databricks' documentation taught, none of it run against a warehouse:
+
+| Ask | Databricks SQL | Novi |
+| --- | --- | --- |
+| Can a statement ask for its settings? | No: the API takes none, and an administrator may have set the session's zone and `ANSI_MODE` | The SQL depends on neither: instants are compared and counted, never converted; whole numbers are decimals; casts are `TRY_CAST` |
+| How is a name written? | Catalog, schema, table | `NativeSyntax.catalogs`: a schema is `catalog.schema`, each part quoted apart, and completion offers both |
+| What happens past a decimal's digits? | Places are dropped and the result rounded, without an error | Operands narrowed so that the result's type holds every digit, or refused before it runs (`databricks-exact.ts`) |
+| Does comparing round? | A common type past 38 digits drops places | Both sides made decimals of the most places first |
+| Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
+| Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
+| Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | The lexers read what stands before it |
+| How is a time written in a result? | Not documented | Novi's own statements ask for text; a hand-written one's is read with its offset, or where the session's zone is UTC |
+| Is a percentile's fraction a value? | A literal only | A checked literal |
+| Is variance stable? | No promise | Not offered |
+| How do rows arrive? | As links to cloud storage, each a credential of 15 minutes, or from the API up to 25 MiB | `openOutbound` under the storage's own rules (`STORAGE_CALLER`), part after part; the API where the source is set so |
+| How are rows framed? | Arrays in one JSON document | `JsonRows`: a row at a time, the rest of the document around them |
+| Does a run hold a connection? | Not where it is started without waiting (`wait_timeout` `0s`) | Asked for its state after longer and longer waits, up to 5 s |
+| How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it has ended; bounded by the run's own limit |
+| What if the answer that names a statement is lost? | It runs until the warehouse's own limit | Its place held until the run's own limit, reported as not confirmed |
+| What does a read-only credential allow? | A scope exists; its list leaves out reading a state or a result | Grants that only read; the driver's gate reads what follows a `WITH` |
+| What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both |
+| Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false` |
+
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load
 a table with `INSERT` give it the rows instead. An engine whose tables
@@ -1713,6 +1738,10 @@ Without one of these, its tests are skipped with a message saying so. MySQL runs
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
+Databricks runs on a warehouse named by `NOVI_TEST_DATABRICKS_URL`
+([Connecting Databricks](running.md#databricks)); without one, its suites
+are skipped, its SQL is asserted as text, and its driver runs on a
+stand-in for its API (`packages/connectors/test/support/databricks-standin.ts`).
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
@@ -1739,6 +1768,7 @@ export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from a
 export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
+export NOVI_TEST_DATABRICKS_URL=https://…          # optional: Databricks', on a warehouse
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
 pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
@@ -1747,7 +1777,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift), and says so in its status until it runs against a server.
+(Redshift's functions, Databricks' API), and says so in its status until it runs against a server.
 
 ### The engines' example
 

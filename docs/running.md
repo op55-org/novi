@@ -227,7 +227,7 @@ What each engine's driver holds uncounted, for each statement running:
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
-| ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| ClickHouse, InfluxDB 3, Databricks | Waits at the server (Databricks' at its storage): the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
@@ -250,7 +250,7 @@ addresses carry the IPv4 address they are delivered to).
 
 ### Who may reach what
 
-The server reaches three kinds of place for people, each held to the
+The server reaches these places for people, each held to the
 same host rules, checked on the address a name resolves to, and sent to
 that address only:
 
@@ -258,6 +258,7 @@ that address only:
 | --- | --- | --- | --- | --- |
 | An email relay | Any host | Yes | Yes | SMTP can be unprotected only on this machine |
 | A database data source | Any host | Yes | Yes | (not HTTP) |
+| The storage a data source's service leaves results in (Databricks) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only where `NOVI_ALLOWED_HOSTS` names it | Never |
 | A synced source's service (Azure DevOps, DynamoDB) | Public addresses | Only hosts and networks named in `NOVI_ALLOWED_HOSTS` | Only the places named in `NOVI_SYNC_LOOPBACK_HTTP`, or in `NOVI_ALLOWED_HOSTS` | Only to the places named in `NOVI_SYNC_LOOPBACK_HTTP` |
 | A sign-in provider | Any host | Yes (a provider is often internal) | Yes | Only to this machine, with `NOVI_SIGN_IN_LOOPBACK_HTTP=true` |
 
@@ -480,6 +481,8 @@ or choose "Encrypted, certificate not checked". When the server accepts
 no encryption at all, the ways on are to turn TLS on at the server, or
 to choose "Off".
 
+Databricks offers no choice: it is always encrypted and verified.
+
 ### Stopping queries
 
 A question that is cancelled, or reaches its time limit, ends at once for
@@ -492,6 +495,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
+| Databricks | The API's cancel request, then the statement's state until it has ended, on two connections kept for stopping, besides "Connections at most". The API takes no time limit with a statement: one whose stop is not confirmed keeps its place until the question's own time limit has passed. |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
@@ -529,6 +533,7 @@ used for matching.
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
 | ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
+| Databricks | It keeps no index: a lookup reads the files whose ranges may hold the key. Cluster the target table by it. |
 
 ### SQLite
 
@@ -934,6 +939,168 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### Databricks
+
+Not yet run against Databricks: this connection is written from its
+documentation, and tested against a stand-in for its API. A SQL warehouse
+(serverless, pro, or classic), through the SQL Statement Execution API
+(`/api/2.0/sql/statements`), over the tables of Unity Catalog.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Workspace | | The workspace's address, as its browser shows it: `dbc-a1b2c3d4-e5f6.cloud.databricks.com`, `adb-1234567890123456.7.azuredatabricks.net`. `https://` and what follows the host may stay. |
+| SQL warehouse ID | | The last part of the HTTP path on the warehouse's **Connection details** (`/sql/1.0/warehouses/abcdef0123456789`), or the whole path. |
+| Sign in with | A service principal | Or an access token: a personal access token of an account of its own. |
+| Client ID, Client secret | | The service principal's, with the first choice. Novi exchanges them for a token of an hour, kept in memory only, and renews it. |
+| Access token | | With the second. |
+| Catalogs, one a line (advanced) | Every catalog the account may see, but `system` and `samples` | The catalogs whose tables are listed. Name `samples` here to try Databricks' example data. |
+| Read results from (advanced) | Cloud storage | Where a question's result is fetched from (below): the cloud storage Databricks leaves it in, or the workspace, which hands over at most 25 MB of one. |
+| CA certificate (PEM) (advanced) | | Only where a proxy inspects encrypted traffic: its authority's certificate, trusted besides the public ones, for the workspace and the storage. |
+| Connections at most (advanced) | 10 | How many statements each of Novi's servers runs on the warehouse at once. |
+
+The connection is always encrypted and verified: it carries a credential.
+
+**An account that can only read.** Nothing of the API keeps a statement
+from writing. Novi refuses text that is not a query, and the account's
+grants are what holds. As a workspace administrator:
+
+1. Under **Settings → Identity and access → Service principals → Manage**,
+   add a service principal, with the entitlement **Databricks SQL access**
+   and no other.
+2. On its **Secrets** tab, generate a secret. Give it a lifetime: one made
+   without lasts 14 days in newer accounts, and a year is the most. Under
+   **Scopes**, choose `sql` with **Full access**. "Restricted query" lets a
+   token start a statement; Databricks' list of what it covers does not
+   have the requests that read its state and its result.
+3. On the warehouse's **Permissions**, give the service principal **Can
+   use**.
+4. In the SQL editor, grant it what people may read, by its application ID
+   (the client ID), in backticks:
+
+```sql
+GRANT USE CATALOG ON CATALOG main TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+GRANT USE SCHEMA ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+GRANT SELECT ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+```
+
+`SELECT` on a schema covers the tables and views made in it later. Row
+filters and column masks of Unity Catalog hold for Novi as for any
+account: everyone who asks through Novi sees what this one may.
+
+**Where results come from.** Databricks leaves a question's result in the
+workspace's own cloud storage and answers with links to it, each good for
+15 minutes at most. Novi's server fetches them itself. So it must reach
+two hosts, over HTTPS on port 443:
+
+| Host | For |
+| --- | --- |
+| The workspace's | Signing in, statements, and the links |
+| The storage's: an Amazon S3, Azure Storage, or Google Cloud Storage address | Results |
+
+- The connection test fetches a small result and names the storage's host
+  where it cannot. Where the operator limits hosts, add both to
+  `NOVI_ALLOWED_HOSTS` ([What data sources may reach](#what-data-sources-may-reach)).
+- Storage at a private address (a private endpoint) is reached only where
+  `NOVI_ALLOWED_HOSTS` names it or its network, as the addresses of any
+  [service](#who-may-reach-what) are: Databricks names the host, not an
+  administrator of Novi.
+- A storage firewall must let Novi's server in.
+- A link is a credential: Novi sends it to its host alone, without the
+  workspace's token, and keeps it out of logs and errors.
+
+Choose **The workspace** where the storage cannot be reached, or where
+Databricks turned links off for it. A result is then cut at 24 MB as
+Databricks counts it, and says that it was.
+
+**Tables.** Sync reads `system.information_schema`, which shows the
+account the tables it may use, of every kind (tables, views, materialized
+views, streaming and foreign tables). A schema is named by its catalog
+and itself (`main.sales`). `hive_metastore` is not in it and is not
+listed. Primary and foreign keys are declared, never enforced, and shown
+so; a table's partition columns are recorded, and the columns it is
+clustered by are not there to read, nor is a count of rows. Sync asks for
+the schemas, for their tables' names forty schemas at a time, and for the
+columns and keys of 500 tables at a time: about 400 statements for
+100,000 tables. One that stopped goes on from where it was.
+
+**What it costs.** A warehouse bills for the time it runs, whatever a
+statement reads: a question, a sync, and a connection test each start a
+stopped one, and it then runs until it has been idle for its **Auto
+stop** (10 minutes on serverless, 45 on the others, unless changed). To
+bound it:
+
+- Lower **Auto stop**, and have Novi's syncs, profiling, and
+  subscriptions run near each other rather than spread over the day.
+- Give Novi a warehouse of its own, small, with one cluster at most.
+  Databricks advises a cluster for each ten queries at once, so Novi runs
+  ten at a time unless the data source's limit says otherwise; more wait
+  in the warehouse's queue.
+- Set the warehouse's time limit for a statement (`statement_timeout` in
+  the SQL warehouses API, in seconds; two days unless changed) a little
+  above Novi's own. The Statement Execution API takes none with a
+  statement, so this is what ends one whose stop did not reach
+  Databricks.
+- Name the catalogs to read.
+
+A stopped serverless warehouse starts in seconds; the others take
+minutes. A question asked meanwhile waits, and where its time runs out
+says that it was waiting for the warehouse.
+
+**Times.** `TIMESTAMP` columns hold instants, and `TIMESTAMP_NTZ` columns
+wall-clock times, read in the data source's zone. What Novi writes does
+not depend on the warehouse's `TIMEZONE` or `ANSI_MODE`. A `TIMESTAMP`
+selected in a hand-written question may arrive as text without an offset,
+in the session's zone: Novi reads it where that zone is UTC, Databricks'
+default, and refuses it otherwise, saying so.
+
+**Text** compares by its bytes. A column of another collation (`STRING
+COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there
+too in Novi's questions.
+
+**Hand-written questions.** `SELECT`, `WITH`, `VALUES`, `TABLE`, `SHOW`,
+`DESCRIBE`, and `EXPLAIN`, one statement at a time. Name tables by their
+catalog and schema: a statement has no default ones. A `{{tag}}` becomes a
+typed named parameter, and so does Databricks' own `:name` when it is
+written as a tag. A function that reaches outside the warehouse
+(`http_request`, through a connection of Unity Catalog) is not kept from
+running: grant the account no such connection.
+
+**Finding Novi's statements.** Each begins with `/* novi-run-<run id> */`,
+as **Query history** and `system.query.history` show it; those of a sync
+or a connection test begin with `/* novi */`. Cancelling a question sends
+Databricks a cancel request, then asks for the statement's state until it
+has ended ([Stopping queries](#stopping-queries)).
+
+**Checking Novi against a warehouse.** With an access token of an account
+that may create schemas in the catalog (not the one above):
+
+```sh
+export NOVI_TEST_DATABRICKS_URL='https://token:dapi0123456789@dbc-a1b2c3d4-e5f6.cloud.databricks.com/abcdef0123456789?catalog=main'
+pnpm --filter @novi/sql test          # the compiler's suites on the warehouse
+pnpm --filter @novi/connectors test   # the driver's conformance suite
+```
+
+Each run works in a schema of its own (`novi_test_<process id>`,
+`novi_conformance_<process id>`) and drops it at the end. Databricks'
+documentation says what the API takes and answers, what each function
+gives, and which limits hold. Only a run on a warehouse shows:
+
+- how a `TIMESTAMP`, a `BINARY`, and a nested value are written in a
+  result, which is not documented: Novi reads an offset where there is
+  one, base64, and JSON;
+- the order of an answer's fields: Novi needs a result's columns before
+  its first row;
+- the storage's host names, and that a small result comes by a link;
+- wall-clock times read as instants at clock changes, against Node's zone
+  data, and months added to a `TIMESTAMP_NTZ`;
+- whether filters written as ranges of a stored column skip files;
+- how custom columns are planned without a fence, and how many parts of a
+  formula may build on each other;
+- whether a token of the scope `sql:restricted-query` may read a state and
+  a result after all;
+- how long the information schema takes in a large metastore;
+- which texts and codes its refusals carry.
 
 ### InfluxDB
 
