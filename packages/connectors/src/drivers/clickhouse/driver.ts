@@ -15,7 +15,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
+import { ByteMeter } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -35,9 +35,10 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
+import { lineRows } from "../../line-rows.ts";
 import { Lines, type MessageLine, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
-import { ResourcePool } from "../../pool.ts";
+import { type ResourcePool, requestPool } from "../../pool.ts";
 import type { RunRoom } from "../../room.ts";
 import {
   type BatchSource,
@@ -61,7 +62,6 @@ import {
   type IntrospectedTable,
   type IntrospectOptions,
   type RunColumn,
-  type RunEnd,
   type RunHandle,
   type RunOptions,
   type RunRequest,
@@ -84,7 +84,6 @@ import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader }
  * request's body (`multipart/form-data`), never in its URL.
  */
 
-const ROWS_PER_BATCH = 2000;
 /** The longest line of a statement of Novi's own (the catalog, a stop) the driver reads. */
 const OWN_LINE_BYTES = 16 * 1024 * 1024;
 /** How long the server has to answer a request to stop a statement. */
@@ -357,12 +356,7 @@ class ClickHouseConnection implements Connection {
   readonly #leases = new Set<Lease>();
   /** Requests to stop statements still waiting for the server's answer. */
   readonly #kills = new Set<Promise<StopOutcome>>();
-  /**
-   * The requests statements may have at once, one for each of the agent's
-   * connections: a run takes one with its first room (`RunControl.leased`)
-   * before it sends anything, so it never waits inside the agent for a
-   * connection while it holds memory.
-   */
+  /** The requests statements may have at once. */
   readonly #slots: ResourcePool<symbol>;
   /** The check of the host, made once (names are checked again for every socket). */
   #checked: Promise<void> | null = null;
@@ -374,10 +368,7 @@ class ClickHouseConnection implements Connection {
     this.#where = `${settings.host}:${settings.port}`;
     this.#agent = makeAgent(settings, context, settings.size);
     this.#client = makeClient(settings, this.#agent);
-    this.#slots = new ResourcePool<symbol>(settings.size, {
-      create: async () => Symbol("request"),
-      destroy: () => undefined,
-    });
+    this.#slots = requestPool(settings.size);
     this.#killAgent = makeAgent(settings, context, KILL_CONNECTIONS);
     this.#killer = makeClient(settings, this.#killAgent);
   }
@@ -993,41 +984,28 @@ class ClickHouseConnection implements Connection {
       throw control.settle(this.#translate(error));
     }
     let rows = 0;
-    let end: RunEnd | null = null;
     const source: BatchSource = {
-      read: async () => {
-        if (end !== null) return end;
-        const batch: DriverValue[][] = [];
-        meter.begin();
-        while (batch.length < ROWS_PER_BATCH) {
-          const message = await lines.next(meter.rowLimit);
-          if (message === null) {
+      read: lineRows(
+        {
+          next: async () => {
+            const message = await lines.next(meter.rowLimit);
+            if (message === null || message === TOO_LONG || message === NO_ROOM) return message;
+            progress(message);
+            if (message.row === undefined) return undefined;
+            rows++;
+            return message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
+          },
+          columns: readers.length,
+          dropped: () => lines.dropped,
+          ended: () => {
             lease.complete = true;
             if (reported !== null) report?.({ ...reported, billedBytes: null, final: true });
-            end = rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
-            break;
-          }
-          // A row past what the run may still read is not taken in.
-          if (message === TOO_LONG) {
-            end = cutBy("bytes");
-            break;
-          }
-          // One its room could not take was dropped: the rows end with it.
-          if (message === NO_ROOM) {
-            const dropped: DriverValue[] = readers.map(() => null);
-            droppedRow(dropped, lines.dropped);
-            batch.push(dropped);
-            break;
-          }
-          progress(message);
-          if (message.row === undefined) continue;
-          rows++;
-          const row = message.row.map((value, index) => (readers[index] ?? valueReaderOf)(value));
-          batch.push(row);
-          if (!meter.add(row)) break;
-        }
-        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
-      },
+            return rowLimit > 0 && rows >= rowLimit ? cutBy("rows") : COMPLETE;
+          },
+        },
+        meter,
+        control,
+      ),
       release: () => this.#release(lease),
       translate: this.#translate,
     };

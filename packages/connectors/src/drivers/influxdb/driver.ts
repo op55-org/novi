@@ -8,7 +8,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
+import { ByteMeter } from "../../batch-bytes.ts";
 import {
   choiceSetting,
   integerSetting,
@@ -31,15 +31,15 @@ import {
   unavailable,
 } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
+import { lineRows } from "../../line-rows.ts";
 import { Lines, NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { MESSAGE_BYTES, readMessage } from "../../message.ts";
-import { ResourcePool } from "../../pool.ts";
+import { type ResourcePool, requestPool } from "../../pool.ts";
 import {
   type BatchSource,
   BatchStream,
   COMPLETE,
   CONFIRMED,
-  cutBy,
   RunControl,
   runLabel,
   unconfirmed,
@@ -56,7 +56,6 @@ import {
   type IntrospectedTable,
   type IntrospectOptions,
   type RunColumn,
-  type RunEnd,
   type RunHandle,
   type RunOptions,
   type RunRequest,
@@ -90,7 +89,6 @@ import {
  * say whether it did (`capabilities.cancellation`, and the stops below).
  */
 
-const ROWS_PER_BATCH = 2000;
 /** The longest line of a statement of Novi's own (the catalog, the version) the driver reads. */
 const OWN_LINE_BYTES = 16 * 1024 * 1024;
 /** A pooled connection unused this long is closed, before the server's own idle limit. */
@@ -392,12 +390,7 @@ class InfluxdbConnection implements Connection {
   readonly #agent: http.Agent;
   readonly #where: string;
   readonly #leases = new Set<Lease>();
-  /**
-   * The requests statements may have at once, one for each of the agent's
-   * connections: a run takes one with its first room (`RunControl.leased`)
-   * before it sends anything, so it never waits inside the agent for a
-   * connection while it holds memory.
-   */
+  /** The requests statements may have at once. */
   readonly #slots: ResourcePool<symbol>;
   #closed = false;
   /**
@@ -410,10 +403,7 @@ class InfluxdbConnection implements Connection {
     this.#settings = settings;
     this.#context = context;
     this.#where = `${settings.host}:${settings.port}`;
-    this.#slots = new ResourcePool<symbol>(settings.size, {
-      create: async () => Symbol("request"),
-      destroy: () => undefined,
-    });
+    this.#slots = requestPool(settings.size);
     this.#agent = checkedAgent(
       {
         port: settings.port,
@@ -831,54 +821,41 @@ class InfluxdbConnection implements Connection {
     }
     const names = columns.map((column) => column.name);
     const known = new Set(names);
-    let end: RunEnd | null = null;
     const source: BatchSource = {
-      read: async () => {
-        if (end !== null) return end;
-        const batch: DriverValue[][] = [];
-        meter.begin();
-        while (batch.length < ROWS_PER_BATCH) {
-          let line: string | null | typeof TOO_LONG | typeof NO_ROOM;
-          try {
-            line = await lines.line(meter.rowLimit);
-          } catch (error) {
-            if (lines.refused) throw error;
-            // The server ends a response without its last chunk when the
-            // statement fails while it streams; the error is only in its log.
-            throw endedEarly();
-          }
-          if (line === null) {
+      read: lineRows(
+        {
+          next: async () => {
+            let line: string | null | typeof TOO_LONG | typeof NO_ROOM;
+            try {
+              line = await lines.line(meter.rowLimit);
+            } catch (error) {
+              if (lines.refused) throw error;
+              // The server ends a response without its last chunk when the
+              // statement fails while it streams; the error is only in its log.
+              throw endedEarly();
+            }
+            if (line === null || line === TOO_LONG || line === NO_ROOM) return line;
+            if (line === "") return undefined;
+            const row = parseRow(line);
+            // A name the plan did not give would be read as missing values.
+            for (const name in row) {
+              if (!known.has(name)) throw answered ? unknownShownColumn(name) : unknownColumn();
+            }
+            return names.map((name, index) =>
+              (readers[index] as (value: unknown) => DriverValue)(row[name]),
+            );
+          },
+          columns: names.length,
+          dropped: () => lines.dropped,
+          ended: () => {
             if (!response.complete) throw endedEarly();
             lease.complete = true;
-            end = COMPLETE;
-            break;
-          }
-          // A row past what the run may still read is not taken in.
-          if (line === TOO_LONG) {
-            end = cutBy("bytes");
-            break;
-          }
-          // One its room could not take was dropped: the rows end with it.
-          if (line === NO_ROOM) {
-            const dropped: DriverValue[] = names.map(() => null);
-            droppedRow(dropped, lines.dropped);
-            batch.push(dropped);
-            break;
-          }
-          if (line === "") continue;
-          const row = parseRow(line);
-          // A name the plan did not give would be read as missing values.
-          for (const name in row) {
-            if (!known.has(name)) throw answered ? unknownShownColumn(name) : unknownColumn();
-          }
-          const values = names.map((name, index) =>
-            (readers[index] as (value: unknown) => DriverValue)(row[name]),
-          );
-          batch.push(values);
-          if (!meter.add(values)) break;
-        }
-        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
-      },
+            return COMPLETE;
+          },
+        },
+        meter,
+        control,
+      ),
       release: async () => this.#release(lease),
       translate: this.#translate,
     };
