@@ -292,7 +292,9 @@ describe("a build of Novi with parts of its own", () => {
     const [, page] = pages;
     expect(page?.to).toBe("admin@example.com");
     // A picture: a chart the server did not know would have failed, and a table is no picture.
-    expect(page?.text).toMatch(/^Crates by region\n[\s\S]*Crates by region: a picture of \d{4,} bytes\./);
+    expect(page?.text).toMatch(
+      /^Crates by region\n[\s\S]*Crates by region: a picture of \d{4,} bytes\./,
+    );
     expect(page?.stop).toMatch(/^http:\/\/novi\.test\/unsubscribe#[\w-]{43}$/);
     // What a channel is given is never logged.
     expect(build.log()).not.toContain(PAGER_KEY);

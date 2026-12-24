@@ -72,7 +72,7 @@ describe("what a function declares of itself", () => {
         displayName: name,
         params: [number, { name: "other", type: "number" }],
         returns: "boolean",
-        operator: { label: name, values: "one", ...(listedAt ? { listedAt } : {}) },
+        operator: { families: ["number"], label: name, values: "one", listedAt },
       });
     const listed = (...added: FunctionDef[]) =>
       featuredFirst(operatorsFor("float", { functions: registryWith(...added) })).map(
@@ -81,7 +81,11 @@ describe("what a function declares of itself", () => {
     const own = listed();
     expect(own.slice(0, 4)).toEqual(["between", ">=", "<=", "="]);
     expect(listed(operator("about"))).toEqual([...own, "about"]);
-    expect(listed(operator("about", { number: 0.5 }))).toEqual(["between", "about", ...own.slice(1)]);
+    expect(listed(operator("about", { number: 1.5 }))).toEqual([
+      "between",
+      "about",
+      ...own.slice(1),
+    ]);
   });
 
   it("says whether totals may be drawn, and whether a summary keeps its column's meaning", () => {
@@ -188,7 +192,11 @@ describe("what a function declares of itself", () => {
         displayName: "Cities",
         columns: [column("id", "integer", { primaryKey: true })],
       };
-      const provider = metadataFrom([orders], {}, { [elsewhere]: { name: "Other", tables: [cities] } });
+      const provider = metadataFrom(
+        [orders],
+        {},
+        { [elsewhere]: { name: "Other", tables: [cities] } },
+      );
       const resolved = resolve(root, provider, { functions });
       const options: PlanOptions = {
         departures: () => new Set(departs),
@@ -231,7 +239,8 @@ describe("Novi's own functions", () => {
   it("say which rules for text they depend on, when a filter may give them text", () => {
     const readsText = (def: FunctionDef) => {
       const first = def.params[0]?.type;
-      return def.kind === "scalar" && first !== undefined && !["number", "temporal", "boolean"].includes(first);
+      const other = first === "number" || first === "temporal" || first === "boolean";
+      return def.kind === "scalar" && first !== undefined && !other;
     };
     expect(silent(readsText, (def) => def.textRules)).toEqual([]);
   });

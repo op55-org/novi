@@ -748,7 +748,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         wiredCards.map(async (card) => {
           const entry =
             cardQuestions.byId.get(card.questionId) ??
-            (await fetchCardQuestion(queryClient, card.questionId, functions).catch(() => undefined));
+            (await fetchCardQuestion(queryClient, card.questionId, functions).catch(
+              () => undefined,
+            ));
           return entry ? [{ entry, wiring: card.wiring }] : [];
         }),
       )
