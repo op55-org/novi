@@ -60,7 +60,7 @@ exploration are outside its scope. One installation serves one organization.
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
 | SQL editor | CodeMirror 6 (`@codemirror/*`), loaded on demand | Light, accessible, works under the content security policy, and completes from the catalog a part at a time. See [The SQL editor](#the-sql-editor). |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client`, directories (LDAP) through `ldapts` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
 npm (`pnpm vendor:herceg` rebuilds them from a checkout).
@@ -5559,9 +5559,10 @@ entered for. A provider starts turned off; turning it on and off is apart
 from saving its settings, and refused with what to do where this server
 cannot use it (`cannotUse`).
 
-An OpenID Connect sign-in is the authorization code flow with PKCE (`S256`), state, and
-nonce; the client is confidential (`client_secret_basic`, or
-`client_secret_post` when that is all the provider takes) or public.
+An OpenID Connect sign-in is the authorization code flow with PKCE
+(`S256`), state, and nonce; the client is confidential
+(`client_secret_basic`, or `client_secret_post` when that is all the
+provider takes) or public.
 
 1. **Start.** The sign-in page posts to
    `/api/v1/auth/providers/:id/start` with the path the person was going

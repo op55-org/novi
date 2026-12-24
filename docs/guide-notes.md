@@ -469,10 +469,20 @@ sampled yet is sampled after the next sync, if sampling is on.
 ## Sign-in
 
 - A **provider** is a service people already sign in with at work (Okta,
-  Microsoft Entra ID, Google, Keycloak, Auth0) that Novi lets them use.
-  Setting one up starts at the provider: register Novi there with the
-  **callback address** the page shows first, and enter what it gives back
-  ([Running Novi](running.md#single-sign-on) has each provider's steps).
+  Microsoft Entra ID, Google, Keycloak, Auth0), a directory with their
+  names and passwords (LDAP), or a proxy that has already signed them in,
+  that Novi lets them use. Where people are sent away to sign in, setting
+  one up starts at the provider: register Novi there with the **callback
+  address** the page shows first, and enter what it gives back
+  ([Running Novi](running.md#single-sign-on) has each one's steps).
+- With a **directory**, people type the name and password they have there
+  on Novi's sign-in page. After a few wrong passwords in a row for one
+  person, Novi sends none of theirs to the directory for half an hour, so
+  that nobody can lock them out of it from here.
+- With a **proxy header**, opening Novi signs people in. Someone who signs
+  out stays so in that browser until they press "Continue with". Turn it
+  on only once whoever runs the proxy has read
+  [what must be true](running.md#behind-a-proxy-that-signs-people-in).
 - **Check** reads what the provider publishes about itself and says what
   is wrong; it does not sign anyone in.
 - The **client secret** is never shown again once saved. Leave it alone to
@@ -499,9 +509,10 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Attributes from claims** set a person's attribute from a claim at
   every sign-in, and remove it when the claim is gone. Row policies read
   attributes, so these decide what rows people see.
-- **Try it** signs you in at the provider and shows who it said you are,
-  every claim it sent, and what Novi would do, without signing you in to
-  Novi or changing anything. What it shows is gone when you leave the
+- **Try it** signs you in at the provider, with a name and password typed
+  there and then, or by the request you make, and shows who it said you
+  are, every claim it sent, and what Novi would do, without signing you in
+  to Novi or changing anything. What it shows is gone when you leave the
   page. Map a claim to a group or an attribute from there, then save.
 - A provider starts **off**: **Turn on** offers it on the sign-in page.
   Deleting one disconnects everyone who signs in through it and takes away
