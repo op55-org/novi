@@ -1402,6 +1402,10 @@ such tables for both directions.
   at midnight as the last day it includes; it is kept as it is until a
   day is changed, and then becomes those whole days, which the server
   reads in the report zone.
+- A question's sentence says a filter's times on the same clock wherever it
+  is told: on the page, in its history, to an agent, and in the review of a
+  public link. A row policy belongs to no question, so its times are said
+  and edited in the instance's zone.
 - Sync records how each temporal column is stored (instant, local date and
   time, date, ISO text, epoch seconds or milliseconds).
 - Drivers set their sessions to UTC and parse temporal and large numeric
