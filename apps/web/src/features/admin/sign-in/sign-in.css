@@ -182,3 +182,21 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+
+/* -- Touch ----------------------------------------------------------------- */
+
+@media (pointer: coarse) {
+  .signin-page,
+  .signin-form,
+  .signin-trial,
+  .ui-page-header:has(+ :is(.signin-page, .signin-form)) {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  /* The line of its label stays level with the box, also over a description. */
+  .signin-page .ui-choice,
+  .signin-form .ui-choice {
+    padding-block: 12px;
+  }
+}
