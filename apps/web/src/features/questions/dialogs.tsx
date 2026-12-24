@@ -58,6 +58,8 @@ export interface SaveDialogProps {
   collectionId: string | null;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
+  /** The saved question the draft is, unchanged, when it is a copy of one: its description comes along. */
+  copyOf?: Pick<Question, "description">;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
   onSaved: (question: Question, sent: QuestionDraft) => void;
 }
@@ -78,6 +80,7 @@ export function SaveDialog({
   suggestedName,
   collectionId,
   title,
+  copyOf,
   onSaved,
 }: SaveDialogProps) {
   const me = useMe();
@@ -89,15 +92,16 @@ export function SaveDialog({
   const [description, setDescription] = useState("");
   const [collection, setCollection] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
+  const described = copyOf?.description ?? "";
 
   useEffect(() => {
     if (open) {
       setName(suggestedName.slice(0, 255));
-      setDescription("");
+      setDescription(described);
       setCollection(collectionId ?? me.user.personalCollectionId);
       setTried(false);
     }
-  }, [open, suggestedName, collectionId, me.user.personalCollectionId]);
+  }, [open, suggestedName, described, collectionId, me.user.personalCollectionId]);
 
   const close = () => {
     save.end();
@@ -179,7 +183,7 @@ export function SaveDialog({
             {t("Cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={save.busy}>
-            {t("Save")}
+            {copyOf ? t("Make a copy") : t("Save")}
           </Button>
         </DialogFooter>
       </form>

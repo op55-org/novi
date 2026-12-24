@@ -32,6 +32,7 @@ import { useBlocker, useNavigate, useSearch } from "@tanstack/react-router";
 import {
   ArrowLeft,
   Code,
+  Copy,
   Ellipsis,
   FolderInput,
   History as HistoryIcon,
@@ -551,7 +552,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     | "add-to-dashboard"
     | null
   >(null);
-  covered.current = dialog !== null || blocker.status === "blocked";
+  // The saved question a copy is being made of, as the page showed it when it was asked for.
+  const [copying, setCopying] = useState<{ question: Question; draft: QuestionDraft } | null>(null);
+  covered.current = dialog !== null || copying !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
   // Every save of the question goes in turn (a rename, Save changes, a move, the trash), each on
   // top of the page's own saves before it. Its answer acts on what was sent: every draft started
@@ -927,16 +930,25 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       icon: <HistoryIcon aria-hidden />,
       onSelect: () => setDialog("history"),
     });
-  if (question?.actions.move || question?.actions.trash) {
+  // With changes, "Save as new" beside them saves the copy; it needs what making a question does.
+  const copies = placed && !question.archived && !changed && canQuery && ready && !broken;
+  if (copies || question?.actions.move || question?.actions.trash) {
     if (moreEntries.length > 0) moreEntries.push({ kind: "separator" });
-    if (question.actions.move) {
+    if (question?.actions.move) {
       moreEntries.push({
         label: t("Move"),
         icon: <FolderInput aria-hidden />,
         onSelect: () => setDialog("move"),
       });
     }
-    if (question.actions.trash) {
+    if (question && saved && copies) {
+      moreEntries.push({
+        label: t("Make a copy"),
+        icon: <Copy aria-hidden />,
+        onSelect: () => setCopying({ question, draft: saved }),
+      });
+    }
+    if (question?.actions.trash) {
       moreEntries.push({
         label: t("Move to trash"),
         icon: <Trash2 aria-hidden />,
@@ -1270,6 +1282,26 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               },
               replace: question === null,
               ignoreBlocker: true,
+            });
+          }}
+        />
+      ) : null}
+      {copying ? (
+        <SaveDialog
+          open
+          onOpenChange={(open) => (open ? undefined : setCopying(null))}
+          draft={copying.draft}
+          suggestedName={t("{name} (copy)", { name: copying.question.name })}
+          // Beside the one copied, or in the person's own items where they may not add to that.
+          collectionId={copying.question.actions.edit ? copying.question.collectionId : null}
+          title={t("Copy “{name}”", { name: copying.question.name })}
+          copyOf={copying.question}
+          onSaved={(created) => {
+            toast({ tone: "success", title: t("Created “{name}”", { name: created.name }) });
+            void navigate({
+              to: "/question/$id",
+              params: { id: created.id },
+              search: { q: undefined },
             });
           }}
         />

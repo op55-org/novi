@@ -56,8 +56,11 @@ describe("the dashboard's API in memory refuses", () => {
     "$name",
     async ({ who, route, params, body, status, cardId, error }) => {
       const api = shop();
-      // The viewer may change the dashboard, and wire nothing on it anew.
-      if (who === "viewer") api.unwirable.add(filter.id);
+      // The viewer may change the dashboard, wire nothing on it anew, and not see the collection.
+      if (who === "viewer") {
+        api.unwirable.add(filter.id);
+        api.collections = api.collections.filter((each) => each.id !== place.collectionId);
+      }
       const before = api.board;
       const answer = await api.fetch(routeUrl(route.path, params), {
         method: route.method,

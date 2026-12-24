@@ -158,8 +158,11 @@ export type EditorAction =
   | { type: "move-parameter"; id: string; to: number }
   | { type: "remove-parameter"; id: string }
   | { type: "rename"; name: string; merge?: string }
-  /** The name and description chosen together, where a new dashboard's start is asked. */
-  | { type: "describe"; name: string; description: string | null }
+  /**
+   * The description typed on the page; or, with the name, both as chosen
+   * together where a new dashboard's start is asked.
+   */
+  | { type: "describe"; name?: string; description: string | null; merge?: string }
   | { type: "undo" }
   | { type: "redo" }
   /**
@@ -585,9 +588,13 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       );
     }
     case "describe": {
-      const { name, description } = action;
+      const { name = draft.name, description, merge } = action;
       if (name === draft.name && description === draft.description) return state;
-      return step(state, { ...draft, name, description });
+      return step(
+        state,
+        { ...draft, name, description },
+        merge === undefined ? undefined : `description:${merge}`,
+      );
     }
     case "undo": {
       const previous = state.past[state.past.length - 1];

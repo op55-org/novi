@@ -1,4 +1,4 @@
-import { type Dashboard, dashboardRoutes, dashboardStartSchema } from "@novi/core";
+import { type Dashboard, dashboardRoutes, dashboardStartSchema, isNoviError } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
@@ -10,6 +10,7 @@ import {
   Dialog,
   DialogError,
   DialogFooter,
+  errorMessage,
   Field,
   TextArea,
   TextField,
@@ -30,6 +31,8 @@ export interface NewDashboardDialogProps {
    * the dashboard with its first save. Nothing is made here.
    */
   onStart?: (choice: StartChoice) => void;
+  /** Makes the dashboard from what was chosen, such as a copy of another; a blank one when absent. */
+  make?: (choice: StartChoice) => Promise<Dashboard>;
   /** What the dialog and its button say; opening an editor on a new dashboard when absent. */
   words?: { title: string; confirm: string };
   /** What a save refused of the choice given, said at its field until it is changed. */
@@ -43,7 +46,7 @@ export interface StartChoice {
   collectionId: string;
 }
 
-/** Chooses what a dashboard starts with, and where it goes. Only a blank one is created here. */
+/** Chooses what a dashboard starts with, and where it goes. */
 export function NewDashboardDialog({
   open,
   onOpenChange,
@@ -51,6 +54,7 @@ export function NewDashboardDialog({
   initial,
   onCreated,
   onStart,
+  make = (body) => call(dashboardRoutes.create, { body }),
   words,
   refused,
 }: NewDashboardDialogProps) {
@@ -93,21 +97,31 @@ export function NewDashboardDialog({
     const now = { name, description, collectionId: collection };
     return now[field] === given[field] ? refused?.[field] : undefined;
   };
+  // A refusal that names the collection chosen is said there, until another is chosen.
+  const refusedPlace =
+    isNoviError(create.error) &&
+    collection !== null &&
+    create.error.details?.collectionId === collection
+      ? errorMessage(withWhoCanChange(create.error))
+      : undefined;
   const collectionError =
     tried && collection === null
       ? t("Choose where the dashboard goes.")
-      : fieldError("collectionId");
+      : (fieldError("collectionId") ?? refusedPlace);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (!choice.success) return;
-    const body = choice.data;
+    const chosen: StartChoice = {
+      ...choice.data,
+      description: choice.data.description ?? null,
+    };
     if (onStart) {
-      onStart({ ...body, description: body.description ?? null });
+      onStart(chosen);
       return;
     }
-    void create.run(() => call(dashboardRoutes.create, { body }), {
+    void create.run(() => make(chosen), {
       settle: () => invalidateContent(queryClient),
       done: (dashboard) => {
         close();
@@ -147,7 +161,9 @@ export function NewDashboardDialog({
         <Field label={t("Where it goes")} error={collectionError} required>
           <CollectionPicker value={collection} onValueChange={setCollection} />
         </Field>
-        <DialogError error={create.error ? withWhoCanChange(create.error) : null} />
+        <DialogError
+          error={create.error && !refusedPlace ? withWhoCanChange(create.error) : null}
+        />
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary" loading={create.busy}>

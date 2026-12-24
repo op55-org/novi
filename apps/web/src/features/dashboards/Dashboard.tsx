@@ -45,6 +45,7 @@ import {
   Search,
   Share2,
   Text,
+  TextInitial,
   Timer,
   Undo2,
 } from "lucide-react";
@@ -110,6 +111,7 @@ import {
   VisibilityTracker,
 } from "./context.ts";
 import { addTabTo, DashboardTabs } from "./DashboardTabs.tsx";
+import { DescriptionField, descriptionProblem } from "./Description.tsx";
 import {
   cardsOn,
   cardTitle,
@@ -156,6 +158,7 @@ import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from 
 import type { ReplacedThing } from "./merge.ts";
 import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 import { PastDashboard } from "./PastDashboard.tsx";
+import { usePlaceActions } from "./placeActions.tsx";
 import {
   arrives,
   type Choice,
@@ -271,7 +274,7 @@ type Finished =
 interface DashboardViewProps {
   dashboard: DashboardRead &
     Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
-      actions: Pick<Dashboard["actions"], "edit" | "move">;
+      actions: Pick<Dashboard["actions"], "edit" | "move" | "trash">;
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */
   creating?: DashboardDraft;
@@ -634,6 +637,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       ),
     ) ?? [];
   const nameError = nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
+  const invalidDescription = editing ? descriptionProblem(draft.description) : undefined;
+  const descriptionError =
+    invalidDescription ?? refusals.find((each) => each.part.kind === "description")?.message;
+  // Whether the description has its field with nothing in it yet.
+  const [describing, setDescribing] = useState(false);
   // The dialog that asks what a new dashboard starts with, open again on the one being edited.
   const [starting, setStarting] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
@@ -1325,8 +1333,8 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       const said = refusalsOf(error, sent.draft).filter(({ part }) => {
         // A filter the draft no longer has (one taken off) has no settings to say it in.
         if (part.kind === "filter") return now.parameters.some((each) => each.id === part.id);
-        // Only a dashboard being made is asked what it starts with.
-        return part.kind === "name" || sent.creatingIn !== undefined || "id" in part;
+        // Only a dashboard being made is asked where it goes.
+        return part.kind !== "place" || sent.creatingIn !== undefined;
       });
       const filters = said.flatMap(({ part, message }) =>
         part.kind === "filter" ? [[part.id, message] as const] : [],
@@ -1795,6 +1803,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   );
   const invalidDefault = editing && draft.parameters.find((p) => outsideList(p, p.default));
 
+  // -- What is done with the whole dashboard --
+  const place = usePlaceActions(dashboard);
+
   // -- Sharing --
   const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
   const [subscribing, setSubscribing] = useState(false);
@@ -1915,6 +1926,15 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
     { label: t("Heading"), icon: <Heading aria-hidden />, onSelect: () => addContent("heading") },
     { label: t("Link"), icon: <Link2 aria-hidden />, onSelect: () => setLinking(true) },
+    ...(draft.description === null
+      ? [
+          {
+            label: t("Description"),
+            icon: <TextInitial aria-hidden />,
+            onSelect: () => setDescribing(true),
+          },
+        ]
+      : []),
     ...(draft.tabs.length === 0
       ? [
           { kind: "separator" as const },
@@ -1967,6 +1987,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         disabled={
           !dirty ||
           !!nameProblem ||
+          !!invalidDescription ||
           waiting.length > 0 ||
           !!invalidFilter ||
           !!invalidDefault ||
@@ -2010,6 +2031,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         entries={[
           { label: subscribe.label, onSelect: () => setSubscribing(true) },
           showHistory,
+          ...(place.entries.length > 0
+            ? [{ kind: "separator" as const }, ...place.entries]
+            : []),
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },
           {
@@ -2192,6 +2216,19 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                   <span id={nameErrorId}>{nameError}</span>
                 </Notice>
               ) : null}
+              {editing ? (
+                <DescriptionField
+                  description={draft.description}
+                  onChange={(description) =>
+                    dispatch({ type: "describe", description, merge: "typing" })
+                  }
+                  open={describing}
+                  onOpenChange={setDescribing}
+                  error={descriptionError}
+                />
+              ) : draft.description === null ? null : (
+                <p className="dash__description">{draft.description}</p>
+              )}
               <PlacingNotices
                 waiting={waiting}
                 onRetry={placing.retry}
@@ -2362,6 +2399,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 onClose={() => setPanel(null)}
               />
             ) : null}
+            {place.dialog}
           </FloatingContainer>
         </CardOrderContext.Provider>
       </DashboardContext.Provider>
@@ -2411,7 +2449,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           initial={{ name: draft.name, description: draft.description }}
           refused={{
             name: nameError,
-            description: refusals.find((each) => each.part.kind === "description")?.message,
+            description: descriptionError,
             collectionId: refusals.find((each) => each.part.kind === "place")?.message,
           }}
           onStart={({ name, description, collectionId }) => {
@@ -2564,8 +2602,10 @@ function RefusedNotice({
   onShowTab: (id: string) => void;
   onShowCard: (card: DraftCard) => void;
 }) {
-  // A name and a filter's setting are said at their own fields.
-  const refusal = refusals.find(({ part }) => part.kind !== "name" && part.kind !== "filter");
+  // A name, a description and a filter's setting are said at their own fields.
+  const refusal = refusals.find(
+    ({ part }) => part.kind !== "name" && part.kind !== "description" && part.kind !== "filter",
+  );
   if (!refusal) return null;
   const { part, message } = refusal;
   const found = (): { name: string | null; label: string; go: () => void } | null => {

@@ -306,6 +306,20 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **Its description** is on the page, under its name, as it was written.
+  In the editor it is a field in the same place, part of the draft as the
+  name is; where there is none, **Add** offers one.
+- **The page's menu** does what the dashboard's row in its collection
+  does: **Move**, **Move to trash** (which goes to its collection, with
+  Undo), and **Make a copy**, which asks what a new dashboard asks, with
+  the name and description filled in, and opens the copy. Whoever may see
+  a dashboard may copy it, into their own items where they may not add to
+  its collection. A saved question's menu has the same **Make a copy**
+  for whoever may build on its data; with unsaved changes, "Save as new"
+  beside them does that. Each is asked of the dashboard as it was when
+  its dialog opened: when someone else saved it since, the dialog says so
+  and keeps what was typed, the page shows theirs, and pressing again is
+  asked of that.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
