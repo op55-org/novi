@@ -96,8 +96,6 @@ export interface TdsOptions {
   sendsOnTo?: { host: string; port: number };
   /** TLS's certificate and key. Without them the server offers no encryption. */
   tls?: { cert: string; key: string };
-  /** Whether it refuses a client that asks for no encryption. */
-  requiresTls?: boolean;
   /** Whether it answers a request to stop: a server that does not, to test the wait for it. */
   ignoresAttention?: boolean;
 }
@@ -488,7 +486,7 @@ class Peer {
       if (bytes[at] === 1) asked = bytes[bytes.readUInt16BE(at + 1)] ?? 2;
     }
     const wants = asked === 1 || asked === 3;
-    const answer = tls === undefined ? 2 : wants ? 1 : this.#options.requiresTls === true ? 3 : 2;
+    const answer = tls !== undefined && wants ? 1 : 2;
     const options: [number, Buffer][] = [
       [0, Buffer.from([16, 0, 0x10, 0x45, 0, 0])],
       [1, Buffer.from([answer])],

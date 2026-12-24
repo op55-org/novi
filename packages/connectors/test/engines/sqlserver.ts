@@ -3,9 +3,10 @@ import { readServerSettings } from "../../src/drivers/server-settings.ts";
 import { Session } from "../../src/drivers/sqlserver/session.ts";
 import { boundValue } from "../../src/drivers/sqlserver/values.ts";
 import { runLabel, sqlserverDriver } from "../../src/index.ts";
+import { sharedCertificates } from "../support/certificates.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
-import { type StandInTable, startSqlServer } from "../support/sqlserver-standin.ts";
+import { NO_CERTIFICATE, type StandInTable, startSqlServer } from "../support/sqlserver-standin.ts";
 import type { TdsAnswer, TdsAsked, TdsError } from "../support/tds-standin.ts";
 import type { TdsValue } from "../support/tds-types.ts";
 
@@ -439,12 +440,13 @@ export const standInSettings = (port: number, extra: FormValue = {}) => ({
   database: "shop",
   user: "novi_reader",
   password: PASSWORD,
-  tls: "disable",
+  tls: "require",
   maxConnections: 1,
   ...extra,
 });
 
-async function startStandIn(): Promise<Engine> {
+async function startStandIn(): Promise<Engine | Lacking> {
+  if ((await sharedCertificates()) === null) return { lacking: NO_CERTIFICATE };
   const standIn = await startSqlServer({
     tables: TABLES,
     answers: conformanceAnswers,

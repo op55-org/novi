@@ -1,3 +1,4 @@
+import { sharedCertificates } from "./certificates.ts";
 import {
   startTds,
   type TdsAnswer,
@@ -51,7 +52,9 @@ export interface StandInTable {
   }[];
 }
 
-export interface StandInOptions extends Omit<TdsOptions, "answers"> {
+export interface StandInOptions extends Omit<TdsOptions, "answers" | "tls"> {
+  /** Its certificate and key; null for a server that offers no encryption. */
+  tls?: TdsOptions["tls"] | null;
   version?: string;
   edition?: number;
   level?: number;
@@ -61,6 +64,9 @@ export interface StandInOptions extends Omit<TdsOptions, "answers"> {
   /** What a statement of the test's answers. */
   answers?: (asked: TdsAsked) => TdsAnswer | null;
 }
+
+/** Why a stand-in cannot start. */
+export const NO_CERTIFICATE = "No openssl to make the stand-in's certificate with";
 
 const columns = (types: Readonly<Record<string, string>>): TdsColumn[] =>
   Object.entries(types).map(([name, type]) => ({ name, type }));
@@ -250,12 +256,19 @@ function catalog(tables: readonly StandInTable[], asked: TdsAsked): TdsAnswer | 
   return null;
 }
 
-/** Starts a stand-in that answers what the driver asks of any server, and what the test's statements do. */
-export function startSqlServer(options: StandInOptions = {}): Promise<TdsStandIn> {
+/**
+ * Starts a stand-in that answers what the driver asks of any server, and
+ * what the test's statements do. It has a certificate no authority signed,
+ * as a server has that was given none, unless the test says otherwise.
+ */
+export async function startSqlServer(options: StandInOptions = {}): Promise<TdsStandIn> {
   const { version: _version, edition: _edition, level: _level, money: _money, ...rest } = options;
-  const { tables = [], answers, ...wire } = rest;
+  const { tables = [], answers, tls, ...wire } = rest;
+  const certificate = tls === undefined ? await sharedCertificates() : tls;
+  if (certificate === null && tls === undefined) throw new Error(NO_CERTIFICATE);
   return startTds({
     ...wire,
+    ...(certificate === null ? {} : { tls: certificate }),
     answers: (asked) =>
       isCheck(asked.text) ? check(options) : (catalog(tables, asked) ?? answers?.(asked) ?? null),
   });

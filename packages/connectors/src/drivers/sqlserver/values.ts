@@ -208,6 +208,15 @@ const REPLACED: Readonly<Record<string, string>> = {
 /** A collation's name: letters, digits, and underscores. */
 const COLLATION = /^\w+$/;
 
+/**
+ * A system type as the server spells one: its name, and what it holds
+ * (`int`, `varchar(max)`, `datetime2(3)`, `decimal(10,2)`,
+ * `vector(3, float16)`). It is written into the statement that retypes a
+ * result, which binds and quotes everything else, so text of any other
+ * shape is refused.
+ */
+const SYSTEM_TYPE = /^[a-z]\w*(?:\((?:max|\d+(?:, ?\w+)?)\))?$/;
+
 /** What a described column is to Novi, and how it is asked for. */
 export function resultColumn(described: DescribedColumn): ResultColumn {
   const { systemType, collation, userSchema, userType } = described;
@@ -224,6 +233,12 @@ export function resultColumn(described: DescribedColumn): ResultColumn {
     };
   }
   const own = systemType.toLowerCase();
+  if (!SYSTEM_TYPE.test(own)) {
+    throw new NoviError(
+      "unsupported",
+      `${described.name === null ? "A column" : `The column "${described.name}"`} of this query has a type Novi does not know. Convert it to another in the query, as in CAST(x AS nvarchar(100)), or leave it out.`,
+    );
+  }
   const column = columnType(own);
   const databaseType = collated(own, collation);
   const base = { databaseType, baseType: column.baseType };

@@ -7,7 +7,6 @@ import {
   networkMessage,
   queryFailed,
   resourcesExhausted,
-  TLS_REFUSED,
   tlsMessage,
   unavailable,
 } from "../../errors.ts";
@@ -91,6 +90,9 @@ const SIGN_IN = new Set([18451, 18452, 18456, 18461, 18470, 18486, 18487, 18488,
 const follows = (number: number): boolean =>
   number === 8180 || (number >= 11501 && number <= 11530);
 
+const NOT_ENCRYPTED =
+  "The server does not accept encrypted connections, and Novi signs in to SQL Server over no other. Check the host and port, and that TLS 1.2 is not turned off on the server.";
+
 /** What `tedious` calls a connection that ended, or that it ended itself. */
 const LOST = new Set(["ESOCKET", "ETIMEOUT", "ECLOSE", "EINVALIDSTATE"]);
 
@@ -157,12 +159,8 @@ function* causes(error: unknown): Generator<unknown> {
 function connectionMessage(error: unknown, where: string): string | null {
   for (const each of causes(error)) {
     const code = errorField(each, "code");
-    if (code === "EENCRYPT") {
-      // The one error of both: asked for encryption and refused, or asked without where it is required.
-      return /requires encryption/i.test(messageOf(each))
-        ? "The server only accepts encrypted connections. Turn encryption on for this data source."
-        : TLS_REFUSED;
-    }
+    // Every SQL Server Novi reads can encrypt: one that says it cannot is something else, or set not to.
+    if (code === "EENCRYPT") return NOT_ENCRYPTED;
     const known = tlsMessage(each) ?? networkMessage(each, where);
     if (known !== undefined) return known;
   }

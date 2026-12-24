@@ -945,8 +945,7 @@
               "label": "Encryption (TLS)",
               "options": [
                 { "value": "verify", "label": "Encrypted and verified" },
-                { "value": "require", "label": "Encrypted, certificate not checked" },
-                { "value": "disable", "label": "Off (trusted networks only)" }
+                { "value": "require", "label": "Encrypted, certificate not checked" }
               ],
               "default": "verify"
             },

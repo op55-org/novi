@@ -2,7 +2,7 @@ import dgram from "node:dgram";
 import dns from "node:dns";
 import { Socket } from "node:net";
 import { NoviError } from "@novi/core";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { readServerSettings } from "../src/drivers/server-settings.ts";
 import { checkServer, prelude, sessionStatement } from "../src/drivers/sqlserver/driver.ts";
 import { failureOf } from "../src/drivers/sqlserver/failures.ts";
@@ -26,6 +26,7 @@ import {
   type IntrospectedTable,
   type RunHandle,
   type RunOptions,
+  runLabel,
   type StopOutcome,
   sqlserverDriver,
 } from "../src/index.ts";
@@ -37,11 +38,15 @@ import {
   sqlserverContext,
   standInSettings,
 } from "./engines/sqlserver.ts";
-import { type Certificates, certificates } from "./support/certificates.ts";
+import { sharedCertificates } from "./support/certificates.ts";
 import { checkCapabilities } from "./support/conformance.ts";
 import { syntaxOf } from "./support/languages.ts";
 import { localhostLookup } from "./support/loopback.ts";
-import { type StandInOptions, startSqlServer } from "./support/sqlserver-standin.ts";
+import {
+  NO_CERTIFICATE,
+  type StandInOptions,
+  startSqlServer,
+} from "./support/sqlserver-standin.ts";
 import type { TdsAnswer, TdsStandIn } from "./support/tds-standin.ts";
 import type { TdsValue } from "./support/tds-types.ts";
 
@@ -65,6 +70,11 @@ const sql = (text: string, params: (string | number | boolean | null)[] = []) =>
   params,
   kinds: [],
 });
+
+/** The stand-ins' certificate; without `openssl` to make one, what needs a stand-in is skipped. */
+const made = await sharedCertificates();
+const onStandIn = describe.skipIf(made === null);
+const standInNamed = (name: string) => (made === null ? `${name} (${NO_CERTIFICATE})` : name);
 
 /** What was running when a test ended, closed after it. */
 const open: (() => Promise<unknown>)[] = [];
@@ -114,6 +124,20 @@ describe("SQL Server's form", () => {
     checkCapabilities(sqlserverDriver());
   });
 
+  it("offers encrypted connections only, checked by default, with room for a server's own authority", () => {
+    const controls = sqlserverDriver().form.sections.flatMap((section) => section.controls);
+    expect(controls.find(({ key }) => key === "tls")).toMatchObject({
+      default: "verify",
+      options: [
+        { value: "verify", label: "Encrypted and verified" },
+        { value: "require", label: "Encrypted, certificate not checked" },
+      ],
+    });
+    expect(controls.find(({ key }) => key === "caCertificate")).toMatchObject({
+      visibleWhen: { key: "tls", in: ["verify"] },
+    });
+  });
+
   it("promises no more than SQL Server gives", () => {
     const { capabilities, displayName } = sqlserverDriver();
     expect(displayName).toBe("SQL Server (experimental)");
@@ -150,6 +174,9 @@ describe("what a statement may be", () => {
     "SELECT x, COUNT(*) FROM t GROUP BY GROUPING SETS ((x), ())",
     "SELECT * FROM t ORDER BY x OFFSET 5 ROWS FETCH NEXT 5 ROWS ONLY",
     "SELECT CASE WHEN a = 1 THEN 'x' END FROM t",
+    "SELECT CASE WHEN a = 1 THEN 'x' END [conversation] FROM t",
+    // Another database's table, and a linked server's: the account's rights decide.
+    "SELECT * FROM archive.dbo.orders AS a JOIN [srv\\one].sales.dbo.orders AS b ON a.id = b.id",
     "SELECT value FROM OPENJSON(@p1)",
     "SELECT 1e5, 0xAB, 1.5e-3",
     "SELECT Größe, naïve_set_ FROM Maße",
@@ -172,8 +199,12 @@ describe("what a statement may be", () => {
     ["SELECT 1 SET QUOTED_IDENTIFIER OFF", /holds SET/],
     ["SELECT 1 IF 1 = 1 SHUTDOWN", /holds IF/],
     ["SELECT * INTO copy FROM t", /creates a table/],
-    ["SELECT * FROM OPENROWSET(BULK 'C:\\x', SINGLE_CLOB) AS x", /reads files or other servers/],
-    ["SELECT * FROM OPENQUERY(other, 'SELECT 1')", /reads files or other servers/],
+    ["SELECT * FROM OPENROWSET(BULK 'C:\\x', SINGLE_CLOB) AS x", /OPENROWSET reads a file/],
+    ["SELECT * FROM OPENQUERY(other, 'SELECT 1')", /OPENQUERY runs a query of its own/],
+    [
+      "SELECT * FROM OPENDATASOURCE('MSOLEDBSQL', 'Server=other').db.dbo.t",
+      /OPENDATASOURCE connects to another server/,
+    ],
     ["SELECT * FROM t WITH (TABLOCKX)", /keeps everyone else/],
     ["SELECT NEXT VALUE FOR orders_seq", /takes a number from a sequence/],
     ["SELECT 1 {call sp_who}", /This call/],
@@ -185,6 +216,16 @@ describe("what a statement may be", () => {
     ["SELECT 1 x\u200bDROP TABLE t", /holds DROP/],
     ["SELECT 1\0", /character that ends text/],
     ["SELECT 1; SELECT 2", /one statement at a time/],
+    // What starts with a word that is not reserved needs a semicolon before it.
+    ["SELECT 1; RECEIVE TOP (1) * FROM q", /one statement at a time/],
+    ["SELECT 1; SEND ON CONVERSATION @p1", /one statement at a time/],
+    ["SELECT 1; MOVE CONVERSATION @p1 TO @p2", /one statement at a time/],
+    ["SELECT 1; GET CONVERSATION GROUP @p1 FROM q", /one statement at a time/],
+    ["SELECT 1; THROW 50000, 'x', 1", /one statement at a time/],
+    // And what starts with one a CASE ends with needs none.
+    ["SELECT 1 END CONVERSATION @p1", /ends a conversation/],
+    ["SELECT 1 END /* */ conversation 'x'", /ends a conversation/],
+    ["RECEIVE TOP (1) * FROM q", /would change/],
     ["", /no statement/],
     ["SELECT 'open", /not closed/],
   ])("refuses %j", (text, message) => {
@@ -273,6 +314,39 @@ describe("SQL Server's types", () => {
     expect(described(null, { userSchema: "a]b", userType: "c" }).asked).toBe("[a]]b].[c]");
   });
 
+  it.each([
+    "int) , ([x] int",
+    "int; DROP TABLE t --",
+    "int NULL",
+    "varchar(10) COLLATE x",
+    "varchar('x')",
+    "[int]",
+    'int"',
+    "varchar(10",
+    "varchar()",
+    "decimal(10,2))",
+    "int\n",
+    "",
+  ])("writes no type into a statement that is not spelled as one: %j", (systemType) => {
+    expect(() => described(systemType)).toThrow(/has a type Novi does not know/);
+  });
+
+  it("takes every spelling a system type has", () => {
+    for (const systemType of [
+      "int",
+      "varchar(max)",
+      "nvarchar(4000)",
+      "decimal(38,10)",
+      "numeric(10, 2)",
+      "datetime2(7)",
+      "sql_variant",
+      "vector(3)",
+      "vector(3, float16)",
+    ]) {
+      expect(() => described(systemType)).not.toThrow();
+    }
+  });
+
   it("runs a statement with its result in other types, bound and never written into the text", () => {
     expect(retypedStatement([described("int"), described("decimal(38,2)")], 2)).toBe(
       "EXECUTE sys.sp_executesql @novi_text, @novi_params, @p1 = @p1, @p2 = @p2 WITH RESULT SETS (([c0] int NULL, [c1] varchar(41) NULL))",
@@ -355,6 +429,18 @@ describe("bound values", () => {
 });
 
 describe("a run's session", () => {
+  it("keeps to the 128 bytes a label may have, whatever its characters", () => {
+    const written = (label: string) =>
+      /^SET CONTEXT_INFO 0x([0-9a-f]*);$/m.exec(prelude(DIALECT_SESSION, label, 1_000, 2))?.[1];
+    expect(written("x".repeat(128))).toBe("78".repeat(128));
+    expect(written("x".repeat(500))).toBe("78".repeat(128));
+    // Two bytes a character.
+    expect(written("é".repeat(100))).toBe("c3a9".repeat(64));
+    // The longest a run's own label is.
+    expect(Buffer.from(runLabel("0".repeat(64)))).toHaveLength(73);
+    expect(() => runLabel("0".repeat(65))).toThrow(NoviError);
+  });
+
   it("has the dialect's settings, the run's label, and what bounds it, before its transaction", () => {
     const label = "novi-run-1";
     const text = prelude(DIALECT_SESSION, label, 62_000.7, 2050).split("\n");
@@ -472,6 +558,28 @@ describe("what its errors say", () => {
     expect(error.cause).toBeUndefined();
   });
 
+  it("holds the password nowhere in an error, whatever the server or the client says", () => {
+    const words = `Login failed: ${PASSWORD} for novi_reader (password=${PASSWORD})`;
+    const errors = [
+      // A statement's: known, unknown, for want of room, passing, and one a person raised.
+      ...[229, 8115, 1222, 208, 701, 40501, 50000].map((number) => said(number, words)),
+      // A connection's, by the server's number, by one Novi does not know, and by none.
+      ...[18456, 4060, 40615, 5].map(
+        (number) => new ConnectFailure(new Error(words), [{ number, message: words }]),
+      ),
+      new ConnectFailure(new Error(words), []),
+      Object.assign(new Error(words), { code: "ESOCKET" }),
+      new Error(words),
+    ];
+    for (const error of errors) {
+      const shown = of(error);
+      expect(shown).toBeInstanceOf(NoviError);
+      const all = [JSON.stringify(shown.toBody()), shown.message, String(shown.stack)];
+      expect(all.join("\n")).not.toContain(PASSWORD);
+      expect(shown.cause).toBeUndefined();
+    }
+  });
+
   it("explains a sign-in by what the server said with it", () => {
     const refused = (...numbers: number[]) =>
       of(
@@ -490,7 +598,7 @@ describe("what its errors say", () => {
   });
 });
 
-describe("on a stand-in that speaks TDS", () => {
+onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
   it("describes a statement, runs it in a transaction, rolls that back, and resets the session", async () => {
     const { standIn, connection } = await source({
       answers: always({ columns: [{ name: "n", type: "int" }], rows: [[1]] }),
@@ -742,20 +850,14 @@ describe("on a stand-in that speaks TDS", () => {
   });
 });
 
-describe("the network", () => {
-  let made: Certificates | null = null;
-  beforeAll(async () => {
-    made = await certificates();
-  }, 30_000);
+onStandIn(standInNamed("the network"), () => {
   const answers = conformanceAnswers;
   const local = () => sqlserverContext({ lookup: localhostLookup });
 
-  it("is encrypted and the server's name checked, unless the form says otherwise", async (context) => {
-    if (made === null) return context.skip("No openssl to make a certificate with");
-    const { ca, cert, key } = made;
+  it("is encrypted and the server's name checked, unless the form says otherwise", async () => {
     const { standIn, connection } = await source(
-      { tls: { cert, key }, answers },
-      { host: "localhost", tls: "verify", caCertificate: ca },
+      { answers },
+      { host: "localhost", tls: undefined, caCertificate: made?.ca },
       local(),
     );
     expect(await rowsOf(await connection.run(sql("SELECT 4 AS four"), options()))).toEqual([[4]]);
@@ -774,7 +876,7 @@ describe("the network", () => {
     expect(unknown.message).toMatch(/not signed by an authority Novi trusts/);
     // A certificate for another name.
     const named = await failure(
-      (await to({ host: "127.0.0.1", tls: "verify", caCertificate: ca })).test(),
+      (await to({ host: "127.0.0.1", tls: "verify", caCertificate: made?.ca })).test(),
     );
     expect(named.message).toMatch(/different host name/);
     // Nobody signed in where the server was not known.
@@ -783,19 +885,18 @@ describe("the network", () => {
     expect(standIn.logins[1]).toMatchObject({ encrypted: true });
   });
 
-  it("is refused in words where one side asks for encryption and the other does not", async (context) => {
-    const without = await source({}, { tls: "require" });
-    expect((await failure(without.connection.test())).message).toMatch(
-      /does not accept encrypted connections/,
-    );
+  it("never carries the password in the clear: not by a choice, and not to a server that cannot encrypt", async () => {
+    const without = await source({ tls: null });
+    const refused = await failure(without.connection.test());
+    expect(refused.message).toMatch(/does not accept encrypted connections/);
     expect(without.standIn.logins).toEqual([]);
-    if (made === null) return context.skip("No openssl to make a certificate with");
-    const { cert, key } = made;
-    const required = await source({ tls: { cert, key }, requiresTls: true });
-    expect((await failure(required.connection.test())).message).toMatch(
-      /only accepts encrypted connections/,
-    );
-    expect(required.standIn.logins).toEqual([]);
+
+    await expect(
+      sqlserverDriver().connect(
+        standInSettings(without.standIn.port, { tls: "disable" }) as never,
+        local(),
+      ),
+    ).rejects.toThrow(/must be one of: verify, require/);
   });
 
   it("goes on to the server it is sent to, once the operator's rules allow that one too", async () => {
@@ -883,10 +984,6 @@ describe("the network", () => {
     expect(packets).not.toHaveBeenCalled();
     expect(names).not.toHaveBeenCalled();
   });
-
-  afterAll(() => {
-    made = null;
-  });
 });
 
 /** The suite's slow statement, as the stand-in knows it. */
@@ -895,7 +992,7 @@ function conformanceSlow(): string {
   return `SELECT COUNT_BIG(*) AS n FROM ${places.map((place) => `digits AS d${place}`).join(" CROSS JOIN ")} WHERE ${places.map((place) => `d${place}.d`).join(" + ")} = 95`;
 }
 
-describe("the catalog", () => {
+onStandIn(standInNamed("the catalog"), () => {
   const TABLES: StandInOptions["tables"] = [
     {
       schema: "sales",

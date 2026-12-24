@@ -48,3 +48,11 @@ export async function certificates(): Promise<Certificates | null> {
     await rm(folder, { recursive: true, force: true });
   }
 }
+
+let shared: Promise<Certificates | null> | undefined;
+
+/** One set of `certificates` for every test of a process. */
+export function sharedCertificates(): Promise<Certificates | null> {
+  shared ??= certificates();
+  return shared;
+}

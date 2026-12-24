@@ -459,8 +459,9 @@ that work alone, from a quarter second up to five seconds.
 ### Encryption
 
 PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, Redshift, and InfluxDB
-offer the same choices, and a new data source starts at "Encrypted and verified". A data source keeps
-the choice it was saved with.
+offer the same choices, SQL Server all but the last, and a new data source
+starts at "Encrypted and verified". A data source keeps the choice it was
+saved with.
 
 | Choice | Means |
 | --- | --- |
@@ -759,7 +760,7 @@ protocol with another SQL, and testing the connection refuses them.
 | Port | 1433 | |
 | Database name | | Each data source reads one database. |
 | User name, Password | | A SQL Server sign-in that can only read (below). Windows and Microsoft Entra sign-ins are not supported yet. |
-| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). A server that was given no certificate makes one of its own, which nothing can verify: give it one, or choose "Encrypted, certificate not checked". |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption), without the choice "Off": every SQL Server can encrypt. One that was given no certificate makes its own, which nothing can verify: give it one, or choose "Encrypted, certificate not checked", and anyone in the path could pose as the server. |
 | CA certificate (PEM) (advanced) | | [Encryption](#encryption). Azure's certificates need none. |
 | Connections at most (advanced) | 5 | How many statements each Novi server runs on it at once. |
 
@@ -797,9 +798,13 @@ GRANT SELECT ON SCHEMA::sales TO novi_reader;
   anything but a `SELECT`, and rolls back every statement it runs.
 - Novi lists the tables and views the account may read. A synonym, and a
   table of another database, are not listed; a view over one is.
-- A hand-written question reads whatever the login may read: tables of
-  another database (`archive.dbo.orders`) and of a linked server too. Give
-  Novi a login of its own, with a user in this database alone.
+- A hand-written question reads whatever the account may read, tables of
+  another database (`archive.dbo.orders`) and of a linked server
+  (`server.archive.dbo.orders`) too: the account's rights are the limit
+  there as well. Give Novi a login of its own, with a user in this database
+  alone, and map it to no login of a linked server whose data it should not
+  show. An administrator reads what a login is mapped to in
+  `sys.linked_logins`.
 - A column encrypted with Always Encrypted is shown as binary: Novi holds
   no keys.
 
@@ -870,8 +875,11 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
 
 **A hand-written question** is one `SELECT`, which may start with `WITH`.
 Refused: any word that starts a statement which writes or changes the
-session, `SELECT … INTO`, `OPENROWSET`, `OPENQUERY`, `OPENDATASOURCE`, and
-the hints that lock rows against others (`UPDLOCK`, `XLOCK`, `TABLOCKX`).
+session, `SELECT … INTO`, and the hints that lock rows against others
+(`UPDLOCK`, `XLOCK`, `TABLOCKX`). Also what reads through text of its own,
+which Novi can neither check nor undo: `OPENQUERY` and `OPENDATASOURCE`,
+which reach another server so, and `OPENROWSET`, which reads a file or
+another server.
 A column with one of those words for a name is written in brackets
 (`[close]`). Where another question is built on it, each of its columns
 needs a name of its own.

@@ -60,7 +60,8 @@ import {
  * the account's own rights, which are the only firm limit.
  */
 
-const FORM_OPTIONS: ServerFormOptions = { port: 1433 };
+/** A server given no certificate makes one of its own when it starts, so each of them can encrypt. */
+const FORM_OPTIONS: ServerFormOptions = { port: 1433, alwaysEncrypted: true };
 const BATCH_SIZE = 2000;
 /** How long a statement of the catalog's may take before it is stopped. */
 const CATALOG_LIMIT_MS = 60_000;
@@ -160,11 +161,15 @@ export function sessionStatement(session: SessionNeeds): string {
   return settings.join("\n");
 }
 
+/** The bytes `SET CONTEXT_INFO` takes. */
+const CONTEXT_BYTES = 128;
+
 /**
  * What comes before a run's statement: its settings, the run's label where
  * an administrator finds it (`context_info`), what bounds it at the server,
  * and the transaction it is rolled back in. `waitMs` is the longest it may
- * wait for a lock, and `textSize` where long values are cut.
+ * wait for a lock, and `textSize` where long values are cut. A label past
+ * what the server keeps is cut to its first bytes, which name the run.
  */
 export function prelude(
   session: SessionNeeds,
@@ -174,7 +179,7 @@ export function prelude(
 ): string {
   return [
     sessionStatement(session),
-    `SET CONTEXT_INFO 0x${Buffer.from(label, "latin1").toString("hex")};`,
+    `SET CONTEXT_INFO 0x${Buffer.from(label, "utf8").subarray(0, CONTEXT_BYTES).toString("hex")};`,
     // Of two statements that wait for each other, Novi's is the one to give way.
     "SET DEADLOCK_PRIORITY LOW;",
     `SET LOCK_TIMEOUT ${Math.min(2_147_483_647, Math.max(1, Math.floor(waitMs)))};`,

@@ -440,7 +440,8 @@ function configuration(
       appName: "Novi",
       // Where the data has a copy that only reads, a listener or Azure sends Novi to it.
       readOnlyIntent: true,
-      encrypt: settings.tls !== "disable",
+      // Signing in included: the form offers no connection that is not (`FORM_OPTIONS`).
+      encrypt: true,
       trustServerCertificate: settings.tls === "require",
       cryptoCredentialsDetails: settings.ca === undefined ? {} : { ca: settings.ca },
       packetSize: PACKET_BYTES,
