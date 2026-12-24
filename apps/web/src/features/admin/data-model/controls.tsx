@@ -196,7 +196,9 @@ function fieldValues(before: FieldState, current: FieldState): string[] {
   const text = {
     displayName: current.displayName,
     description: current.description ?? t("No description"),
-    visibility: visibilityChoices().find((option) => option.value === current.visibility)?.label,
+    visibility:
+      visibilityChoices().find((option) => option.value === current.visibility)?.label ??
+      current.visibility,
     semanticType: meaningLabel(current.semanticType),
     temporalStorage: current.temporalStorage
       ? storageChoices()[current.temporalStorage].label
