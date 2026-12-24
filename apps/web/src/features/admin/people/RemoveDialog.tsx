@@ -65,8 +65,12 @@ export function RemoveDialog({
   /** The person as the page shows them now. */
   person: Pick<UserDetail, "id" | "name" | "revision">;
   onOpenChange: (open: boolean) => void;
-  /** Leaves a page about the person, before anything reads them again; not called once the page was left. */
-  onRemoved?: (() => Promise<void>) | undefined;
+  /**
+   * Leaves a page about the person, or takes their row away, before the
+   * dialog hands focus back and before anything reads them again; not called
+   * once the page was left.
+   */
+  onRemoved: () => Promise<void>;
 }) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -121,7 +125,7 @@ export function RemoveDialog({
           throw error;
         }
         toast({ tone: "success", title: t("Removed {name} for good", { name: person.name }) });
-        if (!left.aborted) await onRemoved?.();
+        if (!left.aborted) await onRemoved();
         void invalidatePeople(queryClient);
         void invalidateContent(queryClient);
       }}

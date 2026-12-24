@@ -517,6 +517,8 @@ more, a count ("4 more") that opens them all.
   do about it, and its button stays unavailable.
 - The button names the act. Cancel has the focus first, Escape closes
   without deleting, and while the deletion is on its way the dialog stays.
+- Once done, the row goes with the dialog, before the list is read again,
+  and the keyboard carries on from the page.
 - When what would go changed since it was shown, nothing is deleted, and
   the dialog shows it again before it can be confirmed.
 - A setting that will delete things by itself is asked about when it is

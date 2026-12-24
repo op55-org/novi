@@ -291,6 +291,35 @@ describe("nothing is deleted by accident", () => {
     expect(api.things.size).toBe(2);
   });
 
+  it("works by keyboard, which carries on from the page when the row is gone", async () => {
+    const user = userEvent.setup();
+    const { api, weekly } = office();
+    const tab = openTab(api, "/trash");
+    const bin = await tab.page().findByRole("button", { name: "Delete Weekly totals for good" });
+    bin.focus();
+    await user.keyboard("{Enter}");
+    await ready(await screen.findByRole("alertdialog"));
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(document.activeElement).toBe(bin));
+
+    await user.keyboard("{Enter}");
+    const dialog = await screen.findByRole("alertdialog");
+    await ready(dialog);
+    await user.tab();
+    expect(document.activeElement).toBe(confirmIn(dialog));
+    // The list is slow: the row goes with the dialog all the same.
+    const lists = api.wire.hold("GET", /\/trash$/);
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(tab.page().queryByText("Weekly totals")).toBeNull();
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
+    lists.end();
+    await settle();
+    expect(document.activeElement?.id).toBe("main");
+    expect(tab.page().getByText("Board")).toBeTruthy();
+    expect(api.things.has(weekly)).toBe(false);
+  });
+
   it("sends once however often it is pressed, and holds until the answer", async () => {
     const user = userEvent.setup();
     const { api, weekly } = office();

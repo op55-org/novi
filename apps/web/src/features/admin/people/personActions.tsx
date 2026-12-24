@@ -40,8 +40,8 @@ export function usePersonActions(
     includeLink?: boolean;
     /** The people as the page reads them now, so an open dialog acts on the newest read. */
     people?: readonly UserDetail[];
-    /** Leaves a page about the person, once they were removed for good. */
-    onRemoved?: () => Promise<void>;
+    /** Leaves a page about the person, or takes their row away, once they were removed for good. */
+    onRemoved?: (person: UserDetail) => Promise<void>;
   } = {},
 ) {
   const me = useMe();
@@ -183,7 +183,11 @@ export function usePersonActions(
           }
         />
         {open.dialog === "remove" ? (
-          <RemoveDialog person={person} onOpenChange={close} onRemoved={options.onRemoved} />
+          <RemoveDialog
+            person={person}
+            onOpenChange={close}
+            onRemoved={async () => options.onRemoved?.(person)}
+          />
         ) : null}
       </>
     ) : null;

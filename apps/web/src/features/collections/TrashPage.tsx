@@ -32,6 +32,8 @@ export function TrashPage() {
   const keptDays = useQuery(apiQuery(settingsRoutes.get)).data?.trashKeptDays ?? null;
   // Held here, not in its row: the row goes when the list is read again.
   const [picked, setPicked] = useState<Item | null>(null);
+  // Deleted for good here, while the list that lacks them is on its way.
+  const [gone, setGone] = useState<readonly Item[]>([]);
   const deleting = picked && (trash.items.find((each) => sameItem(each, picked)) ?? picked);
   return (
     <Page title={t("Trash")}>
@@ -59,7 +61,7 @@ export function TrashPage() {
         <>
           <Table
             caption={t("In the trash")}
-            rows={trash.items}
+            rows={trash.items.filter((item) => !gone.some((each) => sameItem(each, item)))}
             rowKey={(item) => `${item.type}:${item.id}`}
             rowLabel={(item) => item.name}
             columns={[
@@ -119,6 +121,7 @@ export function TrashPage() {
           key={`${deleting.type}:${deleting.id}`}
           item={deleting}
           onOpenChange={(open) => (open ? undefined : setPicked(null))}
+          onDeleted={() => setGone((before) => [...before, deleting])}
         />
       ) : null}
     </Page>

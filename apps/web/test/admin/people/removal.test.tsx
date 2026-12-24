@@ -76,6 +76,25 @@ describe("removing a person for good", () => {
     await waitFor(() => expect(screen.queryByRole("rowheader", { name: /Mia/ })).toBeNull());
   });
 
+  it("takes their row away with the dialog, and the keyboard carries on from the page", async () => {
+    const user = userEvent.setup();
+    const { api } = office();
+    openApp("/admin/people", api);
+    const dialog = await askInList(user);
+    await ready(dialog);
+    // The list is slow: the row goes all the same.
+    const lists = api.hold("GET", /\/users$/);
+    await user.tab();
+    expect(document.activeElement).toBe(confirmIn(dialog));
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect(screen.queryByRole("rowheader", { name: /Mia/ })).toBeNull();
+    await waitFor(() => expect(document.activeElement?.id).toBe("main"));
+    lists.end();
+    await settle();
+    expect(document.activeElement?.id).toBe("main");
+  });
+
   it("says what ends with them, and moves their items where the administrator chooses", async () => {
     const user = userEvent.setup();
     const { api } = office({

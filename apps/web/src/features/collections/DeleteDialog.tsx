@@ -32,6 +32,12 @@ export interface DeleteDialogProps {
   /** The thing as the trash shows it now. */
   item: Pick<Item, "type" | "id" | "name" | "revision">;
   onOpenChange: (open: boolean) => void;
+  /**
+   * Takes its row away, before the dialog closes and before anything is read
+   * again: focus goes back to the button that opened the dialog, and would be
+   * lost with a button that goes a moment later.
+   */
+  onDeleted: () => void;
 }
 
 /**
@@ -43,7 +49,7 @@ export interface DeleteDialogProps {
  * nothing, and both are read again under the server's words. While the
  * name shown and the account are of two revisions, it cannot be confirmed.
  */
-export function DeleteDialog({ item, onOpenChange }: DeleteDialogProps) {
+export function DeleteDialog({ item, onOpenChange, onDeleted }: DeleteDialogProps) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const routes = ROUTES[item.type] as typeof questionRoutes;
@@ -82,6 +88,7 @@ export function DeleteDialog({ item, onOpenChange }: DeleteDialogProps) {
           void invalidateContent(queryClient);
           throw withWhoCanChange(error);
         }
+        onDeleted();
         void invalidateAfterDeletion(queryClient);
         toast({ tone: "success", title: t("Deleted “{name}” for good", { name: item.name }) });
       }}
