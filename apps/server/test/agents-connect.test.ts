@@ -227,10 +227,14 @@ describe("the authorization server", () => {
 
 describe("the way to the page", () => {
   it("carries the request as it came, and tells its sender nothing, whoever they are", async () => {
-    const { query } = requestOf(await registerApp(server), { state: "a b+c/d=&é" });
+    // With a blank and a letter written as a parser would not write them again.
+    const query = `${requestOf(await registerApp(server), { state: "a b+c/d=&é" }).query}&x=%20%7e`;
     const without = await get(server, `/oauth/authorize?${query}`);
     const signedIn = await get(server, `/oauth/authorize?${query}`, { cookie: ann.cookie ?? "" });
     expect(without.status).toBe(303);
+    const [path, request] = (without.headers.get("location") ?? "").split("?request=r.");
+    expect(path).toBe("/connect");
+    expect(Buffer.from(request ?? "", "base64url").toString("utf8")).toBe(query);
     expect(without.headers.get("location")).toBe(signedIn.headers.get("location"));
     expect(without.headers.get("cache-control")).toBe("no-store");
     expect(without.headers.get("set-cookie")).toBeNull();
@@ -624,6 +628,20 @@ describe("a code", () => {
       body: { email: "cai@example.com", password: "a good password" },
     });
     expect(await refusal(await trade(server, coded))).toBe("400 invalid_grant");
+  });
+
+  it("is not traded for a person who may not act through an agent now", async () => {
+    const eve = await server.addUser(admin, { email: "eve@example.com", name: "Eve" });
+    const coded = await codeFor(server, eve, await registerApp(server));
+    const [{ userId } = { userId: "" }] = await server.services.db
+      .select({ userId: agentCodes.userId })
+      .from(agentCodes)
+      .where(eq(agentCodes.clientId, coded.clientId));
+    // An administrator ends their sessions: nothing acts for them until they sign in again.
+    await admin.ok(userRoutes.signOutEverywhere, { params: { id: userId } });
+    expect(await refusal(await trade(server, coded))).toBe("400 invalid_grant");
+    const made = eq(accessTokens.clientId, coded.clientId);
+    expect(await server.services.db.$count(accessTokens, made)).toBe(0);
   });
 
   it("makes no more tokens than a person may hold", async () => {

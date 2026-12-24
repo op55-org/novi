@@ -31,6 +31,7 @@ import {
   ways,
 } from "./support/app-client.ts";
 import { CLUSTER_DATABASES, type Cluster, type Person, startCluster } from "./support/cluster.ts";
+import { testSession, watch } from "./support/postgres.ts";
 import { TestClient } from "./support/server.ts";
 
 /**
@@ -191,6 +192,39 @@ for (const kind of CLUSTER_DATABASES) {
         }
       }
     });
+
+    // On PGlite a transaction keeps every other out, so nothing comes in the middle of one.
+    it.runIf(kind === "postgres")(
+      "leave no code to trade when a person signs out everywhere as they allow an app",
+      async () => {
+        const session = await testSession(cluster.url ?? "");
+        try {
+          const clientId = await registerApp(novi(0));
+          const elsewhere = await signedIn(1, "emea@example.com");
+          const emea = await signedIn(0, "emea@example.com");
+          const { query, verifier } = requestOf(clientId);
+          const { ticket } = await askedOf(novi(0), emea, query);
+          // Their answer waits for the app's row, held here, before its code is written.
+          await session.query("begin");
+          await session.query("select 1 from agent_clients where id = $1 for update", [clientId]);
+          const allowed = watch(allow(emea, ticket));
+          expect(await session.settledOrWaiting(allowed.settled, 1)).toBe(false);
+          const out = watch(elsewhere.ok(authRoutes.signOutEverywhere, { body: {} }));
+          await session.settledOrWaiting(out.settled, 2);
+          await session.query("commit");
+          const code = (await allowed.promise).searchParams.get("code") ?? "";
+          expect(code).not.toBe("");
+          await out.promise;
+          // Back again, so nothing but the code itself is in the way.
+          await signedIn(1, "emea@example.com");
+          const traded = await trade(novi(1), { clientId, code, verifier });
+          expect(await said(traded)).toBe("400 invalid_grant");
+          expect(await made(clientId)).toBe(0);
+        } finally {
+          await session.end();
+        }
+      },
+    );
 
     it("leave a connection ended when it is refreshed as its person ends it", async () => {
       const clientId = await registerApp(novi(0));

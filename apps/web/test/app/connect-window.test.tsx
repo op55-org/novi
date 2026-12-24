@@ -173,6 +173,17 @@ describe("a document loaded at the page", () => {
     }
   });
 
+  it("leaves for no page that is only prepared, as one a pointer passes over is", async () => {
+    const { api, tab } = asked();
+    await screen.findByRole("heading", QUESTION);
+    const before = api.wire.calls.length;
+    void tab.app.router().preloadRoute({ to: "/account" });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(loadPage).not.toHaveBeenCalled();
+    expect(api.wire.calls).toHaveLength(before);
+    expect(screen.getByRole("heading", QUESTION)).toBeTruthy();
+  });
+
   it("signs someone in and goes on to the question, in the one document", async () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();

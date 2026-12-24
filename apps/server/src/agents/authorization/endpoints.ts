@@ -122,7 +122,6 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
   // The page itself is the web app's: gone with the rest while signing in is off.
   app.get(CONNECT_PATH, async (c, next) => {
     if ((await settingsOn()) === null) return notFound(c);
-    c.header("Cache-Control", "no-store");
     return next();
   });
 

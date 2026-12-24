@@ -545,6 +545,7 @@ describe("an answer to a stranger", () => {
     const answers = [
       await trade(server, { ...live, code: "never-was" }, {}, { ip }),
       await trade(server, spent, { code_verifier: "a".repeat(43) }, { ip }),
+      await trade(server, spent, {}, { ip }),
       await trade(server, live, { code_verifier: "a".repeat(43) }, { ip }),
       await trade(server, live, { client_id: mine }, { ip }),
       await refresh(server, { clientId, refresh: "never-was" }, {}, { ip }),
