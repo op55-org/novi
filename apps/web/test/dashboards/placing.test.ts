@@ -34,6 +34,8 @@ const ORDERS = QUESTIONS.orders.question;
 /** An editor on two tabs, the first with a note and a card of orders. */
 async function edit(fresh: boolean) {
   const api = new FakeDashboardApi();
+  // The questions made here run as orders does, so the cards placed have an answer to show.
+  api.answer = () => QUESTIONS.orders.answer(1);
   const key = fresh ? id() : DASHBOARD_ID;
   const first = id();
   const second = id();
@@ -294,7 +296,7 @@ for (const fresh of [true, false])
       await screen.findByRole("tab", { name: "Detail", selected: true });
       await user.click(screen.getByRole("button", { name: "Add" }));
       await user.click(await screen.findByRole("menuitem", { name: "New question" }));
-      await waitFor(() => expect(app.router.state.location.pathname).toBe("/question/new"));
+      await screen.findByRole("heading", { name: "New question", level: 1 });
       const owned = id();
       returnQuestion(app.keep, key, {
         question: {
