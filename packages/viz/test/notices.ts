@@ -66,6 +66,20 @@ const signed = () =>
       [FEB, "B", -40],
     ],
   );
+/** Jobs of teams, each from a start to an end, at days of January 2026. */
+const jobs = (rows: readonly (readonly [string, number, number | null])[]) =>
+  fixtures.makeResult(
+    [
+      TEAM,
+      { name: "started_at", displayName: "Started at", baseType: "datetime", kind: "raw" },
+      { name: "ended_at", displayName: "Ended at", baseType: "datetime", kind: "raw" },
+    ],
+    rows.map(([team, from, to]) => [
+      team,
+      Date.UTC(2026, 0, from),
+      to === null ? null : Date.UTC(2026, 0, to),
+    ]),
+  );
 /** Averages by team and region, A and East on two rows. */
 const averages = () => fixtures.averageByTeamAndRegion();
 /** Flows from one name to another. */
@@ -337,6 +351,36 @@ export const NOTICES: readonly NoticeCase[] = [
         fixtures.periods({ year: 2021, month: 1 }, 1826, "day").map((day, at) => [day, at + 1]),
       ),
     settings: { layout: "weeks" },
+  },
+  {
+    source: "{count} rows end before they start and are not shown.",
+    where: "beside",
+    type: "timeline",
+    result: () =>
+      jobs([
+        ["A", 2, 9],
+        ["B", 8, 3],
+      ]),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no {column} and are drawn as still open.",
+    where: "beside",
+    type: "timeline",
+    result: () =>
+      jobs([
+        ["A", 2, 9],
+        ["B", 4, null],
+      ]),
+    settings: {},
+  },
+  {
+    source: "{count} rows are not shown, for want of room.",
+    where: "beside",
+    type: "timeline",
+    // Eighty jobs of one team at one time, in a drawing 360 pixels high.
+    result: () => jobs(Array.from({ length: 80 }, () => ["A", 2, 9] as const)),
+    settings: {},
   },
   {
     source: "{count} rows go past the ends set for the axis and are cut off.",

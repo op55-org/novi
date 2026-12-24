@@ -5100,7 +5100,9 @@ worse than no chart.
 | Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
-| Rows a drawing has no room for at its size (a calendar's earliest weeks or months) | Not drawn, and counted ("26 earlier days are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
+| A row from a start to an end with no end | Drawn as still open: on to the axis' end, with an arrowhead, and counted ("3 rows have no Closed at and are drawn as still open"). |
+| A row that ends before it starts | Not drawn, and counted ("1 row ends before it starts and is not shown"). |
+| Rows a drawing has no room for at its size (a calendar's earliest weeks or months, a timeline's lines past those that fit) | Not drawn, and counted ("26 earlier days are not shown, for want of room", "34 rows are not shown, for want of room"). Another size of the same drawing counts its own: a picture, an expanded card. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |
 
 How each visualization draws a missing measure:
@@ -5118,6 +5120,7 @@ How each visualization draws a missing measure:
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
+| Timeline | It draws no measure; a row with no start is counted, one with no end is still open |
 | Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
 | Trend | A gap in its line; a row with no period is counted. With its line off, the periods before the two it compares are counted |
@@ -5157,7 +5160,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | --- | --- |
 | Tables | Table (Herceg grid), pivot table (one grouping down by one across, with totals when every measure adds up) |
 | Numbers | Number, trend, gauge, progress |
-| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar |
+| Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar, timeline |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
@@ -5194,6 +5197,22 @@ click on a step stands for its row.
 It is offered for a number and such a time, best for two weeks of days
 or more, and is never chosen of itself: a line draws the same days as a
 trend.
+
+**A timeline** draws a bar from a start to an end for each row, in the
+lane of its group (Herceg's `segment`): projects of a team, incidents of
+a service, shifts of a person.
+
+| Part | Is |
+| --- | --- |
+| Starts, ends | Two times of the result. Unless chosen, the two whose names say so ("Opened at", "Closed at"), else the earlier and the later by their values. An end that is a date or a period holds until that is over: a bar that ends on the 9th covers the 9th. |
+| Lanes | A grouping other than a time, its groups in the result's order. A lane takes as many lines as its overlapping bars need (each bar on the first line free when it starts), with a line between lanes where one takes several. |
+| Color by, names on bars | Further groupings, both optional. A name is written on a bar it fits, in the ink that reads on its color; the tooltip names every bar, with its times as the result holds them. |
+| Room | A line is at least 7 pixels high, a bar 3 wide, so a moment is seen. Every lane has one line before any has a second; the bars past the lines that fit are left out and counted. |
+| A click | Stands for its row, by its groupings and its times; for the first and last time of a group, by the group and its start. |
+
+It is offered where a result has two times and a grouping, best where
+their names say start and end, and is never chosen of itself: two times
+of a row need not be the ends of anything.
 
 **The colors of a heatmap and a calendar** run evenly from the lowest
 value to the highest, or, where a person chooses "Color scale:

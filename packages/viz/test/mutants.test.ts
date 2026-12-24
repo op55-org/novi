@@ -9,8 +9,10 @@ import {
   radar,
   renderToSVG,
   rule,
+  segment,
   table,
   text,
+  time,
   treemap,
   waterfall,
 } from "herceg";
@@ -24,6 +26,7 @@ import {
   chartTable,
   type Drawing,
   drawWith,
+  type HercegTable,
   resultStats,
   type SettingsPanel,
   type StoredSettings,
@@ -1775,6 +1778,99 @@ describe("a calendar laid out in other days than its result's", () => {
     const mutant = await chartOptions({ timeZone: "America/New_York" });
     expect(faultsOf(mutant, "calendar", ordersByDay(), {})).toContainEqual(
       expect.stringMatching(/tooltips say what no row is/),
+    );
+  });
+});
+
+describe("a timeline whose bars are not its rows' spans", () => {
+  const result = () => base("tasks from a start to an end");
+  const settings = {
+    start: "started_at",
+    end: "ended_at",
+    lane: "team",
+    color: "state",
+    label: "task",
+  };
+
+  /** A timeline whose bars are made again, of their table's columns and their options. */
+  const barsChanged = (
+    change: (
+      columns: Record<string, ColumnInput>,
+      options: Parameters<typeof segment>[1],
+      rows: HercegTable,
+    ) => ReturnType<typeof segment>,
+  ) =>
+    changed("timeline", (input, build) => {
+      const drawing = chart(build(input));
+      const info = drawing.marks.bars;
+      const at = drawing.options.marks.findIndex((mark) => specOf(mark)?.id === "bars");
+      const spec = specOf(drawing.options.marks[at]);
+      if (spec === undefined || info === undefined) throw new Error("no bars");
+      const columns: Record<string, ColumnInput> = {};
+      for (const name of info.table.fields()) {
+        if (info.table.kind(name) === "category") {
+          const { codes, dictionary } = info.table.categories(name);
+          columns[name] = encodedCategory(Int32Array.from(codes), [...dictionary]);
+        } else columns[name] = time(Float64Array.from(info.table.numbers(name)));
+      }
+      const mark = change(columns, optionsOf<Parameters<typeof segment>[1]>(spec), info.table);
+      const { table: own } = mark as unknown as { table: HercegTable };
+      return {
+        ...drawing,
+        options: {
+          ...drawing.options,
+          marks: drawing.options.marks.map((one, index) => (index === at ? mark : one)),
+        },
+        marks: { bars: { ...info, table: own } },
+      };
+    });
+
+  it("passes as it is", async () => {
+    expect(faultsOf(await registry.load("timeline"), "timeline", result(), settings)).toEqual([]);
+  });
+
+  it("fails where every bar stands on one line: they cover each other", async () => {
+    const mutant = await barsChanged((columns, options, rows) => {
+      const line = String(options.y);
+      const { codes, dictionary } = rows.categories(line);
+      const first = encodedCategory(Int32Array.from(codes, () => codes[0] ?? 0), [...dictionary]);
+      return segment(table({ ...columns, [line]: first }), options);
+    });
+    expect(faultsOf(mutant, "timeline", result(), settings)).toEqual([
+      expect.stringMatching(/bars are drawn over another on their line/),
+    ]);
+  });
+
+  it("fails where its bars start at their end: they do not run from their start", async () => {
+    const mutant = await barsChanged((columns, options) =>
+      segment(table(columns), {
+        ...options,
+        x: ["ended_at", (options.x as readonly string[])[1] ?? ""],
+      }),
+    );
+    expect(faultsOf(mutant, "timeline", result(), settings)).toEqual([
+      "Starts chose “Started at”, which nothing drawn reads",
+      expect.stringMatching(/rows have no bar from their start to their end/),
+    ]);
+  });
+
+  it("fails where its bars are all in one color: nothing drawn reads what colors them", async () => {
+    const mutant = await barsChanged((columns, options) => {
+      const { series: _series, ...rest } = options as { series?: unknown } & typeof options;
+      return segment(table(columns), { ...rest, color: "#123456" });
+    });
+    expect(faultsOf(mutant, "timeline", result(), settings)).toEqual([
+      "Color by chose “State”, which nothing drawn reads",
+    ]);
+  });
+
+  it("fails where a bar starts an hour late: Herceg is handed other times", async () => {
+    const mutant = await barsChanged((columns, options, rows) => {
+      const late = Float64Array.from(rows.numbers("started_at"), (at) => at + 3_600_000);
+      return segment(table({ ...columns, started_at: time(late) }), options);
+    });
+    expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
+      expect.stringContaining("bars hands Herceg 6 rows the result does not hold"),
     );
   });
 });

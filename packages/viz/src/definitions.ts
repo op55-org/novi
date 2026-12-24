@@ -21,6 +21,7 @@ import { sankey } from "./visualizations/sankey/definition.ts";
 import { scatter } from "./visualizations/scatter/definition.ts";
 import { sunburst } from "./visualizations/sunburst/definition.ts";
 import { table } from "./visualizations/table/definition.ts";
+import { timeline } from "./visualizations/timeline/definition.ts";
 import { treemap } from "./visualizations/treemap/definition.ts";
 import { trend } from "./visualizations/trend/definition.ts";
 import { waterfall } from "./visualizations/waterfall/definition.ts";
@@ -46,6 +47,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   combo,
   waterfall,
   calendar,
+  timeline,
   pie,
   funnel,
   treemap,

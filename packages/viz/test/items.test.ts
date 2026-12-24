@@ -21,6 +21,7 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   candlestick: ["candlestick: unsupported-mark"],
   gauge: ["gauge: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
+  timeline: ["segment: unsupported-mark"],
 };
 
 describe("Herceg's list of the items a chart drew", () => {
