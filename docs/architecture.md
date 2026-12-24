@@ -6908,7 +6908,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
     `app/router.tsx`).
   - Leaving a page with changes asks first, in one dialog
     (`LeaveDialog`): what will be lost, or, with a save on its way, that it
-    may still finish.
+    may still finish. A form that makes a thing (a data source, a sign-in
+    provider) goes to its page once it is made, unless something was
+    changed meanwhile: that stays in the form, to be saved to it.
   - A toast's action that needs the screen it was offered on, such as Undo
     of a change to the data model, goes when that screen does (`until`).
   When someone else saved first, the person

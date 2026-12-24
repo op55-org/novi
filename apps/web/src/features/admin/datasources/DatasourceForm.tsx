@@ -69,8 +69,11 @@ import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } fro
  * - Connect (or Save) takes one snapshot of the form; the test and the save
  *   act on it. A change to the form before the save is sent ends that
  *   attempt: the form is untested again and nothing is saved.
- * - Leaving the screen ends what was pending. A save already sent cannot be
- *   taken back; if it made a source, a toast says so, with a way to it.
+ * - Leaving with changes asks first, during a save too. It ends what was
+ *   pending. A save already sent cannot be taken back; if it made a
+ *   source, a toast says so, with a way to it.
+ * - What changes while a save is on its way stays a change, on top of what
+ *   was saved: a source just made is then the one the form goes on changing.
  * - Only what changed is sent, so a change here keeps someone else's
  *   change to another property.
  */
@@ -79,7 +82,8 @@ export interface DatasourceFormProps {
   engine: Engine;
   /** The saved source, when changing one; absent when adding one. */
   saved?: DatasourceDetail | undefined;
-  onSaved: (detail: DatasourceDetail) => void;
+  /** `left`: whether the form holds a change made since the save was sent, to be saved yet. */
+  onSaved: (detail: DatasourceDetail, left: boolean) => void;
   /** A way out beside the buttons: back to choosing an engine. */
   cancel?: ReactNode;
 }
@@ -346,7 +350,6 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const queryClient = useQueryClient();
   const navigate = useNavigate();
   const toast = useToast();
-  const adding = saved === undefined;
   // The folders file sources may read, which the engines' answer carries (cached by the page).
   const engines = useQuery(enginesQuery());
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
@@ -375,6 +378,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   const resultId = useId();
 
   const { base, draft } = held;
+  const adding = base === undefined;
   const choices = useMemo(
     () =>
       choicesFor(
@@ -471,7 +475,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
           body: {
             engine: engine.id,
             settings,
-            ...(saved ? { datasourceId: saved.id } : {}),
+            ...(base ? { datasourceId: base.id } : {}),
           },
         },
         { signal: attempt.signal },
@@ -616,21 +620,17 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         return finish();
       }
       // The answer is to what was sent: changes made since stay changes, on top of it.
-      setHeld((current) => {
+      const onto = (current: Draft) => {
         const next = startDraft(engine, detail);
-        return {
-          base: detail,
-          draft:
-            current.draft === snapshot.draft
-              ? next
-              : rebaseDraft(snapshot.draft, current.draft, next),
-        };
-      });
+        return current === snapshot.draft ? next : rebaseDraft(snapshot.draft, current, next);
+      };
+      setHeld((current) => ({ base: detail, draft: onto(current.draft) }));
       setTried(false);
       setCheck({ state: "idle" });
       finish();
-      if (latest.current.draft === snapshot.draft) unsaved.current = false;
-      onSaved(detail);
+      unsaved.current =
+        Object.keys(changesOf(engine, detail, onto(latest.current.draft))).length > 0;
+      onSaved(detail, unsaved.current);
     } catch (error) {
       if (attempt.current() && !isAbort(error)) setSaveError(error);
       finish();
@@ -639,7 +639,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
 
   // Read when someone leaves, which can be before the screen draws again after a save.
   const unsaved = useRef(false);
-  unsaved.current = dirty && busy !== "saving";
+  unsaved.current = dirty;
   const blocker = useBlocker({
     shouldBlockFn: () => unsaved.current,
     enableBeforeUnload: () => unsaved.current,
@@ -714,6 +714,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
             value={draft.access}
             onValueChange={(value) => change({ access: value as InitialAccess })}
             options={accessChoices()}
+            disabled={busy === "saving"}
           />
         ) : null}
       </Form>
@@ -765,10 +766,9 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
         }}
       />
 
-      {/* Leaving during a save does not ask: its answer says what it made, wherever they are. */}
       <LeaveDialog
         blocker={blocker}
-        sent={false}
+        sent={busy === "saving"}
         unsaved={dirty}
         lost={t("What you typed in this form will be lost.")}
       />
