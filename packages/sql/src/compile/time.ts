@@ -362,6 +362,8 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         return parseTime(day, report) === at ? { value: day, kind: "date" } : "none";
       }
       case "local": {
+        // In the column's own terms where the dialect has them (`compareLocal`).
+        if (t.storedReading !== undefined) return undefined;
         const offset = zoneOffset(at, source);
         const steady = [at - 2 * DAY, at + 2 * DAY].every(
           (when) => zoneOffset(when, source) === offset,
@@ -371,6 +373,16 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       default:
         return undefined;
     }
+  };
+
+  /**
+   * A stored column compared with a constant in its own terms: decided
+   * outright where the constant lies past what the column can hold.
+   */
+  const inOwnTerms = (how: Comparison, column: Sql, bound: Sql | "before" | "after"): Sql => {
+    if (bound === "before") return how === ">" || how === ">=" ? present(column) : FALSE();
+    if (bound === "after") return how === "<" || how === "<=" ? present(column) : FALSE();
+    return sql`(${column} ${raw(how)} ${bound})`;
   };
 
   /** A stored column compared with an instant as it is stored, when its storage allows. */
@@ -393,15 +405,13 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         const local = databaseType !== undefined && t.instantAs?.(databaseType) === "local";
         // The column compared with an instant, in the column's own terms where the dialect
         // has them (`TimeDialect.storedInstant`): decided outright past what it can hold.
-        const compare = (how: Comparison, instant: number): Sql => {
-          const own = local ? undefined : t.storedInstant?.(instant, databaseType);
-          if (own === "before") return how === ">" || how === ">=" ? present(column) : FALSE();
-          if (own === "after") return how === "<" || how === "<=" ? present(column) : FALSE();
-          const bound =
-            own ??
-            (local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant"));
-          return sql`(${column} ${raw(how)} ${bound})`;
-        };
+        const compare = (how: Comparison, instant: number): Sql =>
+          inOwnTerms(
+            how,
+            column,
+            (local ? undefined : t.storedInstant?.(instant, databaseType)) ??
+              (local ? param(formatLocal(instant, "UTC"), "local") : param(instant, "instant")),
+          );
         return finer(databaseType) ? byMillisecond(operator, at, compare) : compare(operator, at);
       }
       case "epoch-seconds": {
@@ -414,8 +424,10 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
         return compareDate(operator, column, at, report);
       case "local":
         return finer(databaseType)
-          ? byMillisecond(operator, at, (how, instant) => compareLocal(how, column, instant))
-          : compareLocal(operator, column, at);
+          ? byMillisecond(operator, at, (how, instant) =>
+              compareLocal(how, column, instant, databaseType),
+            )
+          : compareLocal(operator, column, at, databaseType);
       default:
         return undefined;
     }
@@ -429,27 +441,38 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
    * occurrence a constant is, so the column's range is kept as a coarse
    * filter and the exact comparison is added beside it.
    */
-  const compareLocal = (operator: Comparison, column: Sql, at: number): Sql => {
+  const compareLocal = (
+    operator: Comparison,
+    column: Sql,
+    at: number,
+    databaseType: string | undefined,
+  ): Sql => {
     const offsets = [at - 2 * DAY, at, at + 2 * DAY].map((when) => zoneOffset(when, source));
     const low = Math.min(...offsets);
     const high = Math.max(...offsets);
-    const reading = (instant: number) => param(formatLocal(instant, "UTC"), "local");
+    /** The column compared with a reading, in the column's own terms where the dialect has them. */
+    const against = (how: Comparison, reading: number): Sql =>
+      inOwnTerms(
+        how,
+        column,
+        t.storedReading?.(reading, databaseType) ?? param(formatLocal(reading, "UTC"), "local"),
+      );
     const op = raw(operator);
-    if (low === high) return sql`(${column} ${op} ${reading(at + low)})`;
+    if (low === high) return against(operator, at + low);
     // A reading r stands for an instant between r - high and r - low.
     const exact = sql`(${t.fromLocal(column, source)} ${op} ${param(at, "instant")})`;
     let coarse: Sql;
     switch (operator) {
       case ">=":
       case ">":
-        coarse = sql`(${column} ${op} ${reading(at + low)})`;
+        coarse = against(operator, at + low);
         break;
       case "<=":
       case "<":
-        coarse = sql`(${column} ${op} ${reading(at + high)})`;
+        coarse = against(operator, at + high);
         break;
       case "=":
-        coarse = sql`(${column} >= ${reading(at + low)} AND ${column} <= ${reading(at + high)})`;
+        coarse = sql`(${against(">=", at + low)} AND ${against("<=", at + high)})`;
         break;
     }
     return sql`(${coarse} AND ${exact})`;

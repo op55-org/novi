@@ -436,6 +436,18 @@ export interface TimeDialect {
     | ((at: number, databaseType: string | undefined) => Sql | "before" | "after")
     | null;
   /**
+   * The same for a column of wall-clock readings: a reading (epoch
+   * milliseconds, read as if on UTC) as the engine compares it with a
+   * column of `databaseType`, where a bound reading (`ParamKind` `local`)
+   * would not compare with the column as Novi reads it. T-SQL's `datetime`
+   * holds three-hundredths of a second, read to the nearest millisecond:
+   * the first one read as the constant or later is what the column is
+   * compared with. Absent where a bound reading is compared as it is.
+   */
+  storedReading?:
+    | ((reading: number, databaseType: string | undefined) => Sql | "before" | "after")
+    | undefined;
+  /**
    * A time or a date as the engine holds it, written as text that reads
    * back as the same value, so a place in a table's reading stands exactly
    * at a time the engine may hold finer than the millisecond it is shown to,
