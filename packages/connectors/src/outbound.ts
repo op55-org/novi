@@ -1,4 +1,4 @@
-import { request as httpRequest, type IncomingMessage } from "node:http";
+import { type ClientRequest, request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { createConnection, type LookupFunction, type Socket } from "node:net";
 import { createGunzip } from "node:zlib";
@@ -265,17 +265,7 @@ export function sendOutbound(
   send: OutboundSend,
   caller: OutboundCaller,
 ): Promise<OutboundAnswer> {
-  const { url, host, checked } = target;
-  const headers: Record<string, string> = { ...send.headers };
-  headers["accept-encoding"] = caller.decompress ? "gzip" : "identity";
-  const body = send.body ?? null;
-  if (body !== null) headers["content-length"] = String(body.length);
-  // The address that was checked, whatever the name resolves to now.
-  const lookup: LookupFunction = (_name, lookupOptions, callback) => {
-    if (lookupOptions.all) callback(null, [checked]);
-    else callback(null, checked.address, checked.family);
-  };
-  const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+  const { host } = target;
   const signal = send.signal ?? null;
 
   if (signal?.aborted)
@@ -309,31 +299,11 @@ export function sendOutbound(
     const broke = () =>
       fail(new OutboundError("unreachable", host, `The connection to ${host} broke.`));
 
-    const outgoing = request(
-      {
-        protocol: url.protocol,
-        hostname: host,
-        port: url.port === "" ? undefined : Number(url.port),
-        path: `${url.pathname}${url.search}`,
-        method: send.method ?? "GET",
-        headers,
-        lookup,
-        // No agent: each request connects anew to the address checked for it.
-        agent: false,
-      },
-      (incoming: IncomingMessage) => {
-        const status = incoming.statusCode ?? 0;
-        if (status >= 300 && status < 400) {
-          incoming.resume();
-          fail(
-            new OutboundError(
-              "redirect",
-              host,
-              `${host} answered with a redirect to another address, which Novi does not follow. Check the address.`,
-            ),
-          );
-          return;
-        }
+    const outgoing = launch(
+      target,
+      send,
+      caller.decompress,
+      (incoming) => {
         const tooLarge = () =>
           fail(
             new OutboundError(
@@ -370,32 +340,93 @@ export function sendOutbound(
         stream.on("end", () => {
           if (settled) return;
           finish();
-          const answerHeaders: Record<string, string[]> = {};
-          for (const [key, value] of Object.entries(incoming.headers)) {
-            if (value === undefined) continue;
-            answerHeaders[key.toLowerCase()] = Array.isArray(value) ? value : [value];
-          }
-          resolve({ status, headers: answerHeaders, body: Buffer.concat(chunks) });
+          resolve({ ...headOf(incoming), body: Buffer.concat(chunks) });
         });
       },
+      fail,
     );
-    outgoing.on("error", (error: NodeJS.ErrnoException) => {
-      const certificate =
-        typeof error.code === "string" &&
-        /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS/.test(error.code);
-      fail(
-        new OutboundError(
-          "unreachable",
-          host,
-          certificate
-            ? `Novi could not verify ${host}'s certificate. Check the address; a server signed by its own authority needs that authority trusted by Novi's server.`
-            : `Novi could not connect to ${host}. Check the address, and that Novi's server may reach it.`,
-        ),
-      );
-    });
-    if (body !== null) outgoing.write(body);
-    outgoing.end();
   });
+}
+
+/** An answer's status, and its headers by names in lower case, each with its values. */
+function headOf(incoming: IncomingMessage): Omit<OutboundAnswer, "body"> {
+  const answerHeaders: Record<string, string[]> = {};
+  for (const [key, value] of Object.entries(incoming.headers)) {
+    if (value === undefined) continue;
+    answerHeaders[key.toLowerCase()] = Array.isArray(value) ? value : [value];
+  }
+  return { status: incoming.statusCode ?? 0, headers: answerHeaders };
+}
+
+/**
+ * Sends a request to the address that was checked for it. `answered` is
+ * given the answer once it begins; `fail` says why there is none: a
+ * redirect, which is not followed, or a connection that failed, which may
+ * be after the answer began.
+ */
+function launch(
+  target: OutboundTarget,
+  send: Pick<OutboundSend, "method" | "headers" | "body">,
+  compressed: boolean,
+  answered: (incoming: IncomingMessage) => void,
+  fail: (error: OutboundError) => void,
+): ClientRequest {
+  const { url, host, checked } = target;
+  const headers: Record<string, string> = { ...send.headers };
+  headers["accept-encoding"] = compressed ? "gzip" : "identity";
+  const body = send.body ?? null;
+  if (body !== null) headers["content-length"] = String(body.length);
+  // The address that was checked, whatever the name resolves to now.
+  const lookup: LookupFunction = (_name, lookupOptions, callback) => {
+    if (lookupOptions.all) callback(null, [checked]);
+    else callback(null, checked.address, checked.family);
+  };
+  const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+  const outgoing = request(
+    {
+      protocol: url.protocol,
+      hostname: host,
+      port: url.port === "" ? undefined : Number(url.port),
+      path: `${url.pathname}${url.search}`,
+      method: send.method ?? "GET",
+      headers,
+      lookup,
+      // No agent: each request connects anew to the address checked for it.
+      agent: false,
+    },
+    (incoming: IncomingMessage) => {
+      const status = incoming.statusCode ?? 0;
+      if (status >= 300 && status < 400) {
+        incoming.resume();
+        fail(
+          new OutboundError(
+            "redirect",
+            host,
+            `${host} answered with a redirect to another address, which Novi does not follow. Check the address.`,
+          ),
+        );
+        return;
+      }
+      answered(incoming);
+    },
+  );
+  outgoing.on("error", (error: NodeJS.ErrnoException) => {
+    const certificate =
+      typeof error.code === "string" &&
+      /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS/.test(error.code);
+    fail(
+      new OutboundError(
+        "unreachable",
+        host,
+        certificate
+          ? `Novi could not verify ${host}'s certificate. Check the address; a server signed by its own authority needs that authority trusted by Novi's server.`
+          : `Novi could not connect to ${host}. Check the address, and that Novi's server may reach it.`,
+      ),
+    );
+  });
+  if (body !== null) outgoing.write(body);
+  outgoing.end();
+  return outgoing;
 }
 
 /** Resolve exactly once for HTTP and socket clients alike. */
