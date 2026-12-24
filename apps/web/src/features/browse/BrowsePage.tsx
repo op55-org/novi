@@ -113,6 +113,7 @@ function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
       {building.length > 0 ? (
         <div className="browse__search">
           <TextField
+            className="ui-list-search"
             type="search"
             icon={<Search />}
             value={search}
