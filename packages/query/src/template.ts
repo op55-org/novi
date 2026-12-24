@@ -36,7 +36,7 @@ export interface LexProblem {
 }
 
 const IDENT_CHAR = /[A-Za-z0-9_$]/;
-/** What ends a value or a quoted name: a `:` straight after one reads a part of it (`doc:owner.name`). */
+/** What ends a value or a quoted name, after which a `:` may read a part of it (`placeholders.paths`). */
 const ENDS_VALUE = /[\])"'`]/;
 const TAG = /\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/y;
 const DOLLAR_TAG = /\$([A-Za-z_][A-Za-z0-9_]*)?\$/y;
@@ -227,7 +227,9 @@ export function lex(
       ((char === ":" || char === "@" || char === "$") &&
       syntax.placeholders.named.includes(char) &&
       !(char === ":" &&
-        (next === ":" || previous === ":" || (previous && ENDS_VALUE.test(previous)))) &&
+        (next === ":" ||
+          previous === ":" ||
+          (syntax.placeholders.paths === true && previous && ENDS_VALUE.test(previous)))) &&
       !(previous && IDENT_CHAR.test(previous))
         ? matchAt(NAMED, i)
         : null);

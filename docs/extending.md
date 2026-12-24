@@ -1245,7 +1245,8 @@ covers. What most often needs care:
   escapes: `rawStrings`), quoted names (`"`, `` ` ``, `[ ]`, and
   whether a backslash escapes in them), whether its schemas are kept in
   catalogs, so a table's name has three parts (`catalogs`), dollar quoting, its own
-  placeholders, comments (`--` and whether it needs a space after it, `#`,
+  placeholders (and whether a `:` after a value reads a part of it:
+  `placeholders.paths`), comments (`--` and whether it needs a space after it, `#`,
   nested `/* */`, and comments the server runs, `/*! … */`), and what its
   text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
   plain data, one declaration for each language, read by everything that
@@ -1619,7 +1620,7 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | Does comparing round? | A common type past 38 digits drops places | Both sides made decimals of the most places first |
 | Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
 | Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
-| Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | The lexers read what stands before it |
+| Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | `placeholders.paths`: the template reader looks at what stands before it, for a language that says so |
 | How is a time written in a result? | Not documented | Novi's own statements ask for text; a hand-written one's is read with its offset, or where the session's zone is UTC |
 | Is a percentile's fraction a value? | A literal only | A checked literal |
 | Is variance stable? | No promise | Not offered |

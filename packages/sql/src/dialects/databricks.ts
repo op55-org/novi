@@ -729,7 +729,7 @@ export const databricks: Dialect = {
     hashComments: false,
     nestedBlockComments: true,
     executableComments: false,
-    placeholders: { question: true, dollarNumber: false, named: [":"] },
+    placeholders: { question: true, dollarNumber: false, named: [":"], paths: true },
   },
   defaultTemporalStorage: "instant",
   session: {},

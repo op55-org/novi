@@ -10,6 +10,7 @@ import {
   sqlite,
   templatePlace,
 } from "../src/index.ts";
+import { DESCRIPTORS } from "./engines/index.ts";
 import { type Engine, forEachEngine } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, schemaOf } from "./fixtures.ts";
 import { bindsOrRefuses } from "./harness.ts";
@@ -69,6 +70,35 @@ describe("lexer", () => {
     expect(templateTags("select :name, x::int from t", sqlite.syntax).diagnostics).toHaveLength(1);
     expect(templateTags("select x::int, '?' from t", postgres.syntax).diagnostics).toEqual([]);
     expect(templateTags("select $1 from t", postgres.syntax).diagnostics).toHaveLength(1);
+  });
+
+  // What stands before each `:name` ends a value. Only a language that says so reads a path there
+  // (`placeholders.paths`); the others read it as they read any `:name`. Of those, SQLite alone
+  // binds one: `sqlite` says whether it does here, brackets being a name's quotes there. Nothing
+  // SQLite runs has a value straight before one, and a question holding any is refused.
+  const AFTER_A_VALUE = [
+    { text: "(x):name", sqlite: true },
+    { text: "'x':name", sqlite: true },
+    { text: '"x":name', sqlite: true },
+    { text: "[x]:name", sqlite: true },
+    // An array's slice, a structure, and a choice, in PostgreSQL, DuckDB, and ClickHouse.
+    { text: "x[(1):name]", sqlite: false },
+    { text: "{'x':name}", sqlite: true },
+    { text: "x > 1 ? 'a':name", sqlite: true },
+  ];
+  it.each(
+    DESCRIPTORS.flatMap(({ id, languages }) =>
+      languages.map((language) => ({ id, syntax: language.syntax })),
+    ),
+  )("reads `:name` after a value as $id's own", ({ id, syntax }) => {
+    const placeholders = (text: string) =>
+      lex(`SELECT ${text} FROM t`, syntax).tokens.flatMap((token) =>
+        token.kind === "placeholder" && token.text.startsWith(":") ? [token.text] : [],
+      );
+    for (const { text, sqlite } of AFTER_A_VALUE) {
+      expect(placeholders(text), text).toEqual(id === "sqlite" && sqlite ? [":name"] : []);
+    }
+    expect(syntax.placeholders.paths === true).toBe(id === "databricks");
   });
 
   it("reports malformed tags and clauses", () => {

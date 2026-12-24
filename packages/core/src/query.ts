@@ -427,6 +427,12 @@ export const nativeSyntaxSchema = z.strictObject({
     dollarNumber: z.boolean(),
     /** `:name`, `@name`, `$name` */
     named: z.array(z.enum([":", "@", "$"])).max(3),
+    /**
+     * A `:` straight after a value or a quoted name reads a part of it
+     * (`parse_json(text):owner`, `"doc":owner`), so it begins no
+     * placeholder there. Absent where such a `:name` is a placeholder too.
+     */
+    paths: z.boolean().optional(),
     /** `{name:Type}` */
     braces: z.boolean().optional(),
   }),

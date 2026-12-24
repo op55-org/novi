@@ -150,14 +150,14 @@ describe("templateTags", () => {
     ).toHaveLength(3);
   });
 
-  it("reads `:` straight after a value or a quoted name as a path into it", () => {
-    const syntax: NativeSyntax = {
-      ...plain,
-      placeholders: { question: false, dollarNumber: false, named: [":"] },
-    };
+  it("reads `:` straight after a value as a path into it where the language does", () => {
+    const placeholders = { question: false, dollarNumber: false, named: [":" as const] };
     const text = `select doc:owner, "doc":owner, f(doc):owner, docs[0]:owner, {{a}} from t`;
-    expect(templateTags(text, syntax)).toMatchObject({ names: ["a"], diagnostics: [] });
-    expect(templateTags("select (:owner)", syntax).diagnostics).toHaveLength(1);
+    const paths: NativeSyntax = { ...plain, placeholders: { ...placeholders, paths: true } };
+    expect(templateTags(text, paths)).toMatchObject({ names: ["a"], diagnostics: [] });
+    expect(templateTags("select (:owner)", paths).diagnostics).toHaveLength(1);
+    // Elsewhere each `:owner` but the one after a bare name is a placeholder.
+    expect(templateTags(text, { ...plain, placeholders }).diagnostics).toHaveLength(3);
   });
 });
 
