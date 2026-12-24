@@ -12,6 +12,7 @@ modes and lists every setting.
 - [Connecting data sources](#connecting-data-sources)
 - [Single sign-on](#single-sign-on)
 - [Email and subscriptions](#email-and-subscriptions)
+- [Deleting for good](#deleting-for-good)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -1957,6 +1958,7 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
+| [Removed for good](#removing-a-person) | Deleted. |
 | No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
 | **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
@@ -1983,6 +1985,62 @@ claude mcp add --transport http novi https://novi.example.com/mcp \
 
 Clients that only sign in with OAuth, and cannot send a header, cannot
 connect yet.
+
+## Deleting for good
+
+Nothing below can be taken back from inside Novi. A [backup](#backups)
+taken before still holds what was deleted.
+
+### The trash
+
+Questions, dashboards, and collections that people delete go to the trash,
+where they stay until someone restores them or deletes them for good. To
+have the trash empty itself, set **Trash kept (days)** under **Admin →
+Settings**. A new installation keeps everything.
+
+| | |
+| --- | --- |
+| What goes | What was put in the trash longer ago than the days set, with everything that goes with it: cards that show it, subscriptions, public links, history, kept results. |
+| When | Within the hour, by one server at a time. After the setting is first turned on with a full trash, up to 5,000 things an hour. |
+| What stays | What something outside it still needs: a question another question is built on, or one that a public link to something else shows. It goes once nothing does. |
+| What is recorded | One event for each thing on **Admin → Activity**, by its name, done by Novi. The server's log has the counts: "The trash was emptied." with `deleted` and `held`. |
+
+Turning it on, or setting fewer days, asks first. Changing the setting
+ends an emptying under way within a hundred things, and the next goes by
+the new setting; what was deleted stays deleted.
+
+### Removing a person
+
+Deactivating someone keeps everything about them, so they can be
+reactivated. To erase them:
+
+1. If they sign in through a provider, take them out of the application
+   there first. Someone the provider still lets in gets a new account at
+   their next sign-in.
+2. **Admin → People**, their page, **More → Deactivate**.
+3. **More → Remove for good**. The dialog says which subscriptions and
+   public links end with them and how much is in their personal
+   collection. Choose the collection its contents move to, or delete them.
+
+| Erased | Stays |
+| --- | --- |
+| Name, address, password, attributes, groups, sign-in identities, sessions, tokens, drafts | What they made in shared collections, shown in its history as made by a former member |
+| Their name and network addresses in Activity | The events themselves, by "Someone no longer here" |
+| Their name on the queries they ran | The records of those queries, for as long as runs are kept |
+
+You cannot remove yourself, someone who can still sign in, or, since they
+cannot be deactivated, the last administrator.
+
+Novi does not reach everything that may hold a person's name:
+
+- **Backups** taken before hold everything. Let them expire by your own
+  rule, and after restoring one, remove the person again.
+- **The server's logs** can hold people's ids and network addresses. They
+  are kept wherever you send them.
+- **What people typed**: a question named after someone, a description, a
+  text card. Search for the name and change it.
+- **Row policies and data sources** may hold their address as data.
+- **Mail already sent**, and what the mail relay kept of it.
 
 ## Behind a proxy
 

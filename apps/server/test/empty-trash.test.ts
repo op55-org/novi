@@ -13,7 +13,7 @@ import { eq, inArray, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteOutlived } from "../src/content/deletion.ts";
 import { type Database, rowsOf } from "../src/db/database.ts";
-import { auditEvents, collections, dashboards, questions } from "../src/db/schema.ts";
+import { auditEvents, collections, dashboards, questions, settings } from "../src/db/schema.ts";
 import { emptyTrash } from "../src/jobs/trash.ts";
 import { CLUSTER_DATABASES, type Cluster, ON_POSTGRES, startCluster } from "./support/cluster.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
@@ -239,6 +239,24 @@ describe("the trash emptying itself", () => {
     ]);
     expect(await emptyTrash(services)).toEqual({ deleted: 2, held: 0 });
     expect(await left(db, [...holders, ...inside])).toEqual([]);
+  });
+
+  it("ends when an administrator says otherwise while it runs", async () => {
+    await keepFor(world.admin, 30);
+    const ids: string[] = [];
+    for (const days of [60, 50, 40]) {
+      ids.push(await binned("question", await question(`Spared ${days}`), days));
+    }
+    const { services } = world.server;
+    // Asked once the first deletion is committed, so it is there before the next batch is read.
+    const committed = vi
+      .spyOn(services.pipeline.cache, "forgetQuestions")
+      .mockImplementationOnce(() => {
+        void db.delete(settings).where(eq(settings.key, "trash-kept-days")).execute();
+      });
+    expect(await emptyTrash(services, { batch: 1 })).toEqual({ deleted: 1, held: 0 });
+    committed.mockRestore();
+    expect(await left(db, ids)).toEqual(ids.slice(1));
   });
 
   it("leaves what was restored after the sweep read it, and what was put there again since", async () => {

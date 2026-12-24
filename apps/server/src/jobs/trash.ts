@@ -59,6 +59,9 @@ export async function emptyTrash(
     let whole = false;
     while (left > 0 && !bounds.signal?.aborted) {
       left--;
+      // An administrator who says otherwise meanwhile is heard: the next sweep goes by the new days.
+      const now = await readInstanceSettings(services.db);
+      if (now.trashKeptDays !== trashKeptDays) break;
       const batch: Outlived[] = await outlived(services, before, after, size);
       for (const each of batch) {
         if (bounds.signal?.aborted) break;
