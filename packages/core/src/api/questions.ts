@@ -246,7 +246,7 @@ export const questionRoutes = {
     body: z.strictObject({ ids: z.array(idSchema).min(1).max(QUESTIONS_PER_READ) }),
     response: z.strictObject({ questions: z.array(questionReadSchema) }),
     summary:
-      "Several questions, in the order asked, each decided as reading it alone is: the question, or the error that would refuse it.",
+      "Several questions, in the order asked, each decided as reading it alone is: the question, or the error that would refuse it. Adds none of them to the person's recent items; reading one alone does.",
   }),
   update: defineRoute({
     method: "PATCH",

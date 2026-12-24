@@ -1,5 +1,6 @@
 import {
   collectionRoutes,
+  dashboardRoutes,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   metadataRoutes,
@@ -239,12 +240,24 @@ describe("several questions read together", () => {
     ]);
   });
 
-  it("are noted as opened, those the person was refused excepted", async () => {
-    const ids = [made[5] ?? "", world.ids.salariesQuestion, made[6] ?? ""];
-    await world.seller.ok(questionRoutes.read, { body: { ids } });
-    const recent = await world.seller.ok(searchRoutes.recents, {});
-    expect(recent.items.map((item) => item.id)).toEqual(expect.arrayContaining([made[5], made[6]]));
-    expect(recent.items.map((item) => item.id)).not.toContain(world.ids.salariesQuestion);
+  it("leave a person's recent items as they are, which opening one alone adds to", async () => {
+    const recent = async () =>
+      (await world.viewer.ok(searchRoutes.recents, {})).items.map((item) => item.id);
+    world.server.clock.advance(1000);
+    await world.viewer.ok(dashboardRoutes.get, { params: { id: world.ids.dashboard } });
+    const before = await recent();
+    expect(before[0]).toBe(world.ids.dashboard);
+
+    // As its page does for its cards: more questions than there are recent items.
+    world.server.clock.advance(1000);
+    const cards = made.slice(0, 24);
+    const read = await world.viewer.ok(questionRoutes.read, { body: { ids: cards } });
+    expect(read.questions.every((each) => "question" in each)).toBe(true);
+    expect(await recent()).toEqual(before);
+
+    world.server.clock.advance(1000);
+    await world.viewer.ok(questionRoutes.get, { params: { id: made[5] ?? "" } });
+    expect((await recent()).slice(0, 2)).toEqual([made[5], world.ids.dashboard]);
   });
 
   it("are refused by the next request once a grant is taken away", async () => {

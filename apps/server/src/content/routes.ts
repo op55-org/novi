@@ -109,7 +109,7 @@ export function registerContentRoutes(router: Router, services: Services): void 
     getQuestion(services, accessFor(services, subject), subject, params.id),
   );
   router.route(questionRoutes.read, async ({ subject, body }) => ({
-    questions: (await readQuestions(services, accessFor(services, subject), subject, body.ids)).map(
+    questions: (await readQuestions(services, accessFor(services, subject), body.ids)).map(
       (read) => ("error" in read ? { id: read.id, ...read.error.toBody() } : read),
     ),
   }));

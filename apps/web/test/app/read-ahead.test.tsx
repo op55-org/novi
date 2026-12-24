@@ -1,7 +1,8 @@
-import { ROOT_COLLECTION_ID } from "@novi/core";
+import { questionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
 import { act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { apiQuery } from "../../src/api/index.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab } from "./harness.tsx";
 
@@ -76,6 +77,23 @@ describe("a page whose code is on its way", () => {
 
     await tab.page().findByRole("heading", { name: "Weekly sales" });
     expect(api.callsTo("GET", DASHBOARD)).toHaveLength(1);
+  });
+});
+
+describe("a question the app holds already", () => {
+  it("is asked for once more when it is opened, which is what records that it was", async () => {
+    const { api, question } = office();
+    const tab = openTab(api, `/collection/${ROOT_COLLECTION_ID}`);
+    await tab.page().findByRole("link", { name: "Orders by week" });
+    // As a dashboard's page leaves the questions of its cards: read a moment ago.
+    await act(() =>
+      tab.app.queryClient().fetchQuery(apiQuery(questionRoutes.get, { params: { id: question } })),
+    );
+    const before = api.callsTo("GET", QUESTION).length;
+
+    act(() => void tab.app.router().navigate({ to: "/question/$id", params: { id: question } }));
+
+    await waitFor(() => expect(api.callsTo("GET", QUESTION)).toHaveLength(before + 1));
   });
 });
 

@@ -6619,7 +6619,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Area | Route | Purpose |
 | --- | --- | --- |
-| Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
+| Home | `/` | Recent items: what the person opened at its own page, so not the questions a dashboard's cards or another question read; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
@@ -6678,7 +6678,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   (`app/readAhead.ts`), under the entry the page reads, so the two trips
   to the server are one wait. A link that is only pointed at loads the
   code and reads nothing, since opening is recorded; a page left before
-  its code came stops the read.
+  its code came stops the read. A question held from a dashboard just
+  left shows at once and is asked for all the same, for the same reason.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was

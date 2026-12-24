@@ -44,7 +44,7 @@ import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
-import { type QuestionRow, recordViews } from "./items.ts";
+import { type QuestionRow, recordView } from "./items.ts";
 import {
   intoOf,
   makingOf,
@@ -450,24 +450,27 @@ export async function getQuestion(
   /** `remember: false` reads it without adding it to the person's recent items (an agent's read). */
   options: { remember?: boolean } = {},
 ): Promise<Question> {
-  const [read] = await readQuestions(services, checker, subject, [id], options);
+  const [read] = await readQuestions(services, checker, [id]);
   if (!read) throw unseen("question");
   if ("error" in read) throw read.error;
+  // A dashboard's own question is opened from its dashboard, and listed with it alone.
+  if (options.remember !== false && read.question.dashboardId === null) {
+    await recordView(services, services.db, subject.userId, "question", id);
+  }
   return read.question;
 }
 
 /**
  * Several questions, in the order asked: each decided apart, as reading it
  * alone is, and answered as the question or as why it is refused. What
- * they have in common is read once for all of them.
+ * they have in common is read once for all of them. None of them is
+ * opened by it: a screen that shows many was opened itself, and a
+ * dashboard's cards would leave no room for it among the recent items.
  */
 export async function readQuestions(
   services: Services,
   checker: AccessChecker,
-  subject: UserSubject,
   ids: readonly string[],
-  /** `remember: false` reads them without adding them to the person's recent items. */
-  options: { remember?: boolean } = {},
 ): Promise<({ question: Question } | { id: string; error: NoviError })[]> {
   const refused = new Map<string, NoviError>();
   /** Decides one question; a refusal is that question's alone. */
@@ -513,11 +516,6 @@ export async function readQuestions(
       }
       seen.push(row);
     });
-  }
-  if (options.remember !== false) {
-    // A dashboard's own question is opened from its dashboard, and listed with it alone.
-    const opened = seen.filter((row) => row.dashboardId === null).map((row) => row.id);
-    await recordViews(services, services.db, subject.userId, "question", opened);
   }
   const described = new Map(
     (await describeQuestions(services, checker, seen, owners)).map((each) => [each.id, each]),

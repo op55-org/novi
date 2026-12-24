@@ -189,8 +189,13 @@ const questionRoute = createRoute({
     q: draftSearch(search.q),
     "~values": parameterValuesSchema.safeParse(search["~values"]).data,
   }),
+  // Asked for even where the page holds it from a dashboard just left: reading a question alone is
+  // what records it as opened. What is held shows meanwhile.
   loader: ({ params, ...opening }) =>
-    readAhead(opening, apiQuery(questionRoutes.get, { params: { id: params.id } })),
+    readAhead(opening, {
+      ...apiQuery(questionRoutes.get, { params: { id: params.id } }),
+      staleTime: 0,
+    }),
   component: lazyRouteComponent(
     () => import("../features/questions/index.tsx"),
     "SavedQuestionPage",
