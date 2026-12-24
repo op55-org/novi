@@ -61,8 +61,11 @@ const plain = (value: number): string =>
 export class Statement {
   readonly #api: Api;
   readonly #submission: Submission;
-  /** When Snowflake has ended the statement whatever happens to Novi (epoch milliseconds). */
-  readonly #deadline: number;
+  /**
+   * When Snowflake has ended the statement whatever happens to Novi (epoch
+   * milliseconds): its time limit counts from when it took the statement.
+   */
+  #deadline: number;
   /** Ends the requests that ask after the statement and read its rows. */
   readonly #reading = new AbortController();
   /** The request that submitted it; its answer where the statement had already ended. */
@@ -131,6 +134,8 @@ export class Statement {
       // Refused: nothing runs. Lost, or failed inside Snowflake: it may.
       this.#ended = error instanceof ServerError && ![500, 502, 504].includes(error.answer.status);
       throw error;
+    } finally {
+      this.#deadline = Date.now() + limitMs;
     }
     if (response.statusCode === 200) {
       this.#ended = true;
