@@ -1206,13 +1206,14 @@ const timeRange: FunctionWriter = (context) => {
     typeof end.literal?.value === "string" &&
     (end.literal.as === "date" || end.literal.as === "datetime");
   if (constant(from) && constant(to) && value.literal === undefined) {
-    return { sql: context.time.between(value, from, to), type: "boolean" };
+    return { sql: context.time.between(value, from, to), type: "boolean", condition: true };
   }
   const conditions: Sql[] = [];
   if (from.literal?.value !== null) conditions.push(context.time.compare(">=", value, from));
   if (to.literal?.value !== null) conditions.push(context.time.compare("<", value, to));
-  if (conditions.length === 0) return { sql: sql`(${value.sql} IS NOT NULL)`, type: "boolean" };
-  return { sql: sql`(${join(conditions, " AND ")})`, type: "boolean" };
+  if (conditions.length === 0)
+    return { sql: sql`(${value.sql} IS NOT NULL)`, type: "boolean", condition: true };
+  return { sql: sql`(${join(conditions, " AND ")})`, type: "boolean", condition: true };
 };
 
 const now: FunctionWriter = (context) => ({

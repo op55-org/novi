@@ -219,6 +219,13 @@ export interface Compiled {
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
   /**
+   * For a true or false: set where its SQL is a predicate (a comparison, an
+   * `IS NULL`, several joined), not a value (a column, a parameter, a
+   * `CASE`). Only an engine that keeps the two apart reads it
+   * (`Dialect.truth`).
+   */
+  condition?: boolean | undefined;
+  /**
    * For a double: set where its SQL may be an infinity or not a number (a
    * stored double read as it is stored, a result of arithmetic on an engine
    * that holds infinity, an aggregate of either). By the rules such a value
@@ -607,8 +614,13 @@ export interface Dialect extends RenderTarget {
   aggregateConflict:
     | ((functions: ReadonlySet<string>) => readonly [string, string] | undefined)
     | null;
-  /** A sort key with missing values last, in either direction. */
-  orderKey(value: Sql, direction: "asc" | "desc"): Sql;
+  /**
+   * A sort key with missing values last, in either direction. `present`
+   * where the key is a column of a table's primary key: an engine whose
+   * primary keys hold no missing value need not sort by its being missing
+   * first, and can then read an index in order.
+   */
+  orderKey(value: Sql, direction: "asc" | "desc", present?: boolean): Sql;
   /**
    * How `ORDER BY` refers to a column of the select: by its alias, or by
    * its expression (a grouping's being the one the statement groups by,
@@ -626,8 +638,20 @@ export interface Dialect extends RenderTarget {
    * engine that finds an output's name ambiguous beside a column of the
    * input with that name which it sorts by but does not output
    * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
+   * With `always`, a statement that sorts always does so in a select of its
+   * own, by the names of the columns of the one it reads: for an engine
+   * that reads an output's name in `ORDER BY` only where it stands alone,
+   * and takes no constant and no key twice there (T-SQL).
    */
-  orderByInputs: "select" | "subquery";
+  orderByInputs: "select" | "subquery" | "always";
+  /**
+   * How a step groups by what it groups by: by the positions of its
+   * select's columns (`GROUP BY 1, 2`), or (`applied`) by the names of
+   * columns computed beside its input with `CROSS APPLY (SELECT …)`, for an
+   * engine that takes no position there, nor an expression that reads no
+   * column (T-SQL). `position` where absent.
+   */
+  groupBy?: "position" | "applied" | undefined;
   /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
@@ -710,6 +734,11 @@ export interface Dialect extends RenderTarget {
    * no guard around the division, which is then used.
    */
   quotient?: ((dividend: Sql, divisor: Sql) => Sql) | undefined;
+  /**
+   * How the engine counts a step's rows as a whole number of 64 bits,
+   * where its `COUNT(*)` is narrower and fails past what it holds.
+   */
+  countRows?: Sql | undefined;
   /** Whole-number division of whole numbers, rounding toward zero. */
   intDivide(dividend: Sql, divisor: Sql): Sql;
   /** A number rounded toward zero to a whole number. */
@@ -732,11 +761,25 @@ export interface Dialect extends RenderTarget {
    * clause writes them another way.
    */
   definite: ((condition: Sql, negate: boolean) => Sql) | null;
+  /**
+   * How a predicate is made a value and a value a predicate, for an engine
+   * whose predicates are not values (T-SQL: `SELECT a = b` is no true or
+   * false, and `WHERE flag` no condition). The compiler writes each where
+   * the other is needed (`Compiled.condition`). `value` is true where the
+   * predicate holds and false where it does not or is missing; `condition`
+   * holds where the value is true. Absent where the engine takes either
+   * for the other.
+   */
+  truth?: { value(condition: Sql): Sql; condition(value: Sql): Sql } | undefined;
   /** Text joined, missing when any part is missing. */
   joinText(parts: readonly Sql[]): Sql;
   /** A value in the final select list: how the driver receives booleans and the like. */
   output(value: Compiled): Sql;
-  /** The row limit clause. `rows` is a checked whole number. */
+  /**
+   * The row limit clause. `rows` is a checked whole number. The compiler
+   * writes it through `limited` (`compile/window.ts`), so that `window` has
+   * its say.
+   */
   limit(rows: number): Sql;
   /**
    * The clause that skips `rows` rows, written after the limit clause: how
@@ -744,6 +787,15 @@ export interface Dialect extends RenderTarget {
    * tables then show their first rows only.
    */
   offset: ((rows: number) => Sql) | null;
+  /**
+   * How a select is limited, for an engine whose limit is not one clause at
+   * its end (T-SQL: `SELECT TOP (n)`, and with rows skipped an `OFFSET …
+   * FETCH` that needs an `ORDER BY` before it). `head` is written after
+   * `SELECT`, or `SELECT DISTINCT`, and `tail` after the last clause, which
+   * is an `ORDER BY` where `ordered`. Where absent, `limit` and `offset`
+   * are written at the end.
+   */
+  window?: ((rows: number, skip: number, ordered: boolean) => RowWindow) | undefined;
   /**
    * Whether the engine's text, as its columns hold it unless they say
    * otherwise, compares equal only when it is the same text (its order is
@@ -814,6 +866,14 @@ export interface Dialect extends RenderTarget {
   nativeTimes: readonly NativeTimeType[];
   /** How this engine reads the output of a SQL question embedded in another statement. */
   nativeColumns: NativeColumns;
+}
+
+/** The two parts of a select's row limit (`Dialect.window`). */
+export interface RowWindow {
+  /** What follows `SELECT`, or `SELECT DISTINCT`. */
+  head: Sql;
+  /** What follows the select's last clause. */
+  tail: Sql;
 }
 
 /** How the engine identifies and describes an embedded statement's columns. */

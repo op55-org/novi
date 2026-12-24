@@ -255,6 +255,25 @@ export class ExprCompiler {
   }
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
+    return this.used(this.written(expr, use), use);
+  }
+
+  /**
+   * `compiled` as `use` takes it, where the engine keeps predicates and
+   * values apart (`Dialect.truth`).
+   */
+  private used(compiled: Compiled, use: Use): Compiled {
+    const { truth } = this.statement.dialect;
+    if (truth === undefined) return compiled;
+    if (use === "condition") {
+      if (compiled.condition === true) return compiled;
+      return { sql: truth.condition(compiled.sql), type: "boolean", condition: true };
+    }
+    if (compiled.condition !== true) return compiled;
+    return { sql: truth.value(compiled.sql), type: "boolean", definite: true };
+  }
+
+  private written(expr: ResolvedExpr, use: Use): Compiled {
     switch (expr.kind) {
       case "column":
         return this.reader.column(expr.column);
@@ -319,6 +338,7 @@ export class ExprCompiler {
       const right = y.keyValue ?? storedColumn(y);
       return {
         type: "boolean",
+        condition: true,
         sql: this.statement.match(field, key, left, right, call.path, a.column.field),
       };
     }
@@ -381,7 +401,9 @@ export class ExprCompiler {
       use === "value" &&
       call.fn.missing === "never" &&
       compiled.type === "boolean" &&
-      !compiled.definite
+      !compiled.definite &&
+      // Made a value where predicates are not (`used`), it is never missing.
+      dialect.truth === undefined
     ) {
       return { ...compiled, sql: affirmation(compiled.sql, dialect), definite: true };
     }

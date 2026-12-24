@@ -60,6 +60,7 @@ const placeCompare: FunctionWriter = (context) => {
   return {
     sql: sql`(${value.sql} ${raw(operator)} ${exact.read(text.value, value)})`,
     type: "boolean",
+    condition: true,
   };
 };
 
@@ -102,6 +103,7 @@ const placeBytesCompare: FunctionWriter = (context) => {
   return {
     sql: sql`(${bytes.order(value.sql)} ${raw(operator)} ${bytes.order(text.sql)})`,
     type: "boolean",
+    condition: true,
   };
 };
 
@@ -121,16 +123,18 @@ export function viewEngine(dialect: Dialect): ViewEngine {
 /** The writer of a place function, or undefined for any other function. */
 export function placeWriter(fn: FunctionDef): FunctionWriter | undefined {
   if (fn.name === PIVOT_COUNT)
-    return ({ call }) => ({
-      sql: raw(
-        call.options.of === "records"
-          ? "SUM(COUNT(*)) OVER ()"
-          : call.options.of === "groups"
-            ? "COUNT(*) OVER ()"
-            : "COUNT(*)",
-      ),
-      type: "integer",
-    });
+    return ({ call, dialect }) => {
+      const rows = dialect.countRows ?? raw("COUNT(*)");
+      return {
+        sql:
+          call.options.of === "records"
+            ? sql`SUM(${rows}) OVER ()`
+            : call.options.of === "groups"
+              ? sql`${rows} OVER ()`
+              : rows,
+        type: "integer",
+      };
+    };
   if (fn.name === VIEW_MILLISECOND)
     return (context) => {
       const time = context.args[0];

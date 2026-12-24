@@ -21,9 +21,9 @@ import { compareBinned, TIME_WRITERS } from "./time.ts";
  * then written through their expansions, or reported as unsupported).
  */
 
-const bool = (value: Sql): Compiled => ({ sql: value, type: "boolean" });
+const bool = (value: Sql): Compiled => ({ sql: value, type: "boolean", condition: true });
 /** A condition that is true or false for every row, never missing. */
-const definite = (value: Sql): Compiled => ({ sql: value, type: "boolean", definite: true });
+const definite = (value: Sql): Compiled => ({ ...bool(value), definite: true });
 const typed = (value: Sql, type: BaseType): Compiled => ({ sql: value, type });
 const args = (context: CallContext): Sql[] => context.args.map((arg) => arg.sql);
 
