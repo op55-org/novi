@@ -438,6 +438,7 @@ describe("the reviewer's charts made to be wrong", () => {
     ["heatmap", fixtures.ordersByWeekdayAndHour],
     ["boxplot", () => fixtures.rawOrders(200)],
     ["violin", () => fixtures.rawOrders(200)],
+    ["density", fixtures.ordersByTotalAndDiscountBins],
     ["sankey", fixtures.ordersByChannelAndCategory],
     ["radar", fixtures.revenueByCategoryAndYear],
     ["map", fixtures.customersByCity],

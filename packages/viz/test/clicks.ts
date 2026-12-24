@@ -22,6 +22,7 @@ import {
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
 import type { Rect } from "./drawn.ts";
+import { isEdged } from "./edges.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
 import { seriesField, valueFields } from "./placed.ts";
@@ -70,7 +71,10 @@ interface Item {
   row?: number | undefined;
   /** An item of every row sharing its `itemKey` value: no one row's, however many share it. */
   keyed?: boolean | undefined;
-  /** A Sankey node: the flows in and out of it, which no grouping says, so a click names nothing. */
+  /**
+   * A Sankey node, the flows in and out of it, or a hexagon, the rows near
+   * its center: no grouping says which, so a click names nothing.
+   */
   node?: boolean | undefined;
 }
 
@@ -313,6 +317,7 @@ function binsOf(
   faults: string[],
 ): Item[] | undefined {
   const x = fieldOf(mark.spec, "x");
+  if (mark.spec.type === "hexbin") return hexagonsOf(mark, own, drawing, faults);
   if (mark.spec.type !== "histogram" || x === undefined || !has(mark.table, x)) return undefined;
   const intervals: [number, number][] = [];
   for (const drawn of own) {
@@ -351,6 +356,87 @@ function binsOf(
   if (astray > 0)
     faults.push(`${astray} rows of ${String(mark.spec.id)} are in no bin Herceg lists`);
   return items;
+}
+
+/**
+ * The hexagons Herceg counted rows into, read from what its items' keys
+ * name (the grid's extent and size, and the hexagon's lattice, column, and
+ * row): each holds the rows nearer its center than any other's, measured
+ * in hexagons (Herceg's guide, "Hexagonal bins"), and stands for no value
+ * of either number, so a click on one names nothing. A row nearer another
+ * center than its own, or in no hexagon, is a fault.
+ */
+function hexagonsOf(
+  mark: DataMark,
+  own: readonly DrawnItem[],
+  drawing: ChartDrawing,
+  faults: string[],
+): Item[] | undefined {
+  const x = fieldOf(mark.spec, "x");
+  const y = fieldOf(mark.spec, "y");
+  if (x === undefined || y === undefined) return undefined;
+  const xs = mark.table.numbers(x);
+  const ys = mark.table.numbers(y);
+  const hexagons: { column: number; row: number; positions: number[] }[] = [];
+  let grid: { x: [number, number]; y: [number, number]; across: number; up: number } | undefined;
+  for (const drawn of own) {
+    const parts =
+      drawn.key === null ? [] : (referenceOf("item", drawn.key, drawing.options.marks)?.item ?? []);
+    const [along, upward, across, up, lattice, column, row] = parts as unknown[];
+    if (
+      !Array.isArray(along) ||
+      !Array.isArray(upward) ||
+      ![across, up, lattice, column, row].every((part) => typeof part === "number")
+    ) {
+      return undefined;
+    }
+    grid = {
+      x: along as [number, number],
+      y: upward as [number, number],
+      across: Number(across),
+      up: Number(up),
+    };
+    // The second lattice's centers stand half a column and half a row on.
+    const half = Number(lattice) / 2;
+    hexagons.push({
+      column: Number(column) + half,
+      row: Number(row) + half,
+      positions: [...drawn.rows],
+    });
+  }
+  if (grid === undefined) return [];
+  const { x: alongEnds, y: upEnds, across, up } = grid;
+  const at = (value: number, [low, high]: [number, number], count: number) =>
+    high > low ? ((value - low) / (high - low)) * count : 0;
+  // Two rows of a lattice stand √3 columns apart, so regular hexagons hold what is nearest.
+  const distance = (row: number, centerX: number, centerY: number) => {
+    const dx = at(xs[row] ?? 0, alongEnds, across) - centerX;
+    const dy = at(ys[row] ?? 0, upEnds, up) - centerY;
+    return dx * dx + 3 * dy * dy;
+  };
+  const covered = new Set<number>();
+  let astray = 0;
+  for (const hexagon of hexagons) {
+    for (const row of hexagon.positions) {
+      covered.add(row);
+      const mine = distance(row, hexagon.column, hexagon.row);
+      const cx = at(xs[row] ?? 0, alongEnds, across);
+      const cy = at(ys[row] ?? 0, upEnds, up);
+      const nearest = Math.min(
+        distance(row, Math.round(cx), Math.round(cy)),
+        distance(row, Math.floor(cx) + 0.5, Math.floor(cy) + 0.5),
+      );
+      if (mine > nearest + 1e-9) astray++;
+    }
+  }
+  if (astray > 0) {
+    faults.push(`${astray} rows of ${String(mark.spec.id)} are nearer another hexagon's center`);
+  }
+  const lost = Array.from({ length: mark.table.length }, (_, row) => row).filter(
+    (row) => Number.isFinite(xs[row]) && Number.isFinite(ys[row]) && !covered.has(row),
+  ).length;
+  if (lost > 0) faults.push(`${lost} rows of ${String(mark.spec.id)} are in no hexagon`);
+  return hexagons.map(({ positions }) => ({ fields: [], positions, groups: [], node: true }));
 }
 
 /** Whether a listed item's box lies in a plot, within a pixel. */
@@ -595,6 +681,15 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
       return sized(by([fieldOf(spec, "category")]));
     case "heatmap": {
       const color = fieldOf(spec, "color");
+      // A cell between edges is a row of the table, whose edges are its places.
+      if (isEdged(spec)) {
+        return Array.from({ length: table.length }, (_, row) => ({
+          fields: [],
+          positions: [row],
+          groups: [],
+          row,
+        }));
+      }
       return groupedItems(
         table,
         [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own),
@@ -788,6 +883,9 @@ function heldRows(
   const rows = (position: number) =>
     info.filled?.[position] === 1
       ? []
+      : isEdged(spec)
+        ? // The rows a cell's edges hold, which `edgedFaults` holds these to.
+          [...(info.members?.[position] ?? [])]
       : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ?? []);
   // The rows drawn of each value field a mark draws apart, or of all.
   const drawn = new Map<string | undefined, Set<number>>();
@@ -832,7 +930,7 @@ function clickFault(
   if (item.node === true) {
     return clicked.length === 0
       ? undefined
-      : `a node names ${written(clicked)}, which no grouping of its flows says`;
+      : `it names ${written(clicked)}, which no grouping of its rows says`;
   }
   const filled = item.positions.filter((position) => info.filled?.[position] === 1);
   // A bin the query made: the item's rows are the result's in its range.
@@ -983,10 +1081,12 @@ function valueFieldsOf(spec: Spec): string[] {
     case "area":
       return valueFields(spec);
     case "heatmap":
-      return fieldsOf(spec, "color");
+      // A cell between edges shows what its rows add up to, as a bin does.
+      return isEdged(spec) ? [] : fieldsOf(spec, "color");
     case "boxplot":
     case "violin":
     case "histogram":
+    case "hexbin":
       // A box's statistics, a violin's density, and a bin's count are no row's value.
       return [];
     case "pie":

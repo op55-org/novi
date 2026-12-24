@@ -47,4 +47,4 @@ SOFTWARE.
 The following icons are drawn for Novi, on Lucide's grid and in its
 strokes, and are under Novi's own license:
 
-violin
+density, violin

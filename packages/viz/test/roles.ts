@@ -11,7 +11,7 @@ import {
   type StoredSettings,
   type VizColumn,
 } from "../src/index.ts";
-import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
+import { aggregatedField, fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { handed } from "./handed.ts";
 
@@ -94,7 +94,9 @@ export function rolesOf(panel: SettingsPanel, result: ResultSet, stored: StoredS
 /** The spec keys whose values name the fields a mark reads, beside every `…Field`. */
 const CHANNELS = [
   "x",
+  "x1",
   "y",
+  "y1",
   "series",
   "category",
   "value",
@@ -125,6 +127,8 @@ export function specFields(spec: Spec): string[] {
     const color = fieldOf(encode as Spec, "color");
     if (color !== undefined) out.add(color);
   }
+  const added = aggregatedField(spec);
+  if (added !== undefined) out.add(added);
   return [...out];
 }
 

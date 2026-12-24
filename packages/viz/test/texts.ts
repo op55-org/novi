@@ -3,9 +3,10 @@ import { type ChartConfig, renderToSVG } from "herceg";
 import { type ChartDrawing, columnNamed, EMPTY, type StoredSettings } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { aggregatedField, fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
+import { edgedRows, isEdged } from "./edges.ts";
 import { rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
 import {
@@ -540,6 +541,10 @@ export function tooltipFaults(
   const rows: { label: string; value: string; place: string | undefined }[] = [];
   for (const { spec, table, info } of titled) {
     const type = String(spec.type);
+    if (isEdged(spec)) {
+      rows.push(...edgedRows({ spec, table, info }, result, naming));
+      continue;
+    }
     if (type === "heatmap" || type === "pie" || type === "funnel") {
       rows.push(...partRows(spec, table, result, naming));
       continue;
@@ -664,8 +669,9 @@ export function tooltipFaults(
  * or a flow, or a share of a whole. A scale's ends ("of 0 to 14", "from 0
  * to 1.2") are a gauge's dial's own, or hold every value of the rows; and
  * what Herceg reckons of rows itself (a box's median, quartiles, and
- * whiskers, a bin's count) lies within the rows' extent, or counts no more
- * rows than there are.
+ * whiskers, a bin's count, a hexagon's center) lies within the rows'
+ * extent, or counts no more rows than there are; what hexagons add up,
+ * within all their rows' total.
  */
 function titleNumberFaults(
   marks: readonly DataMark[],
@@ -697,7 +703,7 @@ function titleNumberFaults(
     }
   }
   const reckoned = marks.some(({ spec }) =>
-    ["boxplot", "violin", "histogram"].includes(String(spec.type)),
+    ["boxplot", "violin", "histogram", "hexbin"].includes(String(spec.type)),
   );
   for (const { spec } of marks) {
     for (const end of [spec.min, spec.max]) if (typeof end === "number") ends.push(end);
@@ -761,7 +767,14 @@ function titleNumberFaults(
   }
   const positive = values.filter((value) => value > 0);
   const lowest = Math.min(0, ...rowValues);
-  const highest = Math.max(0, ...rowValues);
+  const highest = Math.max(
+    0,
+    ...rowValues,
+    ...marks.flatMap(({ spec }) => {
+      const added = aggregatedField(spec);
+      return added === undefined ? [] : [Number(rowSum(result, added, everyRow(result)) ?? 0)];
+    }),
+  );
   // A scale's ends hold what the mark draws; one from zero (a radar's)
   // the values at or above it.
   const drawnLow = Math.min(0, ...drawn);
@@ -839,6 +852,9 @@ function groupTotals(
   }
   return [...totals.values()];
 }
+
+/** Every row of a result. */
+const everyRow = (result: ResultSet) => Array.from({ length: result.rowCount }, (_, row) => row);
 
 /** The last finite value of a measure in each group of `fields`' values. */
 function groupLast(result: ResultSet, fields: readonly string[], measure: string): number[] {

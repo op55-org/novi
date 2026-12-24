@@ -257,6 +257,7 @@ describe("a picker", () => {
       scatter: undefined,
       boxplot: undefined,
       violin: undefined,
+      density: undefined,
       table: ["bars"],
     };
     for (const [type, only] of Object.entries(pickers)) {

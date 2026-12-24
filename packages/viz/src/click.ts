@@ -122,6 +122,7 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
  * | --- | --- |
  * | A chart's item | Its groupings (a range for a time bucket or a bin, the last of a chart's own bins closed at its end; null for the empty group), and its measure where it is one row's |
  * | A Sankey node | Nothing: no grouping says the flows in and out of it |
+ * | A hexagon | Nothing: no range of its two numbers says the rows nearest its center |
  * | A table's cell | Its value, after its row's groupings in a summary |
  * | A cell of a row a grid holds (a table that reads on) | The same, from the values the grid held |
  * | A group's row | Its groupings' values |

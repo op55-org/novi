@@ -109,6 +109,8 @@ the screen they belong to.
 | Gauge: Bands | Colored ranges of the dial, each up to its end. |
 | Pie: Smallest slice | A share of the whole (0.02 is 2%). Smaller slices join "Other". |
 | Histogram: Height | Empty counts rows. |
+| Density: Color by | Empty counts rows. |
+| Density: Cells | A click opens the rows of a square, not of a hexagon. For a very large table, group both numbers into bins in the question: the database then counts the rows. |
 | Map of points · Street map | On by default. Turn it off for country outlines. It says when the points are too near a pole or an administrator needs to [set up street maps](#street-maps). |
 
 On a street map, drag to pan. Hold Control or Command and scroll to

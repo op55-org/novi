@@ -5115,6 +5115,7 @@ How each visualization draws a missing measure:
 | Radar | No vertex: the outline breaks |
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot, violin | Not in its group's spread, counted |
+| Density | A row with neither number, or without the measure cells add up, is in no cell, counted; an amount below zero too |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
 | Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
@@ -5157,7 +5158,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Numbers | Number, trend, gauge, progress |
 | Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
-| Distribution and relation | Scatter and bubble, histogram, box plot, violin, heatmap |
+| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap, violin, density |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
 **A waterfall** carries a running total along the steps of one grouping
@@ -5188,6 +5189,27 @@ of itself. Settings: the median and quartiles drawn inside, and whether
 each is as wide as the others or by its number of rows. The 40 groups
 with the most rows are drawn, in the result's order, and a notice counts
 the rows of the others. A click stands for the group.
+
+**A density** shows how many rows lie where two numbers meet, or what a
+measure of them adds up to, as cells colored by their amount.
+
+| It is given | It draws |
+| --- | --- |
+| Two numbers the question grouped into bins, and a measure that adds up | The question's own bins. Drawn automatically where they are the only groupings: the database has counted the rows, so this is the way to draw a table of any size. |
+| Rows with two numbers | Cells cut here, 1, 2, or 5 times a power of ten wide, on multiples of their width: from 8 across to 40, by twice the cube root of the rows, or about as many as a person asks, and three fifths as many up. Whole numbers get no cell narrower than one. Offered above a scatter for more than 2,000 rows, where points hide one another, and never drawn automatically. |
+
+- The cells are the same at every size drawn, so a card, a page, and a
+  picture agree, and a click's filter holds exactly the cell's rows: both
+  its ranges, the last closed where the greatest value lies on its end.
+- "Hexagons" are drawn of rows alone (Herceg's `hexbin`). No condition on
+  two numbers says which rows one holds, so a click on one names nothing.
+- "Contours" are of the cells' amounts, each spread by a normal curve a
+  cell wide and folded back at the first and last cells, at round levels.
+  The cells stay under them in the faintest color, so a row too far from
+  the others for a contour is still seen, and it is the cells the pointer
+  reads and clicks.
+- Colors run from nothing to the largest amount, or by logarithms from the
+  least, as a heatmap's do.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'

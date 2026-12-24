@@ -183,6 +183,8 @@ describe("pickers that may not share a column", () => {
     { type: "map", a: "latitude", b: "longitude", result: fixtures.customersByCity },
     { type: "map", a: "longitude", b: "size", result: fixtures.customersByCity },
     { type: "histogram", a: "x", b: "value", result: fixtures.rawOrders },
+    { type: "density", a: "x", b: "y", result: fixtures.rawOrders },
+    { type: "density", a: "y", b: "value", result: fixtures.rawOrders },
   ] as const;
   for (const { type, a, b, result: make } of pairs) {
     it(`${type}: ${a} and ${b} offer no column the other holds`, async () => {

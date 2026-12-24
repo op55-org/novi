@@ -4,6 +4,7 @@ import { bar } from "./visualizations/bar/definition.ts";
 import { boxplot } from "./visualizations/boxplot/definition.ts";
 import { candlestick } from "./visualizations/candlestick/definition.ts";
 import { combo } from "./visualizations/combo/definition.ts";
+import { density } from "./visualizations/density/definition.ts";
 import { funnel } from "./visualizations/funnel/definition.ts";
 import { gauge } from "./visualizations/gauge/definition.ts";
 import { heatmap } from "./visualizations/heatmap/definition.ts";
@@ -52,9 +53,10 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   scatter,
   histogram,
   boxplot,
-  violin,
   heatmap,
   sankey,
+  violin,
+  density,
   radar,
   candlestick,
   map,

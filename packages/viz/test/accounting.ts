@@ -56,6 +56,14 @@ export const fieldsOf = (spec: Spec, key: string): string[] => {
   return one === undefined ? [] : [one];
 };
 
+/** The field hexagons add up of their rows (`aggregate`), where they do not count them. */
+export const aggregatedField = (spec: Spec): string | undefined => {
+  const { aggregate } = spec;
+  return aggregate !== null && typeof aggregate === "object"
+    ? fieldOf(aggregate as Spec, "field")
+    : undefined;
+};
+
 /**
  * Whether a part is too small for any screen: a billionth or less of its
  * mark's largest (a bar of 1e-12 beside one of 1e18), it is drawn true to
@@ -71,7 +79,9 @@ export function unseen(size: number, largest: number): boolean {
 function fieldsRead(spec: Spec): Set<string> {
   const keys = [
     "x",
+    "x1",
     "y",
+    "y1",
     "series",
     "category",
     "value",
@@ -94,6 +104,8 @@ function fieldsRead(spec: Spec): Set<string> {
     const color = fieldOf(encode as Spec, "color");
     if (color !== undefined) read.add(color);
   }
+  const added = aggregatedField(spec);
+  if (added !== undefined) read.add(added);
   return read;
 }
 
@@ -258,6 +270,16 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (weight !== undefined) each((row) => amount(table, weight, row));
       break;
     }
+    case "hexbin": {
+      const x = fieldOf(spec, "x");
+      const y = fieldOf(spec, "y");
+      // A hexagon counts its rows, or adds up a field of them.
+      const added = aggregatedField(spec);
+      if (x !== undefined) each((row) => placed(table, x, row));
+      if (y !== undefined) each((row) => placed(table, y, row));
+      if (added !== undefined) each((row) => placed(table, added, row));
+      break;
+    }
     case "boxplot":
     case "violin": {
       const x = fieldOf(spec, "x");
@@ -270,6 +292,12 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       const x = fieldOf(spec, "x");
       const y = fieldOf(spec, "y");
       const color = fieldOf(spec, "color");
+      // Cells between edges, each a row of the table: placed by all four, with an amount.
+      const edges = ["x1", "x2", "y1", "y2"].flatMap((key) => fieldsOf(spec, key));
+      if (edges.length === 4 && color !== undefined) {
+        each((row) => [...edges, color].every((field) => placed(table, field, row)));
+        break;
+      }
       if (x === undefined || y === undefined) break;
       each((row) => placed(table, x, row) && placed(table, y, row));
       if (color !== undefined) each((row) => gapOrFinite(table, color, row));

@@ -452,6 +452,43 @@ export function ordersByTotalBins(): ResultSet {
   );
 }
 
+/** Orders by the order total, in bins $20 wide, and by the discount, in bins $4 wide. */
+export function ordersByTotalAndDiscountBins(): ResultSet {
+  const orders = rawOrders(4000);
+  const binOf = (name: string, row: number, width: number) => {
+    const data = orders.data[orders.columns.findIndex((column) => column.name === name)];
+    return Math.floor(Number(data === undefined ? 0 : valueAt(data, row)) / width) * width;
+  };
+  const counts = new Map<string, [number, number, number]>();
+  for (let row = 0; row < orders.rowCount; row++) {
+    const total = binOf("total", row, 20);
+    const discount = binOf("discount", row, 4);
+    const bin = counts.get(`${total} ${discount}`) ?? [total, discount, 0];
+    bin[2]++;
+    counts.set(`${total} ${discount}`, bin);
+  }
+  return makeResult(
+    [
+      {
+        name: "total_bins",
+        displayName: "Total: $20 bins",
+        baseType: "float",
+        semanticType: "currency",
+        binning: { width: 20, origin: 0 },
+      },
+      {
+        name: "discount_bins",
+        displayName: "Discount: $4 bins",
+        baseType: "float",
+        semanticType: "currency",
+        binning: { width: 4, origin: 0 },
+      },
+      ORDERS,
+    ],
+    [...counts.values()].sort((a, b) => a[0] - b[0] || a[1] - b[1]),
+  );
+}
+
 /** Raw orders, as an unsummarized question returns them. */
 export function rawOrders(count = 400, options: { truncated?: boolean } = {}): ResultSet {
   const next = random(5);

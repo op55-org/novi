@@ -32,6 +32,7 @@ import {
   SYMBOLS,
   valueSide,
 } from "./drawn.ts";
+import { edgedDrawingFaults, isEdged } from "./edges.ts";
 import { handed } from "./handed.ts";
 import {
   changeOf,
@@ -110,6 +111,7 @@ import { declared, writeCell } from "./written.ts";
  * | Sunbursts | Each ring's slices as their groups' shares of the whole |
  * | Gauges | The arc's share of the dial, as the value between the dial's ends |
  * | Heatmaps of up to 4,096 cells | Each cell in the bands its axes name for its row's places, a band in size, in the color its value takes on the legend's scale, whose ends are the values' lowest and highest |
+ * | Cells between edges, up to 4,096 | Each cell's rectangle from edge to edge, in the color the number or the sum of the rows between them takes on the legend's scale (`edges.ts`) |
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
  * | Waterfalls | Each step's body, left to right, from the total before it to the total after it, by the suite's own running total along the result's rows |
  * | Tiles | The number, the period compared, and a trend's line as a line |
@@ -143,6 +145,8 @@ export const MARK_KINDS: Readonly<Record<string, true | string>> = {
     "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
   violin:
     "A violin's outline is a density Herceg estimates of its rows; its own test holds it to one worked out apart.",
+  hexbin:
+    "A hexagon holds the rows nearest its center, which the clicks read; its own test holds their number to one worked out apart.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
   radar: "A radar's points lie on spokes about a center the reader does not yet find.",
   geopoint: "Points stand on a projection of the earth the reader does not invert.",
@@ -501,6 +505,9 @@ function chartFaults(
   if (gauges.length > 0) faults.push(...gaugeFaults(read, gauges, result));
   const heatmaps = of("heatmap");
   if (heatmaps.length > 0) faults.push(...cellFaults(read, heatmaps, result, naming));
+  for (const mark of heatmaps) {
+    if (isEdged(mark.spec)) faults.push(...edgedDrawingFaults(read, mark, result, naming));
+  }
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   const waterfalls = of("waterfall");

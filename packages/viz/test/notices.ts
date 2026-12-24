@@ -524,6 +524,20 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { colorScale: "log" },
   },
   {
+    source: "Hexagons need rows; the question's bins are drawn as squares.",
+    where: "beside",
+    type: "density",
+    result: fixtures.ordersByTotalAndDiscountBins,
+    settings: { shape: "hexagons" },
+  },
+  {
+    source: "The question groups both numbers into bins; those are the cells drawn.",
+    where: "beside",
+    type: "density",
+    result: fixtures.ordersByTotalAndDiscountBins,
+    settings: { cells: 20 },
+  },
+  {
     source: "A logarithmic axis needs values above zero; the x axis is linear.",
     where: "beside",
     type: "scatter",
