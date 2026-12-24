@@ -4,11 +4,150 @@ How to add to Novi through its public contracts. Each section is one kind
 of addition: the files to write, the contract of each part, and the tests
 that prove it works.
 
+- [A build of one's own](#a-build-of-ones-own)
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a synced source](#adding-a-synced-source)
+- [Adding a function](#adding-a-function)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
+- [Checking a web fake against the server](#checking-a-web-fake-against-the-server)
+
+## A build of one's own
+
+What Novi ships is registered in lists of Novi's, a line for each part. A
+build with parts of its own leaves those as they are: its entry point
+starts the server with `startNovi` of `@novi/server`, in place of
+`apps/server/src/main.ts`, and passes Novi's lists with its own parts
+after them:
+
+<!-- held by apps/server/test/support/own-build/main.ts -->
+```ts
+import {
+  builtinChannels,
+  builtinEngines,
+  builtinSignInProviders,
+  builtinTools,
+  startNovi,
+  syncedEngine,
+} from "@novi/server";
+import { pager } from "./channel.ts";
+import { myDialect, myDriver } from "./engine.ts";
+import { Ledger, ledgerKind } from "./ledger.ts";
+import { badges } from "./sign-in.ts";
+import { countRows, whoAmI } from "./tools.ts";
+import { functions } from "./written.ts";
+
+await startNovi({
+  engines: [
+    ...builtinEngines(),
+    { driver: myDriver(), dialect: myDialect },
+    syncedEngine(ledgerKind(new Ledger())),
+  ],
+  functions,
+  visualizations: new URL("./visualizations.ts", import.meta.url),
+  tools: [...builtinTools(), whoAmI, countRows],
+  channels: (rules) => [...builtinChannels(rules), pager(rules)],
+  signInProviders: [...builtinSignInProviders(), badges()],
+  webDist: new URL("./web/", import.meta.url),
+});
+```
+
+Run with `node`, it serves, and takes the commands and the environment
+variables Novi's own entry point does ([Running Novi](running.md)).
+
+| Option | Holds | Left out | How a part is written |
+| --- | --- | --- | --- |
+| `engines` | The engines. A synced source is one, by `syncedEngine(kind)`. | It is required | [Adding a data source engine](#adding-a-data-source-engine), [Adding a synced source](#adding-a-synced-source) |
+| `functions` | The registry `createFunctions([...])` of `@novi/sql` makes: Novi's functions, then those given | Novi's | [Adding a function](#adding-a-function) |
+| `visualizations` | The address of a module whose default export lists them: charts in reports are drawn in a thread of their own, which loads the module, since it shares no objects with the server | Novi's | [Adding a chart type](#adding-a-chart-type) |
+| `tools` | The tools for agents | Novi's | [Adding a tool for agents](#adding-a-tool-for-agents) |
+| `channels` | A function that makes the channels, given what the operator lets them reach (`allowedHosts`) | Novi's | [Adding a channel](#adding-a-channel) |
+| `signInProviders` | The kinds of sign-in provider. Novi's own are there whether listed or not. | Novi's | [Adding a sign-in provider](#adding-a-sign-in-provider) |
+| `webDist` | The folder of [a web app of its own](#the-web-app-of-a-build), built | Novi's | |
+
+- **A list is the whole of its kind**, in the order people see it, so a
+  build spreads Novi's first. Two parts under one id stop the start.
+- **What a build adds is held to the rules Novi's own is**, by the code
+  around it where that can be, and otherwise by what it is written with:
+  each section says which.
+- **What the packages export is what a build may use**: `@novi/server`,
+  `@novi/core`, `@novi/query`, `@novi/sql`, `@novi/connectors`,
+  `@novi/viz`, and `@novi/web/app` and `@novi/web/public`. A file inside a
+  package may change without notice.
+
+### The web app of a build
+
+Charts are drawn in the browser, and functions are offered, checked, and
+named there, so a build with either has a web app of its own: Novi's,
+started by entries of the build's. It is a folder:
+
+| File | Holds |
+| --- | --- |
+| `visualizations.ts` | The list of visualizations, the module the server is given too |
+| `functions.ts` | Its functions' definitions. It imports `@novi/query` alone, so the server's registration and the web app both read it. |
+| `main.tsx`, `public.tsx` | What starts the app, and the page a public link opens |
+| `index.html`, `public.html` | Copies of the pages in `apps/web`, each naming its entry (`/main.tsx`, `/public.tsx`) |
+| `vite.config.ts` | How it is built |
+
+<!-- held by apps/server/test/support/own-build/visualizations.ts -->
+```ts
+import { builtinVisualizations } from "@novi/viz";
+import { dotPlot } from "./dot-plot.ts";
+
+/** Every chart this build draws: the server reads this module for reports, the web app for pages. */
+export default [...builtinVisualizations(), dotPlot];
+```
+
+<!-- held by apps/web/test/own-build/main.tsx -->
+```tsx
+import { BUILTIN_FUNCTIONS, createFunctionRegistry } from "@novi/query";
+import { createVisualizationRegistry } from "@novi/viz";
+import { startApp } from "@novi/web/app";
+import { cube } from "./functions.ts";
+import visualizations from "./visualizations.ts";
+
+startApp({
+  visualizations: createVisualizationRegistry(visualizations),
+  functions: createFunctionRegistry([...BUILTIN_FUNCTIONS, cube]),
+});
+```
+
+<!-- held by apps/web/test/own-build/public.tsx -->
+```tsx
+import { createVisualizationRegistry } from "@novi/viz";
+import { startPublicPage } from "@novi/web/public";
+import visualizations from "./visualizations.ts";
+
+startPublicPage({ visualizations: createVisualizationRegistry(visualizations) });
+```
+
+<!-- held by apps/web/test/own-build/vite.config.ts -->
+```ts
+import react from "@vitejs/plugin-react";
+import { defineConfig } from "vite";
+
+export default defineConfig({
+  plugins: [react()],
+  // Novi's icons and `theme.js`, from this folder.
+  publicDir: "../../public",
+  build: { rolldownOptions: { input: ["index.html", "public.html"] } },
+});
+```
+
+`vite build` in the folder writes `dist`, which the server is given as
+`webDist`. Give the web app every function the server has: to an app that
+does not know one, a question that calls it has a mistake in it.
+
+### What proves it
+
+| Where | What it shows |
+| --- | --- |
+| `apps/server/test/support/own-build/` | A build with one part of each kind, written with nothing but what the packages export |
+| `apps/server/test/own-build.test.ts` | That build started as its operator starts it and used over HTTP: its engine answers a question that calls its functions, its synced source is copied and read, its chart is drawn in a report its channel delivers, its tools are listed and called over MCP, its provider signs someone in, and its web app is served. Holds every block of code in this guide outside the next two sections to the file named over it. |
+| `apps/web/test/own-build/` | The web app of a build, with a chart and a function |
+| `apps/web/test/own-build.test.tsx`, `own-build-pages.test.ts` | Its function offered in formulas, named, and run; its chart drawn in the app and on a public page; the folder built by Vite |
 
 ## Adding a chart type
 
@@ -33,18 +172,18 @@ Code several visualizations share stays shared: `charts/` holds builders
 (`cartesian.ts` draws line, area, bar, row, and combo), `suitability.ts`
 the fit helpers, `settings.ts` the settings reader and common sections.
 
-A visualization from outside the package (a build of Novi with its own
-charts, a test) writes the same two parts anywhere and registers the
-definition, in the list a registry is made with or later with
-`registry.register(definition)`:
+A visualization from outside the package writes the same two parts
+anywhere and registers the definition, in the list a registry is made with
+or later with `registry.register(definition)`:
 
 <!-- held by apps/web/test/visualization/extending.test.tsx -->
 ```ts
 const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlot, rankedList]);
 ```
 
-The web app takes its registry from `VisualizationRegistryProvider` at its
-root (`apps/web/src/app/App.tsx`).
+The web app, the pages public links open, and the charts in reports each
+draw from a registry they are given. [A build of one's own](#a-build-of-ones-own)
+lists its visualizations in one module, which all three read.
 
 ### The definition
 
@@ -763,6 +902,8 @@ and the builder does not offer it there.
 | `packages/connectors/test/engines/<id>.ts`, and one line in `engines/index.ts` | The engine's descriptor for the drivers' tests: how to start it with the conformance fixture, and what it can show ([The tests' descriptors](#the-tests-descriptors)). |
 | `packages/sql/test/engines/<id>.ts`, and one line in `engines/index.ts` | The engine's descriptor for the compiler's tests: how to open it, its types, its SQL for times, and its differences. |
 | `packages/connectors/test/<id>.test.ts`, `packages/sql/test/<id>.test.ts` | Its own behaviour, and what must hold in its statements as text: parameter types, quoting, declared settings. |
+| `scripts/<id>-test-server.mjs` | For an engine tested on a server of its own: what starts it, and which suites it is started for ([The suites and how to run them](#the-suites-and-how-to-run-them)). |
+| `apps/web/scripts/walkthroughs/<id>.steps`, `sources/<id>.mjs` | A walkthrough that adds a data source on it, where one shows what the others do not, and the list of its walkthroughs, each naming the one it runs `after` and what it is served by (`serve`). |
 | `packages/sql/test/engines/registered.json`, `packages/connectors/test/support/registered.json`, `apps/web/test/admin/engines.json` | Written by `pnpm fixtures` from the server's engine list, never by hand: the engines the tests must describe, their dialects, their languages' syntax, and the time types their dialects classify; the web app's tests fill in and test the engine's form. `pnpm test` fails while one is out of date. |
 
 No shared test names an engine: each reads what the descriptors declare.
@@ -799,24 +940,23 @@ outside the repository needs no import by source path:
 | Settings and errors | `textSetting`, `requiredText`, `secretSetting`, `integerSetting`, `choiceSetting`, `queryFailed`, `resourcesExhausted`, `isExhausted`, `unavailable`, `invalidSetting`, `multipleStatements`, `notReadOnly`, `emptyStatement`, `networkMessage`, `tlsMessage`, `TLS_REFUSED`, `redact`, `messageOf`, `errorField` |
 | Limits | `DEFAULT_STATEMENT_LIMIT` |
 
-A dialect is built from `@novi/sql`'s entry point, and the server for a
-build with engines of its own is `@novi/server` (`startNovi`,
-`builtinEngines`). The engine's two parts are written anywhere and passed
-to the server:
+A dialect is built from `@novi/sql`'s entry point. The engine's two parts
+are written anywhere, and [a build of one's own](#a-build-of-ones-own)
+passes them to the server together, after Novi's:
 
 <!-- held by apps/server/test/support/own-build/main.ts -->
 ```ts
-import { builtinEngines, startNovi } from "@novi/server";
-import { myDialect, myDriver } from "./engine.ts";
-
-await startNovi({ engines: [...builtinEngines(), { driver: myDriver(), dialect: myDialect }] });
+engines: [
+  ...builtinEngines(),
+  { driver: myDriver(), dialect: myDialect },
 ```
 
-`apps/server/test/engines.test.ts` does this with a toy engine defined in
-the test file: it is listed with its form, added as a data source, synced,
-and queried through the real pipeline. [The example](#the-engines-example)
-is an engine built from the entry points alone and run through both
-packages' suites.
+`apps/server/test/support/own-build/engine.ts` holds that engine whole, in
+one file: a driver over a database in memory and a dialect. The server
+started with it adds a data source on it, reads its tables, and answers
+questions (`own-build.test.ts`). `apps/server/test/engines.test.ts` takes
+others the same way inside a test. [The example](#the-engines-example) is
+an engine run through both packages' suites.
 
 ### Running an engine in a child process
 
@@ -1694,25 +1834,39 @@ from the driver: its process list).
 Every suite runs on every engine it can start. The SQLite and DuckDB
 drivers start hosts. Compiler fixtures and PGlite run in the test
 process. A PostgreSQL
-server starts from its programs (`scripts/postgres-test-server.mjs`, the
-global setup of the `server`, `sql`, and `connectors` packages), found at
-`NOVI_TEST_POSTGRES` or where Homebrew or the system put them, and the
-PostgreSQL cases run on it as well as on PGlite; ClickHouse
-starts from its single-file binary (`scripts/clickhouse-test-server.mjs`,
-the global setup of both packages), found at `NOVI_TEST_CLICKHOUSE` or
-`tmp/engines/clickhouse`. MariaDB starts from an unpacked installation
-(`scripts/mariadb-test-server.mjs`, the same packages' global setup),
+server starts from its programs (`scripts/postgres-test-server.mjs`),
+found at `NOVI_TEST_POSTGRES` or where Homebrew or the system put them,
+and the PostgreSQL cases run on it as well as on PGlite. ClickHouse
+starts from its single-file binary (`scripts/clickhouse-test-server.mjs`),
+found at `NOVI_TEST_CLICKHOUSE` or `tmp/engines/clickhouse`. MariaDB
+starts from an unpacked installation (`scripts/mariadb-test-server.mjs`),
 found at `NOVI_TEST_MARIADB` or `tmp/engines/mariadb`, with a data
 directory of its own under `tmp/`, the time zone tables loaded, and a
 certificate for TLS. InfluxDB 3 Core starts from its binary
-(`scripts/influxdb-test-server.mjs`, the same packages' global setup),
-found at `NOVI_TEST_INFLUXDB` or `tmp/engines/influxdb3/influxdb3`, with
-an administrator token of its own; Core holds five databases, so the
-compiler's suites share one and each test process prefixes its tables.
-Without one of these, its tests are skipped with a message saying so. MySQL runs on a server named by `NOVI_TEST_MYSQL_URL`.
+(`scripts/influxdb-test-server.mjs`), found at `NOVI_TEST_INFLUXDB` or
+`tmp/engines/influxdb3/influxdb3`, with an administrator token of its
+own; Core holds five databases, so the compiler's suites share one and
+each test process prefixes its tables. Without one of these, its tests
+are skipped with a message saying so. MySQL runs on a server named by
+`NOVI_TEST_MYSQL_URL`.
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
+
+Each script is a global setup of Vitest's: it provides the server's
+address to the tests, or why there is none, and stops what it started. It
+says which suites it is started for (`export const startedFor`), and the
+packages' configurations ask for a suite's servers
+(`scripts/engine-test-servers.mjs`) without naming one:
+
+| Suite | Is |
+| --- | --- |
+| `packages/connectors`, `packages/sql` | The drivers' and the compiler's tests |
+| `apps/server` | The server's tests |
+| `apps/server:engines` | The server's tests that put several engines side by side, whose servers start only when one of them runs |
+
+The type of what a script provides is declared where a package's tests
+read it, in the engine's descriptor (`declare module "vitest"`).
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
@@ -1763,7 +1917,7 @@ there, as the charts' example is:
 | `packages/sql/test/example/dialect.ts` | Its dialect: PostgreSQL's, under an id of its own. |
 | `packages/sql/test/engines/example.ts` | Its descriptor: on PGlite, through the compiler's suites. |
 | `test/example.test.ts` in both packages | Holds the example's files to the entry points: they import nothing else of Novi's. |
-| `apps/server/test/support/own-build/` | A build of Novi with an engine of its own, as above, type-checked. |
+| `apps/server/test/support/own-build/engine.ts` | An engine whole, in one file, in [a build of one's own](#a-build-of-ones-own). |
 
 ### What still takes shared code
 
@@ -1771,7 +1925,8 @@ there, as the charts' example is:
   (`packages/connectors/src/index.ts`), one of its dialect
   (`packages/sql/src/dialects/index.ts`), one entry in `builtinEngines()`,
   one line registering each of its two test descriptors, and the fixtures
-  `pnpm fixtures` writes. Nothing else names it.
+  `pnpm fixtures` writes. Nothing else names it: its test server and its
+  walkthroughs are found by where their files are.
 - The sample data source is a SQLite file, and its module names SQLite
   (`apps/server/src/datasources/sample.ts`): the sample is that module's
   own, not something an engine provides.
@@ -1807,7 +1962,7 @@ Nothing outside its files names it.
 | `packages/connectors/test/<id>.test.ts` | The kind against a stand-in for its service: a local HTTP server on port 0 serving the documented shapes. |
 | `packages/connectors/test/<id>.live.test.ts` | The same against the real service, skipped without its `NOVI_TEST_<ID>_*` variables. |
 | `packages/connectors/test/support/<id>-serve.ts` | The stand-in served on its own, for a walkthrough: it prints the `export` lines the server needs (`NOVI_SYNC_LOOPBACK_HTTP`), then `ready`. |
-| `apps/web/scripts/walkthroughs/<id>-source.steps` | A walkthrough that adds the source against that stand-in, syncs, and asks a question; one line in `scripts/walkthroughs.mjs`. |
+| `apps/web/scripts/walkthroughs/<id>-source.steps`, `sources/<id>.mjs` | A walkthrough that adds the source against that stand-in, syncs, and asks a question; and its entry in the list `pnpm walkthroughs` runs, naming the one it runs `after`. |
 | `apps/web/test/admin/engines.json` | Written by `pnpm fixtures`. |
 | `docs/running.md` | A section for administrators (see [What to document](#what-to-document-1)). |
 
@@ -1910,14 +2065,13 @@ and a test holds it (`packages/connectors/test/synced-contract.test.ts`,
 
 ### The example
 
-`apps/server/test/synced.test.ts` holds a kind made from this guide, a
-ledger in memory, and takes it the whole way: listed with its form, added,
-synced by the job queue, queried through the pipeline with the copy's age
-in the result, stopped, made to wait, and removed with its copies. Its
-core:
+A kind made from this guide, a ledger in memory. [A build of one's
+own](#a-build-of-ones-own) passes it to the server with the engines, as
+`syncedEngine(ledgerKind(ledger))`:
 
+<!-- held by apps/server/test/support/own-build/ledger.ts -->
 ```ts
-const ledgerKind = (ledger: Ledger): SyncedKind => ({
+export const ledgerKind = (ledger: Ledger): SyncedKind => ({
   id: "ledger",
   displayName: "Ledger",
   form: {
@@ -1932,7 +2086,7 @@ const ledgerKind = (ledger: Ledger): SyncedKind => ({
   },
   limits: { defaultIntervalMinutes: 30, minIntervalMinutes: 10 },
   scope: (config) => ({ book: String(config.book ?? "") }),
-  async connect(config) {
+  async connect() {
     return {
       test: async () => ({ version: "ledger 1" }),
       tables: async () => [ENTRIES],
@@ -1954,6 +2108,11 @@ const ledgerKind = (ledger: Ledger): SyncedKind => ({
   },
 });
 ```
+
+`apps/server/test/synced.test.ts` takes a kind like it the whole way:
+listed with its form, added, synced by the job queue, queried through the
+pipeline with the copy's age in the result, stopped, made to wait, and
+removed with its copies.
 
 A real kind yields a batch per page the service sends, never a whole
 table, and resumes from the page `request.resume` names.
@@ -2017,6 +2176,165 @@ everything it can read; the service's own permissions do not carry over
 to Novi's grants), the zone times are in, and how to try the kind
 against the real service.
 
+## Adding a function
+
+A function is an operator, a scalar function, or an aggregate of the
+[expression language](architecture.md#structured-queries): a definition,
+which says how it is called, typed, named, and treated, and its SQL for
+each engine, or its expansion into other functions. Resolving a question,
+the builder, formulas, warnings, drills, questions over several data
+sources, and the compiler read the definition; nothing else names the
+function, and `pnpm boundaries` fails where shared code does. A function
+is offered where it can be written with the meaning its definition states,
+and nowhere else.
+
+### The files to write
+
+| File | Holds |
+| --- | --- |
+| `packages/query/src/functions/<group>.ts` | The definition, in its group's list (`comparison.ts`, `scalar.ts`, `time.ts`, `aggregate.ts`), which is the order the builder lists them in. |
+| `packages/sql/src/compile/functions.ts` | Its SQL in `STANDARD_FUNCTIONS`, where engines write it alike, or differ only by what their dialects already say. |
+| `packages/sql/src/dialects/<id>.ts` | Its SQL in the `functions` of a dialect that writes it otherwise; `without` leaves it out of one that cannot. |
+| `packages/sql/test/vectors.test.ts` | Its expected results, which every engine is held to. |
+| `packages/sql/test/engines/<id>.ts` | Why an engine lacks it (`differences.lacks`), where one does. |
+
+A function with an expansion needs no SQL: it is written through the
+functions it expands into wherever they can be.
+
+A build's own function is the same two halves, registered together with
+`createFunctions` of `@novi/sql` and passed to the server
+([A build of one's own](#a-build-of-ones-own)). The definitions are in a
+file that imports `@novi/query` alone, which the web app reads too:
+
+<!-- held by apps/server/test/support/own-build/functions.ts -->
+```ts
+export const cube = define({
+  name: "cube",
+  category: "math",
+  displayName: "Cube",
+  description: "A number times itself, three times.",
+  params: [param("value", "number")],
+  returns: "same",
+  expand: ({ args: [value] }, build) => build.call("*", value ? [value, value, value] : []),
+  expandsTo: ["*"],
+  format: ([value]) => `cube of ${value}`,
+});
+```
+
+<!-- held by apps/server/test/support/own-build/functions.ts -->
+```ts
+export const position = define({
+  name: "position",
+  category: "text",
+  displayName: "Position",
+  description: "Where a piece of text first is in another, counting from 1; 0 where it is not.",
+  params: [param("text", "string"), param("piece", "string")],
+  returns: "integer",
+  textRules: onText("text-equality"),
+  format: ([text, piece]) => `position of ${piece} in ${text}`,
+});
+```
+
+<!-- held by apps/server/test/support/own-build/written.ts -->
+```ts
+import { createFunctions, type FunctionWriter, sql } from "@novi/sql";
+import { cube, position } from "./functions.ts";
+
+const instr: FunctionWriter = ({ args: [text, piece], unsupported }) =>
+  text && piece
+    ? { sql: sql`instr(${text.sql}, ${piece.sql})`, type: "integer" }
+    : unsupported("Position needs a text and a piece of it.");
+
+export const functions = createFunctions([
+  { definition: cube },
+  { definition: position, writers: { till: instr, sqlite: instr, duckdb: instr } },
+]);
+```
+
+### The definition
+
+`define({ ... })` fills in what most functions share: a scalar function,
+described by its name, missing when an argument is.
+
+| Member | Says |
+| --- | --- |
+| `name` | Its name in expressions. Questions store it, so it never changes. Lower-case words joined by hyphens, or a sign. |
+| `kind`, `category` | `scalar` or `aggregate`; the group it belongs to (`math`, `text`, `time`, `aggregate`, …). |
+| `displayName`, `description` | What people read of it. |
+| `format`, `infix` | The words of a call, given its arguments' ("Sum of Total"); without it a call reads `Name(a, b)`. `infix` when it puts a sign or words between the arguments, so one call inside another is bracketed. |
+| `params` | The arguments: `param(name, type, extra)`, with a type (`number`, `string`, `boolean`, `temporal`, `ordered`, `any`, or `same`, of the first one's family), and whether one is `optional`, repeats (`variadic`), or must be a constant (`literal`). |
+| `options` | A zod schema of what it takes besides its arguments: a unit, a width. |
+| `returns` | Its result's type: a type, `same` (the first argument's), `common` (one that holds every argument), or a function of the call. |
+| `missing` | When its result is missing, on every engine ([the rules](architecture.md#structured-queries)): `any` argument is, `all` are, `never`, `no-values` in the group, or as `described`. |
+| `check(call)` | What is wrong with a call its types let through, in words for the person who wrote it. |
+| `expand`, `expandsTo` | The same computation in other functions, and which ones. |
+| `operator` | Offered as a filter: the families of column, the words between the column and its values, how many values, and for which families it is among those listed first (`listedAt`). |
+
+**What shared code needs to know of it.** What Novi would otherwise have
+to know of a function by name, it declares. Left out, each means what is
+safe to assume of any function:
+
+| Member | Says | Left out |
+| --- | --- | --- |
+| `nonFinite` | What it does with a double that is infinite or not a number: whether it is given one as it is, and whether its result may be one. One of `NON_FINITE`: `finite`, `overflowing`, `arithmetic`, `carrying`. | It is given none, and one it makes is read as missing |
+| `conditionArguments` | The arguments that are conditions it only tells holding from not holding, so a missing one may reach its SQL | A condition is made true or false first |
+| `textRules` | The [rules for text](architecture.md#structured-queries) its answer depends on, asked of each call: `onText(...)`, with none when engines agree. A question over several data sources runs a filter at its source only where the text it reads is judged alike there. | It depends on every rule |
+| `timeDetail` | How finely it reads a time: whether it is there (`presence`), to the `microsecond`, or so only beside `constants` | Every digit counts |
+| `readsInstants` | For a time function, that it reads its times as instants or on the report zone's clock, so one it reads twice is converted once | It is given the column as it is |
+| `pairwise` | That it computes two operands at a time (`a + b + c`), so it is written in pairs | It is written with every operand |
+
+One of them is not a matter of caution, and every function it holds for
+must say it:
+
+- `valueArguments`: the arguments whose values it may give back unchanged,
+  as a choice between values or a smallest does. Whoever shares a page is
+  shown which columns' values it gives away by this.
+
+An aggregate says more:
+
+| Member | Says | Left out |
+| --- | --- | --- |
+| `additive` | Its values over several groups add up to its value over all of them, so charts may draw totals of it. (A scalar says it when it keeps this of its arguments, as a sum of two does.) | No totals |
+| `mergedBy` | Which of `sum`, `min`, and `max` makes its value over several groups from theirs | It is computed from the rows |
+| `changedByRepeats` | Whether a row counted twice changes it, for the warning about a join that repeats rows | The warning says it may be |
+| `keepsMeaning` | Its value is an amount of the kind its column holds (a sum of prices is a price), so it keeps the column's format | It does not |
+| `rowsWhere` | The argument that is the condition its rows meet, so the rows behind its value are those | The rows behind it are the group's |
+| `ofRows` | What it is called with no argument ("Count of rows") | It is offered over a column only |
+| `listedAt` | Its place among the summaries listed first | After them, in the registry's order |
+
+### The SQL
+
+A writer is given the call with its arguments written (`args`, each with
+its `sql` and type), the dialect, and conversions of time (`time`), and
+returns SQL and a type. Values are bound and names quoted by what it is
+given: SQL is built with the `sql` tag of `@novi/sql`, never as text.
+`unsupported(message)` refuses a call it cannot write.
+
+The dialect's own writer comes first, then one the function was registered
+with under the dialect's id, then the expansion. A dialect with none of
+these does not offer the function: the builder leaves it out, and a
+question that calls it is refused, saying so. A question over several data
+sources is combined in DuckDB, so a function without SQL for `duckdb` is
+not offered there.
+
+### Tests
+
+| Suite | Holds a function to |
+| --- | --- |
+| `packages/sql/test/vectors.test.ts` | Its expected results on every engine that has it; it fails while a function has none |
+| `packages/sql/test/missing.test.ts` | Its `missing` rule, with an argument missing in each place. One with options it cannot be called without gets them there. |
+| `packages/sql/test/typed-vectors.test.ts`, `aggregates.test.ts` | Numbers at their types' extremes, and an aggregate's values that are not finite |
+| `function-properties.test.ts` in `packages/query` and `packages/sql` | What a function declares, and what is assumed of one that says nothing; and that Novi's own say what the safe assumption would cost |
+| `packages/sql/test/extension.test.ts` | One added by registration, on every engine |
+| `apps/server/test/own-build.test.ts`, `apps/web/test/own-build.test.tsx` | A build's own, in a question answered and in the builder |
+| `scripts/check-function-names.mjs` (`pnpm boundaries`) | That shared code names none, but for the forms questions are made of (conditions, comparisons, time and number buckets) |
+
+### What to document
+
+`docs/architecture.md`: its place in the tables of when a result is
+missing and, for an aggregate, of values that are not finite; and where
+engines write it differently, what makes the answer the same.
+
 ## Adding a sign-in provider
 
 A kind of sign-in provider that sends the browser away and back (SAML,
@@ -2032,11 +2350,22 @@ folder names it. Read [Sign-in](architecture.md#sign-in) first.
 | --- | --- |
 | `apps/server/src/identity/<kind>/provider.ts` | The `RedirectProvider`: `type`, `displayName`, `form`, and its four operations. |
 | `apps/server/src/identity/<kind>/...` | Whatever the protocol needs: parsing, signatures, classifying failures. |
-| `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-1)). |
+| `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-3)). |
 | `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
 
 Then `pnpm fixtures` writes its form into the web app's test fixture
 (`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
+
+[A build of one's own](#a-build-of-ones-own) passes a kind written
+anywhere instead:
+
+<!-- held by apps/server/test/support/own-build/main.ts -->
+```ts
+signInProviders: [...builtinSignInProviders(), badges()],
+```
+
+`apps/server/test/support/own-build/sign-in.ts` is one whole: a desk that
+says whose badge it was shown.
 
 ### The contract
 
@@ -2080,9 +2409,15 @@ What every kind must hold to:
   where they are used; an address is `https` unless it is a loopback
   address the operator allows over `http`.
 
+The routes hold every kind, a build's own too, to the attempt, to who
+gets in, and to what is logged and sent back; the points above are the
+kind's to keep. `@novi/server` exports what they name: `createOutbound`,
+`SignInError`, and the types.
+
 A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
 one that reads each request (a trusted proxy header) a
-`PerRequestProvider`; their routes are planned.
+`PerRequestProvider`. The registry takes both, but the server has no
+route for either, so what can be added is a redirect provider.
 
 ### Tests
 
@@ -2108,10 +2443,22 @@ one that reads each request (a trusted proxy header) a
 ## Adding a channel
 
 Write a module under `apps/server/src/channels/` implementing `Channel`
-from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
-also pass a registry to `createApp`. Use a stable id and a name people
-will recognize. Shared forms, settings, subscriptions and workers read
-the registry.
+from `registry.ts`. Add one entry to `builtinChannels`. Use a stable id
+and a name people will recognize. Shared forms, settings, subscriptions
+and workers read the registry.
+
+[A build of one's own](#a-build-of-ones-own) passes a channel written
+anywhere, made with the operator's rules for what channels may reach:
+
+<!-- held by apps/server/test/support/own-build/main.ts -->
+```ts
+channels: (rules) => [...builtinChannels(rules), pager(rules)],
+```
+
+`apps/server/test/support/own-build/channel.ts` is one whole, for a pager
+gateway. Its connections go through `outboundSocket` of
+`@novi/connectors`, the outbound module, and its texts through
+`messageText` of `@novi/server`.
 
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
@@ -2163,11 +2510,17 @@ names it. Read [Agents](architecture.md#agents) first.
 | `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
 | `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
 
-A build of its own registers on the registry it passes to `createApp`
-(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+[A build of one's own](#a-build-of-ones-own) writes the definition
+anywhere, its schemas with it, and passes it:
 
+<!-- held by apps/server/test/support/own-build/main.ts -->
 ```ts
-const whoAmI = defineTool({
+tools: [...builtinTools(), whoAmI, countRows],
+```
+
+<!-- held by apps/server/test/support/own-build/tools.ts -->
+```ts
+export const whoAmI = defineTool({
   name: "who_am_i",
   title: "Who am I",
   description: "Says whom this token acts for, and what it may do.",
@@ -2187,10 +2540,6 @@ const whoAmI = defineTool({
     };
   },
 });
-
-const tools = createToolRegistry(builtinTools());
-tools.register(whoAmI);
-createApp({ ...deps, tools });
 ```
 
 ### The definition
@@ -2223,9 +2572,11 @@ What every tool must hold to:
   counted the request and the call before the tool runs.
   `agents-extending.test.ts` adds a tool as this guide does and holds it
   to all of this without a line of its own.
-- **Every read of a data source through the pipeline**, with
-  `scopeFor(services, checker)` and `context.signal`, and `used()` told of
-  each statement and the rows returned.
+- **Every read of a data source through the pipeline**, by
+  `runForCall(context, asked, read)`: it runs a query document or a saved
+  question as the person, takes its statements from the budgets, stops
+  with the call, bounds the rows, and tells the budgets what was read and
+  returned.
 - **Others' words under `data`**: names, descriptions, queries, rows, and
   values go in the answer's `data` (whose description is `DATA_FIELD`);
   `note` and refusals are Novi's own words. Throw `refuse(code, message)`
@@ -2244,6 +2595,47 @@ What every tool must hold to:
   `publish_draft`'s alone.
 - **Bounded answers**: a list a part at a time with a cursor, rows within
   the rows per answer and `ROW_BYTES_PER_CALL`, saying what was left out.
+
+Around every tool the endpoint checks the scope, counts the call, and
+writes the audit event, and the registry holds its fields to their marks;
+the rest is the tool's to keep. `runForCall` keeps the second and, for
+rows, the last, so a tool that reads a data source is its schemas and its
+question:
+
+<!-- held by apps/server/test/support/own-build/tools.ts -->
+```ts
+export const countRows = defineTool({
+  name: "count_rows",
+  title: "Count rows",
+  description: "Counts the rows of a table the person may query.",
+  scope: "data:read",
+  discloses: "rows",
+  effects: { readOnly: true, idempotent: true },
+  input: z.strictObject({ datasourceId: idSchema, table: z.string() }),
+  output: z.strictObject({
+    data: z.strictObject({ rows: holds("rows", z.number().nullable()) }).describe(DATA_FIELD),
+    note: toolNoteSchema,
+  }),
+  handler: (context, { datasourceId, table }) =>
+    runForCall(
+      context,
+      {
+        query: {
+          type: "structured",
+          version: 1,
+          datasourceId,
+          source: { type: "table", schema: null, table },
+          stages: [{ aggregations: [{ name: "rows", expr: call("count", []) }] }],
+        },
+      },
+      ({ rows: [row] }) => ({ data: { rows: Number(row?.[0] ?? 0) }, note: "Counted." }),
+    ),
+});
+```
+
+A tool from outside has its `context` and `runForCall`. The functions
+routes list and save content with are not exported, so a tool that needs
+one is added in Novi's source.
 
 ### Tests
 

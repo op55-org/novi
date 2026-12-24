@@ -48,7 +48,7 @@ pnpm test         # every package's tests
 | [AGENTS.md](AGENTS.md) | The layout, the commands, and the rules for code, security, tests, and documentation. |
 | [docs/architecture.md](docs/architecture.md) | How Novi is built and why. |
 | [docs/design.md](docs/design.md) | How the web app looks and speaks. |
-| [docs/extending.md](docs/extending.md) | Adding a chart type, a data source engine, a synced source, a sign-in provider, or a tool for agents. |
+| [docs/extending.md](docs/extending.md) | Adding a chart type, a data source engine, a synced source, a function, a sign-in provider, a channel, or a tool for agents, in Novi or in a build of one's own. |
 
 ## License
 

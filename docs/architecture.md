@@ -446,7 +446,10 @@ columns, custom columns, literals, and calls of functions from a registry.
 Each function declares its kind (scalar or aggregate; window functions are
 not supported), its arguments, the type of its result, when its result is
 missing, and either each dialect's SQL or an expansion into other
-functions, so a new dialect implements a small core. Time bucketing,
+functions, so a new dialect implements a small core. What else shared code
+needs to know of one (whether totals of it mean anything, whether it can
+make an infinity, whether a repeated row changes it) it declares too, and
+none is known by its name ([Adding a function](extending.md#adding-a-function)). Time bucketing,
 binning, and relative dates are ordinary functions, and a custom metric
 such as `sum(total) / count-distinct(user_id)` needs no special case.
 
@@ -1248,9 +1251,9 @@ Count count those rows more than once." A summary is changed when an
 aggregate a repeated row changes (count, sum, average, median, percentile,
 standard deviation, variance, and the `-if` and share forms) counts rows
 or reads a column that is not the join's own; minimum, maximum, and
-distinct counts are not. A summary whose aggregate the library cannot
-place (one a plugin adds) is not named, and the warning says other
-summaries may be changed too. A join matches at most one row when its
+distinct counts are not. Each aggregate declares which
+(`FunctionDef.changedByRepeats`); a summary by one that does not is not
+named, and the warning says other summaries may be changed too. A join matches at most one row when its
 condition equates the joined table's single-column primary key (or a
 saved question's one grouping) with something; joins through foreign
 keys always do. The answer is what SQL says; the page shows the warning
@@ -6063,7 +6066,9 @@ files can be reused after the download statement is authorized and
 compiled, up to one attachment budget in the job's memory.
 
 The server uses the visualization registry's static light drawing and
-notices. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
+notices. A drawing worker shares no objects with the server, so it is
+given the address of the module that lists the server's visualizations
+and makes its registry from that. It rasterizes SVG with the packaged Atkinson Hyperlegible Next
 fonts and system fonts disabled. The server reads the two fonts' Unicode
 character maps once. A label or visible glyph outside their coverage
 selects a text table so the reader's mail program can supply its fonts.
@@ -7103,19 +7108,23 @@ proxy in front, new versions, backups, and AWS.
 
 | To add | Implement | Register with |
 | --- | --- | --- |
-| A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()`, or `startNovi({ engines })` for a build's own |
-| A function in the expression language | One `SqlFunction`: its definition (arguments, result type, `missing` rule) and each dialect's SQL, or an expansion into other functions | `registerFunction`, or `createFunctions([...])` for a registry of the built-in functions and yours; the built-in set is registered the same way. A dialect without SQL for it does not offer it. Window functions are not supported. |
-| A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry |
-| A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); a per-request shape's routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
+| A database engine | A driver, and a dialect if it speaks SQL ([Adding a data source engine](extending.md#adding-a-data-source-engine)) | The server's engine registry: one entry in `builtinEngines()` |
+| A function in the expression language | One `SqlFunction`: its definition (how it is called, typed, and named, and what shared code needs to know of it) and each dialect's SQL, or an expansion into other functions ([Adding a function](extending.md#adding-a-function)) | The function registry: its group's list and the dialects' `functions`, or `createFunctions([...])` for a registry of Novi's functions and a build's own. A dialect without SQL for it does not offer it. Window functions are not supported. |
+| A chart type | A visualization's definition and implementation ([Adding a chart type](extending.md#adding-a-chart-type)) | The visualization registry: one entry in `BUILTIN` |
+| A sign-in method | A provider of one of the three shapes; a redirect kind brings its settings form and four operations ([Adding a sign-in provider](extending.md#adding-a-sign-in-provider)); the other two shapes' routes are planned | The provider registry: one entry in `builtinSignInProviders()` |
 | A delivery channel | A form, validator and sender ([Adding a channel](extending.md#adding-a-channel)) | One entry in `builtinChannels()` |
 | Work around a query run | A hook | The pipeline's named hooks |
 | An API area | A server module: routes over services | The server's module list |
-| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()`, or `createApp({ tools })` for a build's own |
+| A tool for agents | A name, schemas, a scope, what its results hold, and a handler ([Adding a tool for agents](extending.md#adding-a-tool-for-agents)) | The tool registry: one entry in `builtinTools()` |
 | A model provider for the assistant (planned) | How it is connected and how its model is called | The model provider registry |
 
 Registries are objects passed to what needs them; built-in parts use the
-same calls. Extensions are trusted code compiled into a build (a chart
-needs code in the browser as well as the server). Loading them from
+same calls. A build with engines, functions, visualizations, sign-in
+methods, channels, or tools of its own gives them to `startNovi`, beside
+Novi's ([A build of one's own](extending.md#a-build-of-ones-own)); a hook
+or an API area is added in Novi's source. Extensions are trusted code
+compiled into a build (a chart or a function needs code in the browser as
+well as the server). Loading them from
 packages named in configuration is on the [roadmap](roadmap.md).
 
 ## Testing
