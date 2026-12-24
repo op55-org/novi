@@ -325,7 +325,7 @@ export async function finishSending(
   const summary = unsent.late
     ? missed
     : tooMany
-      ? `Not sent. More than ${REPORT_LIMITS.recipients} people would receive this report. Choose a smaller group.`
+      ? `Not sent. This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`
       : total && delivered === total
         ? "Sent"
         : `${delivered} of ${total} sent.`;

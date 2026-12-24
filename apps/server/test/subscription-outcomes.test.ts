@@ -11,7 +11,14 @@ import { afterEach, expect, vi } from "vitest";
 import * as content from "../src/content/questions.ts";
 import type { Database } from "../src/db/database.ts";
 import { applicationDatabaseError, BUSY_MESSAGE } from "../src/db/errors.ts";
-import { auditEvents, deliveries, questions, rateLimits, subscriptions } from "../src/db/schema.ts";
+import {
+  auditEvents,
+  deliveries,
+  questions,
+  rateLimits,
+  sendings,
+  subscriptions,
+} from "../src/db/schema.ts";
 import { Pictures } from "../src/subscriptions/pictures.ts";
 import { type ReportWorld, reportTest as test } from "./support/reports.ts";
 
@@ -155,6 +162,32 @@ test("a lost database connection leaves the sending to the queue, which goes on 
   const readers = (await w.db.select().from(deliveries)).map((r) => r.userId);
   expect(new Set(readers).size).toBe(2);
   expect(await places(w)).toBe(before + 2);
+});
+
+test("contention before anyone is read for leaves the sending to the queue", async (w) => {
+  const id = await w.save();
+  const begin = w.db.transaction.bind(w.db);
+  let given = 0;
+  vi.spyOn(w.db, "transaction").mockImplementation((work, options) =>
+    begin(async (tx) => {
+      const value = await work(tx);
+      const [sending] = await tx.select().from(sendings);
+      // Written once the audience is known, and given up by each of the transaction's four tries.
+      if (sending?.recipients && given < 4) {
+        given++;
+        throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+      }
+      return value;
+    }, options),
+  );
+  await w.send(id);
+  expect(given).toBe(4);
+  expect(await told(w)).toMatchObject({ owner: null, streak: 0, reports: [] });
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(after).toMatchObject({ owner: "Sent", streak: 0 });
+  expect(after.reports).toHaveLength(2);
 });
 
 test("a copy whose receipt cannot be finished is not sent again, and the others get theirs", async (w) => {

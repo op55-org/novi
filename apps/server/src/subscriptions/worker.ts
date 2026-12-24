@@ -1,7 +1,7 @@
 import { NoviError, REPORT_LIMITS } from "@novi/core";
 import { and, eq, sql } from "drizzle-orm";
 import { configured } from "../channels/settings.ts";
-import { isApplicationDatabaseError } from "../db/errors.ts";
+import { momentaryFailure } from "../db/errors.ts";
 import { deliveries, sendings, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Services } from "../services.ts";
@@ -126,7 +126,7 @@ export function registerReports(services: Services) {
         run.signal.throwIfAborted();
         if (signal.aborted) unsent.timeout = true;
         // The queue runs the sending again, and it goes on from its receipts.
-        else if (contended(error) || isApplicationDatabaseError(error)) throw error;
+        else if (contended(error) || momentaryFailure(error)) throw error;
         else if (error instanceof NoviError) unsent.problem = error.message;
         else throw error;
       }

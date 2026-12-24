@@ -13,7 +13,7 @@ import { reportSubject } from "../access/subscriptions.ts";
 import type { Sending } from "../channels/registry.ts";
 import { getDashboard } from "../content/dashboards.ts";
 import { getQuestion } from "../content/questions.ts";
-import { isApplicationDatabaseError } from "../db/errors.ts";
+import { momentaryFailure } from "../db/errors.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { subscriptionCsv } from "../pipeline/download.ts";
 import { wiringOf } from "../pipeline/operations.ts";
@@ -65,8 +65,8 @@ function reason(error: unknown): "denied" | Fault {
 
 /**
  * Only fixed kinds leave a reading. Cancellation belongs to the sending as
- * a whole, and so does a fault of the application database, which says
- * nothing of the item or of the person: both are thrown.
+ * a whole, and so does a passing fault of the application database, which
+ * says nothing of the item or of the person: both are thrown.
  */
 export async function reportMessage(
   services: Services,
@@ -87,7 +87,7 @@ export async function reportMessage(
   };
   const passOn = (error: unknown) => {
     signal.throwIfAborted();
-    if (isApplicationDatabaseError(error)) throw error;
+    if (momentaryFailure(error)) throw error;
   };
   try {
     const access = new ReportAccess();

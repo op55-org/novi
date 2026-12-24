@@ -6147,7 +6147,7 @@ discarded, the rest of the audience goes first, and the reader's report
 is prepared afresh, three times at most. After that the reader is
 counted as `changed` or `busy`. Neither is a denial, a fault of the item
 or a failed delivery, and neither moves the count that pauses a
-subscription. A fault of the application database outside a handoff ends
+subscription. A connection to the application database that is lost ends
 the attempt, and the queue runs the sending again, up to its three
 attempts and within the sending's 15 minutes. It goes on from its receipts.
 

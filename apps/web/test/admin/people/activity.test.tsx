@@ -95,8 +95,7 @@ describe("the sentences", () => {
     const entity = { id: "x", name: "Sales" };
     const said = (details: ActivityEvent["details"]) =>
       sentenceOf(event("subscription.send", 0, { entity, details }));
-    const grown =
-      "Not sent. More than 100 people would receive this report. Choose a smaller group.";
+    const grown = "Not sent. This report has more than 100 recipients. Choose a smaller group.";
     expect(said({ result: grown, recipients: null, delivered: 0, tooMany: true })).toBe(
       `Ana Novak · Sales · ${grown}`,
     );

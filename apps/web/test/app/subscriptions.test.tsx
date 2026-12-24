@@ -360,7 +360,7 @@ it("shows a sending in progress, then what became of it, in the item's menu too"
       })
     ).status;
   expect(await send()).toBe(409);
-  const words = "Not sent. More than 100 people would receive this report. Choose a smaller group.";
+  const words = "Not sent. This report has more than 100 recipients. Choose a smaller group.";
   api.reports.finish(id, words, { failed: true });
   await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.list) });
   await screen.findByText(new RegExp(words));
