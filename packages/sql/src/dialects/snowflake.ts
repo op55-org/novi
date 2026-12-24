@@ -40,7 +40,12 @@ import {
   quoteWith,
   spaced,
 } from "./common.ts";
-import { fifteenDigitText, type RoundedTo, roundFifteenDigits } from "./shown-doubles.ts";
+import {
+  fifteenDigitText,
+  type RoundedTo,
+  roundFifteenDigits,
+  roundSmallDigits,
+} from "./shown-doubles.ts";
 import { exactWriters, holdsDigits, isDecfloat } from "./snowflake-exact.ts";
 import { readingToUtc, shownReading, zoneReading } from "./utc-conversions.ts";
 
@@ -164,15 +169,17 @@ function isoReading(text: Sql): Sql {
 /**
  * `ROUND` to a constant number of places gives a `NUMBER` of that many
  * (docs.snowflake.com/en/sql-reference/functions/round), and what type a
- * choice among such has is not documented, so each keeps the 18 it had.
+ * choice among such has is not documented, so each keeps the places it had.
  */
-const keepingPlaces: RoundedTo = (exact, places) =>
-  sql`CAST(ROUND(${exact}, ${raw(String(places))}) AS NUMBER(38, 18))`;
+const keeping =
+  (kept: number): RoundedTo =>
+  (exact, places) =>
+    sql`CAST(ROUND(${exact}, ${raw(String(places))}) AS NUMBER(38, ${raw(String(kept))}))`;
 
 /** A value as text, as Snowflake shows it unless its session says otherwise. */
 function asText(value: Compiled): Sql {
   if (value.type === "string") return value.sql;
-  if (value.type === "float") return fifteenDigitText(value.sql, "VARCHAR", keepingPlaces);
+  if (value.type === "float") return fifteenDigitText(value.sql, "VARCHAR", keeping(18));
   if (value.time === "date") return sql`TO_CHAR(${value.sql}, ${DAY})`;
   if (value.time === "instant") return sql`TO_CHAR(${value.sql}, ${INSTANT_SHOWN})`;
   if (value.time !== undefined) return sql`TO_CHAR(${value.sql}, ${READING})`;
@@ -205,8 +212,10 @@ const round: FunctionWriter = (context) => {
   const places = roundDigits(context);
   const { type } = context.call;
   let rounded: Sql;
-  if (value.type === "float") rounded = roundFifteenDigits(value.sql, places, keepingPlaces);
-  else if (value.type === "integer" && places >= 0) rounded = value.sql;
+  if (value.type === "float") {
+    const itself = roundSmallDigits(value.sql, places, keeping(37));
+    rounded = roundFifteenDigits(value.sql, places, keeping(18), itself);
+  } else if (value.type === "integer" && places >= 0) rounded = value.sql;
   else rounded = sql`ROUND(${value.sql}, ${raw(String(places))})`;
   if (type === "integer") rounded = whole(rounded);
   else if (type === "float" && value.type !== "float") rounded = double(rounded);
