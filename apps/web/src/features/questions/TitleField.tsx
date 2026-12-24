@@ -146,7 +146,10 @@ export function DescriptionField({
   const field = useQuestionText("description", props, t("Saved"), onEnd);
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (adding) box.current?.querySelector("textarea")?.focus();
+    if (!adding) return;
+    // The menu it was asked from takes back any focus until it has closed, just after the choice.
+    const frame = requestAnimationFrame(() => box.current?.querySelector("textarea")?.focus());
+    return () => cancelAnimationFrame(frame);
   }, [adding]);
   return (
     <div ref={box}>
