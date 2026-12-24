@@ -397,7 +397,9 @@ export class DatabricksStandin {
     const outcome = this.answer(taken);
     const all = outcome.rows ?? [];
     let rows = taken.rowLimit === undefined ? all : all.slice(0, taken.rowLimit);
-    while (taken.byteLimit !== undefined && sizeOf(rows) > taken.byteLimit) rows = rows.slice(0, -1);
+    while (taken.byteLimit !== undefined && sizeOf(rows) > taken.byteLimit) {
+      rows = rows.slice(0, -1);
+    }
     const large = disposition === "INLINE" && sizeOf(rows) > MOST_INLINE;
     this.#held.set(id, {
       sent: taken,

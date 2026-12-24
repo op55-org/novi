@@ -214,7 +214,10 @@ describe("Databricks' connection form", () => {
     ];
     for (const [extra, message] of cases) {
       const error = await failure(connect(extra));
-      expect(error).toMatchObject({ code: "invalid-request", message: expect.stringMatching(message) });
+      expect(error).toMatchObject({
+        code: "invalid-request",
+        message: expect.stringMatching(message),
+      });
     }
     expect(standin.requests).toEqual([]);
   });
@@ -239,7 +242,18 @@ describe("a Databricks statement", () => {
           null,
           "12.50",
         ],
-        ["text", "zone", "integer", "number", "boolean", "date", "local", "instant", "date", "exact"],
+        [
+          "text",
+          "zone",
+          "integer",
+          "number",
+          "boolean",
+          "date",
+          "local",
+          "instant",
+          "date",
+          "exact",
+        ],
       ),
       options({ runId: id, maxRows: 2001 }),
     );
@@ -683,7 +697,8 @@ describe("stopping a Databricks statement", () => {
     // Asked to stop once, and its state asked for again and again.
     expect(standin.count("/cancel")).toBe(1);
 
-    standin.interfere = ({ path }) => (path.endsWith("/statements") ? { hangUp: "after" } : undefined);
+    standin.interfere = ({ path }) =>
+      path.endsWith("/statements") ? { hangUp: "after" } : undefined;
     const stops: Promise<StopOutcome>[] = [];
     const from = Date.now();
     const lost = await failure(
@@ -774,13 +789,52 @@ describe("a Databricks service that is busy, away, or breaks off", () => {
 
 describe("what a person is told when Databricks refuses", () => {
   const refusals: [string, { status: number; code?: string; text: string }, string, RegExp][] = [
-    ["a token it does not take", { status: 401, text: "Invalid token" }, "datasource-unavailable", /refused the access token.*make a new one/],
-    ["a token of too few scopes", { status: 403, text: "Provided token does not have required scopes: sql" }, "datasource-unavailable", /scope “sql” at full access/],
-    ["an account that may not use the warehouse", { status: 403, code: "PERMISSION_DENIED", text: "You do not have permission to use the SQL Warehouse." }, "datasource-unavailable", /“Can use” permission/],
-    ["an address its access list leaves out", { status: 403, text: "Source IP address: 203.0.113.9 is blocked by Databricks IP ACL" }, "datasource-unavailable", /IP access list/],
-    ["a warehouse there is not", { status: 404, code: "RESOURCE_DOES_NOT_EXIST", text: "No warehouse" }, "datasource-unavailable", /no such SQL warehouse/],
-    ["a workspace under maintenance", { status: 503, code: "SERVICE_UNDER_MAINTENANCE", text: "" }, "datasource-unavailable", /not available at the moment/],
-    ["another address", { status: 303, text: "" }, "datasource-unavailable", /redirect.*workspace's own address/],
+    [
+      "a token it does not take",
+      { status: 401, text: "Invalid token" },
+      "datasource-unavailable",
+      /refused the access token.*make a new one/,
+    ],
+    [
+      "a token of too few scopes",
+      { status: 403, text: "Provided token does not have required scopes: sql" },
+      "datasource-unavailable",
+      /scope “sql” at full access/,
+    ],
+    [
+      "an account that may not use the warehouse",
+      {
+        status: 403,
+        code: "PERMISSION_DENIED",
+        text: "You do not have permission to use the SQL Warehouse.",
+      },
+      "datasource-unavailable",
+      /“Can use” permission/,
+    ],
+    [
+      "an address its access list leaves out",
+      { status: 403, text: "Source IP address: 203.0.113.9 is blocked by Databricks IP ACL" },
+      "datasource-unavailable",
+      /IP access list/,
+    ],
+    [
+      "a warehouse there is not",
+      { status: 404, code: "RESOURCE_DOES_NOT_EXIST", text: "No warehouse" },
+      "datasource-unavailable",
+      /no such SQL warehouse/,
+    ],
+    [
+      "a workspace under maintenance",
+      { status: 503, code: "SERVICE_UNDER_MAINTENANCE", text: "" },
+      "datasource-unavailable",
+      /not available at the moment/,
+    ],
+    [
+      "another address",
+      { status: 303, text: "" },
+      "datasource-unavailable",
+      /redirect.*workspace's own address/,
+    ],
   ];
 
   it.each(refusals)("%s", async (_, { status, code, text }, expected, words) => {
@@ -794,13 +848,58 @@ describe("what a person is told when Databricks refuses", () => {
   });
 
   const failures: [string, NonNullable<Outcome["fails"]>, string, RegExp][] = [
-    ["a table it may not read", { code: "BAD_REQUEST", sqlState: "42501", message: "[INSUFFICIENT_PERMISSIONS] Insufficient privileges" }, "forbidden", /grant it SELECT.*USE CATALOG/],
-    ["a scope that only reads tables", { code: "BAD_REQUEST", message: "[OP_NOT_SUPPORTED_READ_ONLY] Not supported. SQLSTATE: 42KD1" }, "forbidden", /API scope only reads/],
-    ["a catalog there is not", { code: "BAD_REQUEST", message: "[NO_SUCH_CATALOG_EXCEPTION] Catalog 'x' was not found. SQLSTATE: 42704" }, "query-failed", /reads a catalog that is not in this workspace/],
-    ["a warehouse's own time limit", { code: "DEADLINE_EXCEEDED", message: "Statement timed out" }, "query-cancelled", /warehouse's own time limit/],
-    ["a warehouse out of memory", { code: "UNKNOWN", message: "java.lang.OutOfMemoryError: x" }, "query-failed", /ran out of memory/],
-    ["a queue that is full", { code: "RESOURCE_EXHAUSTED", message: "Too many queries" }, "datasource-unavailable", /too busy/],
-    ["a result it no longer has", { state: "CLOSED", code: "", message: "" }, "query-failed", /no longer has this query's result/],
+    [
+      "a table it may not read",
+      {
+        code: "BAD_REQUEST",
+        sqlState: "42501",
+        message: "[INSUFFICIENT_PERMISSIONS] Insufficient privileges",
+      },
+      "forbidden",
+      /grant it SELECT.*USE CATALOG/,
+    ],
+    [
+      "a scope that only reads tables",
+      {
+        code: "BAD_REQUEST",
+        message: "[OP_NOT_SUPPORTED_READ_ONLY] Not supported. SQLSTATE: 42KD1",
+      },
+      "forbidden",
+      /API scope only reads/,
+    ],
+    [
+      "a catalog there is not",
+      {
+        code: "BAD_REQUEST",
+        message: "[NO_SUCH_CATALOG_EXCEPTION] Catalog 'x' was not found. SQLSTATE: 42704",
+      },
+      "query-failed",
+      /reads a catalog that is not in this workspace/,
+    ],
+    [
+      "a warehouse's own time limit",
+      { code: "DEADLINE_EXCEEDED", message: "Statement timed out" },
+      "query-cancelled",
+      /warehouse's own time limit/,
+    ],
+    [
+      "a warehouse out of memory",
+      { code: "UNKNOWN", message: "java.lang.OutOfMemoryError: x" },
+      "query-failed",
+      /ran out of memory/,
+    ],
+    [
+      "a queue that is full",
+      { code: "RESOURCE_EXHAUSTED", message: "Too many queries" },
+      "datasource-unavailable",
+      /too busy/,
+    ],
+    [
+      "a result it no longer has",
+      { state: "CLOSED", code: "", message: "" },
+      "query-failed",
+      /no longer has this query's result/,
+    ],
   ];
 
   it.each(failures)("%s", async (_, fails, expected, words) => {
@@ -820,9 +919,7 @@ describe("what a person is told when Databricks refuses", () => {
       "[TABLE_OR_VIEW_NOT_FOUND] The table or view `nowhere` cannot be found. SQLSTATE: 42P01; line 3 pos 5;";
     standin.answer = () => ({ fails: { code: "BAD_REQUEST", message } });
     // Its label is the first line of what is sent: the third is the query's second.
-    const error = await failure(
-      connection.run(sql("SELECT '😀' AS a\nFROM nowhere"), options()),
-    );
+    const error = await failure(connection.run(sql("SELECT '😀' AS a\nFROM nowhere"), options()));
     expect(error).toMatchObject({
       code: "query-failed",
       details: {
@@ -847,7 +944,10 @@ describe("what a person is told when Databricks refuses", () => {
       message: expect.stringMatching(/Nothing accepted the connection/),
     });
     const metadata = await failure(rowsOf(await connect({ host: "169.254.169.254" })));
-    expect(metadata).toMatchObject({ code: "forbidden", message: expect.stringMatching(/link-local/) });
+    expect(metadata).toMatchObject({
+      code: "forbidden",
+      message: expect.stringMatching(/link-local/),
+    });
     expect(standin.requests).toEqual([]);
   });
 });
@@ -870,7 +970,9 @@ describe("a Databricks service principal", () => {
   });
 
   it("that is no longer taken says so, and never shows its secret or a token", async () => {
-    const wrong = await failure(rowsOf(await connect({ ...PRINCIPAL, clientSecret: "dose-wrong" })));
+    const wrong = await failure(
+      rowsOf(await connect({ ...PRINCIPAL, clientSecret: "dose-wrong" })),
+    );
     expect(wrong).toMatchObject({
       code: "datasource-unavailable",
       message: expect.stringMatching(/refused the service principal.*not expired/),
@@ -879,7 +981,9 @@ describe("a Databricks service principal", () => {
     const connection = await connect(PRINCIPAL);
     await rowsOf(connection);
     const [token] = standin.issued;
-    standin.answer = () => ({ fails: { code: "UNKNOWN", message: `Bad ${token} ${CLIENT_SECRET}` } });
+    standin.answer = () => ({
+      fails: { code: "UNKNOWN", message: `Bad ${token} ${CLIENT_SECRET}` },
+    });
     const error = await failure(rowsOf(connection));
     expect(error.details?.databaseMessage).toBe("Bad [hidden] [hidden]");
     holdsNoSecret(error);
@@ -970,7 +1074,17 @@ describe("Databricks' tables", () => {
       .add(
         "columns",
         ["main", "sales", "customers", "id", 0, "bigint", "NO", null, null],
-        ["main", "sales", "customers", "Name", 1, "string collate UTF8_LCASE", "YES", null, "Full name"],
+        [
+          "main",
+          "sales",
+          "customers",
+          "Name",
+          1,
+          "string collate UTF8_LCASE",
+          "YES",
+          null,
+          "Full name",
+        ],
         ["main", "sales", "lines", "region", 0, "string", "YES", 1, null],
         ["main", "sales", "lines", "day", 1, "date", "YES", 0, null],
         ["main", "sales", "lines", "customer", 2, "bigint", "YES", null, null],
@@ -1018,8 +1132,20 @@ describe("Databricks' tables", () => {
       rowEstimate: null,
       columns: [
         // Declared, and never enforced: not to be trusted as unique.
-        { name: "id", databaseType: "BIGINT", nullable: false, primaryKey: false, declaredPrimaryKey: true, position: 0 },
-        { name: "Name", databaseType: "STRING COLLATE UTF8_LCASE", description: "Full name", declaredPrimaryKey: false },
+        {
+          name: "id",
+          databaseType: "BIGINT",
+          nullable: false,
+          primaryKey: false,
+          declaredPrimaryKey: true,
+          position: 0,
+        },
+        {
+          name: "Name",
+          databaseType: "STRING COLLATE UTF8_LCASE",
+          description: "Full name",
+          declaredPrimaryKey: false,
+        },
       ],
     });
     expect(lines).toMatchObject({

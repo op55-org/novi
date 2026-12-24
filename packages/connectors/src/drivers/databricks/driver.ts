@@ -464,7 +464,7 @@ class DatabricksConnection implements Connection {
     }
     if (this.#closed) throw closed();
     checkSession(this.#context.session);
-    const { text } = request;
+    const text = request.text;
     onlyReads(checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: READS }));
     const label = runLabel(options.runId);
     const control = new RunControl(options);
@@ -546,7 +546,9 @@ class DatabricksConnection implements Connection {
           if (row === null) {
             lease.complete = true;
             end = result.manifest.truncated
-              ? cutBy(result.count >= (options.maxRows ?? Number.POSITIVE_INFINITY) ? "rows" : "bytes")
+              ? cutBy(
+                  result.count >= (options.maxRows ?? Number.POSITIVE_INFINITY) ? "rows" : "bytes",
+                )
               : COMPLETE;
             break;
           }
@@ -600,14 +602,7 @@ class DatabricksConnection implements Connection {
    */
   #showsUtc(): Promise<void> {
     if (this.#inUtc === undefined) {
-      const asked = this.#ask("SELECT current_timezone()", [], { ms: LISTING_MS }).then(({ rows }) => {
-        const zone = rows[0]?.[0] ?? "";
-        if (UTC_NAMES.test(zone)) return;
-        throw new NoviError(
-          "unsupported",
-          `This SQL warehouse shows times in ${zone || "a time zone it does not name"} without saying so in its results, so Novi cannot tell which times these are. Ask the workspace's administrator to set the warehouse's TIMEZONE to UTC, or build the question without SQL: Novi's own queries do not depend on it.`,
-        );
-      });
+      const asked = this.#checkUtc();
       this.#inUtc = asked;
       // What was not answered is asked again; so is a zone that was refused, which may be changed.
       asked.catch(() => {
@@ -615,6 +610,16 @@ class DatabricksConnection implements Connection {
       });
     }
     return this.#inUtc;
+  }
+
+  async #checkUtc(): Promise<void> {
+    const { rows } = await this.#ask("SELECT current_timezone()", [], { ms: LISTING_MS });
+    const zone = rows[0]?.[0] ?? "";
+    if (UTC_NAMES.test(zone)) return;
+    throw new NoviError(
+      "unsupported",
+      `This SQL warehouse shows times in ${zone || "a time zone it does not name"} without saying so in its results, so Novi cannot tell which times these are. Ask the workspace's administrator to set the warehouse's TIMEZONE to UTC, or build the question without SQL: Novi's own queries do not depend on it.`,
+    );
   }
 
   /** Stops a run's statement, once, and what it reads. */

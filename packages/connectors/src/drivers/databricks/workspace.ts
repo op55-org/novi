@@ -43,6 +43,8 @@ export interface WorkspaceSettings {
 const IDLE_SOCKET_MS = 10_000;
 /** How long an answer may take to begin. The API says reading a statement's state may take five seconds. */
 const ANSWER_MS = 60_000;
+/** How long the whole answer to a sign-in may take: whoever waits for the token waits for it. */
+const SIGN_IN_MS = 90_000;
 /** Connections for stopping statements, apart from those reading results. */
 const CONTROL_CONNECTIONS = 2;
 /** The most of a small answer (a token, the links to a result) that is read. */
@@ -293,7 +295,7 @@ export class Workspace {
     const answer = await this.#send(
       { method: "POST", path: "/oidc/v1/token" },
       Buffer.from(`grant_type=client_credentials&scope=${SCOPE}`, "utf8"),
-      undefined,
+      AbortSignal.timeout(SIGN_IN_MS),
       {
         Accept: "application/json",
         Authorization: `Basic ${basic.toString("base64")}`,

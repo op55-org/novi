@@ -42,6 +42,8 @@ const LONGEST_STOP_POLL_MS = 2000;
 
 /** A link that expires sooner than this is asked for anew before it is used. */
 const LINK_MARGIN_MS = 30_000;
+/** How long storage that is too busy is given before it is asked again. */
+const BUSY_STORAGE_MS = 1000;
 
 const LOST =
   "Databricks did not answer the request that started this query, so Novi does not know its ID and could not stop it. The warehouse's own time limit for a statement ends it.";
@@ -238,15 +240,13 @@ export class ServiceStatement {
         }
         return;
       } catch (error) {
+        const refusal = error instanceof RefusedRequest ? error : null;
         // Refused, or never reached: nothing runs. A connection that broke after the statement was
         // sent, or a server in between that failed, does not say.
         this.#sent =
-          error instanceof RefusedRequest
-            ? error.status >= 500 && error.status !== 503
-            : broken(error);
-        const busy = error instanceof RefusedRequest && error.status === 429;
-        if (!busy || attempt === START_TRIES) throw error;
-        await pause(error.waitMs ?? 1000 * 2 ** attempt, signal);
+          refusal === null ? broken(error) : refusal.status >= 500 && refusal.status !== 503;
+        if (refusal?.status !== 429 || attempt === START_TRIES) throw error;
+        await pause(refusal.waitMs ?? 1000 * 2 ** attempt, signal);
       }
     }
   }
@@ -290,11 +290,18 @@ export class ServiceStatement {
    * (epoch milliseconds) where it did not. One whose start is still on its
    * way is stopped once it is answered.
    */
-  stop(until: number): Promise<StopOutcome> {
-    const late = waitedOut(until, CONFIRMED).then(() =>
+  async stop(until: number): Promise<StopOutcome> {
+    const settled = new AbortController();
+    const late = pause(Math.max(0, until - Date.now()), settled.signal).then(() =>
       unconfirmed(this.#id === null ? LOST : NOT_STOPPED),
     );
-    return Promise.race([this.#halt(until), late]);
+    // Its wait is given up once the statement has stopped.
+    late.catch(() => undefined);
+    try {
+      return await Promise.race([this.#halt(until), late]);
+    } finally {
+      settled.abort();
+    }
   }
 
   async #halt(until: number): Promise<StopOutcome> {
@@ -481,8 +488,10 @@ export class Result {
       try {
         body = await workspace.storage(link.url, signal);
       } catch (error) {
-        // An expired link is refused in each cloud's own way: a new one is asked for, once.
-        if (again || !(error instanceof StorageRefused) || error.status >= 500) throw error;
+        // An expired link is refused in each cloud's own way, and storage too busy answers later:
+        // a new link is asked for, once.
+        if (again || !(error instanceof StorageRefused)) throw error;
+        if (error.status >= 500) await pause(BUSY_STORAGE_MS, signal);
         continue;
       }
       const rows = new JsonRows(body, "data_array", room);

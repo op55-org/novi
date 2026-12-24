@@ -67,7 +67,8 @@ export type SignIn = "token" | "principal";
 
 const BUSY =
   "Databricks is too busy to take this query: it has as many requests, or queries waiting for the warehouse, as it allows. Try again in a moment.";
-const AWAY = "This Databricks workspace is not available at the moment. Try again in a few minutes.";
+const AWAY =
+  "This Databricks workspace is not available at the moment. Try again in a few minutes.";
 
 /** The service's codes for a workspace that answers later. */
 const AWAY_CODES = new Set([
