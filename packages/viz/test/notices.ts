@@ -571,6 +571,13 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { goal: -1 },
   },
   {
+    source: "The goal was set for {column}; it is drawn for {instead}.",
+    where: "beside",
+    type: "bar",
+    result: () => fixtures.revenueByMonth(),
+    settings: { y: ["sum_total"], goal: 500_000, goalFor: "count" },
+  },
+  {
     source: "{setting} could not be used as saved; “{option}” is shown.",
     where: "beside",
     type: "bar",

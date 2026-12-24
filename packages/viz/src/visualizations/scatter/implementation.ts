@@ -210,7 +210,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
       settings: {
         ...common,
         ...axes,
-        ...readGoal(reader),
+        ...readGoal(reader, y === null ? [] : [y]),
         x,
         y,
         size,

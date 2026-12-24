@@ -4884,9 +4884,9 @@ says how.
   goal's measure is chosen. A goal is one
   measure's (`goalFor`; the first where none is stored) and reads on
   that measure's axis, whichever it is, written as that axis writes its
-  values. A stored measure the chart no longer draws stays stored and is
-  said (`unfit`), and the goal is the first measure's until the person
-  chooses. Where measures always share one axis (bars, areas, a chart
+  values. One set for a measure the chart does not draw stays stored: it
+  is drawn for the first, a notice names both, and it is drawn for its
+  own again once the chart draws that. Where measures always share one axis (bars, areas, a chart
   split by a grouping) there is no measure to choose and the goal is
   that axis'. Each linear scale runs through zero on a chart with
   several axes. Only the left can be logarithmic or have set ends

@@ -343,7 +343,7 @@ export function resolveCartesian(
   const settings: CartesianSettings = {
     ...common,
     ...axes,
-    ...readGoal(reader, separate ? yDrawn : []),
+    ...readGoal(reader, yDrawn, separate),
     x,
     y: yDrawn,
     series,

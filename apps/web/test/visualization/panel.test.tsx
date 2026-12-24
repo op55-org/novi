@@ -192,20 +192,22 @@ describe("the panel's fields", () => {
     );
     unmount();
 
-    // One measure: the goal is its own, whatever was stored.
+    // One measure: there is no choice to make, and what the goal was set for is said.
     const one = renderWithRegistry(
       <Kept start={{ y: ["sum_total"], goal: 500, goalFor: "count" }} />,
     );
     await screen.findByLabelText("Goal label");
     expect(screen.queryByLabelText(/^Goal for/)).toBeNull();
-    expect(screen.queryByRole("note")).toBeNull();
+    expect((await screen.findByRole("note")).textContent).toContain(
+      "The goal was set for Count; it is drawn for Sum of Total.",
+    );
     one.unmount();
 
     // A measure the chart no longer draws: said, shown as the first, and left stored.
     const gone = { y: ["sum_total", "count"], goal: 500, goalFor: "avg_total" };
     renderWithRegistry(<Kept start={gone} />);
     expect((await screen.findByRole("note")).textContent).toContain(
-      "Goal for: Average of Total can no longer be used there.",
+      "The goal was set for Average of Total; it is drawn for Sum of Total.",
     );
     expect((await screen.findByLabelText("Goal for, changed")).textContent).toContain(
       "Sum of Total",

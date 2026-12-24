@@ -160,6 +160,8 @@ export interface SettingIssue {
   message: string;
   /** Values of the message's placeholders, other than `{column}`. */
   values?: MessageValues | undefined;
+  /** More columns it names, by placeholder: each is written as `column` is. */
+  columns?: Readonly<Record<string, string>> | undefined;
   /**
    * Where `unfit` because a picker apart from this one holds the column
    * (`ColumnControl.apartFrom`): that picker's key.

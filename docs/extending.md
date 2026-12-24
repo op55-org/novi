@@ -195,7 +195,7 @@ const panel: SettingsPanel = {
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
 | `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
-| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. |
+| `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. `resolve` reads it with `reader.member` (below). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
 | `bands` | A list of `{ to, color }`: a gauge's bands. |
@@ -237,6 +237,42 @@ column would draw something it was not saved as: the page says which and
 offers to choose again. Where it was one of a list that keeps the rest
 (`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
 title, description, and per-column settings every visualization has.
+
+**A choice among the columns another picker holds** is a `member`
+control and one call in `resolve`. A goal, for one of a chart's measures:
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+{
+  kind: "member" as const,
+  key: "goalFor",
+  label: "Goal for",
+  of: measures,
+  visibleWhen: { key: "goal", set: true as const },
+},
+```
+
+<!-- held by packages/viz/src/settings.ts -->
+```ts
+const goalFor = reader.member(
+  "goalFor",
+  measures,
+  goal !== null,
+  "The goal was set for {column}; it is drawn for {instead}.",
+);
+```
+
+| Argument | Is |
+| --- | --- |
+| `key` | The control's key. |
+| `names` | The columns the picker resolved to, in its order (its `of` in the control is that picker's key). |
+| `used` | Whether the chart reads the choice as the other settings stand: here, only with a goal set. A stored column the picker does not hold is said only where this is true, since nothing is then read for another column. |
+| `says` | Optional: what is said of it, in English, with the stored column as `{column}` and the one read as `{instead}`. Left out, the panel's own words say the column can no longer be used there. |
+
+It returns the stored column while the picker holds it, else the first,
+or null where the picker holds none. What is stored stays stored, so the
+choice holds again once the picker holds its column. Name the columns to
+people with `measureNames`, which tells those of one name apart.
 
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for

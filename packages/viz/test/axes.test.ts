@@ -354,7 +354,7 @@ describe("a measure on its own axis", () => {
     reads: [measure: string | null, axis: "left" | "right" | "Conversion"];
     /** The goal as the picture's description writes it. */
     written: string;
-    /** The stored measure the chart no longer draws, where that is said. */
+    /** Said where the goal was set for a measure the chart does not draw. */
     said?: string;
   }[] = [
     {
@@ -371,6 +371,7 @@ describe("a measure on its own axis", () => {
       goalFor: "orders",
       reads: ["revenue", "left"],
       written: "600,000",
+      said: "The goal was set for Orders; it is drawn for Revenue.",
     },
     {
       name: "two, unset",
@@ -447,7 +448,7 @@ describe("a measure on its own axis", () => {
       goalFor: "orders",
       reads: ["revenue", "left"],
       written: "350",
-      said: "Goal for: Orders can no longer be used there.",
+      said: "The goal was set for Orders; it is drawn for Revenue.",
     },
     {
       name: "a measure the results no longer have",
@@ -456,7 +457,7 @@ describe("a measure on its own axis", () => {
       goalFor: "items",
       reads: ["revenue", "left"],
       written: "350",
-      said: "Goal for: items can no longer be used there.",
+      said: "The goal was set for items; it is drawn for Revenue.",
     },
     {
       name: "bars share one axis",

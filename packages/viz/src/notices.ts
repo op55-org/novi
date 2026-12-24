@@ -5,9 +5,10 @@ import {
   SERIES_SETTINGS_KEY,
   someRowsOf,
 } from "@novi/core";
-import { columnNamed, type VizColumn } from "./columns.ts";
+import { columnNamed, isMeasure, type VizColumn } from "./columns.ts";
 import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from "./contracts.ts";
 import { DRAWN_OTHERWISE } from "./issues.ts";
+import { measureNames } from "./names.ts";
 import { pairName, pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
 import { ownValue } from "./records.ts";
@@ -53,7 +54,7 @@ export function writeSettingIssues(
 ): SettingIssue[] {
   return issues.map((issue) => {
     const { source, values } = wordsOf(issue, context);
-    const { values: _values, ...rest } = issue;
+    const { values: _values, columns: _columns, ...rest } = issue;
     return { ...rest, source, message: context.say(source, values) };
   });
 }
@@ -100,15 +101,35 @@ function wordsOf(
       if (control === undefined) return { source: UNNAMED, values: {} };
       return instead(control, setting, issue.shown, context);
   }
+  const named = Object.entries({
+    ...issue.columns,
+    ...(column !== undefined ? { column } : {}),
+  });
+  // Where it names several, namesakes are told apart, as the chart's measures are.
+  const names =
+    named.length < 2
+      ? undefined
+      : measureNames(
+          [
+            ...new Set([
+              ...context.columns.filter(isMeasure).map((each) => each.name),
+              ...named.map(([, name]) => name),
+            ]),
+          ],
+          (name) => nameOf(context, name),
+        );
   return {
     source: issue.message,
     values: {
       ...(control !== undefined ? { setting } : {}),
       ...issue.values,
-      ...(column !== undefined ? { column: nameOf(context, column) } : {}),
+      ...Object.fromEntries(
+        named.map(([key, name]) => [key, names?.get(name) ?? nameOf(context, name)]),
+      ),
     },
   };
 }
+
 /** A stored value of the wrong kind: the setting's label, and what is shown in its place. */
 function instead(
   control: PanelControl,

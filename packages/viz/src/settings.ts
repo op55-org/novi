@@ -166,15 +166,19 @@ export class SettingsReader {
    * (`MemberControl`): the stored one while the picker holds it, else the
    * first, or null where it holds none. A stored name it no longer holds
    * is said where `used`, since what was set for that column is then read
-   * for another; where nothing reads the setting it is passed over.
+   * for another; where nothing reads the setting it is passed over. `says`
+   * is what is said, in English, naming the stored column (`{column}`) and
+   * the one read (`{instead}`).
    */
-  member(key: string, names: readonly string[], used: boolean): string | null {
+  member(key: string, names: readonly string[], used: boolean, says?: string): string | null {
     const value = this.stored[key];
     const first = names[0] ?? null;
     if (value === undefined || value === null) return first;
     if (typeof value !== "string") return this.wrong(key, first);
     if (names.includes(value)) return value;
-    if (used) this.unfit(key, value);
+    if (used && first !== null && says !== undefined) {
+      this.issues.push({ key, column: value, columns: { instead: first }, message: says });
+    } else if (used) this.unfit(key, value);
     return first;
   }
 
@@ -442,18 +446,25 @@ export interface GoalSettings {
 }
 
 /**
- * A chart's goal. `apart` are its measures where they can read on
- * different axes, in the chart's order, and none where they cannot: the
- * goal is then for no one of them.
+ * A chart's goal. `measures` are the chart's, in its order, and `apart`
+ * says whether they can read on different axes; where they cannot, the
+ * goal is for no one of them. A goal set for a measure the chart does not
+ * draw is said to be drawn for another, on every chart: it stays set for
+ * that measure, and is drawn for it again once the chart draws it.
  */
-export function readGoal(reader: SettingsReader, apart: readonly string[] = []): GoalSettings {
+export function readGoal(
+  reader: SettingsReader,
+  measures: readonly string[],
+  apart = false,
+): GoalSettings {
   const goal = reader.number("goal", null);
-  return {
-    goal,
-    goalLabel: reader.text("goalLabel", "Goal"),
-    // With one measure the goal is its own, whatever is stored.
-    goalFor: reader.member("goalFor", apart, goal !== null && apart.length > 1),
-  };
+  const goalFor = reader.member(
+    "goalFor",
+    measures,
+    goal !== null,
+    "The goal was set for {column}; it is drawn for {instead}.",
+  );
+  return { goal, goalLabel: reader.text("goalLabel", "Goal"), goalFor: apart ? goalFor : null };
 }
 
 // Shared panel sections.
