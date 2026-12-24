@@ -36,6 +36,7 @@ import {
   type TableMetadata,
   targetKey,
 } from "@novi/core";
+import { requiredMetadata, withQuestions } from "@novi/query";
 import type { FixtureRow, FixtureTarget, WindowsFixture } from "@novi/viz/fixtures";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { render } from "@testing-library/react";
@@ -333,6 +334,8 @@ export class FakeDashboardApi {
   copies = new Map<string, Dashboard>();
   /** One older dashboard, with the cards this person may still read. */
   past: Dashboard | null = null;
+  /** The dashboard's own questions the person may not see, by id: their cards are unavailable. */
+  unseenOwn = new Set<string>();
   /** How many questions are built on each question, by id; none when absent. */
   dependents = new Map<string, number>();
   /**
@@ -973,7 +976,7 @@ export class FakeDashboardApi {
       return this.save(parsed.data);
     }
     if (route === `GET /api/v1/dashboards/${DASHBOARD_ID}`) {
-      return this.refuseDashboard ?? ok(this.board);
+      return this.refuseDashboard ?? this.answered();
     }
     const copy = /^GET \/api\/v1\/dashboards\/([^/]+)$/.exec(route);
     if (copy?.[1] && this.copies.has(copy[1])) return ok(this.copies.get(copy[1]));
@@ -1141,7 +1144,7 @@ export class FakeDashboardApi {
         audience: to.audience,
         revision: this.board.revision + 1,
       };
-      return ok(this.board);
+      return this.answered();
     }
     const draft = /^GET \/api\/v1\/drafts\/([^/]+)$/.exec(route);
     if (draft?.[1]) {
@@ -1160,7 +1163,7 @@ export class FakeDashboardApi {
       const refused = this.placeRefused(sent.collectionId);
       if (refused) return answerOf(refused);
       this.board = dashboard({ ...sent, description: sent.description ?? null });
-      return ok(this.board);
+      return this.answered();
     }
     if (route === `PUT /api/v1/dashboards/${DASHBOARD_ID}`) {
       const sent = heldTo(dashboardRoutes.save, body);
@@ -1255,7 +1258,33 @@ export class FakeDashboardApi {
     const refused = this.placeChangeRefused(sent.revision, action);
     if (refused) return answerOf(refused);
     this.board = { ...this.board, ...change, revision: this.board.revision + 1 };
-    return ok(this.board);
+    return this.answered();
+  }
+
+  /** The dashboard as it answers the person, who is told how much a copy leaves out. */
+  private answered(): Answer {
+    const { board } = this;
+    return ok({ ...board, copyLeavesOut: board.archived ? 0 : this.notInCopy(board).length });
+  }
+
+  /**
+   * The cards a copy leaves out, as the server decides it: those of the
+   * dashboard's own questions the person may not see, or that are built on
+   * a question of a dashboard that is not in the copy.
+   */
+  private notInCopy(board: Dashboard): Card[] {
+    const held = new Map(board.questions.map((each) => [each.id, each.query]));
+    const missing = (each: string) =>
+      !held.has(each) &&
+      (this.unseenOwn.has(each) || (this.questions.get(each)?.dashboardId ?? null) !== null);
+    let before: number;
+    do {
+      before = held.size;
+      for (const [each, query] of held) {
+        if (requiredMetadata(query).questions.some(missing)) held.delete(each);
+      }
+    } while (held.size < before);
+    return board.cards.filter((card) => card.kind === "question" && missing(card.questionId));
   }
 
   /** Someone else's save, there before what the person sends. */
@@ -1267,8 +1296,8 @@ export class FakeDashboardApi {
   /**
    * A copy of the dashboard as saved, as the server makes it: refused in
    * its order, all else copied under new ids, its own questions with it and
-   * a card of any other question still showing that one. A card of one of its
-   * own that the person may not see is left out, and counted.
+   * a card of any other question still showing that one. What the server
+   * would leave out (`notInCopy`) is left out, and counted.
    */
   private copy(body: Record<string, unknown>): Answer {
     const sent = heldTo(dashboardRoutes.copy, body);
@@ -1286,15 +1315,18 @@ export class FakeDashboardApi {
     const refused = this.placeRefused(collectionId);
     if (refused) return refuse(refused.status, refused.code, refused.message, { collectionId });
     const copyId = id();
-    const cards = board.cards.filter(
-      (card) =>
-        card.kind !== "question" || card.question.available || !card.question.ownedByDashboard,
-    );
-    const renamed = new Map(
-      [...board.tabs, ...board.questions].map((each) => [each.id, id()] as const),
-    );
+    const out = new Set(this.notInCopy(board));
+    const cards = board.cards.filter((card) => !out.has(card));
+    const left = new Set([...out].map((card) => card.kind === "question" && card.questionId));
+    const own = board.questions.filter((each) => !left.has(each.id));
+    const renamed = new Map([...board.tabs, ...own].map((each) => [each.id, id()] as const));
     const now = (old: string) => renamed.get(old) ?? old;
-    const questions = board.questions.map((each) => ({ ...each, id: now(each.id), revision: 1 }));
+    const questions = own.map((each) => ({
+      ...each,
+      id: now(each.id),
+      query: withQuestions(each.query, renamed),
+      revision: 1,
+    }));
     for (const each of questions)
       this.questions.set(each.id, { ...ownedQuestion(each, 1), dashboardId: copyId });
     const copied = dashboard({
@@ -1315,7 +1347,7 @@ export class FakeDashboardApi {
       actions: dashboard().actions,
     });
     this.copies.set(copyId, copied);
-    return ok({ dashboard: copied, leftOut: board.cards.length - cards.length });
+    return ok({ dashboard: copied, leftOut: out.size });
   }
 
   /** Why the person may not make something in a collection; null when they may. */
@@ -1508,7 +1540,7 @@ export class FakeDashboardApi {
       }),
       revision: creatingIn ? 1 : this.board.revision + 1,
     };
-    return ok(this.board);
+    return this.answered();
   }
 
   /**

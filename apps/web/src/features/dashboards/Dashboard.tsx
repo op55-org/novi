@@ -276,7 +276,7 @@ type Finished =
 
 interface DashboardViewProps {
   dashboard: DashboardRead &
-    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
+    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived" | "copyLeavesOut"> & {
       actions: Pick<Dashboard["actions"], "edit" | "move" | "trash" | "restore">;
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */

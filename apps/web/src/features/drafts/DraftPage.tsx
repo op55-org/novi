@@ -282,6 +282,7 @@ function NewEditor({ id, collectionId, edit }: { id: string; collectionId: strin
         archived: false,
         actions: { edit: true, move: false, trash: false, restore: false },
         audience: { kind: "groups", groups: [], more: 0 },
+        copyLeavesOut: 0,
       }}
     />
   );

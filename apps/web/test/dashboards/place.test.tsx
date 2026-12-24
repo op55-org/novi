@@ -1,11 +1,11 @@
-import type { CollectionNode, Dashboard } from "@novi/core";
+import type { CollectionNode, Dashboard, OwnedQuestion } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DASHBOARD_ID, dashboard, questionCard } from "./fixtures.ts";
-import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
+import { DASHBOARD_ID, dashboard, id, questionCard } from "./fixtures.ts";
+import { FakeDashboardApi, openDashboard, ownedQuestion, QUESTIONS, shownOf } from "./harness.tsx";
 
 /**
  * What a dashboard's page does with the whole dashboard, as its row in its
@@ -30,7 +30,7 @@ const place = (id: string, name: string): CollectionNode => ({
   audience: { kind: "everyone" },
 });
 
-function shop(changes: Partial<Dashboard> = {}) {
+function shop(changes: Partial<Dashboard> = {}, prepare?: (api: FakeDashboardApi) => void) {
   const api = new FakeDashboardApi();
   api.collections = [...api.collections, place(TEAM, "Team"), place(OLD, "Old")];
   const { question } = QUESTIONS.orders;
@@ -41,6 +41,7 @@ function shop(changes: Partial<Dashboard> = {}) {
     ],
     ...changes,
   });
+  prepare?.(api);
   const app = openDashboard(api);
   const user = userEvent.setup();
   return { api, app, user };
@@ -215,12 +216,12 @@ describe("Make a copy", () => {
     expect([...api.copies.values()]).toMatchObject([{ name: "Mine", cards: [] }]);
   });
 
-  /** A card of a question the person may not see: the dashboard's own, or one in a collection. */
-  const unseen = (y: number, own: boolean) =>
-    questionCard(
-      { available: false, ...(own ? { ownedByDashboard: true as const } : {}) },
-      { x: 0, y, w: 8, h: 4 },
-    );
+  const PAY = "0193b000-0000-7000-8000-0000000f0011";
+  const BONUS = "0193b000-0000-7000-8000-0000000f0012";
+  /** A card of a question the person may not see. */
+  const unseen = (y: number, questionId?: string) =>
+    questionCard({ available: false }, { x: 0, y, w: 8, h: 4 }, questionId ? { questionId } : {});
+  /** One they may see, two of the dashboard's own that they may not, and one in a collection. */
   const withUnseen = () => {
     const { question } = QUESTIONS.orders;
     const seen = questionCard(
@@ -228,8 +229,18 @@ describe("Make a copy", () => {
       { x: 0, y: 0, w: 8, h: 4 },
       { questionId: question.id },
     );
-    return shop({ cards: [seen, unseen(4, true), unseen(8, true), unseen(12, false)] });
+    return shop({ cards: [seen, unseen(4, PAY), unseen(8, BONUS), unseen(12)] }, (api) => {
+      api.unseenOwn = new Set([PAY, BONUS]);
+    });
   };
+  const will = (count: 1 | 2) =>
+    count === 1
+      ? "1 card will not be copied: you can't see it, or it is built on a question that is not copied."
+      : "2 cards will not be copied: you can't see them, or they are built on a question that is not copied.";
+  const were = (count: 1 | 2) =>
+    count === 1
+      ? "1 card was not copied: you can't see it, or it is built on a question that was not copied."
+      : "2 cards were not copied: you can't see them, or they are built on a question that was not copied.";
 
   it("says how many cards it leaves out, before it is made and after", async () => {
     const { api, user } = withUnseen();
@@ -237,11 +248,11 @@ describe("Make a copy", () => {
     // The dialog is described by it, so it is read out with its title.
     const dialog = await screen.findByRole("dialog", {
       name: "Copy “Shop overview”",
-      description: "2 cards you can't see will not be copied.",
+      description: will(2),
     });
     await user.click(within(dialog).getByRole("button", { name: "Make a copy" }));
     await screen.findByRole("heading", { level: 1, name: "Shop overview (copy)" });
-    expect(await screen.findByText("2 cards you can't see were not copied.")).toBeDefined();
+    expect(await screen.findByText(were(2))).toBeDefined();
     // The card of a question in a collection is there, and still not theirs to see.
     const [copy] = api.copies.values();
     expect(copy?.cards).toMatchObject([
@@ -250,25 +261,77 @@ describe("Make a copy", () => {
     ]);
   });
 
+  it("counts one they may see that is built on one in the trash, and what is built on it", async () => {
+    const { question } = QUESTIONS.orders;
+    const own = (name: string, on?: string): OwnedQuestion => ({
+      id: id(),
+      name,
+      description: null,
+      query:
+        on === undefined
+          ? question.query
+          : {
+              type: "structured",
+              version: 1,
+              datasourceId: question.datasourceId,
+              source: { type: "question", questionId: on },
+              stages: [{}],
+            },
+      visualization: question.visualization,
+      revision: 1,
+    });
+    const gone = own("Every order");
+    const big = own("Big orders", gone.id);
+    const biggest = own("Biggest orders", big.id);
+    const whole = own("Orders here");
+    const saved = own("Orders, narrowed", question.id);
+    const questions = [big, biggest, whole, saved];
+    const { api, user } = shop(
+      {
+        questions,
+        cards: questions.map((each, at) =>
+          questionCard(
+            shownOf(ownedQuestion(each)),
+            { x: 0, y: at * 4, w: 8, h: 4 },
+            { questionId: each.id },
+          ),
+        ),
+      },
+      (made) => {
+        made.questions.set(gone.id, { ...ownedQuestion(gone), archived: true });
+        for (const each of questions) made.questions.set(each.id, ownedQuestion(each));
+      },
+    );
+    await choose(user, "Make a copy");
+    const dialog = await dialogOf();
+    expect(dialog.getByText(will(2))).toBeDefined();
+    await user.click(dialog.getByRole("button", { name: "Make a copy" }));
+    expect(await screen.findByText(were(2))).toBeDefined();
+    // One built on a question in a collection comes along, still built on that one.
+    const [copy] = api.copies.values();
+    expect(copy?.questions.map((each) => each.name)).toEqual(["Orders here", "Orders, narrowed"]);
+    expect(copy?.questions[1]?.query).toEqual(saved.query);
+  });
+
   it("says what the server left out where that changed since the page was read", async () => {
     const { api, user } = withUnseen();
     await choose(user, "Make a copy");
     const dialog = await dialogOf();
-    expect(dialog.getByText("2 cards you can't see will not be copied.")).toBeDefined();
+    expect(dialog.getByText(will(2))).toBeDefined();
     // Someone gave them access to one of the two.
-    api.board = { ...api.board, cards: api.board.cards.filter((card) => card.y !== 8) };
+    api.unseenOwn.delete(BONUS);
     await user.click(dialog.getByRole("button", { name: "Make a copy" }));
-    expect(await screen.findByText("1 card you can't see was not copied.")).toBeDefined();
+    expect(await screen.findByText(were(1))).toBeDefined();
   });
 
   it("counts them again when someone else saved it first", async () => {
     const { api, user } = withUnseen();
     await choose(user, "Make a copy");
     const dialog = await dialogOf();
-    api.theirs = { ...api.board, cards: [unseen(0, true)], revision: 2 };
+    api.theirs = { ...api.board, cards: [unseen(0, PAY)], revision: 2 };
     await user.click(dialog.getByRole("button", { name: "Make a copy" }));
     expect(await dialog.findByText(STALE)).toBeDefined();
-    expect(await dialog.findByText("1 card you can't see will not be copied.")).toBeDefined();
+    expect(await dialog.findByText(will(1))).toBeDefined();
   });
 
   it("says the copy was made to someone who left the page, and moves nothing", async () => {
@@ -281,7 +344,7 @@ describe("Make a copy", () => {
     await act(() => app.router.navigate({ to: "/collection/$id", params: { id: TEAM } }));
     api.savesGate.release();
     expect(await screen.findByText("Created “Shop overview (copy)”")).toBeDefined();
-    expect(screen.getByText("2 cards you can't see were not copied.")).toBeDefined();
+    expect(screen.getByText(were(2))).toBeDefined();
     await settle();
     expect(app.router.state.location.pathname).toBe(`/collection/${TEAM}`);
   });

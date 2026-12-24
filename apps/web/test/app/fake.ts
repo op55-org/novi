@@ -552,6 +552,7 @@ export class FakeBrowserNovi {
       updatedAt: NOW,
       actions: this.thingActions(personId, row),
       audience: this.audience(row.collectionId),
+      copyLeavesOut: 0,
     };
   }
 

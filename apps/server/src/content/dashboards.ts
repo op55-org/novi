@@ -24,7 +24,8 @@ import {
   type QueryColumn,
   targetKey,
 } from "@novi/core";
-import { and, asc, eq, isNull, sql } from "drizzle-orm";
+import { requiredMetadata } from "@novi/query";
+import { and, asc, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   actionsOf,
   type ContentAction,
@@ -176,8 +177,8 @@ interface CardQuestions {
    * must be allowed to see a question, so a save may give it as the reason.
    */
   trashed: Map<string, string>;
-  /** Those the subject may not see that belong to a dashboard: the one whose cards show them. */
-  unseenOwn: Set<string>;
+  /** Those that belong to a dashboard, seen or not: the one whose cards show them. */
+  own: Set<string>;
 }
 
 /**
@@ -195,8 +196,8 @@ export async function cardQuestions(
   const visible = new Map<string, Shown>();
   const unavailable = new Map<string, string>();
   const trashed = new Map<string, string>();
-  const unseenOwn = new Set<string>();
-  if (ids.length === 0) return { visible, unavailable, trashed, unseenOwn };
+  const own = new Set<string>();
+  if (ids.length === 0) return { visible, unavailable, trashed, own };
   const wanted = [...new Set(ids)];
   let rows: QuestionRow[];
   try {
@@ -223,10 +224,8 @@ export async function cardQuestions(
   }
   const owners = await ownerDashboards(services.db, rows);
   for (const row of rows) {
-    if (!(await canSeeQuestion(services, checker, row))) {
-      if (row.dashboardId !== null) unseenOwn.add(row.id);
-      continue;
-    }
+    if (row.dashboardId !== null) own.add(row.id);
+    if (!(await canSeeQuestion(services, checker, row))) continue;
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
     if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
@@ -236,7 +235,45 @@ export async function cardQuestions(
     }
     visible.set(row.id, { row, canEdit: (await checker.questionContentLevel(row)) === "edit" });
   }
-  return { visible, unavailable, trashed, unseenOwn };
+  return { visible, unavailable, trashed, own };
+}
+
+/**
+ * Of the questions that belong to a dashboard and that a person may see
+ * (`seen`), those a copy they make of it holds: every one but those built,
+ * at any depth, on a question of a dashboard that is not in the copy. It
+ * may be one of this dashboard's that they may not see or that is in the
+ * trash, or another dashboard's.
+ *
+ * So no question of a copy names a question of another dashboard: a copy is
+ * built on nothing of the one it was made from, and keeps no question there
+ * from being deleted. A question in a collection is named as it is, in
+ * whatever state.
+ */
+export async function questionsInCopy(
+  executor: Executor,
+  seen: readonly Pick<QuestionRow, "id" | "query">[],
+): Promise<Set<string>> {
+  const named = new Map(seen.map(({ id, query }) => [id, requiredMetadata(query).questions]));
+  const held = new Set(named.keys());
+  const others = [...new Set([...named.values()].flat())].filter((id) => !held.has(id));
+  if (others.length === 0) return held;
+  const belonging = await executor
+    .select({ id: questions.id })
+    .from(questions)
+    .where(and(inIds(questions.id, others), isNotNull(questions.dashboardId)));
+  const missing = new Set(belonging.map((question) => question.id));
+  // One left out leaves out what is built on it, until nothing more is.
+  let before: number;
+  do {
+    before = held.size;
+    for (const id of held) {
+      if (!named.get(id)?.some((each) => missing.has(each))) continue;
+      held.delete(id);
+      missing.add(id);
+    }
+  } while (held.size < before);
+  return held;
 }
 
 /** A question that belongs to a dashboard, in the shape the dashboard's document reads and saves. */
@@ -283,7 +320,6 @@ function describeCard(
     const unavailable: CardQuestion = {
       available: false,
       ...(why ? { message: why } : {}),
-      ...(shown.unseenOwn.has(card.questionId ?? "") ? { ownedByDashboard: true } : {}),
     };
     return {
       ...layout,
@@ -450,6 +486,13 @@ export async function describeDashboard(
     cards.flatMap((card) => (card.questionId ? [card.questionId] : [])),
   );
   const owned = [...shown.visible.values()].filter((each) => each.row.dashboardId === row.id);
+  const inCopy = await questionsInCopy(
+    services.db,
+    owned.map((each) => each.row),
+  );
+  const notInCopy = cards.filter(
+    ({ questionId }) => questionId !== null && shown.own.has(questionId) && !inCopy.has(questionId),
+  );
   // Each question shown is opened by who can open what is in its collection; the dashboard's
   // own, by who can open the dashboard.
   const placeOf = (question: QuestionRow) =>
@@ -491,6 +534,7 @@ export async function describeDashboard(
     updatedAt: row.updatedAt.toISOString(),
     actions: actionsOf(facts),
     audience: byPlace.get(row.collectionId) ?? nobody,
+    copyLeavesOut: isTrashed(facts.trash) ? 0 : notInCopy.length,
   };
 }
 

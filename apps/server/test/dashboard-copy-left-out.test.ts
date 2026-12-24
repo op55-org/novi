@@ -16,8 +16,10 @@ import {
   questionRoutes,
   ROOT_COLLECTION_ID,
   runRoutes,
+  type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
+import { requiredMetadata } from "@novi/query";
 import { and, eq, isNotNull, isNull, notExists } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, dashboardCards, questions } from "../src/db/schema.ts";
@@ -28,29 +30,37 @@ import { changePerson, makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
- * A copy of a dashboard holds what its copier may see. The dashboard is in
+ * A copy of a dashboard holds what its copier may see, and names nothing of
+ * another dashboard. The dashboard is in
  * the Board room, which Readers may see and few others; a copy goes on the
  * Open desk, which Readers may change and everyone may see. A question of
  * the dashboard's own that its copier may not run would be opened there to
  * people who may read its data and could not open the Board room: two people
- * who each lack one half would get the whole.
+ * who each lack one half would get the whole. One built on a question that
+ * is not in the copy, the first dashboard's in the trash among them, would
+ * tie the copy to a dashboard its readers may not know of, and keep that
+ * question from being deleted.
  */
 
 type Copier = "rita" | "sam" | "una" | "admin";
-type Own = "Orders here" | "Pay" | "High pay" | "In SQL";
+type Own = "Orders here" | "Orders, narrowed" | "Pay" | "High pay" | "Top pay" | "In SQL";
+/** A dashboard of its own questions: as made, or with the card of "Pay" taken off it since. */
+type State = "as made" | "without Pay";
 
-const EVERY: Own[] = ["High pay", "In SQL", "Orders here", "Pay"];
+const EVERY: Own[] = ["High pay", "In SQL", "Orders here", "Orders, narrowed", "Pay", "Top pay"];
 
 let world: World;
 let desk = "";
 let payroll = "";
+/** The dashboard copied, in each state, and the ids of the questions it was made with. */
+let boards: Record<State, { dashboard: Dashboard; ids: Map<Own, string> }>;
+/** It as made. */
 let original: Dashboard;
 /** Who copies. */
 let copiers: Record<Copier, TestClient>;
 /** May see all of the data, and not the Board room. */
 let pat: TestClient;
-const ids = new Map<Own, string>();
-const tabs = { orders: newId(), pay: newId() };
+let ids: Map<Own, string>;
 
 beforeAll(async () => {
   world = await buildWorld({ rows: true });
@@ -109,12 +119,32 @@ beforeAll(async () => {
     },
   });
 
+  boards = { "as made": await boardPack(room), "without Pay": await boardPack(room) };
+  ({ dashboard: original, ids } = boards["as made"]);
+  const narrowed = boards["without Pay"];
+  const pay = narrowed.ids.get("Pay");
+  const document = documentOf(narrowed.dashboard);
+  narrowed.dashboard = await admin.ok(dashboardRoutes.save, {
+    params: { id: narrowed.dashboard.id },
+    body: {
+      ...document,
+      cards: document.cards.filter((card) => card.kind !== "question" || card.questionId !== pay),
+      questions: document.questions?.filter((question) => question.id !== pay),
+    },
+  });
+});
+afterAll(() => world?.server.stop());
+
+/** Makes the dashboard to copy: a text, a question in a collection, and questions of its own. */
+async function boardPack(collectionId: string) {
+  const { admin, ids: known } = world;
   const box = { x: 12, w: 6, h: 4 };
+  const tabs = { orders: newId(), pay: newId() };
   const made = await admin.ok(dashboardRoutes.create, {
     body: {
       name: "Board pack",
       description: null,
-      collectionId: room,
+      collectionId,
       parameters: [
         { id: "region", name: "Region", slug: "region", type: "text" },
         { id: "amount", name: "Amount", slug: "amount", type: "number" },
@@ -137,6 +167,7 @@ beforeAll(async () => {
       ],
     },
   });
+  const board = { dashboard: made, ids: new Map<Own, string>() };
   const add = async (name: Own, query: Query, parameterId?: string, column = "region") => {
     const { id, dashboard } = await addOwnedQuestion(admin, made.id, {
       name,
@@ -149,20 +180,26 @@ beforeAll(async () => {
             ],
           }),
     });
-    ids.set(name, id);
-    original = dashboard;
+    board.ids.set(name, id);
+    board.dashboard = dashboard;
     return id;
   };
   await add("Orders here", world.orders(), "region");
+  await add("Orders, narrowed", builtOn(known.ordersQuestion, { fields: [col("region")] }));
   const pay = await add("Pay", world.table("salaries"), "amount", "amount");
-  await add("High pay", {
-    ...world.table("salaries"),
-    source: { type: "question", questionId: pay },
-    stages: [{ filters: [call(">", [col("amount"), lit(60_000)])] }],
-  });
+  const over = (least: number) => ({ filters: [call(">", [col("amount"), lit(least)])] });
+  const high = await add("High pay", builtOn(pay, over(60_000)));
+  await add("Top pay", builtOn(high, over(70_000)));
   await add("In SQL", world.native("select count(*) as n from public.orders"));
+  return board;
+}
+
+/** A query built on a question. */
+const builtOn = (questionId: string, stage: StructuredQuery["stages"][number]): Query => ({
+  ...world.table("orders"),
+  source: { type: "question", questionId },
+  stages: [stage],
 });
-afterAll(() => world?.server.stop());
 
 const copyBy = (who: Copier, seen: Dashboard = original) =>
   copiers[who].ok(dashboardRoutes.copy, {
@@ -181,27 +218,55 @@ const stored = (dashboardId: string) =>
     .where(eq(questions.dashboardId, dashboardId))
     .orderBy(questions.name);
 
+/**
+ * What a dashboard's own questions name that belongs to another dashboard:
+ * in the query, in the questions its row says it is built on (which keep one
+ * from being deleted), and in those its tables were worked out from.
+ */
+async function namedElsewhere(dashboardId: string): Promise<string[]> {
+  const every = await world.server.services.db
+    .select({ id: questions.id, dashboardId: questions.dashboardId })
+    .from(questions);
+  const elsewhere = new Set(
+    every.flatMap((row) =>
+      row.dashboardId !== null && row.dashboardId !== dashboardId ? [row.id] : [],
+    ),
+  );
+  return (await stored(dashboardId))
+    .flatMap((row) => [
+      ...requiredMetadata(row.query).questions,
+      ...(row.builtOn ?? []),
+      ...(row.readsBasis?.questions.map((read) => read.id) ?? []),
+    ])
+    .filter((id) => elsewhere.has(id));
+}
+
 describe("a copy holds what its copier may see", () => {
-  const table: { who: Copier; lacks: string; copied: Own[] }[] = [
-    { who: "rita", lacks: "salaries, so the whole source", copied: ["Orders here"] },
-    { who: "sam", lacks: "all but their region's orders", copied: ["Orders here"] },
-    { who: "una", lacks: "nothing", copied: EVERY },
-    { who: "admin", lacks: "nothing", copied: EVERY },
+  const orders: Own[] = ["Orders here", "Orders, narrowed"];
+  const table: { state: State; who: Copier; lacks: string; copied: Own[] }[] = [
+    { state: "as made", who: "rita", lacks: "salaries, so the whole source", copied: orders },
+    { state: "as made", who: "sam", lacks: "all but their region's orders", copied: orders },
+    { state: "as made", who: "una", lacks: "nothing", copied: EVERY },
+    { state: "as made", who: "admin", lacks: "nothing", copied: EVERY },
+    // "High pay" is built on one in the trash now, and "Top pay" on "High pay".
+    { state: "without Pay", who: "rita", lacks: "salaries", copied: orders },
+    { state: "without Pay", who: "sam", lacks: "all but orders", copied: orders },
+    { state: "without Pay", who: "una", lacks: "nothing", copied: ["In SQL", ...orders] },
+    { state: "without Pay", who: "admin", lacks: "nothing", copied: ["In SQL", ...orders] },
   ];
-  it.each(table)("copied by $who, who lacks $lacks", async ({ who, copied }) => {
+  it.each(table)("$state, copied by $who, who lacks $lacks", async ({ state, who, copied }) => {
     const { admin, server } = world;
-    const seen = await copiers[who].ok(dashboardRoutes.get, { params: { id: original.id } });
+    const first = boards[state];
+    const seen = await copiers[who].ok(dashboardRoutes.get, {
+      params: { id: first.dashboard.id },
+    });
     const { dashboard: copy, leftOut } = await copyBy(who, seen);
     const rows = await stored(copy.id);
-    expect(rows.map((row) => row.name)).toEqual(copied);
-    expect(leftOut).toBe(EVERY.length - copied.length);
-
-    // The page could say so before: it was told which cards are of the dashboard's own.
-    const told = seen.cards.filter(
-      (card) =>
-        card.kind === "question" && !card.question.available && card.question.ownedByDashboard,
-    );
-    expect(told).toHaveLength(leftOut);
+    expect(rows.map((row) => row.name).sort()).toEqual(copied);
+    const carded = state === "as made" ? EVERY.length : EVERY.length - 1;
+    expect(leftOut).toBe(carded - copied.length);
+    // The page could say so before, and a copy of the copy leaves out nothing.
+    expect([seen.copyLeavesOut, copy.copyLeavesOut]).toEqual([leftOut, 0]);
 
     // Nothing stands where a card was left out; what holds nothing of the data is all there.
     const whole = await admin.ok(dashboardRoutes.get, { params: { id: copy.id } });
@@ -213,17 +278,14 @@ describe("a copy holds what its copier may see", () => {
           : "unavailable";
     expect(whole.cards.map(shows).sort()).toEqual([...copied, "Salaries", "text"].sort());
     expect(whole.tabs.map((tab) => tab.name)).toEqual(["Orders", "People"]);
-    expect(whole.parameters).toEqual(original.parameters);
+    expect(whole.parameters).toEqual(first.dashboard.parameters);
     const wires = whole.cards.flatMap((card) => (card.kind === "question" ? card.wiring : []));
     expect(wires.map((wire) => wire.parameterId).sort()).toEqual(
       copied.includes("Pay") ? ["amount", "region"] : ["region"],
     );
-    // One built on another reads the copy of it, never a question of the dashboard copied.
-    const own = new Set(rows.map((row) => row.id));
-    for (const row of rows) for (const id of row.builtOn ?? []) expect(own.has(id)).toBe(true);
 
     // Someone who may see the data and not the Board room gets what the copier could show them.
-    for (const name of EVERY) expect(await opens(pat, ids.get(name) ?? ""), name).toBe(404);
+    for (const [name, id] of first.ids) expect(await opens(pat, id), name).toBe(404);
     for (const row of rows) expect(await opens(pat, row.id), row.name).toBe(200);
     const theirs = await pat.ok(dashboardRoutes.get, { params: { id: copy.id } });
     expect(theirs.questions.map((question) => question.name).sort()).toEqual(copied);
@@ -233,19 +295,24 @@ describe("a copy holds what its copier may see", () => {
       .select({ details: auditEvents.details })
       .from(auditEvents)
       .where(and(eq(auditEvents.entityId, copy.id), eq(auditEvents.action, "dashboard.create")));
-    expect(event?.details).toMatchObject({ copyOf: original.id, leftOut });
-    expect((event?.details as { questions: string[] }).questions.sort()).toEqual([...own].sort());
+    expect(event?.details).toMatchObject({ copyOf: first.dashboard.id, leftOut });
+    expect((event?.details as { questions: string[] }).questions.sort()).toEqual(
+      rows.map((row) => row.id).sort(),
+    );
     const record = JSON.stringify(event);
     for (const name of EVERY.filter((each) => !copied.includes(each))) {
       expect(record).not.toContain(name);
-      expect(record).not.toContain(ids.get(name));
+      expect(record).not.toContain(first.ids.get(name));
     }
+
+    // The rule: no question in a copy names a question of another dashboard.
+    expect(await namedElsewhere(copy.id)).toEqual([]);
   });
 
   it("shows each person their own rows, whatever policy its copier is under", async () => {
     const { admin } = world;
     const { dashboard: copy } = await copyBy("sam");
-    const [question] = await stored(copy.id);
+    const question = (await stored(copy.id)).find((row) => row.name === "Orders here");
     const rowsOf = async (client: TestClient) => {
       const events = await runEvents(client, runRoutes.question, {
         params: { id: question?.id ?? "" },
@@ -287,7 +354,9 @@ describe("a copy holds what its copier may see", () => {
       await rita.ok(metadataRoutes.questions, { params: { id: known.source }, query: {} }),
     ];
     for (const answer of answers) {
-      expect(JSON.stringify(answer)).not.toMatch(/High pay|"Pay"|In SQL|"salaries"|60000/);
+      expect(JSON.stringify(answer)).not.toMatch(
+        /High pay|Top pay|"Pay"|In SQL|"salaries"|60000|70000/,
+      );
     }
     await agent.close();
     const cards = await world.server.services.db
@@ -323,7 +392,7 @@ describe("a copy holds what its copier may see", () => {
       .select({ name: questions.name })
       .from(questions)
       .where(eq(questions.createdBy, rita));
-    expect([...new Set(theirs.map((row) => row.name))]).toEqual(["Orders here"]);
+    expect([...new Set(theirs.map((row) => row.name))].sort()).toEqual(orders);
   });
 
   it("misses no question of the dashboard: one that no card shows is in the trash", async () => {
@@ -367,21 +436,38 @@ describe("a copy holds what its copier may see", () => {
     const [trashed] = await db.select().from(questions).where(eq(questions.id, base.id));
     expect(trashed?.archivedAt).toBeInstanceOf(Date);
 
-    // What was built on it runs on neither dashboard, and says why to who may see it.
+    // What is built on it runs for nobody, and says why to who may see it: a copy has neither.
+    const run = () =>
+      runEvents(copiers.una, runRoutes.question, { params: { id: built }, body: {} });
+    const why = await runError(copiers.una, runRoutes.question, {
+      params: { id: built },
+      body: {},
+    });
+    expect(why).toMatchObject({
+      code: "conflict",
+      message: "This question reads “Every salary”, which is in the trash.",
+    });
+    expect(saved.copyLeavesOut).toBe(1);
     const { dashboard: copy, leftOut } = await copyBy("una", saved);
-    expect(leftOut).toBe(0);
-    const [copied, ...others] = await stored(copy.id);
-    expect({ name: copied?.name, others }).toEqual({ name: "The high ones", others: [] });
-    for (const id of [built, copied?.id ?? ""]) {
-      const why = await runError(copiers.una, runRoutes.question, { params: { id }, body: {} });
-      expect(why).toMatchObject({
-        code: "conflict",
-        message: "This question reads “Every salary”, which is in the trash.",
-      });
-    }
-    // Someone who may see the data and not the Board room is no nearer to it by the copy.
-    expect(await opens(pat, built)).toBe(404);
-    expect(await opens(pat, copied?.id ?? "")).toBe(403);
+    expect({ leftOut, cards: copy.cards }).toEqual({ leftOut: 1, cards: [] });
+    expect(await stored(copy.id)).toEqual([]);
+
+    // The first one is its editors' to change as before, and its question comes back to it alone.
+    const back = await admin.ok(dashboardRoutes.save, {
+      params: { id: made.id },
+      body: {
+        ...document,
+        revision: saved.revision,
+        questions: document.questions?.map((question) =>
+          question.id === base.id && trashed
+            ? { ...question, revision: trashed.revision }
+            : question,
+        ),
+      },
+    });
+    expect(back.copyLeavesOut).toBe(0);
+    expect((await run()).some((event) => event.type === "result")).toBe(true);
+    expect(await stored(copy.id)).toEqual([]);
 
     // So of every dashboard here, saved or copied, each question it has is on one of its cards.
     const uncarded = await db
@@ -407,6 +493,37 @@ describe("a copy holds what its copier may see", () => {
     expect(uncarded).toEqual([]);
   });
 
+  it("leaves out one built on a question of another dashboard, which its copy would name", async () => {
+    const { admin } = world;
+    const made = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Beside it", collectionId: original.collectionId },
+    });
+    const { dashboard } = await addOwnedQuestion(admin, made.id, {
+      name: "Theirs, narrowed",
+      query: builtOn(ids.get("Orders here") ?? "", { fields: [col("region")] }),
+    });
+    expect(await namedElsewhere(made.id)).not.toEqual([]);
+    expect(dashboard.copyLeavesOut).toBe(1);
+    const { dashboard: copy, leftOut } = await copyBy("una", dashboard);
+    expect({ leftOut, cards: copy.cards }).toEqual({ leftOut: 1, cards: [] });
+  });
+
+  it("names none in what a question's tables were worked out from, even out of date", async () => {
+    const { db } = world.server.services;
+    const pay = ids.get("Pay") ?? "";
+    const high = eq(questions.id, ids.get("High pay") ?? "");
+    // As it is kept when the question under it has changed since.
+    const readsBasis = { generation: 1, questions: [{ id: pay, revision: 99 }], resolved: true };
+    await db.update(questions).set({ readsBasis }).where(high);
+    const { dashboard: copy } = await copyBy("admin");
+    await db.update(questions).set({ readsBasis: null }).where(high);
+    expect(await namedElsewhere(copy.id)).toEqual([]);
+    // It is still due to be worked out again: no question is at the revision it names.
+    const rows = await stored(copy.id);
+    const read = rows.find((row) => row.name === "High pay")?.readsBasis?.questions;
+    expect(read).toEqual([{ id: rows.find((row) => row.name === "Pay")?.id, revision: 0 }]);
+  });
+
   it("decides by what they may see when it is made, not when they read the page", async () => {
     const { admin, ids: known } = world;
     const una = await copiers.una.ok(dashboardRoutes.get, { params: { id: original.id } });
@@ -420,7 +537,7 @@ describe("a copy holds what its copier may see", () => {
       },
     });
     const { dashboard: copy, leftOut } = await copyBy("una", una);
-    expect(leftOut).toBe(3);
-    expect((await stored(copy.id)).map((row) => row.name)).toEqual(["Orders here"]);
+    expect(leftOut).toBe(4);
+    expect((await stored(copy.id)).map((row) => row.name).sort()).toEqual(orders);
   });
 });

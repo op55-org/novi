@@ -19,21 +19,11 @@ import { NewDashboardDialog, type StartChoice } from "./NewDashboardDialog.tsx";
 /** A saved dashboard, as what is done with the whole of it needs it. */
 export type PlacedDashboard = Pick<
   Dashboard,
-  "id" | "name" | "description" | "collectionId" | "archived" | "cards"
+  "id" | "name" | "description" | "collectionId" | "archived" | "copyLeavesOut"
 > & {
   revision: number;
   actions: Pick<Dashboard["actions"], "edit" | "move" | "trash">;
 };
-
-/**
- * How many cards a copy of the dashboard leaves out, as the server said of
- * each when it was read: those of its own questions the person may not see.
- */
-const leftOutOf = ({ cards }: Pick<Dashboard, "cards">): number =>
-  cards.filter(
-    (card) =>
-      card.kind === "question" && !card.question.available && card.question.ownedByDashboard,
-  ).length;
 
 /** Shows a dashboard as a change of it answered; one the person sees no more is asked for again. */
 export function showChanged(queryClient: QueryClient, changed: ChangedDashboard): void {
@@ -198,7 +188,7 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
     };
   }
   if (what === "copy") {
-    const count = leftOutOf(of);
+    const count = of.copyLeavesOut;
     return {
       entries,
       dialog: (
@@ -210,7 +200,10 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
             confirm: t("Make a copy"),
             description:
               count > 0
-                ? t("{count} cards you can't see will not be copied.", { count })
+                ? t(
+                    "{count} cards will not be copied: you can't see them, or they are built on a question that is not copied.",
+                    { count },
+                  )
                 : undefined,
           }}
           collectionId={start.collectionId}
@@ -222,10 +215,13 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
                 body: { ...choice, revision: of.revision },
               }),
             );
-            // As the server left them out, which access changed since may have made another count.
+            // As the server left them out, which a change since the page was read may count otherwise.
             const note =
               leftOut > 0
-                ? t("{count} cards you can't see were not copied.", { count: leftOut })
+                ? t(
+                    "{count} cards were not copied: you can't see them, or they are built on a question that was not copied.",
+                    { count: leftOut },
+                  )
                 : undefined;
             return { dashboard, note };
           }}

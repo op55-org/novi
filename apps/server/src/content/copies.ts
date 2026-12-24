@@ -11,7 +11,13 @@ import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
-import { describeDashboard, loadDashboard, requireDestination, STALE } from "./dashboards.ts";
+import {
+  describeDashboard,
+  loadDashboard,
+  questionsInCopy,
+  requireDestination,
+  STALE,
+} from "./dashboards.ts";
 import type { QuestionRow } from "./items.ts";
 import { dashboardFacts } from "./placement.ts";
 import { canSeeQuestion } from "./questions.ts";
@@ -26,10 +32,18 @@ import { newerVersion } from "./unreadable.ts";
  * **A copy holds what its copier may see.** It goes where they choose, to
  * people the first one may be closed to, so a question that belongs to the
  * dashboard comes along only if they may run it as saved, decided as a run
- * of its card is; the cards of one they may not are left out. Otherwise
- * someone who may open the dashboard and not the data could hand a question
- * to someone who may read the data and not open the dashboard. A card of a
- * question in a collection is copied whether or not they may see it: it
+ * of its card is. Otherwise someone who may open the dashboard and not the
+ * data could hand a question to someone who may read the data and not open
+ * the dashboard.
+ *
+ * **No question of a copy names a question of another dashboard.** One
+ * built on a question of a dashboard that is not in the copy is not in it
+ * either (`questionsInCopy`), so a copy is built on nothing of the first
+ * one, which it could not say, and keeps no question there from being
+ * deleted.
+ *
+ * The cards of a question that does not come along are left out. A card of
+ * a question in a collection is copied whether or not they may see it: it
  * shows that same question, decided for each person where it is.
  *
  * What is copied is as stored: nothing is authorized as a query the person
@@ -62,8 +76,8 @@ async function ownQuestions(
  * What a copied question's row reads, naming the copies of the questions
  * copied with it. What its tables were worked out from holds for the copy
  * where each question read was at the revision copied; one that has changed
- * since is left named as it was, so the row stays due to be worked out
- * again (`content/reads.ts`).
+ * since is named at revision 0, which no question has, so the row stays due
+ * to be worked out again (`content/reads.ts`).
  */
 function copiedReads(
   row: QuestionRow,
@@ -79,9 +93,8 @@ function copiedReads(
             ...row.readsBasis,
             questions: row.readsBasis.questions.map((read) => {
               const copy = copies.get(read.id);
-              return copy !== undefined && own.get(read.id)?.revision === read.revision
-                ? { id: copy, revision: 1 }
-                : read;
+              if (copy === undefined) return read;
+              return { id: copy, revision: own.get(read.id)?.revision === read.revision ? 1 : 0 };
             }),
           },
   };
@@ -152,13 +165,8 @@ interface Copied {
 
 /**
  * What a copy by the person `decide` is for holds of a dashboard: all but
- * the questions that belong to it and that they may not see, and the cards
- * that show one. A question built on another reads what that one reads, so
- * one that comes along is never built on one left out. One it is built on
- * that no card shows is in the trash: a save of the dashboard refuses to
- * keep such a question, and puts it there with its last card
- * (`writeDocument` in `content/dashboards.ts`). The copy's question then
- * names it as the first one's does, and neither runs.
+ * the questions that belong to it and that they may not see, or that are
+ * built on one not in the copy, and the cards that show one of those.
  */
 async function copiedBy(
   services: Services,
@@ -180,13 +188,16 @@ async function copiedBy(
     ...new Set(stored.flatMap((card) => (card.questionId === null ? [] : [card.questionId]))),
   ]);
   const within = { db: tx, engines: services.engines };
-  const own: QuestionRow[] = [];
-  const unseen = new Set<string>();
+  const seen: QuestionRow[] = [];
   for (const question of all) {
-    if (await canSeeQuestion(within, decide, question)) own.push(question);
-    else unseen.add(question.id);
+    if (await canSeeQuestion(within, decide, question)) seen.push(question);
   }
-  const cards = stored.filter((card) => card.questionId === null || !unseen.has(card.questionId));
+  const held = await questionsInCopy(tx, seen);
+  const belongs = new Set(all.map((question) => question.id));
+  const cards = stored.filter(
+    ({ questionId }) => questionId === null || !belongs.has(questionId) || held.has(questionId),
+  );
+  const own = seen.filter((question) => held.has(question.id));
   return { tabs, cards, own, leftOut: stored.length - cards.length };
 }
 
@@ -219,7 +230,7 @@ async function writeCopy(
   const tabIds = idsFor(tabs);
   const cardIds = idsFor(cards);
   const questionIds = idsFor(own);
-  // What a row of the first one names, as the copy names it: what was not copied stays itself.
+  // What a row of the first one names, as the copy names it: a question in a collection is itself.
   const inCopy = (ids: ReadonlyMap<string, string>, named: string) => ids.get(named) ?? named;
 
   const copy: DashboardRow = {

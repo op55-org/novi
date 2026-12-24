@@ -155,9 +155,7 @@ export const tabInputSchema = z.strictObject({
  * person who may not see the question gets `available: false` and nothing
  * else of it: no name, no query, no wiring. One they may see that cannot
  * be shown (it is in the trash, or was saved by a newer version of Novi)
- * is unavailable too, with `message` saying why and what to do. Of one they
- * may not see they are told that it belongs to the dashboard, when it does,
- * since a copy they make leaves its card out.
+ * is unavailable too, with `message` saying why and what to do.
  */
 export const cardQuestionSchema = z.discriminatedUnion("available", [
   z.strictObject({
@@ -184,8 +182,6 @@ export const cardQuestionSchema = z.discriminatedUnion("available", [
     available: z.literal(false),
     /** Why a question the person may see is not shown; absent when they may not see it. */
     message: z.string().max(500).optional(),
-    /** Set for one they may not see that belongs to this dashboard rather than to a collection. */
-    ownedByDashboard: z.literal(true).optional(),
   }),
 ]);
 export type CardQuestion = z.infer<typeof cardQuestionSchema>;
@@ -264,13 +260,24 @@ export const dashboardSchema = z.strictObject({
   actions: contentActionsSchema,
   /** Who can open it: who can open what is in its collection. */
   audience: collectionAudienceSchema,
+  /**
+   * How many of its cards a copy this person makes of it leaves out, as it
+   * is now (`copiedDashboardSchema`): 0 for one in the trash, which is not
+   * copied.
+   */
+  copyLeavesOut: z.number().int().min(0),
 });
 export type Dashboard = z.infer<typeof dashboardSchema>;
 
 /** A copy of a dashboard, and what of the first one is not on it. */
 export const copiedDashboardSchema = z.strictObject({
   dashboard: dashboardSchema,
-  /** How many cards were left out: those of the dashboard's own questions the person may not see. */
+  /**
+   * How many cards were left out: those of the dashboard's own questions
+   * that the person may not see, or that are built on a question of a
+   * dashboard that is not in the copy (one they may not see, or in the
+   * trash).
+   */
   leftOut: z.number().int().min(0),
 });
 export type CopiedDashboard = z.infer<typeof copiedDashboardSchema>;
@@ -423,7 +430,7 @@ export const dashboardRoutes = {
     body: dashboardStartSchema.extend({ revision: z.number().int().min(1) }),
     response: copiedDashboardSchema,
     summary:
-      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. Needs `view` on the dashboard. A question that belongs to it and that the person may not run is not copied, and its cards are left out (`leftOut` says how many). A card of a question in a collection shows that same question, as it does here.",
+      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. Needs `view` on the dashboard. A question that belongs to it is not copied where the person may not run it, or where it is built on a question of a dashboard that is not in the copy (one they may not run, or in the trash); its cards are left out (`leftOut` says how many). A card of a question in a collection shows that same question, as it does here.",
   }),
   restoreVersion: defineRoute({
     method: "POST",
