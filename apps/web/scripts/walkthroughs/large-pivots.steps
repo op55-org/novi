@@ -24,6 +24,15 @@
   click=role=button[name="Options for Tickets by subject"]
   click=role=menuitem[name="Expand"]
   expect=role=dialog >> css=.viz-reading [role=columnheader][aria-colindex="2"][aria-sort="ascending"]
-  expect=role=dialog >> css=.viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="1"]:text-is("5")
+  # The expanded pivot is the card's own: it opens where the card was left, at its last rows.
+  expect=role=dialog >> css=.viz-reading .hg-body [role=row][aria-rowindex="12001"]:not([data-state])
   expect=role=dialog >> css=.viz-reading .hg-totals
   shot=04-expanded
+  eval=(() => { document.querySelector("[role=dialog] .viz-reading .hg-scroller").scrollTop = 0; })()
+  expect=role=dialog >> css=.viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="1"]:text-is("5")
+  shot=05-expanded-first
+  # And the card comes back where the expanded pivot was left: at its first rows.
+  press=Escape
+  expect-none=role=dialog
+  expect=css=[data-card-id] .viz-reading .hg-body [aria-rowindex="2"] [aria-colindex="1"]:text-is("5")
+  shot=06-card-first

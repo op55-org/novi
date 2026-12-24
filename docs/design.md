@@ -313,9 +313,11 @@ A question is shown, and edited, as a sentence of parts:
   shows it (its sort, its groups open), and the card shows it as it was
   left there; it holds under another value of the dashboard's filters, and
   its file is in the order on screen. A pivot that reads on shares one
-  model between the card and Expand. Its headings, totals, sort and rows
-  already read go with it. Only the top view sets the viewport. Refresh
-  in either reads the card again for both. The address names it (`~expand`), so Back closes it as Escape does; on a phone
+  model between the card and Expand. Its headings, totals, sort, rows
+  already read and the place it was scrolled to go with it: Expand opens
+  where the card was left, and the card comes back where Expand was left.
+  Only the top view sets the viewport. Refresh in either reads the card
+  again for both. The address names it (`~expand`), so Back closes it as Escape does; on a phone
   it fills the screen. "Open saved question" goes to the saved question as
   saved.
 - **Editing** is the same page: nothing moves. The header's actions become
