@@ -222,6 +222,7 @@ export function fittingColumns(
       family: family(column),
       semanticType: column.semanticType,
       additive: isAdditive(column),
+      unit: column.unit,
       groups: viewGroups(column),
     }),
   );

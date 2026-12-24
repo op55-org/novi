@@ -2,6 +2,7 @@ import type { Json, ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
+  accepts,
   apartKeys,
   type ColumnControl,
   columnPickers,
@@ -252,5 +253,22 @@ describe("a combined chart along single times", () => {
 
   it("offers no times two rows share: alone along the axis, a place holds one row", async () => {
     expect(await offeredX(atTimes(true))).not.toContain("at");
+  });
+});
+
+describe("a picker of times down to a unit", () => {
+  const day = { families: ["temporal"], coarsest: "day" } as const;
+  const time = { role: "dimension", family: "temporal" } as const;
+
+  it("offers that unit, finer ones, and single times", () => {
+    for (const unit of [undefined, "minute", "hour", "day"] as const) {
+      expect(accepts(day, { ...time, unit }), String(unit)).toBe(true);
+    }
+  });
+
+  it("offers no coarser one: a month's one time stands on no day", () => {
+    for (const unit of ["week", "month", "quarter", "year"] as const) {
+      expect(accepts(day, { ...time, unit }), unit).toBe(false);
+    }
   });
 });

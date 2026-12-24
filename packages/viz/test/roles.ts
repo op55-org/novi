@@ -56,6 +56,7 @@ export function offers(control: ColumnControl, column: VizColumn): boolean {
     semanticType: column.semanticType,
     additive: addsUp(column),
     binned: isBinned(column),
+    unit: column.unit,
     groups: viewGroups(column),
   });
 }

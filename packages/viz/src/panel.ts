@@ -1,4 +1,11 @@
-import { type FormControl, type Json, type TypeFamily, viewGroups } from "@novi/core";
+import {
+  type FormControl,
+  type Json,
+  TIME_UNITS,
+  type TimeUnit,
+  type TypeFamily,
+  viewGroups,
+} from "@novi/core";
 import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
 import type { VizResources } from "./contracts.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
@@ -118,6 +125,11 @@ export interface ColumnFilter {
    * times: a bar at each single time is too thin to see (`barsAlong`).
    */
   grouped?: boolean | undefined;
+  /**
+   * Times only where grouped by this unit or a finer one, single times
+   * among them (`noCoarser`): a month's one time stands on no day.
+   */
+  coarsest?: TimeUnit | undefined;
   /**
    * Only columns a table's rows may be grouped by, in the page or in the
    * database (`viewGroups`): values shown as they are stored, a time only
@@ -304,6 +316,11 @@ export function orderedSections(panel: SettingsPanel): PanelSection[] {
   );
 }
 
+/** Whether a time's unit is `coarsest` or a finer one; single times, of no unit, are finer than any. */
+export function noCoarser(unit: TimeUnit | undefined, coarsest: TimeUnit): boolean {
+  return unit === undefined || TIME_UNITS.indexOf(unit) <= TIME_UNITS.indexOf(coarsest);
+}
+
 /** Whether a column fits a picker's filter. */
 export function accepts(
   filter: ColumnFilter,
@@ -317,6 +334,8 @@ export function accepts(
     binned?: boolean | undefined;
     /** Whether its values are single times: times grouped by no unit. */
     single?: boolean | undefined;
+    /** The unit its times are grouped by; none for single times. */
+    unit?: TimeUnit | undefined;
     /** Whether a table's rows may be grouped by it (`viewGroups`). */
     groups?: boolean | undefined;
   },
@@ -324,6 +343,7 @@ export function accepts(
   if (filter.role !== undefined && filter.role !== column.role) return false;
   if (filter.groupsRows === true && column.groups !== true) return false;
   if (filter.grouped === true && column.single === true) return false;
+  if (filter.coarsest !== undefined && !noCoarser(column.unit, filter.coarsest)) return false;
   if (filter.binnable === true && column.role === "dimension" && column.binned !== true) {
     return false;
   }
@@ -429,6 +449,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
         additive: isAdditive(column),
         binned: isBinned(column),
         single: isTemporal(column) && column.unit === undefined,
+        unit: column.unit,
         groups: viewGroups(column),
       }) &&
       (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
