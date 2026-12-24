@@ -188,6 +188,9 @@ describe("BigQuery statements", () => {
       "SAFE_ADD(SAFE_ADD(t0.`price`, @p1), @p2)",
     );
     expect(written("products", call("power", [col("price"), lit(2)]))).toContain("SAFE.POW(");
+    // So a result is compared as it is, with no guard against an infinity it cannot be.
+    const large = call(">", [call("power", [col("price"), lit(2)]), lit(1)]);
+    expect(whereOf("products", large).where).toMatch(/^WHERE \(SAFE\.POW\(/);
     // Whole numbers with the operator, which fails past 64 bits rather than give nothing.
     expect(written("orders", call("+", [col("quantity"), lit(1)]))).toContain(
       "(t0.`quantity` + @p1)",
