@@ -13,7 +13,14 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { namedReads } from "../src/db/question-reads.ts";
-import { contentGrants, dataGrants, dataSources, questions, tables } from "../src/db/schema.ts";
+import {
+  contentGrants,
+  dataGrants,
+  dataSources,
+  groups,
+  questions,
+  tables,
+} from "../src/db/schema.ts";
 import {
   type Counted,
   type CountedDatabase,
@@ -299,5 +306,35 @@ describe("many data sources", () => {
     );
     expect(found.value.items).toHaveLength(5);
     expect(read(found, "data_grants")).toBe(1);
+  });
+});
+
+describe("what one person may do with each table", () => {
+  it("is worked out from their own groups' grants, not every group's", async () => {
+    const db = world.server.services.db;
+    const explain = () =>
+      counted.measure(() =>
+        world.admin.ok(permissionRoutes.explain, {
+          params: { id: world.ids.source, userId: world.ids.seller },
+        }),
+      );
+    const before = await explain();
+    expect(before.value.tables.length).toBeGreaterThan(MANY);
+
+    const teams = Array.from({ length: 40 }, (_, n) => ({ id: newId(), name: `Team ${n}` }));
+    await db.insert(groups).values(teams);
+    await db.insert(dataGrants).values(
+      teams.map(({ id }) => ({
+        id: newId(),
+        groupId: id,
+        datasourceId: world.ids.source,
+        scope: "table" as const,
+        tableId: world.ids.salaries,
+        level: "query" as const,
+      })),
+    );
+    const after = await explain();
+    expect(after.value).toEqual(before.value);
+    expect(after.byTable.data_grants).toEqual(before.byTable.data_grants);
   });
 });
