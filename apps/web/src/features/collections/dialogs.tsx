@@ -86,6 +86,22 @@ function bodyError(error: unknown, key: string): string | undefined {
   return serverFieldErrors(error.details, "body")[key];
 }
 
+/** Says in a line what was done once the dialog that asked for it has gone, with a way to `collection`. */
+function useTold(): (done: string, collection: string) => void {
+  const navigate = useNavigate();
+  const toast = useToast();
+  return (title, collection) =>
+    toast({
+      tone: "success",
+      title,
+      action: {
+        label: t("Open"),
+        onAction: () =>
+          void navigate({ to: "/collection/$id", params: { id: collectionParam(collection) } }),
+      },
+    });
+}
+
 export interface NewCollectionDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -102,8 +118,7 @@ export function NewCollectionDialog({
   onCreated,
 }: NewCollectionDialogProps) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const toast = useToast();
+  const tell = useTold();
   const create = useSubmit();
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
@@ -149,18 +164,7 @@ export function NewCollectionDialog({
       },
       doneAfterLeaving: (collection) => {
         void invalidateContent(queryClient);
-        toast({
-          tone: "success",
-          title: t("Created “{name}”", { name: collection.name }),
-          action: {
-            label: t("Open"),
-            onAction: () =>
-              void navigate({
-                to: "/collection/$id",
-                params: { id: collectionParam(collection.id) },
-              }),
-          },
-        });
+        tell(t("Created “{name}”", { name: collection.name }), collection.id);
       },
     });
   };
@@ -238,8 +242,7 @@ export function RenameCollectionDialog({
   onRenamed,
 }: RenameDialogProps) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const toast = useToast();
+  const tell = useTold();
   const save = useSubmit();
   const [base, setBase] = useState<RenameBase>(() => renameBase(collection));
   const [name, setName] = useState(collection.name);
@@ -315,18 +318,7 @@ export function RenameCollectionDialog({
         },
         doneAfterLeaving: (saved) => {
           void invalidateContent(queryClient);
-          toast({
-            tone: "success",
-            title: t("Saved “{name}”", { name: saved.name }),
-            action: {
-              label: t("Open"),
-              onAction: () =>
-                void navigate({
-                  to: "/collection/$id",
-                  params: { id: collectionParam(saved.id) },
-                }),
-            },
-          });
+          tell(t("Saved “{name}”", { name: saved.name }), saved.id);
         },
       },
     );
@@ -438,8 +430,7 @@ export function MoveDialog({
   conflict = null,
 }: MoveDialogProps) {
   const queryClient = useQueryClient();
-  const navigate = useNavigate();
-  const toast = useToast();
+  const tell = useTold();
   const move = useSubmit();
   const [target, setTarget] = useState<string | null>(null);
 
@@ -504,15 +495,7 @@ export function MoveDialog({
             },
             doneAfterLeaving: (to) => {
               void invalidateContent(queryClient);
-              toast({
-                tone: "success",
-                title: t("Moved “{name}”", { name }),
-                action: {
-                  label: t("Open"),
-                  onAction: () =>
-                    void navigate({ to: "/collection/$id", params: { id: collectionParam(to) } }),
-                },
-              });
+              tell(t("Moved “{name}”", { name }), to);
             },
           });
         }}
