@@ -6,7 +6,9 @@ import {
 } from "@novi/core";
 import { eq, sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
-import { auditEvents, sendings, subscriptions } from "../src/db/schema.ts";
+import type { Executor } from "../src/db/database.ts";
+import { auditEvents, rateLimits, sendings, subscriptions } from "../src/db/schema.ts";
+import type { Services } from "../src/services.ts";
 import * as calendar from "../src/subscriptions/schedule.ts";
 import { ON_POSTGRES, POSTGRES_URL, startCluster } from "./support/cluster.ts";
 import { opening } from "./support/cluster-runs.ts";
@@ -64,6 +66,7 @@ async function fixture() {
     clock,
     options,
     id,
+    spec,
     async zone(reportTimeZone: string) {
       const { revision } = await admin.ok(settingsRoutes.get, {});
       return admin.call(settingsRoutes.update, { body: { revision, reportTimeZone } });
@@ -175,4 +178,78 @@ test("a failure on the second page undoes the first page and the setting", async
   expect(await admin.ok(settingsRoutes.get, {})).toEqual(before);
   const zones = await c.db.selectDistinct({ zone: subscriptions.zone }).from(subscriptions);
   expect(zones).toEqual([{ zone: "UTC" }]);
+});
+
+/** Counts the handoffs a server begins, `first` running in each before the server's own work. */
+function handoffs(services: Services, first: (tx: Executor, count: number) => Promise<void>) {
+  const { db } = services;
+  const begin = db.transaction.bind(db);
+  let count = 0;
+  vi.spyOn(db, "transaction").mockImplementation((work, options) =>
+    options?.isolationLevel !== "repeatable read" || options.accessMode
+      ? begin(work, options)
+      : begin(async (tx) => {
+          await first(tx, ++count);
+          return work(tx);
+        }, options),
+  );
+  return { count: () => count };
+}
+
+for (const conflicts of [1, 5])
+  test(`${conflicts} real conflicts at the handoff delay a copy and lose nothing`, async (w) => {
+    const { a, c, admin, id } = w;
+    const reader = (await c.client(0, "emea").me()).user.id;
+    await admin.ok(routes.save, {
+      body: {
+        edit: { id, revision: 1 },
+        spec: { ...w.spec, people: [...w.spec.people, reader] },
+      },
+    });
+    const minute = async () =>
+      (await c.db.select().from(rateLimits)).find((r) => r.key.startsWith("outgoing-message:"))
+        ?.count;
+    const before = Number(await minute());
+    const held = handoffs(a, async (tx, count) => {
+      if (count > conflicts) return;
+      // The snapshot is taken here, and the row it will lock is changed after it.
+      await tx.select({ id: subscriptions.id }).from(subscriptions);
+      await c.db.update(subscriptions).set({ lastAt: new Date(count) });
+    });
+    await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 2 } });
+    await a.jobs.runDue();
+    expect(held.count()).toBe(conflicts + 2);
+    expect(await w.state()).toMatchObject({ results: ["Sent"], reports: 2 });
+    expect((await c.db.select().from(subscriptions))[0]?.failures).toBe(0);
+    expect(await minute()).toBe(before + 2);
+  });
+
+test("a report handed over while a zone is being saved waits for it and goes once", async (w) => {
+  const { a, b, c, admin, id } = w;
+  await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+  const held = handoffs(b, async () => {});
+  const settle = calendar.changeReportZone;
+  let sending: Promise<unknown> = Promise.resolve();
+  vi.spyOn(calendar, "changeReportZone").mockImplementationOnce(async (services, tx) => {
+    expect(services).toBe(a);
+    await settle(services, tx);
+    // The schedule's row is locked until the zone is committed, and the handoff meets it.
+    sending = b.jobs.runDue();
+    await vi.waitFor(
+      async () => {
+        const [waiting] = await c.db
+          .select({
+            n: sql<number>`(select count(*)::int from pg_stat_activity
+            where datname=current_database() and wait_event_type='Lock')`,
+          })
+          .from(subscriptions);
+        expect(waiting?.n).toBe(1);
+      },
+      { timeout: 30_000, interval: 20 },
+    );
+  });
+  expect((await w.zone("Asia/Tokyo")).status).toBe(200);
+  await sending;
+  expect(held.count()).toBe(2);
+  expect(await w.state()).toMatchObject({ results: ["Sent"], reports: 1 });
 });

@@ -6120,22 +6120,37 @@ lock on creation keeps an insert from missing a zone edit. A sweep that
 finds a zone saved without its schedules uses the setting's stored
 timestamp and the same locked update. A sending frees its deduplication
 key in the transaction that records its end, so the next one can be
-queued before the job itself is marked done. A sending already in progress skips the
-next occurrence. The [running guide](running.md#email-and-subscriptions)
+queued before the job itself is marked done. The [running guide](running.md#email-and-subscriptions)
 describes missed times and limits.
 
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
 recording its completion. It checks the subscription revision and current
-audience before sending. Each attempt takes its minute allowance before
-reading and returns it if the reading ends without a handoff. The
-opening and run scopes record the questions and data sources
-they actually reach, including joins and dependencies. The handoff checks
-the active subject and address, collection access, item and question
-revisions, grants and policies, and source connection, metadata and grant
-versions together at repeatable read. A change discards the message and
-allows one fresh reading. A retry or takeover reads for itself. No database
-lock spans the relay exchange.
+audience before sending. The opening and run scopes record the questions
+and data sources they actually reach, including joins and dependencies.
+The handoff checks the active subject and address, collection access,
+item and question revisions, grants and policies, and source connection,
+metadata and grant versions together at repeatable read. A retry or
+takeover reads for itself. No database lock spans the relay exchange.
+
+Each preparation of a copy takes its place in the minute before reading.
+Whatever ends it before its handoff is committed gives the place back. A
+preparation can end without settling its reader in two ways: what was read is
+no longer what holds, or the database gave up the handoff for other work
+four times over (`db/transactions.ts`). Either way the message is
+discarded, the rest of the audience goes first, and the reader's report
+is prepared afresh, three times at most. After that the reader is
+counted as `changed` or `busy`. Neither is a denial, a fault of the item
+or a failed delivery, and neither moves the count that pauses a
+subscription. A fault of the application database outside a handoff ends
+the attempt, and the queue runs the sending again, up to its three
+attempts and within the sending's 15 minutes. It goes on from its receipts.
+
+A reading ends as read, denied or failed. A failed one carries every
+fault met on the way: a definition that no longer fits, a statement that
+could not run, a drawing that could not be made. The reader is counted
+once, and each kind of fault once for each reader.
+
 The delivery is unique by job and user. A successor skips a finished
 delivery and retries an unfinished one with its original id. Writing the
 retry's token digest before that handoff prevents a third attempt even

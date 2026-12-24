@@ -1,0 +1,288 @@
+import {
+  dashboardRoutes,
+  EVERYONE_GROUP_ID,
+  NoviError,
+  newId,
+  questionRoutes,
+  subscriptionRoutes as routes,
+} from "@novi/core";
+import { eq, sql } from "drizzle-orm";
+import { afterEach, expect, vi } from "vitest";
+import * as content from "../src/content/questions.ts";
+import type { Database } from "../src/db/database.ts";
+import { applicationDatabaseError, BUSY_MESSAGE } from "../src/db/errors.ts";
+import { auditEvents, deliveries, questions, rateLimits, subscriptions } from "../src/db/schema.ts";
+import { Pictures } from "../src/subscriptions/pictures.ts";
+import { type ReportWorld, reportTest as test } from "./support/reports.ts";
+
+afterEach(() => vi.restoreAllMocks());
+
+/** What each audience is told of the last sending, and what it left behind. */
+async function told({ admin, db, relay }: ReportWorld) {
+  const [owner] = (await admin.ok(routes.list, { query: {} })).subscriptions;
+  const [manager] = (await admin.ok(routes.all, { query: {} })).subscriptions;
+  const [row] = await db.select().from(subscriptions);
+  const events = await db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  return {
+    owner: owner?.result,
+    manager: manager?.result,
+    paused: manager?.paused,
+    streak: row?.failures,
+    activity: events.at(-1)?.details,
+    // The first message is the channel's own test.
+    reports: relay.messages.slice(1),
+  };
+}
+/** Places taken in the installation's minute. */
+const places = async ({ db }: ReportWorld) =>
+  (await db.select().from(rateLimits)).find((r) => r.key.startsWith("outgoing-message:"))?.count;
+
+/**
+ * Rolls a handoff back as the database does when it gives one of two transactions up, after
+ * everything in it was written: whenever `given` says so of the readers it was recording.
+ */
+function conflicts(db: Database, given: (readers: string[], attempt: number) => boolean) {
+  const begin = db.transaction.bind(db);
+  let attempt = 0;
+  vi.spyOn(db, "transaction").mockImplementation(async (work, options) => {
+    if (options?.isolationLevel !== "repeatable read" || options.accessMode)
+      return begin(work, options);
+    return begin(async (tx) => {
+      const before = new Set((await tx.select().from(deliveries)).map((r) => r.id));
+      const value = await work(tx);
+      const written = (await tx.select().from(deliveries)).filter((r) => !before.has(r.id));
+      if (
+        written.length &&
+        given(
+          written.map((r) => r.userId),
+          ++attempt,
+        )
+      )
+        throw Object.assign(new Error("could not serialize access"), { code: "40001" });
+      return value;
+    }, options);
+  });
+  return { attempts: () => attempt };
+}
+
+for (const [count, name] of [
+  [1, "one conflict"],
+  [4, "four conflicts, which end a transaction's own tries"],
+] as const)
+  test(`${name} at the handoff delay a copy and lose nothing`, async (w) => {
+    const id = await w.save();
+    const before = Number(await places(w));
+    const held = conflicts(w.db, (_, attempt) => attempt <= count);
+    await w.send(id);
+    expect(held.attempts()).toBe(count + 2);
+    const after = await told(w);
+    expect(after).toMatchObject({ owner: "Sent", streak: 0 });
+    expect(after.reports).toHaveLength(2);
+    expect(await w.db.select().from(deliveries)).toMatchObject([
+      { outcome: "sent" },
+      { outcome: "sent" },
+    ]);
+    expect(await places(w)).toBe(before + 2);
+  });
+
+test("a handoff the database never lets through leaves the other readers their copies", async (w) => {
+  const id = await w.save();
+  const before = Number(await places(w));
+  const held = conflicts(w.db, (readers) => readers.includes(w.reader));
+  await w.send(id);
+  const after = await told(w);
+  expect(after.reports).toHaveLength(1);
+  expect(after.activity).toMatchObject({
+    recipients: 2,
+    delivered: 1,
+    busy: 1,
+    failed: 0,
+    left: 0,
+  });
+  expect(after.manager).toMatch(/1 of 2 sent.*busy/i);
+  // Sending again now would repeat the copy that went.
+  expect(after.owner).toMatch(/1 of 2 sent.*busy.*next/i);
+  expect(after.owner).not.toMatch(/send now|administrator/i);
+  expect(after.streak).toBe(0);
+  // Three rounds of the transaction's four tries, beside the one that went.
+  expect(held.attempts()).toBe(13);
+  expect(await places(w)).toBe(before + 1);
+});
+
+test("contention is no failed delivery: it neither grows nor clears the streak", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  await w.db.update(subscriptions).set({ failures: 4 });
+  const before = await places(w);
+  conflicts(w.db, () => true);
+  await w.send(id);
+  const after = await told(w);
+  expect(after).toMatchObject({ streak: 4, paused: null, reports: [] });
+  expect(after.owner).toMatch(/0 of 1 sent.*busy.*send now/i);
+  expect(await places(w)).toBe(before);
+});
+
+test("the application database's contention during a reading is not the question's fault", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  const busy = applicationDatabaseError(Object.assign(new Error("deadlock"), { code: "40P01" }));
+  const reading = vi
+    .spyOn(content, "getQuestion")
+    .mockRejectedValueOnce(new NoviError("unavailable", BUSY_MESSAGE, { cause: busy }));
+  await w.send(id);
+  expect(reading.mock.calls.length).toBeGreaterThan(1);
+  expect(await told(w)).toMatchObject({ owner: "Sent", activity: { query: 0, delivered: 1 } });
+});
+
+/** Renames the question after each reading `when` accepts, as an editor's save would. */
+function renames({ db, spec }: ReportWorld, when: (reading: number) => boolean) {
+  const answer = Pictures.prototype.answer;
+  let readings = 0;
+  return vi.spyOn(Pictures.prototype, "answer").mockImplementation(async function (
+    this: Pictures,
+    input,
+  ) {
+    const part = await answer.call(this, input);
+    if (when(++readings))
+      await db
+        .update(questions)
+        .set({
+          name: sql`${questions.name} || ' revised'`,
+          revision: sql`${questions.revision} + 1`,
+        })
+        .where(eq(questions.id, spec.item.id));
+    return part;
+  });
+}
+
+test("a question renamed during a reading is read again and sent as it is", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  const readings = renames(w, (n) => n === 1);
+  await w.send(id);
+  expect(readings).toHaveBeenCalledTimes(2);
+  const after = await told(w);
+  expect(after.owner).toBe("Sent");
+  expect(after.reports).toHaveLength(1);
+  expect(after.reports[0]).toContain("revised");
+});
+
+test("a question that keeps changing is said to change, never to be closed or broken", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  await w.db.update(subscriptions).set({ failures: 2 });
+  const before = await places(w);
+  const readings = renames(w, () => true);
+  await w.send(id);
+  expect(readings).toHaveBeenCalledTimes(3);
+  const after = await told(w);
+  expect(after.reports).toEqual([]);
+  expect(after.activity).toMatchObject({
+    recipients: 1,
+    delivered: 0,
+    changed: 1,
+    denied: 0,
+    failed: 0,
+    query: 0,
+    definition: 0,
+    left: 0,
+  });
+  expect(after.manager).toMatch(/changed while .* prepared/i);
+  expect(after.owner).toMatch(/0 of 1 sent.*changed while .* prepared.*send now/i);
+  expect(`${after.manager} ${after.owner}`).not.toMatch(/could not open|administrator|edit the/i);
+  expect(after).toMatchObject({ streak: 2, paused: null });
+  expect(await places(w)).toBe(before);
+});
+
+test("a group grown past the limit says so to everyone, without a count or a fault of delivery", async (w) => {
+  const id = await w.save({ people: [], groups: [EVERYONE_GROUP_ID] });
+  await w.db.execute(sql`insert into users(id,name,email,sort_key,attributes,created_at,updated_at)
+    select gen_random_uuid(),'Person '||i,'person'||i||'@example.org',i::text,'{}'::jsonb,now(),now()
+    from generate_series(1,101) i`);
+  const before = await places(w);
+  for (let sent = 0; sent < 5; sent++) await w.send(id);
+  const after = await told(w);
+  for (const words of [after.owner, after.manager]) {
+    expect(words).toMatch(/more than 100/i);
+    expect(words).toMatch(/smaller group/i);
+    expect(words).not.toMatch(/0 of|administrator|deliver/i);
+  }
+  expect(after.reports).toEqual([]);
+  expect(after.activity).toMatchObject({ recipients: null, tooMany: true, failed: 0 });
+  // The owner can mend it, so five in a row pause it as any such fault does.
+  expect(after.streak).toBe(5);
+  expect(after.paused).toMatch(/five/);
+  expect(await places(w)).toBe(before);
+});
+
+test("a dashboard nobody could read names every fault, whichever card is first", async (w) => {
+  const { admin, ids, native } = w;
+  const collectionId = ids.shared;
+  const broken = await admin.ok(questionRoutes.create, {
+    body: {
+      collectionId,
+      name: "Old quarter",
+      query: native("select n from old_quarter"),
+      visualization: { type: "table", settings: {} },
+    },
+  });
+  vi.spyOn(Pictures.prototype, "answer").mockRejectedValue(new Error("private error"));
+  const results: (string | null | undefined)[] = [];
+  for (const order of [
+    [ids.questions.byStatus, broken.id],
+    [broken.id, ids.questions.byStatus],
+  ]) {
+    const d = await admin.ok(dashboardRoutes.create, { body: { collectionId, name: "Two" } });
+    await admin.ok(dashboardRoutes.save, {
+      params: { id: d.id },
+      body: {
+        name: d.name,
+        description: null,
+        revision: d.revision,
+        parameters: [],
+        tabs: [],
+        questions: [],
+        cards: order.map((questionId, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId,
+          tabId: null,
+          wiring: [],
+          x: 0,
+          y: i * 7,
+          w: 8,
+          h: 6,
+        })),
+      },
+    });
+    await w.send(await w.save({ people: [w.owner], item: { kind: "dashboard", id: d.id } }));
+    const { activity } = await told(w);
+    expect(activity).toMatchObject({ recipients: 1, failed: 1, query: 1, drawing: 1, denied: 0 });
+    const rows = (await admin.ok(routes.list, { query: {} })).subscriptions;
+    results.push(rows.find((r) => r.item.id === d.id)?.result);
+  }
+  expect(results[0]).toMatch(/could not run.*could not be drawn/i);
+  expect(results[1]).toBe(results[0]);
+});
+
+test("an unanswered acceptance and then a failed reading stay one uncertain copy", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  w.options.dropAnswer = true;
+  const answer = Pictures.prototype.answer;
+  let readings = 0;
+  vi.spyOn(Pictures.prototype, "answer").mockImplementation(async function (this: Pictures, input) {
+    if (++readings === 2) throw new Error("second drawing");
+    return answer.call(this, input);
+  });
+  await w.send(id);
+  const after = await told(w);
+  expect(readings).toBe(2);
+  expect(after.reports).toHaveLength(1);
+  expect(after.activity).toMatchObject({
+    recipients: 1,
+    delivered: 0,
+    unknown: 1,
+    failed: 0,
+    left: 0,
+  });
+  expect(after.owner).toMatch(/0 of 1 sent.*may have arrived/i);
+});

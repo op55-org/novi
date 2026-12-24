@@ -1762,7 +1762,7 @@ when another zone change or a sending in progress crosses it.
 | 25 subscriptions per owner | Stop an unused schedule first. |
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
-| 120 outgoing attempts per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
+| 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
 | 15 minutes per sending from its first start | Reduce the number of recipients or questions. |
 | 5 seconds per drawing | A slow drawing ends its worker. The other parts can still go with a notice. |
 | 10 displayed rows per table or pivot | Follow the link to see more. |
@@ -1778,6 +1778,11 @@ six-hour grace period. Two sendings can run on each server beside other
 background work. A sending rotates the starting recipient and waits
 for room in the next minute, within its 15 minutes.
 
+The minute counts places, not messages. A copy takes its place before
+its report is read, so a long reading holds one, and a relay sees at most
+as many messages as places were taken. A copy that is not handed to the
+relay gives its place back.
+
 Allow for up to two drawing workers per server, each with a 192 MiB
 JavaScript old-generation limit, beside the server heap. Native drawing
 buffers, images, attachments and other heap regions use extra memory.
@@ -1792,16 +1797,29 @@ or stagger reports.
 
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody because of
-a broken definition, a failed query or chart, a delivery fault or a
-timeout pause the subscription. Follow the advice beside the result and
+a broken definition, a failed query or chart, an audience over the
+limit, a delivery fault or a timeout pause the subscription. Follow the advice beside the result and
 choose **Resume**. An unanswered handoff can count even if it arrived.
 
-A stop, an unconfirmed destination or lack of access never counts as a
-failure. Owners see the same totals for all three. Totals count active
+Account shows an owner the totals and what they can mend. Admin and
+Activity give administrators the whole result:
+
+| Result in Admin | What happened | What to do | Counts toward the pause |
+| --- | --- | --- | --- |
+| Could not open the item | The person may not see it, or none of its questions. | Nothing, or give them access. | No |
+| Stopped receiving | They used their link or Account. | Nothing. Only they can undo it. | No |
+| No confirmed destination | Their address has not been used to sign in. | [Confirm it](#choose-what-leaves-novi). | No |
+| The item or access to it changed while being prepared | Three readings each met a change before they were handed over. What was read is discarded. | Send again once the edits are done. | No |
+| Novi’s database was busy | The handoff met other changes to the same rows in each of three tries. Nothing went to the relay. | Send again. If it repeats, look at the load on Novi’s own database. | No |
+| More than 100 people would receive this report | Its groups grew. Nobody was read for or sent to. | The owner chooses a smaller group. | Yes |
+| No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
+| Not reached | The relay refused the message. | Check the relay and the address. | Yes |
+| Not confirmed | The relay never answered. The message may have arrived. | Ask the reader before sending again. | Yes |
+
+Owners see the same totals for a stop, an unconfirmed destination and lack
+of access, and nothing that tells them apart. Totals count active
 people once, so they can reveal a group's size or how much two groups
-overlap. Only Admin separates items people could not open, people who
-stopped, unconfirmed destinations, refusals, unconfirmed handoffs
-and deliveries that ran out of time. Activity records counts for the
+overlap. Activity records counts for the
 original item and requester even if the subscription changed or ended.
 
 **Sent** means the relay accepted the message. If its final reply never

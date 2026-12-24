@@ -91,6 +91,24 @@ describe("the sentences", () => {
     expect(said("user.reset-password", 0)).toBe("Ana Novak set a new password with a reset link");
   });
 
+  it("says what became of a report as it was recorded, never a count nobody made", () => {
+    const entity = { id: "x", name: "Sales" };
+    const said = (details: ActivityEvent["details"]) =>
+      sentenceOf(event("subscription.send", 0, { entity, details }));
+    const grown =
+      "Not sent. More than 100 people would receive this report. Choose a smaller group.";
+    expect(said({ result: grown, recipients: null, delivered: 0, tooMany: true })).toBe(
+      `Ana Novak · Sales · ${grown}`,
+    );
+    const skipped = "Skipped because the previous sending was still running.";
+    expect(said({ result: skipped, recipients: 0, delivered: 0 })).toBe(
+      `Ana Novak · Sales · ${skipped}`,
+    );
+    expect(said({ result: "1 of 2 sent. 1 stopped receiving.", recipients: 2, delivered: 1 })).toBe(
+      "Ana Novak · Sales · 1 of 2 sent. 1 stopped receiving.",
+    );
+  });
+
   it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {
     const actor = { id: ME_ID, name: "Ana Novak" };
     const said = (changed: Json) =>
