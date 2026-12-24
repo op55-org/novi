@@ -171,7 +171,6 @@
               },
               {
                 "mark": {
-                  "clip": false,
                   "color": "top",
                   "id": "groups",
                   "legend": false,
@@ -315,7 +314,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
+            "padding": { "bottom": 8, "left": 33, "right": 115, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -349,7 +348,11 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "x": {
+              "domain": [-0.05128205128205128, 2.051282051282051],
+              "grid": false,
+              "show": false
+            },
             "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
           },
           "series": [
@@ -535,7 +538,6 @@
               },
               {
                 "mark": {
-                  "clip": false,
                   "color": "top",
                   "id": "groups",
                   "legend": false,
@@ -679,7 +681,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
+            "padding": { "bottom": 8, "left": 33, "right": 115, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -713,7 +715,11 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "x": {
+              "domain": [-0.05128205128205128, 2.051282051282051],
+              "grid": false,
+              "show": false
+            },
             "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
           },
           "series": [
@@ -899,7 +905,6 @@
               },
               {
                 "mark": {
-                  "clip": false,
                   "color": "top",
                   "id": "groups",
                   "legend": false,
@@ -960,7 +965,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 18, "right": 18, "top": 8 },
+            "padding": { "bottom": 8, "left": 6, "right": 6, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -994,7 +999,11 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "x": {
+              "domain": [-0.039735099337748346, 2.0397350993377485],
+              "grid": false,
+              "show": false
+            },
             "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
           },
           "series": [
@@ -1180,7 +1189,6 @@
               },
               {
                 "mark": {
-                  "clip": false,
                   "color": "top",
                   "id": "groups",
                   "legend": false,
@@ -1324,7 +1332,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
+            "padding": { "bottom": 8, "left": 33, "right": 115, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
@@ -1358,7 +1366,11 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "x": {
+              "domain": [-0.05128205128205128, 2.051282051282051],
+              "grid": false,
+              "show": false
+            },
             "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
           },
           "series": [
@@ -1544,7 +1556,6 @@
               },
               {
                 "mark": {
-                  "clip": false,
                   "color": "top",
                   "id": "groups",
                   "legend": false,
@@ -1688,7 +1699,7 @@
                 }
               }
             ],
-            "padding": { "bottom": 8, "left": 45, "right": 127, "top": 8 },
+            "padding": { "bottom": 8, "left": 33, "right": 115, "top": 8 },
             "scales": {
               "color": {
                 "domain": ["Outdoor", "Toys", "Garden", "Kitchen", "Books"],
@@ -1722,7 +1733,11 @@
               }
             },
             "timeZone": "UTC",
-            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "x": {
+              "domain": [-0.05128205128205128, 2.051282051282051],
+              "grid": false,
+              "show": false
+            },
             "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
           },
           "series": [
