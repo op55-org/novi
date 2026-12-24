@@ -1,3 +1,4 @@
+import { BIGQUERY } from "./bigquery.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
 import type { EngineDescriptor } from "./descriptor.ts";
 import { DUCKDB } from "./duckdb.ts";
@@ -23,6 +24,7 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   MARIADB,
   MYSQL,
   INFLUXDB,
+  BIGQUERY,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

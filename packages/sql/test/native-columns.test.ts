@@ -10,7 +10,7 @@ import {
   raw,
   render,
 } from "../src/index.ts";
-import { type Engine, forEachDialect, forEachEngine } from "./engines.ts";
+import { type Engine, forEachDialect, forEachEngine, skippingFor } from "./engines.ts";
 import { DATASOURCE } from "./fixtures.ts";
 
 /** Give every result an independent builder name to make it impossible to pass by quoting that name. */
@@ -113,6 +113,13 @@ function reference(dialect: Dialect, name: string, index?: number, prefix = "") 
   return `${prefix}d0.${quoted}${index === undefined ? "" : ` AS ${prefix}c${index}`}`;
 }
 
+/** What a statement holds where `text`'s outputs are renamed by place to `names`. */
+function renamed(dialect: Dialect, text: string, names: readonly string[]): string {
+  const { byPlace } = dialect.nativeColumns;
+  if (byPlace === undefined) return `(${names.join(", ")}) AS`;
+  return render(byPlace(raw(text), names.map(raw)), dialect).text;
+}
+
 forEachDialect(({ dialect }) => {
   it("keeps generated names out of the embedded text and its description", () => {
     const text =
@@ -173,13 +180,7 @@ forEachDialect(({ dialect }) => {
       ["x", "x"],
     ]) {
       const { request, native } = built(dialect, "SELECT * FROM activity", names);
-      const { byPlace } = dialect.nativeColumns;
-      const places = [raw("c0"), raw("c1")];
-      expect(request.text).toContain(
-        byPlace === undefined
-          ? "(c0, c1) AS"
-          : render(byPlace(raw("SELECT * FROM activity"), places), dialect).text,
-      );
+      expect(request.text).toContain(renamed(dialect, "SELECT * FROM activity", ["c0", "c1"]));
       expect(request.text).not.toContain("field0");
       const read = reading(native);
       expect(read.positional).toBe(true);
@@ -204,6 +205,7 @@ forEachDialect(({ dialect }) => {
 
 forEachEngine(({ engines, descriptor, it }) => {
   const { dialect } = descriptor;
+  const hostileIt = skippingFor(it, descriptor.differences.plainNames);
   const q = dialect.quoteIdentifier;
   for (const [change, select] of variants) {
     it(`reads orders by name with ${change}`, async () => {
@@ -231,7 +233,7 @@ forEachEngine(({ engines, descriptor, it }) => {
       }
     });
   }
-  it("keeps a dotted qualifier and the projection's aliases distinct in both orders", async () => {
+  hostileIt("keeps a dotted qualifier and the projection's aliases distinct in both orders", async () => {
     for (const engine of engines) {
       for (const names of [
         ["d0.x", "x", "c0", "c1", "d0", "n1"],
@@ -298,12 +300,12 @@ forEachEngine(({ engines, descriptor, it }) => {
         return;
       }
       const names = await engine.names(text);
-      expect(names).toEqual(["x", "x", "y"]);
+      expect(names).toEqual(["x", repeats === "renamed" ? "x_1" : "x", "y"]);
       const stage = { fields: [col("field1")] };
       const { request, native } = built(dialect, text, names, stage);
       const read = reading(native);
       expect(read.positional).toBe(true);
-      expect(request.text).toContain("(c0, c1, c2) AS");
+      expect(request.text).toContain(renamed(dialect, text, ["c0", "c1", "c2"]));
       expect(await check(engine, read)).toBeNull();
       expect(
         (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
@@ -355,7 +357,7 @@ forEachEngine(({ engines, descriptor, it }) => {
     }
   });
   for (const [index, name] of hostile.entries()) {
-    it(`reads a hostile name exactly, case ${index + 1} (${JSON.stringify(name.slice(0, 20))})`, async () => {
+    hostileIt(`reads a hostile name exactly, case ${index + 1} (${JSON.stringify(name.slice(0, 20))})`, async () => {
       for (const engine of engines) {
         const text = `SELECT 300 AS ${q(name)}, 20 AS other`;
         const names = await engine.names(text);

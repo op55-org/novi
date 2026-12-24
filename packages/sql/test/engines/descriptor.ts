@@ -398,8 +398,18 @@ export interface Sequence {
  * one of these skips the cases it does not apply to, saying why.
  */
 export interface Differences {
-  /** Duplicate aliases are refused altogether, or allowed only for the same expression. */
-  duplicateNames?: "same" | "refused";
+  /**
+   * Duplicate aliases are refused altogether, allowed only for the same
+   * expression, or renamed in a statement's result (the second `x` is
+   * reported as `x_1`).
+   */
+  duplicateNames?: "same" | "refused" | "renamed";
+  /**
+   * Why the engine's tables, columns, and outputs take only names of
+   * letters, digits, and a few signs, where they do: the tests of names
+   * with quotes, dots, and semicolons in them then make none on it.
+   */
+  plainNames?: string | undefined;
   /**
    * The functions of the registry the engine is expected to lack: the
    * registry's function and why. `supportedFunctions` must leave out
