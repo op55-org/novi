@@ -321,7 +321,25 @@
   wait=600
   shot=33-back-with-the-draft
 
-# Browse data.
+# Browse data, and a table found by its name there and in the palette,
+# which starts a question on it.
 /browse
   expect=role=link[name=/^Orders/]
   shot=01
+  fill=role=searchbox[name="Search tables"]::cust
+  expect-none=role=link[name=/^Orders/]
+  expect=role=link[name=/^Customers/]
+  shot=02-search
+  fill=role=searchbox[name="Search tables"]::zebra
+  expect=text=No table matches “zebra”.
+  shot=03-no-match
+  click=role=button[name="Clear the search"]
+  expect=role=link[name=/^Orders/]
+  press=Control+k
+  expect=role=combobox[name="Search and commands"]
+  fill=role=combobox[name="Search and commands"]::cust
+  expect=role=group[name="Tables"] >> role=option[name=/^Customers/]
+  shot=04-palette
+  click=role=group[name="Tables"] >> role=option[name=/^Customers/]
+  expect=role=button[name="Data: Customers"]
+  expect=css=.viz-grid

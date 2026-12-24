@@ -228,6 +228,11 @@ stairs, and Novi turns a cell of a table into a point.
   only when it has somewhere to go back to: a page one level down shows
   none, since its title already says where you are. Page actions sit at
   the right of the page's own title row, the primary one last.
+- Search (Ctrl K) finds questions, dashboards, collections, and tables by
+  name, beside the places to go and things to create. A table says which
+  data source it is in, and choosing it starts a question on it. The two
+  searches answer apart: one that failed says so, with Retry, under what
+  the other found.
 - Content is left-aligned on a 12-column grid with a 1200 px reading
   measure for lists and forms; dashboards and questions use the full width.
 - Every page starts with the same title row: its title, its subject's own
@@ -468,6 +473,12 @@ choice and its expand button each have at least 44 px to press.
 On a form that also accepts typed names, Enter adds exactly what was
 typed unless the person moved to a suggestion. A repeated name stays
 chosen once. Paste several lines or use Shift and Enter between names.
+While words are in Browse data's search, only the data sources with a
+table to show for them are listed. A data source whose tables a sync
+could not read says that in place of its tables: with a link to its page
+for whoever manages data sources, and that an administrator can sync it
+again for anyone else.
+
 When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.

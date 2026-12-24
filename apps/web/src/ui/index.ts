@@ -11,7 +11,12 @@ export { ButtonLink } from "./ButtonLink.tsx";
 export { Card } from "./Card.tsx";
 export { Checkbox } from "./Checkbox.tsx";
 export { Combobox, type ComboboxOption } from "./Combobox.tsx";
-export { type Command, CommandPalette, useCommandPaletteShortcut } from "./CommandPalette.tsx";
+export {
+  type Command,
+  CommandPalette,
+  type CommandSearch,
+  useCommandPaletteShortcut,
+} from "./CommandPalette.tsx";
 export { cx } from "./cx.ts";
 export { DateField, readDay } from "./DateField.tsx";
 export {

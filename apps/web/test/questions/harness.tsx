@@ -40,7 +40,12 @@ import { questionInfo, questionMetadata } from "../../src/features/questions/met
 import { me } from "../admin/harness.tsx";
 import { Gate, resultOf, stream } from "../dashboards/harness.tsx";
 import { BO, PASSWORD } from "../people.ts";
-import { savedListAnswer, tableFieldsAnswer, tableListAnswer } from "../tables.ts";
+import {
+  savedListAnswer,
+  tableFieldsAnswer,
+  tableListAnswer,
+  tableSearchAnswer,
+} from "../tables.ts";
 import { registry } from "../visualization/harness.tsx";
 import { readOf, windowAsk, windowStream } from "../windows.ts";
 import {
@@ -763,6 +768,13 @@ export class FakeQuestionApi {
       return part
         ? ok(part)
         : refuse(400, "invalid-request", "This list cannot go on from there. Start it again.");
+    }
+    if (route === "GET /api/v1/search/tables") {
+      return tableSearchAnswer(
+        [{ source: this.datasource, tables: this.tables }, ...this.others],
+        call,
+        { emptyFirst: this.tablesEmptyFirst },
+      );
     }
     if (route === "GET /api/v1/collections") {
       return ok({

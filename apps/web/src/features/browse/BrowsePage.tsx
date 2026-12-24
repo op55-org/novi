@@ -1,13 +1,21 @@
 import "./browse.css";
-import { type DatasourceSummary, metadataRoutes } from "@novi/core";
+import {
+  type DatasourceSummary,
+  metadataRoutes,
+  type RouteResponse,
+  type TableSummary,
+} from "@novi/core";
 import { tableNames } from "@novi/query";
-import { useListParts, useMe } from "../../api/index.ts";
+import { Search, X } from "lucide-react";
+import { useState } from "react";
+import { type ListParts, searchWords, useListsParts, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   ButtonLink,
   EmptyState,
   ErrorState,
+  IconButton,
   Link,
   LinkList,
   LinkListItem,
@@ -16,11 +24,14 @@ import {
   listEnd,
   PageHeader,
   SkeletonText,
+  TextField,
   useListPlace,
 } from "../../ui/index.ts";
 import { useDatasources } from "../questions/metadata.ts";
 import { rememberTable } from "../questions/recent.ts";
 import { buildsQuestions, newQuestionSearch } from "../questions/start.ts";
+
+type Tables = ListParts<TableSummary, RouteResponse<typeof metadataRoutes.tableList>>;
 
 /**
  * Browse data: each data source the person may use, and its tables with
@@ -30,10 +41,6 @@ import { buildsQuestions, newQuestionSearch } from "../questions/start.ts";
  */
 export function BrowsePage() {
   const me = useMe();
-  const keep = useListPlace();
-  const at = ({ target, currentTarget }: { target: EventTarget; currentTarget: Element }) => {
-    if (target instanceof Element) keep(target.closest("a"), currentTarget);
-  };
   const datasources = useDatasources();
   const sources = datasources.data?.datasources ?? [];
   return (
@@ -64,29 +71,94 @@ export function BrowsePage() {
           headingLevel={2}
         />
       ) : (
-        // biome-ignore lint/a11y/noStaticElementInteractions: tracks the focused or hovered link without adding another control.
-        <div className="browse" onMouseMove={at} onFocus={at}>
-          {sources.map((source) => (
-            <Source key={source.id} source={source} />
-          ))}
-        </div>
+        <Sources sources={sources} />
       )}
     </Page>
+  );
+}
+
+/**
+ * The sources over their tables, with a search of every source's tables by
+ * name. While words are in the field, only the sources with a table to
+ * show for them, or whose answer failed, are listed.
+ */
+function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
+  const keep = useListPlace();
+  const at = ({ target, currentTarget }: { target: EventTarget; currentTarget: Element }) => {
+    if (target instanceof Element) keep(target.closest("a"), currentTarget);
+  };
+  const [search, setSearch] = useState("");
+  const words = searchWords(search);
+  const building = sources.filter(buildsQuestions);
+  // The tables the person may build on, a part at a time; one may hold none while more remain.
+  const lists = useListsParts(
+    metadataRoutes.tableList,
+    building.map((source) => ({
+      params: { id: source.id },
+      query: { buildable: "true" as const },
+    })),
+    (answer) => answer.tables,
+    { search },
+  );
+  const tablesOf = new Map(building.map((source, index) => [source.id, lists[index]]));
+  const shown = words
+    ? building.filter((source) => {
+        const tables = tablesOf.get(source.id);
+        return tables && (tables.items.length > 0 || tables.firstError !== null);
+      })
+    : sources;
+  const looking = words !== "" && lists.some((tables) => tables.isPending);
+  return (
+    <>
+      {building.length > 0 ? (
+        <div className="browse__search">
+          <TextField
+            type="search"
+            icon={<Search />}
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+            aria-label={t("Search tables")}
+            placeholder={t("Search tables")}
+            end={
+              search ? (
+                <IconButton
+                  size="compact"
+                  variant="quiet"
+                  label={t("Clear the search")}
+                  icon={<X />}
+                  onClick={() => setSearch("")}
+                />
+              ) : undefined
+            }
+          />
+        </div>
+      ) : null}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: tracks the focused or hovered link without adding another control. */}
+      <div className="browse" onMouseMove={at} onFocus={at}>
+        {shown.map((source) => (
+          <Source key={source.id} source={source} tables={tablesOf.get(source.id)} />
+        ))}
+        {looking ? (
+          <Loading label={t("Loading tables")}>
+            <SkeletonText lines={3} />
+          </Loading>
+        ) : null}
+      </div>
+      <div role="status">
+        {words !== "" && !looking && shown.length === 0 ? (
+          <p className="browse__note">{t("No table matches “{query}”.", { query: words })}</p>
+        ) : null}
+      </div>
+    </>
   );
 }
 
 const rowFormat = () =>
   new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 });
 
-function Source({ source }: { source: DatasourceSummary }) {
-  // The tables the person may build on, a part at a time; one may hold none while more remain.
-  const tables = useListParts(
-    metadataRoutes.tableList,
-    { params: { id: source.id }, query: { buildable: "true" } },
-    (answer) => answer.tables,
-    { enabled: buildsQuestions(source) },
-  );
-  const listed = tables.items;
+/** One source over its tables; `tables` is absent where no question can be built on it. */
+function Source({ source, tables }: { source: DatasourceSummary; tables: Tables | undefined }) {
+  const listed = tables?.items ?? [];
   const name = tableNames(listed);
   const headingId = `browse-${source.id}`;
   return (
@@ -101,7 +173,7 @@ function Source({ source }: { source: DatasourceSummary }) {
             "You can see saved questions on this data but not build new ones. An administrator can change that.",
           )}
         </p>
-      ) : !buildsQuestions(source) ? (
+      ) : !tables ? (
         <p className="browse__note">{handWrittenOnly(source)}</p>
       ) : tables.isPending ? (
         <Loading label={t("Loading tables")}>
@@ -110,11 +182,7 @@ function Source({ source }: { source: DatasourceSummary }) {
       ) : tables.firstError ? (
         listEnd({ list: tables, failure: t("Novi could not list this data source's tables") })
       ) : listed.length === 0 ? (
-        <p className="browse__note">
-          {source.sync.status === "pending" || source.sync.status === "running"
-            ? t("Reading its tables…")
-            : t("No tables you can ask about here.")}
-        </p>
+        <NoTables source={source} />
       ) : (
         <LinkList label={t("Tables in {source}", { source: source.name })}>
           {listed.map((table) => (
@@ -157,11 +225,46 @@ function Source({ source }: { source: DatasourceSummary }) {
           ))}
         </LinkList>
       )}
-      {buildsQuestions(source) && listed.length > 0 ? (
-        <LoadMore boundary={tables.boundary} />
-      ) : null}
+      {tables && listed.length > 0 ? <LoadMore boundary={tables.boundary} /> : null}
     </section>
   );
+}
+
+/**
+ * Why a source questions can be built on offers no table: its tables are
+ * being read, a sync could not read them, or none is the person's to ask
+ * about. A failed sync is led to by whoever may mend it, on the source's
+ * page, which says what went wrong.
+ */
+function NoTables({ source }: { source: DatasourceSummary }) {
+  const me = useMe();
+  switch (source.sync.status) {
+    case "pending":
+    case "running":
+      return <p className="browse__note">{t("Reading its tables…")}</p>;
+    case "ok":
+      return <p className="browse__note">{t("No tables you can ask about here.")}</p>;
+    case "incomplete":
+    case "unfinished":
+    case "failed": {
+      const failed =
+        source.sync.status === "failed"
+          ? t("Novi could not read this data source's tables.")
+          : t("Novi has not read all of this data source's tables.");
+      return (
+        <p className="browse__note">
+          {failed}{" "}
+          {me.isAdmin || me.can.manageDataSources ? (
+            <Link to="/admin/datasources/$id" params={{ id: source.id }}>
+              {t("See why, and sync it again")}
+            </Link>
+          ) : (
+            t("An administrator can sync it again.")
+          )}
+        </p>
+      );
+    }
+  }
 }
 
 /**

@@ -21,6 +21,7 @@ import {
   type TokenPolicy,
   tokenRoutes,
 } from "@novi/core";
+import { tableSearchAnswer } from "../tables.ts";
 import { type Answer, type Call, messageOf, ok, partOf, refuse, Wire } from "../wire.ts";
 import { FakeReports } from "./report-fake.ts";
 
@@ -822,6 +823,10 @@ export class FakeBrowserNovi {
       return ok({ items });
     }
     if (route === "GET /api/v1/search") return this.part([], query);
+    // No data source here has a table to find.
+    if (route === "GET /api/v1/search/tables") return {
+      return tableSearchAnswer([], { method, path, query, body });
+    }
     if (route === "GET /api/v1/search/collections") {
       const words = query?.get("q")?.trim().toLowerCase() ?? "";
       if (words === "") return refuse(400, "invalid-request", "Say what to search for.");

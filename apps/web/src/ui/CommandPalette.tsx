@@ -34,12 +34,17 @@ export interface CommandPaletteProps {
   /** Always available; filtered by what is typed. */
   commands: readonly Command[];
   /**
-   * Finds content for what is typed. Called after a short pause in typing;
-   * the signal aborts when the text changes again or the palette closes.
+   * What finds things for what is typed, in the order their results are
+   * listed; pass the same array while it does the same. Each is asked after
+   * a short pause in typing and answers, or fails, on its own. The signal
+   * aborts when the text changes again or the palette closes.
    */
-  search?: (text: string, signal: AbortSignal) => Promise<readonly Command[]>;
+  searches?: readonly CommandSearch[];
   placeholder?: string;
 }
+
+/** Finds commands for the words typed. */
+export type CommandSearch = (text: string, signal: AbortSignal) => Promise<readonly Command[]>;
 
 /** Opens the palette on Ctrl K (⌘K on a Mac), wherever focus is. */
 export function useCommandPaletteShortcut(
@@ -62,8 +67,8 @@ export function useCommandPaletteShortcut(
   }, [setOpen]);
 }
 
+/** Where one search stands for the words in the field. */
 type SearchState =
-  | { status: "idle" }
   | { status: "searching" }
   | { status: "done"; results: readonly Command[] }
   | { status: "failed"; error: unknown };
@@ -71,55 +76,77 @@ type SearchState =
 /** How long typing must pause before searching, in milliseconds. */
 const SEARCH_PAUSE_MS = 150;
 
+/** No search: the same array each time, which the state and the effect compare. */
+const NONE: readonly never[] = [];
+
 /**
  * Search and commands in one box, opened with Ctrl K: go to a page, create
- * something, or find a question, dashboard, or collection by name.
+ * something, or find what there is by name.
  */
 export function CommandPalette({
   open,
   onOpenChange,
   commands,
-  search,
+  searches = NONE,
   placeholder,
 }: CommandPaletteProps) {
   const listId = useId();
   const [text, setText] = useState("");
-  const [found, setFound] = useState<SearchState>({ status: "idle" });
-  // Raised by Retry: the same words searched again.
-  const [attempt, setAttempt] = useState(0);
+  // One for each search, in their order; none while there are no words.
+  const [found, setFound] = useState<readonly SearchState[]>(NONE);
+  // The words the states are for, and what ends their searches.
+  const asked = useRef<{ query: string; signal: AbortSignal } | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const returnFocus = useReturnFocus(open);
 
   useEffect(() => {
-    if (!open) {
-      setText("");
-      setFound({ status: "idle" });
-    }
+    if (!open) setText("");
   }, [open]);
+
+  /** Asks one search for the words, its answer or its failure put in its own place. */
+  const ask = (index: number, { query, signal }: { query: string; signal: AbortSignal }) => {
+    const put = (state: SearchState) => {
+      if (signal.aborted) return;
+      setFound((states) => states.map((each, at) => (at === index ? state : each)));
+    };
+    searches[index]?.(query, signal).then(
+      (results) => put({ status: "done", results }),
+      (error: unknown) => put({ status: "failed", error }),
+    );
+  };
 
   useEffect(() => {
     const query = text.trim();
-    if (!search || !open || query === "") {
-      setFound({ status: "idle" });
+    if (searches.length === 0 || !open || query === "") {
+      setFound(NONE);
       return;
     }
     const controller = new AbortController();
-    setFound({ status: "searching" });
+    const words = { query, signal: controller.signal };
+    asked.current = words;
+    setFound(searches.map((): SearchState => ({ status: "searching" })));
     const timer = window.setTimeout(() => {
-      search(query, controller.signal).then(
-        (results) => {
-          if (!controller.signal.aborted) setFound({ status: "done", results });
-        },
-        (error: unknown) => {
-          if (!controller.signal.aborted) setFound({ status: "failed", error });
-        },
-      );
+      for (const index of searches.keys()) ask(index, words);
     }, SEARCH_PAUSE_MS);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [text, search, open, attempt]);
+  }, [text, searches, open]);
+
+  /** Asks the searches that failed again; the others keep what they found. */
+  const retry = () => {
+    const words = asked.current;
+    if (!words || words.signal.aborted) return;
+    setFound((states) =>
+      states.map(
+        (state): SearchState => (state.status === "failed" ? { status: "searching" } : state),
+      ),
+    );
+    found.forEach((state, index) => {
+      if (state.status === "failed") ask(index, words);
+    });
+  };
 
   const shown = useMemo(() => {
     const query = text.trim();
@@ -128,7 +155,7 @@ export function CommandPalette({
           matches(`${command.label} ${command.keywords ?? ""} ${command.group ?? ""}`, query),
         )
       : commands;
-    const results = found.status === "done" ? found.results : [];
+    const results = found.flatMap((state) => (state.status === "done" ? state.results : []));
     return [...results, ...listed];
   }, [commands, found, text]);
 
@@ -157,6 +184,8 @@ export function CommandPalette({
     group.items.push({ command, index });
   });
 
+  const searching = found.some((state) => state.status === "searching");
+  const failure = found.find((state) => state.status === "failed");
   const container = useFloatingContainer();
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
@@ -169,7 +198,7 @@ export function CommandPalette({
         >
           <Primitive.Title className="visually-hidden">{t("Search and commands")}</Primitive.Title>
           <div className="ui-palette__search">
-            {found.status === "searching" ? <Spinner size={18} /> : <Search aria-hidden />}
+            {searching ? <Spinner size={18} /> : <Search aria-hidden />}
             <input
               ref={field}
               role="combobox"
@@ -234,28 +263,25 @@ export function CommandPalette({
               </div>
             ))}
             <div role="status" aria-live="polite">
-              {found.status === "failed" ? null : (found.status === "done" ||
-                  found.status === "idle") &&
-                text.trim() !== "" &&
-                shown.length === 0 ? (
+              {shown.length > 0 || text.trim() === "" ? null : searching ? (
+                <p className="ui-palette__status">{t("Searching…")}</p>
+              ) : failure ? null : (
                 <p className="ui-palette__status">
                   {t("Nothing matches “{search}”.", { search: text.trim() })}
                 </p>
-              ) : found.status === "searching" && shown.length === 0 ? (
-                <p className="ui-palette__status">{t("Searching…")}</p>
-              ) : null}
+              )}
             </div>
           </div>
-          {found.status === "failed" ? (
+          {failure ? (
             <ListFailure
               className="ui-palette__status"
               onRetry={() => {
-                setAttempt((count) => count + 1);
+                retry();
                 // Retry goes as the search does; the keyboard stays in the field.
                 field.current?.focus();
               }}
             >
-              {errorMessage(found.error)}
+              {errorMessage(failure.error)}
             </ListFailure>
           ) : null}
           <div className="ui-palette__footer" aria-hidden>
