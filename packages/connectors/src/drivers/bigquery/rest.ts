@@ -10,6 +10,7 @@ import { type Scope, type ServiceAccount, type TokenAnswer, Tokens, tokenRequest
 import { isBusy, readRefusal, ServiceError } from "./failures.ts";
 import { type JsonObject, objectOf } from "./json.ts";
 import { UnreadableAnswer } from "./rows.ts";
+import { SILENCE_MS, StalledAnswer, whileItComes } from "./silence.ts";
 
 /**
  * Requests to BigQuery's REST API and to Google's sign-in, each to an
@@ -20,8 +21,6 @@ import { UnreadableAnswer } from "./rows.ts";
 
 /** An answer read whole, not as rows: a table of ten thousand columns, a page of a listing. */
 const ANSWER_BYTES = 16 * 1024 * 1024;
-/** How long one request may go without an answer beginning, or the answer without its next bytes. */
-const SILENCE_MS = 60_000;
 /** A pooled connection unused this long is closed, before Google's own limit (four minutes). */
 const IDLE_SOCKET_MS = 60_000;
 /** How many times a request is sent in all, where sending it again is safe. */
@@ -315,6 +314,11 @@ export class Rest {
     }
     const { host, port } = this.#settings;
     const where = error instanceof Unreached ? error.where : `${host}:${port}`;
+    if (error instanceof StalledAnswer) {
+      return unavailable(
+        "BigQuery stopped partway through its answer. Try again; if it happens again, check the network between this server and Google.",
+      );
+    }
     if (errorField(error, "code") === "ECONNRESET" || errorField(error, "code") === "EPIPE") {
       return unavailable(
         `The connection to ${where} was closed before the answer had arrived. Try again; if it happens again, check that a firewall lets this server through to it.`,
@@ -380,22 +384,6 @@ function refusalBody(text: string): JsonObject {
     return objectOf(JSON.parse(text));
   } catch {
     return {};
-  }
-}
-
-/** The pieces of an answer read whole; one that stops coming ends it with an error. */
-async function* whileItComes(response: http.IncomingMessage): AsyncIterable<Buffer> {
-  const stalled = () =>
-    response.destroy(Object.assign(new Error("The answer stopped."), { code: "ETIMEDOUT" }));
-  let silent = setTimeout(stalled, SILENCE_MS);
-  try {
-    for await (const piece of response as AsyncIterable<Buffer>) {
-      clearTimeout(silent);
-      yield piece;
-      silent = setTimeout(stalled, SILENCE_MS);
-    }
-  } finally {
-    clearTimeout(silent);
   }
 }
 

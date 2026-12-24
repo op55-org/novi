@@ -2,6 +2,7 @@ import type { Readable } from "node:stream";
 import { READ_SLACK } from "../../batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
+import { whileItComes } from "./silence.ts";
 
 /**
  * The most bytes of an answer that are not rows (the schema, the job's
@@ -34,7 +35,8 @@ export class UnreadableAnswer extends Error {}
  * As `Lines` does for a line per row, each row is counted in its run's room
  * as its pieces are kept, the answer is read on only with room for another
  * piece, a row of more than the bytes allowed is not built, and each byte is
- * scanned once.
+ * scanned once. An answer that stops coming ends (`whileItComes`), so its
+ * statement's place is not held until the run's own limit.
  */
 export class PageReader {
   readonly #stream: Readable;
@@ -62,7 +64,7 @@ export class PageReader {
   constructor(stream: Readable, room?: RunRoom) {
     this.#stream = stream;
     this.#room = room ?? null;
-    this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
+    this.#iterator = whileItComes(stream);
   }
 
   /** Bytes of the row being read that are kept, and counted in the room. */

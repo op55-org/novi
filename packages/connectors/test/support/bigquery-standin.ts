@@ -98,6 +98,8 @@ export interface Instead {
   after?: number;
   /** Closes the connection: before any answer, or after this many bytes of the right one. */
   close?: true | number;
+  /** Sends this many bytes of the right answer, and then nothing more. */
+  stall?: number;
 }
 
 interface Job {
@@ -304,19 +306,22 @@ export class BigqueryStandIn {
     if (instead !== undefined) {
       instead.times -= 1;
       if (instead.times === 0) this.#instead = this.#instead.filter((each) => each !== instead);
-      const { after, close, status, headers, body } = instead.what;
+      const { after, close, stall, status, headers, body } = instead.what;
       if (after !== undefined) await new Promise((resolve) => setTimeout(resolve, after));
       if (close === true) {
         request.socket.destroy();
         return;
       }
-      if (typeof close === "number") {
+      const part = close ?? stall;
+      if (part !== undefined) {
         const whole = JSON.stringify(this.#answer(seen).body);
         response.writeHead(200, {
           "content-type": "application/json",
           "content-length": whole.length,
         });
-        response.write(whole.slice(0, close), () => request.socket.destroy());
+        response.write(whole.slice(0, part), () => {
+          if (stall === undefined) request.socket.destroy();
+        });
         return;
       }
       if (status !== undefined || body !== undefined) {

@@ -887,6 +887,46 @@ describe("a statement's rows", () => {
     expect((await read(connection, "SELECT n")).rows).toHaveLength(2000);
   }, 30_000);
 
+  it("end with an error where an answer stops coming, and give up the statement's place", async () => {
+    // One place, so what comes after shows that it was given up.
+    const connection = await connect({ maxConnections: 1 });
+    service.answers("SELECT n", numbers(2000));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    // The first answer stops before it names the job, or within its rows, or the next page does.
+    for (const [stalls, stall] of [
+      [isQuery, 20],
+      [isQuery, 5000],
+      [isPage, 5000],
+    ] as const) {
+      service.next(stalls, { stall });
+      let ended = false;
+      const reading = failure(read(connection, "SELECT n", { timeoutMs: 3_600_000 })).finally(
+        () => {
+          ended = true;
+        },
+      );
+      await eventually(() => service.seen.some((seen) => stalls(seen) && !seen.closed));
+      // What was sent arrives.
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await vi.advanceTimersByTimeAsync(50_000);
+      expect(ended).toBe(false);
+      // A minute from the last byte, wherever this clock was when it came; an hour is the run's own limit.
+      for (let waited = 0; !ended && waited < 5; waited++) {
+        await vi.advanceTimersByTimeAsync(30_000);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(ended).toBe(true);
+      const error = await reading;
+      expect(error.code).toBe("datasource-unavailable");
+      expect(error.message).toMatch(/stopped partway/);
+      await eventually(() => service.seen.some((seen) => stalls(seen) && seen.closed));
+      expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
+      service.seen.length = 0;
+    }
+    // The job whose name was lost reaches its own limit, so closing waits for nothing.
+    await vi.advanceTimersByTimeAsync(4_000_000);
+  }, 30_000);
+
   it("hold a value larger than a run may read as its size, and end there", async () => {
     const connection = await connect();
     service.answers("SELECT text", {
