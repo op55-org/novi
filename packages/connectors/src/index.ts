@@ -13,6 +13,7 @@ export {
 } from "./context.ts";
 export * from "./driver-kit.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
+export { databricksDriver } from "./drivers/databricks/driver.ts";
 export { duckdbCombiner } from "./drivers/duckdb/combine.ts";
 export {
   type DuckdbDriverOptions,

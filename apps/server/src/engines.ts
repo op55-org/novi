@@ -3,6 +3,7 @@ import {
   azureDevOpsBoards,
   type Combiner,
   clickhouseDriver,
+  databricksDriver,
   type Driver,
   duckdbCombiner,
   duckdbDriver,
@@ -19,6 +20,7 @@ import {
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   clickhouse,
+  databricks,
   type Dialect,
   duckdb,
   influxdb,
@@ -254,6 +256,7 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
+    { driver: databricksDriver(), dialect: databricks },
     {
       driver: influxdbDriver(),
       dialect: influxdb,
