@@ -5,7 +5,6 @@ import {
   hasErrors,
   isCombined,
   outputColumns,
-  PIVOT_COUNT,
   type PlanQuestion,
   type ResolvedQuery,
 } from "@novi/query";
@@ -32,6 +31,11 @@ export interface CompileOptions extends StatementOptions {
   weekStart: WeekStart;
   /** At most this many rows; written as a checked whole number. */
   maxRows?: number | undefined;
+  /**
+   * What the statement reads, for the words of a refusal: a part of a
+   * pivot, which is made smaller otherwise than a question is.
+   */
+  reads?: "pivot" | undefined;
 }
 
 /** A statement ready for a driver, and how to read what it returns. */
@@ -76,11 +80,9 @@ function refuseCombined(resolved: ResolvedQuery, options: CompileOptions): void 
   }
 }
 
-function sizeMessage(resolved: ResolvedQuery, fallback: string): string {
-  const pivot = resolved.stages.some((stage) =>
-    stage.aggregations.some(({ expr }) => expr.kind === "call" && expr.fn.name === PIVOT_COUNT),
-  );
-  return pivot
+/** Why a statement is too large, and what to choose less of. */
+function sizeMessage(options: CompileOptions, fallback: string): string {
+  return options.reads === "pivot"
     ? "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings."
     : fallback;
 }
@@ -114,7 +116,7 @@ export function tryCompile(
         {
           path: "",
           code: "too-large",
-          message: sizeMessage(resolved, STATEMENT_TOO_LARGE),
+          message: sizeMessage(options, STATEMENT_TOO_LARGE),
           severity: "error",
         },
       ],
@@ -168,7 +170,10 @@ function compileStatement(
         {
           path: "",
           code: "invalid-clause",
-          message: `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
+          message: sizeMessage(
+            options,
+            `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
+          ),
           severity: "error",
         },
       ],
@@ -183,7 +188,7 @@ function compileStatement(
           path: "",
           code: "invalid-clause",
           message: sizeMessage(
-            resolved,
+            options,
             `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
           ),
           severity: "error",
@@ -208,7 +213,7 @@ function compileStatement(
               dialect,
             );
             if (bytes !== null && new TextEncoder().encode(text).length > bytes)
-              throw new NoviError("invalid-query", sizeMessage(resolved, STATEMENT_TOO_LARGE));
+              throw new NoviError("invalid-query", sizeMessage(options, STATEMENT_TOO_LARGE));
             return { kind: "sql" as const, text, params, kinds };
           },
         }
