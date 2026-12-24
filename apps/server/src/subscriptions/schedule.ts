@@ -325,15 +325,14 @@ export async function finishSending(
   // It ended before the readers were counted, which is not that there were none.
   const uncounted = !total && (ending !== "finished" || !!problem || !!timeout);
   const empty = stopped + unconfirmed === total && !problem && !tooMany && !late && !uncounted;
-  const summary = late
-    ? missed
-    : tooMany
-      ? `Not sent. This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`
-      : uncounted
-        ? "Not sent."
-        : total && delivered === total
-          ? "Sent"
-          : `${delivered} of ${total} sent.`;
+  const summarize = () => {
+    if (late) return missed;
+    if (tooMany)
+      return `Not sent. This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`;
+    if (uncounted) return "Not sent.";
+    return total && delivered === total ? "Sent" : `${delivered} of ${total} sent.`;
+  };
+  const summary = summarize();
   const ownerResult = [
     summary,
     ...remedies,
