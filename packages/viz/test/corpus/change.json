@@ -1,0 +1,1505 @@
+{
+  "visualization": "change",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "change", "settings": {} },
+      "account": {
+        "type": "change",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "arrows": {
+              "dimensions": ["category"],
+              "measures": ["this_year"],
+              "table": {
+                "rows": 8,
+                "fields": {
+                  "category": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  },
+                  "last_year": {
+                    "kind": "number",
+                    "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                  },
+                  "this_year": {
+                    "kind": "number",
+                    "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                  },
+                  "change": {
+                    "kind": "category",
+                    "values": [
+                      "+13,400.00",
+                      "-12,600.00",
+                      "+15,500.00",
+                      "-3,300.00",
+                      "+9,200.00",
+                      "0.00",
+                      "-6,600.00",
+                      "+6,600.00"
+                    ]
+                  },
+                  "direction": {
+                    "kind": "category",
+                    "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Category", "match": "category" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "category" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Last year",
+                "match": "last_year"
+              },
+              { "expectMissing": true, "match": "last_year" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "This year",
+                "match": "this_year"
+              },
+              { "expectMissing": true, "match": "this_year" },
+              {
+                "mappings": [
+                  { "text": "Increase", "value": "rise" },
+                  { "text": "Decrease", "value": "fall" },
+                  { "text": "No change", "value": "same" }
+                ],
+                "match": "direction"
+              },
+              { "label": "Change", "match": "change" },
+              {
+                "label": "Category",
+                "mappings": [
+                  { "text": "Electronics", "value": "Electronics" },
+                  { "text": "Furniture", "value": "Furniture" },
+                  { "text": "Clothing", "value": "Clothing" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Sports", "value": "Sports" },
+                  { "text": "Beauty", "value": "Beauty" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "caps": {
+                    "from": { "dot": { "radius": 3.3 } },
+                    "to": { "arrow": { "length": 11, "width": 11 } }
+                  },
+                  "id": "arrows",
+                  "series": "direction",
+                  "tooltip": {
+                    "content": [{ "field": "category" }],
+                    "fields": ["last_year", "this_year", "change"]
+                  },
+                  "type": "segment",
+                  "width": 2.75,
+                  "x": ["last_year", "this_year"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 8,
+                  "fields": {
+                    "category": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    },
+                    "last_year": {
+                      "kind": "number",
+                      "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                    },
+                    "this_year": {
+                      "kind": "number",
+                      "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                    },
+                    "change": {
+                      "kind": "category",
+                      "values": [
+                        "+13,400.00",
+                        "-12,600.00",
+                        "+15,500.00",
+                        "-3,300.00",
+                        "+9,200.00",
+                        "0.00",
+                        "-6,600.00",
+                        "+6,600.00"
+                      ]
+                    },
+                    "direction": {
+                      "kind": "category",
+                      "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["rise", "fall", "same"],
+                "map": { "fall": "#e0464f", "rise": "#109e7f", "same": "#51666b" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "grid": true,
+              "nice": true,
+              "padding": { "px": 5.5 },
+              "title": "Last year → This year"
+            },
+            "y": {
+              "domain": [
+                "Electronics",
+                "Furniture",
+                "Clothing",
+                "Books",
+                "Toys",
+                "Garden",
+                "Sports",
+                "Beauty"
+              ]
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "swap true",
+      "stored": { "type": "change", "settings": { "swap": true } },
+      "account": {
+        "type": "change",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "arrows": {
+              "dimensions": ["category"],
+              "measures": ["this_year"],
+              "table": {
+                "rows": 8,
+                "fields": {
+                  "category": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  },
+                  "last_year": {
+                    "kind": "number",
+                    "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                  },
+                  "this_year": {
+                    "kind": "number",
+                    "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                  },
+                  "change": {
+                    "kind": "category",
+                    "values": [
+                      "+13,400.00",
+                      "-12,600.00",
+                      "+15,500.00",
+                      "-3,300.00",
+                      "+9,200.00",
+                      "0.00",
+                      "-6,600.00",
+                      "+6,600.00"
+                    ]
+                  },
+                  "direction": {
+                    "kind": "category",
+                    "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Category", "match": "category" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "category" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Last year",
+                "match": "last_year"
+              },
+              { "expectMissing": true, "match": "last_year" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "This year",
+                "match": "this_year"
+              },
+              { "expectMissing": true, "match": "this_year" },
+              {
+                "mappings": [
+                  { "text": "Increase", "value": "rise" },
+                  { "text": "Decrease", "value": "fall" },
+                  { "text": "No change", "value": "same" }
+                ],
+                "match": "direction"
+              },
+              { "label": "Change", "match": "change" },
+              {
+                "label": "Category",
+                "mappings": [
+                  { "text": "Electronics", "value": "Electronics" },
+                  { "text": "Furniture", "value": "Furniture" },
+                  { "text": "Clothing", "value": "Clothing" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Sports", "value": "Sports" },
+                  { "text": "Beauty", "value": "Beauty" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "caps": {
+                    "from": { "dot": { "radius": 3.3 } },
+                    "to": { "arrow": { "length": 11, "width": 11 } }
+                  },
+                  "id": "arrows",
+                  "series": "direction",
+                  "tooltip": {
+                    "content": [{ "field": "category" }],
+                    "fields": ["last_year", "this_year", "change"]
+                  },
+                  "type": "segment",
+                  "width": 2.75,
+                  "x": ["last_year", "this_year"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 8,
+                  "fields": {
+                    "category": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    },
+                    "last_year": {
+                      "kind": "number",
+                      "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                    },
+                    "this_year": {
+                      "kind": "number",
+                      "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                    },
+                    "change": {
+                      "kind": "category",
+                      "values": [
+                        "+13,400.00",
+                        "-12,600.00",
+                        "+15,500.00",
+                        "-3,300.00",
+                        "+9,200.00",
+                        "0.00",
+                        "-6,600.00",
+                        "+6,600.00"
+                      ]
+                    },
+                    "direction": {
+                      "kind": "category",
+                      "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["rise", "fall", "same"],
+                "map": { "fall": "#e0464f", "rise": "#109e7f", "same": "#51666b" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "grid": true,
+              "nice": true,
+              "padding": { "px": 5.5 },
+              "title": "Last year → This year"
+            },
+            "y": {
+              "domain": [
+                "Electronics",
+                "Furniture",
+                "Clothing",
+                "Books",
+                "Toys",
+                "Garden",
+                "Sports",
+                "Beauty"
+              ]
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "swap false",
+      "stored": { "type": "change", "settings": { "swap": false } },
+      "account": {
+        "type": "change",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "arrows": {
+              "dimensions": ["category"],
+              "measures": ["this_year"],
+              "table": {
+                "rows": 8,
+                "fields": {
+                  "category": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  },
+                  "last_year": {
+                    "kind": "number",
+                    "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                  },
+                  "this_year": {
+                    "kind": "number",
+                    "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                  },
+                  "change": {
+                    "kind": "category",
+                    "values": [
+                      "+13,400.00",
+                      "-12,600.00",
+                      "+15,500.00",
+                      "-3,300.00",
+                      "+9,200.00",
+                      "0.00",
+                      "-6,600.00",
+                      "+6,600.00"
+                    ]
+                  },
+                  "direction": {
+                    "kind": "category",
+                    "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Category", "match": "category" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "category" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Last year",
+                "match": "last_year"
+              },
+              { "expectMissing": true, "match": "last_year" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "This year",
+                "match": "this_year"
+              },
+              { "expectMissing": true, "match": "this_year" },
+              {
+                "mappings": [
+                  { "text": "Increase", "value": "rise" },
+                  { "text": "Decrease", "value": "fall" },
+                  { "text": "No change", "value": "same" }
+                ],
+                "match": "direction"
+              },
+              { "label": "Change", "match": "change" },
+              {
+                "label": "Category",
+                "mappings": [
+                  { "text": "Electronics", "value": "Electronics" },
+                  { "text": "Furniture", "value": "Furniture" },
+                  { "text": "Clothing", "value": "Clothing" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Sports", "value": "Sports" },
+                  { "text": "Beauty", "value": "Beauty" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "caps": {
+                    "from": { "dot": { "radius": 3.3 } },
+                    "to": { "arrow": { "length": 11, "width": 11 } }
+                  },
+                  "id": "arrows",
+                  "series": "direction",
+                  "tooltip": {
+                    "content": [{ "field": "category" }],
+                    "fields": ["last_year", "this_year", "change"]
+                  },
+                  "type": "segment",
+                  "width": 2.75,
+                  "x": ["last_year", "this_year"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 8,
+                  "fields": {
+                    "category": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    },
+                    "last_year": {
+                      "kind": "number",
+                      "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                    },
+                    "this_year": {
+                      "kind": "number",
+                      "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                    },
+                    "change": {
+                      "kind": "category",
+                      "values": [
+                        "+13,400.00",
+                        "-12,600.00",
+                        "+15,500.00",
+                        "-3,300.00",
+                        "+9,200.00",
+                        "0.00",
+                        "-6,600.00",
+                        "+6,600.00"
+                      ]
+                    },
+                    "direction": {
+                      "kind": "category",
+                      "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["rise", "fall", "same"],
+                "map": { "fall": "#e0464f", "rise": "#109e7f", "same": "#51666b" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "grid": true,
+              "nice": true,
+              "padding": { "px": 5.5 },
+              "title": "Last year → This year"
+            },
+            "y": {
+              "domain": [
+                "Electronics",
+                "Furniture",
+                "Clothing",
+                "Books",
+                "Toys",
+                "Garden",
+                "Sports",
+                "Beauty"
+              ]
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"data\"",
+      "stored": { "type": "change", "settings": { "sort": "data" } },
+      "account": {
+        "type": "change",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "arrows": {
+              "dimensions": ["category"],
+              "measures": ["this_year"],
+              "table": {
+                "rows": 8,
+                "fields": {
+                  "category": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  },
+                  "last_year": {
+                    "kind": "number",
+                    "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                  },
+                  "this_year": {
+                    "kind": "number",
+                    "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                  },
+                  "change": {
+                    "kind": "category",
+                    "values": [
+                      "+13,400.00",
+                      "-12,600.00",
+                      "+15,500.00",
+                      "-3,300.00",
+                      "+9,200.00",
+                      "0.00",
+                      "-6,600.00",
+                      "+6,600.00"
+                    ]
+                  },
+                  "direction": {
+                    "kind": "category",
+                    "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "Electronics",
+                      "Furniture",
+                      "Clothing",
+                      "Books",
+                      "Toys",
+                      "Garden",
+                      "Sports",
+                      "Beauty"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Category", "match": "category" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "category" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Last year",
+                "match": "last_year"
+              },
+              { "expectMissing": true, "match": "last_year" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "This year",
+                "match": "this_year"
+              },
+              { "expectMissing": true, "match": "this_year" },
+              {
+                "mappings": [
+                  { "text": "Increase", "value": "rise" },
+                  { "text": "Decrease", "value": "fall" },
+                  { "text": "No change", "value": "same" }
+                ],
+                "match": "direction"
+              },
+              { "label": "Change", "match": "change" },
+              {
+                "label": "Category",
+                "mappings": [
+                  { "text": "Electronics", "value": "Electronics" },
+                  { "text": "Furniture", "value": "Furniture" },
+                  { "text": "Clothing", "value": "Clothing" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Sports", "value": "Sports" },
+                  { "text": "Beauty", "value": "Beauty" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "caps": {
+                    "from": { "dot": { "radius": 3.3 } },
+                    "to": { "arrow": { "length": 11, "width": 11 } }
+                  },
+                  "id": "arrows",
+                  "series": "direction",
+                  "tooltip": {
+                    "content": [{ "field": "category" }],
+                    "fields": ["last_year", "this_year", "change"]
+                  },
+                  "type": "segment",
+                  "width": 2.75,
+                  "x": ["last_year", "this_year"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 8,
+                  "fields": {
+                    "category": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    },
+                    "last_year": {
+                      "kind": "number",
+                      "values": [84200, 71500, 46300, 38400, 22700, 27600, 18900, 9800]
+                    },
+                    "this_year": {
+                      "kind": "number",
+                      "values": [97600, 58900, 61800, 35100, 31900, 27600, 12300, 16400]
+                    },
+                    "change": {
+                      "kind": "category",
+                      "values": [
+                        "+13,400.00",
+                        "-12,600.00",
+                        "+15,500.00",
+                        "-3,300.00",
+                        "+9,200.00",
+                        "0.00",
+                        "-6,600.00",
+                        "+6,600.00"
+                      ]
+                    },
+                    "direction": {
+                      "kind": "category",
+                      "values": ["rise", "fall", "rise", "fall", "rise", "same", "fall", "rise"]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "Electronics",
+                        "Furniture",
+                        "Clothing",
+                        "Books",
+                        "Toys",
+                        "Garden",
+                        "Sports",
+                        "Beauty"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["rise", "fall", "same"],
+                "map": { "fall": "#e0464f", "rise": "#109e7f", "same": "#51666b" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "grid": true,
+              "nice": true,
+              "padding": { "px": 5.5 },
+              "title": "Last year → This year"
+            },
+            "y": {
+              "domain": [
+                "Electronics",
+                "Furniture",
+                "Clothing",
+                "Books",
+                "Toys",
+                "Garden",
+                "Sports",
+                "Beauty"
+              ]
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"descending\"",
+      "stored": { "type": "change", "settings": { "sort": "descending" } },
+      "account": {
+        "type": "change",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "arrows": {
+              "dimensions": ["category"],
+              "measures": ["this_year"],
+              "table": {
+                "rows": 8,
+                "fields": {
+                  "category": {
+                    "kind": "category",
+                    "values": [
+                      "Clothing",
+                      "Electronics",
+                      "Toys",
+                      "Beauty",
+                      "Garden",
+                      "Books",
+                      "Sports",
+                      "Furniture"
+                    ]
+                  },
+                  "last_year": {
+                    "kind": "number",
+                    "values": [46300, 84200, 22700, 9800, 27600, 38400, 18900, 71500]
+                  },
+                  "this_year": {
+                    "kind": "number",
+                    "values": [61800, 97600, 31900, 16400, 27600, 35100, 12300, 58900]
+                  },
+                  "change": {
+                    "kind": "category",
+                    "values": [
+                      "+15,500.00",
+                      "+13,400.00",
+                      "+9,200.00",
+                      "+6,600.00",
+                      "0.00",
+                      "-3,300.00",
+                      "-6,600.00",
+                      "-12,600.00"
+                    ]
+                  },
+                  "direction": {
+                    "kind": "category",
+                    "values": ["rise", "rise", "rise", "rise", "same", "fall", "fall", "fall"]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "Clothing",
+                      "Electronics",
+                      "Toys",
+                      "Beauty",
+                      "Garden",
+                      "Books",
+                      "Sports",
+                      "Furniture"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Category", "match": "category" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "category" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Last year",
+                "match": "last_year"
+              },
+              { "expectMissing": true, "match": "last_year" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "This year",
+                "match": "this_year"
+              },
+              { "expectMissing": true, "match": "this_year" },
+              {
+                "mappings": [
+                  { "text": "Increase", "value": "rise" },
+                  { "text": "Decrease", "value": "fall" },
+                  { "text": "No change", "value": "same" }
+                ],
+                "match": "direction"
+              },
+              { "label": "Change", "match": "change" },
+              {
+                "label": "Category",
+                "mappings": [
+                  { "text": "Clothing", "value": "Clothing" },
+                  { "text": "Electronics", "value": "Electronics" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Beauty", "value": "Beauty" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Sports", "value": "Sports" },
+                  { "text": "Furniture", "value": "Furniture" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "caps": {
+                    "from": { "dot": { "radius": 3.3 } },
+                    "to": { "arrow": { "length": 11, "width": 11 } }
+                  },
+                  "id": "arrows",
+                  "series": "direction",
+                  "tooltip": {
+                    "content": [{ "field": "category" }],
+                    "fields": ["last_year", "this_year", "change"]
+                  },
+                  "type": "segment",
+                  "width": 2.75,
+                  "x": ["last_year", "this_year"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 8,
+                  "fields": {
+                    "category": {
+                      "kind": "category",
+                      "values": [
+                        "Clothing",
+                        "Electronics",
+                        "Toys",
+                        "Beauty",
+                        "Garden",
+                        "Books",
+                        "Sports",
+                        "Furniture"
+                      ]
+                    },
+                    "last_year": {
+                      "kind": "number",
+                      "values": [46300, 84200, 22700, 9800, 27600, 38400, 18900, 71500]
+                    },
+                    "this_year": {
+                      "kind": "number",
+                      "values": [61800, 97600, 31900, 16400, 27600, 35100, 12300, 58900]
+                    },
+                    "change": {
+                      "kind": "category",
+                      "values": [
+                        "+15,500.00",
+                        "+13,400.00",
+                        "+9,200.00",
+                        "+6,600.00",
+                        "0.00",
+                        "-3,300.00",
+                        "-6,600.00",
+                        "-12,600.00"
+                      ]
+                    },
+                    "direction": {
+                      "kind": "category",
+                      "values": ["rise", "rise", "rise", "rise", "same", "fall", "fall", "fall"]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "Clothing",
+                        "Electronics",
+                        "Toys",
+                        "Beauty",
+                        "Garden",
+                        "Books",
+                        "Sports",
+                        "Furniture"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["rise", "fall", "same"],
+                "map": { "fall": "#e0464f", "rise": "#109e7f", "same": "#51666b" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "grid": true,
+              "nice": true,
+              "padding": { "px": 5.5 },
+              "title": "Last year → This year"
+            },
+            "y": {
+              "domain": [
+                "Clothing",
+                "Electronics",
+                "Toys",
+                "Beauty",
+                "Garden",
+                "Books",
+                "Sports",
+                "Furniture"
+              ]
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"ascending\"",
+      "stored": { "type": "change", "settings": { "sort": "ascending" } },
+      "account": {
+        "type": "change",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "arrows": {
+              "dimensions": ["category"],
+              "measures": ["this_year"],
+              "table": {
+                "rows": 8,
+                "fields": {
+                  "category": {
+                    "kind": "category",
+                    "values": [
+                      "Furniture",
+                      "Sports",
+                      "Books",
+                      "Garden",
+                      "Beauty",
+                      "Toys",
+                      "Electronics",
+                      "Clothing"
+                    ]
+                  },
+                  "last_year": {
+                    "kind": "number",
+                    "values": [71500, 18900, 38400, 27600, 9800, 22700, 84200, 46300]
+                  },
+                  "this_year": {
+                    "kind": "number",
+                    "values": [58900, 12300, 35100, 27600, 16400, 31900, 97600, 61800]
+                  },
+                  "change": {
+                    "kind": "category",
+                    "values": [
+                      "-12,600.00",
+                      "-6,600.00",
+                      "-3,300.00",
+                      "0.00",
+                      "+6,600.00",
+                      "+9,200.00",
+                      "+13,400.00",
+                      "+15,500.00"
+                    ]
+                  },
+                  "direction": {
+                    "kind": "category",
+                    "values": ["fall", "fall", "fall", "same", "rise", "rise", "rise", "rise"]
+                  },
+                  "line": {
+                    "kind": "category",
+                    "values": [
+                      "Furniture",
+                      "Sports",
+                      "Books",
+                      "Garden",
+                      "Beauty",
+                      "Toys",
+                      "Electronics",
+                      "Clothing"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Category", "match": "category" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "category" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Last year",
+                "match": "last_year"
+              },
+              { "expectMissing": true, "match": "last_year" },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "This year",
+                "match": "this_year"
+              },
+              { "expectMissing": true, "match": "this_year" },
+              {
+                "mappings": [
+                  { "text": "Increase", "value": "rise" },
+                  { "text": "Decrease", "value": "fall" },
+                  { "text": "No change", "value": "same" }
+                ],
+                "match": "direction"
+              },
+              { "label": "Change", "match": "change" },
+              {
+                "label": "Category",
+                "mappings": [
+                  { "text": "Furniture", "value": "Furniture" },
+                  { "text": "Sports", "value": "Sports" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Beauty", "value": "Beauty" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Electronics", "value": "Electronics" },
+                  { "text": "Clothing", "value": "Clothing" }
+                ],
+                "match": "line"
+              }
+            ],
+            "guides": [
+              {
+                "labels": { "duplicates": "show", "overlap": "show" },
+                "scale": "y",
+                "type": "axis"
+              }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "caps": {
+                    "from": { "dot": { "radius": 3.3 } },
+                    "to": { "arrow": { "length": 11, "width": 11 } }
+                  },
+                  "id": "arrows",
+                  "series": "direction",
+                  "tooltip": {
+                    "content": [{ "field": "category" }],
+                    "fields": ["last_year", "this_year", "change"]
+                  },
+                  "type": "segment",
+                  "width": 2.75,
+                  "x": ["last_year", "this_year"],
+                  "y": "line"
+                },
+                "table": {
+                  "rows": 8,
+                  "fields": {
+                    "category": {
+                      "kind": "category",
+                      "values": [
+                        "Furniture",
+                        "Sports",
+                        "Books",
+                        "Garden",
+                        "Beauty",
+                        "Toys",
+                        "Electronics",
+                        "Clothing"
+                      ]
+                    },
+                    "last_year": {
+                      "kind": "number",
+                      "values": [71500, 18900, 38400, 27600, 9800, 22700, 84200, 46300]
+                    },
+                    "this_year": {
+                      "kind": "number",
+                      "values": [58900, 12300, 35100, 27600, 16400, 31900, 97600, 61800]
+                    },
+                    "change": {
+                      "kind": "category",
+                      "values": [
+                        "-12,600.00",
+                        "-6,600.00",
+                        "-3,300.00",
+                        "0.00",
+                        "+6,600.00",
+                        "+9,200.00",
+                        "+13,400.00",
+                        "+15,500.00"
+                      ]
+                    },
+                    "direction": {
+                      "kind": "category",
+                      "values": ["fall", "fall", "fall", "same", "rise", "rise", "rise", "rise"]
+                    },
+                    "line": {
+                      "kind": "category",
+                      "values": [
+                        "Furniture",
+                        "Sports",
+                        "Books",
+                        "Garden",
+                        "Beauty",
+                        "Toys",
+                        "Electronics",
+                        "Clothing"
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "scales": {
+              "color": {
+                "domain": ["rise", "fall", "same"],
+                "map": { "fall": "#e0464f", "rise": "#109e7f", "same": "#51666b" },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "tooltip": { "heading": false },
+            "x": {
+              "format": { "maximumFractionDigits": 1, "notation": "compact" },
+              "grid": true,
+              "nice": true,
+              "padding": { "px": 5.5 },
+              "title": "Last year → This year"
+            },
+            "y": {
+              "domain": [
+                "Furniture",
+                "Sports",
+                "Books",
+                "Garden",
+                "Beauty",
+                "Toys",
+                "Electronics",
+                "Clothing"
+              ]
+            }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

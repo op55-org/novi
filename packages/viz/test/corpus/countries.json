@@ -1,0 +1,393 @@
+{
+  "visualization": "countries",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "countries", "settings": {} },
+      "account": {
+        "type": "countries",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "regions": {
+              "click": "(a function)",
+              "dimensions": ["ship_country"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 20,
+                "fields": {
+                  "ship_country": {
+                    "kind": "category",
+                    "values": "d6ca21c4f010da6054e143ccac053314be2c3e753d0eae190470559d81774f93"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "e3d59ab765f4231fd4634c766027805ae6c60ff84edfea901b75d9ebba6ce940"
+                  },
+                  "shape": {
+                    "kind": "geometry",
+                    "values": "bc5e474c66113c1b6bd0c58f01f4f4142bf3ed7cd6f2032a34f27831d723085f"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Ship to country", "match": "ship_country" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "ship_country" },
+              { "label": "Sum of Total", "match": "sum_total" },
+              { "expectMissing": true, "match": "sum_total" },
+              { "match": "sum_total", "missing": { "text": "–" } }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "inspect": false,
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": {
+                    "geometry": {
+                      "kind": "geometry",
+                      "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "color": "sum_total",
+                  "geometry": "shape",
+                  "id": "regions",
+                  "labelField": "ship_country",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "ship_country": {
+                      "kind": "category",
+                      "values": "d6ca21c4f010da6054e143ccac053314be2c3e753d0eae190470559d81774f93"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "e3d59ab765f4231fd4634c766027805ae6c60ff84edfea901b75d9ebba6ce940"
+                    },
+                    "shape": {
+                      "kind": "geometry",
+                      "values": "bc5e474c66113c1b6bd0c58f01f4f4142bf3ed7cd6f2032a34f27831d723085f"
+                    }
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "centralMeridian": 10.75,
+              "fit": [[-12.49, 33.782], [33.99, 73.318]],
+              "parallels": [40.37133333333333, 66.72866666666667],
+              "type": "conic-equal-area"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"linear\"",
+      "stored": { "type": "countries", "settings": { "colorScale": "linear" } },
+      "account": {
+        "type": "countries",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "regions": {
+              "click": "(a function)",
+              "dimensions": ["ship_country"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 20,
+                "fields": {
+                  "ship_country": {
+                    "kind": "category",
+                    "values": "d6ca21c4f010da6054e143ccac053314be2c3e753d0eae190470559d81774f93"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "e3d59ab765f4231fd4634c766027805ae6c60ff84edfea901b75d9ebba6ce940"
+                  },
+                  "shape": {
+                    "kind": "geometry",
+                    "values": "bc5e474c66113c1b6bd0c58f01f4f4142bf3ed7cd6f2032a34f27831d723085f"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Ship to country", "match": "ship_country" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "ship_country" },
+              { "label": "Sum of Total", "match": "sum_total" },
+              { "expectMissing": true, "match": "sum_total" },
+              { "match": "sum_total", "missing": { "text": "–" } }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "inspect": false,
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": {
+                    "geometry": {
+                      "kind": "geometry",
+                      "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "color": "sum_total",
+                  "geometry": "shape",
+                  "id": "regions",
+                  "labelField": "ship_country",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "ship_country": {
+                      "kind": "category",
+                      "values": "d6ca21c4f010da6054e143ccac053314be2c3e753d0eae190470559d81774f93"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "e3d59ab765f4231fd4634c766027805ae6c60ff84edfea901b75d9ebba6ce940"
+                    },
+                    "shape": {
+                      "kind": "geometry",
+                      "values": "bc5e474c66113c1b6bd0c58f01f4f4142bf3ed7cd6f2032a34f27831d723085f"
+                    }
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "centralMeridian": 10.75,
+              "fit": [[-12.49, 33.782], [33.99, 73.318]],
+              "parallels": [40.37133333333333, 66.72866666666667],
+              "type": "conic-equal-area"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"log\"",
+      "stored": { "type": "countries", "settings": { "colorScale": "log" } },
+      "account": {
+        "type": "countries",
+        "drawing": {
+          "annotations": ["countries"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "regions": {
+              "click": "(a function)",
+              "dimensions": ["ship_country"],
+              "measures": ["sum_total"],
+              "table": {
+                "rows": 20,
+                "fields": {
+                  "ship_country": {
+                    "kind": "category",
+                    "values": "d6ca21c4f010da6054e143ccac053314be2c3e753d0eae190470559d81774f93"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "e3d59ab765f4231fd4634c766027805ae6c60ff84edfea901b75d9ebba6ce940"
+                  },
+                  "shape": {
+                    "kind": "geometry",
+                    "values": "bc5e474c66113c1b6bd0c58f01f4f4142bf3ed7cd6f2032a34f27831d723085f"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Ship to country", "match": "ship_country" },
+              { "mappings": [{ "text": "(empty)", "value": "(empty)" }], "match": "ship_country" },
+              { "label": "Sum of Total", "match": "sum_total" },
+              { "expectMissing": true, "match": "sum_total" },
+              { "match": "sum_total", "missing": { "text": "–" } }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "id": "countries",
+                  "inspect": false,
+                  "labelField": "name",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 176,
+                  "fields": {
+                    "geometry": {
+                      "kind": "geometry",
+                      "values": "5b9a7d2fd9e4915888e092a354e7b06222745d078d2eb415374508fe3a31243f"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "4370e7139eefa9f62ef38ed94bdcb758d832a4f5c59d7828c4a7c921c29e6410"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "color": "sum_total",
+                  "colorType": "log",
+                  "geometry": "shape",
+                  "id": "regions",
+                  "labelField": "ship_country",
+                  "stroke": "#ffffff",
+                  "strokeWidth": 0.6,
+                  "type": "geoshape"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "ship_country": {
+                      "kind": "category",
+                      "values": "d6ca21c4f010da6054e143ccac053314be2c3e753d0eae190470559d81774f93"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "e3d59ab765f4231fd4634c766027805ae6c60ff84edfea901b75d9ebba6ce940"
+                    },
+                    "shape": {
+                      "kind": "geometry",
+                      "values": "bc5e474c66113c1b6bd0c58f01f4f4142bf3ed7cd6f2032a34f27831d723085f"
+                    }
+                  }
+                }
+              }
+            ],
+            "projection": {
+              "centralMeridian": 10.75,
+              "fit": [[-12.49, 33.782], [33.99, 73.318]],
+              "parallels": [40.37133333333333, 66.72866666666667],
+              "type": "conic-equal-area"
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}

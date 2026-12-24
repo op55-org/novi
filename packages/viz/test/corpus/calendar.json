@@ -1,0 +1,761 @@
+{
+  "visualization": "calendar",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "calendar", "settings": {} },
+      "account": {
+        "type": "calendar",
+        "drawing": {
+          "annotations": ["month edges down", "month edges across"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "days": {
+              "dimensions": ["created_at_day"],
+              "measures": ["count"],
+              "table": {
+                "rows": 361,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                  },
+                  "created_at_day": {
+                    "kind": "time",
+                    "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %-d, %Y" },
+                "label": "Created at: Day",
+                "match": "created_at_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "calendar": "weeks",
+                  "color": "count",
+                  "date": "created_at_day",
+                  "id": "days",
+                  "tooltip": {
+                    "content": [{ "label": "count" }, ": ", { "value": true }],
+                    "heading": [{ "field": "created_at_day" }]
+                  },
+                  "type": "heatmap"
+                },
+                "table": {
+                  "rows": 361,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                    },
+                    "created_at_day": {
+                      "kind": "time",
+                      "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges down",
+                  "pick": false,
+                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "x": "x"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "from": {
+                      "kind": "number",
+                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
+                    },
+                    "to": {
+                      "kind": "number",
+                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
+                    },
+                    "x": {
+                      "kind": "time",
+                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges across",
+                  "pick": false,
+                  "span": [{ "field": "from" }, { "field": "to" }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "y": { "fraction": { "field": "y" } }
+                },
+                "table": {
+                  "rows": 9,
+                  "fields": {
+                    "from": {
+                      "kind": "time",
+                      "values": [
+                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
+                        1751241600000, 1753660800000, 1759104000000, 1761523200000
+                      ]
+                    },
+                    "to": {
+                      "kind": "time",
+                      "values": [
+                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
+                        1751846400000, 1754265600000, 1759708800000, 1762128000000
+                      ]
+                    },
+                    "y": {
+                      "kind": "number",
+                      "values": [
+                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
+                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
+                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "weekStart": "mon",
+            "x": { "ticks": { "finest": "month" }, "tooltipFormat": { "time": "%b %-d, %Y" } }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "layout \"weeks\"",
+      "stored": { "type": "calendar", "settings": { "layout": "weeks" } },
+      "account": {
+        "type": "calendar",
+        "drawing": {
+          "annotations": ["month edges down", "month edges across"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "days": {
+              "dimensions": ["created_at_day"],
+              "measures": ["count"],
+              "table": {
+                "rows": 361,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                  },
+                  "created_at_day": {
+                    "kind": "time",
+                    "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %-d, %Y" },
+                "label": "Created at: Day",
+                "match": "created_at_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "calendar": "weeks",
+                  "color": "count",
+                  "date": "created_at_day",
+                  "id": "days",
+                  "tooltip": {
+                    "content": [{ "label": "count" }, ": ", { "value": true }],
+                    "heading": [{ "field": "created_at_day" }]
+                  },
+                  "type": "heatmap"
+                },
+                "table": {
+                  "rows": 361,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                    },
+                    "created_at_day": {
+                      "kind": "time",
+                      "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges down",
+                  "pick": false,
+                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "x": "x"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "from": {
+                      "kind": "number",
+                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
+                    },
+                    "to": {
+                      "kind": "number",
+                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
+                    },
+                    "x": {
+                      "kind": "time",
+                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges across",
+                  "pick": false,
+                  "span": [{ "field": "from" }, { "field": "to" }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "y": { "fraction": { "field": "y" } }
+                },
+                "table": {
+                  "rows": 9,
+                  "fields": {
+                    "from": {
+                      "kind": "time",
+                      "values": [
+                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
+                        1751241600000, 1753660800000, 1759104000000, 1761523200000
+                      ]
+                    },
+                    "to": {
+                      "kind": "time",
+                      "values": [
+                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
+                        1751846400000, 1754265600000, 1759708800000, 1762128000000
+                      ]
+                    },
+                    "y": {
+                      "kind": "number",
+                      "values": [
+                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
+                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
+                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "weekStart": "mon",
+            "x": { "ticks": { "finest": "month" }, "tooltipFormat": { "time": "%b %-d, %Y" } }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "layout \"months\"",
+      "stored": { "type": "calendar", "settings": { "layout": "months" } },
+      "account": {
+        "type": "calendar",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "days": {
+              "dimensions": ["created_at_day"],
+              "measures": ["count"],
+              "table": {
+                "rows": 361,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                  },
+                  "created_at_day": {
+                    "kind": "time",
+                    "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %-d, %Y" },
+                "label": "Created at: Day",
+                "match": "created_at_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "calendar": "months",
+                  "color": "count",
+                  "date": "created_at_day",
+                  "id": "days",
+                  "tooltip": {
+                    "content": [{ "label": "count" }, ": ", { "value": true }],
+                    "heading": [{ "field": "created_at_day" }]
+                  },
+                  "type": "heatmap"
+                },
+                "table": {
+                  "rows": 361,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                    },
+                    "created_at_day": {
+                      "kind": "time",
+                      "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "weekStart": "mon"
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"linear\"",
+      "stored": { "type": "calendar", "settings": { "colorScale": "linear" } },
+      "account": {
+        "type": "calendar",
+        "drawing": {
+          "annotations": ["month edges down", "month edges across"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "days": {
+              "dimensions": ["created_at_day"],
+              "measures": ["count"],
+              "table": {
+                "rows": 361,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                  },
+                  "created_at_day": {
+                    "kind": "time",
+                    "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %-d, %Y" },
+                "label": "Created at: Day",
+                "match": "created_at_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "calendar": "weeks",
+                  "color": "count",
+                  "date": "created_at_day",
+                  "id": "days",
+                  "tooltip": {
+                    "content": [{ "label": "count" }, ": ", { "value": true }],
+                    "heading": [{ "field": "created_at_day" }]
+                  },
+                  "type": "heatmap"
+                },
+                "table": {
+                  "rows": 361,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                    },
+                    "created_at_day": {
+                      "kind": "time",
+                      "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges down",
+                  "pick": false,
+                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "x": "x"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "from": {
+                      "kind": "number",
+                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
+                    },
+                    "to": {
+                      "kind": "number",
+                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
+                    },
+                    "x": {
+                      "kind": "time",
+                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges across",
+                  "pick": false,
+                  "span": [{ "field": "from" }, { "field": "to" }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "y": { "fraction": { "field": "y" } }
+                },
+                "table": {
+                  "rows": 9,
+                  "fields": {
+                    "from": {
+                      "kind": "time",
+                      "values": [
+                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
+                        1751241600000, 1753660800000, 1759104000000, 1761523200000
+                      ]
+                    },
+                    "to": {
+                      "kind": "time",
+                      "values": [
+                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
+                        1751846400000, 1754265600000, 1759708800000, 1762128000000
+                      ]
+                    },
+                    "y": {
+                      "kind": "number",
+                      "values": [
+                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
+                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
+                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "weekStart": "mon",
+            "x": { "ticks": { "finest": "month" }, "tooltipFormat": { "time": "%b %-d, %Y" } }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"log\"",
+      "stored": { "type": "calendar", "settings": { "colorScale": "log" } },
+      "account": {
+        "type": "calendar",
+        "drawing": {
+          "annotations": ["month edges down", "month edges across"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "days": {
+              "dimensions": ["created_at_day"],
+              "measures": ["count"],
+              "table": {
+                "rows": 361,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                  },
+                  "created_at_day": {
+                    "kind": "time",
+                    "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "time": "%b %-d, %Y" },
+                "label": "Created at: Day",
+                "match": "created_at_day"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "calendar": "weeks",
+                  "color": "count",
+                  "colorType": "log",
+                  "date": "created_at_day",
+                  "id": "days",
+                  "tooltip": {
+                    "content": [{ "label": "count" }, ": ", { "value": true }],
+                    "heading": [{ "field": "created_at_day" }]
+                  },
+                  "type": "heatmap"
+                },
+                "table": {
+                  "rows": 361,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "bb95347b67860175ea69f63eac5955f1257eb4970d7d966c162c322a1d8c6402"
+                    },
+                    "created_at_day": {
+                      "kind": "time",
+                      "values": "f1a9b7749212a465df3286759581b9ca551325263bd19bfad257f05b3a7b1ae7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges down",
+                  "pick": false,
+                  "span": [{ "fraction": { "field": "from" } }, { "fraction": { "field": "to" } }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "x": "x"
+                },
+                "table": {
+                  "rows": 20,
+                  "fields": {
+                    "from": {
+                      "kind": "number",
+                      "values": "ca15578bf547f44c2ece13a9dc82943bc801d02b540b3e658c4e92e33eb4f1ea"
+                    },
+                    "to": {
+                      "kind": "number",
+                      "values": "9b32cfa08a0e8c74e3a6f586cabac576634db7303fc4e5ecb5ecb1c77eb94919"
+                    },
+                    "x": {
+                      "kind": "time",
+                      "values": "e335eba93f9d637f2247eee22d3f66306539896cfe6200e400be5ca6eed2f60b"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "dash": "-",
+                  "id": "month edges across",
+                  "pick": false,
+                  "span": [{ "field": "from" }, { "field": "to" }],
+                  "stroke": "#ffffff",
+                  "strokeWidth": 2,
+                  "type": "rule",
+                  "y": { "fraction": { "field": "y" } }
+                },
+                "table": {
+                  "rows": 9,
+                  "fields": {
+                    "from": {
+                      "kind": "time",
+                      "values": [
+                        1737936000000, 1740355200000, 1743379200000, 1745798400000, 1748217600000,
+                        1751241600000, 1753660800000, 1759104000000, 1761523200000
+                      ]
+                    },
+                    "to": {
+                      "kind": "time",
+                      "values": [
+                        1738540800000, 1740960000000, 1743984000000, 1746403200000, 1748822400000,
+                        1751846400000, 1754265600000, 1759708800000, 1762128000000
+                      ]
+                    },
+                    "y": {
+                      "kind": "number",
+                      "values": [
+                        0.2857142857142857, 0.2857142857142857, 0.8571428571428572,
+                        0.5714285714285714, 0.1428571428571429, 0.8571428571428572,
+                        0.4285714285714286, 0.7142857142857143, 0.2857142857142857
+                      ]
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "weekStart": "mon",
+            "x": { "ticks": { "finest": "month" }, "tooltipFormat": { "time": "%b %-d, %Y" } }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}
