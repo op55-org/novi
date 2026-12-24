@@ -485,10 +485,7 @@ describe("a trial", () => {
 
 describe("who may see and change it", () => {
   const settings = () => entered();
-  const calls: [
-    name: string,
-    (client: TestClient) => Promise<{ status: number; body: unknown }>,
-  ][] = [
+  const calls: [name: string, (client: Browser) => Promise<{ status: number; body: unknown }>][] = [
     ["kinds", (client) => client.call(signInProviderRoutes.kinds, {})],
     [
       "check",
@@ -545,9 +542,11 @@ describe("who may see and change it", () => {
   it.each(calls)("%s", async (name, call) => {
     const codeOf = (answer: { body: unknown }) =>
       (answer.body as { error?: { code: string } }).error?.code ?? "allowed";
-    expect(codeOf(await call(world.server.client()))).toBe("unauthenticated");
-    expect(codeOf(await call(person))).toBe("forbidden");
-    expect(codeOf(await call(world.admin))).toBe(name === "update" ? "conflict" : "allowed");
+    expect(codeOf(await call(world.browser()))).toBe("unauthenticated");
+    expect(codeOf(await call(browserOf(person)))).toBe("forbidden");
+    expect(codeOf(await call(browserOf(world.admin)))).toBe(
+      name === "update" ? "conflict" : "allowed",
+    );
   });
 });
 
