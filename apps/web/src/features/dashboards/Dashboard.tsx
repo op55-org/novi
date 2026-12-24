@@ -5,6 +5,7 @@ import {
   type DownloadFormat,
   dashboardRoutes,
   dashboardStartSchema,
+  datasourceRoutes,
   isNoviError,
   newId,
   type OwnedQuestion,
@@ -26,7 +27,7 @@ import {
   outsideList,
   type ParameterWiring,
 } from "@novi/query";
-import { useQueries, useQueryClient } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
@@ -108,6 +109,7 @@ import {
   CardOrderContext,
   DashboardContext,
   type DashboardEnvironment,
+  type EditedQuestion,
   VisibilityTracker,
 } from "./context.ts";
 import { addTabTo, DashboardTabs } from "./DashboardTabs.tsx";
@@ -1136,10 +1138,11 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       card?.kind === "question"
         ? present.questions.find((question) => question.id === card.questionId)
         : undefined;
-    if (owned?.query.type !== "structured" || !keepForQuestion()) return;
+    if (!owned || !keepForQuestion()) return;
     void navigate({
       to: "/question/new",
       search: {
+        ...(owned.query.type === "native" ? { mode: "sql" as const } : {}),
         q: draftAddress(keep, { query: owned.query, visualization: owned.visualization }),
         dashboard: dashboard.id,
         owned: owned.id,
@@ -1756,6 +1759,20 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     }),
     [],
   );
+  const sources = useQuery(apiQuery(datasourceRoutes.list)).data?.datasources;
+  const notEditable = useCallback(
+    (question: EditedQuestion): string | undefined => {
+      if (question.queryType === "structured" || sources === undefined) return undefined;
+      const source = sources.find((each) => each.id === question.datasourceId);
+      if (source?.access.canWriteNative) return undefined;
+      return source
+        ? t("Editing this question needs permission to write SQL on {source}.", {
+            source: source.name,
+          })
+        : t("Editing this question needs permission to write SQL on its data source.");
+    },
+    [sources],
+  );
   const environment = useMemo<DashboardEnvironment>(
     () => ({
       dashboardId: dashboard.id,
@@ -1764,8 +1781,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       observe: tracker.observe,
       dispatch,
       actions,
+      notEditable,
     }),
-    [dashboard.id, phone, runner, tracker, actions],
+    [dashboard.id, phone, runner, tracker, actions, notEditable],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -2266,6 +2284,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 refusals={refusals}
                 draft={draft}
                 onStart={() => setStarting(true)}
+                editable={({ query }) =>
+                  notEditable({ queryType: query.type, datasourceId: query.datasourceId }) ===
+                  undefined
+                }
                 onEditQuestion={editOwned}
                 onShowTab={selectTab}
                 onShowCard={(card) => {
@@ -2591,6 +2613,7 @@ function RefusedNotice({
   refusals,
   draft,
   onStart,
+  editable,
   onEditQuestion,
   onShowTab,
   onShowCard,
@@ -2598,6 +2621,8 @@ function RefusedNotice({
   refusals: readonly Refusal[];
   draft: DashboardDraft;
   onStart: () => void;
+  /** Whether the person can open one of the dashboard's own questions to change it. */
+  editable: (question: OwnedQuestion) => boolean;
   onEditQuestion: (cardId: string) => void;
   onShowTab: (id: string) => void;
   onShowCard: (card: DraftCard) => void;
@@ -2626,8 +2651,7 @@ function RefusedNotice({
           (each) => each.kind === "question" && each.questionId === part.id,
         );
         if (!question || !card) return null;
-        // One written in SQL has no page of its own to change it on.
-        return question.query.type === "structured"
+        return editable(question)
           ? { name: question.name, label: t("Edit question"), go: () => onEditQuestion(card.id) }
           : { name: question.name, label: t("Show it"), go: () => onShowCard(card) };
       }

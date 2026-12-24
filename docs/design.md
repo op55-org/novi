@@ -349,6 +349,11 @@ A question is shown, and edited, as a sentence of parts:
   question takes the one clicked. Until they are on the dashboard, Save
   waits and a line above the cards says so; one that could not be added
   is named there, with Retry and "Leave it out".
+- **"Edit question"**, in the menu of a card that shows one of the
+  dashboard's own questions, opens it where it was made: the builder, or
+  the SQL editor. For someone who may not write SQL on its data source,
+  the menu says so in a line in its place; the rest of the menu is as for
+  any card.
 - **A refused save** is said where it is mended: at the filter's setting
   or the name, and otherwise in a line above the cards that names the card
   or question, says why, and leads there.

@@ -58,6 +58,18 @@ export interface DashboardEnvironment {
   observe(element: HTMLElement, id: string): () => void;
   dispatch: Dispatch<EditorAction>;
   actions: CardActions;
+  /**
+   * Why the person cannot open one of the dashboard's own questions to
+   * change it, in a line: it is written in SQL on a source they may not
+   * write SQL on. Undefined when they can, and until that is known.
+   */
+  notEditable(question: EditedQuestion): string | undefined;
+}
+
+/** What decides whether one of the dashboard's own questions can be opened to change it. */
+export interface EditedQuestion {
+  queryType: "structured" | "native";
+  datasourceId: string;
 }
 
 export const DashboardContext = createContext<DashboardEnvironment | null>(null);

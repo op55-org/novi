@@ -151,7 +151,7 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions, phone } = useDashboard();
+  const { runner, dispatch, actions, phone, notEditable } = useDashboard();
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
@@ -288,6 +288,8 @@ export const QuestionCard = memo(function QuestionCard({
       ),
     );
   } else {
+    const own = question.ownedByDashboard && question.canEdit;
+    const heldBack = notEditable(question);
     menu.push(
       { label: t("Change title"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
       {
@@ -295,16 +297,15 @@ export const QuestionCard = memo(function QuestionCard({
         icon: <Paintbrush aria-hidden />,
         onSelect: () => actions.openVisualization(card.id),
       },
-      ...(card.question.available &&
-      card.question.ownedByDashboard &&
-      card.question.canEdit &&
-      card.question.queryType === "structured"
+      ...(own
         ? [
-            {
-              label: t("Edit question"),
-              icon: <SquarePen aria-hidden />,
-              onSelect: () => actions.editQuestion(card.id),
-            },
+            heldBack === undefined
+              ? {
+                  label: t("Edit question"),
+                  icon: <SquarePen aria-hidden />,
+                  onSelect: () => actions.editQuestion(card.id),
+                }
+              : { kind: "label" as const, label: heldBack },
           ]
         : []),
       {
