@@ -9,6 +9,7 @@ import {
   newId,
   type ParameterValue,
   type Query,
+  querySchema,
   questionRoutes,
   type ResultSet,
   runRoutes,
@@ -16,6 +17,7 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { checkQuery } from "../src/agents/tools/check-query.ts";
 import { queueSync } from "../src/datasources/sync.ts";
 import { connect, makeToken, structured } from "./support/agents.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
@@ -80,8 +82,7 @@ const overOrders = (expr: Expr, stage: Stage = {}): StructuredQuery => ({
   ...world.table("orders"),
   stages: [{ ...stage, breakouts: [{ name: "at", expr }], aggregations: [count] }],
 });
-const run = (query: Query) =>
-  runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+const run = (query: Query) => runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
 const save = async (name: string, query: Query) =>
   (
     await world.clients.admin.ok(questionRoutes.create, {
@@ -339,6 +340,28 @@ describe("an agent", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+describe("what check_query says of a sort", () => {
+  it("is what a query document takes", async () => {
+    const [, sorts, output] =
+      /"orderBy" \((\[.+?\]); in a stage that groups, "by" is (\{.+?\})\)/.exec(
+        checkQuery.description,
+      ) ?? [];
+    if (sorts === undefined || output === undefined) throw new Error("It says nothing of a sort.");
+    const as = (by: string): unknown =>
+      JSON.parse(sorts.replace("<expression>", by).replace('"asc"|"desc"', '"desc"'));
+    const accepts = async (stage: unknown) => {
+      const query = querySchema.parse({ ...world.table("orders"), stages: [stage] });
+      expect((await run(query)).rowCount).toBeGreaterThan(0);
+    };
+    await accepts({ orderBy: as(JSON.stringify(col("total"))), limit: 3 });
+    await accepts({
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [count],
+      orderBy: as(output.replace(/<.+?>/, "count")),
+    });
   });
 });
 
