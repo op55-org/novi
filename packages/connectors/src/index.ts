@@ -40,6 +40,7 @@ export {
   plainDecimal,
 } from "./keep.ts";
 export {
+  APP_DOCUMENT_CALLER,
   isLoopbackAddress,
   isLoopbackName,
   type LoopbackHttp,
