@@ -244,6 +244,7 @@ async function step(figure, what) {
     new Set(heard.slice(0, steps.length)).size > 1,
     `${what} says the same at every step: ${heard[0]}`,
   );
+  await shot(figure.page(), `${what}-6-keyboard`);
   await keyboard.press("Escape");
 }
 
