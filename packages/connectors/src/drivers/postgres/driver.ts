@@ -236,7 +236,7 @@ const RELATIONS = `
 SELECT c.oid::int8 AS oid, n.nspname AS schema, c.relname AS name, c.relkind AS kind,
        obj_description(c.oid, 'pg_class') AS description,
        CASE WHEN c.relkind IN ('r', 'm') AND c.reltuples >= 0 THEN c.reltuples::float8 END AS estimate,
-       (SELECT array_agg(a.attname ORDER BY k.ord)
+       (SELECT json_agg(a.attname ORDER BY k.ord)
           FROM pg_catalog.pg_partitioned_table pt
           CROSS JOIN LATERAL unnest(pt.partattrs::int2[]) WITH ORDINALITY AS k(attnum, ord)
           JOIN pg_catalog.pg_attribute a ON a.attrelid = pt.partrelid AND a.attnum = k.attnum
@@ -305,6 +305,16 @@ const KINDS: Record<string, IntrospectedTable["kind"]> = {
   f: "external",
 };
 
+/**
+ * The names in a JSON list of the catalog's, none where there is no list.
+ * Lists are asked for as JSON: the connection hands every array over as the
+ * server writes it, in PostgreSQL's own notation (`postgresTypeParser`).
+ */
+function namesIn(value: unknown): string[] {
+  const names: unknown = typeof value === "string" ? JSON.parse(value) : null;
+  return Array.isArray(names) ? names.map(String) : [];
+}
+
 /** The tables of one page's relations (rows of `RELATIONS`), with their columns and keys. */
 async function describeRelations(
   client: pg.PoolClient,
@@ -338,7 +348,7 @@ async function describeRelations(
       columns: [],
       foreignKeys: [],
       // Columns of the partition key; one written as an expression is left out.
-      partitionKey: Array.isArray(row.partition_key) ? row.partition_key.map(String) : [],
+      partitionKey: namesIn(row.partition_key),
       sortKey: [],
       mainTime: null,
     };
