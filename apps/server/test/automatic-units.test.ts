@@ -401,7 +401,7 @@ describe("a question built on a saved one", () => {
 describe("an agent", () => {
   it("may leave the unit to Novi, and is told the one it came to", async () => {
     const { admin } = world.clients;
-    await turnOnAgents(admin);
+    await turnOnAgents(admin, { results: "rows" });
     const token = await makeToken(admin, ["data:read"]);
     const client = await connect(world.server, token.secret);
     try {
