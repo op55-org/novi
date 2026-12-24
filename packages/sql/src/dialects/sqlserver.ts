@@ -988,10 +988,11 @@ const checkedRows = (rows: number): string => {
 export const sqlserver: Dialect = {
   id: "sqlserver",
   displayName: "SQL Server",
-  // 2,100 for a procedure, two of them the statement and its declarations.
-  maxParams: 2_098,
+  // 2,100 for a procedure: four are taken where the driver has a statement's result sent in other
+  // types, by the statement and its declarations and by those of the statement that runs it.
+  maxParams: 2_096,
   maxStatementBytes: null,
-  maxInList: 2_098,
+  maxInList: 2_096,
   aggregateConflict: null,
   functions,
   joinStrategies: new Set(["left", "inner", "right", "full"]),

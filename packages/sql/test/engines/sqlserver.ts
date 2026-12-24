@@ -195,7 +195,7 @@ async function open(): Promise<Engine> {
                 : value,
         ),
       );
-      // Each value as text its column's type reads; 2,098 values in a statement, 1,000 rows in a list.
+      // Each value as text its column's type reads; 2,096 values in a statement, 1,000 rows in a list.
       const most = Math.min(1_000, Math.floor(2_000 / columns.length));
       for (let from = 0; from < values.length; from += most) {
         const part = values.slice(from, from + most);
