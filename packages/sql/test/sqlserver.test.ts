@@ -266,7 +266,7 @@ async function held(engines: readonly Engine[], zone: string, moments: readonly 
       ],
       moments.map((at, id) => [id, iso(at), iso(readingOf(at, zone)), iso(unchanged(at, zone))]),
     );
-    const { toLocal, fromLocal, shownLocal } = sqlserver.time;
+    const { toLocal, fromLocal, shownLocal = (reading) => reading } = sqlserver.time;
     const statement = render(
       sql`SELECT id, ${toLocal(raw("instant"), zone)}, ${fromLocal(raw("reading"), zone)}, ${shownLocal(raw("unchanged"), zone)}, ${fromLocal(raw("unchanged"), zone)} FROM ${raw(table)}`,
       sqlserver,
