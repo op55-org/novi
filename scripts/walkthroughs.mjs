@@ -19,16 +19,20 @@
 // It exits with 1 when a walkthrough fails, after running the rest, and
 // prints where the failed one's log is. The servers it starts are stopped
 // when it ends, however it ends.
+//
+// A walkthrough that needs Novi started its own way (other settings, or
+// started again on the data it has) imports `startServer` from here and
+// runs servers of its own beside the one it is given.
 
 import { spawn } from "node:child_process";
-import { createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { createWriteStream, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = join(ROOT, "apps/web");
-const SERVER = join(ROOT, "apps/server");
+export const SERVER = join(ROOT, "apps/server");
 
 const ADMIN = { email: "ada@example.com", password: "walkthrough-admin", name: "Ada Admin" };
 
@@ -233,10 +237,11 @@ const WALKTHROUGHS = [
   {
     name: "sign-in-directory",
     script: "sign-in-directory.steps",
-    sizes: "desktop",
+    sizes: "laptop,phone",
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/ldap-serve.ts" },
   },
+  { name: "sign-in-proxy", script: "sign-in-proxy.mjs" },
   ...["laptop", "phone"].map((size) => ({
     name: size === "laptop" ? "history" : "history-phone",
     script: "history.steps",
@@ -396,7 +401,7 @@ function run(command, args, { cwd, env, log }) {
 }
 
 /** A port nothing listens on at the moment of asking. */
-function freePort() {
+export function freePort() {
   return new Promise((done, fail) => {
     const probe = createServer();
     probe.on("error", fail);
@@ -408,11 +413,13 @@ function freePort() {
 }
 
 /**
- * Starts the server on an empty data directory. Resolves once it listens,
- * with its address, the token of its setup link, and a way to stop it.
+ * Starts the server on a data directory, with the settings `env` names
+ * beside the usual ones. Resolves once it listens, with its address, the
+ * token of its setup link (null once that directory is set up), and a way
+ * to stop it.
  */
-async function startServer(dataDir, log) {
-  const port = Number(process.env.NOVI_WALKTHROUGH_PORT) || (await freePort());
+export async function startServer(dataDir, log, env = {}) {
+  const port = Number(env.NOVI_PORT ?? process.env.NOVI_WALKTHROUGH_PORT) || (await freePort());
   const base = `http://localhost:${port}`;
   const child = spawn(process.execPath, ["src/main.ts"], {
     cwd: SERVER,
@@ -432,6 +439,7 @@ async function startServer(dataDir, log) {
         { length: 9 },
         (_, index) => `127.0.0.1:${3241 + index}`,
       ).join(","),
+      ...env,
     },
     stdio: ["ignore", "pipe", "pipe"],
   });
@@ -482,10 +490,6 @@ async function startServer(dataDir, log) {
   } catch (error) {
     await stop();
     throw error;
-  }
-  if (token === null) {
-    await stop();
-    throw new Error(`The server logged no setup link. Its log is ${log}.`);
   }
   return { base, token, stop };
 }
@@ -551,7 +555,7 @@ function startServing(serve, base, env, log) {
 }
 
 /** Creates the administrator through the API, where no walkthrough does it through the page. */
-async function setUp(base, token) {
+export async function setUp(base, token) {
   const response = await fetch(`${base}/api/v1/setup`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Origin: base, "X-Novi-Request": "1" },
@@ -589,7 +593,12 @@ async function installation(theme, walkthroughs, options) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const dataDir = join(out, "data");
-  const server = await startServer(dataDir, join(out, "server.log"));
+  const serverLog = join(out, "server.log");
+  const server = await startServer(dataDir, serverLog);
+  if (server.token === null) {
+    await server.stop();
+    throw new Error(`The server logged no setup link. Its log is ${serverLog}.`);
+  }
   const session = {
     NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
@@ -769,8 +778,11 @@ process.on("SIGTERM", () => {
   process.exit(143);
 });
 
-main().catch((error) => {
-  stopAll();
-  console.error(error instanceof Error ? error.message : error);
-  process.exit(1);
-});
+// Run, not imported by a walkthrough.
+if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch((error) => {
+    stopAll();
+    console.error(error instanceof Error ? error.message : error);
+    process.exit(1);
+  });
+}

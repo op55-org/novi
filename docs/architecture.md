@@ -7058,7 +7058,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   that prepares the server where one is needed, and a program one needs
   running beside it (the sign-in walkthrough's provider, an InfluxDB),
   started first, whose printed variables the preparation and the steps
-  read, and stopped when it ends. `pnpm walkthroughs` builds the app, starts the
+  read, and stopped when it ends; one that needs the server started another
+  way starts its own (`startServer`). `pnpm walkthroughs` builds the app, starts the
   server on an empty data directory, and runs them all with `--strict` on
   that one new installation, in the order that lets each build on the
   last.
@@ -7311,7 +7312,9 @@ packages named in configuration is on the [roadmap](roadmap.md).
   empty password as success, stall, break off, or refer elsewhere; the
   `sign-in-directory` walkthrough runs it over TLS (`ldap-serve.ts`). A
   proxy's header is tested in process, and over real connections where it
-  is sent twice.
+  is sent twice; the `sign-in-proxy` walkthrough gives a browser a proxy
+  of its own, and starts the server again with no proxy listed, with every
+  address, with this one's, and with another's.
   Several servers on one database are tested on PGlite, with statements
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
