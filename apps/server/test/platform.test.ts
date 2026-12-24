@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -8,6 +8,7 @@ import { DataDirectoryError, openDataDirectory } from "../src/platform/data-dir.
 import { memoryLogger } from "../src/platform/logger.ts";
 import { createPasswordHasher } from "../src/platform/passwords.ts";
 import { createSecretBox, keyId } from "../src/platform/secret-box.ts";
+import { connectContextOf } from "../src/start.ts";
 
 const KEY_A = Buffer.alloc(32, 1);
 const KEY_B = Buffer.alloc(32, 2);
@@ -143,6 +144,33 @@ describe("configuration", () => {
       expect(found, wrong).toEqual([
         expect.stringMatching(/^NOVI_SYNC_LOOPBACK_HTTP: .*such as 127\.0\.0\.1:3241/),
       ]);
+    }
+  });
+
+  it("opens no copy or upload as a file, wherever the operator keeps them", async () => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "novi-shared-")));
+    try {
+      await mkdir(join(root, "synced"));
+      await writeFile(join(root, "synced", "copy.duckdb"), "x");
+      await writeFile(join(root, "shop.duckdb"), "x");
+      const config = loadConfig({
+        NOVI_DATA_DIR: join(root, "own"),
+        NOVI_SYNC_DIR: join(root, "synced"),
+        NOVI_FILE_ROOTS: root,
+      });
+      const context = connectContextOf(config)({
+        sourceTimeZone: "UTC",
+        session: {},
+        languages: {},
+      });
+      await expect(context.resolveFile(join(root, "shop.duckdb"))).resolves.toBe(
+        join(root, "shop.duckdb"),
+      );
+      await expect(
+        context.resolveFile(join(root, "synced", "copy.duckdb")),
+      ).rejects.toMatchObject({ code: "forbidden" });
+    } finally {
+      await rm(root, { recursive: true, force: true });
     }
   });
 
