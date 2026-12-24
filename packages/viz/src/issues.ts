@@ -62,6 +62,9 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
     "{count} rows have an open or close outside their low and high and are not shown.",
   "beyond-first": "Only the first of {count} rows is shown.",
   earlier: "{count} earlier periods are not shown.",
+  "ends-early": "{count} rows end before they start and are not shown.",
+  "no-room": "{count} rows are not shown, for want of room.",
+  open: "{count} rows have no {column} and are drawn as still open.",
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and values of {column} cannot be combined.",
   gathered: "{count} smaller slices are gathered as “{other}”.",
@@ -76,18 +79,33 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   unbalanced: "{step} is drawn at its own amount, {amount}; the steps before it add up to {total}.",
 };
 
+/** Days a calendar has no room for are its earliest: what they are said in, counted as days. */
+export const DAYS_WITHOUT_ROOM = "{count} earlier days are not shown, for want of room.";
+
+/**
+ * What is said for want of room: another size of the same drawing (its
+ * picture, an expanded card) may have room, and says otherwise.
+ */
+export const SAID_FOR_ROOM: ReadonlySet<string> = new Set([
+  ISSUE_MESSAGES.unnamed,
+  ISSUE_MESSAGES["size-key"],
+  ISSUE_MESSAGES["no-room"],
+  DAYS_WITHOUT_ROOM,
+]);
+
 /** A dial's ends are its own, not an axis': what its rows past them are said in. */
 export const PAST_DIAL = "{count} rows go past the ends set for the dial and are cut off.";
 
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
- * end, gathered with others into one part, of series a legend does
- * not name, a balance the steps before it do not add up to, or of a
- * column whose values the data source rounded or that arrived missing
- * for being infinite or not a number.
+ * end, still open where they have no end, gathered with others into one
+ * part, of series a legend does not name, a balance the steps before it
+ * do not add up to, or of a column whose values the data source rounded
+ * or that arrived missing for being infinite or not a number.
  */
 export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "cut-off",
+  "open",
   "gathered",
   "unnamed",
   "approximate",
@@ -104,8 +122,10 @@ export interface IssueDetail {
   place?: readonly string[];
   /** Where the ends rows pass are: an axis' (the default), or a dial's (`cut-off`). */
   ends?: "axis" | "dial";
-  /** What is counted, where it is not rows: a pie's slices gathered (`gathered`), series unnamed (`unnamed`). */
+  /** What is counted, where it is not rows: a pie's slices gathered (`gathered`), series unnamed (`unnamed`), a calendar's days (`no-room`). */
   count?: number;
+  /** What has no room: rows (the default), or a calendar's earliest days (`no-room`). */
+  without?: "rows" | "days";
   /** Values the words name, written as their columns write them: a balance and the sum before it (`unbalanced`). */
   words?: Readonly<Record<string, string>>;
 }
@@ -163,7 +183,11 @@ export class IssueList {
       // A tile's count is of every row; the others count the rows meant.
       const count = detail.count ?? (reason === "beyond-first" ? rows + 1 : rows);
       const source =
-        reason === "cut-off" && detail.ends === "dial" ? PAST_DIAL : ISSUE_MESSAGES[reason];
+        reason === "cut-off" && detail.ends === "dial"
+          ? PAST_DIAL
+          : reason === "no-room" && detail.without === "days"
+            ? DAYS_WITHOUT_ROOM
+            : ISSUE_MESSAGES[reason];
       const place = (detail.place ?? []).map((name) => this.#label(name));
       return {
         rows,
@@ -244,14 +268,18 @@ export function keptRows(
 /**
  * Some rows of a table, in the order given, as a table of `fields` derived
  * from it. Categories keep their dictionary's order, the empty group's
- * key among them, less the values none of the rows hold.
+ * key among them, less the values none of the rows hold. `added` are
+ * columns of the drawing's own beside them, a value for each row (where
+ * its bar ends, the line it is drawn on), under names no result's column
+ * has.
  */
 export function rowsOf(
   source: HercegTable,
   rows: readonly number[],
   fields: readonly string[],
+  added: Readonly<Record<string, ColumnInput>> = {},
 ): HercegTable {
-  const projected = table(columnsOf(source, rows, fields), { origin: source });
+  const projected = table({ ...columnsOf(source, rows, fields), ...added }, { origin: source });
   positions.set(
     projected,
     rows.map((row) => originalRow(source, row)),
