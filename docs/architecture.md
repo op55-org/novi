@@ -603,7 +603,7 @@ engine Novi supports, or it is refused. R1 to R4 are about times and are in
 | Rule | Says |
 | --- | --- |
 | R5. A missing value is not anything | Comparisons with a missing value are false and their negations true (truth table below). `= null` asks whether a value is missing and `!= null` whether it is present. A list that holds a missing value matches a missing value in `in` and `not-in`. |
-| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). An exact whole number used in equality or a list of choices can match a double only if that double represents it exactly (`9007199254740993` cannot match `9007199254740992`). Fractional choices and ordered comparisons use the nearest double. a whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
+| R6. A function means the same everywhere | A function a dialect cannot write with the same meaning is not offered for it (`supportedFunctions`). `round` halves away from zero and takes negative digits; `variance` and `stddev` are the sample statistics, computed without cancelling; `to-number` reads one grammar; matching that ignores case uses Unicode's simple case folding; `lower` and `upper` map each character to one; `substring` counts a start before the first character as positions before it, as SQL does, and takes no characters for a length below none. A quotient is a double on every engine, computed alike: each operand is first rounded to a double, then divided, so where an operand has more than 15 digits the answer may be a few units in its last place from the exact quotient, the same everywhere (`9007199254740993 ÷ 3` is `3002399751580330.5`, where the exact quotient `3002399751580331` is itself a double; `quotients.test.ts`). An exact whole number used in equality or a list of choices can match a double only if that double represents it exactly (`9007199254740993` cannot match `9007199254740992`). Fractional choices and ordered comparisons use the nearest double. A number already rounded to a double has lost the original digits. For example, a numeric literal rounded to `9007199254740992` can match that double. A whole number or a decimal is compared with a number exactly, so a choice that is no value of the column's type (a fraction against whole numbers, a number past the type's range) matches nothing and the rest of a list still applies (`lists.test.ts`). What may differ between engines is stated, and nothing else: the last places of a sum or an average of doubles (each within `n · 2^-53 · Σ\|x\|` of the exact one), and since a sum is the engine's own, a formula built on a sum at the range's edge can differ by far more than its last places (`[MAX, 2^960, -MAX]` sums to `9.7e288` on SQLite and to 0 on the others, and a margin built on it is 1 on one and missing on the others); the last place of a median or a percentile between two values, and whether one whose step between them leaves the range is missing or finite (Aggregates of doubles, below); where a double leaves the range in arithmetic for each row or in a running sum, an engine that fails there fails the question with the one message for a number too large, where the others give missing, since guarding it would cost past the budget (Numbers past what an engine holds, below); which of missing or the answer over the finite values an aggregate gives for a group holding an infinity (the table there); the order of text; and the few clock changes ClickHouse reads by its own clock ([Data sources](#data-sources)). |
 | R7. Nothing makes the compiler do unbounded work | Limits below, each refused with a message the person can act on. |
 
 R5, for a condition `c` on a value that may be missing:
@@ -702,7 +702,7 @@ planned as the plain statement a person would write: read from each
 engine's own plan (`test/plans.ts`), each table is read once, the
 aggregate states are the plain statement's (ClickHouse adds a count of
 rows beside a sum of 32-bit whole numbers, to know it fits 64 bits), and
-no check for values ordinary tables do not hold is computed for each row;
+no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
 Their time aims at 1.15 times the plain statement's with the same bound
@@ -710,7 +710,14 @@ parameters, measured in interleaved pairs, by processor time where the
 engine runs in the test's process and by the clock where it is a server,
 and is reported with its spread; it fails the test only past 1.5 times by
 processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. A wall-clock time moved in a named zone, once and five
+loaded machine. SQLite can store unreadable text even between two valid
+days. Its three-day range keeps the index and checks each candidate.
+A day identical to SQLite's `DATE` output passes directly. Other spellings
+go to the result reader, excluding text with a zero byte that would cut
+the value short. The aim for this count is four times the bare range,
+which takes about 0.04 ms for 3,000 rows on the million-row fixture.
+
+A wall-clock time moved in a named zone, once and five
 times (a day and an hour in turn), is held the same way against the same
 moves of the stored reading with no zone, each engine to an aim a little
 over what it reached: one move takes 2.6 times the plain statement's
@@ -1290,7 +1297,7 @@ every edit on generated queries broken in each of these ways.
 | Edits (`newQuery`, `addFilter`, `addJoin`, `replacePart`, `removePart`, `addField`, `useDefaultFields`, `sortByColumns`, ...) | An `EditResult`: the new query, with names assigned to the parts added and the parts the edit broke dropped and listed (the base of undo); or the query unchanged with `refused`, the reason in words. A stage or part index out of range, a value its clause cannot hold, and removing a stage's last column are refused, never thrown; with `buildableOnly`, so is an edit that would make the query read a table the person may not build on that it did not read before. Edits never change the query given, and their result always parses. |
 | `resultSort(query, metadata)` | The last stage's sorts as columns of the result, as a table's headers show them; `sortByColumns` sets them from a header click. |
 | `keyMatch(field, key, types)` | The exact comparison for two stored columns, or nothing. The engine supplies its [comparison groups](extending.md#stored-column-comparisons). Without an engine only whole numbers with whole numbers, text with text, dates with dates and booleans with booleans qualify. |
-| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one usable foreign key between them, in either direction. A pair chosen in the join editor must pass the same test. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
+| `joinCondition(query, stage, source, context)` | The condition linking a stage's input to a table or question through the one usable foreign key between them, in either direction. Suggestions, the join editor and resolution check the pair at the same step, including after a join to another source. `addJoin` uses it when given no condition, and passes the alias it allocates to a condition given as a function. |
 | `joinSides(query, stage, join, context)`, `joinPairs(on, alias)`, `pairsCondition(pairs)` | For a join added by pairing a column of each side: the columns each side may pair (the stage's input and its joins; the joined table's or question's), and the pairs a condition is made of and back. Whether a row of the input can match several joined rows is the warning below, which `resolve` gives at the join. |
 | `parseFormula(text, columns)`, `printFormula(expr, columns)`, `readFormula(query, target, text, context)`, `formulaOf(query, target, expr, context)`, `formulaCompletions(query, target, text, cursor, context)` | Formulas for a custom column or a summary: `[Column]`, numbers, `"text"`, operators, and functions by name (`coalesce([Discount], 0)`). The reader and the printer round-trip every expression the schema accepts, checked on generated ones. `readFormula` reads a formula in its place in the query and gives its type and each problem as a span of the text, from `resolve`'s diagnostics; completions are the columns at that point and the functions the engine has. Each problem is said in the formula's own terms (`formula-words.ts`): what is wrong, by what was written, and what to write instead ("“-” needs a number on each side, and "x" is text: write a number, such as 10, or a column of numbers."; "There is no function named sume: did you mean sum(…)?"). A summary without an aggregate is said once, of the whole formula, and nothing inside a function that does not exist is judged. The page shows the words as given. |
 | `filterTargets(query, metadata)` | The columns a dashboard parameter can be wired to, with the field each comes from (custom columns that are a field included). |
@@ -1298,6 +1305,11 @@ every edit on generated queries broken in each of these ways.
 | `resolveRelativeTimes(query, now, timeZone, weekStart)` | The query with relative periods turned into half-open ranges of instants, and an end a change of the clock crosses back into a comparison of the bucket (R3). It never turns an invalid constant into a valid one; comparisons of buckets and days with constants are left to the compiler (R3, R4). |
 | `canDrill(query)`, `canDrill(query, target)` | Whether anything of a question's result can be drilled: a structured question's can, a native one's never. Given a target, it checks the actions `drills` offers for the clicked values with the current metadata. The question page gives an answer a click only where the question can be drilled, and a target a click only where `canDrill` says yes for it; a dashboard card, where it says yes or a filter wired to the card takes one of the values. A target taking no click is not reported, shows no pointer, and the keyboard's cursor does not say Enter acts on it: the chart declares the items the page takes (Herceg's `interaction.clickable`, asked of each item the pointer or the keyboard comes to), and Herceg shows the pointer and the announcement for those alone. A grid's cells and a self-drawn visualization's parts are not reported, but their pointer is the grid's and the renderer's own. |
 | `drills(query, clicked, metadata)` | The questions a click on a result can lead to: filter by the value, see the rows, zoom into a time bucket, split by a field. A click on a custom column that is a field filters the field. A drill that changes the groups (a zoom, a split) starts again from the grouping stage: its rows (joins, own columns, filters) narrowed to every grouping the click names, summarized by the new groups with the stage's summaries; a zoom keeps the stage's other groupings, a split replaces them. What the question computes of its groups is kept, and what it says to keep of them is not: the later stages' own columns, and the columns they show, follow (a ratio worked out in a later stage is shown for each finer group), up to a later stage that groups again, which ends them; the stage's sort and limit, and the later stages' joins, filters, sorts, and limits, do not carry over, since they would judge the new groups. So the new groups hold exactly the rows of the clicked group and their counts add up to its count. Where the later columns no longer resolve (a split replaces a grouping one of them reads), the drill is offered without them, never withheld for their sake (`regrouped` decides, for both). Only drills whose question has no errors are offered, so a partly broken question offers what still applies. Where the range a click adds and a fixed range the stage holds on the same column (`time-range` with fixed ends; a day read in the report's zone) are one inside the other, the narrower alone stays, in the wider one's place (`narrowedFilters`); ranges neither of which holds the other, relative periods, and a click written as the bucket itself rather than a range (a bucket that is not a span of instants, or, outside UTC, one reaching beyond the instants every engine reads in a zone), all stay. A click on a question of rows offers "See these …" where no one filter by a value says its rows: a range (a bin or a brushed span), values of several columns (a point), or any value of rows a limit chose; its conditions go in the stage the columns come from, or, where a limit at or after it chose the rows, in a step after the last, so the rows are among those shown. |
+
+When an edit would add a table the person cannot build on, the editor
+refuses it before suggesting or checking keys. This includes a lookup
+through a field a saved question returns. A trial join that reaches a
+limit reports that limit. The picker omits choices it cannot add.
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists,
@@ -1344,14 +1356,50 @@ through these steps and omits it from the final result. Unit changes,
 bins and groupings that merge distinct stored keys lose the link.
 For example, SQLite can read distinct ISO timestamps in a DATE
 column as one calendar day.
+
+For text, a grouping or DISTINCT can put A and a into one group.
+Each grouping uses the question's own rules. A lookup with at most one
+target row per key preserves the groups and counts. Two matching target
+rows repeat a grouped row or, before a summary, count the input twice.
+Where the order is unknown or can fold
+different keys together, look up the label before grouping.
+
+| Where the grouping runs | Evidence that preserves the link |
+| --- | --- |
+| SQLite | A table column with its default binary order or an explicit BINARY collation |
+| DuckDB | A table column whose default or declared order is binary, C or POSIX |
+| PostgreSQL | A deterministic collation on that column in the catalog |
+| MySQL and MariaDB | The dialect reads the text by code point even under a folding collation |
+| Combining database | Its own input tables group text exactly. Loading cannot restore a key a source has already grouped together. |
+
+Sync records a column's evidence in the field's catalog details.
+SQLite and DuckDB retain declarations in the table definition.
+A view or an unrecognized definition there supplies no proof.
+SQLite checks the schema version when a match depends on this evidence,
+using the same version read that protects the statement's column names.
+Sync after changing a column's collation.
 A calculated output is marked so an explicit conversion can use the
 expression rules (`compatible`) even through another question.
 
 Missing values, including infinite PostgreSQL and DuckDB dates and
-timestamps and unreadable SQLite ISO dates and times, never match.
+timestamps, never match. Each end uses its own field settings. The
+compiler checks ISO text and epoch counts with the configured reader
+beside the equality on stored values. The reading must fit the result
+clock. A dialect can supply a more direct test with `keyPresent`.
+An indexed time filter keeps its bound on the stored column and checks
+the reading alongside it so a missing reading cannot pass the bound.
+For example, ClickHouse can display the same time at the end of its
+clock for two different counts. Each count still matches only itself.
+PostgreSQL checks the clock range,
+the magnitude of a number and the length of its digits, including trailing
+zeroes. SQLite checks the actual storage class, number and flag grammar
+and configured time reader. Epoch storage accepts numeric values only.
+For raw calendar days and dates and times from SQL questions, the
+SQLite comparison calls the result reader with the report zone for
+days and the source zone for local times.
 Where equality makes one presence test enough, PostgreSQL can
-filter the target before merging. DuckDB checks whether a time is
-finite on the reference so it can probe the target's index. SQLite
+filter the target before merging. DuckDB checks finiteness and the
+readable calendar on the reference so it can probe the target's index. SQLite
 uses each field's time storage when checking a key. For example, a
 DATETIME field set to epoch milliseconds reads 1704067200000 as the
 start of 2024 in UTC. The comparison uses the stored number. SQLite
@@ -1361,8 +1409,11 @@ overrides text collations with the deterministic database default.
 The catalog reflects the last sync. A dialect can check live types
 (`keyGuard`). DuckDB checks the bound types and PostgreSQL checks the
 numeric kinds on both sides, so a whole number changed to a double
-cannot match on those paths. Other changes can still give a wrong
-answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
+cannot match on those paths. PostgreSQL type and operator errors ask
+for a sync if a column changed. A statement's result describes its
+outputs. It need not include either column of a join condition, so it
+cannot reliably detect a type change there. Other changes can still
+give a wrong answer or a database error. [Sync after changing a type](running.md#type-changes-and-indexes-for-links)
 before resuming reads.
 
 `@novi/sql` turns a resolved query into SQL and parameters for a dialect.
@@ -2057,8 +2108,10 @@ marks each visible link with `usable`.
 
 A field PATCH includes `expected`, the identity, stored type, editable
 values and edit marks the administrator saw. Under the source lock the
-server compares that snapshot with the current field. A difference
-returns a conflict with the current values. The draft keeps its snapshot
+server compares that snapshot with the current field. Object member
+order is immaterial, including in nested display settings. Array order,
+types and text must match. A difference returns a 409 with the current
+values in `details.current`. The draft keeps its snapshot
 through a background read. A successful save advances other edits in the
 same queue only when based on that same snapshot. Undo uses the field
 returned by the save.
@@ -3620,11 +3673,37 @@ each chosen to hold every value of the column exactly:
 | Binary | Its placeholder text, as a result shows it (`<12 bytes>`) | |
 | Anything else (JSON, an identifier, a list) | Its text, passed through, never compared | |
 
-When matching columns across inputs, the builder first admits the
-kinds guaranteed by transfer (whole numbers, plain text, booleans and
-dates, each with its own kind). The rest is resolved and compiled again
-using the loaded types and the combining engine's comparison groups.
-A saved question on another source follows the same checks as a table.
+Across inputs the builder considers whole numbers, text, flags, days and
+times, each with its own kind. A source declares whether loading a type
+keeps equal and unequal keys apart, loses that distinction, or keeps it
+if every present value passes a named check. An estimate allows a
+checkable key. The plan traces each comparison back to the input columns
+it needs, including through saved questions. Other columns need no check.
+
+Each input runs its checks as it reads the rows. Where decoding could
+lose information the same statement supplies evidence before that loss.
+DuckDB reads VARCHAR bytes with a decoder that keeps a leading U+FEFF,
+including when reading from the combining database.
+SQLite checks text against the original bytes, flags for 0 or 1, days
+for a date alone or a fixed midnight suffix and integers for whole numbers. Counts of seconds and
+milliseconds must be whole. A DATE column set to read those counts
+supplies an instant, even when the counts include a time of day.
+Both inputs must use one [time format](extending.md#stored-column-comparisons)
+throughout so an equal reading identifies exactly one stored spelling.
+MariaDB checks the number behind a flag.
+ClickHouse marks valid UTF-8 before converting its answer to JSON so
+malformed bytes cannot pass as a real replacement character. The mark
+is removed before counting the input's bytes.
+
+A verdict belongs to one column of one input. The ordered checks are
+part of the statement cache key. A failed or absent required check
+leaves the column without an exact key type. A value lost during loading
+also ends the guarantee, even for a type that needs no check.
+
+The rest is resolved and compiled again using the loaded types and the
+combining engine's comparison groups. The same checks apply through
+saved inputs, later stages and another join back to the first source.
+No extra column is transferred for a key.
 
 A value the column's type cannot hold (a date that is no day: a 13th
 month, 30 February, an hour of 25, a 60th second; a time of day may be

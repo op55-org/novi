@@ -1,3 +1,4 @@
+import { RESULT_READERS, resultReaders } from "./result-readers.ts";
 import { valueKind } from "./value-kind.ts";
 import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
 
@@ -13,12 +14,15 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  *
  * Like the zone clock, the functions are made by a factory whose code uses
  * nothing from outside its own body but JavaScript's built-ins and the zone
- * clock and value classifier it is given, so a driver can run the very same code in a worker
+ * clock, readers, and value classifier it is given, so a driver can run the very same code in a worker
  * thread from source text (`sqliteFunctionsSource`). Keep it so: no imports,
  * helpers, or module-level values inside the factory.
  *
  * | Function | Gives |
  * | --- | --- |
+ * | `novi_key_text(value)` | Text as the driver sees it, or null for other storage or an embedded zero. |
+ * | `novi_read_time(value, mode, zone)` | One for a value the raw date or local time reader accepts, otherwise null. |
+ * | `novi_read_flag(value)`, `novi_read_number(value)` | One for a value the flag or number reader accepts, otherwise null. |
  * | `novi_checked(value, expected, source, index)` | A SQL output, with whole numbers passed on as integers. A change of kind fails the query before any implicit conversion. |
  * | `novi_to_zone(epochMs, zone)` | The wall-clock time in `zone` at an instant, as `YYYY-MM-DD HH:MM:SS.sss` (`formatLocal`). |
  * | `novi_from_zone(text, zone)` | The instant at which `zone`'s clock reads `text` (`parseTime`); text with an offset is that instant. |
@@ -54,8 +58,12 @@ export interface SqliteFunctions {
   aggregate: Record<string, SqliteAggregate>;
 }
 
-/** Makes the functions. Self-contained apart from its arguments, as described above. */
-export function sqliteFunctions(clock: ZoneClock, valueType = valueKind): SqliteFunctions {
+/** Makes the functions. Self-contained apart from its arguments: see the module comment. */
+export function sqliteFunctions(
+  clock: ZoneClock,
+  readers = RESULT_READERS,
+  valueType = valueKind,
+): SqliteFunctions {
   // Where Unicode simple case folding differs from the simple lowercase
   // mapping: these fold to another letter's lowercase. `İ` folds to itself,
   // so it is kept apart from `i` with a noncharacter.
@@ -209,6 +217,26 @@ export function sqliteFunctions(clock: ZoneClock, valueType = valueKind): Sqlite
     valueType,
     mismatch,
     scalar: {
+      novi_key_text(value: unknown) {
+        return typeof value === "string" && !value.includes("\0") ? value : null;
+      },
+      novi_read_time(value: unknown, mode: unknown, zone: unknown) {
+        if ((mode !== "date" && mode !== "source-local") || typeof zone !== "string") return null;
+        return typeof readers.readTime(value, mode, zone, clock) === "number" ? 1 : null;
+      },
+      novi_read_flag(value: unknown) {
+        return readers.flag(value) === undefined ? null : 1;
+      },
+      novi_read_number(value: unknown) {
+        if (typeof value === "bigint" || (typeof value === "number" && Number.isFinite(value)))
+          return 1;
+        if (typeof value !== "string") return null;
+        const text = readers.numberText(value) ?? "";
+        return readers.INTEGER_TEXT.test(text) ||
+          (readers.NUMBER_TEXT.test(text) && Number.isFinite(Number(text)))
+          ? 1
+          : null;
+      },
       // Check the actual value of an expression or numeric column before
       // SQLite can turn text into a number or a fractional value into a key.
       novi_checked(value: unknown, expected: unknown, source: unknown, index: unknown): unknown {
@@ -335,7 +363,7 @@ export function sqliteFunctions(clock: ZoneClock, valueType = valueKind): Sqlite
  * imported (a worker thread made from source text).
  */
 export function sqliteFunctionsSource(): string {
-  return `(${sqliteFunctions.toString()})(${zoneClockSource()}, ${valueKind.toString()})`;
+  return `(${sqliteFunctions.toString()})(${zoneClockSource()}, (${resultReaders.toString()})(), ${valueKind.toString()})`;
 }
 
 /** The functions a SQLite connection needs, made in this thread. */

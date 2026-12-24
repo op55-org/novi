@@ -1,4 +1,5 @@
 import {
+  DuckDBBlobVector,
   type DuckDBDataChunk,
   DuckDBDateValue,
   type DuckDBType,
@@ -88,7 +89,16 @@ export function chunkRows(
   meter: ByteMeter,
 ): { rows: DriverValue[][]; next: number } {
   const lengths = types.map((type, c) => stringLengths(chunk, c, type.typeId));
-  const vectors = types.map((_, c) => chunk.getColumnVector(c));
+  // VARCHAR and BLOB share DuckDB's string layout. The public byte
+  // accessor lets us decode a leading U+FEFF as part of the value.
+  const vectors = types.map((type, c) =>
+    type.typeId === DuckDBTypeId.VARCHAR
+      ? DuckDBBlobVector.fromRawVector(
+          bindings.data_chunk_get_vector(chunk.chunk, c),
+          chunk.rowCount,
+        )
+      : chunk.getColumnVector(c),
+  );
   const rows: DriverValue[][] = [];
   meter.begin();
   let r = from;
@@ -104,7 +114,12 @@ export function chunkRows(
         if (taken + length + 3 > meter.rowLimit) return { oversize: length + 3 };
         taken += length + 3;
       }
-      const value = vectors[c]?.getItem(r) ?? null;
+      const vector = vectors[c];
+      if (vector instanceof DuckDBBlobVector) {
+        const bytes = vector.getItemBytes(r);
+        return bytes === null ? null : textDecoder.decode(bytes);
+      }
+      const value = vector?.getItem(r) ?? null;
       if (value === null) return null;
       if (isNested(type.typeId)) {
         return JSON.stringify(
@@ -119,6 +134,8 @@ export function chunkRows(
   }
   return { rows, next: r };
 }
+
+const textDecoder = new TextDecoder("utf-8", { ignoreBOM: true, fatal: true });
 
 /** Types DuckDB keeps as a `duckdb_string_t`: text and bytes of any length. */
 const STRINGS = new Set([DuckDBTypeId.VARCHAR, DuckDBTypeId.BLOB]);

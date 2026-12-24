@@ -1,6 +1,7 @@
 import type {
   BaseType,
   ColumnDecoding,
+  ColumnInfo,
   FormChoices,
   FormList,
   FormSpec,
@@ -391,6 +392,8 @@ export interface IntrospectedColumn {
   name: string;
   /** The type as the database names it. */
   databaseType: string;
+  /** The catalog proves that grouping this text column preserves exact equality. */
+  exactGrouping?: ColumnInfo["exactGrouping"];
   baseType: BaseType;
   /** For temporal columns, how the time is stored. */
   temporalStorage: TemporalStorage | null;
@@ -458,6 +461,8 @@ export type RunRequest =
       text: string;
       params: readonly SqlParam[];
       kinds: readonly ParamKind[];
+      /** Schema revisions that must still hold for grouping by a stored key. */
+      groupingRevisions?: readonly string[];
       /** A dialect whose driver describes before running may ask it to stop after the description. */
       describeOnly?: true;
     }
@@ -658,6 +663,10 @@ export interface ReadAhead {
  * "the engine that combines" and names none.
  */
 export interface Combiner {
+  /** The collation of text in the input tables the combiner creates preserves exact equality. */
+  exactTextGrouping?: true;
+  /** Expected type before the values are available. The actual load determines the final type. */
+  inputType(base: BaseType, time: ColumnDecoding["time"]): string;
   /** The engine and its version, as the cache's keys hold it: an answer computed by another is not reused. */
   version(ended?: (end: EngineEnd) => void): Promise<string>;
   /** A database for one combining step, nothing else in it and nothing outside reachable from it. */

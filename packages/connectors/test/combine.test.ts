@@ -875,3 +875,86 @@ describe("inputs from drivers, kept and combined", { timeout: 30_000 }, () => {
     }
   });
 });
+
+it("checks only key values on the read, with the same byte cap and a fresh verdict per column", async () => {
+  let calls = 0;
+  const transferChecks = {
+    sample: {
+      accepts(value: unknown) {
+        calls++;
+        return value !== "bad";
+      },
+    },
+  };
+  const read = (keys: boolean, maxBytes: number) => {
+    const decoding: ColumnDecoding = {
+      baseType: "string",
+      ...(keys ? { transferCheck: "sample" } : {}),
+    };
+    const { handle } = handleOf(
+      [
+        ["c0", "t"],
+        ["c1", "t"],
+      ],
+      [
+        [
+          ["ok", "bad"],
+          [null, "ok"],
+        ],
+      ],
+    );
+    return keep(handle, options([decoding, decoding], { transferChecks, maxBytes }));
+  };
+  const plain = await read(false, 1000);
+  expect(calls).toBe(0);
+  expect(plain.columns.map((c) => c.transferCheck)).toEqual([undefined, undefined]);
+  const checked = await read(true, 1000);
+  expect(checked.columns.map((c) => c.transferCheck)).toEqual(["sample", undefined]);
+  expect(calls).toBe(3);
+  for (const keys of [true, false]) expect((await read(keys, 1)).ended).toBe("bytes");
+});
+
+it("charges checked text at the byte cap without its transport marker", async () => {
+  const value = "界".repeat(32);
+  for (const checked of [false, true]) {
+    for (const maxBytes of [98, 99]) {
+      const { handle } = handleOf([["code", "text"]], [[[checked ? `v${value}` : value]]]);
+      const kept = await keep(
+        handle,
+        options(
+          [
+            {
+              baseType: "string",
+              ...(checked ? { transferCheck: "tagged" } : {}),
+            },
+          ],
+          {
+            maxBytes,
+            transferChecks: {
+              tagged: {
+                accepts: (v) => typeof v === "string" && v.startsWith("v"),
+                decode: (v) => v.slice(1),
+              },
+            },
+          },
+        ),
+      );
+      expect.soft(kept.ended).toBe(maxBytes === 99 ? "all" : "bytes");
+      if (maxBytes === 99) {
+        expect.soft(kept.bytes).toBe(99);
+        expect.soft(kept.columns[0]?.values).toEqual([value]);
+      }
+    }
+  }
+});
+
+it("withholds a transfer check if conversion drops a present time", async () => {
+  const { handle } = handleOf([["c0", "t"]], [[[Date.UTC(10000, 0, 1)]]]);
+  const kept = await keep(
+    handle,
+    options([{ baseType: "datetime", transferCheck: "count" }], {
+      transferChecks: { count: { accepts: Number.isSafeInteger } },
+    }),
+  );
+  expect(kept.columns[0]?.transferCheck).toBeUndefined();
+});

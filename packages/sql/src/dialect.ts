@@ -10,6 +10,7 @@ import type {
   TemporalStorage,
   TextDeparture,
   TimeUnit,
+  TransferCheck,
 } from "@novi/core";
 import type {
   ExpansionBuilder,
@@ -169,7 +170,7 @@ export interface Compiled {
    * column itself, so a comparison with a constant can compare the column
    * directly (and use an index) instead of converting every row.
    */
-  stored?: { storage: TemporalStorage; column: Sql } | undefined;
+  stored?: { storage: TemporalStorage; column: Sql; present?: Sql | undefined } | undefined;
   /**
    * The type as the database names it, where known: a table's column read
    * as it is stored (`ColumnInfo.databaseType`), or a dialect's own result
@@ -395,6 +396,9 @@ export interface TimeDialect {
    * before they are compared.
    */
   ordered: ReadonlySet<TemporalStorage>;
+  /** All ordered storage kinds are readable between two bounds within
+   * years 1–9999. A dynamic storage class may need checking even there. */
+  readableWithinCalendar?: true;
   /**
    * How an instant is bound to compare with a column of `databaseType`
    * stored as instants: `local` binds its UTC reading, for a type without
@@ -524,6 +528,11 @@ export interface TimeDialect {
 export interface Dialect extends RenderTarget {
   /** Exhaustive groups of stored types the engine can match exactly. */
   keyTypes: KeyTypes;
+  /** Per-value checks for input keys. A projection can preserve evidence
+   * that the source would discard before its driver sees the value. */
+  transferChecks?: Readonly<
+    Record<string, TransferCheck & { project?(shown: Sql, stored: Sql): Sql }>
+  >;
   /** Additional proof of the live column types, where the engine can still use a key index. */
   keyGuard?: (
     left: Sql,
@@ -533,7 +542,14 @@ export interface Dialect extends RenderTarget {
     origin?: FieldOrigin,
   ) => Sql | undefined;
   /** Whether a stored value survives its field’s reader, separately for each end. */
-  keyPresent?: (value: Sql, column: JoinColumn, sourceZone: string) => Sql | undefined;
+  keyPresent?: (
+    value: Sql,
+    column: JoinColumn,
+    settings: TimeSettings,
+    side: "reference" | "target",
+    /** On the target only, the reference whose reading is also checked. */
+    reference?: JoinColumn,
+  ) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */
@@ -822,6 +838,8 @@ export interface NativeColumns {
   reference: "qualified" | "unqualified";
   /** Database type changes known to preserve how this dialect computes and decodes this kind. */
   compatible?: (type: BaseType, before: string, after: string) => boolean;
+  /** Undeclared SQL kinds whose values checkValue verifies before transfer. */
+  checkedTransfer?: Partial<Record<BaseType, string>>;
   /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
   checkValue?: (
     value: Sql,

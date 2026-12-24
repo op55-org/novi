@@ -113,6 +113,10 @@ export const fingerprintSchema = z.object({
 });
 export type Fingerprint = z.infer<typeof fingerprintSchema>;
 
+/** Evidence that distinct text groups stay apart, optionally valid only
+ * at the named schema revision. Only the source interprets that revision. */
+export const exactGroupingSchema = z.union([z.literal(true), z.string().min(1)]);
+
 export const fieldSchema = z.object({
   id: idSchema,
   /** The column's name in the database, exactly as it reports it. */
@@ -121,6 +125,8 @@ export const fieldSchema = z.object({
   description: z.string().nullable(),
   /** The type as the database names it (`timestamp with time zone`, `varchar(255)`). */
   databaseType: z.string(),
+  /** Sync verified that the column's collation keeps distinct text keys apart. */
+  exactGrouping: exactGroupingSchema.optional(),
   baseType: baseTypeSchema,
   semanticType: semanticTypeSchema.nullable(),
   /** For temporal fields, and for numbers and text an admin says hold times. */
@@ -169,11 +175,27 @@ export const fieldStateSchema = fieldSchema.pick({
 /** A snapshot for a field edit or the answer to a conflicting edit. */
 export type FieldState = z.infer<typeof fieldStateSchema>;
 
-/** Compare schema-ordered values including which properties sync owns. */
-export function sameFieldState(left: FieldState, right: FieldState): boolean {
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a) || Array.isArray(b))
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value: unknown, i: number) => sameValue(value, b[i]))
+    );
+  const entries = Object.entries(a);
   return (
-    JSON.stringify(fieldStateSchema.parse(left)) === JSON.stringify(fieldStateSchema.parse(right))
+    entries.length === Object.keys(b).length &&
+    entries.every(([key, value]) => Object.hasOwn(b, key) && sameValue(value, Reflect.get(b, key)))
   );
+}
+
+/** Compare parsed field values, including which properties sync owns.
+ * Object order can change when settings travel through JSON storage. */
+export function sameFieldState(left: FieldState, right: FieldState): boolean {
+  return sameValue(fieldStateSchema.parse(left), fieldStateSchema.parse(right));
 }
 
 export const tableSchema = z.object({
@@ -220,8 +242,12 @@ export const keyTypesSchema = z.array(
     pattern: z.string(),
     group: z.string(),
     identical: z.boolean().optional(),
-    /** Grouping the displayed value can collapse different stored keys. */
-    losesKeyOnGrouping: z.boolean().optional(),
+    /** Whether grouping can collapse distinct keys, or relies on the column's own collation. */
+    losesKeyOnGrouping: z.union([z.boolean(), z.literal("collation")]).optional(),
+    /** True for an exact loading, or the engine's check required on every present value. */
+    keepsKeyOnTransfer: z.union([z.boolean(), z.string().min(1)]).optional(),
+    /** Checks for fields read as instants, by the configured storage. */
+    timeChecks: z.partialRecord(temporalStorageSchema, z.string().min(1)).optional(),
     text: z.boolean().optional(),
   }),
 );
@@ -238,6 +264,8 @@ export const columnInfoSchema = z.object({
    * declared comparison groups. Null where it is not known.
    */
   databaseType: z.string().nullable(),
+  /** The source has proved that this column groups text exactly. */
+  exactGrouping: exactGroupingSchema.optional(),
   semanticType: semanticTypeSchema.nullable(),
   temporalStorage: temporalStorageSchema.nullable(),
   /**

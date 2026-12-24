@@ -41,7 +41,13 @@ export interface CompileOptions extends StatementOptions {
 /** A statement ready for a driver, and how to read what it returns. */
 export interface CompiledQuery {
   /** The statement, its parameters, and the kind of each parameter (see `ParamKind`). */
-  request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  request: {
+    kind: "sql";
+    text: string;
+    params: SqlParam[];
+    kinds: ParamKind[];
+    groupingRevisions?: string[];
+  };
   /** The columns, as `describe()` gives them; results match them by position. */
   columns: QueryColumn[];
   /** How each column's driver values are to be read. */
@@ -149,6 +155,9 @@ function compileStatement(
     throw new Error(`maxRows must be a whole number, not ${maxRows}.`);
   }
   const select = compiler.query(resolved, true, maxRows);
+  const grouping = compiler.groupingRevisions.size
+    ? { groupingRevisions: [...compiler.groupingRevisions] }
+    : {};
   if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
 
   const sources = compiler.native;
@@ -199,7 +208,12 @@ function compileStatement(
   const columns = outputColumns(resolved);
   const decoding: ColumnDecoding[] = columns.map((column, index) => {
     const time = select.columns[index]?.time;
-    return time === undefined ? { baseType: column.baseType } : { baseType: column.baseType, time };
+    const transferCheck = options.transferChecks?.[index];
+    return {
+      baseType: column.baseType,
+      ...(time === undefined ? {} : { time }),
+      ...(transferCheck ? { transferCheck } : {}),
+    };
   });
   return {
     ok: true,
@@ -214,11 +228,17 @@ function compileStatement(
             );
             if (bytes !== null && new TextEncoder().encode(text).length > bytes)
               throw new NoviError("invalid-query", sizeMessage(options, STATEMENT_TOO_LARGE));
-            return { kind: "sql" as const, text, params, kinds };
+            return { kind: "sql" as const, text, params, kinds, ...grouping };
           },
         }
       : {}),
-    request: { kind: "sql", text: rendered.text, params: rendered.params, kinds: rendered.kinds },
+    request: {
+      kind: "sql",
+      text: rendered.text,
+      params: rendered.params,
+      kinds: rendered.kinds,
+      ...grouping,
+    },
     columns,
     decoding,
   };

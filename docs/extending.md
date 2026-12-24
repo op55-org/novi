@@ -1138,6 +1138,11 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
+  Opt into `time.readableWithinCalendar` only if every ordered storage
+  reads every value between two bounds in years 1 through 9999.
+  Open ranges still check whether the reader can display the value.
+  The shared tests allow the declared presence checks beside the bounds
+  and require the bounds themselves to compare the bare column.
 - **Columns of SQL questions** (`nativeColumns`). Set `reference` to
   `qualified` when the engine reads the table alias and quoted column
   separately. Use `unqualified` when the engine reads a qualification
@@ -1387,8 +1392,82 @@ app's tests use the engine's declarations.
 
 Declare `losesKeyOnGrouping` for a type whose displayed value can
 merge distinct keys, such as nanoseconds read as milliseconds or an
-integer read as true or false. Test an identity alias and repeated
-groupings through saved questions as well as a direct match.
+integer read as true or false. This includes DISTINCT. For text, prove
+that grouping uses exact equality from the declared collation or from
+the dialect's grouping expression. If this depends on the column, set
+`losesKeyOnGrouping` to `"collation"` and report `exactGrouping: true`
+on each introspected column whose own collation proves it. No proof
+ends the link. Sync keeps this alongside the field's other catalog
+details. After an upgrade, those details can lack evidence until the
+next sync. When the driver already reads a schema revision for each
+statement, it can report that revision as a string in `exactGrouping`
+and check `groupingRevisions` before running a statement that relies on
+it. Set `Combiner.exactTextGrouping` only for input tables whose
+text always groups exactly. Test A, a and B with three labels
+under a folding collation. Group by the code alone with a count, then
+repeat the grouping through a saved question. Check the counts and
+that no lookup, join suggestion or drill attributes a merged count to
+one label. Repeat with a deterministic order and compare the groups
+and counts with and without a lookup. Test an identity alias and a
+direct match as controls. Change just the collation, sync again and
+check that the column follows the changed declaration.
+
+Set `keepsKeyOnTransfer` to true if storage, decoding and loading always
+preserve equality. Leave it out or use false when they cannot. For a
+conditional guarantee, give the name of a check in the dialect's
+`transferChecks`. Use `timeChecks` by storage for configured times.
+Use the same check name for two time readers only when they encode a
+stored key the same way.
+
+The collector calls `accepts` for each non-null value of each requested
+key on the ordinary read. If decoding itself can merge two keys, supply
+`project` to preserve the evidence in that output of the same statement,
+and `decode` if the evidence needs removing. If equality depends on a
+single representation, `accepts` can return the value to keep and a
+`spelling` identifying its format. Each present value on both sides
+must use that same spelling. Preserve nulls. Test a
+genuine replacement character, invalid bytes that decode alike and an
+embedded zero. For dynamic SQL outputs supply `nativeColumns.checkValue`
+and `checkedTransfer`, preserving bytes until they have been checked.
+A combining engine supplies `Combiner.inputType` for the estimate and
+reports physical types on loading.
+
+SQLite accepts a day as `YYYY-MM-DD` or with a fixed ` 00:00:00` or
+`T00:00:00` suffix. For an ISO instant it accepts a date followed by
+`T` or a space, hours, minutes and seconds, optionally one to three
+fractional digits, then `Z`, a signed `HH:MM` offset or no offset.
+Both inputs must agree on the separator, number of digits and offset
+or source zone. A local time skipped by a clock change is refused.
+Values written differently can describe the same instant.
+
+Test both directions directly, through a saved target, through a saved
+combined question, in a subsequent join on its answer and back to
+the first source. Change which column is the key, change one value
+between loads and compare the byte cap and the number of checks with
+and without a key.
+
+The compiler tests configured ISO and epoch readings with `time.read`
+and the result clock's limits. The target's `keyPresent` also receives
+the checked reference. A dialect can omit a redundant check only when
+its equality and the two readings prove the target is present. SQLite
+does this for plain integers, since numeric equality preserves finiteness
+and equal text has identical bytes. Use `keyPresent` when the engine needs
+a different test or can do it directly on the stored column. Reuse
+the limits and parsers in `RESULT_READERS`. For times, `readableCalendar` gives the first and
+last millisecond a zone can read. Check both columns unless stored equality alone
+guarantees identical readings. Test the projected value beside its
+label in both directions, including malformed text, an out-of-range
+number and each storage choice on the same physical type. The shared
+`key-readers.test.ts` exercises each descriptor. Supply `keys.blankEpoch`
+where non-null counts can produce a blank, in seconds and milliseconds.
+Use `keys.blankCalendar` for missing days, local times and instants the
+source can store. Both entries are required. Where an engine cannot
+store such a value, supply the reason as a string. Compare the rows
+shown with the rows a time filter admits. If the usual text fixture is not a time key, supply
+its declared type in `keys.clockType`.
+Set `keys.visibleLargeEpoch` if the engine returns a visible time even
+for counts beyond the result calendar. Adjacent counts must match only
+themselves, even when the engine displays the same time for both.
 
 Use `keyGuard` to check live types where the engine can do so cheaply.
 Check its plan with both a single reference and a large join. For

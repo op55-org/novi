@@ -38,7 +38,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { joinColumn, joinFits, joinRefusal, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { generatedName, joinedName, missingLabel } from "./names.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
@@ -957,7 +957,7 @@ class Resolver {
           this.report(
             path,
             "type-mismatch",
-            `${columnLabel(a.column)} and ${columnLabel(b.column)} cannot be matched exactly. Convert one side in a custom column before joining.`,
+            joinRefusal(left, right, columnLabel(a.column), columnLabel(b.column)),
           );
         }
         keyPair = [left, right];
@@ -1280,7 +1280,9 @@ class ViaResolver {
       this.resolver.report(
         at,
         "type-mismatch",
-        `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
+        !field && key.read.type === "position" && key.read.description.kind === "breakout"
+          ? `Grouping ${key.displayName} can combine different keys. To match them exactly, look up the column from ${relation.displayName} before grouping.`
+          : `${key.displayName} points to ${relation.displayName} → ${targetColumn.displayName}. Their stored values cannot be matched exactly. Ask an administrator to fix the link in the data model.`,
       );
       return undefined;
     }

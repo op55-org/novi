@@ -2702,6 +2702,7 @@ async function keepInput(
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
   const kept = await keepValues(handle, {
+    transferChecks: context.dialect?.transferChecks,
     maxRows: statement.maxRows,
     maxBytes: context.env.services.pipeline.limits.maxResultBytes,
     decodings: statement.decoding ?? [],

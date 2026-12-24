@@ -1,5 +1,5 @@
 import type { TimeUnit } from "@novi/core";
-import { SQLITE_FUNCTIONS } from "@novi/core";
+import { formatLocal, parseIsoText, RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
@@ -39,6 +39,45 @@ const CLOCK = "'%Y-%m-%d %H:%M:%f'";
 
 const clock = (value: Sql, ...modifiers: Sql[]): Sql =>
   sql`STRFTIME(${raw(CLOCK)}, ${join([value, ...modifiers], ", ")})`;
+
+const epochChecks = { "epoch-ms": "epoch-ms", "epoch-seconds": "epoch-seconds" };
+const epochKey = {
+  // The reader's multiplication can round an integral number of
+  // milliseconds out of a fraction. Require whole stored counts.
+  project: (shown: Sql, stored: Sql) =>
+    sql`CASE WHEN ${stored} IS NULL OR TYPEOF(${stored})=${param("integer", "text")} THEN ${shown} ELSE ZEROBLOB(${param(0, "integer")}) END`,
+  accepts: (value: unknown) =>
+    (typeof value === "number" || typeof value === "bigint") &&
+    Number.isSafeInteger(Number(value)) &&
+    Math.abs(Number(value)) <= RESULT_READERS.EPOCH_LIMIT,
+};
+
+function checkedText(value: Sql) {
+  return sql`CASE WHEN CAST(NOVI_KEY_TEXT(${value}) AS BLOB) IS CAST(${value} AS BLOB) THEN ${value} ELSE ZEROBLOB(${param(0, "integer")}) END`;
+}
+
+// Separator, precision and zone are part of the key. With those fixed
+// the instant identifies the original text, except at a skipped hour.
+function isoKey(value: unknown, sourceZone: string) {
+  if (typeof value !== "string") return false;
+  const parts = /^\d{4}-\d\d-\d\d([T ])\d\d:\d\d:\d\d(?:\.(\d{1,3}))?(Z|[+-]\d\d:\d\d)?$/.exec(
+    value,
+  );
+  if (!parts) return false;
+  const instant = parseIsoText(value, sourceZone);
+  if (instant === null) return false;
+  const [, separator, fraction = "", zone] = parts;
+  if (
+    !zone &&
+    formatLocal(instant, sourceZone) !==
+      `${value.slice(0, 19).replace(" ", "T")}.${fraction.padEnd(3, "0")}`
+  )
+    return false;
+  return {
+    value: instant,
+    spelling: `${separator}${fraction.length}:${zone ?? `local:${sourceZone}`}`,
+  };
+}
 
 const integer = (value: Sql): Sql => sql`CAST(${value} AS INTEGER)`;
 
@@ -231,9 +270,16 @@ export const sqlite: Dialect = {
         case "date":
           return { sql: column, time: "date" };
         case "epoch-seconds":
-          return { sql: sql`(${column} * 1000)`, time: "instant" };
-        case "epoch-ms":
-          return { sql: column, time: "instant" };
+        case "epoch-ms": {
+          // Multiplication reads arbitrary text as zero. Passing text
+          // through unchanged lets the collector read it as an ISO date.
+          const epoch =
+            storage === "epoch-ms" ? column : sql`${column} * ${param(1000, "integer")}`;
+          return {
+            sql: sql`CASE WHEN TYPEOF(${column}) IN (${param("integer", "text")}, ${param("real", "text")}) THEN ${epoch} END`,
+            time: "instant",
+          };
+        }
       }
     },
     // Instants and wall-clock times are text in SQLite, which sorts as its
@@ -334,28 +380,136 @@ export const sqlite: Dialect = {
   output: (value) => plainOutput(sqlite, value),
   limit: limitClause,
   offset: offsetClause,
+  transferChecks: {
+    "epoch-ms": epochKey,
+    "epoch-seconds": epochKey,
+    "iso-instant": {
+      project: (_, stored) => checkedText(stored),
+      accepts: isoKey,
+    },
+    "whole-numbers": {
+      accepts: (value) =>
+        typeof value === "bigint" || (typeof value === "number" && Number.isInteger(value)),
+    },
+    flag: { accepts: (value) => value === 0 || value === 1 || value === 0n || value === 1n },
+    text: {
+      // node:sqlite replaces malformed UTF-8 and reads only up to a
+      // zero byte. A round trip through the driver must preserve all
+      // bytes. Send a non-text value on failure so the check rejects it.
+      project: checkedText,
+      accepts: (value) => typeof value === "string",
+    },
+    "calendar-day": {
+      // The displayed day has already lost any time of day.
+      project: (_, stored) => checkedText(stored),
+      accepts: (value) => {
+        if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}(?:[T ]00:00:00)?$/.test(value))
+          return false;
+        const day = value.slice(0, 10);
+        return parseIsoText(day, "UTC") !== null && { value: day, spelling: value.slice(10) };
+      },
+    },
+  },
   keyTypes: [
     { baseType: "float", pattern: "REAL|DOUBLE|DOUBLE PRECISION|FLOAT", group: "double" },
-    { baseType: "integer", pattern: ".*INT.*", group: "whole" },
-    { baseType: "string", pattern: ".*(?:CHAR|TEXT|CLOB).*", group: "text", text: true },
-    { baseType: "boolean", pattern: "BOOLEAN|BOOL|INTEGER", group: "flag" },
-    { baseType: "date", pattern: "TEXT", group: "day" },
+    {
+      baseType: "integer",
+      keepsKeyOnTransfer: "whole-numbers",
+      timeChecks: epochChecks,
+      pattern: ".*INT.*",
+      group: "whole",
+    },
+    {
+      baseType: "string",
+      keepsKeyOnTransfer: "text",
+      timeChecks: { "iso-text": "iso-instant" },
+      pattern: ".*(?:CHAR|TEXT|CLOB).*",
+      group: "text",
+      text: true,
+      losesKeyOnGrouping: "collation",
+    },
+    {
+      baseType: "boolean",
+      keepsKeyOnTransfer: "flag",
+      pattern: "BOOLEAN|BOOL|INTEGER",
+      group: "flag",
+      losesKeyOnGrouping: true,
+    },
+    {
+      baseType: "date",
+      keepsKeyOnTransfer: "calendar-day",
+      pattern: "TEXT",
+      group: "day",
+      losesKeyOnGrouping: true,
+    },
     // ISO text can contain a time after its date. A day groups all of those readings.
-    { baseType: "date", pattern: "DATE", group: "day", losesKeyOnGrouping: true },
+    {
+      baseType: "date",
+      keepsKeyOnTransfer: "calendar-day",
+      pattern: "DATE",
+      timeChecks: epochChecks,
+      group: "day",
+      losesKeyOnGrouping: true,
+    },
     {
       baseType: "datetime",
       pattern: "DATETIME|TIMESTAMP",
       group: "datetime",
+      timeChecks: { ...epochChecks, "iso-text": "iso-instant" },
       losesKeyOnGrouping: true,
     },
   ],
   keyText: storedEquality,
-  keyPresent: (value, field, sourceZone) => {
-    const type = field.baseType;
-    if (type !== "date" && type !== "datetime") return;
-    const storage = field.temporalStorage ?? sqlite.defaultTemporalStorage;
-    const read = sqlite.time.read(value, storage, { type, sourceZone });
-    return sql`${read.sql} IS NOT NULL`;
+  keyPresent: (
+    value,
+    field,
+    { sourceTimeZone: sourceZone, reportTimeZone: reportZone },
+    side,
+    reference,
+  ) => {
+    const base = field.baseType;
+    // SQLite passes a text to a JS function only up to its first NUL.
+    // A valid prefix is not evidence about the rest of the value.
+    const zero = param(0, "integer");
+    const whole = sql`INSTR(${value}, CHAR(${zero})) = ${zero}`;
+    // Native outputs have no field storage. The driver hands them and
+    // unconverted calendar days directly to the result reader.
+    const day =
+      field.temporalStorage === "date" || (base === "date" && field.temporalStorage == null);
+    if (day || (base === "datetime" && field.temporalStorage === undefined)) {
+      const read = sql`(${whole} AND NOVI_READ_TIME(${value}, ${param(day ? "date" : "source-local", "text")}, ${param(day ? reportZone : sourceZone, "zone")}) IS NOT NULL)`;
+      // DATE emits a four-digit calendar day. A byte-identical day is
+      // always readable. Leave the other spellings to the result reader.
+      return day ? sql`(DATE(${value}) = +${value} COLLATE BINARY OR ${read})` : read;
+    }
+    const storage =
+      field.temporalStorage ?? (base === "datetime" ? sqlite.defaultTemporalStorage : null);
+    if (storage) {
+      const read = sqlite.time.read(value, storage, {
+        type: base === "date" ? "date" : "datetime",
+        sourceZone,
+      });
+      if (storage === "epoch-ms" || storage === "epoch-seconds") {
+        const limit = param(RESULT_READERS.EPOCH_LIMIT, "number");
+        return sql`(${read.sql} BETWEEN -${limit} AND ${limit})`;
+      }
+      return sql`${read.sql} IS NOT NULL`;
+    }
+    if (base === "boolean") return sql`(${whole} AND NOVI_READ_FLAG(${value}) IS NOT NULL)`;
+    // With affinity removed, equal numbers are either both finite or
+    // both non-finite. Equal texts have identical bytes. One plain integer
+    // reader therefore proves both values and keeps the target index bare.
+    if (
+      side === "target" &&
+      base === "integer" &&
+      reference?.baseType === base &&
+      !reference.temporalStorage
+    )
+      return;
+    // Keep the common integer path inside SQLite. A declared type says
+    // nothing about a particular row's storage class.
+    if (base === "integer" || base === "float")
+      return sql`(TYPEOF(${value}) = ${param("integer", "text")} OR (${whole} AND NOVI_READ_NUMBER(${value}) IS NOT NULL))`;
   },
   keyEquality: (field, key, base) => {
     const equal = storedEquality(field, key);
@@ -405,6 +559,7 @@ export const sqlite: Dialect = {
   nativeColumns: {
     reference: "qualified",
     compatible: (type) => type === "integer",
+    checkedTransfer: { integer: "whole-numbers", string: "text" },
     checkValue(value, type, source, index, databaseType) {
       // A numeric affinity still admits text. SUM would quietly take its
       // numeric prefix, or zero. DECIMAL can store integers and reals.
@@ -412,10 +567,10 @@ export const sqlite: Dialect = {
         return value;
       const expected = type === "decimal" ? "float" : type;
       const checked = sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
-      // SQLite passes a text argument to a JS function up to its first NUL.
-      // Keep a verified string in SQLite until the driver's final projection.
+      // A JS function can truncate text at a NUL or replace invalid bytes.
+      // Keep the text in SQLite until the final projection.
       return type === "string"
-        ? sql`CASE WHEN typeof(${value}) = 'text' THEN ${value} ELSE ${checked} END`
+        ? sql`CASE WHEN TYPEOF(${value})=${param("text", "text")} THEN ${value} ELSE ${checked} END`
         : checked;
     },
     key: asciiName,

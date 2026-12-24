@@ -12,7 +12,7 @@ import type {
 } from "@novi/core";
 import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
-import { joinColumn, type KeyColumn, keyField, keyMatch } from "./keys.ts";
+import { type JoinColumn, joinColumn, keyField, keyMatch } from "./keys.ts";
 import { joinedName } from "./names.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
@@ -47,8 +47,10 @@ export interface ScopeEntry {
   /** Its display name with where it comes from ("Product → Category"). */
   label: string;
   baseType: BaseType;
+  /** A local foreign key that can suggest the other side of a join. */
+  target?: FieldRef | undefined;
   /** The stored type for pairing columns of a join. */
-  stored?: KeyColumn | "calculation" | undefined;
+  stored?: JoinColumn | "calculation" | undefined;
   semanticType: string | null;
   /** `details` columns are offered but left out of a table's default columns. */
   visibility: "visible" | "details";
@@ -179,8 +181,13 @@ function inputName(resolved: ResolvedQuery, stage: ResolvedStage): string {
 
 function entry(column: ScopeColumn, metadata?: MetadataProvider, combined = false): ScopeEntry[] {
   if (column.visibility === "hidden") return [];
+  const target =
+    metadata && !column.field?.datasourceId && !column.field?.via
+      ? keyField(column, metadata)?.foreignKey
+      : undefined;
   return [
     {
+      ...(target ? { target } : {}),
       ref: column.ref,
       ...(metadata ? { stored: joinColumn(column, metadata, combined) } : {}),
       name: column.name,

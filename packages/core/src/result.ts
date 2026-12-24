@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { temporalStorageSchema } from "./metadata.ts";
 import { viewWindowEventSchema } from "./reading.ts";
 import {
   type BaseType,
@@ -88,6 +89,18 @@ export const queryColumnSchema = z.object({
   display: fieldDisplaySchema.optional(),
   /** A formula chosen by the author, distinct from a raw output of unknown type. */
   calculated: z.literal(true).optional(),
+  /** Which reading of a transferred time preserves its original key. */
+  keyReading: z.string().optional(),
+  /** Evidence about the stored representation from the source of a loaded input. */
+  keyForm: z
+    .object({
+      storage: temporalStorageSchema.optional(),
+      spelling: z.string().optional(),
+      lost: z.literal(true).optional(),
+    })
+    .optional(),
+  /** The combining engine groups this loaded column by exact equality. */
+  exactGrouping: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });
@@ -117,7 +130,21 @@ export type ResultColumn = z.infer<typeof resultColumnSchema>;
  */
 export interface ColumnDecoding {
   baseType: BaseType;
+  /** A check of an input key. Its name and position are part of the statement cache key. */
+  transferCheck?: string;
   time?: "instant" | "report-local" | "source-local" | "date" | undefined;
+}
+
+/** A named test on the values handed over by the source, before any conversion. */
+export interface TransferCheck {
+  /** A source can return a lossless reading tied to one spelling. The
+   * spelling must agree throughout a column and across both inputs. */
+  accepts(
+    value: unknown,
+    sourceZone: string,
+  ): boolean | { value: string | number; spelling: string };
+  /** Remove a source's evidence from a checked text value before loading it. */
+  decode?(text: string): string;
 }
 
 export const columnDataSchema = z.union([

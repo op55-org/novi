@@ -206,7 +206,7 @@ forEachDialect(
             'SELECT DATE_TRUNC(\'month\', (t0."created_at" AT TIME ZONE CAST($1 AS text))) AS c0, t1."category" AS c1, SUM(t0."total") AS c2',
             'FROM "public"."orders" AS t0',
             `LEFT JOIN "public"."products" AS t1 ON (t0."product_id" = t1."id" AND CASE WHEN pg_catalog.pg_typeof((NULL::"public"."orders")."product_id") IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype) AND pg_catalog.pg_typeof(t1."id") IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype) THEN t1."id" IS NOT NULL ELSE FALSE END)`,
-            'WHERE (t0."status" = CAST($2 AS text)) AND ((t0."created_at" >= CAST($3 AS timestamptz)))',
+            'WHERE (t0."status" = CAST($2 AS text)) AND (((t0."created_at" >= CAST($3 AS timestamptz)) AND t0."created_at" < (CAST(CAST($4 AS text) AS timestamptz) + CAST(CAST($5 AS text) AS INTERVAL))))',
             "GROUP BY 1, 2",
             // Groups that tie on the sum are told apart by the groupings.
             "ORDER BY c2 DESC NULLS LAST, c0 ASC NULLS LAST, c1 ASC NULLS LAST",
@@ -217,9 +217,11 @@ forEachDialect(
           "America/New_York",
           "paid",
           "2026-01-01T05:00:00.000Z",
+          "275760-09-13T00:00:00.000Z",
+          "1 millisecond",
         ]);
         // What each value stands for, as the compiler knew it, for engines with typed parameters.
-        expect(compiled.request.kinds).toEqual(["zone", "text", "instant"]);
+        expect(compiled.request.kinds).toEqual(["zone", "text", "instant", "text", "text"]);
         expect(compiled.decoding).toEqual([
           { baseType: "datetime", time: "report-local" },
           { baseType: "string" },

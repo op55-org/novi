@@ -6,6 +6,7 @@ import {
   type ColumnEncoding,
   clockStart,
   NoviError,
+  RESULT_READERS,
   valueKind,
   zonedParts,
   zonedToEpoch,
@@ -310,24 +311,8 @@ class InferredBuilder implements Builder {
   }
 }
 
-/**
- * Text longer than this is not read as a number at all: no engine writes a
- * number that long, and reading one would cost time in proportion to its
- * length for nothing.
- */
-const MAX_NUMBER_TEXT = 400;
-// Each pattern can match a given text in one way only, so a long string of
-// digits that does not match fails in time in proportion to its length.
-const INTEGER_TEXT = /^[+-]?\d+$/;
-const NUMBER_TEXT = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+const { INTEGER_TEXT, NUMBER_TEXT, numberText } = RESULT_READERS;
 const NON_FINITE_TEXT = /^[+-]?(nan|inf|infinity)$/i;
-
-/** The trimmed text of a number, or null when it is too long to be one. */
-function numberText(value: string): string | null {
-  if (value.length > MAX_NUMBER_TEXT + 64) return null;
-  const text = value.trim();
-  return text.length > MAX_NUMBER_TEXT ? null : text;
-}
 
 /**
  * An integer column. Values go out as doubles, unless one is past 2^53: then
@@ -540,9 +525,6 @@ function losesDigits(text: string, value: number): boolean {
 // Booleans
 // ---------------------------------------------------------------------------
 
-const TRUE_TEXT = new Set(["true", "t", "1", "yes", "y", "on"]);
-const FALSE_TEXT = new Set(["false", "f", "0", "no", "n", "off"]);
-
 class BooleanBuilder implements Builder {
   #values: (boolean | null)[] = [];
   #lossy = false;
@@ -553,20 +535,9 @@ class BooleanBuilder implements Builder {
   }
 
   add(value: DriverValue): void {
-    if (value === null) {
-      this.#values.push(null);
-    } else if (typeof value === "boolean") {
-      this.#values.push(value);
-    } else if (typeof value === "number" || typeof value === "bigint") {
-      this.#values.push(value !== 0 && value !== 0n);
-    } else if (typeof value === "string" && TRUE_TEXT.has(value.trim().toLowerCase())) {
-      this.#values.push(true);
-    } else if (typeof value === "string" && FALSE_TEXT.has(value.trim().toLowerCase())) {
-      this.#values.push(false);
-    } else {
-      this.#lossy = true;
-      this.#values.push(null);
-    }
+    const read = value === null ? null : RESULT_READERS.flag(value);
+    if (read === undefined) this.#lossy = true;
+    this.#values.push(read ?? null);
   }
 
   finish(): CollectedColumn {
@@ -578,75 +549,8 @@ class BooleanBuilder implements Builder {
 // Dates and times
 // ---------------------------------------------------------------------------
 
-/**
- * How a temporal column's values are read:
- *
- * | Mode | Numbers | Text with an offset | Text without one |
- * | --- | --- | --- | --- |
- * | `instant` | epoch ms | that instant | read as UTC |
- * | `report-local` | wall-clock ms, on the report zone's clock | that instant | on the report zone's clock |
- * | `source-local` | wall-clock ms, on the source zone's clock | that instant | on the source zone's clock |
- * | `date` | the UTC calendar day of epoch ms | the day as written | the day as written |
- * | `auto` (a `datetime` column without a decoding) | epoch ms | that instant | on the source zone's clock |
- *
- * A date always becomes its midnight in the report zone.
- */
 type TimeMode = NonNullable<ColumnDecoding["time"]> | "auto";
-
-/** Epoch milliseconds a `Date` can hold. */
-const EPOCH_LIMIT = 8.64e15;
-const WITH_OFFSET =
-  /^([+-]?\d{4,7})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?\s*(z|[+-]\d{2}(?::?\d{2}(?::?\d{2})?)?)(\s+\(?bc\)?)?$/i;
-const LOCAL =
-  /^([+-]?\d{4,7})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d{1,9}))?)?)?(\s+\(?bc\)?)?$/i;
-const INFINITE_TEXT = /^[+-]?infinity$/i;
-/** Text longer than this is not read as a time. */
-const MAX_TIME_TEXT = 100;
-
-interface WallClock {
-  year: number;
-  month: number;
-  day: number;
-  hour: number;
-  minute: number;
-  second: number;
-  millisecond: number;
-}
-
-function wallClockOf(match: RegExpExecArray, bcGroup: number): WallClock {
-  const year = Number(match[1]);
-  return {
-    // Engines write 1 BC as year 1 BC; on the proleptic calendar that is year 0.
-    year: match[bcGroup] === undefined ? year : 1 - year,
-    month: Number(match[2]),
-    day: Number(match[3]),
-    hour: Number(match[4] ?? 0),
-    minute: Number(match[5] ?? 0),
-    second: Number(match[6] ?? 0),
-    millisecond: Number((match[7] ?? "0").padEnd(3, "0").slice(0, 3)),
-  };
-}
-
-/** The instant a wall clock reads in UTC, valid for every year (unlike `Date.UTC` for years 0 to 99). */
-function utcEpoch(clock: WallClock): number {
-  const date = new Date(0);
-  date.setUTCFullYear(clock.year, clock.month - 1, clock.day);
-  date.setUTCHours(clock.hour, clock.minute, clock.second, clock.millisecond);
-  return date.getTime();
-}
-
-function offsetMs(text: string): number {
-  if (text.toLowerCase() === "z") return 0;
-  const sign = text.startsWith("-") ? -1 : 1;
-  const digits = text.slice(1).replaceAll(":", "");
-  const hours = Number(digits.slice(0, 2));
-  const minutes = Number(digits.slice(2, 4) || 0);
-  const seconds = Number(digits.slice(4, 6) || 0);
-  return sign * ((hours * 60 + minutes) * 60 + seconds) * 1000;
-}
-
-/** A value that could not be read as a time, or an engine's infinity. */
-type Unreadable = "bad" | "non-finite";
+const resultClock = { clockStart, zonedParts, zonedToEpoch };
 
 class TimeBuilder implements Builder {
   #values: (number | null)[] = [];
@@ -654,12 +558,12 @@ class TimeBuilder implements Builder {
   #nonFinite = false;
   #head: Head;
   #mode: TimeMode;
-  #zones: Zones;
+  #zone: string;
 
   constructor(head: Head, mode: TimeMode, zones: Zones) {
     this.#head = head;
     this.#mode = mode;
-    this.#zones = zones;
+    this.#zone = mode === "date" || mode === "report-local" ? zones.report : zones.source;
   }
 
   add(value: DriverValue): void {
@@ -667,69 +571,17 @@ class TimeBuilder implements Builder {
       this.#values.push(null);
       return;
     }
-    const epoch = this.#read(value);
+    const epoch = RESULT_READERS.readTime(value, this.#mode, this.#zone, resultClock);
     if (epoch === "bad") {
       this.#lossy = true;
       this.#values.push(null);
-    } else if (epoch === "non-finite" || !Number.isFinite(epoch) || Math.abs(epoch) > EPOCH_LIMIT) {
+    } else if (epoch === "non-finite") {
       // An engine's "infinity" (a row valid for ever) must not cost a person the whole answer.
       this.#nonFinite = true;
       this.#values.push(null);
     } else {
       this.#values.push(epoch);
     }
-  }
-
-  #read(value: DriverValue): number | Unreadable {
-    if (typeof value === "bigint") return this.#readNumber(Number(value));
-    if (typeof value === "number") return this.#readNumber(value);
-    if (typeof value !== "string") return "bad";
-    // No engine writes a time this long; it is not read as one.
-    if (value.length > MAX_TIME_TEXT) return "bad";
-    // DuckDB places the era next to the day and PostgreSQL after the time.
-    const text = value.trim().replace(/ \(BC\) (\d{2}:.*)$/i, " $1 BC");
-    if (INFINITE_TEXT.test(text)) return "non-finite";
-    const withOffset = WITH_OFFSET.exec(text);
-    if (withOffset) {
-      const clock = wallClockOf(withOffset, 9);
-      if (this.#mode === "date") return this.#midnight(clock);
-      return utcEpoch(clock) - offsetMs(withOffset[8] ?? "z");
-    }
-    const local = LOCAL.exec(text);
-    if (local) {
-      const clock = wallClockOf(local, 8);
-      if (this.#mode === "date") return this.#midnight(clock);
-      return this.#onClock(clock);
-    }
-    return "bad";
-  }
-
-  #readNumber(epoch: number): number | Unreadable {
-    if (!Number.isFinite(epoch)) return "non-finite";
-    if (Math.abs(epoch) > EPOCH_LIMIT) return "non-finite";
-    if (this.#mode === "instant" || this.#mode === "auto") return epoch;
-    const parts = zonedParts(epoch, "UTC");
-    if (this.#mode === "date")
-      return this.#midnight({ ...parts, hour: 0, minute: 0, second: 0, millisecond: 0 });
-    return this.#onClock(parts);
-  }
-
-  /** The instant the wall clock reads in the zone the mode names. */
-  #onClock(clock: WallClock): number {
-    switch (this.#mode) {
-      case "instant":
-        return utcEpoch(clock);
-      case "report-local":
-        // A reading Novi computed; a bucket's first reading stands for the
-        // bucket's first moment, which `clockStart` gives for any reading.
-        return clockStart(clock, this.#zones.report);
-      default:
-        return zonedToEpoch(clock, this.#zones.source);
-    }
-  }
-
-  #midnight(clock: WallClock): number {
-    return clockStart({ year: clock.year, month: clock.month, day: clock.day }, this.#zones.report);
   }
 
   finish(): CollectedColumn {

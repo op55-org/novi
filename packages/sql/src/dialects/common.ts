@@ -1,10 +1,32 @@
-import { NoviError, type RelationInfo, type TimeUnit } from "@novi/core";
+import { NoviError, type RelationInfo, readableCalendar, type TimeUnit } from "@novi/core";
 import { lex } from "@novi/query";
 import { likePattern } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, StoredRead, TextMatch } from "../dialect.ts";
-import { raw, render, type Sql, sql, word } from "../sql.ts";
+import { param, raw, render, type Sql, sql, word } from "../sql.ts";
 
 /** Pieces several dialects share. */
+
+/** Calendars starting inside the result clock but extending beyond its last day.
+ * Casting a far-off DATE to timestamp could overflow. Keep each bound in
+ * the column's type and include the whole of the last visible millisecond. */
+export const calendarPresent: NonNullable<Dialect["keyPresent"]> = (value, field, settings) => {
+  const base = field.baseType,
+    storage = field.temporalStorage;
+  if (base !== "date" && base !== "datetime") return;
+  if (storage === "epoch-ms" || storage === "epoch-seconds" || storage === "iso-text") return;
+  const local =
+    storage === "local" ||
+    (!storage && !/timestamptz|with time zone/i.test(field.databaseType ?? ""));
+  const clock = base === "date" ? settings.reportTimeZone : local ? settings.sourceTimeZone : "UTC";
+  const [, end] = readableCalendar(clock);
+  const last = new Date(end).toISOString().slice(1);
+  if (base === "date")
+    return sql`${value} <= CAST(${param(last.slice(0, last.indexOf("T")), "text")} AS date)`;
+  const bound = local
+    ? sql`CAST(${param(last.slice(0, -1), "text")} AS timestamp)`
+    : sql`CAST(${param(last, "text")} AS timestamptz)`;
+  return sql`${value} < (${bound} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`;
+};
 
 /**
  * An identifier quoted with `quote`, doubling it inside. Names are written

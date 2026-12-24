@@ -82,8 +82,14 @@ export function bindNative(
 ): { ctes: Sql[]; reads: NativeRead[] } {
   const rules = dialect.nativeColumns;
   const reads = new Map<string, NativeRead>();
-  const ctes = sources.map(({ id, cte, text, columns, used, prefix }, source) => {
+  const ctes = sources.map(({ id, cte, text: statement, columns, used, prefix }, source) => {
     const table = raw(`${prefix}d0`);
+    // A dynamic value can be read for its kind, its bytes and its
+    // projection. A volatile expression must supply one value to all three.
+    const text =
+      used.size && rules.checkValue && dialect.fence
+        ? sql`SELECT * FROM (\n${statement}\n) AS ${table} ${raw(dialect.fence)}`
+        : statement;
     const column = (i: number) => raw(`${prefix}c${i}`);
     const seen = new Set<string>();
     const repeated = new Set<string>();
@@ -125,7 +131,7 @@ export function bindNative(
           prefix,
           columns,
           used: new Set(used),
-          text,
+          text: statement,
           positional,
           sources: [source],
         });

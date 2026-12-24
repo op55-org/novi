@@ -5,6 +5,8 @@ import {
   addFilter,
   addJoin,
   filterTargets,
+  joinCondition,
+  joinSides,
   removePart,
   scope,
   setSource,
@@ -15,6 +17,7 @@ import {
   ordersQuery,
   people,
   products,
+  QUESTION,
   vendors,
 } from "./fixtures.ts";
 
@@ -80,6 +83,75 @@ describe("building on what the person may build on", () => {
     ).toBe("You may not build questions on People.");
     // Without the limit, the same edits are made.
     expect(addBreakout(query, 0, viaProduct, { metadata: everything }).refused).toBeUndefined();
+  });
+
+  it("refuses a blocked lookup or join before checking a mismatched target", () => {
+    const restricted = {
+      ...building,
+      metadata: metadataFrom([
+        orders,
+        {
+          ...people,
+          buildable: false,
+          columns: people.columns.map((c) =>
+            c.name === "id" ? { ...c, baseType: "float" as const } : c,
+          ),
+        },
+      ]),
+    };
+    const query = ordersQuery();
+    const source = { type: "table", schema: "public", table: "people" } as const;
+    const via = col("name", { via: ["user_id"] });
+    const reason = "You may not build questions on People.";
+    expect.soft(addJoin(query, 0, { source, strategy: "left" }, restricted).refused).toBe(reason);
+    expect.soft(addBreakout(query, 0, via, restricted).refused).toBe(reason);
+    expect.soft(addFilter(query, 0, call("is-null", [via]), restricted).refused).toBe(reason);
+    expect.soft(joinCondition(query, 0, source, restricted)).toBeUndefined();
+    expect.soft(joinSides(query, 0, { source }, restricted)).toBeUndefined();
+  });
+
+  it("checks build access through the key of a saved question", () => {
+    const saved = { ...ordersQuery(), source: { type: "question" as const, questionId: QUESTION } };
+    const context = {
+      ...building,
+      metadata: metadataFrom([orders, { ...people, buildable: false }], {
+        [QUESTION]: {
+          name: "Orders",
+          columns: [
+            {
+              name: "buyer",
+              displayName: "Buyer",
+              baseType: "integer",
+              kind: "raw",
+              role: "dimension",
+              field: { schema: "public", table: "orders", column: "user_id" },
+            },
+          ],
+        },
+      }),
+    };
+    expect(addBreakout(saved, 0, col("name", { via: ["buyer"] }), context).refused).toBe(
+      "You may not build questions on People.",
+    );
+  });
+
+  it("keeps the trial join's own refusal at the join limit", () => {
+    const query = ordersQuery({
+      fields: [col("id")],
+      joins: Array.from({ length: 32 }, (_, i) => ({
+        source: { type: "table" as const, schema: "public", table: "vendors" },
+        alias: `v${i}`,
+        strategy: "left" as const,
+        on: call("=", [col("id"), col("id", { join: `v${i}` })]),
+      })),
+    });
+    const join = {
+      source: { type: "table", schema: "public", table: "products" },
+      strategy: "left",
+    } as const;
+    expect(addJoin(query, 0, join, { metadata: everything }).refused).toBe(
+      "A step can have at most 32 joins.",
+    );
   });
 
   it("keeps a query that reads one already repairable: removing parts, other changes, other data", () => {

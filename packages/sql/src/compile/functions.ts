@@ -709,6 +709,12 @@ export function substringBounds(
   };
 }
 
+/** A stored time can be present in the database but outside the reader's clock. */
+function nullableReading(value: Compiled) {
+  const present = value.stored?.present;
+  return present ? sql`CASE WHEN ${present} THEN ${value.sql} END` : value.sql;
+}
+
 /** The functions written the same way on every engine (through the dialect's hooks). */
 export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   "=": comparison("="),
@@ -718,8 +724,9 @@ export const STANDARD_FUNCTIONS: Record<string, FunctionWriter> = {
   ">": comparison(">"),
   ">=": comparison(">="),
   in: inList,
-  "is-null": (context) => definite(sql`(${(context.args[0] as Compiled).sql} IS NULL)`),
-  "not-null": (context) => definite(sql`(${(context.args[0] as Compiled).sql} IS NOT NULL)`),
+  "is-null": (context) => definite(sql`(${nullableReading(context.args[0] as Compiled)} IS NULL)`),
+  "not-null": (context) =>
+    definite(sql`(${nullableReading(context.args[0] as Compiled)} IS NOT NULL)`),
   and: (context) => bool(sql`(${join(args(context), " AND ")})`),
   or: (context) => bool(sql`(${join(args(context), " OR ")})`),
   not: (context) => definite(negation((context.args[0] as Compiled).sql, context.dialect)),
