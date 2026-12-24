@@ -1,0 +1,60 @@
+# A dashboard's own page on a phone: its description, the page's menu, a
+# filter's own list, the message that it was saved leaving the buttons of
+# "Leave without saving?" free, and Restore.
+#
+# Prepare the server with dashboard-page-prepare.mjs, then, signed in as an
+# administrator (see the header of screenshot.mjs):
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes phone --script scripts/walkthroughs/dashboard-page-phone.steps
+
+/dashboard/${PAGE_BOARD}
+  expect=text=What the team reads each Monday.
+  wait=600
+  shot=01-page
+  click=role=button[name="More"]
+  expect=role=menuitem[name="Make a copy"]
+  wait=300
+  shot=02-menu
+  press=Escape
+  click=role=button[name="Edit" s]
+  fill=role=textbox[name="Description"]::What the team reads each Monday.\nRead it before the meeting.
+  wait=300
+  shot=03-description
+  # A filter's own list, a line for each choice.
+  click=role=button[name=/^Status/]
+  expect=role=dialog[name="Status"]
+  click=role=dialog[name="Status"] >> role=combobox[name="Choices"]
+  click=role=option[name="A list of its own"]
+  fill=role=textbox[name="Add a choice"]::Completed
+  fill=role=textbox[name="Label of choice 1"]::Arrived
+  wait=300
+  shot=04-own-list
+  eval=(() => { const drawer = document.querySelector(".dash-drawer"); if (drawer.scrollWidth > drawer.clientWidth + 1) throw new Error("The settings scroll sideways."); })()
+  click=role=dialog[name="Status"] >> role=button[name="Close"]
+  # Saved, then edited and left at once: the message that it was saved covers none of the dialog's buttons.
+  click=role=button[name="Save" s]
+  expect=css=.ui-toast >> text=Saved
+  click=role=button[name="Edit" s]
+  fill=role=textbox[name="Description"]::Not to be kept.
+  click=role=button[name="Open menu"]
+  click=role=link[name="Home" s]
+  expect=role=alertdialog[name="Leave without saving?"]
+  eval=(() => { if (!document.querySelector(".ui-toast")) throw new Error("The message that it was saved is gone already, so nothing was tried."); const buttons = [...document.querySelectorAll("[role=alertdialog] button")]; if (buttons.length < 2) throw new Error("The dialog has no buttons."); for (const button of buttons) { const box = button.getBoundingClientRect(); for (const x of [box.left + 4, (box.left + box.right) / 2, box.right - 4]) { const top = document.elementFromPoint(x, (box.top + box.bottom) / 2); if (!button.contains(top)) throw new Error(`“${button.textContent}” is covered by ${top?.className}.`); } } })()
+  shot=05-leave
+  click=role=alertdialog >> role=button[name="Leave"]
+  expect-none=role=alertdialog
+  # In the trash, and out of it again.
+  goto=/dashboard/${PAGE_BOARD}
+  expect=text=Read it before the meeting.
+  click=role=button[name="More"]
+  click=role=menuitem[name="Move to trash"]
+  click=role=alertdialog >> role=button[name="Move to trash"]
+  expect=css=.ui-toast >> role=button[name="Undo"]
+  goto=/dashboard/${PAGE_BOARD}
+  expect=text=This dashboard is in the trash.
+  wait=300
+  shot=06-in-the-trash
+  click=role=button[name="Restore"]
+  expect=role=button[name="Edit" s]
+  expect-none=text=This dashboard is in the trash.

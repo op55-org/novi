@@ -237,6 +237,20 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     prepare: { script: "history-prepare.mjs" },
   })),
+  {
+    name: "dashboard-page",
+    script: "dashboard-page.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    prepare: { script: "dashboard-page-prepare.mjs" },
+  },
+  {
+    name: "dashboard-page-phone",
+    script: "dashboard-page-phone.steps",
+    sizes: "phone",
+    viewportOnly: true,
+    prepare: { script: "dashboard-page-prepare.mjs" },
+  },
   // Last: the data sources they add would be listed on the others' screens.
   {
     name: "combined",
