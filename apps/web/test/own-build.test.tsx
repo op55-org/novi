@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   CLOSED_LINK,
@@ -64,6 +65,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  // An app an entry started runs on, as in a browser: what it asks for next reaches nothing.
+  vi.stubGlobal("fetch", () => Promise.reject(new TypeError("The test is over.")));
   document.body.innerHTML = "";
   window.history.replaceState(null, "", "/");
 });
@@ -72,10 +75,10 @@ describe("a build's web app", () => {
   useBoxes(1200, 800);
 
   it("is written with what the web app exports, and nothing else of it", async () => {
-    const folder = fileURLToPath(new URL("./own-build/", import.meta.url));
+    const folder = join(dirname(fileURLToPath(import.meta.url)), "own-build");
     const imports: string[] = [];
     for (const file of await readdir(folder)) {
-      const text = await readFile(`${folder}${file}`, "utf8");
+      const text = await readFile(join(folder, file), "utf8");
       for (const match of text.matchAll(/(?:from|import) "([^"]+)"/g)) imports.push(match[1] ?? "");
     }
     const novi = imports.filter((name) => /^(@novi\/|\.)/.test(name));
@@ -92,7 +95,7 @@ describe("a build's web app", () => {
     expect(measure.getAttribute("aria-label") ?? "").not.toContain("has a problem");
     await vi.waitFor(() => expect(api.runs.at(-1)?.query).toEqual(cubedByStatus));
 
-    await user.click(await screen.findByRole("button", { name: "Add a measure" }));
+    await user.click(await screen.findByRole("button", { name: "Add another measure" }));
     const popover = await screen.findByRole("dialog", { name: "Measure" });
     await user.click(within(popover).getByRole("option", { name: "Formula" }));
     await user.keyboard("cu");

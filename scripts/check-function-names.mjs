@@ -168,7 +168,7 @@ const EXAMPLES = [
   ['const MERGES = { count: "SUM", sum: "SUM", min: "MIN" };', ["count", "sum", "min"]],
   // Writing a call, a setting of the same word, and words in a comment or a text name no function.
   ['add(call("sum", [col("total")])); // "sum" === fn.name', []],
-  ['const bounds = { min: 0, max: 1 }; const text = `${a} === "sum"`;', []],
+  [`const bounds = { min: 0, max: 1 }; const text = \`\${a} === "sum"\`;`, []],
   ['if (share.name === "sum" || kind === "count") return ["Total", "sum"];', []],
 ];
 

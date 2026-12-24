@@ -45,7 +45,7 @@ const registryWith = (...added: FunctionDef[]) =>
   createFunctionRegistry([...BUILTIN_FUNCTIONS, ...added]);
 
 const describedWith = (stage: Stage, ...added: FunctionDef[]) =>
-  describeQuery(resolve(ordersQuery(stage), metadata, { functions: registryWith(...added) }));
+  describeQuery(ordersQuery(stage), metadata, { functions: registryWith(...added) });
 
 describe("what a function declares of itself", () => {
   it("places a summary in the builder's list", () => {

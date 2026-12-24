@@ -10,13 +10,13 @@ import { pathToFileURL } from "node:url";
 import { Window } from "happy-dom";
 
 const page = new Window({ url: "http://localhost/" });
+globalThis.window = page;
 for (let from = page; from !== null; from = Object.getPrototypeOf(from)) {
   for (const name of Object.getOwnPropertyNames(from)) {
     if (name in globalThis) continue;
     Object.defineProperty(globalThis, name, { get: () => page[name], configurable: true });
   }
 }
-globalThis.window = page;
 
 let tries = 0;
 const refuse = () => {

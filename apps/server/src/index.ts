@@ -24,5 +24,6 @@ export {
 } from "./identity/providers.ts";
 // Starting.
 export { type StartOptions, startNovi } from "./start.ts";
+// What a channel is given to send, and how it reads the text.
 export type { Report } from "./subscriptions/message.ts";
 export { messageText } from "./subscriptions/text.ts";

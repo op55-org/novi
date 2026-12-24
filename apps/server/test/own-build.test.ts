@@ -253,7 +253,7 @@ describe("a build of Novi with parts of its own", () => {
       },
     });
     const channels = await admin.ok(subscriptionRoutes.channels, {});
-    expect(channels.map((channel) => channel.id)).toEqual(["email", "pager"]);
+    expect(channels.map((channel) => channel.id)).toEqual(["smtp", "pager"]);
     const saved = await admin.ok(subscriptionRoutes.test, {
       body: {
         id: "pager",
