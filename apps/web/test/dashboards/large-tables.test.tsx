@@ -301,7 +301,9 @@ describe("a dashboard card's table the row limit cut", () => {
     const refresh = notice.closest(".hg-status")?.querySelector("button");
     if (!refresh) throw new Error("No Refresh.");
     fireEvent.click(refresh);
-    await within(dialog).findByText(/a value of “Status” cannot be read exactly/i);
+    await within(dialog).findByText(/a value of “Status” cannot be read exactly/i, {
+      selector: ".viz__notice",
+    });
     await waitFor(() => {
       for (const view of [region, dialog]) {
         expect(view.querySelector(".viz-reading")).toBeNull();
