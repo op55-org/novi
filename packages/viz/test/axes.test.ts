@@ -684,6 +684,16 @@ describe("a measure on its own axis", () => {
     expect(read.description).toContain("Target for Conversion: 15.0%.");
   });
 
+  it("leaves the name off a goal's own line among values written on the marks, and says it", async () => {
+    const result = sales("names");
+    const stored = { y: ["revenue", "orders"], stack: "normalized", goal: 0.5, labels: true };
+    const drawing = (await draw("bar", result, stored)).drawing as ChartDrawing;
+    expect(drawing.lines).toEqual([{ id: "goal", label: "", words: "Goal: 50%", described: true }]);
+    const read = readDrawing(render(drawing, result));
+    expect(read.texts).not.toContain("Goal");
+    expect(read.description).toContain("Goal: 50%.");
+  });
+
   it("puts a goal back for its measure once the chart draws it again", async () => {
     const result = sales("names");
     const stored = { goal: 0.15, goalFor: "rate" };
@@ -719,7 +729,11 @@ describe("a measure on its own axis", () => {
   const moved: { name: string; stored: StoredSettings; set: string; drawn: string }[] = [
     {
       name: "the one not drawn has the name of one that is, and comes before it in the results",
-      stored: { y: ["rate", "revenue"], goalFor: "orders", columns: { orders: Sales, rate: Sales } },
+      stored: {
+        y: ["rate", "revenue"],
+        goalFor: "orders",
+        columns: { orders: Sales, rate: Sales },
+      },
       set: "Sales (2)",
       drawn: "Sales",
     },

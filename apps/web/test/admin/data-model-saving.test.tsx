@@ -250,27 +250,28 @@ describe("a change that failed to save", () => {
   });
 });
 
-describe("the currency code of a field", () => {
-  function priced() {
-    const api = new FakeNovi();
-    const source = savedSource(engine("postgres"), { name: "Shop" });
-    const orders = table(
-      source.id,
-      "orders",
-      [
-        field("total", {
-          displayName: "Total",
-          baseType: "decimal",
-          databaseType: "numeric",
-          display: { format: { style: "currency", currency: "USD" } },
-        }),
-      ],
-      { schema: "public", displayName: "Orders" },
-    );
-    api.seed(source, [orders]);
-    return { api, source, orders };
-  }
+/** A table with one amount, written as a currency. */
+function priced() {
+  const api = new FakeNovi();
+  const source = savedSource(engine("postgres"), { name: "Shop" });
+  const orders = table(
+    source.id,
+    "orders",
+    [
+      field("total", {
+        displayName: "Total",
+        baseType: "decimal",
+        databaseType: "numeric",
+        display: { format: { style: "currency", currency: "USD" } },
+      }),
+    ],
+    { schema: "public", displayName: "Orders" },
+  );
+  api.seed(source, [orders]);
+  return { api, source, orders };
+}
 
+describe("the currency code of a field", () => {
   it("is dropped by Escape, and saved by leaving the field", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = priced();
@@ -293,6 +294,33 @@ describe("the currency code of a field", () => {
     await waitFor(() => expect(fieldPatches(api)).toHaveLength(1));
     expect(fieldPatches(api)[0]?.body).toMatchObject({
       display: { format: { style: "currency", currency: "EUR" } },
+    });
+  });
+});
+
+describe("the decimal places of a field", () => {
+  it("are saved once typed whole, never a number on the way or part of an entry", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders } = priced();
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "More about Total" }));
+    const places = () =>
+      screen.getByRole<HTMLInputElement>("spinbutton", { name: "Decimal places" });
+
+    await user.type(places(), "2 places");
+    await user.tab();
+    expect(places().value).toBe("2 places");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Type the number with digits only, like 1000.",
+    );
+    await user.clear(places());
+    await user.type(places(), "10");
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fieldPatches(api)).toHaveLength(0);
+    await user.tab();
+    await waitFor(() => expect(fieldPatches(api)).toHaveLength(1));
+    expect(fieldPatches(api)[0]?.body).toMatchObject({
+      display: { format: { minimumFractionDigits: 10, maximumFractionDigits: 10 } },
     });
   });
 });

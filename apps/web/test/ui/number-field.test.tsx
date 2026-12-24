@@ -235,7 +235,12 @@ describe("a number field", () => {
     const sent = vi.fn((event: FormEvent) => event.preventDefault());
     const page = (disabled: boolean) => (
       <form onSubmit={sent}>
-        <NumberField aria-label="Amount" value={null} onValueChange={() => {}} disabled={disabled} />
+        <NumberField
+          aria-label="Amount"
+          value={null}
+          onValueChange={() => {}}
+          disabled={disabled}
+        />
         <button type="submit">Save</button>
       </form>
     );

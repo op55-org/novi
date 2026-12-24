@@ -204,9 +204,7 @@ export class SettingsReader {
   ): { column: string; instead: string } {
     const others = this.columns.filter(isMeasure).map(({ name }) => name);
     const names = measureNames([...new Set([...held, ...others, column])], (name) =>
-      columnNamed(this.columns, name) === undefined
-        ? (savedName(this, name) ?? name)
-        : title(name),
+      columnNamed(this.columns, name) === undefined ? (savedName(this, name) ?? name) : title(name),
     );
     return { column: names.get(column) ?? column, instead: names.get(instead) ?? instead };
   }
@@ -477,9 +475,10 @@ export interface GoalSettings {
 /**
  * A chart's goal. `measures` are the chart's, in its order, `title` is
  * what it calls one of the result's, and `apart` says whether they can read
- * on different axes; where they cannot, the goal is for no one of them. A goal set for a measure the chart does not
- * draw is said to be drawn for another, on every chart: it stays set for
- * that measure, and is drawn for it again once the chart draws it.
+ * on different axes; where they cannot, the goal is for no one of them. A
+ * goal set for a measure the chart does not draw is said to be drawn for
+ * another, on every chart: it stays set for that measure, and is drawn for
+ * it again once the chart draws it.
  */
 export function readGoal(
   reader: SettingsReader,
