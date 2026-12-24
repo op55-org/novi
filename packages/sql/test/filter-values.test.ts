@@ -5,11 +5,10 @@ import {
   PARAMETER_COMPARISONS,
   type Parameter,
   type ParameterValue,
-  type ParameterWiring,
   type Stage,
   type TemplateTag,
 } from "@novi/core";
-import { applyParameters, parameterValuesFor } from "@novi/query";
+import { applyParameters, type ParameterWiring, parameterValuesFor } from "@novi/query";
 import { describe, expect, it as unit } from "vitest";
 import { renderNative } from "../src/index.ts";
 import { forEachEngine } from "./engines.ts";
