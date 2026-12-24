@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { changedRows } from "../conflict.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
-import { pickCollection } from "../pick.ts";
+import { pickCollection, pressMove } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
@@ -38,10 +38,14 @@ const limited = (limit: number): StructuredQuery => ({
   stages: [{ ...counted.stages[0], limit }],
 });
 
+/** The question's answer: one number. */
+const counting = (orders: number) =>
+  resultOf([column("count", "Count", "aggregation", "integer")], [[orders]]);
+
 function shop() {
   const api = new FakeQuestionApi();
   api.questions.set(ID, savedQuestion(ID, "Order count", counted));
-  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
+  api.answer = () => counting(42);
   return api;
 }
 
@@ -431,7 +435,7 @@ describe("a save from a dialog someone else got ahead of", () => {
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
     await pickCollection(user, ["Sales"]);
-    await user.click(within(dialog).getByRole("button", { name: "Move" }));
+    await pressMove(user, dialog);
   }
 
   it("asks in the move dialog's place, and keeping mine moves it on top of theirs", async () => {
@@ -465,6 +469,7 @@ describe("a save from a dialog someone else got ahead of", () => {
     const api = shop();
     await open(api);
     api.saveAsSomeoneElse(ID, THEIRS.name.change);
+    api.answer = () => counting(43);
     const user = userEvent.setup();
     await openMove(user);
     await asked();
@@ -472,10 +477,12 @@ describe("a save from a dialog someone else got ahead of", () => {
     // Their name, read with their save, is the one the dialog names.
     const move = await screen.findByRole("dialog", { name: "Move “Order count (theirs)”" });
     expect(within(move).queryByRole("alert")).toBeNull();
+    // The page ran their version, and has its answer before anyone saves again (as in `open`).
+    await screen.findByText("43");
 
     // Again, on the version last read: someone saves once more, and this time theirs is taken.
     api.saveAsSomeoneElse(ID, THEIRS.description.change);
-    await user.click(within(move).getByRole("button", { name: "Move" }));
+    await pressMove(user, move);
     await user.click(within(await asked()).getByRole("button", { name: "Discard my changes" }));
     await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
     expect(saved(api)).toMatchObject({ collectionId: savedQuestion(ID, "", counted).collectionId });
