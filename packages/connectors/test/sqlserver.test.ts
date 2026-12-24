@@ -716,9 +716,10 @@ onStandIn(standInNamed("on a stand-in that speaks TDS"), () => {
       expect({ type, value: rows[1]?.[index] }).toEqual({ type, value: null });
     });
     const run = standIn.asked.find((each) => each.kind === "statement" && each.text === "SELECT 1");
-    expect(run?.retyped?.[6]).toBe("varchar(41)");
-    expect(run?.retyped?.[7]).toBe("binary(8)");
-    expect(run?.retyped?.[22]).toBe("[sys].[geography]");
+    const askedFor = (type: string) => run?.retyped?.[values.findIndex(([each]) => each === type)];
+    expect(askedFor("decimal(38,10)")).toBe("varchar(41)");
+    expect(askedFor("money")).toBe("binary(8)");
+    expect(askedFor("geography")).toBe("[sys].[geography]");
   });
 
   it("runs a statement as it is where nothing needs another type", async () => {
