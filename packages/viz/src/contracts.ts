@@ -218,6 +218,7 @@ export interface BuildInput<S> {
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
  * | `gathered` | Are drawn as one part with others: a pie's smaller slices, as "Other". |
  * | `small-group` | Are of a group past the most a drawing has room for: the groups with the most rows are drawn. |
+ * | `folded` | Are of one of a tree's innermost groups past the most there is room for: they are drawn in the group around it, which adds them up, and not apart. |
  * | `thin-link` | Are of a link past the most a drawing has room for: the widest are drawn. |
  * | `loop` | Link something to itself, where only links between two things can be drawn. |
  * | `no-link` | Name one thing and nothing it is linked to: the thing is drawn, with no link. |
@@ -237,6 +238,7 @@ export type DrawingIssueReason =
   | "shared"
   | "gathered"
   | "small-group"
+  | "folded"
   | "thin-link"
   | "loop"
   | "no-link"

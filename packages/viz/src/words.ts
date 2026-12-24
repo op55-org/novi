@@ -105,6 +105,11 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     other:
       "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
   },
+  "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.": {
+    one: "{count} row is drawn in its group alone: its {column} is not among the {limit} largest.",
+    other:
+      "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.",
+  },
   "{count} rows are not shown: their links are not among the {limit} widest.": {
     one: "{count} row is not shown: its link is not among the {limit} widest.",
     other: "{count} rows are not shown: their links are not among the {limit} widest.",
