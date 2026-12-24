@@ -660,6 +660,7 @@ function cleanParameter(parameter: Parameter): Parameter {
   if (!next.multiple) delete next.multiple;
   if (!next.required) delete next.required;
   if (next.operator === undefined) delete next.operator;
+  if (next.values === undefined) delete next.values;
   return next;
 }
 

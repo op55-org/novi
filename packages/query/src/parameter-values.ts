@@ -8,9 +8,11 @@ import {
   parameterItem,
   parameterItemKey,
   parameterLimit,
+  parameterOperator,
   rangeText,
   readParameterValue,
 } from "@novi/core";
+import { listsTargets } from "./inputs.ts";
 import { valueWords } from "./parameter-words.ts";
 import { hasValue } from "./parameters.ts";
 import { numberLiteral } from "./types.ts";
@@ -19,6 +21,13 @@ import { numberLiteral } from "./types.ts";
 type Choice = string | number | boolean;
 
 type Comparison = (typeof PARAMETER_OPERATORS)[number];
+
+/**
+ * Where a filter's choices come from: the values of the columns it filters
+ * (`targets`), a list of its own (`list`), or nowhere: a person types any
+ * value, or picks one in the kind's own control (`typed`).
+ */
+export type ParameterSource = "targets" | "list" | "typed";
 
 /**
  * The comparisons a kind of filter offers, in the order of a menu. A kind
@@ -42,10 +51,14 @@ export function parameterValuesFor(parameter: Parameter) {
   const pair = count === "ends";
   const many = limit > 2;
   const listed = parameter.values?.source === "list" ? parameter.values.options : undefined;
-  const control =
-    listed || many || type === "text" || (type === "number" && count === "several")
-      ? "values"
-      : type;
+  // Its own list or not, some kinds are chosen or typed in a list of values.
+  const lists = many || type === "text" || (type === "number" && count === "several");
+  const control = listed || lists ? "values" : type;
+
+  const sources: ParameterSource[] = ["list", "typed"];
+  if (lists && listsTargets({ ...parameter, values: { source: "targets" } }))
+    sources.unshift("targets");
+  const named = parameter.values?.source ?? "typed";
 
   const read = (raw: unknown) => readParameterValue(parameter, raw);
 
@@ -85,6 +98,14 @@ export function parameterValuesFor(parameter: Parameter) {
     return plain(typed);
   }
 
+  function asTyped(text: string): string | number {
+    if (type !== "number") return text;
+    const literal = numberLiteral(text);
+    return literal !== undefined && literal.as === undefined && String(literal.value) === text
+      ? literal.value
+      : text;
+  }
+
   // A number that gives back the same digits can travel as a JSON number.
   function plain(item: Choice) {
     const literal = type === "number" && typeof item === "string" ? numberLiteral(item) : undefined;
@@ -105,6 +126,23 @@ export function parameterValuesFor(parameter: Parameter) {
       ({ value }) => hasValue(value) && parameterItem(type, value) !== undefined,
     ),
     control,
+    /**
+     * Where its choices may come from. The columns it filters are offered
+     * where its control has a list to show their values in; a list of its
+     * own, whatever its kind and comparison.
+     */
+    sources,
+    /**
+     * Where its choices come from as it is. A filter stored to list its
+     * columns' values, under a comparison that lists none, is typed.
+     */
+    from: sources.includes(named) ? named : "typed",
+    /**
+     * A choice of a list as a person types it, exact: a number where the
+     * number gives back every character typed, and the text itself
+     * otherwise, its blanks and its digits kept.
+     */
+    asTyped,
     read,
     write,
     choices,
@@ -119,6 +157,24 @@ export function parameterValuesFor(parameter: Parameter) {
       t?: Parameters<typeof valueWords>[4],
     ) => valueWords(parameter, value, zone, locale, t),
   };
+}
+
+/**
+ * Whether a value names one that the columns a filter lists do not hold,
+ * given everything they hold. Asked only of a filter that compares whole
+ * values: part of a text is not among them, and is not meant to be.
+ */
+export function outsideColumns(
+  parameter: Parameter,
+  value: ParameterValue | undefined,
+  held: readonly { value: Choice }[],
+): boolean {
+  const operator = parameterOperator(parameter);
+  if (parameter.values?.source !== "targets" || !hasValue(value)) return false;
+  if (operator !== "equals" && operator !== "not-equals") return false;
+  const input = parameterValuesFor(parameter);
+  const keys = new Set(held.map((each) => input.key(each.value)));
+  return input.choices(value).some((item) => !keys.has(input.key(item)));
 }
 
 /** A default from a different list stays visible until cleared or replaced. */

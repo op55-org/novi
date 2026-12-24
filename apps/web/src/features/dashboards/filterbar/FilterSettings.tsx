@@ -4,9 +4,15 @@ import {
   parameterIssue,
   parameterOperator,
 } from "@novi/core";
-import { hasValue, outsideList, parameterValuesFor } from "@novi/query";
+import {
+  hasValue,
+  outsideColumns,
+  outsideList,
+  type ParameterSource,
+  parameterValuesFor,
+} from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -22,7 +28,7 @@ import {
   Switch,
   TextField,
 } from "../../../ui/index.ts";
-import type { ValuesSource } from "../../filters/index.ts";
+import { useEveryValue, type ValuesSource } from "../../filters/index.ts";
 import { Drawer } from "../Drawer.tsx";
 import { cardTitle, type QuestionCard } from "../document.ts";
 import type { EditorAction } from "../editor.ts";
@@ -30,7 +36,8 @@ import { slugFor } from "../filters.ts";
 
 import { type TargetChoice, targetKey } from "../wiring.ts";
 import { FilterControl } from "./FilterControl.tsx";
-import { operatorsOf, valueWords } from "./words.ts";
+import { OwnList } from "./OwnList.tsx";
+import { operatorsOf, sourcesOf, valueWords } from "./words.ts";
 
 export interface FilterSettingsProps {
   parameter: Parameter;
@@ -58,10 +65,26 @@ export interface FilterSettingsProps {
 /** The choice of no column; never a target's key. */
 const NOT_FILTERED = "none";
 
+type Values = NonNullable<Parameter["values"]>;
+type OwnValues = Extract<Values, { source: "list" }>;
+
+/** The list a filter starts one of its own with: its default's values, so the default is in it. */
+function startingList(parameter: Parameter): OwnValues {
+  const { values: _values, ...free } = parameter;
+  const input = parameterValuesFor(free);
+  const choices = new Map(
+    input
+      .choices(input.read(parameter.default ?? null))
+      .map((value) => [input.key(value), typeof value === "boolean" ? String(value) : value]),
+  );
+  return { source: "list", options: [...choices.values()].map((value) => ({ value })) };
+}
+
 /**
- * A filter's settings while editing: its name, how it compares, whether it
- * takes several values or must have one, its default, and, card by card,
- * the column it filters there or "Not filtered".
+ * A filter's settings while editing: its name, how it compares, where its
+ * choices come from (with the list, when it is its own), whether it takes
+ * several values or must have one, its default, and, card by card, the
+ * column it filters there or "Not filtered".
  */
 export function FilterSettings({
   parameter,
@@ -86,6 +109,21 @@ export function FilterSettings({
       change: next,
       ...(merge ? { merge } : {}),
     });
+  const input = parameterValuesFor(parameter);
+  const own = parameter.values?.source === "list" ? parameter.values : undefined;
+  // Trying another source and coming back finds the filter's list as it was left.
+  const lastList = useRef<{ of: string; list: OwnValues } | null>(null);
+  if (own) lastList.current = { of: parameter.id, list: own };
+  const takeFrom = (from: ParameterSource) => {
+    if (from === input.from) return;
+    const left = lastList.current?.of === parameter.id ? lastList.current.list : undefined;
+    const values: Record<ParameterSource, Values | undefined> = {
+      targets: { source: "targets" },
+      list: left ?? startingList(parameter),
+      typed: undefined,
+    };
+    change({ values: values[from] });
+  };
   const operators = operatorsOf(parameter.type);
   const operator = parameterOperator(parameter);
   // What a save would refuse of it is said at the setting to change, or above them all.
@@ -97,7 +135,15 @@ export function FilterSettings({
     (outsideList(parameter, parameter.default)
       ? t("This default is not in the list. Choose another value or clear it.")
       : undefined);
-  const above = error ?? (wrong || issueAt("default") ? undefined : issue?.message);
+  // Known only once everything its columns hold is, and asked for only with a default to look for.
+  const held = useEveryValue(
+    input.from === "targets" && hasValue(parameter.default) ? source : null,
+  );
+  const missing = held !== undefined && outsideColumns(parameter, parameter.default, held);
+  const listed = issue?.path[0] === "values" && typeof issue.path[2] === "number";
+  const listIssue =
+    issue && listed ? { index: Number(issue.path[2]), message: issue.message } : undefined;
+  const above = error ?? (wrong || listed || issueAt("default") ? undefined : issue?.message);
   const defaultWords = valueWords(parameter, parameter.default ?? null, timeZone);
 
   return (
@@ -171,7 +217,27 @@ export function FilterSettings({
           />
         </Field>
       ) : null}
-      {parameterValuesFor(parameter).several || issueAt("multiple") ? (
+      <Field label={t("Choices")}>
+        <Select
+          value={input.from}
+          onValueChange={(next) => {
+            const from = input.sources.find((each) => each === next);
+            if (from) takeFrom(from);
+          }}
+          options={sourcesOf(parameter)}
+        />
+      </Field>
+      {own ? (
+        <OwnList
+          key={parameter.id}
+          parameter={parameter}
+          options={own.options}
+          issue={listIssue}
+          timeZone={timeZone}
+          onChange={(options, merge) => change({ values: { source: "list", options } }, merge)}
+        />
+      ) : null}
+      {input.several || issueAt("multiple") ? (
         <Switch
           checked={parameter.multiple === true}
           onCheckedChange={(multiple) => change({ multiple, default: undefined })}
@@ -185,7 +251,15 @@ export function FilterSettings({
       >
         {t("Required")}
       </Switch>
-      <Field label={t("Default")} error={defaultError}>
+      <Field
+        label={t("Default")}
+        error={defaultError}
+        help={
+          missing && !defaultError
+            ? t("Not among the values of its columns now. The filter still starts with it.")
+            : undefined
+        }
+      >
         <Popover open={defaultOpen} onOpenChange={setDefaultOpen}>
           <PopoverTrigger asChild>
             <button

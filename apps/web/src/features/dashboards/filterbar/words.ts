@@ -1,7 +1,9 @@
 import type { Parameter, ParameterValue } from "@novi/core";
 import {
   dayWords as day,
+  type ParameterSource,
   parameterComparisons,
+  parameterValuesFor,
   rangeWords as range,
   valueWords as words,
 } from "@novi/query";
@@ -50,4 +52,29 @@ export function operatorsOf(type: Parameter["type"]): { value: Comparison; label
   const offered = parameterComparisons(type);
   if (offered.length < 2) return [];
   return offered.map((value) => ({ value, label: comparisonLabel(type, value) }));
+}
+
+/** What a filter without a list lets a person give it. */
+function typedLabel(type: Parameter["type"]): string {
+  switch (type) {
+    case "text":
+    case "number":
+      return t("Whatever is typed");
+    case "boolean":
+      return t("Yes or no");
+    case "date":
+      return t("Any day");
+    case "date-range":
+      return t("Any period");
+  }
+}
+
+/** Where a filter's choices may come from, as the query library has it, with their names. */
+export function sourcesOf(parameter: Parameter): { value: ParameterSource; label: string }[] {
+  const labels: Record<ParameterSource, string> = {
+    targets: t("The values of its columns"),
+    list: t("A list of its own"),
+    typed: typedLabel(parameter.type),
+  };
+  return parameterValuesFor(parameter).sources.map((value) => ({ value, label: labels[value] }));
 }

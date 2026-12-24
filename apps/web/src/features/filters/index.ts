@@ -18,6 +18,7 @@ export {
   fewValues,
   fieldValuesSource,
   isCompleteValueList,
+  useEveryValue,
   ValuesEditor,
   type ValuesProps,
   type ValuesSource,

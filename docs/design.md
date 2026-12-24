@@ -368,6 +368,18 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
+- **A filter's choices**, in its settings, come from the values of its
+  columns, from a list of its own, or from whatever is typed (any day, any
+  period, yes or no, for the kinds that pick rather than type). The
+  columns are offered only where the filter's control lists values. A list
+  of its own is edited under that choice: a line for each choice, with its
+  value, a label beside it, and a menu that moves it or removes it; the
+  last line is empty and becomes a choice as it is typed in, and Enter
+  goes to the next. A new list starts with the filter's default in it, and
+  one left for another source is there again on coming back. What is wrong
+  with a choice is said at its line once the person leaves it. A default
+  the list does not hold is said at Default and has to be changed before
+  saving; one the columns do not hold now is said there too, and stays.
 - **Full screen** shows the dashboard without the app around it; its
   filters, menus, dialogs, and messages open there.
 - **Share** is in the header while viewing, as on a saved question's

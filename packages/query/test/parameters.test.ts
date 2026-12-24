@@ -5,6 +5,8 @@ import {
   applyParameters,
   buildFilter,
   filterTargets,
+  outsideColumns,
+  type ParameterSource,
   parameterComparisons,
   parameterFilter,
   parameterValuesFor,
@@ -296,6 +298,52 @@ describe("comparisons a kind of filter does not make", () => {
     const listed = parameter({ type: "number", values: { source: "list", options } });
     expect(parameterValuesFor(listed).options).toEqual([{ value: "1.0" }]);
     expect(parameterValuesFor(parameter({ type: "number" })).options).toBeUndefined();
+  });
+});
+
+describe("where a filter's choices come from", () => {
+  it.each<[Parameter["type"], Parameter["operator"], ParameterSource[]]>([
+    ["text", undefined, ["targets", "list", "typed"]],
+    ["text", "contains", ["targets", "list", "typed"]],
+    ["number", "equals", ["targets", "list", "typed"]],
+    // One or two numbers are typed: a list of the column's would not be shown.
+    ["number", "between", ["list", "typed"]],
+    ["number", "greater-than", ["list", "typed"]],
+    ["boolean", undefined, ["list", "typed"]],
+    ["date", undefined, ["list", "typed"]],
+    ["date-range", undefined, ["list", "typed"]],
+  ])("a %s filter with %s may take them from %j", (type, operator, sources) => {
+    const input = parameterValuesFor(parameter({ type, operator }));
+    expect(input.sources).toEqual(sources);
+    expect(input.from).toBe("typed");
+  });
+  it("is what a person types where the columns' values would not be listed", () => {
+    const values = { source: "targets" as const };
+    expect(parameterValuesFor(parameter({ type: "number", values })).from).toBe("targets");
+    const between = parameter({ type: "number", operator: "between", values });
+    expect(parameterValuesFor(between).from).toBe("typed");
+    const several = parameter({ type: "date", multiple: true, values });
+    expect(parameterValuesFor(several).sources).not.toContain("targets");
+  });
+  it("keeps a choice as it was typed: a number only where nothing of it is lost", () => {
+    const number = parameterValuesFor(parameter({ type: "number" }));
+    expect(number.asTyped("12")).toBe(12);
+    expect(number.asTyped("-0.5")).toBe(-0.5);
+    for (const text of ["9007199254740993", "1.50", "1.", "-0", "1e3", " 7", "abc"]) {
+      expect(number.asTyped(text)).toBe(text);
+    }
+    expect(parameterValuesFor(parameter({ type: "text" })).asTyped(" 12 ")).toBe(" 12 ");
+  });
+  it("knows a value its columns do not hold, for a filter that compares whole values", () => {
+    const held = [{ value: "Paid" }, { value: "Open" }];
+    const status = parameter({ type: "text", multiple: true, values: { source: "targets" } });
+    expect(outsideColumns(status, ["Paid", "Open"], held)).toBe(false);
+    expect(outsideColumns(status, ["Paid", "Lost"], held)).toBe(true);
+    expect(outsideColumns(status, undefined, held)).toBe(false);
+    expect(outsideColumns({ ...status, operator: "contains" }, ["ai"], held)).toBe(false);
+    expect(outsideColumns({ ...status, values: undefined }, ["Lost"], held)).toBe(false);
+    const amount = parameter({ type: "number", values: { source: "targets" } });
+    expect(outsideColumns(amount, "1.00", [{ value: 1 }])).toBe(false);
   });
 });
 

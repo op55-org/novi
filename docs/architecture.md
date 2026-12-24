@@ -5525,7 +5525,18 @@ too, for scheduled reports, and titles a chart's items the same way.
   restrict the address or a request to the server, which take any value of
   the filter's kind: a list is a convenience, never a rule on who may see
   what (that is a row policy). A default outside the list stays visible
-  for the editor to clear or replace before saving.
+  for the editor to clear or replace before saving. A choice without a
+  label is offered in the words the filter says its value in ("Previous 7
+  days", "Yes"), text with the blanks at its ends marked.
+  The query library decides where a filter's choices may come from, for
+  its kind and comparison (`parameterValuesFor(…).sources`): `targets`
+  only where the control lists values, a list of its own and a free-form
+  input always; its settings offer those. A choice typed there is kept
+  exactly (`asTyped`): as a number where the number gives back every
+  character typed, and otherwise as its text, blanks and digits as they
+  are. When everything the columns hold is known, the settings say that
+  they do not hold the default (`outsideColumns`), for a filter that
+  compares whole values; it can be saved, since columns change.
   A free-form filter requests no list. A filter with `targets` uses the
   dashboard's values route with the other filters' values. For a filter
   added or changed in the editor, including changes to its wiring or a

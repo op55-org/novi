@@ -16,7 +16,10 @@ export function DateField({
   day,
   onDayChange,
   ...props
-}: Pick<TextFieldProps, "ref" | "size" | "aria-label" | "disabled"> & {
+}: Pick<
+  TextFieldProps,
+  "ref" | "size" | "aria-label" | "aria-describedby" | "invalid" | "disabled"
+> & {
   day: string | null;
   onDayChange: (value: string | null) => void;
 }) {

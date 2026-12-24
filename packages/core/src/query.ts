@@ -427,6 +427,9 @@ export type Query = z.infer<typeof querySchema>;
 // Dashboard parameters
 // ---------------------------------------------------------------------------
 
+/** The most choices a filter's own list holds. */
+export const PARAMETER_LIST_LIMIT = 1000;
+
 /**
  * A value people choose on a dashboard: a filter in its bar. It is wired to
  * each card through a target.
@@ -464,7 +467,7 @@ export const parameterSchema = z.strictObject({
               label: z.string().optional(),
             }),
           )
-          .max(1000),
+          .max(PARAMETER_LIST_LIMIT),
       }),
     ])
     .optional(),
