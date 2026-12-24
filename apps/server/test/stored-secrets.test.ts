@@ -1,6 +1,6 @@
 import { datasourceRoutes, DEFAULT_ADMISSION, newId } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { channelConfigs, dataSources, signInProviders } from "../src/db/schema.ts";
+import { channelConfigs, signInProviders } from "../src/db/schema.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { unreadableSecrets } from "../src/services/stored-secrets.ts";
 import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
@@ -84,10 +84,9 @@ describe("stored secrets the server has no key for", () => {
   });
 
   it("counts what it does not name of many", async () => {
-    await server.services.db.delete(dataSources);
     for (let n = 10; n < 22; n++) await addSource(`Source ${n}`, "password");
     expect(await withKeys(OTHER)).toContain(
-      `the passwords of 12 data sources (${Array.from({ length: 10 }, (_, n) => `Source ${n + 10}`).join(", ")}, and 2 more);`,
+      `the passwords of 13 data sources (${Array.from({ length: 10 }, (_, n) => `Source ${n + 10}`).join(", ")}, and 3 more);`,
     );
   });
 });
