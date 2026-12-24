@@ -275,7 +275,9 @@ function selected(query: StructuredQuery): number[] {
   return rows.map((row) => Number(row[at])).sort((a, b) => a - b);
 }
 
-/** A grouping's value of a source row, worked out here: a column, a month or a day, a bin. */
+const HOUR = 3_600_000;
+
+/** A grouping's value of a source row, worked out here: a column, a month, a day, or an hour, a bin. */
 function groupingOf(expr: Expr, row: SourceRow): string | number | null {
   if (expr.type === "column") return row[expr.name as keyof SourceRow] ?? null;
   if (expr.type === "call" && expr.fn === "time-bucket") {
@@ -287,6 +289,7 @@ function groupingOf(expr: Expr, row: SourceRow): string | number | null {
     if (unit === "day") {
       return Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), time.getUTCDate());
     }
+    if (unit === "hour") return Math.floor(time.getTime() / HOUR) * HOUR;
   }
   if (expr.type === "call" && expr.fn === "bin") {
     const [of] = expr.args;
@@ -408,6 +411,30 @@ function radarRows(result: ResultSet, rows: number[], shape: Record<string, unkn
   return [...groups.values()].sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
 }
 
+/**
+ * The rows a calendar's day stands for, for each position of its table:
+ * those on its day, where it shows their sum, or the last of them. The
+ * questions here are answered in UTC.
+ */
+function calendarRows(
+  result: ResultSet,
+  rows: number[],
+  shape: Record<string, unknown>,
+  table: ChartDrawing["marks"][string]["table"],
+): number[][] {
+  const [date, color] = [String(shape.date), String(shape.color)];
+  const dayOf = (time: unknown) => Math.floor(Number(time) / (24 * HOUR));
+  const drawn = rows.filter(
+    (row) => valueIn(result, date, row) !== null && valueIn(result, color, row) !== null,
+  );
+  return Array.from({ length: table.length }, (_, position) => {
+    const day = dayOf(table.value(date, position));
+    const own = drawn.filter((row) => dayOf(valueIn(result, date, row)) === day);
+    const sum = own.reduce((total, row) => total + Number(valueIn(result, color, row)), 0);
+    return alike(sum, table.value(color, position)) ? own : own.slice(-1);
+  });
+}
+
 /** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
 function chartClicks(
   drawing: ChartDrawing,
@@ -442,7 +469,9 @@ function chartClicks(
           })
         : shape?.type === "radar"
           ? radarRows(result, original, shape)
-          : undefined;
+          : typeof shape?.date === "string"
+            ? calendarRows(result, original, shape, info.table)
+            : undefined;
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
       ? items.filter((item) => item.markId === id && item.rowTable === "data")
@@ -783,6 +812,25 @@ const QUESTIONS: {
     name: "amount by region and month",
     query: question({ breakouts: [by("region"), month("at")], aggregations: [sum("amount")] }),
   },
+  {
+    // Two of the days have two hours: a calendar's day stands for both.
+    name: "amount by hour",
+    query: question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "hour" }) }],
+      aggregations: [sum("amount")],
+    }),
+  },
+  {
+    // What a timeline draws of a summary: a bar from each name's first time to its last.
+    name: "the first and last time by name",
+    query: question({
+      breakouts: [by("name")],
+      aggregations: [
+        { name: "first", expr: call("min", [col("at")]) },
+        { name: "last", expr: call("max", [col("at")]) },
+      ],
+    }),
+  },
 ];
 
 describe("a click on a chart, followed to the rows it selects", () => {
@@ -972,6 +1020,18 @@ describe("the clicks at the edges", () => {
       click.values.some((value) => "value" in value && value.value === "Oslo"),
     );
     expect(oslo.map((click) => click.got)).toEqual(expect.arrayContaining([[7], [8]]));
+  });
+
+  it("a calendar's day of two hours selects the rows of both, and of rows those of its day", async () => {
+    const byHour = question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "hour" }) }],
+      aggregations: [sum("amount")],
+    });
+    for (const query of [byHour, rows]) {
+      const days = await followed(query, "calendar", { color: "amount" });
+      expect(days.map((day) => day.got)).toEqual([[1, 2], [3], [4], [5], [6], [7, 8]]);
+      for (const day of days) expect(day.got).toEqual(day.want);
+    }
   });
 
   it("a waterfall's added total stands for no row, and names none", async () => {
