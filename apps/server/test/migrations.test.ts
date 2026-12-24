@@ -48,13 +48,14 @@ type Journal = { entries: { tag: string }[] };
 describe("the migrations a release ships", () => {
   // A server applies the migrations dated after the last one its database has, and reads the
   // last entry as the schema it expects: one out of order is never applied where a later one was.
-  it("are numbered one after another, each dated after the one before", async () => {
+  // A number may be skipped: one taken by work that came in later under another.
+  it("are numbered in order, each dated after the one before", async () => {
     const journal = JSON.parse(await readFile(join(FOLDER, "meta", "_journal.json"), "utf8")) as {
       entries: { idx: number; when: number; tag: string }[];
     };
-    expect(journal.entries.map((entry) => entry.idx)).toEqual(journal.entries.map((_, at) => at));
     for (const [at, entry] of journal.entries.entries()) {
-      expect(entry.tag, entry.tag).toMatch(new RegExp(`^${String(at).padStart(4, "0")}_`));
+      expect(entry.tag, entry.tag).toMatch(new RegExp(`^${String(entry.idx).padStart(4, "0")}_`));
+      expect(entry.idx, entry.tag).toBeGreaterThan(journal.entries[at - 1]?.idx ?? -1);
       expect(entry.when, entry.tag).toBeGreaterThan(journal.entries[at - 1]?.when ?? 0);
     }
   });

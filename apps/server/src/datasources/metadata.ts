@@ -11,15 +11,18 @@ import {
   jsonSchema,
   NoviError,
   sameFieldState,
+  sameTableState,
   type TableAccess,
   type TableEdit,
   type TableMetadata,
   type TableName,
+  type TableState,
   type TableSummary,
   type TemporalStorage,
   tableEditSchema,
+  tableStateSchema,
 } from "@novi/core";
-import { keyMatch } from "@novi/query";
+import { holdsTimes, keyMatch } from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
@@ -78,6 +81,7 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
     rowEstimate: limited ? null : row.rowEstimate,
     partitionKey: row.partitionKey,
     sortKey: row.sortKey,
+    mainTime: row.mainTime,
     access: { level: access.level, rowsLimited: limited },
     ...(forAdmin && row.uploadedBy ? { canManageUpload: true } : {}),
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
@@ -490,7 +494,29 @@ function syncedTable(row: TableRow, reset: readonly TableEdit[]) {
     ...(reset.includes("displayName") ? { displayName: humanize(row.name) } : {}),
     ...(reset.includes("description") ? { description: row.found.description ?? null } : {}),
     ...(reset.includes("visible") ? { visible: true } : {}),
+    // One last synced before Novi kept it has none until the next sync sets it.
+    ...(reset.includes("mainTime") ? { mainTime: row.found.mainTime ?? null } : {}),
   };
+}
+
+/** A table's main time column is one of its fields that hold times: any other would open nothing. */
+async function requireTimeField(tx: Executor, table: TableRow, name: string): Promise<void> {
+  const [field] = await tx
+    .select()
+    .from(fields)
+    .where(and(eq(fields.tableId, table.id), eq(fields.name, name), eq(fields.active, true)));
+  if (!field) {
+    throw new NoviError(
+      "invalid-request",
+      `${table.displayName} has no field ${name}. Choose a field that holds dates or times.`,
+    );
+  }
+  if (!holdsTimes(describeField(field))) {
+    throw new NoviError(
+      "invalid-request",
+      `${field.displayName} does not hold dates or times. Choose a field that does, or say how this one stores times first.`,
+    );
+  }
 }
 
 /** An administrator's changes to how a table is presented, which sync then leaves alone. */
@@ -500,13 +526,15 @@ export async function updateTable(
   actor: Actor,
   id: string,
   input: {
+    expected: TableState;
     displayName?: string;
     description?: string | null;
     visible?: boolean;
+    mainTime?: string | null;
     reset?: TableEdit[];
   },
 ): Promise<TableMetadata> {
-  const { reset = [], ...changes } = input;
+  const { expected, reset = [], ...changes } = input;
   const changed = Object.keys(changes);
   // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
   const row = await transaction(services.db, async (tx) => {
@@ -519,8 +547,20 @@ export async function updateTable(
     }
     const [current] = await tx.select().from(tables).where(eq(tables.id, id));
     if (!current) throw unseenTable();
+    const state = tableStateSchema.parse({
+      ...current,
+      edited: knownEdits(current.edited, tableEditSchema.options),
+    });
+    if (!sameTableState(expected, state)) {
+      throw new NoviError(
+        "conflict",
+        "This table changed. Check the saved values before saving again.",
+        { details: { current: jsonSchema.parse(state) } },
+      );
+    }
     if (current.uploadedBy && (changes.displayName !== undefined || reset.includes("displayName")))
       throw new NoviError("invalid-request", "Rename this uploaded table from Browse data.");
+    if (typeof changes.mainTime === "string") await requireTimeField(tx, current, changes.mainTime);
     const edited = nextEdits(current.edited, changed, reset);
     const [updated] = await tx
       .update(tables)

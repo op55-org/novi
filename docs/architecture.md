@@ -118,7 +118,7 @@ The application database holds:
 | Public link | A label, a hashed token, a publisher, a versioned copy of one question or dashboard, a publication id and revision, a cache lifetime, an optional end day and the last day used. Revocation keeps the row for the execution and audit records. |
 | Dashboard, tab, card | Layout on a grid; a card shows a question, text, a heading, or a link; parameters and their wiring to cards; a revision number. |
 | Grants | Content grants (group, collection, level) and data grants (group, data source / schema / table, level, native flag, row policy). |
-| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, and how many days runs' records and the audit trail are kept. Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
+| Setting | Instance settings by key: site name, report time zone, week start, the optional base map, how many days runs' records and the audit trail are kept, and from how many rows a table counts as large with the period one [opens on](#opening-a-large-table). Session lifetimes are the operator's configuration; a choice of language is planned. A change is audited with each setting it changed, from what to what ("Audit trail kept: 730 days to 30 days" on Activity); a setting core declares a secret (`INSTANCE_SETTING_SECRETS`, beside the settings' schema, where every setting is declared one or the other) is recorded as changed, never with a value. The agents' settings are recorded by the same rule (`agents.settings`, `AGENT_SETTING_SECRETS`), a budget as one setting written a part at a time. |
 | Job | Scheduled and queued work (sync, profiling, pruning), claimed by one server at a time. |
 | Revision | [History](#history) holds a snapshot of a question or dashboard at each of its revisions, creation included, with who made it: its public document in one versioned format per kind (`core`'s `questionSnapshotSchema`, `dashboardSnapshotSchema`). A dashboard's snapshot names the questions that belong to it by id and revision; their documents are in their own history. One thing keeps its last 100 snapshots, and none older than a year but its last; jobs prune them, never a save (`content/history.ts`). The age bound reads only snapshots a newer one follows (`superseded`, set by the next save), from where its batch before ended, so its cost follows what it removes; it never removes a question's snapshot that a dashboard's snapshot still there names. |
 | Audit event | Who did what to which entity, when, from where. Its kind is one of core's `AUDIT_ACTIONS` (the server's `audit` takes no other), and administrators read them on Admin → Activity (`GET /api/v1/activity`, decided in `access/activity.ts`): newest first in parts, by person (who did it, or whom it was done to) and by kind, each with the names of what it names as they are now, or as a deletion recorded them. The page has a sentence for every kind, and shows one it does not know by its name. Kept for the days an administrator sets, at least 30 (730 unless changed; or all of it): Activity, its only reader, goes back no further. |
@@ -1577,6 +1577,25 @@ written in, registered with the server as one entry
   reported as not enforced). A sort key that is not unique (ClickHouse's
   primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
+- A driver names each table's **main time column** (`mainTime`): the date
+  or date and time the engine partitions the table by, or else sorts it
+  by, as `timeOfKeys` finds it among the keys; null where the engine keeps
+  the table by no time or does not say, never a guess from a name. Sync
+  reads it knowing no engine.
+
+  | Driver | Reports |
+  | --- | --- |
+  | `clickhouse` | The partition key's first time (`toYYYYMM(day)`: `day`), else the sort key's, inside a function too (`toStartOfHour(at)`: `at`). |
+  | `redshift` | The sort key's first time, compound or interleaved; of an external table, the partition key's. |
+  | `influxdb` | `time`, which every table has. |
+  | `postgres` | The partition key's first time, of a partitioned table; no key written as an expression. |
+  | `mysql`, `mariadb` | The first time among the columns the partition expression names (``to_days(`at`)``: `at`). |
+  | `sqlite`, `duckdb`, synced sources | None: they keep a table by no time. |
+
+- A row estimate is the engine's own statistic. PostgreSQL's of a
+  partitioned table is its partitions' together (`reltuples`, at any
+  depth), since autovacuum counts them and not it. MySQL and MariaDB give
+  none: neither keeps one where reading it is free.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
 - Connections return to the pool with their session state reset.
@@ -1902,7 +1921,8 @@ explore. It is offered once; deleting it does not bring it back.
 After a source is added, and on a schedule, Novi:
 
 1. **Introspects** it and upserts tables and fields, with each table's
-   partition and sort columns and which keys the engine enforces. New fields get a
+   partition and sort columns, its main time column, and which keys the
+   engine enforces. New fields get a
    humanized display name and an inferred semantic type. Tables and fields
    that disappear are marked inactive; one that returns under the same name
    is the same table, with its metadata and grants.
@@ -1979,7 +1999,8 @@ After a source is added, and on a schedule, Novi:
      none.
 
 Admins can edit display names, descriptions, semantic types, visibility,
-displays, how a column stores times, and foreign keys. A working key the
+displays, how a column stores times, foreign keys, and a table's main
+time column: any of its fields that hold dates or times, or none. A working key the
 database declares is read-only. An unusable one can be cleared or redirected.
 A key can be saved only to an active column in the source that passes
 `keyMatch` with the referencing field. When asked for `checkKeys`, the table
@@ -1993,13 +2014,13 @@ administrator check the data model as for a hidden target. A table read
 by id carries its own link issues, independent of any list. The agents' `describe_table`
 marks each visible link with `usable`.
 
-A field PATCH includes `expected`, the identity, stored type, editable
-values and edit marks the administrator saw. Under the source lock the
-server compares that snapshot with the current field. A difference
-returns a conflict with the current values. The draft keeps its snapshot
-through a background read. A successful save advances other edits in the
-same queue only when based on that same snapshot. Undo uses the field
-returned by the save.
+A table's or a field's PATCH includes `expected`, the identity, editable
+values and edit marks the administrator saw (and a field's stored type).
+Under the source lock the server compares that snapshot with the current
+table or field. A difference returns a conflict with the current values.
+The draft keeps its snapshot through a background read. A successful save advances other edits in the
+same queue only when based on that same snapshot. Undo uses the table or
+field returned by the save.
 
 A sync never overwrites an edit: every change to a source's tables
 and fields (a sync's page, an edit, putting a property back) holds the
@@ -2007,10 +2028,12 @@ source's row first and reads what it changes after, so a page and an edit
 wait for each other and an edit committed at any moment is kept. The lock
 is `FOR NO KEY UPDATE`, so a run recording an execution on the source does
 not wait for a page. Sync also records what it read
-from the database (comments, how times are stored, declared keys), so an
-edit can be put back to what sync found, one property at a time; sync then
-keeps that property current again. Administrators see which properties are
-edits.
+from the database (comments, how times are stored, declared keys, main
+time columns), so an edit can be put back to what sync found, one property
+at a time; sync then keeps that property current again. Administrators see
+which properties are edits. An administrator's main time column outlasts a
+sync that reports another, and so does having none; a table synced before
+Novi kept it has none until its next sync.
 
 Field visibility tidies what people see. It does not protect data: anyone
 who may query a table may read all of its fields. To keep columns from a
@@ -6239,8 +6262,8 @@ checker decides as for the person, then narrows:
 | `read_dashboard` | `content:read` | metadata | Filters, tabs, cards, and its own questions. Only where results may hold rows does it give card text, link addresses and drawings of its own questions and card overrides. |
 | `read_history`, `read_version` | `content:read` | metadata | A question or dashboard's changes, a part at a time, or one revision. Change labels contain names. The two query texts or sentences, filter defaults, chart settings and free text are content. Neither tool runs data or publishes changes. |
 | `list_data_sources` | `content:read` | metadata | What the agent may read; whether questions can be built on each source; the languages queries may be written in by hand there, by the engine's own names; and whether it may send such queries. |
-| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time. |
-| `describe_table` | `content:read` | metadata | Fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
+| `list_tables` | `content:read` | metadata | Tables of a source, a part at a time, each with whether it counts as [large](#opening-a-large-table) and its main time column. |
+| `describe_table` | `content:read` | metadata | The same of one table, with its fields, keys, and what the engine supports: whether questions can be built on it, its functions, and its languages. Profiles and value lists only where results may hold rows. |
 | `check_query` | `content:read` | metadata | Resolves and compiles a query document for its engine as running it would, and says what the query library or the compiler refuses, where, in their words. Runs nothing. |
 | `run_query` | `data:read` | rows | A query document, or a saved question, through the pipeline: at most the rows per answer and 64 KB, saying what was left out, and, from a [synced source](#synced-sources), when its copy was taken (`asOf`). |
 | `draft_question`, `draft_dashboard` | `drafts:write` | metadata | Saves a draft and answers with its link. To keep a drawing, pass it as `visualization`. A measure’s `axis` takes `left`, `right` or `own`. |

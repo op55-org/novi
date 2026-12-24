@@ -117,6 +117,7 @@ function toyDriver(
               foreignKeys: [],
               partitionKey: [],
               sortKey: [],
+              mainTime: null,
             },
           ];
         },

@@ -76,6 +76,7 @@ export const editedSchema = z.array(z.string().max(64)).max(64);
  */
 export const foundTableSchema = z.strictObject({
   description: z.string().nullable().optional(),
+  mainTime: z.string().nullable().optional(),
 });
 export type FoundTable = z.infer<typeof foundTableSchema>;
 

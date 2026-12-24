@@ -1,7 +1,9 @@
 import { describeTableInput, describeTableOutput } from "@novi/core";
+import { isLargeTable } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { tableWithFields } from "../../datasources/metadata.ts";
 import { dataSources } from "../../db/schema.ts";
+import { readInstanceSettings } from "../../services/settings.ts";
 import { engineTakes } from "../answers.ts";
 import { defineTool } from "../registry.ts";
 
@@ -10,7 +12,7 @@ export const describeTable = defineTool({
   name: "describe_table",
   title: "Describe a table",
   description:
-    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query).",
+    "Describes one table the person may see: each field's name, type, and meaning (its semantic type), whether it may be missing, the table's keys and the tables its foreign keys point to, its main time column and whether it counts as large, and what its data source's engine supports: whether questions can be built on it, the functions a query document may call there, and the languages a query may be written in by hand. Use the field names in query documents. Where the person may run queries on it, a query of another data source may join it by naming its data source (see check_query).",
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
@@ -24,6 +26,7 @@ export const describeTable = defineTool({
       .where(eq(dataSources.id, table.datasourceId));
     const engine = source ? context.services.engines.get(source.engine) : undefined;
     const driver = engine?.driver;
+    const settings = await readInstanceSettings(context.services.db);
     const fields = table.fields.map((field) => {
       const profile = field.fingerprint;
       return {
@@ -66,6 +69,11 @@ export const describeTable = defineTool({
           description: table.description,
           kind: table.kind,
           rowEstimate: table.rowEstimate,
+          large: isLargeTable(table, settings),
+          // A column an administrator chose may have left the table since.
+          mainTime: table.fields.some((field) => field.name === table.mainTime)
+            ? table.mainTime
+            : null,
           access: table.access.level === "query" ? ("query" as const) : ("view" as const),
           rowsLimited: table.access.rowsLimited,
           partitionKey: table.partitionKey,

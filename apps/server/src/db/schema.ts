@@ -612,6 +612,12 @@ export const tables = pgTable(
       .default([]),
     /** The columns the engine keeps it sorted by, in order; what sync last found. */
     sortKey: document(keyColumnsSchema, "sort key")("sort_key").notNull().default([]),
+    /**
+     * The column whose time says when a row is from: what sync last found,
+     * or an administrator's choice (`mainTime` in `edited`), which may be
+     * none, or a column that has left the table since.
+     */
+    mainTime: text("main_time"),
     /** When its fields were last profiled; profiling takes the longest unprofiled first. */
     profiledAt: at("profiled_at"),
     /** The source's sync round that last read it (see `data_sources.sync_round`). */

@@ -118,6 +118,10 @@ async function applyPage(
   literalNames: boolean,
 ): Promise<{ read: number; changed: boolean }> {
   if (page.length === 0) return { read: 0, changed: false };
+  const foundOf = (table: IntrospectedTable) => ({
+    description: table.description,
+    mainTime: table.mainTime,
+  });
   const names = [...new Set(page.map((table) => table.name))];
   const existing = await tx
     .select()
@@ -146,7 +150,8 @@ async function applyPage(
           ...(table.description !== null && !edited<TableEdit>(prior.edited, "description")
             ? { description: table.description }
             : {}),
-          found: { description: table.description },
+          ...(edited<TableEdit>(prior.edited, "mainTime") ? {} : { mainTime: table.mainTime }),
+          found: foundOf(table),
           updatedAt: now,
         })
         .where(eq(tables.id, tableId));
@@ -165,9 +170,10 @@ async function applyPage(
         rowEstimate: table.rowEstimate,
         partitionKey: table.partitionKey,
         sortKey: table.sortKey,
+        mainTime: table.mainTime,
         seenRound: round,
         edited: [],
-        found: { description: table.description },
+        found: foundOf(table),
         createdAt: now,
         updatedAt: now,
       });
