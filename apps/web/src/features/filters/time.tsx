@@ -1,5 +1,5 @@
 import "./filters.css";
-import { settingsRoutes } from "@novi/core";
+import { settingsRoutes, type WeekStart } from "@novi/core";
 import { type RelativeOptions, UNIT_WORDS } from "@novi/query";
 import { useQuery } from "@tanstack/react-query";
 import { apiQuery } from "../../api/index.ts";
@@ -38,6 +38,15 @@ export function useReportZone(answered: string | undefined, named?: string | und
     enabled: answered === undefined && named === undefined,
   });
   return answered ?? named ?? settings.data?.reportTimeZone ?? "UTC";
+}
+
+/**
+ * The day the report's weeks start on: the one its query names, else the
+ * instance's; Monday until that is known.
+ */
+export function useWeekStart(named?: WeekStart | undefined): WeekStart {
+  const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: named === undefined });
+  return named ?? settings.data?.weekStart ?? 1;
 }
 
 /**

@@ -1113,15 +1113,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     // Until the reading comes, the menu a click opens waits for it.
     if (!entry) return true;
     const query = entry.question.query;
+    const answered = answerOf(state);
+    const columns = answered?.columns ?? [];
     if (
       canExplore(entry) &&
       query.type === "structured" &&
-      canDrill(query, { clicked: values, metadata: entry.metadata.provider })
+      canDrill(query, {
+        clicked: values,
+        metadata: entry.metadata.provider,
+        options: { timeZone: answered?.timeZone, answer: columns },
+      })
     )
       return true;
     const wiring = wiringOf(cardId);
     if (wiring.length === 0) return false;
-    const columns = answerOf(state)?.columns ?? [];
     return (
       clickFilters(
         values,
@@ -1169,6 +1174,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
         found = drills(applied.query, event.values, entry.metadata.provider, {
           timeZone: answered?.timeZone,
+          answer: answered?.columns,
         });
       }
     }

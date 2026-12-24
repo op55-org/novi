@@ -18,6 +18,8 @@ import {
   setLimit,
   setSource,
   underlyingColumn,
+  unitNow,
+  unitWord,
 } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } from "lucide-react";
@@ -251,14 +253,8 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   const choicesFor = (entry: ScopeEntry) => {
     const ref = asExpr(entry.ref);
     if (!ref) return [];
-    const field = entry.field ? env.metadata.field(entry.field) : undefined;
     return groupingsFor(
-      {
-        ref,
-        baseType: entry.baseType,
-        semanticType: entry.semanticType,
-        fingerprint: field?.fingerprint,
-      },
+      { ref, baseType: entry.baseType, semanticType: entry.semanticType },
       { supports: env.metadata.supports },
     );
   };
@@ -282,7 +278,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
       end: (entry) => {
         const options = choicesFor(entry);
         if (options.length < 2) return undefined;
-        // A time says the unit it will take; a number only that more choices follow.
+        // A time says how its unit is chosen; a number only that more choices follow.
         const preferred = options.find((option) => option.preferred);
         return (
           <>
@@ -310,12 +306,24 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
 
   const options = choicesFor(column);
   const preferred = options.findIndex((option) => option.preferred);
-  const choices: Choice[] = options.map((option, index) => ({
-    id: String(index),
-    label: option.label,
-    description: option.preferred ? t("Suggested") : undefined,
-    selected: current !== undefined && sameExpr(current.expr, option.expr),
-  }));
+  const choices: Choice[] = options.map((option, index) => {
+    // The unit Novi would take as the question stands. Beside the choice, not in the words a
+    // search reads: typing "Month" finds the month.
+    const unit = unitNow(
+      env.query,
+      { stage, index: at?.index },
+      option.expr,
+      env.metadata.provider,
+      env.context,
+    );
+    return {
+      id: String(index),
+      label: option.label,
+      description: option.preferred ? t("Suggested") : undefined,
+      selected: current !== undefined && sameExpr(current.expr, option.expr),
+      end: unit && unitWord(unit),
+    };
+  });
   return (
     <>
       <StepHeader title={column.label} onBack={() => setColumn(null)} />

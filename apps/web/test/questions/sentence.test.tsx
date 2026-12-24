@@ -47,13 +47,11 @@ describe("building a question by clicking words", () => {
     await user.click(within(popover).getByRole("option", { name: "Total" }));
     await screen.findByRole("button", { name: "Measure: Sum of Total" });
 
-    // Group by a time: the column, then its unit, the one that fits the data offered first.
+    // Group by a time: the column, then its unit.
     await user.click(screen.getByRole("button", { name: "Add a grouping" }));
     popover = await editor("Group by");
     await user.click(within(popover).getByRole("option", { name: /^Created at/ }));
-    const month = within(popover).getByRole("option", { name: /^Month/ });
-    expect(month.textContent).toContain("Suggested");
-    await user.click(month);
+    await user.click(within(popover).getByRole("option", { name: "Month" }));
     await screen.findByRole("button", { name: "Grouping: Created at: Month" });
 
     // Filter by a column with few values: a checklist of its values, from the values route.

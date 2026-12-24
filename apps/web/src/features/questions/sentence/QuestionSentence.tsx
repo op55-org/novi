@@ -1,4 +1,4 @@
-import type { StructuredQuery } from "@novi/core";
+import type { QueryColumn, StructuredQuery, WeekStart } from "@novi/core";
 import {
   type EditContext,
   type EditResult,
@@ -62,6 +62,13 @@ export interface QuestionSentenceProps {
   className?: string;
   /** The report's zone, the one its answers are in: dates and times are edited in it. */
   timeZone: string;
+  /** The day the report's weeks start on; Monday where absent. */
+  weekStart?: WeekStart | undefined;
+  /**
+   * The columns of the answer on screen, while it answers the question as
+   * it stands: a grouping whose unit is left to Novi says the one it took.
+   */
+  answer?: readonly QueryColumn[] | undefined;
   /**
    * The id of the line that says why the question cannot run, where its
    * answer would be: each part with a problem is described by it.
@@ -145,11 +152,13 @@ export function QuestionSentence({
   as = "p",
   className,
   timeZone,
+  weekStart,
+  answer,
   problemId,
 }: QuestionSentenceProps) {
   const parts = useMemo(
-    () => sentence(query, metadata.provider, { supports: metadata.supports, timeZone }),
-    [query, metadata, timeZone],
+    () => sentence(query, metadata.provider, { supports: metadata.supports, timeZone, answer }),
+    [query, metadata, timeZone, answer],
   );
   const root = useRef<HTMLDivElement>(null);
   const narrow = useMediaQuery(COMPACT_SENTENCE[0]);
@@ -167,6 +176,8 @@ export function QuestionSentence({
       metadata: metadata.provider,
       buildableOnly: true,
       supports: metadata.supports,
+      timeZone,
+      weekStart,
     };
     const questions = (given: EditContext) => (id: string) => given.metadata.question(id);
     return {
@@ -215,7 +226,7 @@ export function QuestionSentence({
       },
       timeZone,
     };
-  }, [query, metadata, onEdit, timeZone, queryClient]);
+  }, [query, metadata, onEdit, timeZone, weekStart, queryClient]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the

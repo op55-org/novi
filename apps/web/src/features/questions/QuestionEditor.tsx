@@ -16,6 +16,7 @@ import {
   type Visualization as StoredVisualization,
   type StructuredQuery,
   tagParameter,
+  type WeekStart,
 } from "@novi/core";
 import {
   type EditResult,
@@ -86,7 +87,7 @@ import { ShareDialog } from "../collections/ShareDialog.tsx";
 import { AddToDashboardDialog } from "../dashboards/AddToDashboard.tsx";
 import { PAGE_KEYS } from "../dashboards/filters.ts";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
-import { useReportZone } from "../filters/index.ts";
+import { useReportZone, useWeekStart } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { type DownloadSort, downloadRun } from "../runs/index.ts";
 import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
@@ -129,7 +130,7 @@ import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
 import { ResultArea } from "./result/ResultArea.tsx";
-import { type RunRequest, useQuestionRun } from "./runs.ts";
+import { answersRequest, type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
@@ -482,6 +483,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     snapshot.result?.timeZone,
     query?.type === "structured" ? query.options?.timeZone : undefined,
   );
+  const weekStart = useWeekStart(
+    query?.type === "structured" ? (query.options?.weekStart as WeekStart | undefined) : undefined,
+  );
+  // An answer to another question says nothing of this one's.
+  const answer = answersRequest(snapshot, request) ? snapshot.result?.columns : undefined;
 
   // -- Names and saving --
   const parts = useMemo(
@@ -1049,6 +1055,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       query={structured}
       metadata={metadata}
       timeZone={timeZone}
+      weekStart={weekStart}
+      answer={answer}
       problemId={broken ? problemId : undefined}
       onEdit={mayBuild ? onEdit : undefined}
       className="question-page__sentence"
