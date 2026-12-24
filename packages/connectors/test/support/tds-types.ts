@@ -29,14 +29,22 @@ export function typeOf(spelled: string): TdsType {
     .trim()
     .replace(/\s+collate\s+\w+$/i, "")
     .toLowerCase();
-  const [, name = own, first, second] = /^([\w.[\]]+)(?:\((max|\d+)(?:,\s*(\d+))?\))?$/.exec(own) ?? [];
+  const [, name = own, first, second] =
+    /^([\w.[\]]+)(?:\((max|\d+)(?:,\s*(\d+))?\))?$/.exec(own) ?? [];
   const plain = name.replace(/^\[?sys\]?\./, "").replace(/[[\]]/g, "");
-  const length = first === undefined ? DEFAULTS[plain] ?? 0 : first === "max" ? -1 : Number(first);
+  const length =
+    first === undefined ? (DEFAULTS[plain] ?? 0) : first === "max" ? -1 : Number(first);
   const scaled = plain === "time" || plain === "datetime2" || plain === "datetimeoffset";
   return { name: plain, length, scale: scaled ? length : Number(second ?? 0) };
 }
 
-const DEFAULTS: Readonly<Record<string, number>> = { time: 7, datetime2: 7, datetimeoffset: 7, decimal: 18, numeric: 18 };
+const DEFAULTS: Readonly<Record<string, number>> = {
+  time: 7,
+  datetime2: 7,
+  datetimeoffset: 7,
+  decimal: 18,
+  numeric: 18,
+};
 
 const u8 = (value: number) => Buffer.from([value]);
 const u16 = (value: number) => {
@@ -118,7 +126,12 @@ export function typeInfo(type: TdsType): Buffer {
       return Buffer.from([0x6e, 8]);
     case "decimal":
     case "numeric":
-      return Buffer.from([name === "decimal" ? 0x6a : 0x6c, decimalBytes(length) + 1, length, scale]);
+      return Buffer.from([
+        name === "decimal" ? 0x6a : 0x6c,
+        decimalBytes(length) + 1,
+        length,
+        scale,
+      ]);
     case "uniqueidentifier":
       return Buffer.from([0x24, 16]);
     case "date":
@@ -304,7 +317,10 @@ function* pieces(value: TdsValue, wide: boolean, most: number): Generator<Buffer
   const encoding = wide ? "ucs2" : "latin1";
   if (typeof value === "object" && value !== null && "repeat" in value) {
     let left = Math.min(value.count * value.repeat.length * (wide ? 2 : 1), most);
-    const piece = Buffer.from(value.repeat.repeat(Math.ceil(PIECE / 2 / value.repeat.length)), encoding);
+    const piece = Buffer.from(
+      value.repeat.repeat(Math.ceil(PIECE / 2 / value.repeat.length)),
+      encoding,
+    );
     while (left > 0) {
       const part = left >= piece.length ? piece : piece.subarray(0, left);
       yield part;

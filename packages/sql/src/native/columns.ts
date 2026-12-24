@@ -150,7 +150,9 @@ export function bindNative(
     if (!select.length) select.push(sql`1 AS ${column(0)}`);
     return sql`${raw(cte)} AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
   });
-  const heads = [...(derived?.values() ?? [])].flatMap(({ parts }) => parts.map((part) => part.sql));
+  const heads = [...(derived?.values() ?? [])].flatMap(({ parts }) =>
+    parts.map((part) => part.sql),
+  );
   return { ctes: [...heads, ...ctes], reads: [...reads.values()] };
 }
 

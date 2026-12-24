@@ -232,7 +232,10 @@ describe("SQL Server's types", () => {
 
   it("writes a type as SQL Server does, from what its catalog says of a column", () => {
     const cases: [Parameters<typeof spelledType>, string][] = [
-      [["nvarchar", 100, 0, 0, "Latin1_General_CI_AS"], "nvarchar(50) collate Latin1_General_CI_AS"],
+      [
+        ["nvarchar", 100, 0, 0, "Latin1_General_CI_AS"],
+        "nvarchar(50) collate Latin1_General_CI_AS",
+      ],
       [["varchar", -1, 0, 0, null], "varchar(max)"],
       [["decimal", 9, 12, 2, null], "decimal(12,2)"],
       [["datetime2", 8, 27, 7, null], "datetime2(7)"],
@@ -380,7 +383,9 @@ describe("a run's session", () => {
       /cannot set LANGUAGE/,
     );
     // The statement gate reads double quotes as names.
-    expect(() => sessionStatement({ settings: { QUOTED_IDENTIFIER: "OFF" } })).toThrow(/cannot set/);
+    expect(() => sessionStatement({ settings: { QUOTED_IDENTIFIER: "OFF" } })).toThrow(
+      /cannot set/,
+    );
   });
 
   it("cuts long values past what a run may take, whatever a character takes", () => {
@@ -547,9 +552,9 @@ describe("on a stand-in that speaks TDS", () => {
       { name: "column 2", databaseType: "decimal(38,2)", baseType: "decimal" },
     ]);
     expect(await rowsOf(handle)).toEqual([]);
-    expect(standIn.asked.filter((each) => each.text === "SELECT 1").map((each) => each.kind)).toEqual(
-      ["describe"],
-    );
+    expect(
+      standIn.asked.filter((each) => each.text === "SELECT 1").map((each) => each.kind),
+    ).toEqual(["describe"]);
   });
 
   it("reads every type exactly, asking for wide decimals as text and money as bytes", async () => {
@@ -560,14 +565,22 @@ describe("on a stand-in that speaks TDS", () => {
       ["float", 1.7976931348623157e308, 1.7976931348623157e308],
       ["real", 0.1, 0.1],
       ["decimal(12,2)", "-0.05", "-0.05"],
-      ["decimal(38,10)", "-9999999999999999999999999999.0123456789", "-9999999999999999999999999999.0123456789"],
+      [
+        "decimal(38,10)",
+        "-9999999999999999999999999999.0123456789",
+        "-9999999999999999999999999999.0123456789",
+      ],
       ["money", "-922337203685477.5808", "-922337203685477.5808"],
       ["smallmoney", "-214748.3648", "-214748.3648"],
       ["char(5)", "ab", "ab"],
       ["nchar(5)", " é ", " é"],
       ["varchar(9)", "ab  ", "ab  "],
       ["nvarchar(max)", "日本 \u{1f600}", "日本 \u{1f600}"],
-      ["uniqueidentifier", "6F9619FF-8B86-D011-B42D-00C04FC964FF", "6f9619ff-8b86-d011-b42d-00c04fc964ff"],
+      [
+        "uniqueidentifier",
+        "6F9619FF-8B86-D011-B42D-00C04FC964FF",
+        "6f9619ff-8b86-d011-b42d-00c04fc964ff",
+      ],
       ["date", "0001-01-01", "0001-01-01"],
       ["time(7)", "23:59:59.9999999", "23:59:59.999"],
       ["datetime2(7)", "2024-03-10 12:30:00.1239999", "2024-03-10 12:30:00.123"],
@@ -916,9 +929,20 @@ describe("the catalog", () => {
         },
       ],
     },
-    { schema: "sales", name: "Log", rows: 0, columns: [{ name: "Line", base: "nvarchar", length: -1 }] },
+    {
+      schema: "sales",
+      name: "Log",
+      rows: 0,
+      columns: [{ name: "Line", base: "nvarchar", length: -1 }],
+    },
     { schema: "sales", name: "Feed", kind: "external", columns: [{ name: "a", base: "int" }] },
-    { schema: "crm", name: "Customers", rows: 5, columns: [{ name: "ID", base: "int" }], key: { columns: ["ID"], clustered: true } },
+    {
+      schema: "crm",
+      name: "Customers",
+      rows: 5,
+      columns: [{ name: "ID", base: "int" }],
+      key: { columns: ["ID"], clustered: true },
+    },
     { schema: "crm", name: "Active", kind: "view", columns: [{ name: "ID", base: "int" }] },
   ];
 
@@ -934,7 +958,9 @@ describe("the catalog", () => {
   it("reads kinds, comments, types, keys, estimates, and what a table is kept by", async () => {
     const { connection } = await source({ tables: TABLES });
     const tables = await listed(connection);
-    expect(tables.map((table) => [table.schema, table.name, table.kind, table.rowEstimate])).toEqual([
+    expect(
+      tables.map((table) => [table.schema, table.name, table.kind, table.rowEstimate]),
+    ).toEqual([
       ["crm", "Active", "view", null],
       ["crm", "Customers", "table", 5],
       ["sales", "Feed", "external", null],
@@ -943,7 +969,9 @@ describe("the catalog", () => {
     ]);
     const orders = tables[4];
     expect(orders?.description).toBe("What people bought");
-    expect(orders?.columns.map((column) => [column.name, column.databaseType, column.baseType])).toEqual([
+    expect(
+      orders?.columns.map((column) => [column.name, column.databaseType, column.baseType]),
+    ).toEqual([
       ["OrderID", "int", "integer"],
       ["Region", "nvarchar(20) collate Latin1_General_CI_AS", "string"],
       // A type made from another is the one it is made from.

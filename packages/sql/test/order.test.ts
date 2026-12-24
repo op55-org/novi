@@ -223,7 +223,8 @@ forEachEngine(({ engines, it }) => {
           const { tail } = limitText(engine.dialect, 2, { ordered: true });
           const order = tail === "" ? text : text.slice(0, -tail.length).trimEnd();
           // Where a select sorts by an output of its input alone, that output is the key as stored.
-          const output = engine.dialect.orderByInputs === "always" ? /\.(\w+) ASC$/.exec(order) : null;
+          const output =
+            engine.dialect.orderByInputs === "always" ? /\.(\w+) ASC$/.exec(order) : null;
           if (output === null) expect(order, engine.name).toMatch(/ORDER BY [^,\n]*id\W* ASC$/);
           else {
             expect(order, engine.name).toMatch(/ORDER BY \w+\.\w+ ASC$/);

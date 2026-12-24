@@ -58,9 +58,7 @@ export interface EngineDescriptor {
     /** A column whose own collation ignores case. */
     folded?: string;
     /** SQL types available for the other families of values. */
-    other?: Partial<
-      Record<"date" | "time" | "datetime" | "binary" | "unknown" | "json", string>
-    >;
+    other?: Partial<Record<"date" | "time" | "datetime" | "binary" | "unknown" | "json", string>>;
     /** Names in textTypes which have an exact comparison besides a UUID's. */
     strings?: string[];
     /** Widths too large to promote alongside another whole number. */

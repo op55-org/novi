@@ -1,4 +1,13 @@
-import { type Chunk, join, raw, render, type RenderTarget, type Sql, sql, withParts } from "../sql.ts";
+import {
+  type Chunk,
+  join,
+  type RenderTarget,
+  raw,
+  render,
+  type Sql,
+  sql,
+  withParts,
+} from "../sql.ts";
 
 /**
  * Values a select computes once beside its input (`once` of `sql.ts`), for

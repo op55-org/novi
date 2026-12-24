@@ -468,12 +468,7 @@ forEachEngine(({ engines, it }) => {
   }
 
   /** IEEE 754's answer for a chain, as Novi gives it: missing from the first step that is. */
-  function chained(
-    engine: Engine,
-    steps: readonly string[],
-    a: number,
-    b: number,
-  ): number | null {
+  function chained(engine: Engine, steps: readonly string[], a: number, b: number): number | null {
     let value: number | null = a;
     for (const [step, name] of steps.entries()) {
       const operation = OPERATIONS.find(([op]) => op === name)?.[1];

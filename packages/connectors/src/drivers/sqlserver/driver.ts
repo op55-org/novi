@@ -115,11 +115,7 @@ export function sqlserverDriver(options: SqlServerDriverOptions = {}): Driver {
           "Enter the host alone, as in db.example.com. For a named instance, give the port it listens on in the Port field: Novi does not ask the server for it.",
         );
       }
-      return new SqlServerConnection(
-        settings,
-        context,
-        options.cancelLimitMs ?? CANCEL_LIMIT_MS,
-      );
+      return new SqlServerConnection(settings, context, options.cancelLimitMs ?? CANCEL_LIMIT_MS);
     },
   };
 }
@@ -324,9 +320,8 @@ class SqlServerConnection implements Connection {
     this.#stops.add(given);
     void given.finally(() => this.#stops.delete(given));
     lingering?.(
-      stopping.then(
-        (outcome): StopOutcome | Promise<StopOutcome> =>
-          outcome.confirmed ? outcome : waitedOut(deadline, outcome),
+      stopping.then((outcome): StopOutcome | Promise<StopOutcome> =>
+        outcome.confirmed ? outcome : waitedOut(deadline, outcome),
       ),
     );
   }

@@ -105,7 +105,9 @@ const DECIMAL = /^(?:decimal|numeric)\((\d+)(?:,\s*(\d+))?\)$/;
 /** The digits a decimal type holds, in all and after the point; null for any other type. */
 function decimalDigits(name: string): { precision: number; scale: number } | null {
   const [, precision, scale] = DECIMAL.exec(name) ?? [];
-  return precision === undefined ? null : { precision: Number(precision), scale: Number(scale ?? 0) };
+  return precision === undefined
+    ? null
+    : { precision: Number(precision), scale: Number(scale ?? 0) };
 }
 
 /**
@@ -334,7 +336,8 @@ export function driverValue(value: unknown, reading: Reading, longest: number): 
       if (typeof value === "number") return value.toFixed(reading.scale);
       break;
     case "money":
-      if (Buffer.isBuffer(value) && value.length === 8) return tenThousandths(value.readBigInt64BE());
+      if (Buffer.isBuffer(value) && value.length === 8)
+        return tenThousandths(value.readBigInt64BE());
       break;
     case "text":
       if (typeof value === "string") return compact(value);
@@ -424,7 +427,10 @@ function boundNumber(value: SqlParam): BoundValue {
   if (value === null) return { type: "Float", value, declared: "float" };
   const number = Number(value);
   if (!Number.isFinite(number)) {
-    throw new NoviError("invalid-query", "SQL Server holds no infinite numbers. Compare with a number.");
+    throw new NoviError(
+      "invalid-query",
+      "SQL Server holds no infinite numbers. Compare with a number.",
+    );
   }
   return { type: "Float", value: Math.abs(number) < LEAST_FLOAT ? 0 : number, declared: "float" };
 }
@@ -432,12 +438,20 @@ function boundNumber(value: SqlParam): BoundValue {
 /** The table of a zone's changes, as the dialect writes one: bytes, as hexadecimal digits. */
 function boundZone(value: SqlParam): BoundValue {
   if (value !== null && (typeof value !== "string" || !/^(?:[0-9a-f]{2})*$/i.test(value))) {
-    throw new NoviError("internal", "A zone's changes were not given as SQL Server's dialect writes them.");
+    throw new NoviError(
+      "internal",
+      "A zone's changes were not given as SQL Server's dialect writes them.",
+    );
   }
   const bytes = value === null ? null : Buffer.from(value, "hex");
   return bytes !== null && bytes.length > BYTES_LENGTH
     ? { type: "VarBinary", value: bytes, length: NO_LENGTH, declared: "varbinary(max)" }
-    : { type: "VarBinary", value: bytes, length: BYTES_LENGTH, declared: `varbinary(${BYTES_LENGTH})` };
+    : {
+        type: "VarBinary",
+        value: bytes,
+        length: BYTES_LENGTH,
+        declared: `varbinary(${BYTES_LENGTH})`,
+      };
 }
 
 /** A value of the compiler's, or of a SQL question's tag, as it is bound: by its kind, and by what it is where the kind is not known. */

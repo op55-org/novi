@@ -90,7 +90,9 @@ const textOf = (text: string) => over(sqlserver, { a: native(text) }).text;
 
 describe("a SQL question's text as a subquery", () => {
   it("gives the parts of its WITH to the head of the statement", () => {
-    const text = textOf("-- mine\nWITH n (x) AS (SELECT ')' + 'a' AS x), [m]]n] AS (SELECT * FROM n) SELECT x FROM [m]]n]");
+    const text = textOf(
+      "-- mine\nWITH n (x) AS (SELECT ')' + 'a' AS x), [m]]n] AS (SELECT * FROM n) SELECT x FROM [m]]n]",
+    );
     expect(text).toMatch(
       /^WITH n \(x\) AS \(SELECT '\)' \+ 'a' AS x\),\n\[m\]\]n\] AS \(SELECT \* FROM n\),\n\w+ AS \(SELECT /,
     );

@@ -378,7 +378,8 @@ export function conformanceAnswers({ text, values }: TdsAsked): TdsAnswer | null
   if (text === unevenRows(rows, most)) {
     return numbered("varchar(max)", (n) => ({ repeat: "x", count: (n * 7919) % most }));
   }
-  if (text === SLOW) return { columns: [{ name: "n", type: "bigint" }], rows: [[1]], works: 30_000 };
+  if (text === SLOW)
+    return { columns: [{ name: "n", type: "bigint" }], rows: [[1]], works: 30_000 };
   const [, number, alias] = /^SELECT (\d+) AS (\w+)$/.exec(text) ?? [];
   if (alias !== undefined) {
     return { columns: [{ name: alias, type: "int" }], rows: [[Number(number)]] };
@@ -416,11 +417,7 @@ export function conformanceAnswers({ text, values }: TdsAsked): TdsAnswer | null
 }
 
 /** A sign-in the stand-in takes: one user, one password, one database. */
-export function refusals(login: {
-  user: string;
-  password: string;
-  database: string;
-}): TdsError[] {
+export function refusals(login: { user: string; password: string; database: string }): TdsError[] {
   const failed = { number: 18456, message: `Login failed for user '${login.user}'.` };
   if (login.user !== "novi_reader" || login.password !== PASSWORD) return [failed];
   return login.database === "shop"

@@ -504,9 +504,7 @@ class Peer {
       offset += data.length;
       return head;
     });
-    this.#write(
-      Buffer.concat([...heads, Buffer.from([0xff]), ...options.map(([, data]) => data)]),
-    );
+    this.#write(Buffer.concat([...heads, Buffer.from([0xff]), ...options.map(([, data]) => data)]));
     await this.#flush(true);
     if (tls !== undefined && answer === 1) this.#encrypt(tls);
   }
@@ -526,7 +524,9 @@ class Peer {
         // A flight of the handshake is one message, whatever pieces TLS writes it in.
         if (waiting.length === 1) {
           setImmediate(() => {
-            this.#socket.write(framed(MESSAGE.prelogin, Buffer.concat(waiting.splice(0)), 4096, true));
+            this.#socket.write(
+              framed(MESSAGE.prelogin, Buffer.concat(waiting.splice(0)), 4096, true),
+            );
           });
         }
         callback();
@@ -603,7 +603,12 @@ class Peer {
   async #call(reader: Reader): Promise<void> {
     const length = reader.u16();
     const procedure =
-      length === 0xffff ? reader.u16() : reader.take(length * 2).toString("ucs2").toLowerCase();
+      length === 0xffff
+        ? reader.u16()
+        : reader
+            .take(length * 2)
+            .toString("ucs2")
+            .toLowerCase();
     reader.u16();
     const values = new Map<string, unknown>();
     while (reader.more) {

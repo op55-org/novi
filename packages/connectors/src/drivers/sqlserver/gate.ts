@@ -73,7 +73,9 @@ const LOCKS =
   "keeps everyone else from the rows until the query ends. Remove the table hint: Novi only reads.";
 
 const REFUSED: ReadonlyMap<string, () => NoviError> = new Map([
-  ...WRITES.map((word) => [word, () => notReadOnly(`This statement holds ${word}, which`)] as const),
+  ...WRITES.map(
+    (word) => [word, () => notReadOnly(`This statement holds ${word}, which`)] as const,
+  ),
   [
     "INTO",
     () =>

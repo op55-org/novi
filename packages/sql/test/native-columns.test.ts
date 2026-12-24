@@ -315,7 +315,9 @@ forEachEngine(({ engines, descriptor, it }) => {
       expect(
         (await engine.raw(request.text, request.params, request.kinds))[0]?.map(Number),
       ).toEqual([repeats === "same" ? 10 : 20]);
-      const limited = reading(built(dialect, selectLimited(dialect, columns, 1), names, stage).native);
+      const limited = reading(
+        built(dialect, selectLimited(dialect, columns, 1), names, stage).native,
+      );
       expect(await check(engine, limited)).toBeNull();
       const moved = reading(
         built(dialect, "SELECT 10 AS x, 50 AS y, 10 AS x", names, stage).native,

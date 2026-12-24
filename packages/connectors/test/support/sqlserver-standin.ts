@@ -200,7 +200,15 @@ function catalog(tables: readonly StandInTable[], asked: TdsAsked): TdsAnswer | 
         // What partitions the table and is not in its order, in its heap or its clustered index.
         for (const name of table.partitionedBy ?? []) {
           if (kept.includes(name)) continue;
-          rows.push([id, clustered === undefined ? 0 : 1, 0, false, place(table, name), 0, parted(name)]);
+          rows.push([
+            id,
+            clustered === undefined ? 0 : 1,
+            0,
+            false,
+            place(table, name),
+            0,
+            parted(name),
+          ]);
         }
         if (table.key !== undefined && !table.key.clustered) {
           table.key.columns.forEach((name, index) => {
@@ -249,8 +257,6 @@ export function startSqlServer(options: StandInOptions = {}): Promise<TdsStandIn
   return startTds({
     ...wire,
     answers: (asked) =>
-      isCheck(asked.text)
-        ? check(options)
-        : (catalog(tables, asked) ?? answers?.(asked) ?? null),
+      isCheck(asked.text) ? check(options) : (catalog(tables, asked) ?? answers?.(asked) ?? null),
   });
 }

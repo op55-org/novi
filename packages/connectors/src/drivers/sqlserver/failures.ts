@@ -88,7 +88,8 @@ const PASSING = new Set([
 const SIGN_IN = new Set([18451, 18452, 18456, 18461, 18470, 18486, 18487, 18488, 40532]);
 
 /** Whether an error only says that a statement could not be prepared or described, beside one that says why. */
-const follows = (number: number): boolean => number === 8180 || (number >= 11501 && number <= 11530);
+const follows = (number: number): boolean =>
+  number === 8180 || (number >= 11501 && number <= 11530);
 
 /** What `tedious` calls a connection that ended, or that it ended itself. */
 const LOST = new Set(["ESOCKET", "ETIMEOUT", "ECLOSE", "EINVALIDSTATE"]);

@@ -103,7 +103,8 @@ function tokensOf(text: string, dialect: Dialect): (Word | Mark)[] {
     for (let m = scan.exec(text); m !== null && m.index < to; m = scan.exec(text)) {
       const [found] = m;
       const place = { from: m.index, to: m.index + found.length };
-      if (/^[\p{L}_#]/u.test(found)) tokens.push({ word: found.toUpperCase(), name: found, ...place });
+      if (/^[\p{L}_#]/u.test(found))
+        tokens.push({ word: found.toUpperCase(), name: found, ...place });
       else tokens.push({ sign: "(),".includes(found) ? (found as "(") : "other", ...place });
     }
   };
@@ -183,7 +184,10 @@ function sortedAlone(tokens: readonly (Word | Mark)[]): boolean {
     else if (depth !== 0 || !isWord(token)) continue;
     else if (token.word === "ORDER" && isWord(tokens[index + 1], "BY")) sorted = true;
     else if (token.word === "TOP" || token.word === "OFFSET") return false;
-    else if (token.word === "FOR" && ["XML", "JSON"].some((form) => isWord(tokens[index + 1], form)))
+    else if (
+      token.word === "FOR" &&
+      ["XML", "JSON"].some((form) => isWord(tokens[index + 1], form))
+    )
       return false;
   }
   return sorted;

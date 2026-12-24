@@ -319,10 +319,7 @@ export class Session {
   }
 
   /** Makes a request of `text` (a statement, or a procedure's name), has `send` send it, and says how it ended. */
-  #send(
-    text: string,
-    send: (request: Request) => void,
-  ): { request: Request; done: Promise<void> } {
+  #send(text: string, send: (request: Request) => void): { request: Request; done: Promise<void> } {
     let ended: (error: Error | null | undefined) => void = () => undefined;
     const done = new Promise<void>((resolve, reject) => {
       ended = (error) => {
