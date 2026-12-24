@@ -11,11 +11,10 @@ import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   MAX_UNUSED_REGISTRATIONS,
-  pruneApps,
   REGISTRATIONS_PER_ADDRESS,
   UNUSED_REGISTRATION_MS,
 } from "../src/agents/authorization/apps.ts";
-import { CODE_KEPT_MS, pruneCodes } from "../src/agents/authorization/codes.ts";
+import { CODE_KEPT_MS } from "../src/agents/authorization/codes.ts";
 import { agentClients, agentCodes, auditEvents } from "../src/db/schema.ts";
 import { changeAgentSettings, turnOnAgents } from "./support/agents.ts";
 import {
@@ -157,6 +156,12 @@ describe("apps nobody connects", () => {
   afterAll(() => own?.stop());
 
   const dynamic = () => own.services.db.$count(agentClients, eq(agentClients.kind, "dynamic"));
+  /** What the job that runs each hour does. */
+  const pruned = async () => {
+    const { db, jobs } = own.services;
+    await jobs.enqueue(db, { kind: "agents-prune" });
+    expect(await jobs.runDue()).toBeGreaterThan(0);
+  };
 
   it("are kept to a number, a day, and no longer, and those connected are not among them", async () => {
     const { db } = own.services;
@@ -187,10 +192,10 @@ describe("apps nobody connects", () => {
 
     // Nothing goes before its day is over.
     own.clock.advance(UNUSED_REGISTRATION_MS - 1);
-    await pruneApps(own.services);
+    await pruned();
     expect(await dynamic()).toBe(MAX_UNUSED_REGISTRATIONS + 2);
     own.clock.advance(2);
-    await pruneApps(own.services);
+    await pruned();
     const left = await db
       .select({ id: agentClients.id })
       .from(agentClients)
@@ -205,16 +210,14 @@ describe("apps nobody connects", () => {
     const coded = await codeFor(own, boss, await registerApp(own));
     const known = () => db.$count(agentClients, eq(agentClients.id, coded.clientId));
     own.clock.advance(UNUSED_REGISTRATION_MS + 1);
-    await pruneCodes(own.services);
-    await pruneApps(own.services);
+    await pruned();
     expect(await known()).toBe(1);
     await db
       .update(agentCodes)
       .set({ createdAt: new Date(Date.now() - CODE_KEPT_MS - 60_000) })
       .where(eq(agentCodes.clientId, coded.clientId));
-    await pruneCodes(own.services);
+    await pruned();
     expect(await db.$count(agentCodes, eq(agentCodes.clientId, coded.clientId))).toBe(0);
-    await pruneApps(own.services);
     expect(await known()).toBe(0);
   });
 });
