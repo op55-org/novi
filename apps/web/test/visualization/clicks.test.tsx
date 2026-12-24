@@ -68,6 +68,35 @@ describe("the click contract", () => {
     ]);
   });
 
+  it("a density's cell: a bin of each of its two numbers", async () => {
+    const { container, clicks } = await drawn("orders-by-total-discount", "density");
+    figureOf(container).focus();
+    await userEvent.setup().keyboard("{ArrowRight}{Enter}");
+    const [cell] = clicks();
+    expect(cell?.kind).toBe("item");
+    expect(cell?.values).toEqual([
+      { column: "total_bins", from: expect.any(Number), to: expect.any(Number) },
+      { column: "discount_bins", from: expect.any(Number), to: expect.any(Number) },
+    ]);
+    const widths = cell?.values.map((value) =>
+      "from" in value ? Number(value.to) - Number(value.from) : undefined,
+    );
+    expect(widths).toEqual([20, 4]);
+  });
+
+  it("a network's items: the ends of a link, or the end a thing is", async () => {
+    const { container, clicks } = await drawn("items-between-shops", "network");
+    figureOf(container).focus();
+    const user = userEvent.setup();
+    // Through everything drawn: nine shops and fifteen links.
+    for (let step = 0; step < 24; step++) await user.keyboard("{ArrowRight}{Enter}");
+    const named = clicks().map((click) => click.values.map((value) => value.column).join(" "));
+    expect(named).toHaveLength(24);
+    expect(new Set(named)).toEqual(
+      new Set(["from_shop", "to_shop", "from_shop to_shop sum_items"]),
+    );
+  });
+
   it("a brush across a time axis: one range, once the keys let go", async () => {
     const { container, clicks } = await drawn("revenue-by-month", "line");
     figureOf(container).focus();
