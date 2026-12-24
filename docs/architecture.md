@@ -5108,7 +5108,7 @@ How each visualization draws a missing measure:
 | Line, area, combo's lines | A gap; along time, "Missing periods" says what periods with no row are |
 | Bar, row, combo's bars | No bar; its band stays |
 | Stacks, stacked to 100% | No segment, adding nothing to the stack or its shares. A stack holds only measures that add up, so a series with no row at a position where another series has one contributes nothing there: no interpolation of one series inside a stack, and no break. "Missing periods" (a gap, zero, or across) applies to periods with no rows at all; a period alone between two gaps is drawn as a mark at each layer's top. The bounds, the accounting, and the drawing read one table of positions and series; what it fills in is not a row: it is not counted as shown, and a click on it stands for its groupings. "Stacked to 100%" needs values of zero or more: with negative ones the bars stack signed, and the settings say so. Bars and areas stack signed, values above zero up from it and below zero down |
-| Pie, funnel, treemap, sunburst | No part, left out of the total (a donut's middle), counted; negative amounts too |
+| Pie, funnel, treemap, sunburst, tree | No part, left out of the total (a donut's middle), counted; negative amounts too |
 | Sankey | No flow, counted |
 | Network | No link, counted. A row that names one thing and nothing at the other end draws the thing alone, and is said |
 | Scatter, map | No point (a missing size too), counted |
@@ -5160,7 +5160,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap, violin, density |
-| Flow and other | Sankey, network, radar, candlestick, map of points |
+| Flow and other | Sankey, network, tree, radar, candlestick, map of points |
 
 **A waterfall** carries a running total along the steps of one grouping
 in the result's order (a time or a number named as its column writes
@@ -5233,6 +5233,28 @@ thing.
   smaller card a swipe scrolls the page.
 - It is offered under a Sankey, which reads better where nothing flows
   back, and never drawn automatically.
+
+**A tree** draws two to four groupings of names as branches, outermost at
+the left: a point for each group of each level, as large as a measure of
+its rows adds up to or as it has rows, joined to the group around it, and
+one point of all ("Total") where the outermost level has several. Novi
+lays it out (`tree/branches.ts`), a row for each innermost group and
+every other amid its own, and draws it with Herceg's points, segments, and
+text, since Herceg's networks add up a group's links both ways and name
+fifty things at most.
+
+- Groups are in the result's order or the largest first, and take the
+  colors of the outermost grouping, as a treemap's do.
+- The 60 largest innermost groups are drawn. The groups around the others
+  still add up all their rows, and a notice says how many rows are drawn
+  there alone.
+- Names stand beside their points in room kept at both sides, cut short
+  where it is too narrow, and left out where two would meet; the tooltip
+  writes each whole, with the names that lead to it.
+- A click on a group stands for the values that lead to it; on the point
+  of all, for nothing.
+- It is offered under a treemap for groupings one inside the other, and
+  never drawn automatically.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'

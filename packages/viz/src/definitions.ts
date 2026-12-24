@@ -22,6 +22,7 @@ import { sankey } from "./visualizations/sankey/definition.ts";
 import { scatter } from "./visualizations/scatter/definition.ts";
 import { sunburst } from "./visualizations/sunburst/definition.ts";
 import { table } from "./visualizations/table/definition.ts";
+import { tree } from "./visualizations/tree/definition.ts";
 import { treemap } from "./visualizations/treemap/definition.ts";
 import { trend } from "./visualizations/trend/definition.ts";
 import { violin } from "./visualizations/violin/definition.ts";
@@ -59,6 +60,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   violin,
   density,
   network,
+  tree,
   radar,
   candlestick,
   map,

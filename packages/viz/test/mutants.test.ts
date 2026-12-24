@@ -440,6 +440,7 @@ describe("the reviewer's charts made to be wrong", () => {
     ["violin", () => fixtures.rawOrders(200)],
     ["density", fixtures.ordersByTotalAndDiscountBins],
     ["network", fixtures.itemsBetweenShops],
+    ["tree", fixtures.revenueByProduct],
     ["sankey", fixtures.ordersByChannelAndCategory],
     ["radar", fixtures.revenueByCategoryAndYear],
     ["map", fixtures.customersByCity],

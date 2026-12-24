@@ -578,20 +578,21 @@ over each variation; one still left fails, naming it.
 - ticks a value axis whose measures are whole at whole numbers, each
   where it stands (`test/whole.ts`);
 - draws the items Herceg lists of it, and stands for their rows when
-  clicked (`test/clicks.ts`): Herceg's list of what a static render drew
-  (`renderToSVG(options, { report: "items" })`: each item's key, series,
-  rows, and box) is held to the suite's own working-out of each mark's
-  items (each listed item's rows are an expected item's, inside the
-  plot; an expected item not listed fails unless rows were cut off; a
-  bin Herceg made holds the rows its interval does, the last closed),
+  clicked (`test/clicks.ts`): Herceg's list of what a static render
+  drew (`renderToSVG(options, { report: "items" })`: each item's key,
+  series, rows, and box) is held to the suite's own working-out of each
+  mark's items (each listed item's rows are an expected item's, inside
+  the plot; an expected item not listed fails unless rows were cut off;
+  a bin Herceg made holds the rows its interval does, the last closed),
   and each is clicked with Herceg's key, series, and rows, and read as
-  the page reads it: the values a click names select, among the rows the
-  mark draws, exactly the item's rows, and name a measure only of its one
-  row; a Sankey node, a hexagon, and a network's link of rows both ways
-  name nothing, and a network's thing the rows that start from it. Only a mark Herceg names unlisted is
-  clicked through items of the suite's own making;
-  `test/items.test.ts` records which marks those are, and why. A
-  table's cells, a pivot's, and a tile are clicked too;
+  the page reads it: the values a click names select, among the rows
+  the mark draws, exactly the item's rows, and name a measure only of
+  its one row; a Sankey node, a hexagon, and a network's link of rows
+  both ways name nothing, and a network's thing the rows that start
+  from it. Only a mark Herceg names unlisted is clicked through items
+  of the suite's own making; `test/items.test.ts` records which marks
+  those are, and why. A table's cells, a pivot's, and a tile are
+  clicked too;
 - says what a set end cuts off, counted by the suite's own arithmetic,
   and is read the same with its value axis hidden;
 - says each of its notices in its export and in its picture
@@ -619,19 +620,20 @@ For all that, a definition declares:
 | `variations` covering every number and band list of the panel, and a choice of a column that draws series where the suite's first choice cannot (a map colored by its one grouping) | Draw each result with the settings that change it |
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
-The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, candles, waterfalls, and heatmaps
-of up to 4,096 cells (in bands, or between edges), and tiles, tables,
-and pivots. What it knows of a kind of Herceg mark is registered once,
-in `MARK_KINDS` (`test/read.ts`): read, or why not (a box plot's
-quartiles need Herceg's method; a violin's outline is an estimate its
-own test holds to one worked out apart; a hexagon is held to the rows
-nearest its center, not to its shape; a network's things and links are
-held by the items Herceg lists, not by where they stand; a Sankey's
-flows, a radar's spokes, and a map's projection are not measured). A
-chart drawing a kind of mark not registered fails, whichever chart it
-is; a chart adds nothing to the list. Marks not read still have their
-rows accounted for and their values held by what they hand Herceg. A
+The suite reads Herceg's bars, histograms, lines, areas, points (and
+points that each stand for a group of rows), pies, funnels, treemaps,
+sunbursts, gauges, candles, waterfalls, and heatmaps of up to 4,096
+cells (in bands, or between edges), and tiles, tables, and pivots. What
+it knows of a kind of Herceg mark is registered once, in `MARK_KINDS`
+(`test/read.ts`): read, or why not (a box plot's quartiles need
+Herceg's method; a violin's outline is an estimate its own test holds
+to one worked out apart; a hexagon is held to the rows nearest its
+center, not to its shape; a network's things and links are held by the
+items Herceg lists, not by where they stand; a Sankey's flows, a
+radar's spokes, and a map's projection are not measured). A chart
+drawing a kind of mark not registered fails, whichever chart it is; a
+chart adds nothing to the list. Marks not read still have their rows
+accounted for and their values held by what they hand Herceg. A
 visualization that draws itself is named, with why, in the `unread`
 list the suite is given; one named there that draws Herceg marks fails,
 as does one not named that draws itself.
@@ -657,12 +659,12 @@ whose axis names A's bar B, B's C, and C's A; one whose legend swaps
 two series' names; one that hands Herceg 100 for 100.4; one that
 doubles its values and says a row is cut off, or only with its value
 axis hidden; a heatmap, a box plot, a violin, a density, a network, a
-Sankey, a radar, and a map that double theirs; bars of Cost under
-Revenue; a heatmap colored by another column, or handing Herceg another
-table than it declares, or with a color scale past its values; value
-labels and tooltips of 999; an axis that names A, B, C as X, Y, Z; a
-line that runs A, C, B; a line whose issues blame the wrong column for
-the row Herceg leaves out; points drawn as diamonds and in every
+tree, a Sankey, a radar, and a map that double theirs; bars of Cost
+under Revenue; a heatmap colored by another column, or handing Herceg
+another table than it declares, or with a color scale past its values;
+value labels and tooltips of 999; an axis that names A, B, C as X, Y,
+Z; a line that runs A, C, B; a line whose issues blame the wrong column
+for the row Herceg leaves out; points drawn as diamonds and in every
 symbol; a table whose order and bars whose Show values change nothing;
 clicks that stand for nothing, or all for one team; pairs over each
 other, or in one stack; a heatmap that averages a cell and a radar that

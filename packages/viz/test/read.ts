@@ -16,6 +16,7 @@ import {
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec, specOf, unseen } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { branchDrawingFaults, isBranching } from "./branches.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
 import {
@@ -105,6 +106,7 @@ import { declared, writeCell } from "./written.ts";
  * | Lines | Each series' points, by its color: its rows' values; along a number or time axis each line's values in the axis' order; no line running back |
  * | Areas | Each series' thickness at each place, by its color, a stack's layers each their row's value; a place alone, the mark at each layer's top |
  * | Points | Each point's place on both axes, against the rows' two numbers, in its series' color |
+ * | Points of groups of rows | A point for each group of a hierarchy the result holds, its size the number or the sum of the rows under it, amid the groups inside it (`branches.ts`) |
  * | Pies | Each slice's share of the whole, by its color; smaller slices gathered into one |
  * | Funnels | Each stage's width against the widest, as its amount against the largest |
  * | Treemaps | Each rectangle's area as its amount's share of the whole |
@@ -489,7 +491,9 @@ function chartFaults(
   if (areas.length > 0) {
     faults.push(...areaFaults(read, areas, options, result, cutOff, bars.length === 0));
   }
-  const points = of("point");
+  const branching = of("point").filter(({ spec, info }) => isBranching(spec, info));
+  for (const mark of branching) faults.push(...branchDrawingFaults(read, mark));
+  const points = of("point").filter(({ spec, info }) => !isBranching(spec, info));
   if (points.length > 0) {
     // Shapes of other marks (bars, areas) may be small enough to be taken for points.
     const others = marks.length - points.length;

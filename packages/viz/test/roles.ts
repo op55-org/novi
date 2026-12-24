@@ -157,7 +157,10 @@ export function columnsRead(drawing: Drawing, result: ResultSet): Map<string, st
             return false;
           }
         });
-        out.set(id, own(held));
+        // A mark of several rows apiece reads the groupings it declares of
+        // them, which the suite holds to those rows (`edges.ts`, `branches.ts`).
+        const { members, dimensions } = drawing.marks[id];
+        out.set(id, own(members === undefined ? held : [...held, ...dimensions]));
       }
       break;
     case "grid":

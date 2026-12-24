@@ -568,6 +568,26 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
+    source:
+      "{count} rows are drawn in their group alone: their {column} is not among the {limit} largest.",
+    where: "beside",
+    type: "tree",
+    // Seventy regions in two teams, ten more than there is room for.
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        Array.from({ length: 70 }, (_, at) => [`Team ${at % 2}`, `Region ${at}`, at + 1]),
+      ),
+    settings: {},
+  },
+  {
+    source: "A tree needs two groupings or more; those that fit are drawn.",
+    where: "beside",
+    type: "tree",
+    result: fixtures.revenueByProduct,
+    settings: { path: ["product__title"] },
+  },
+  {
     source: "Hexagons need rows; the question's bins are drawn as squares.",
     where: "beside",
     type: "density",

@@ -3,6 +3,7 @@ import type { ChartDrawing, HercegTable } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { emptyHeld, fieldOf, heldText, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { branchFaults, isBranching } from "./branches.ts";
 import { edgedFaults, isEdged } from "./edges.ts";
 import { handed } from "./handed.ts";
 import { rowSum } from "./numbers.ts";
@@ -21,8 +22,9 @@ import { rowSum } from "./numbers.ts";
  * mark allow, each said here: a row the drawing declares filled in
  * (`MarkInfo.filled`) stands for no row and holds no amount; a pie's
  * "Other" holds the sum of the slices it gathers; a histogram's row of a
- * bin the query made may stand anywhere in that bin; and a cell between
- * edges holds the number or the sum of the rows its edges do (`edges.ts`).
+ * bin the query made may stand anywhere in that bin; a cell between edges
+ * holds the number or the sum of the rows its edges do (`edges.ts`), and a
+ * group of a hierarchy, of the rows under it (`branches.ts`).
  */
 
 /** The fields a mark places by, or sizes or colors with: every channel that reads a field. */
@@ -107,6 +109,13 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
       continue;
     }
     if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
+    if (isBranching(spec, info)) {
+      const folded = (drawing.issues ?? [])
+        .filter((issue) => issue.reason === "folded")
+        .reduce((sum, issue) => sum + issue.rows, 0);
+      faults.push(...branchFaults({ spec, table: own.table, info }, result, folded));
+      continue;
+    }
     if (isEdged(spec)) {
       faults.push(...edgedFaults({ spec, table: own.table, info }, result));
       continue;

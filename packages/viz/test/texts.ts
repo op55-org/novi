@@ -6,6 +6,7 @@ import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { aggregatedField, fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
+import { branchRows, isBranching } from "./branches.ts";
 import { edgedRows, isEdged } from "./edges.ts";
 import { rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
@@ -541,6 +542,10 @@ export function tooltipFaults(
   const rows: { label: string; value: string; place: string | undefined }[] = [];
   for (const { spec, table, info } of titled) {
     const type = String(spec.type);
+    if (isBranching(spec, info)) {
+      rows.push(...branchRows({ spec, table, info }, result, naming));
+      continue;
+    }
     if (isEdged(spec)) {
       rows.push(...edgedRows({ spec, table, info }, result, naming));
       continue;

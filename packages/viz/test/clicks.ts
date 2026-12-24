@@ -22,6 +22,7 @@ import {
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
 import type { Rect } from "./drawn.ts";
+import { isBranching } from "./branches.ts";
 import { isEdged } from "./edges.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
@@ -988,8 +989,8 @@ function heldRows(
   const rows = (position: number) =>
     info.filled?.[position] === 1
       ? []
-      : isEdged(spec)
-        ? // The rows a cell's edges hold, which `edgedFaults` holds these to.
+      : isEdged(spec) || isBranching(spec, info)
+        ? // The rows a cell's edges or a group hold, which `preparedFaults` holds these to.
           [...(info.members?.[position] ?? [])]
       : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ?? []);
   // The rows drawn of each value field a mark draws apart, or of all.

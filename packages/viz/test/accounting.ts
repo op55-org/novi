@@ -481,11 +481,16 @@ export function account(drawing: Drawing, result: ResultSet): Account {
           continue;
         }
         // Rows the chart filled in are no rows of the result: never shown.
-        const drawn = shownRows(spec, table, drawing.options).reduce(
-          (count, shownRow, row) =>
-            count + (shownRow && !info.filled?.[row] ? (info.members?.[row]?.length ?? 1) : 0),
-          0,
-        );
+        // A row of a mark of several rows apiece is each of them, counted
+        // once however many of its marks hold it (a tree's nested groups).
+        const held = new Set<number>();
+        const alone = shownRows(spec, table, drawing.options).reduce((count, shownRow, row) => {
+          if (!shownRow || info.filled?.[row]) return count;
+          const members = info.members?.[row];
+          for (const member of members ?? []) held.add(member);
+          return members === undefined ? count + 1 : count;
+        }, 0);
+        const drawn = alone + held.size;
         shown.push({ mark: id, rows: drawn, left: own });
       }
       return { rows, shown };
