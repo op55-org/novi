@@ -62,7 +62,7 @@ class FakeAgentsNovi extends FakePeopleNovi {
     method: string,
     path: string,
     body: Record<string, unknown>,
-    query: URLSearchParams,
+    query?: URLSearchParams,
   ): Answer {
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/agents/settings") return ok(this.settingsRead());
