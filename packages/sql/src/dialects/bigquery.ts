@@ -485,6 +485,8 @@ export const bigquery: Dialect = {
   maxInList: 10_000,
   orderByOutputs: "alias",
   orderByInputs: "select",
+  // When a row arrived. No table may have a column of either name.
+  outsideStar: (column) => /^_PARTITION(TIME|DATE)$/i.test(column),
   // Rows are kept in no order a statement without a sort reads them in.
   freeOrder: null,
   fence: null,

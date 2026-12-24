@@ -1327,7 +1327,9 @@ before resuming reads.
 - A row policy is applied where a table is read: the table is replaced by
   `(SELECT * FROM table WHERE policy)` at every reference (the source, a
   join, a foreign-key join, a nested question), before joins and
-  aggregation.
+  aggregation. A column `SELECT *` leaves out (`Dialect.outsideStar`, an
+  engine's pseudo-column) is read by the policy alone: whoever reads the
+  table under it is not offered the column.
 
 A dialect covers: identifier quoting and escaping; placeholder style and
 parameter casts (an `exact` number is bound as text and cast to an exact

@@ -1357,6 +1357,7 @@ on every engine, or its default is never wrong, only slower:
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `remainder` | The `%` operator | An engine without one refuses the statement: `bins.test.ts`, and the day of the week in `time.test.ts` |
 | `nativeColumns.byPlace` | A column list on the `WITH` | An engine without one refuses the statement: `native-columns.test.ts` |
+| `outsideStar` | `SELECT *` gives every column the driver lists | Nothing on an embedded engine: a driver that lists a pseudo-column names it here, or whoever reads the table under a row policy is offered a column their statements fail on |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
 
 ### Stored column comparisons

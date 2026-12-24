@@ -629,6 +629,14 @@ export interface Dialect extends RenderTarget {
    */
   orderByInputs: "select" | "subquery";
   /**
+   * Whether `column` of a table is one `SELECT *` leaves out, as an
+   * engine's pseudo-columns are. The rows a row policy allows are read
+   * through `SELECT *`, so whoever reads a table under one is not offered
+   * such a column; the policy's own condition reads the table itself and may
+   * use it. Absent where `SELECT *` gives every column a driver lists.
+   */
+  outsideStar?: ((column: string) => boolean) | undefined;
+  /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
    * by its bits, and the engine's text functions may refuse either), read

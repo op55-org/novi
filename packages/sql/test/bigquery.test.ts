@@ -101,6 +101,35 @@ describe("BigQuery statements", () => {
     });
   });
 
+  it("read when a row arrived inside a row policy, whose rows are without it", () => {
+    const metadata = relations("bigquery").map((relation) => ({
+      ...relation,
+      columns: relation.columns.map((column) =>
+        column.name === "created_at" ? { ...column, name: "_PARTITIONTIME" } : column,
+      ),
+    }));
+    const { text } = compile(
+      resolve(tableQuery("bigquery", "orders", { fields: [col("id")] }), metadataFrom(metadata)),
+      bigquery,
+      {
+        reportTimeZone: "UTC",
+        sourceTimeZone: "UTC",
+        weekStart: 1,
+        rowPolicy: () =>
+          call(">=", [col("_PARTITIONTIME"), lit("2026-01-01T00:00:00Z", "datetime")]),
+      },
+    ).request;
+    expect(text).toMatch(
+      /\(SELECT \* FROM \S+ AS (p\d+) WHERE \(\1\.`_PARTITIONTIME` >= @p1\)\) AS t\d+/,
+    );
+    // The two names BigQuery reserves, and no name like them.
+    const left = ["_PARTITIONTIME", "_partitiondate", "partition_time", "created_at", "_partial"];
+    expect(left.filter((name) => bigquery.outsideStar?.(name))).toEqual([
+      "_PARTITIONTIME",
+      "_partitiondate",
+    ]);
+  });
+
   it("quote a name part by part, and escape what a quoted name may not hold", () => {
     const quote = bigquery.quoteIdentifier;
     expect(quote("orders")).toBe("`orders`");

@@ -33,7 +33,7 @@ import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { describeField } from "./field.ts";
-import { keyColumn, keyIssues, sourceKeyTypes, storedKeys } from "./keys.ts";
+import { keyColumn, keyIssues, sourceDialect, sourceKeyTypes, storedKeys } from "./keys.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
 /**
@@ -304,10 +304,12 @@ export interface TablesAsked {
  * asked for that are active and visible to them, hidden in the data model
  * or not (a question may read one), in the order asked, ids first. One
  * that is not there and one they may not see are left out alike. A foreign
- * key to a table they may not see is left out.
+ * key to a table they may not see is left out, and so is a column that
+ * cannot be read under the row policy they see the table through
+ * (`Dialect.outsideStar`).
  */
 export async function tablesWithFields(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
   asked: TablesAsked,
@@ -348,6 +350,21 @@ export async function tablesWithFields(
       if (!target || !column || !(await seenAccess(checker, { ...target, datasourceId }))) continue;
       const ref = describeField(field).foreignKey;
       if (ref) seen.add(JSON.stringify([ref.schema, ref.table, ref.column]));
+    }
+  }
+  const limited = visible.filter(({ access }) => !seesAllRows(access));
+  const outside =
+    limited.length > 0
+      ? (await sourceDialect(services, services.db, datasourceId))?.outsideStar
+      : undefined;
+  if (outside) {
+    for (const entry of limited) {
+      const { id, partitionKey } = entry.row;
+      byTable.set(
+        id,
+        (byTable.get(id) ?? []).filter((field) => !outside(field.name)),
+      );
+      entry.row = { ...entry.row, partitionKey: partitionKey.filter((name) => !outside(name)) };
     }
   }
   const order = new Map<string, number>(ids.map((id, index) => [id, index]));

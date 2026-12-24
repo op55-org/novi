@@ -1033,7 +1033,10 @@ is read only with a filter on its partitioning column. Its description says
 so in Novi, with the column, and a question without the filter is told which
 to add. BigQuery applies the same to a view over such a table. A table
 partitioned by when its rows arrived has that time as the column
-`_PARTITIONTIME`, on which to filter.
+`_PARTITIONTIME`, on which to filter. Someone who reads such a table under a
+row policy is not offered the column, since BigQuery leaves it out of the rows
+a policy allows; the policy itself may filter on it, and must where the table
+needs that filter.
 
 **What is listed.** Every table, view, materialized view, snapshot, and
 external table the account may read. A field of a record is a column named by
