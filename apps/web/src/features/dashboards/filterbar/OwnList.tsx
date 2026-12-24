@@ -85,7 +85,7 @@ export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnLi
         const wrong = issue?.index === index && editing !== index ? issue.message : undefined;
         const errorId = `${id}-${index}`;
         return (
-          // biome-ignore lint/suspicious/noArrayIndexKey: a choice is its place in the list, and the empty line becomes the choice typed in it.
+          // A choice is its place in the list, and the empty line becomes the choice typed in it.
           <li key={index} className="dash-choices__line">
             <ValueField
               parameter={parameter}
