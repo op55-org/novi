@@ -145,8 +145,8 @@ still works):
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
 
-**What an administrator sets per data source** through the API, which the
-admin form does not show (`PATCH /api/v1/datasources/:id`):
+**What an administrator sets per data source.** Through the API, since the
+admin form does not show them (`PATCH /api/v1/datasources/:id`):
 
 | Setting | Default | Means |
 | --- | --- | --- |
@@ -302,7 +302,7 @@ as it was given, never the address a name resolved to.
 
 | Setting | Effect |
 | --- | --- |
-| `NOVI_BASE_MAP_LOOPBACK_HTTP` | For a local tile stand-in only, list loopback hosts and ports such as `127.0.0.1:3186`, separated by commas. Each server checks the list on save and when serving a page, and warns at startup if set. Unset, only HTTPS tiles are accepted. This opens HTTP on each **viewer's** machine. It grants a synced source nothing. |
+| `NOVI_BASE_MAP_LOOPBACK_HTTP` | For a local tile stand-in only, list loopback hosts and ports such as `127.0.0.1:3186`, separated by commas. Each server checks the list on save and when serving a page, and warns at startup if set. Unset, only HTTPS tiles are accepted. This opens HTTP on each viewer's machine. It grants a synced source nothing. |
 | `NOVI_SYNC_LOOPBACK_HTTP` | Places on this machine a synced source's service may be at, reached there over plain `http` too: `127.0.0.1:3241`, `localhost:8080`, `[::1]:9000`, separated by commas. A place is read as a URL reads its address, and opens that address however a request writes it (`[0:0:0:0:0:0:0:1]` is `[::1]`, `[::ffff:127.0.0.1]` is `127.0.0.1`); an entry that is not a loopback address or `localhost` with a port stops the server at start, naming it. It is for trying Novi against a stand-in for the service, never for use: the server warns at every start that it is set, and a synced source's form says which places it opens. Unset, it opens none. |
 | `NOVI_SYNC_SERVER_CREDENTIALS` | `true` lets a synced source sign in as the server itself: with the cloud role it runs under (an EC2 instance profile, an ECS task role, a web identity) or the credentials in its environment, chosen in the source's form ("This server's AWS role"). Anyone who may add a data source can then read whatever those credentials can, so the server warns at every start that it is set. The AWS SDK finds those credentials its own way, outside the host rules above: it reaches the instance metadata service, the container credentials address, or STS for a web identity, as the server's environment says ([Amazon DynamoDB](#amazon-dynamodb)); nothing a form holds reaches them. Unset, a form that chooses it is refused. |
 
@@ -347,7 +347,7 @@ the directory entry before writing encrypted batches. The space stays
 in use until the file closes, even though no name is visible. It closes
 on completion, a failed check, cancellation or server shutdown.
 
-Allow **1 GiB per concurrent checked download**, including serialization
+Allow 1 GiB per concurrent checked download, including serialization
 and encryption overhead, plus filesystem overhead. A source allows
 downloads and maintenance together up to its statement limit less a
 quarter rounded down (reserve at least one place when the limit is two
@@ -364,7 +364,7 @@ administrator check temporary storage.
 ### Engine hosts
 
 Novi starts child processes as its own user, with the Node executable
-that runs the server. Allow for these on **each server** in addition
+that runs the server. Allow for these on each server in addition
 to the application's own process and memory.
 
 | Work | Processes | Resident memory threshold per process |
@@ -378,8 +378,8 @@ to the application's own process and memory.
 | Creating sample data or checking the combining engine's version | One per operation, only while it runs | 1 GiB |
 
 For one open DuckDB pool at the defaults, the ordinary process and
-two running apart have resident thresholds of **9 GiB** together.
-For a synced copy the three add up to **6 GiB**. While another pool
+two running apart have resident thresholds of 9 GiB together.
+For a synced copy the three add up to 6 GiB. While another pool
 finishes its work, add its ordinary process (3 GiB or 2 GiB at those
 settings). Count a connection test separately too, at the settings
 being tested. The two extra processes are shared across all pools of
@@ -405,8 +405,8 @@ reduce concurrency or narrow the question. A failed download must be
 started again.
 
 A DuckDB source or synced copy normally shares one process. Between
-server restarts, one account can end **at most one shared process per
-source per server** in ten minutes. All statements already in that
+server restarts, one account can end at most one shared process per
+source per server in ten minutes. All statements already in that
 process can fail together.
 Setting their owners apart never stops a statement in another process.
 A SQLite statement has a process of its own.
@@ -544,7 +544,7 @@ their own time limit.
 Pause questions and scheduled runs that use a column before changing
 its type or collation at the source. Have an administrator sync the data
 model, check the links and run the questions again before relying on
-their answers. **Run fresh** alone uses the types from the last sync.
+their answers. **Refresh** alone uses the types from the last sync.
 A changed type can make a lookup miss, fail or return another row.
 
 For an indexed lookup by text, index the target column in the order
@@ -1206,7 +1206,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Organization | | The name in `dev.azure.com/fabrikam`. |
 | Projects | Every project the account can read | Or choose projects from Analytics or type their names. An account that cannot read every project must choose. |
 | Sign in with | Personal access token | Or a Microsoft Entra service principal. |
-| Token | | A personal access token with the **Analytics (Read)** scope (`vso.analytics`), and no other. |
+| Token | | A personal access token with the "Analytics (Read)" scope (`vso.analytics`), and no other. |
 | Tenant ID, Client ID, Client secret | | A service principal's (below). |
 | Service (advanced) | Azure DevOps Services | Or Azure DevOps Server 2020 or later, with its collection address (`https://devops.example.com/tfs/DefaultCollection`). Server takes a personal access token only. |
 | Days of board history (advanced) | 365 | How far back `board_days` goes. Changing it reads `board_days` again. |
@@ -1214,7 +1214,7 @@ its last sync, and every answer says so ("Data as of 14:05").
 | Largest copy (GB) (advanced) | 20 | A sync whose copy would grow past it stops, saying so; the copy before is kept. |
 
 **The account.** A personal access token acts as the person who made it,
-who needs Basic access or higher and the **View analytics** permission in
+who needs Basic access or higher and the "View analytics" permission in
 each project read (members of a project's Contributors have it). Tokens
 expire; make one for as long as your organization allows and put a
 reminder where you keep such things. A service principal:
@@ -1569,14 +1569,14 @@ checks and who gets in.
 
 ### Setting up a provider
 
-1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
+1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **Callback
    address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
    providers get `oidc-2` and on).
 2. At the provider: register a web application (a confidential client,
    with a secret) whose redirect address is exactly that callback address.
 3. In Novi: a name people will recognize ("Continue with Acme ID"), the
-   **issuer**, the **client ID**, and the **client secret**. The scopes,
-   under Advanced options, are `openid email profile` unless the provider
+   **Issuer**, the **Client ID**, and the **Client secret**. The **Scopes**,
+   under **Advanced options**, are `openid email profile` unless the provider
    needs another (Okta's `groups`). **Check** reads what the provider
    publishes and says what is wrong. **Add provider**.
 4. **Who gets an account**: no one new, people with a verified address at
@@ -1613,12 +1613,12 @@ through it:
   through it, at most "Sign in again after" later.** Until then their
   session goes on with the groups and attributes it gave them at their
   last sign-in. To end it at once, **Sign out everywhere** or
-  **Disconnect from** the provider on their page, or deactivate them.
-- **Turning a provider off** signs out everyone who signed in through it.
-  **Deleting** it does too, and removes their identities there and the
+  **Disconnect from Okta**, say, on their page, or deactivate them.
+- **Turning a provider off signs out everyone who signed in through it.**
+  Deleting it does too, and removes their identities there and the
   groups and attributes it gave. Each says first how many people that
   touches and which groups, and whether it signs you out too.
-- **Disconnect from** a provider, on a person's page, undoes a wrong
+- **Disconnect from Okta**, say, on a person's page, undoes a wrong
   join: their identity there goes, with what it gave them, their tokens are
   revoked (whoever it was may have made them), and their next sign-in
   through it is treated as their first: the provider's rules of who gets in
@@ -1626,12 +1626,12 @@ through it:
 - Novi refuses any of these that would leave no administrator who can
   sign in, and says what to do first; so do deactivating someone, taking
   them out of Administrators, and requiring single sign-on.
-- A provider's **issuer and client ID** do not change while anyone signs
+- A provider's issuer and client ID do not change while anyone signs
   in through it: the same subject at another issuer is someone else. For
   another issuer, or another app registration, add a new provider and
   connect people there (joining by verified address does it at their
   first sign-in).
-- An address the provider gave **unverified** is shown so on the People
+- An address the provider gave unverified is shown so on the People
   screen. It is a label, not the account's: an invitation for that
   address, or someone signing in with it verified, gets an account of
   their own, and Novi makes no invitation or reset link for it. Setting
@@ -1660,7 +1660,7 @@ enter the issuer it names in that document.
 | Keycloak | `https://<host>/realms/<realm>` | A client with client authentication on; valid redirect URI | Add a "Group Membership" mapper to the client's dedicated scope with the claim name `groups` and "Full group path" off; realm roles are under `realm_access`, so map them with a "User Realm Role" mapper to a top-level claim such as `roles`. |
 | Auth0 | `https://<your Auth0 domain>/`, with its trailing slash, as its discovery document names it | A "Regular Web Application"'s allowed callback URL | Add them in an Action as a namespaced claim (`https://example.com/roles`); Novi takes any claim name. |
 
-- Novi reads **top-level claims** only. A value nested in an object (as
+- Novi reads top-level claims only. A value nested in an object (as
   Keycloak's `realm_access.roles`) is shown by **Try it** but cannot be
   mapped: have the provider put it in a claim of its own.
 - **Verified addresses.** Joining existing accounts and "people with a
@@ -1838,7 +1838,7 @@ stopped, unconfirmed destinations, refusals, unconfirmed handoffs
 and deliveries that ran out of time. Activity records counts for the
 original item and requester even if the subscription changed or ended.
 
-**Sent** means the relay accepted the message. If its final reply never
+A result of "Sent" means the relay accepted the message. If its final reply never
 arrives, Novi retries once with the same Message-ID. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
@@ -1879,7 +1879,7 @@ and messages.
    Public maps use country outlines. Visitors receive no street map
    settings and their browsers make no requests to the tile service.
 2. Label each audience separately. Optionally choose an end day. The
-   link stops at the **start** of that day in UTC. Enter a complete future
+   link stops at the start of that day in UTC. Enter a complete future
    day or clear the field for no end. Copy the address when
    shown. If it is lost, revoke it and make another.
 3. Edits stay private until **Publish changes**. Share marks a link as
@@ -1941,7 +1941,8 @@ An address means one IPv4 address or an IPv6 /64.
 A refusal gives the number of seconds to wait in `Retry-After`.
 All visitors at one link share one person's query limits and share of
 result memory, separate from the publisher. If a card cannot get a turn
-or enough room for its answer, the visitor sees **Busy** and can retry.
+or enough room for its answer, the visitor sees "Busy. Try again in a
+moment." and can retry.
 
 An idle page does not check for changes. If a visitor requests a card or
 filter list after the copy changes, the page loads the current copy once
@@ -1999,7 +2000,7 @@ sign in at all.
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
 | No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
-| **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
+| **Disconnect from Okta**, say, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
 | Single sign-on becomes required | Go on, even for someone whose only way in was a password. To stop those, revoke them under **Admin → Agents**. |
@@ -2100,7 +2101,8 @@ includes neither the job's contents nor a statement or its values.
 saved. Novi checks each link when it is read. In **Admin → Data
 model**, open each source, clear the search and schema filter, and go
 through the whole table list, including further pages. Open each table
-marked **Links to fix** and expand every field marked **Check link**.
+marked **Links to fix (2)**, say, and expand every field marked
+**Check link**.
 The field names its target and says whether a table or column is missing
 or the stored values cannot be matched exactly. Repoint it or clear it,
 including a link declared by the database. See [Links between tables](guide/admin/data-model.md#links-between-tables).

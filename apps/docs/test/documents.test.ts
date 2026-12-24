@@ -12,10 +12,11 @@ import { isShown } from "./support/words.ts";
  * and the guide names the app's controls as the app does.
  *
  * What this cannot tell: whether a control stands where the guide says, or
- * does what it says; whether an example's answer is right; whether a
- * setting named in words, not by its name, is one; whether a link to
- * another site works; and whether a number (a limit, a default) outside
- * the generated reference is still the code's.
+ * does what it says; whether a control named in quotes, not in bold, is
+ * one; whether an example's answer is right; whether a setting named in
+ * words, not by its name, is one; whether a link to another site works; and
+ * whether a number (a limit, a default) outside the generated reference is
+ * still the code's.
  */
 
 const anchorsOf = (file: string) => new Set(headings(textOf(file)).map((heading) => heading.slug));
@@ -185,16 +186,19 @@ describe("headings", () => {
 
 describe("the guide", () => {
   /**
-   * Bold in the guide is a control, by the name it has on the screen, or a
-   * sentence of its own that begins a list item and ends with a period.
+   * Bold in the guide and in `running.md` is a control, by the name it has
+   * on the screen, or a sentence of its own that begins a list item or a
+   * paragraph and ends with a period.
    */
   const boldOf = (file: string) => {
     const text = prose(textOf(file)).replace(/\n(?!\s*\n)\s*/g, " ");
     return [...text.matchAll(/\*\*([^*]+)\*\*/g)].map((match) => match[1] ?? "");
   };
 
-  it.each(GUIDE)("%s names controls as the app does", (file) => {
-    const unknown = boldOf(file).filter((words) => !words.endsWith(".") && !isShown(words));
+  it.each([...GUIDE, "docs/running.md"])("%s names controls as the app does", (file) => {
+    const unknown = boldOf(file)
+      .filter((words) => !words.endsWith("."))
+      .filter((words) => !words.split(" → ").every(isShown));
     expect(unknown).toEqual([]);
   });
 

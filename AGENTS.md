@@ -214,11 +214,15 @@ These hold on every screen; each was a real defect found in review.
   it from elsewhere.
 - When behavior changes, the doc that describes it changes in the same
   commit.
-- `docs/guide` describes the app as its screens name it: bold is a
-  control's own name, or a sentence that begins a list item. A page answers
-  one question, and is on the site once `apps/docs/src/map.ts` lists it, as
-  a section of `running.md` or `extending.md` is. `apps/docs/screens.json`
-  names the page of each screen of the app: a new route needs its line.
+- `docs/guide` and `docs/running.md` name the app's controls as its screens
+  do: bold is a control's own name, or a sentence that begins a list item
+  or a paragraph.
+- A page of the guide answers one question, and is on the site once
+  `apps/docs/src/map.ts` lists it, as a `##` section of `running.md` or
+  `extending.md` is; a `###` under "Connecting data sources" is on the site
+  once it is written. `apps/docs/screens.json` names the page of each screen
+  of the app: a route under a screen it names is explained by that screen's
+  page, and any other new route needs its line.
 - `docs/guide/reference` is written by `pnpm docs:reference` from the code;
   what an environment variable is for is in `scripts/docs/settings.mjs`.
 - `@novi/docs`'s tests hold every document to the repository: links and
