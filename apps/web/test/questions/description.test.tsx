@@ -1,0 +1,235 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { changedRows } from "../conflict.ts";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { toastSaying } from "../toast.ts";
+import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
+import { ordersQuery } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+
+/**
+ * A saved question's description is read and changed on its page, as its
+ * title is: in place, from the revision typing began on, one save at a
+ * time, and dropped by Escape.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const ID = "0193b000-0000-7000-8000-00000000b001";
+const THEIRS_FIRST = "Someone else saved this question";
+const PATCH = new RegExp(`/api/v1/questions/${ID}$`);
+
+function shop(description: string | null) {
+  const api = new FakeQuestionApi();
+  api.questions.set(ID, {
+    ...savedQuestion(ID, "Order count", {
+      ...ordersQuery(),
+      stages: [
+        { aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] },
+      ],
+    }),
+    description,
+  });
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
+  return api;
+}
+
+const field = () =>
+  screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Question description" });
+const shown = () => screen.queryByRole("textbox", { name: "Question description" });
+
+async function offered(user: UserEvent, item: string) {
+  await user.click(await screen.findByRole("button", { name: "More" }));
+  await screen.findByRole("menu");
+  return screen.queryByRole("menuitem", { name: item });
+}
+
+describe("a question's description", () => {
+  useBoxes(1200, 800);
+
+  it("is written from the page's menu where there is none, and then reads under the title", async () => {
+    const api = shop(null);
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await screen.findByRole("textbox", { name: "Question name" });
+    // Nothing stands in for a description that is not there.
+    expect(shown()).toBeNull();
+
+    const add = await offered(user, "Add a description");
+    if (!add) throw new Error("The menu does not offer a description.");
+    await user.click(add);
+    const written = await field();
+    await waitFor(() => expect(document.activeElement).toBe(written));
+    await user.keyboard("Orders placed, refunds included.");
+    await user.tab();
+    await waitFor(() =>
+      expect(api.updates).toEqual([
+        { revision: 1, description: "Orders placed, refunds included." },
+      ]),
+    );
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
+    expect((await field()).value).toBe("Orders placed, refunds included.");
+    expect(await offered(user, "Add a description")).toBeNull();
+  });
+
+  it("goes away again when nothing was written, by leaving or by Escape, and saves nothing", async () => {
+    const api = shop(null);
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    for (const [typed, leave] of [
+      ["", "{Tab}"],
+      ["Typo", "{Escape}"],
+    ] as const) {
+      const add = await offered(user, "Add a description");
+      if (!add) throw new Error("The menu does not offer a description.");
+      await user.click(add);
+      const written = await field();
+      await waitFor(() => expect(document.activeElement).toBe(written));
+      if (typed) await user.keyboard(typed);
+      await user.keyboard(leave);
+      await waitFor(() => expect(shown()).toBeNull());
+    }
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([]);
+  });
+
+  it("is changed in place: Enter starts a line, Enter with Ctrl saves, once", async () => {
+    const api = shop("Orders placed.");
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const saving = api.wire.hold("PATCH", PATCH);
+    const text = await field();
+    expect(text.value).toBe("Orders placed.");
+    await user.click(text);
+    await user.keyboard("{Enter}Refunds are counted.");
+    expect(api.updates).toEqual([]);
+    await user.keyboard("{Control>}{Enter}{Enter}{/Control}");
+    await user.tab();
+    await waitFor(() => expect(saving.count()).toBe(1));
+    saving.end();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
+    expect(api.updates).toEqual([
+      { revision: 1, description: "Orders placed.\nRefunds are counted." },
+    ]);
+  });
+
+  it("is taken away by emptying it", async () => {
+    const api = shop("Orders placed.");
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.clear(await field());
+    await user.tab();
+    await waitFor(() => expect(api.questions.get(ID)?.description).toBeNull());
+    expect(api.updates).toEqual([{ revision: 1, description: null }]);
+    await waitFor(() => expect(shown()).toBeNull());
+  });
+
+  it("puts back what is saved on Escape, and saves nothing", async () => {
+    const api = shop("Orders placed.");
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const text = await field();
+    await user.clear(text);
+    await user.keyboard("Typo{Escape}");
+    expect(text.value).toBe("Orders placed.");
+    await user.tab();
+    await new Promise((done) => setTimeout(done, 50));
+    expect(api.updates).toEqual([]);
+  });
+
+  it("asks when someone else saved since typing began, and keeps mine on top of theirs", async () => {
+    const api = shop("Orders placed.");
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const text = await field();
+    await user.clear(text);
+    await user.keyboard("Mine");
+    api.saveAsSomeoneElse(ID, { description: "Theirs" });
+    await user.tab();
+    const choice = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    expect(changedRows(choice)).toEqual([{ label: "Description", yours: "Mine", theirs: "Theirs" }]);
+    expect(api.questions.get(ID)?.description).toBe("Theirs");
+    await user.click(
+      within(choice).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    await waitFor(() => expect(api.questions.get(ID)?.description).toBe("Mine"));
+    expect(api.updates.at(-1)).toEqual({ revision: 2, description: "Mine" });
+  });
+
+  it("shows theirs when the person takes it, and sends nothing more", async () => {
+    const api = shop("Orders placed.");
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.clear(await field());
+    await user.keyboard("Mine");
+    api.saveAsSomeoneElse(ID, { description: "Theirs" });
+    await user.tab();
+    const choice = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    await user.click(within(choice).getByRole("button", { name: "Discard my changes" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect((await field()).value).toBe("Theirs");
+    expect(api.updates).toHaveLength(1);
+  });
+
+  it("keeps what was typed when saving fails, with Retry, and sends it again after a reload", async () => {
+    const api = shop(null);
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const restarting = () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+    api.wire.interrupt("PATCH", PATCH, restarting);
+    const add = await offered(user, "Add a description");
+    if (!add) throw new Error("The menu does not offer a description.");
+    await user.click(add);
+    const written = await field();
+    await waitFor(() => expect(document.activeElement).toBe(written));
+    await user.keyboard("Orders placed.");
+    await user.tab();
+    expect(await screen.findByText("Novi's server is restarting. Try again.")).toBeDefined();
+    expect((await field()).value).toBe("Orders placed.");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+
+    tab.unmount();
+    openQuestion(api, `/question/${ID}`, { reload: true });
+    expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
+    expect(api.questions.get(ID)).toMatchObject({ description: "Orders placed.", revision: 2 });
+  });
+
+  it("goes in turn with a rename, each on top of the other", async () => {
+    const api = shop("Orders placed.");
+    openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const saving = api.wire.hold("PATCH", PATCH);
+    const title = await screen.findByRole("textbox", { name: "Question name" });
+    await user.clear(title);
+    await user.keyboard("Orders counted{Enter}");
+    await user.clear(await field());
+    await user.keyboard("How many orders were placed.");
+    await user.tab();
+    await waitFor(() => expect(saving.count()).toBe(1));
+    expect(api.updates).toEqual([{ revision: 1, name: "Orders counted" }]);
+    saving.end();
+    await waitFor(() => expect(api.updates).toHaveLength(2));
+    expect(api.updates[1]).toEqual({ revision: 2, description: "How many orders were placed." });
+    expect(screen.queryByRole("dialog", { name: THEIRS_FIRST })).toBeNull();
+  });
+
+  it("reads as text for someone who may not change it, who is offered no way to", async () => {
+    for (const description of ["Orders placed.", null]) {
+      const api = shop(description);
+      const stored = api.questions.get(ID);
+      if (!stored) throw new Error("No question.");
+      api.questions.set(ID, { ...stored, actions: { ...stored.actions, rename: false } });
+      const tab = openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      expect(await offered(user, "Add a description")).toBeNull();
+      expect(screen.queryByText("Orders placed.") === null).toBe(description === null);
+      expect(shown()).toBeNull();
+      tab.unmount();
+    }
+  });
+});

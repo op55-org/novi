@@ -38,6 +38,7 @@ import {
   LayoutDashboard,
   Redo2,
   Share2,
+  Text,
   Trash2,
   Undo2,
   X,
@@ -106,15 +107,16 @@ import {
   draftAddress,
   draftOf,
   keepAsking,
-  keepRename,
   keepSavedVersion,
+  keepText,
   keptAsking,
   keptAskingKey,
   keptKeyOf,
-  keptRename,
-  keptRenameKey,
   keptSavedVersion,
+  keptText,
+  keptTextKey,
   type QuestionDraft,
+  type QuestionText,
   readDraftAddress,
   type SavedVersion,
   sameContent,
@@ -135,7 +137,7 @@ import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
 import { useSqlSources } from "./sql/source.ts";
 import { inLanguage, languageOf, languagesOf, sqlOf } from "./sql/syntax.ts";
 import { valuesFor } from "./sql/tags.ts";
-import { type Renamed, TitleField } from "./TitleField.tsx";
+import { DescriptionField, type TextSaved, TitleField, textOf } from "./TitleField.tsx";
 
 export interface QuestionEditorProps {
   /**
@@ -176,6 +178,9 @@ interface PageConflict {
   /** The choice was put aside unmade; called after a choice as well, when it does nothing. */
   putAside?: () => void;
 }
+
+/** A question's texts that are changed in place, each saved on its own. */
+const QUESTION_TEXTS: readonly QuestionText[] = ["name", "description"];
 
 const isTyping = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -236,22 +241,35 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     question !== null && changed && savedVersionNow
       ? savedVersionKey(question.id, savedVersionNow.revision)
       : null;
-  // A rename submitted and not saved, and a save waiting for the person's choice, are kept in the
-  // tab with the revision each was made on, so a reload brings them back as they were.
+  // A new name or description submitted and not saved, and a save waiting for the person's
+  // choice, are kept in the tab with the revision each was made on, so a reload brings them back
+  // as they were.
   useShownKept([
     baseKey,
-    question ? keptRenameKey(question.id) : null,
+    ...QUESTION_TEXTS.map((part) => (question ? keptTextKey(question.id, part) : null)),
     question ? keptAskingKey(question.id) : null,
   ]);
-  const [resumedRename] = useState(() => {
-    if (!question) return null;
-    const kept = keptRename(keep, question.id);
-    // Saved by the time the page was loaded again, or not this question's history: nothing to send.
-    return kept && kept.from <= question.revision && kept.name !== question.name ? kept : null;
+  const [resumed] = useState(() => {
+    const kept = (part: QuestionText) => {
+      if (!question) return null;
+      const found = keptText(keep, question.id, part);
+      // Saved by the time the page was loaded again, or not this question's history: nothing to send.
+      return found && found.from <= question.revision && found.text !== textOf(question, part)
+        ? found
+        : null;
+    };
+    return { name: kept("name"), description: kept("description") };
   });
   useEffect(() => {
-    if (question && !resumedRename) keep.remove(keptRenameKey(question.id));
+    if (!question) return;
+    for (const part of QUESTION_TEXTS) {
+      if (!resumed[part]) keep.remove(keptTextKey(question.id, part));
+    }
   }, []);
+  // The description's field shows where there is one; without one, once the person asks to write it.
+  const [describing, setDescribing] = useState<"asked" | "open" | null>(
+    resumed.description ? "open" : null,
+  );
   useEffect(() => {
     if (question && savedVersionNow && baseKey && keep.where(baseKey) === undefined) {
       keepSavedVersion(keep, question.id, savedVersionNow);
@@ -360,7 +378,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     enableBeforeUnload: changed,
     withResolver: true,
   });
-  // The draft, and a rename sent and not saved, are in the tab's store already. When the session
+  // The draft, and a name or description sent and not saved, are in the tab's store already. When the session
   // ends unasked, so is the dashboard's draft it is built for, for as long as the person takes to
   // sign in again.
   useKeepOnEnd(() => {
@@ -369,7 +387,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       forIt ||
       changed ||
       (question === null && keptKeyOf(keep, search.q) !== null) ||
-      (question !== null && keptRename(keep, question.id) !== undefined)
+      (question !== null &&
+        QUESTION_TEXTS.some((part) => keptText(keep, question.id, part) !== undefined))
     );
   });
 
@@ -546,7 +565,8 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   >(null);
   covered.current = dialog !== null || blocker.status === "blocked";
   const leaving = useLeaveSignal();
-  // Every save of the question goes in turn (a rename, Save changes, a move, the trash), each on
+  // Every save of the question goes in turn (its name or description, Save changes, a move, the
+  // trash), each on
   // top of the page's own saves before it. Its answer acts on what was sent: every draft started
   // from the revision it was sent at moves onto the revision it made, and what changed since it
   // was sent stays a change.
@@ -597,14 +617,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
    * Reads the question as someone else saved it and asks the person, over
    * the page or in the place of the dialog the save came from. `from` is
    * the version the refused save was sent on, `mine` what it changed,
-   * `typed` the name it sent where it was a rename. Their version, or null
+   * `typed` the text it sent where it changed one. Their version, or null
    * when it could not be read and nobody was asked.
    */
   const askAboutTheirs = async (
     from: SavedVersion | undefined,
     mine: readonly QuestionPart[],
     choice: Omit<PageConflict, "id" | "theirs" | "changed" | "mine">,
-    typed?: string,
+    typed?: { part: QuestionText; text: string },
   ): Promise<SavedVersion | null> => {
     if (!question) return null;
     asking.current += 1;
@@ -627,8 +647,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       theirs: version,
       changed: from
         ? changedRows(from, version, {
-            name: typed ?? from.name,
+            name: from.name,
             description: from.description,
+            ...(typed ? { [typed.part]: typed.text } : {}),
           })
         : undefined,
       mine: mine.map(partWords),
@@ -728,31 +749,37 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       void askAboutSave(present);
     } else keep.remove(keptAskingKey(question.id));
   }, []);
-  const renameFrom = (from: number, name: string) => {
+  const textFrom = (from: number, part: QuestionText, text: string) => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
     const id = question.id;
     return sendChange(from, (revision) =>
-      call(questionRoutes.update, { params: { id }, body: { revision, name } }),
+      call(questionRoutes.update, {
+        params: { id },
+        body: {
+          revision,
+          ...(part === "name" ? { name: text } : { description: text === "" ? null : text }),
+        },
+      }),
     );
   };
   /**
-   * A rename, on top of the version last read. When someone else saved
-   * first, the person chooses: keeping their name sends it again on top of
-   * theirs; taking theirs drops it; putting the choice aside leaves the
-   * refusal on the field, with Retry.
+   * A new name or description, on top of the version it was typed on. When
+   * someone else saved first, the person chooses: keeping their text sends
+   * it again on top of theirs; taking theirs drops it; putting the choice
+   * aside leaves the refusal on the field, with Retry.
    */
-  const rename = (name: string, base: number): Promise<Renamed> => {
+  const saveText = (part: QuestionText, text: string, base: number): Promise<TextSaved> => {
     if (!question) return Promise.reject(new Error("There is no saved question."));
     const id = question.id;
     const from = versionAt(base);
     // Kept until it is saved or given up, with the version it was typed on.
-    keepRename(keep, id, { name, from: base });
+    keepText(keep, id, part, { text, from: base });
     if (from) keepSavedVersion(keep, id, from);
-    const forget = () => keep.remove(keptRenameKey(id));
-    return renameFrom(base, name).then(
-      (): Renamed => {
+    const forget = () => keep.remove(keptTextKey(id, part));
+    return textFrom(base, part, text).then(
+      (): TextSaved => {
         forget();
-        return "renamed";
+        return "saved";
       },
       (error: unknown) => {
         if (!(isNoviError(error) && error.code === "conflict")) throw error;
@@ -760,25 +787,25 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           "conflict",
           t("Someone else saved this question just now. Try again."),
         );
-        return new Promise<Renamed>((resolve, reject) => {
+        return new Promise<TextSaved>((resolve, reject) => {
           void askAboutTheirs(
             from,
-            ["name"],
+            [part],
             {
               at: "page",
               keepMine: async (theirs) => {
-                keepRename(keep, id, { name, from: theirs.revision });
-                await renameFrom(theirs.revision, name);
+                keepText(keep, id, part, { text, from: theirs.revision });
+                await textFrom(theirs.revision, part, text);
                 forget();
-                resolve("renamed");
+                resolve("saved");
               },
               takeTheirs: (theirs) => {
                 forget();
-                resolve({ theirs: theirs.name });
+                resolve({ theirs: textOf(theirs, part) });
               },
               putAside: () => reject(refused),
             },
-            name,
+            { part, text },
           ).then((asked) => {
             if (!asked) reject(refused);
           });
@@ -908,6 +935,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       icon: <HistoryIcon aria-hidden />,
       onSelect: () => setDialog("history"),
     });
+  if (question?.actions.rename && !question.description) {
+    moreEntries.push({
+      label: t("Add a description"),
+      icon: <Text aria-hidden />,
+      onSelect: () => setDescribing("asked"),
+    });
+  }
   if (question?.actions.move || question?.actions.trash) {
     if (moreEntries.length > 0) moreEntries.push({ kind: "separator" });
     if (question.actions.move) {
@@ -1144,14 +1178,23 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                 {question.actions.rename ? (
                   <TitleField
                     question={question}
-                    rename={rename}
-                    resumed={resumedRename}
-                    onDrop={() => keep.remove(keptRenameKey(question.id))}
+                    save={saveText}
+                    resumed={resumed.name}
+                    onDrop={() => keep.remove(keptTextKey(question.id, "name"))}
                   />
                 ) : (
                   <h1 className="question-title">{question.name}</h1>
                 )}
-                {question.description ? (
+                {question.actions.rename && (question.description || describing) ? (
+                  <DescriptionField
+                    question={question}
+                    save={saveText}
+                    resumed={resumed.description}
+                    onDrop={() => keep.remove(keptTextKey(question.id, "description"))}
+                    adding={describing === "asked"}
+                    onEnd={() => setDescribing(null)}
+                  />
+                ) : question.description ? (
                   <p className="question-page__description">{question.description}</p>
                 ) : null}
               </div>

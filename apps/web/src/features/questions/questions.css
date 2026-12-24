@@ -35,6 +35,32 @@
 .question-page__description {
   max-width: 75ch;
   color: var(--ink-2);
+  white-space: pre-line;
+}
+
+/* The design system's text area, drawn as the description it edits, as tall as what it holds. */
+.question-page__titles .question-page__description--field {
+  field-sizing: content;
+  width: calc(100% + 12px);
+  max-width: calc(75ch + 14px);
+  min-height: 0;
+  margin: 0 -6px;
+  padding: 0 6px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--ink-2);
+  resize: none;
+  white-space: pre-wrap;
+}
+
+.question-page__titles .question-page__description--field:hover {
+  border-color: var(--line);
+}
+
+.question-page__titles .question-page__description--field:focus {
+  background: var(--stone-1);
+  border-color: var(--line);
+  color: var(--ink);
 }
 
 .question-page__actions {

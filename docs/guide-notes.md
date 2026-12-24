@@ -60,6 +60,9 @@ the screen they belong to.
 - A new question starts from its data: pick a table to see its rows. Tables
   used recently are listed first.
 - Saved questions can be found, shared, and added to dashboards.
+- A saved question's name and description are changed where they are read:
+  leaving the text saves it, and Escape puts it back. **Add a
+  description** is in its menu while it has none.
 - **View the SQL** shows the statement a question sends to its data source.
   Values are sent apart from the text, as parameters, never written into it.
 - A question written by hand takes variables, `{{name}}`, filled in from

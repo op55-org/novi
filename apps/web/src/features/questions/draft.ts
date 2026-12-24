@@ -227,34 +227,47 @@ export function keptSavedVersion(
   };
 }
 
-/** Where a question's rename, submitted and not saved yet, is kept in the tab. */
-export const keptRenameKey = (questionId: string) => `question-rename.${questionId}`;
+/** The texts of a saved question that are edited in place on its page. */
+export type QuestionText = "name" | "description";
 
-/** A rename submitted and not saved yet: the name, and the revision it was typed on. */
-export interface KeptRename {
-  name: string;
+/** Where a change to one of a question's texts, submitted and not saved yet, is kept in the tab. */
+export const keptTextKey = (questionId: string, part: QuestionText) =>
+  part === "name" ? `question-rename.${questionId}` : `question-description.${questionId}`;
+
+/** A text submitted and not saved yet, and the revision it was typed on; an empty description is none. */
+export interface KeptText {
+  text: string;
   from: number;
 }
 
 /**
- * Keeps a rename the person submitted until it is saved or given up, with
+ * Keeps a text the person submitted until it is saved or given up, with
  * the revision it was typed on, so that a reload sends it again from there
  * and someone else's save in between is asked about, not overwritten.
  */
-export function keepRename(keep: KeptWork, questionId: string, rename: KeptRename): void {
-  keep.put(keptRenameKey(questionId), { version: VERSION_DOCUMENT, ...rename });
+export function keepText(
+  keep: KeptWork,
+  questionId: string,
+  part: QuestionText,
+  { text, from }: KeptText,
+): void {
+  keep.put(keptTextKey(questionId, part), { version: VERSION_DOCUMENT, [part]: text, from });
 }
 
-/** The rename kept for a question, read as outside input; undefined when none is, or it does not read. */
-export function keptRename(keep: KeptWork, questionId: string): KeptRename | undefined {
-  const json = keep.get(keptRenameKey(questionId));
+/** The text kept for a question, read as outside input; undefined when none is, or it does not read. */
+export function keptText(
+  keep: KeptWork,
+  questionId: string,
+  part: QuestionText,
+): KeptText | undefined {
+  const json = keep.get(keptTextKey(questionId, part));
   if (typeof json !== "object" || json === null) return undefined;
-  const { version, name, from } = json as Record<string, unknown>;
-  if (version !== VERSION_DOCUMENT || typeof name !== "string" || name.trim() === "") {
-    return undefined;
-  }
+  const { version, [part]: text, from } = json as Record<string, unknown>;
+  if (version !== VERSION_DOCUMENT || typeof text !== "string") return undefined;
+  // A question is never without a name; one without a description has none.
+  if (part === "name" && text.trim() === "") return undefined;
   if (typeof from !== "number" || !Number.isSafeInteger(from) || from < 1) return undefined;
-  return { name, from };
+  return { text, from };
 }
 
 /** Where the revision of a save waiting for the person's choice is kept in the tab. */

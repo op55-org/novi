@@ -232,7 +232,9 @@ stairs, and Novi turns a cell of a table into a point.
   measure for lists and forms; dashboards and questions use the full width.
 - Every page starts with the same title row: its title, its subject's own
   line under it where it has one (a collection's description, a data
-  source's engine), and its actions at the right.
+  source's engine), and its actions at the right. A saved question's name
+  and description are changed where they are read, by whoever may; where
+  there is no description, its menu offers to add one.
 - Places to go (admin's areas, the kinds of database, a source's tables,
   what was opened recently) are one list in one frame, its rows a table's
   height and inset. Things to act on are a table.
