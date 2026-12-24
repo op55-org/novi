@@ -7,7 +7,7 @@ import type {
 } from "@novi/core";
 import { toRelationInfo } from "@novi/core";
 import { type ResolvedQuery, type ResolveOptions, resolve } from "@novi/query";
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNull, or, type SQL } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { describeField } from "../datasources/field.ts";
 import { inIds } from "../db/arrays.ts";
@@ -57,6 +57,22 @@ function relationOf(
   });
 }
 
+/** A data source's active tables that `which` holds for, and their active fields in order. */
+async function activeTables(db: Executor, datasourceId: string, which: SQL | undefined) {
+  const rows = await db
+    .select()
+    .from(tables)
+    .where(and(eq(tables.datasourceId, datasourceId), eq(tables.active, true), which));
+  if (rows.length === 0) return { rows, fieldRows: [] };
+  const ids = rows.map((row) => row.id);
+  const fieldRows = await db
+    .select()
+    .from(fields)
+    .where(and(inIds(fields.tableId, ids), eq(fields.active, true)))
+    .orderBy(asc(fields.position));
+  return { rows, fieldRows };
+}
+
 /**
  * Active tables of a data source by id, each with its name for people and
  * its relation, without profiles: for work that reads a table's columns
@@ -70,30 +86,7 @@ export async function loadRelations(
   const found = new Map<string, { displayName: string; relation: RelationInfo }>();
   for (let start = 0; start < tableIds.length; start += LOOKUP_CHUNK) {
     const chunk = tableIds.slice(start, start + LOOKUP_CHUNK);
-    const rows = await db
-      .select()
-      .from(tables)
-      .where(
-        and(
-          eq(tables.datasourceId, datasourceId),
-          eq(tables.active, true),
-          inIds(tables.id, chunk),
-        ),
-      );
-    if (rows.length === 0) continue;
-    const fieldRows = await db
-      .select()
-      .from(fields)
-      .where(
-        and(
-          inIds(
-            fields.tableId,
-            rows.map((row) => row.id),
-          ),
-          eq(fields.active, true),
-        ),
-      )
-      .orderBy(asc(fields.position));
+    const { rows, fieldRows } = await activeTables(db, datasourceId, inIds(tables.id, chunk));
     for (const row of rows) {
       found.set(row.id, {
         displayName: row.displayName,
@@ -215,39 +208,18 @@ export class SourceMetadata {
     const missing = [...wanted.values()];
     for (let start = 0; start < missing.length; start += LOOKUP_CHUNK) {
       const chunk = missing.slice(start, start + LOOKUP_CHUNK);
-      const rows = await this.#db
-        .select()
-        .from(tables)
-        .where(
-          and(
-            eq(tables.datasourceId, this.datasourceId),
-            eq(tables.active, true),
-            or(
-              ...chunk.map((ref) =>
-                and(
-                  ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
-                  eq(tables.name, ref.table),
-                ),
-              ),
+      const { rows, fieldRows } = await activeTables(
+        this.#db,
+        this.datasourceId,
+        or(
+          ...chunk.map((ref) =>
+            and(
+              ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
+              eq(tables.name, ref.table),
             ),
           ),
-        );
-      const fieldRows =
-        rows.length === 0
-          ? []
-          : await this.#db
-              .select()
-              .from(fields)
-              .where(
-                and(
-                  inIds(
-                    fields.tableId,
-                    rows.map((row) => row.id),
-                  ),
-                  eq(fields.active, true),
-                ),
-              )
-              .orderBy(asc(fields.position));
+        ),
+      );
       for (const row of rows) {
         const access = await this.#checker.tableAccess(this.datasourceId, {
           tableId: row.id,
