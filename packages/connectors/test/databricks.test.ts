@@ -515,7 +515,7 @@ describe("a Databricks result", () => {
     expect(handle.readAhead()).toEqual({ rows: 0, bytes: 0 });
   });
 
-  it("asks for a link again where the one it has expired or was refused, once", async () => {
+  it("asks for a link again where the one it has expired or was not answered, once", async () => {
     const connection = await connect();
     standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
     // Given with the state, and expired by the time it is used.
@@ -526,6 +526,12 @@ describe("a Databricks result", () => {
     standin.interfere = ({ server, earlier }) =>
       server === "storage" && earlier === 2 ? { status: 403, body: "<Error/>" } : undefined;
     expect((await rowsOf(connection)).rows).toHaveLength(4);
+    // Storage that is too busy is asked again a moment later.
+    const asked = standin.count("GET storage");
+    standin.interfere = ({ server, earlier }) =>
+      server === "storage" && earlier === asked ? { status: 503, body: "<Error/>" } : undefined;
+    expect((await rowsOf(connection)).rows).toHaveLength(4);
+    expect(standin.count("GET storage") - asked).toBe(3);
     standin.interfere = ({ server }) =>
       server === "storage" ? { status: 403, body: "<Error/>" } : undefined;
     const before = standin.count("GET storage");
