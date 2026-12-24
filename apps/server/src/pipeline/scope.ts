@@ -1,4 +1,5 @@
-import type { InstanceSettings, RelationInfo } from "@novi/core";
+import type { InstanceSettings, Query, RelationInfo } from "@novi/core";
+import { requiredMetadata } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -7,21 +8,35 @@ import { ownerDashboards, questionTrash } from "../content/placement.ts";
 import { newerVersion } from "../content/unreadable.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
-import { questions } from "../db/schema.ts";
+import { dataSources, questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
-import { SourceMetadata } from "./metadata.ts";
+import { SourceMetadata, type TableRef } from "./metadata.ts";
+
+/** What resolving a query reads of a data source's row (`QueryScope.source`). */
+const SOURCE_COLUMNS = {
+  id: dataSources.id,
+  name: dataSources.name,
+  engine: dataSources.engine,
+  settingsVersion: dataSources.settingsVersion,
+  metadataGeneration: dataSources.metadataGeneration,
+  grantsRevision: dataSources.grantsRevision,
+};
+
+/** A data source as resolving a query reads it. */
+export type ScopeSource = Pick<typeof dataSources.$inferSelect, keyof typeof SOURCE_COLUMNS>;
 
 /**
  * What one request (or job) has loaded to decide and run queries: the
- * metadata of each data source it touched, the saved questions it read, and
- * whether the subject may see each of them. Everything is loaded at most
- * once per request, so a dashboard's cards and a listing's questions share
- * the work, and nothing outlives the request: a change of grants or content
- * applies to the next one.
+ * data sources it touched with their metadata, the saved questions it
+ * read, and whether the subject may see each of them. Everything is loaded
+ * at most once per request, so a dashboard's cards and a listing's
+ * questions share the work, and nothing outlives the request: a change of
+ * grants or content applies to the next one.
  */
 export class QueryScope {
   readonly db: Executor;
   readonly checker: AccessChecker;
+  readonly #sources = new Map<string, Promise<ScopeSource | undefined>>();
   readonly #metadata = new Map<string, SourceMetadata>();
   readonly #questions = new Map<string, Promise<StoredQuestion | undefined>>();
   readonly #viewable = new Map<string, Promise<boolean>>();
@@ -40,6 +55,41 @@ export class QueryScope {
   /** A private scope may narrow a table before the query library expands all fields. */
   project(_id: string, relation: RelationInfo): RelationInfo {
     return relation;
+  }
+
+  /**
+   * A data source as it was when this scope first asked for it; undefined
+   * when there is none. It says nothing of access: ask the checker.
+   */
+  source(id: string): Promise<ScopeSource | undefined> {
+    let source = this.#sources.get(id);
+    if (!source) {
+      source = this.db
+        .select(SOURCE_COLUMNS)
+        .from(dataSources)
+        .where(eq(dataSources.id, id))
+        .then(([row]) => row);
+      this.#sources.set(id, source);
+    }
+    return source;
+  }
+
+  /**
+   * Loads together the tables that queries about to be decided name, of
+   * each data source, so that deciding them one by one reads no table of
+   * its own but those reached through foreign keys. It decides nothing.
+   */
+  async loadTablesOf(queries: readonly Query[]): Promise<void> {
+    const named = new Map<string, TableRef[]>();
+    const add = (datasourceId: string, refs: readonly TableRef[]) =>
+      named.set(datasourceId, [...(named.get(datasourceId) ?? []), ...refs]);
+    for (const query of queries) {
+      if (query.type !== "structured") continue;
+      const needs = requiredMetadata(query);
+      add(query.datasourceId, needs.tables);
+      for (const other of needs.sources) add(other.datasourceId, other.tables);
+    }
+    for (const [datasourceId, refs] of named) await this.metadata(datasourceId).load(refs);
   }
 
   /** The metadata loaded so far for a data source, with the subject's access to each table. */

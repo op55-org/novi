@@ -173,6 +173,8 @@ export class SourceMetadata {
   readonly #checker: AccessChecker;
   /** By key; null when looked up and not found among the source's active tables. */
   readonly #loaded = new Map<string, LoadedTable | null>();
+  /** Loads on their way, by the key of each table they bring. */
+  readonly #loading = new Map<string, Promise<void>>();
 
   readonly #project: (id: string, relation: RelationInfo) => RelationInfo;
 
@@ -205,14 +207,34 @@ export class SourceMetadata {
       );
   }
 
-  /** Loads the active tables among `refs` that were not looked up before, with their fields. */
+  /**
+   * Loads the active tables among `refs` that were not looked up before,
+   * with their fields. One that another caller's load is bringing is waited
+   * for, not read again; a load that fails fails for all who wait, and what
+   * it was to bring is read again when next asked for.
+   */
   async load(refs: readonly TableRef[]): Promise<void> {
-    const wanted = new Map<string, TableRef>();
+    const missing = new Map<string, TableRef>();
+    const waits = new Set<Promise<void>>();
     for (const ref of refs) {
       const key = tableKey(ref);
-      if (!this.#loaded.has(key)) wanted.set(key, ref);
+      if (this.#loaded.has(key)) continue;
+      const loading = this.#loading.get(key);
+      if (loading) waits.add(loading);
+      else missing.set(key, ref);
     }
-    const missing = [...wanted.values()];
+    if (missing.size > 0) {
+      const loading = this.#read([...missing.values()]).finally(() => {
+        for (const key of missing.keys()) this.#loading.delete(key);
+      });
+      for (const key of missing.keys()) this.#loading.set(key, loading);
+      waits.add(loading);
+    }
+    await Promise.all(waits);
+  }
+
+  /** Reads tables not looked up yet, each named once, a chunk at a time. */
+  async #read(missing: readonly TableRef[]): Promise<void> {
     for (let start = 0; start < missing.length; start += LOOKUP_CHUNK) {
       const chunk = missing.slice(start, start + LOOKUP_CHUNK);
       const rows = await this.#db

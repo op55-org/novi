@@ -1,4 +1,4 @@
-import { type Item, querySchema } from "@novi/core";
+import { type Item, type Query, querySchema } from "@novi/core";
 import { and, desc, eq, isNotNull, isNull, type SQL, sql } from "drizzle-orm";
 import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -15,6 +15,7 @@ import {
   readKeyed,
 } from "../db/pages.ts";
 import { collections, dashboards, questions, recentViews } from "../db/schema.ts";
+import { scopeFor } from "../pipeline/scope.ts";
 import type { Services } from "../services.ts";
 import { collectionFacts, dashboardFacts, ownerDashboards, questionFacts } from "./placement.ts";
 import { noteLeftOut } from "./unreadable.ts";
@@ -192,6 +193,7 @@ async function visibleEntries(
       },
     });
   }
+  const placed: { row: ListedQuestionRow; facts: ContentFacts; query: Query }[] = [];
   for (const row of questionRows) {
     const owner = row.dashboardId ? owners.get(row.dashboardId) : null;
     const facts = await questionFacts(checker, row, owner);
@@ -201,7 +203,14 @@ async function visibleEntries(
       noteLeftOut(services.logger, "question", row.id);
       continue;
     }
-    if (!canSeeData(await queryAccess(services, checker, query.data))) continue;
+    placed.push({ row, facts, query: query.data });
+  }
+  // Administrators' access reads no table (`queryAccess`).
+  if (!checker.isAdmin) {
+    await scopeFor(services, checker).loadTablesOf(placed.map((each) => each.query));
+  }
+  for (const { row, facts, query } of placed) {
+    if (!canSeeData(await queryAccess(services, checker, query))) continue;
     items.push({
       facts,
       item: {
