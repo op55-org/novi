@@ -176,10 +176,9 @@ function itemValues(
     seen.add(value.column);
     out.push(value);
   };
-  // A grouping's value at a row of the mark's table: a time drawn by a
-  // coarser unit than its column's, where that period starts.
-  const placeOf = (name: string, row: number) => {
-    const value = readField(mark.table, name, row);
+  // A grouping's value as it is drawn: a time drawn by a coarser unit than
+  // its column's is that whole period.
+  const placeOf = (name: string, value: string | number | null) => {
     const unit = mark.drawnBy?.[name];
     return unit !== undefined && typeof value === "number"
       ? startOf(value, unit, result.timeZone)
@@ -189,7 +188,7 @@ function itemValues(
     const unit = mark.drawnBy?.[column.name];
     return fromValue(
       unit === undefined ? column : { ...column, unit },
-      exactly(result, column, fromKey(value)),
+      exactly(result, column, fromKey(placeOf(column.name, value))),
       result.timeZone,
     );
   };
@@ -200,7 +199,7 @@ function itemValues(
     if (column) {
       add(
         "value" in group
-          ? fromValue(column, exactly(result, column, fromKey(group.value)), result.timeZone)
+          ? standsFor(column, group.value)
           : fromGroup(group, column, result.timeZone),
       );
     }
@@ -222,8 +221,9 @@ function itemValues(
     // Keep only dimensions common to all of them.
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      const value = placeOf(name, positions[0] ?? 0);
-      if (column && positions.every((at) => Object.is(placeOf(name, at), value))) {
+      const at = (row: number) => placeOf(name, readField(mark.table, name, row));
+      const value = at(positions[0] ?? 0);
+      if (column && positions.every((row) => Object.is(at(row), value))) {
         add(standsFor(column, value));
       }
     }
@@ -231,7 +231,7 @@ function itemValues(
   if (row !== undefined) {
     for (const name of mark.dimensions) {
       const column = columnNamed(result.columns, name);
-      if (column) add(standsFor(column, placeOf(name, row)));
+      if (column) add(standsFor(column, readField(mark.table, name, row)));
     }
     const members = mark.members?.[row];
     if (mark.filled?.[row] || (members && members.length !== 1)) return out;

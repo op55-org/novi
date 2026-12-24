@@ -127,6 +127,10 @@ describe("clickedValues", () => {
     ]);
     const several = itemClick(mark.table, { markId: "line", groups: [], positions: [24, 30, 46] });
     expect(clickedValues(several, { result, drawing })).toEqual([range]);
+    // A group Herceg names by one of its hours is the day too.
+    const group = { field: "hour", value: day + 5 * 3_600_000, time: true };
+    const grouped = itemClick(mark.table, { markId: "line", groups: [group], positions: [] });
+    expect(clickedValues(grouped, { result, drawing })).toEqual([range]);
     // Hours of two days share no day.
     const across = itemClick(mark.table, { markId: "line", groups: [], positions: [23, 24] });
     expect(clickedValues(across, { result, drawing })).toEqual([]);
