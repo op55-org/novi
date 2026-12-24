@@ -471,6 +471,13 @@ When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still
 be typed in each case.
 
+A number field takes a plain number: digits, a point, a sign, an
+exponent, and no more digits than can be kept. Any other entry changes
+nothing, `600K`, `$600,000`, and `1 000` included: what was there before
+the edit stands, not the part of the entry that is a number, and a few
+words under the field name what was typed. Escape drops the edit and
+leaves open what the field is in; the next closes it.
+
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen
 from before the refusal is out of date and cannot be used.

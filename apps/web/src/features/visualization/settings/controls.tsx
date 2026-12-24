@@ -116,6 +116,7 @@ export function NumberSetting({
           min={control.min}
           max={control.max}
           integer={control.integer}
+          hold={context.hold}
           placeholder={placeholder ?? translated(control.placeholder) ?? t("Automatic")}
           // Emptied: back to automatic.
           onValueChange={(next) => (next === null ? context.reset(path) : context.set(path, next))}
@@ -638,6 +639,7 @@ export function BandsSetting({
                 size="compact"
                 aria-label={t("Band {number} ends at", { number: index + 1 })}
                 value={band.to}
+                hold={context.hold}
                 onValueChange={(to) =>
                   write(bands.map((other, at) => (at === index ? { ...other, to } : other)))
                 }

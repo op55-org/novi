@@ -1,6 +1,16 @@
 import "./input.css";
-import { type InputHTMLAttributes, type KeyboardEvent, type Ref, useEffect, useState } from "react";
-import { locale } from "../i18n/index.ts";
+import { numberLiteral } from "@novi/query";
+import {
+  type InputHTMLAttributes,
+  type KeyboardEvent,
+  type Ref,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { locale, t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 
@@ -10,8 +20,24 @@ export interface NumberFieldProps
     "value" | "defaultValue" | "onChange" | "type" | "min" | "max" | "step" | "size"
   > {
   value: number | null;
-  /** Called with each number typed, or null when the field is emptied. */
+  /**
+   * Called with each number typed, or null when the field is emptied; with
+   * the value from before the edit once what is typed is no number, or is
+   * dropped.
+   */
   onValueChange: (value: number | null) => void;
+  /**
+   * Called as an edit begins. What it returns puts back all that was there
+   * before the edit, in place of `onValueChange` with the value alone: for
+   * a page that holds more than the number, such as whether it was chosen.
+   */
+  hold?: () => () => void;
+  /**
+   * Gives a number once it is finished (Enter, leaving the field, an arrow
+   * key), and none typed on the way to it: for a page that saves what it
+   * is given.
+   */
+  finished?: boolean;
   min?: number;
   max?: number;
   /** What the arrow keys add or take away. */
@@ -25,25 +51,66 @@ export interface NumberFieldProps
 
 const write = (value: number | null) => (value === null ? "" : String(value));
 
-/** Reads what was typed: a number, null for nothing, or undefined for text that is not a number yet. */
-function read(text: string, integer: boolean): number | null | undefined {
-  const trimmed = text.trim().replace(/\s/g, "");
-  if (trimmed === "") return null;
-  const pattern = integer ? /^[-+]?\d+$/ : /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
-  if (!pattern.test(trimmed)) return undefined;
-  const value = Number(trimmed);
-  return Number.isFinite(value) ? value : undefined;
+/** What is typed, read whole: a number, null for nothing, or why it is no number. */
+type Entry = { value: number | null } | { problem: Problem };
+
+/** `unfinished` is a number's beginning ("-", "1e"); `digits`, more of them than a double holds. */
+type Problem = "unfinished" | "number" | "whole" | "digits";
+
+const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
+const BEGINNING = /^[-+]?(\.?|(\d+\.?\d*|\.\d+)e[-+]?)$/i;
+
+function read(text: string, integer: boolean): Entry {
+  const typed = text.trim();
+  if (typed === "") return { value: null };
+  if (!NUMBER.test(typed)) return { problem: BEGINNING.test(typed) ? "unfinished" : "number" };
+  const value = Number(typed);
+  if (!holds(value, typed)) return { problem: "digits" };
+  if (integer && !Number.isInteger(value)) return { problem: "whole" };
+  return { value };
+}
+
+/** Whether a number is the one written, digit for digit: a double holds any 15. */
+function holds(value: number, typed: string): boolean {
+  const [mantissa = ""] = typed.toLowerCase().split("e");
+  const digits = mantissa.replace(/[-+.]/g, "").replace(/^0+|0+$/g, "");
+  if (!Number.isFinite(value) || (value === 0 && digits !== "")) return false;
+  if (digits.length <= 15) return true;
+  const exact = mantissa.length === typed.length ? numberLiteral(typed) : undefined;
+  return exact !== undefined && exact.as === undefined;
+}
+
+/** Why an entry was not taken, naming it. */
+function problemText(problem: Problem, entry: string): string {
+  const typed = entry.trim();
+  const text = typed.length > 24 ? `${typed.slice(0, 24)}…` : typed;
+  if (problem === "whole") return t("“{text}” is not a whole number.", { text });
+  if (problem === "digits") return t("“{text}” has too many digits to keep.", { text });
+  return t("“{text}” is not a plain number.", { text });
+}
+
+/** What is being typed over a value. */
+interface Edit {
+  text: string;
+  /** The value before it, which stands unless the text is a number. */
+  from: number | null;
+  /** Whether the page was given another value since. */
+  given: boolean;
 }
 
 /**
- * A number. The text typed is kept as it is while it is being written
- * ("-", "1."), reported whenever it reads as a number, and put back to the
- * last number when the field is left holding something else. Arrow keys
- * step it within its bounds.
+ * A number, typed plainly: digits, a point, a sign, an exponent, and no
+ * unit, currency, or mark between thousands, whose meaning depends on who
+ * types it. An entry is taken whole or not at all: while it reads as a
+ * number the page is given it, and one that does not leaves the value from
+ * before the edit, with a few words saying so. Escape drops the edit. Arrow
+ * keys step the value within its bounds.
  */
 export function NumberField({
   value,
   onValueChange,
+  hold,
+  finished = false,
   min,
   max,
   step = 1,
@@ -55,60 +122,151 @@ export function NumberField({
   onKeyDown,
   ...rest
 }: NumberFieldProps) {
+  const [edit, setEdit] = useState<Edit | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const problemId = useId();
   const field = useFieldControl({
     id: rest.id,
-    "aria-describedby": rest["aria-describedby"],
-    invalid,
+    "aria-describedby":
+      [problem === null ? null : problemId, rest["aria-describedby"]].filter(Boolean).join(" ") ||
+      undefined,
+    invalid: invalid || (problem !== null && edit !== null),
     required: rest.required,
   });
-  const [text, setText] = useState(() => write(value));
+  const box = useRef<HTMLDivElement>(null);
+  const putBack = useRef<(() => void) | null>(null);
 
-  // Follow the value when it changes from outside (a reset, a default).
+  // A value changed from outside (a reset, a default) ends the edit. What the page made of a
+  // value this field gave it does not: it comes with the field's own change.
+  const seen = useRef(value);
+  const answering = useRef(false);
+  useLayoutEffect(() => {
+    const answered = answering.current;
+    answering.current = false;
+    if (seen.current === value) return;
+    seen.current = value;
+    if (answered) return;
+    const entry = edit === null ? null : read(edit.text, integer);
+    if (entry !== null && "value" in entry && entry.value === value) return;
+    setEdit(null);
+    setProblem(null);
+  });
+
+  // While there is an edit to drop, Escape drops it and leaves open the popover or dialog around
+  // the field. That hears Escape on the document as it goes down to the field, so the window,
+  // which hears it first, marks it as handled.
+  const editing = edit !== null;
   useEffect(() => {
-    setText((current) => (read(current, integer) === value ? current : write(value)));
-  }, [value, integer]);
+    if (!editing) return;
+    const keep = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape" || !(event.target instanceof Node)) return;
+      if (box.current?.contains(event.target)) event.preventDefault();
+    };
+    window.addEventListener("keydown", keep, { capture: true });
+    return () => window.removeEventListener("keydown", keep, { capture: true });
+  }, [editing]);
+
+  const give = (next: number | null) => {
+    answering.current = true;
+    onValueChange(next);
+  };
+
+  /** Puts back what was there before the edit, where the page was given anything since. */
+  const restore = (from: Edit) => {
+    if (!from.given) return;
+    if (putBack.current === null) return give(from.from);
+    answering.current = true;
+    putBack.current();
+  };
+
+  const changeTo = (text: string) => {
+    if (edit === null) putBack.current = hold?.() ?? null;
+    const before = edit ?? { text, from: value, given: false };
+    const entry = read(text, integer);
+    if ("value" in entry) {
+      if (!finished) give(entry.value);
+      setProblem(null);
+      setEdit({ text, from: before.from, given: !finished });
+      return;
+    }
+    restore(before);
+    setProblem(entry.problem === "unfinished" ? null : problemText(entry.problem, text));
+    setEdit({ text, from: before.from, given: false });
+  };
+
+  /** Ends an edit that is a number, or says why it is none; false for one that is none. */
+  const finish = (): boolean => {
+    if (edit === null) return true;
+    const entry = read(edit.text, integer);
+    if ("problem" in entry) {
+      setProblem(problemText(entry.problem, edit.text));
+      return false;
+    }
+    if (finished && entry.value !== edit.from) give(entry.value);
+    setEdit(null);
+    return true;
+  };
 
   const clamp = (n: number) =>
     Math.min(max ?? Number.POSITIVE_INFINITY, Math.max(min ?? Number.NEGATIVE_INFINITY, n));
 
-  const stepBy = (direction: 1 | -1, event: KeyboardEvent<HTMLInputElement>) => {
-    event.preventDefault();
-    const base = value ?? (direction === 1 ? (min ?? 0) - step : (max ?? 0) + step);
-    const next = clamp(Number((base + direction * step).toFixed(10)));
-    setText(write(next));
-    onValueChange(next);
+  const stepBy = (direction: 1 | -1) => {
+    const entry = edit === null ? null : read(edit.text, integer);
+    const at = entry !== null && "value" in entry ? entry.value : value;
+    const base = at ?? (direction === 1 ? (min ?? 0) - step : (max ?? 0) + step);
+    give(clamp(Number((base + direction * step).toFixed(10))));
+    setProblem(null);
+    setEdit(null);
+  };
+
+  const press = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape" && edit !== null && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      event.stopPropagation();
+      restore(edit);
+      setProblem(null);
+      setEdit(null);
+      return;
+    }
+    onKeyDown?.(event);
+    if (event.defaultPrevented || rest.readOnly || rest.disabled) return;
+    if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+      event.preventDefault();
+      stepBy(event.key === "ArrowUp" ? 1 : -1);
+    } else if (event.key === "Enter" && !finish()) {
+      // The form around the field would be sent with the value the entry did not change.
+      event.preventDefault();
+    }
   };
 
   return (
-    <input
-      {...rest}
-      {...field}
-      type="text"
-      inputMode={integer ? "numeric" : "decimal"}
-      autoComplete="off"
-      role="spinbutton"
-      aria-valuenow={value ?? undefined}
-      aria-valuemin={min}
-      aria-valuemax={max}
-      className={cx("ui-input", className)}
-      data-size={size}
-      value={text}
-      onChange={(event) => {
-        setText(event.target.value);
-        const next = read(event.target.value, integer);
-        if (next !== undefined) onValueChange(next);
-      }}
-      onKeyDown={(event) => {
-        onKeyDown?.(event);
-        if (event.defaultPrevented || rest.readOnly || rest.disabled) return;
-        if (event.key === "ArrowUp") stepBy(1, event);
-        else if (event.key === "ArrowDown") stepBy(-1, event);
-      }}
-      onBlur={(event) => {
-        if (read(text, integer) === undefined) setText(write(value));
-        onBlur?.(event);
-      }}
-      lang={locale()}
-    />
+    <div className="ui-number" ref={box}>
+      <input
+        {...rest}
+        {...field}
+        type="text"
+        inputMode={integer ? "numeric" : "decimal"}
+        autoComplete="off"
+        role="spinbutton"
+        aria-valuenow={value ?? undefined}
+        aria-valuemin={min}
+        aria-valuemax={max}
+        className={cx("ui-input", className)}
+        data-size={size}
+        value={edit?.text ?? write(value)}
+        onChange={(event) => changeTo(event.target.value)}
+        onKeyDown={press}
+        onBlur={(event) => {
+          if (!finish()) setEdit(null);
+          onBlur?.(event);
+        }}
+        lang={locale()}
+      />
+      {problem === null ? null : (
+        <p className="ui-number__problem" id={problemId} role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
   );
 }

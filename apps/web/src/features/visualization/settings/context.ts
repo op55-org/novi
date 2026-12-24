@@ -27,6 +27,8 @@ export interface PanelContext {
   series: readonly SeriesInfo[];
   set: (path: SettingPath, value: Json) => void;
   reset: (path: SettingPath) => void;
+  /** Holds the settings as they are; what it returns puts them back, whatever was set since. */
+  hold: () => () => void;
 }
 
 /** The value at a path of resolved settings (plain objects), or undefined. */
