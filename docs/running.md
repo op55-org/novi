@@ -1732,8 +1732,9 @@ Then:
   do a directory's **Identified by** and a proxy's header with the
   person's name. For another one, add a new provider and connect people
   there (joining by verified address does it at their first sign-in).
-- **Changing where a directory is, or how the connection to it is
-  protected**, asks for the password of Novi's account again.
+- **Changing where a stored secret goes asks for it again**: the client
+  secret when the issuer changes, the password of Novi's account when a
+  directory's server, port, security, or CA certificate does.
 - An address the provider gave **unverified** is shown so on the People
   screen. It is a label, not the account's: an invitation for that
   address, or someone signing in with it verified, gets an account of

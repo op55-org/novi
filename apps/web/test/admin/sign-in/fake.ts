@@ -88,6 +88,7 @@ const IDENTIFYING: Record<string, readonly string[]> = {
 
 /** The settings that say where a kind's secrets go, by kind (its `resetOn`). */
 const RESETTING: Record<string, readonly string[]> = {
+  oidc: ["issuer"],
   ldap: ["host", "port", "security", "caCertificate"],
 };
 
@@ -532,10 +533,8 @@ export class FakeSignInNovi {
     // Checked first, then done whole, as one transaction is.
     const next = structuredClone(provider);
     if (input.settings !== undefined) {
-      const refused = this.takeSettings(next, input.settings);
-      if (refused) return refused;
       const identifying = IDENTIFYING[provider.type] ?? [];
-      const changed = changedAmong(identifying, provider.settings, next.settings);
+      const changed = changedAmong(identifying, provider.settings, input.settings);
       if (changed.length > 0 && provider.people > 0) {
         return refuse(
           409,
@@ -544,6 +543,8 @@ export class FakeSignInNovi {
           { field: changed[0] ?? "settings" },
         );
       }
+      const refused = this.takeSettings(next, input.settings);
+      if (refused) return refused;
     }
     if (input.sessionHours !== undefined) next.sessionHours = input.sessionHours;
     if (input.name !== undefined) next.name = input.name;

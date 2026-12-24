@@ -5552,12 +5552,13 @@ secret, and the scopes, `openid email profile` by default), and, for one
 that sends people away, the callback address to register there,
 `<site>/auth/<slug>/callback`, which is shown first. Secrets are sealed
 with the installation's key, never sent back, and kept when a change
-leaves them out; where a kind says which settings decide where its secrets
-go (`resetOn`), a change to one of them asks for the stored secret again,
-saving and checking alike, so no one can have it sent somewhere it was not
-entered for. A provider starts turned off; turning it on and off is apart
-from saving its settings, and refused with what to do where this server
-cannot use it (`cannotUse`).
+leaves them out; a change to a setting that decides where a secret goes
+(the kind's `resetOn`: OpenID Connect's issuer, a directory's server and
+how it is reached) asks for the stored secret again, saving and checking
+alike, so no one can have it sent somewhere it was not entered for. A
+provider starts turned off; turning it on and off is apart from saving its
+settings, and refused with what to do where this server cannot use it
+(`cannotUse`).
 
 An OpenID Connect sign-in is the authorization code flow with PKCE
 (`S256`), state, and nonce; the client is confidential
@@ -6651,7 +6652,8 @@ logged by its kind alone.
 | A directory that takes an empty password | An empty password, and one a directory could take for empty, refused before anything is asked; an entry without a name signs no one in. |
 | Learning who has an account in a directory | One answer for nobody, two people, and a wrong password, from the same questions asked, at whole seconds. |
 | Guessing at a directory, or locking people out of it, through Novi | The limits passwords have, and a few wrong passwords in a row for one person, by the directory's own id for them ([Limits](#limits)). |
-| Passwords on their way to a directory | TLS from the start or StartTLS, checked before anything is sent; unencrypted only by an administrator's choice; a stored password asked for again when the address it goes to changes. |
+| Passwords on their way to a directory | TLS from the start or StartTLS, checked before anything is sent; unencrypted only by an administrator's choice. |
+| Sending a stored provider secret somewhere else | A changed issuer, or a changed directory server, port, security, or certificate, asks for the secret again before it is used. |
 | Someone writing a trusted proxy's header themselves | Believed from the addresses in `NOVI_TRUSTED_PROXIES` alone, sent once, holding one name; read again at every request of the session; never in place of a token. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |

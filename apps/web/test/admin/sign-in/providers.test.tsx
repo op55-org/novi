@@ -262,6 +262,27 @@ describe("a provider's page", () => {
     });
   });
 
+  it("asks for the secret again when the issuer changes, and saves with the one typed", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const acme = api.addProvider({ name: "Acme" });
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: /^Issuer/ }), "/other");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect((await screen.findAllByText("Enter the clientSecret again.")).length).toBeGreaterThan(0);
+    expect(api.providers.get(acme.id)?.settings.issuer).toBe("https://login.example.com");
+
+    await user.click(screen.getByRole("button", { name: "Replace Client secret" }));
+    await user.type(screen.getByLabelText(/^Client secret/), "for the other issuer");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.providers.get(acme.id)?.settings.issuer).toBe("https://login.example.com/other"),
+    );
+    expect(patches(api).at(-1)?.body).toMatchObject({
+      settings: { clientSecret: "for the other issuer" },
+    });
+  });
+
   it("meets someone else's save with the revision it started from, and keeps mine on top", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();

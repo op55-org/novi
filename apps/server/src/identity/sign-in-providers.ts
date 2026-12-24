@@ -299,18 +299,22 @@ const savedOf = (services: Pick<Services, "secrets">, row: ProviderRow): Saved =
 const sameValue = (a: FormValue[string] | undefined, b: FormValue[string] | undefined) =>
   JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
+/** A form as read: what will be saved, and the stored secrets it leaves alone, by key. */
+interface ReadForm extends Saved {
+  kept: readonly string[];
+}
+
 /**
  * The form's value, checked by the form and the kind, with the secrets it
- * will have: those given, and the stored ones it leaves alone. A stored
- * one is not taken along when the settings that say where it is sent
- * change (the kind's `resetOn`): it is asked for again.
+ * will have: those given, and the stored ones it leaves alone. Before it
+ * is used, `assertSecretsStay` says whether those may go along.
  */
 async function readForm(
   services: Services,
   implementation: ConfiguredProvider,
   value: FormValue,
   saved: Saved = { settings: {}, secrets: {} },
-): Promise<Saved> {
+): Promise<ReadForm> {
   checkFormValue(implementation.form, value, new Set(Object.keys(saved.secrets)));
   const split = splitSecrets(implementation.form, value);
   const secrets = { ...saved.secrets };
@@ -319,20 +323,30 @@ async function readForm(
     else secrets[key] = secret;
   }
   const settings = await implementation.normalize(services, split.settings, secrets);
-  const moved = implementation.resetOn?.find(
-    (key) => !sameValue(settings[key], saved.settings[key]),
-  );
-  const kept = Object.keys(saved.secrets).find(
+  const kept = Object.keys(saved.secrets).filter(
     (key) => secrets[key] !== undefined && split.secrets[key] === undefined,
   );
-  if (moved !== undefined && kept !== undefined) {
-    throw new NoviError(
-      "invalid-request",
-      `The ${labelOf(implementation, moved)} changed. Enter the ${labelOf(implementation, kept)} again, so it goes only where you mean it to.`,
-      { details: { field: kept } },
-    );
-  }
-  return { settings, secrets };
+  return { settings, secrets, kept };
+}
+
+/**
+ * Refuses a form that would send a stored secret somewhere it was not
+ * entered for: one that changes the settings that say where secrets go
+ * (the kind's `resetOn`) and leaves one alone. It is asked for again.
+ */
+function assertSecretsStay(
+  implementation: ConfiguredProvider,
+  from: FormValue,
+  form: ReadForm,
+): void {
+  const moved = implementation.resetOn?.find((key) => !sameValue(form.settings[key], from[key]));
+  const [kept] = form.kept;
+  if (moved === undefined || kept === undefined) return;
+  throw new NoviError(
+    "invalid-request",
+    `The ${labelOf(implementation, moved)} changed. Enter the ${labelOf(implementation, kept)} again, so it goes only where you mean it to.`,
+    { details: { field: kept } },
+  );
 }
 
 const slugTaken = () =>
@@ -426,7 +440,11 @@ export async function updateProvider(
         `Someone changed ${current.name} while you were editing. Reload it and make your changes again.`,
       );
     }
-    if (form !== null) await assertSubjectsKept(tx, implementation, current, form.settings);
+    if (form !== null) {
+      // First, since a secret entered again would not let that change through.
+      await assertSubjectsKept(tx, implementation, current, form.settings);
+      assertSecretsStay(implementation, current.settings, form);
+    }
     if (changes.groupMappings !== undefined) {
       await checkGroupMappings(tx, changes.groupMappings);
       // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
@@ -780,9 +798,10 @@ export async function checkProvider(
     }
     saved = savedOf(services, row);
   }
-  let form: Saved;
+  let form: ReadForm;
   try {
     form = await readForm(services, implementation, input.settings, saved);
+    if (saved) assertSecretsStay(implementation, saved.settings, form);
   } catch (error) {
     if (isNoviError(error) && error.code === "invalid-request") {
       return { ok: false, problem: error.message };
