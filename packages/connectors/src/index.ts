@@ -50,13 +50,16 @@ export {
   type OutboundProblem,
   type OutboundRules,
   type OutboundSend,
+  type OutboundStream,
   type OutboundTarget,
+  openOutbound,
   outboundCause,
   outboundSocket,
   parseLoopbackPlaces,
   prepareOutbound,
   SERVICE_CALLER,
   SIGN_IN_CALLER,
+  STORAGE_CALLER,
   sendOutbound,
 } from "./outbound.ts";
 export { createSampleDatabase, type SampleDatabaseOptions } from "./sample/sample.ts";
