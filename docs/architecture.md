@@ -6120,13 +6120,13 @@ end on every server for as long as a zone edit takes.
 
 A zone edit locks schedules in the order of their ids, 500 at a time, in
 the transaction that saves the setting, and keeps them locked until it
-commits. A shared advisory
-lock on creation keeps an insert from missing a zone edit. A sweep that
-finds a zone saved without its schedules uses the setting's stored
-timestamp and the same locked update. A sending frees its deduplication
-key in the transaction that records its end, so the next one can be
-queued before the job itself is marked done. The [running guide](running.md#email-and-subscriptions)
-describes missed times and limits.
+commits. A shared advisory lock on creation keeps an insert from missing
+a zone edit. A sweep that finds a zone saved without its schedules uses
+the setting's stored timestamp and the same locked update. A sending
+frees its deduplication key in the transaction that records its end, so
+the next one can be queued before the job itself is marked done. The
+[running guide](running.md#email-and-subscriptions) describes missed
+times, limits and what a zone edit costs.
 
 The worker checks the job attempt and unexpired lease on the database
 clock under a shared lock before recording a handoff and again before
@@ -6140,10 +6140,10 @@ takeover reads for itself. No database lock spans the relay exchange.
 
 Each preparation of a copy takes its place in the minute before reading.
 Whatever ends it before its handoff is committed gives the place back. A
-preparation can end without settling its reader in two ways: what was read is
-no longer what holds, or the database gave up the handoff for other work
-four times over (`db/transactions.ts`). Either way the message is
-discarded, the rest of the audience goes first, and the reader's report
+preparation can end without settling its reader in two ways: what was
+read is no longer what holds, or the database gave up the handoff for
+other work four times over (`db/transactions.ts`). Either way the message
+is discarded, the rest of the audience goes first, and the reader's report
 is prepared afresh, three times at most. After that the reader is
 counted as `changed` or `busy`. Neither is a denial, a fault of the item
 or a failed delivery, and neither moves the count that pauses a

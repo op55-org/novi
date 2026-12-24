@@ -1802,8 +1802,9 @@ or stagger reports.
 An inactive owner or an item in the trash or gone pauses delivery until
 the cause ends. Five consecutive sendings that reach nobody because of
 a broken definition, a failed query or chart, an audience over the
-limit, a delivery fault or a timeout pause the subscription. Follow the advice beside the result and
-choose **Resume**. An unanswered handoff can count even if it arrived.
+limit, a delivery fault or a timeout pause the subscription. Follow the
+advice beside the result and choose **Resume**. An unanswered handoff can
+count even if it arrived.
 
 Account shows an owner the totals and what they can mend. Admin and
 Activity give administrators the whole result:
