@@ -1,7 +1,5 @@
-import { type ChildProcess, spawn } from "node:child_process";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import { createServer as createHttpServer } from "node:http";
-import { type AddressInfo, createServer, type Server } from "node:net";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,6 +26,14 @@ import { builtinEngines } from "../src/engines.ts";
 import { loadVisualizations } from "../src/subscriptions/visualizations.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { Browser } from "./support/browser.ts";
+import {
+  freePort,
+  listening,
+  portOf,
+  type RunningBuild,
+  startBuild,
+  startDesk,
+} from "./support/own-build-run.ts";
 import { runResult } from "./support/sample-world.ts";
 import { ORIGIN, TestClient } from "./support/server.ts";
 import { clientOf } from "./support/sso.ts";
@@ -47,10 +53,6 @@ const BUILD = fileURLToPath(new URL("./support/own-build/", import.meta.url));
 const DESK_KEY = "the desk's own key";
 const PAGER_KEY = "the pager's own key";
 
-const portOf = (server: Server) => (server.address() as AddressInfo).port;
-const listening = (server: Server) =>
-  new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-
 /** The pager gateway's stand-in: keeps each page it is sent. */
 const pages: Record<string, string>[] = [];
 const gateway = createServer((socket) => {
@@ -64,73 +66,25 @@ const gateway = createServer((socket) => {
   });
 });
 
-/** The badge desk's stand-in: whoever comes to it shows the one badge it knows. */
-const slips = new Map<string, string>();
-const desk = createHttpServer((request, response) => {
-  const { pathname, searchParams } = new URL(request.url ?? "/", "http://desk");
-  if (pathname === "/show") {
-    const slip = `slip-${slips.size + 1}`;
-    slips.set(slip, searchParams.get("state") ?? "");
-    const back = new URL(searchParams.get("back") ?? "");
-    back.searchParams.set("state", searchParams.get("state") ?? "");
-    back.searchParams.set("slip", slip);
-    response.writeHead(302, { location: back.href }).end();
-  } else if (pathname === "/badge" && request.headers["x-desk-key"] === DESK_KEY) {
-    const badge = { number: "0042", name: "Bea Badge", email: "bea@example.com", checked: true };
-    const state = slips.get(searchParams.get("slip") ?? "");
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ ...badge, state }));
-  } else response.writeHead(pathname === "/open" ? 204 : 403).end();
-});
-
 /** The build's own process, as test clients reach it: requests for the site go to its port. */
-let build: { process: ChildProcess; log: () => string; novi: Pick<NoviApp, "app"> };
+let build: RunningBuild & { novi: Pick<NoviApp, "app"> };
+let desk: Awaited<ReturnType<typeof startDesk>>;
 let admin: TestClient;
 let source: string;
 let dataDir: string;
 const agents: Client[] = [];
 
-async function startBuild() {
+async function start() {
   dataDir = await mkdtemp(join(tmpdir(), "novi-own-build-"));
-  const probe = createServer();
-  await listening(probe);
-  const port = portOf(probe);
-  await new Promise((resolve) => probe.close(resolve));
-  const child = spawn(process.execPath, [join(BUILD, "main.ts")], {
-    env: {
-      ...process.env,
-      NOVI_DATABASE_URL: "",
-      NOVI_DATA_DIR: dataDir,
-      NOVI_HOST: "127.0.0.1",
-      NOVI_LOG_LEVEL: "info",
-      NOVI_PORT: String(port),
-      NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
-      NOVI_SITE_URL: ORIGIN,
-    },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  let log = "";
-  for (const stream of [child.stdout, child.stderr]) {
-    stream.on("data", (chunk: Buffer) => {
-      log += chunk.toString("utf8");
-    });
-  }
+  const port = await freePort();
   const request = (input: string | URL, init?: RequestInit) => {
     const { pathname, search } = new URL(String(input), ORIGIN);
     return fetch(`http://127.0.0.1:${port}${pathname}${search}`, { ...init, redirect: "manual" });
   };
   build = {
-    process: child,
-    log: () => log,
+    ...(await startBuild(BUILD, { dataDir, port, siteUrl: ORIGIN })),
     novi: { app: { request } as unknown as NoviApp["app"] },
   };
-  await vi.waitFor(
-    () => {
-      if (child.exitCode !== null) throw new Error(`The build ended: ${log}`);
-      expect(log).toContain("Novi is listening");
-    },
-    { timeout: 60_000, interval: 100 },
-  );
 }
 
 /** The crates sold in the North and the South, cubed sale by sale: the build's functions on its engine. */
@@ -149,13 +103,17 @@ const cratesByRegion = (): StructuredQuery => ({
 });
 
 beforeAll(async () => {
-  await Promise.all([listening(gateway), listening(desk)]);
-  await startBuild();
-  const token = /#token=([\w-]+)/.exec(build.log())?.[1];
-  if (token === undefined) throw new Error(`No setup link was logged: ${build.log()}`);
+  await listening(gateway);
+  desk = await startDesk(DESK_KEY);
+  await start();
   admin = new TestClient(build.novi);
   await admin.ok(authRoutes.setup, {
-    body: { token, email: "admin@example.com", name: "Ada Admin", password: "correct horse" },
+    body: {
+      token: build.token,
+      email: "admin@example.com",
+      name: "Ada Admin",
+      password: "correct horse",
+    },
   });
   const made = await admin.ok(datasourceRoutes.create, {
     body: { name: "Till", engine: "till", settings: {}, access: "none" },
@@ -171,16 +129,9 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const agent of agents) await agent.close();
-  if (build?.process.exitCode === null) {
-    const ended = new Promise((resolve) => build.process.once("exit", resolve));
-    build.process.kill("SIGTERM");
-    const late = setTimeout(() => build.process.kill("SIGKILL"), 15_000);
-    await ended;
-    clearTimeout(late);
-  }
+  await build?.stop();
   gateway.close();
-  desk.closeAllConnections();
-  desk.close();
+  desk?.close();
   await rm(dataDir, { recursive: true, force: true });
 }, 30_000);
 
@@ -195,6 +146,11 @@ describe("a build of Novi with parts of its own", () => {
     const novi = [...imports].filter((name) => /^(@novi\/|\.)/.test(name));
     expect(novi.filter((name) => !/^(@novi\/[a-z]+|\.\/[a-z-]+\.ts)$/.test(name))).toEqual([]);
     expect(novi).toContain("@novi/server");
+  });
+
+  it("gives its web app the functions its server has", async () => {
+    const web = fileURLToPath(new URL("../../web/test/own-build/functions.ts", import.meta.url));
+    expect(await readFile(web, "utf8")).toBe(await readFile(join(BUILD, "functions.ts"), "utf8"));
   });
 
   it("answers a question on its engine, with its functions", async () => {
@@ -349,10 +305,7 @@ describe("a build of Novi with parts of its own", () => {
     );
     expect(refused.message).toBe("Enter the desk's address, starting https://.");
     const provider = await admin.ok(signInProviderRoutes.create, {
-      body: {
-        ...body,
-        settings: { desk: `http://127.0.0.1:${portOf(desk)}`, key: DESK_KEY },
-      },
+      body: { ...body, settings: { desk: desk.address, key: DESK_KEY } },
     });
     expect(JSON.stringify(provider)).not.toContain(DESK_KEY);
     await admin.ok(signInProviderRoutes.setEnabled, {

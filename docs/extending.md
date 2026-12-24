@@ -107,12 +107,12 @@ import "@novi/web/no-eval";
 import { BUILTIN_FUNCTIONS, createFunctionRegistry } from "@novi/query";
 import { createVisualizationRegistry } from "@novi/viz";
 import { startApp } from "@novi/web/app";
-import { cube } from "./functions.ts";
+import { cube, position } from "./functions.ts";
 import visualizations from "./visualizations.ts";
 
 startApp({
   visualizations: createVisualizationRegistry(visualizations),
-  functions: createFunctionRegistry([...BUILTIN_FUNCTIONS, cube]),
+  functions: createFunctionRegistry([...BUILTIN_FUNCTIONS, cube, position]),
 });
 ```
 
@@ -156,7 +156,7 @@ does not know one, a question that calls it has a mistake in it.
 | --- | --- |
 | `apps/server/test/support/own-build/` | A build with one part of each kind, written with nothing but what the packages export |
 | `apps/server/test/own-build.test.ts` | That build started as its operator starts it and used over HTTP: its engine answers a question that calls its functions, its synced source is copied and read, its chart is drawn in a report its channel delivers, its tools are listed and called over MCP, its provider signs someone in, and its web app is served. Holds every block of code in this guide outside the next two sections to the file named over it. |
-| `apps/web/test/own-build/` | The web app of a build, with a chart and a function |
+| `apps/web/test/own-build/` | The web app of a build, with a chart and its functions |
 | `apps/web/test/own-build.test.tsx`, `own-build-pages.test.ts` | Its function offered in formulas, named, and run; its chart drawn in the app and on a public page; the folder built by Vite into pages that keep to the content security policy's rule on scripts |
 
 ## Adding a chart type
