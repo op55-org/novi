@@ -1,20 +1,23 @@
 import { isNoviError } from "@novi/core";
 import { redirect } from "@tanstack/react-router";
 import { authStatusQuery, meQuery } from "../api/index.ts";
+import { arrive } from "../features/auth/arrival.ts";
 import { safeNext } from "../features/auth/next.ts";
 import type { RouterContext } from "./router.tsx";
 
 /**
  * The routing guard. `auth/status` decides between setup, sign-in, and the
- * app; the person is loaded before any page of the app renders, so pages
- * can rely on `useMe()`.
+ * app; where it says that a provider names who the page's requests are
+ * from, the page goes on as them by itself (`arrive`). The person is loaded
+ * before any page of the app renders, so pages can rely on `useMe()`.
  */
 export async function guardSignedIn(
   { queryClient, session }: RouterContext,
   href: string,
 ): Promise<void> {
-  const status = await queryClient.ensureQueryData(authStatusQuery());
-  if (status.setupRequired) throw redirect({ to: "/setup" });
+  const asked = await queryClient.ensureQueryData(authStatusQuery());
+  if (asked.setupRequired) throw redirect({ to: "/setup" });
+  const status = await arrive(queryClient, asked);
   if (!status.signedIn) {
     session.foundNoOne();
     throw redirect({ to: "/auth/sign-in", search: { next: safeNext(href) } });
@@ -35,8 +38,9 @@ export async function guardSignedOut(
   { queryClient, session }: RouterContext,
   next: string | undefined,
 ): Promise<void> {
-  const status = await queryClient.fetchQuery(authStatusQuery());
-  if (status.setupRequired) throw redirect({ to: "/setup" });
+  const asked = await queryClient.fetchQuery(authStatusQuery());
+  if (asked.setupRequired) throw redirect({ to: "/setup" });
+  const status = await arrive(queryClient, asked);
   if (status.signedIn) {
     // Asked before leaving: a session another request does not carry (a proxy that says who is
     // signed in on some requests only) would come back here, and leave again, without end.

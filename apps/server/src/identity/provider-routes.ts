@@ -41,8 +41,8 @@ export function registerProviderRoutes(router: Router, services: Services): void
   router.publicRoute(authRoutes.signInThrough, async ({ params, body, request, c }) =>
     signedInMe(services, c, await signInWithCredentials(services, params.id, body, request)),
   );
-  router.publicRoute(authRoutes.continueThrough, async ({ params, c }) =>
-    signedInMe(services, c, await continueThrough(services, c, params.id)),
+  router.publicRoute(authRoutes.continueThrough, async ({ params, body, c }) =>
+    signedInMe(services, c, await continueThrough(services, c, params.id, body.asked)),
   );
 
   router.route(signInProviderRoutes.kinds, async () => ({ kinds: await listKinds(services) }));

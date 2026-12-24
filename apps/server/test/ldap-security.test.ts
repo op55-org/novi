@@ -611,7 +611,8 @@ describe("who may use it", () => {
     client.call(signInProviderRoutes.tryHere, { params: { id }, body: typed });
   const signIn: Call = (client, id) =>
     client.call(authRoutes.signInThrough, { params: { id }, body: typed });
-  const goOn: Call = (client, id) => client.call(authRoutes.continueThrough, { params: { id } });
+  const goOn: Call = (client, id) =>
+    client.call(authRoutes.continueThrough, { params: { id }, body: { asked: true } });
   const goThere: Call = (client, id) =>
     client.call(authRoutes.startProvider, { params: { id }, body: {} });
 

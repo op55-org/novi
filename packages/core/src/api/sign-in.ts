@@ -28,9 +28,9 @@ import {
  *   `SIGN_IN_FAILURES`.
  * - **credentials**: the sign-in page asks for a name and a password and
  *   sends them to `authRoutes.signInThrough`.
- * - **per-request**: each request says by itself who it is from. The
- *   session begins when a page first asks who is signed in
- *   (`authRoutes.status`).
+ * - **per-request**: each request says by itself who it is from.
+ *   `authRoutes.status` says that this one does, and the page goes on with
+ *   `authRoutes.continueThrough`, which begins the session.
  *
  * What a provider sent is never repeated to anyone.
  */

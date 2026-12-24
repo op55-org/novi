@@ -1,4 +1,4 @@
-import { NoviError, type SignInFailure, type SignInMethod, type TrialAnswer } from "@novi/core";
+import { NoviError, type SignInMethod, type TrialAnswer } from "@novi/core";
 import { and, asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
@@ -11,7 +11,6 @@ import type { Actor, Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
 import {
   clearSignedOutCookie,
-  setSessionCookie,
   setSignedOutCookie,
   signedOutCookieName,
 } from "./cookies.ts";
@@ -27,21 +26,20 @@ import {
   describeTrial,
   notOffered,
   notSetUp,
-  type Refused,
   refusedSignIn,
   signInThrough,
-  toldAs,
 } from "./through.ts";
 
 /**
  * Signing in through a provider that reads each request (a proxy that has
  * already signed people in), for every kind of provider that does so.
  *
- * - A session is still Novi's own. It begins when a page first asks who is
- *   signed in (`GET /auth/status`, the first question of every page), or
- *   when the person asks to go on (`continueThrough`), and nowhere else:
- *   what a request says never stands in for a session on another route, nor
- *   for a token.
+ * - A session is still Novi's own. It begins in one place,
+ *   `continueThrough`, a change like any other: a page of another site
+ *   cannot ask for it. The app asks at once, with nothing to press, when
+ *   its first question (`GET /auth/status`) is answered that the request
+ *   names someone; that answer reads and makes nothing. What a request says
+ *   never stands in for a session on another route, nor for a token.
  * - Every later request of that session is read again (`stillNames`). Once
  *   one does not name the session's person, whether it names someone else,
  *   no one, or did not come from where it may be believed, the session
@@ -114,12 +112,46 @@ async function recognize(
   return null;
 }
 
-/** Signs in whoever a provider says a request is from, by its rules. */
-async function signInRecognized(
+const signedOutHere = (services: Services, c: Context<AppEnv>): boolean =>
+  getCookie(c, signedOutCookieName(services.config.site.secure)) !== undefined;
+
+/**
+ * The provider that says who this request is from, as the sign-in page
+ * offers it; null when none does. It only reads: the page goes on with it
+ * by `continueThrough`, at once unless the person signed out here.
+ */
+export async function arrivingMethod(
   services: Services,
   c: Context<AppEnv>,
-  { row, read }: Recognized,
-): Promise<SignedIn | Refused> {
+): Promise<SignInMethod | null> {
+  const recognized = await recognize(services, c);
+  if (!recognized) return null;
+  const { id, name } = recognized.row;
+  return {
+    id,
+    name,
+    shape: "per-request",
+    ...(signedOutHere(services, c) ? {} : { arriving: true as const }),
+  };
+}
+
+/**
+ * Signs in whoever `providerId` says the request is from, by its rules:
+ * as their page goes on by itself, or because they `asked` to.
+ */
+export async function continueThrough(
+  services: Services,
+  c: Context<AppEnv>,
+  providerId: string,
+  asked: boolean,
+): Promise<SignedIn> {
+  // Read again: they may have signed out, in another tab, since the page asked who is signed in.
+  if (!asked && signedOutHere(services, c)) {
+    throw new NoviError("conflict", "You signed out in this browser. Sign in to go on.");
+  }
+  const recognized = await recognize(services, c, providerId);
+  if (!recognized) throw notOffered();
+  const { row, read } = recognized;
   const request = c.get("request");
   const result =
     read instanceof SignInError
@@ -131,50 +163,7 @@ async function signInRecognized(
       providerId: row.id,
       failure: result.failure,
     });
-  }
-  return result;
-}
-
-/** What a page that asks who is signed in finds, when no session answers. */
-export interface Arrived {
-  /** The session begun, its cookie set; null when none was. */
-  signedIn: SignedIn | null;
-  /** The provider that recognizes the request, offered on the sign-in page. */
-  method: SignInMethod | null;
-  refused: { provider: string; failure: SignInFailure } | null;
-}
-
-/** Begins a session for whoever a provider says the request is from, unless they signed out here. */
-export async function arrive(services: Services, c: Context<AppEnv>): Promise<Arrived> {
-  const nobody: Arrived = { signedIn: null, method: null, refused: null };
-  const recognized = await recognize(services, c);
-  if (!recognized) return nobody;
-  const { row } = recognized;
-  const method: SignInMethod = { id: row.id, name: row.name, shape: "per-request" };
-  if (getCookie(c, signedOutCookieName(services.config.site.secure)) !== undefined) {
-    return { ...nobody, method };
-  }
-  const result = await signInRecognized(services, c, recognized);
-  if ("failure" in result) {
-    return { ...nobody, method, refused: { provider: row.id, failure: toldAs(result) } };
-  }
-  setSessionCookie(c, services, result);
-  return { ...nobody, signedIn: result };
-}
-
-/** Signs in whoever `providerId` says the request is from, because they asked to go on. */
-export async function continueThrough(
-  services: Services,
-  c: Context<AppEnv>,
-  providerId: string,
-): Promise<SignedIn> {
-  const recognized = await recognize(services, c, providerId);
-  if (!recognized) throw notOffered();
-  const result = await signInRecognized(services, c, recognized);
-  if ("failure" in result) {
-    throw recognized.read instanceof SignInError
-      ? notSetUp(recognized.row.name)
-      : refusedSignIn(recognized.row.name, result);
+    throw read instanceof SignInError ? notSetUp(row.name) : refusedSignIn(row.name, result);
   }
   clearSignedOutCookie(c, services.config);
   return result;

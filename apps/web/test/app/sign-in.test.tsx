@@ -447,11 +447,34 @@ describe("a proxy that has signed the person in already", () => {
     return { ...all, door };
   }
 
-  it("never meets the sign-in page", async () => {
-    const { api, bo } = behindProxy();
+  it("never meets the sign-in page: it goes on by itself, once, by a request the server guards", async () => {
+    const { api, bo, door } = behindProxy();
     const tab = openTab(api, "/trash");
     await tab.page().findByRole("heading", { name: "Trash" });
     expect(api.signedIn).toBe(bo.id);
+    expect(api.callsTo("POST", /\/continue$/).map(({ path, body }) => [path, body])).toEqual([
+      [`/api/v1/auth/providers/${door.id}/continue`, { asked: false }],
+    ]);
+  });
+
+  it("goes on from the sign-in page to where they were going", async () => {
+    const { api } = behindProxy();
+    const tab = openTab(api, "/auth/sign-in?next=%2Ftrash");
+    await tab.page().findByRole("heading", { name: "Trash" });
+  });
+
+  it("does not go on by itself after a sign-out the page has not heard of", async () => {
+    const { api } = behindProxy();
+    const held = api.wire.hold("GET", /auth\/status$/);
+    const tab = openTab(api, "/trash");
+    await waitFor(() => expect(held.count()).toBe(1));
+    // Answered before they signed out in another tab, and read after.
+    api.signedOutHere = true;
+    held.end();
+    // Asked again, the server offers it and no longer says to go on: the page only offers it too.
+    await tab.page().findByRole("button", { name: "Continue with Front door" });
+    expect(tab.page().queryByRole("alert")).toBeNull();
+    expect(api.signedIn).toBeNull();
   });
 
   it("stays signed out after signing out, until they go on", async () => {
@@ -466,15 +489,26 @@ describe("a proxy that has signed the person in already", () => {
     await user.click(go);
     await waitFor(() => expect(tab.path()).toBe("/"));
     expect(api.signedIn).toBe(bo.id);
+    expect(api.callsTo("POST", /\/continue$/).map(({ body }) => body)).toEqual([
+      { asked: false },
+      { asked: true },
+    ]);
   });
 
   it("is told why it does not sign them in", async () => {
     const { api } = behindProxy();
-    api.carriedRefused = "not-admitted";
+    const refusal =
+      "Front door knows you, but that does not give you an account here. Ask an administrator to add you, or to connect your account to Front door.";
+    api.carriedRefused = refusal;
     const tab = openTab(api, "/trash");
-    expect((await tab.page().findByRole("alert")).textContent).toBe(
-      "Front door signed you in, but that does not give you an account here. Ask an administrator to add you, or to connect your account to Front door.",
-    );
+    expect((await tab.page().findByRole("alert")).textContent).toBe(refusal);
+    // Asked once: the refusal stands until they press to go on.
+    expect(api.callsTo("POST", /\/continue$/)).toHaveLength(1);
+    api.carriedRefused = null;
+    await userEvent
+      .setup()
+      .click(tab.page().getByRole("button", { name: "Continue with Front door" }));
+    await waitFor(() => expect(tab.path()).toBe("/trash"));
   });
 
   it("goes round no loop when only some requests say who they are from", async () => {
@@ -484,6 +518,7 @@ describe("a proxy that has signed the person in already", () => {
     await tab.page().findByRole("heading", { name: "Sign in to Novi" });
     expect(tab.path()).toBe("/auth/sign-in");
     expect(api.callsTo("GET", /auth\/status$/).length).toBeLessThan(6);
+    expect(api.callsTo("POST", /\/continue$/).length).toBeLessThan(4);
   });
 });
 

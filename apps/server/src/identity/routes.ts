@@ -26,7 +26,7 @@ import {
   signInWithPassword,
   ssoRequired,
 } from "./accounts.ts";
-import { arrive, staySignedOut } from "./arrival.ts";
+import { arrivingMethod, staySignedOut } from "./arrival.ts";
 import { disconnectIdentity } from "./connections.ts";
 import { clearSessionCookie } from "./cookies.ts";
 import {
@@ -125,15 +125,13 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.publicRoute(authRoutes.status, async ({ subject, c }) => {
     const setupRequired = !(await hasUsers(services.db));
-    // A request that says by itself who it is from signs them in as their page first asks.
-    const arrived = subject === null && !setupRequired ? await arrive(services, c) : null;
+    const arriving = subject === null && !setupRequired ? await arrivingMethod(services, c) : null;
     const methods = await signInMethods(services);
     return {
       setupRequired,
-      signedIn: subject !== null || (arrived?.signedIn ?? null) !== null,
+      signedIn: subject !== null,
       siteName: (await readInstanceSettings(services.db)).siteName,
-      methods: arrived?.method ? [arrived.method, ...methods] : methods,
-      ...(arrived?.refused ? { refused: arrived.refused } : {}),
+      methods: arriving ? [arriving, ...methods] : methods,
     };
   });
 

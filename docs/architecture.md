@@ -5716,19 +5716,24 @@ must be true of the network.
   makes; they are read from the request as it arrived (Node's
   `rawHeaders`), since Node drops or joins them. Anything else signs no
   one in. An empty header names no one.
-- **The session is Novi's own.** It begins when a page first asks who is
-  signed in (`GET /api/v1/auth/status`), or when the person asks to go on
-  (`/api/v1/auth/providers/:id/continue`), and nowhere else. Every request
-  of it is held to the header still naming the same person: one that names
-  someone else, or no one, or did not come through the proxy, ends the
-  session and is answered as without one. So a session's cookie taken from
-  a browser opens nothing by itself.
+- **The session is Novi's own.** It begins in one place, a `POST` to
+  `/api/v1/auth/providers/:id/continue`. A page first asks who is signed
+  in (`GET /api/v1/auth/status`); the answer marks the provider that names
+  the request's person (`arriving`) and makes nothing: no account, no
+  session, no entry in Activity. The app then sends the `POST` at once,
+  with nothing to press.
+- **Requests that change things**, that `POST` among them, keep their own
+  protections (the site's `Origin` and the custom header): the proxy adds
+  its header to requests a page elsewhere has the browser send, too, so
+  such a page signs no one in.
+- **Every request of the session** is held to the header still naming the
+  same person: one that names someone else, or no one, or did not come
+  through the proxy, ends the session and is answered as without one. So a
+  session's cookie taken from a browser opens nothing by itself.
 - **Signing out** lasts in that browser until the person goes on by a
   button on the sign-in page: a cookie remembers it, since the next
-  request names them again.
-- **Requests that change things** keep their own protections (the site's
-  `Origin` and the custom header): the proxy adds its header to requests a
-  page elsewhere has the browser send, too.
+  request names them again. A page that goes on by itself says so
+  (`asked: false`), and is refused where that cookie is.
 - **Tokens** are asked for as ever: the header stands in for none, and
   `/mcp` does not read it.
 

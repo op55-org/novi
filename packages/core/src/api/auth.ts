@@ -17,7 +17,6 @@ import {
   MAX_TYPED_PASSWORD,
   providerShapeSchema,
   redirectSchema,
-  signInFailureSchema,
 } from "./sign-in.ts";
 
 /**
@@ -122,6 +121,12 @@ export const signInMethodSchema = z.strictObject({
   shape: providerShapeSchema,
   /** What a provider that takes a name and a password calls the name; absent for Novi's own. */
   prompt: z.strictObject({ name: z.string() }).optional(),
+  /**
+   * On a `per-request` method: the page goes on with it at once
+   * (`continueThrough`), with nothing to press. Absent for someone who
+   * signed out in this browser, who is offered it instead.
+   */
+  arriving: z.literal(true).optional(),
 });
 export type SignInMethod = z.infer<typeof signInMethodSchema>;
 
@@ -130,12 +135,8 @@ export const authStatusSchema = z.strictObject({
   setupRequired: z.boolean(),
   signedIn: z.boolean(),
   siteName: z.string(),
+  /** The provider that says by itself who this request is from, if one does, comes first. */
   methods: z.array(signInMethodSchema),
-  /**
-   * The provider that says by itself who this request is from, and why
-   * that did not sign them in; absent when it did, or none says so.
-   */
-  refused: z.strictObject({ provider: idSchema, failure: signInFailureSchema }).optional(),
 });
 export type AuthStatus = z.infer<typeof authStatusSchema>;
 
@@ -157,7 +158,7 @@ export const authRoutes = {
     access: "public",
     response: authStatusSchema,
     summary:
-      "Whether setup is needed, whether a session is active, and the ways to sign in. Where an enabled provider says by itself who the request is from, it signs them in, setting the session cookie, unless they signed out in this browser.",
+      "Whether setup is needed, whether a session is active, and the ways to sign in, the provider that says by itself who the request is from among them. Signs no one in and writes nothing.",
   }),
   setup: defineRoute({
     method: "POST",
@@ -218,9 +219,17 @@ export const authRoutes = {
     path: "/api/v1/auth/providers/:id/continue",
     access: "public",
     params: idParamsSchema,
+    body: z.strictObject({
+      /**
+       * Whether the person pressed something to go on. A page that goes on
+       * by itself says false, and someone who signed out in this browser
+       * then stays signed out.
+       */
+      asked: z.boolean(),
+    }),
     response: meSchema,
     summary:
-      "Signs in whoever an enabled provider that reads each request says this one is from, and sets a new session cookie.",
+      "Signs in whoever an enabled provider that reads each request says this one is from, and sets a new session cookie. Refused with `conflict` for someone who signed out in this browser and did not ask to go on.",
   }),
   signOut: defineRoute({
     method: "POST",

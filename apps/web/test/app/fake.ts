@@ -18,7 +18,6 @@ import {
   type Question,
   ROOT_COLLECTION_ID,
   SIGN_IN_AGAIN,
-  type SignInFailure,
   safeReturnPath,
   type TokenPolicy,
   tokenRoutes,
@@ -145,11 +144,11 @@ export class FakeBrowserNovi {
   guessesLeft = Number.POSITIVE_INFINITY;
   /** Who this browser's requests say they are from, as a proxy adds it; null for no one. */
   carried: string | null = null;
-  /** Why whoever the requests are from is not signed in, when they are not. */
-  carriedRefused: SignInFailure | null = null;
+  /** Why whoever the requests are from is not signed in, in the server's words, when they are not. */
+  carriedRefused: string | null = null;
   /**
-   * Whether only the page's first question says who it is from: the
-   * session it begins ends at any other request, as the server ends one.
+   * Whether only the requests of signing in say who they are from: the
+   * session they begin ends at any other request, as the server ends one.
    */
   carriedAtFirstOnly = false;
   /** Whether the person signed out in this browser since they last went on. */
@@ -655,12 +654,13 @@ export class FakeBrowserNovi {
     this.signedOutHere = false;
   }
 
-  /** They asked to go on as whoever the request is from. */
-  private goesOn(): Answer {
-    if (!this.reader()) return this.notOffered();
-    if (this.carriedRefused !== null) {
-      return refuse(403, "forbidden", "That does not give you an account here.");
+  /** The page goes on as whoever the request is from: by itself, or because they `asked` to. */
+  private goesOn(asked: boolean): Answer {
+    if (!asked && this.signedOutHere) {
+      return refuse(409, "conflict", "You signed out in this browser. Sign in to go on.");
     }
+    if (!this.reader()) return this.notOffered();
+    if (this.carriedRefused !== null) return refuse(403, "forbidden", this.carriedRefused);
     this.continues();
     const person = this.people.get(this.signedIn ?? "");
     return person ? ok(this.me(person)) : this.notOffered();
@@ -704,22 +704,24 @@ export class FakeBrowserNovi {
         ? ok([])
         : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
-    if (this.carriedAtFirstOnly && route !== "GET /api/v1/auth/status") this.signedIn = null;
+    if (this.carriedAtFirstOnly && !path.startsWith("/api/v1/auth/")) this.signedIn = null;
     if (route === "GET /api/v1/auth/status") {
-      const reader = this.reader();
-      const arrives = this.signedIn === null && reader !== undefined;
-      if (arrives && !this.signedOutHere && this.carriedRefused === null) this.continues();
-      const offered = this.signedIn === null ? reader : undefined;
+      // It reads, and signs no one in: the page goes on with the provider it names.
+      const offered = this.signedIn === null ? this.reader() : undefined;
       return ok({
         setupRequired: false,
         signedIn: this.signedIn !== null,
         siteName: "Novi",
-        ...(offered && this.carriedRefused !== null
-          ? { refused: { provider: offered.id, failure: this.carriedRefused } }
-          : {}),
         methods: [
           ...(offered
-            ? [{ id: offered.id, name: offered.name, shape: "per-request" as const }]
+            ? [
+                {
+                  id: offered.id,
+                  name: offered.name,
+                  shape: "per-request" as const,
+                  ...(this.signedOutHere ? {} : { arriving: true as const }),
+                },
+              ]
             : []),
           ...(this.ssoRequired
             ? []
@@ -740,7 +742,9 @@ export class FakeBrowserNovi {
       const provider = this.providers.find((each) => each.id === through[1] && each.enabled);
       const shape = through[2] === "sign-in" ? "credentials" : "per-request";
       if (provider?.shape !== shape) return this.notOffered();
-      return shape === "credentials" ? this.checks(provider.name, body) : this.goesOn();
+      return shape === "credentials"
+        ? this.checks(provider.name, body)
+        : this.goesOn(body.asked === true);
     }
     const start = /^\/api\/v1\/auth\/providers\/([^/]+)\/start$/.exec(path);
     if (method === "POST" && start) {

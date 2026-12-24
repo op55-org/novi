@@ -12,7 +12,7 @@ import {
   type SignInProvider,
   signInProviderRoutes,
 } from "@novi/core";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { auditEvents } from "../src/db/schema.ts";
@@ -104,12 +104,84 @@ beforeAll(async () => {
 });
 afterAll(() => world.stop());
 
-/** What the app's first question finds, as every page asks it. */
-const arrive = (browser: Browser) => browser.ok(authRoutes.status, {});
+const goOn = (browser: Browser, id: string, asked: boolean) =>
+  browser.call(authRoutes.continueThrough, { params: { id }, body: { asked } });
+
+/**
+ * What a page does as it opens: it asks who is signed in, and where that
+ * says a provider names the person, goes on with it by itself. `refused`
+ * is why that signed no one in.
+ */
+async function arrive(browser: Browser) {
+  const status = await browser.ok(authRoutes.status, {});
+  const method = status.methods.find((each) => each.arriving);
+  if (!method) return { ...status, refused: null };
+  const answer = await goOn(browser, method.id, false);
+  const { error } = answer.body as { error?: { code: string } };
+  return { ...status, signedIn: answer.status === 200, refused: error?.code ?? null };
+}
 const sessions = (browser: Browser) => browser.cookies("novi_session");
 
+/** Everything a sign-in makes, counted. */
+async function made(server: TestServer) {
+  const count = async (what: SQL) =>
+    Number(rowsOf(await server.services.db.execute(sql`select count(*)::int as n from ${what}`))[0]?.n);
+  return {
+    people: await count(sql`users`),
+    identities: await count(sql`identities`),
+    memberships: await count(sql`memberships`),
+    sessions: await count(sql`sessions`),
+    events: await count(sql`audit_events`),
+  };
+}
+
+describe("asking who is signed in", () => {
+  it("says who the request is from, and makes nothing: no account, session, membership, or event", async () => {
+    const before = await made(world.server);
+    const browser = world.behind("nadia", { "x-acme-groups": "staff" });
+    const status = await browser.ok(authRoutes.status, {});
+    expect(status.signedIn).toBe(false);
+    expect(status.methods[0]).toEqual({
+      id: world.provider.id,
+      name: "Front door",
+      shape: "per-request",
+      arriving: true,
+    });
+    expect(browser.jar.size).toBe(0);
+    expect(await made(world.server)).toEqual(before);
+  });
+
+  it("is followed by a request another site's page cannot make", async () => {
+    const before = await made(world.server);
+    const browser = world.behind("nadia");
+    const path = authRoutes.continueThrough.path.replace(":id", world.provider.id);
+    const send = (headers: Record<string, string>) =>
+      world.server.app.request(
+        path,
+        {
+          method: "POST",
+          headers: { ...browser.added, "content-type": "application/json", ...headers },
+          body: JSON.stringify({ asked: false }),
+        },
+        { incoming: { socket: { remoteAddress: PROXY } } },
+      );
+    // The app's own header left out, another site's page, and one that does not say where it is.
+    expect((await send({ origin: ORIGIN })).status).toBe(403);
+    expect((await send({ origin: "https://elsewhere.example", "x-novi-request": "1" })).status).toBe(
+      403,
+    );
+    expect((await send({ "x-novi-request": "1" })).status).toBe(403);
+    expect(await made(world.server)).toEqual(before);
+    expect((await send({ origin: ORIGIN, "x-novi-request": "1" })).status).toBe(200);
+    expect(await made(world.server)).toMatchObject({
+      people: before.people + 1,
+      sessions: before.sessions + 1,
+    });
+  });
+});
+
 describe("a request the proxy passes on", () => {
-  it("signs its person in as their page first asks, with an account and a session of Novi's own", async () => {
+  it("signs its person in as their page goes on, with an account and a session of Novi's own", async () => {
     const browser = world.behind("ada", { "x-acme-name": "Ada Lovelace" });
     expect(await arrive(browser)).toMatchObject({ signedIn: true });
     expect(sessions(browser)).toHaveLength(1);
@@ -163,16 +235,15 @@ describe("a request the proxy passes on", () => {
   it("is told why it signs no one in, and offered to go on once that is mended", async () => {
     const strict = await proxyWorld({ admission: { newPeople: "none" } });
     try {
-      const status = await arrive(strict.behind("nobody-here"));
-      expect(status).toMatchObject({
-        signedIn: false,
-        refused: { provider: strict.provider.id, failure: "not-admitted" },
+      const browser = strict.behind("nobody-here");
+      const status = await arrive(browser);
+      expect(status).toMatchObject({ signedIn: false, refused: "forbidden" });
+      expect(status.methods[0]).toMatchObject({ id: strict.provider.id, shape: "per-request" });
+      const refused = await browser.fails(authRoutes.continueThrough, {
+        params: { id: strict.provider.id },
+        body: { asked: true },
       });
-      expect(status.methods[0]).toEqual({
-        id: strict.provider.id,
-        name: "Front door",
-        shape: "per-request",
-      });
+      expect(refused.message).toMatch(/^Front door knows you, but that does not give you an account/);
     } finally {
       await strict.stop();
     }
@@ -184,14 +255,10 @@ describe("a header from anywhere but the listed proxy", () => {
     const browser = world.behind("ada");
     browser.ip = ELSEWHERE;
     const status = await arrive(browser);
-    expect(status.signedIn).toBe(false);
-    expect(status).not.toHaveProperty("refused");
+    expect(status).toMatchObject({ signedIn: false, refused: null });
     expect(status.methods.map((method) => method.id)).toEqual(["password"]);
     expect(browser.jar.size).toBe(0);
-    const goOn = await browser.fails(authRoutes.continueThrough, {
-      params: { id: world.provider.id },
-    });
-    expect(goOn.code).toBe("not-found");
+    expect((await goOn(browser, world.provider.id, true)).status).toBe(404);
   });
 
   it("is ignored whatever it says of where it came from", async () => {
@@ -210,13 +277,9 @@ describe("a header from anywhere but the listed proxy", () => {
       const browser = other.behind("ada", { "x-forwarded-for": ELSEWHERE });
       browser.ip = BALANCER;
       const status = await arrive(browser);
-      expect(status.signedIn).toBe(false);
-      expect(status).not.toHaveProperty("refused");
+      expect(status).toMatchObject({ signedIn: false, refused: null });
       expect(browser.jar.size).toBe(0);
-      const goOn = await browser.fails(authRoutes.continueThrough, {
-        params: { id: other.provider.id },
-      });
-      expect(goOn.code).toBe("not-found");
+      expect((await goOn(browser, other.provider.id, true)).status).toBe(404);
       // Nor does a session begun through the proxy go on through it.
       browser.ip = PROXY;
       expect((await arrive(browser)).signedIn).toBe(true);
@@ -288,15 +351,10 @@ describe("a header that does not name one person", () => {
   it.each(values)("signs no one in: %s", async (_name, value) => {
     const browser = world.behind(null, { "x-acme-user": value });
     const status = await arrive(browser);
-    expect(status).toMatchObject({
-      signedIn: false,
-      refused: { provider: world.provider.id, failure: "invalid-response" },
-    });
+    expect(status).toMatchObject({ signedIn: false, refused: "unavailable" });
     expect(sessions(browser)).toEqual([]);
-    const goOn = await browser.fails(authRoutes.continueThrough, {
-      params: { id: world.provider.id },
-    });
-    expect(goOn.code).toBe("unavailable");
+    const refused = await goOn(browser, world.provider.id, true);
+    expect(refused.body).toMatchObject({ error: { code: "unavailable" } });
   });
 
   it.each([
@@ -304,9 +362,10 @@ describe("a header that does not name one person", () => {
     ["an empty one", { "x-acme-user": "" }],
     ["one of blanks", { "x-acme-user": "   " }],
   ])("carries %s: no one is named, and nothing is wrong", async (_name, added) => {
-    const status = await arrive(world.behind(null, added));
-    expect(status.signedIn).toBe(false);
-    expect(status).not.toHaveProperty("refused");
+    expect(await arrive(world.behind(null, added))).toMatchObject({
+      signedIn: false,
+      refused: null,
+    });
   });
 });
 
@@ -328,14 +387,19 @@ describe("a header sent twice", () => {
   async function ask(lines: string[]) {
     const { port } = http.address() as AddressInfo;
     const socket = createConnection({ host: "127.0.0.1", port });
+    const body = JSON.stringify({ asked: false });
     socket.write(
       [
-        `GET ${authRoutes.status.path} HTTP/1.1`,
+        `POST ${authRoutes.continueThrough.path.replace(":id", served.provider.id)} HTTP/1.1`,
         `Host: ${new URL(ORIGIN).host}`,
+        `Origin: ${ORIGIN}`,
+        "X-Novi-Request: 1",
+        "Content-Type: application/json",
+        `Content-Length: ${body.length}`,
         "Connection: close",
         ...lines,
         "",
-        "",
+        body,
       ].join("\r\n"),
     );
     const chunks: Buffer[] = [];
@@ -344,15 +408,15 @@ describe("a header sent twice", () => {
     const answer = Buffer.concat(chunks).toString("utf8");
     return {
       cookie: /^set-cookie: novi_session=/im.test(answer),
-      signedIn: /"signedIn":true/.test(answer),
-      refused: /"failure":"([a-z-]+)"/.exec(answer)?.[1] ?? null,
+      status: Number(/^HTTP\/1\.1 (\d+)/.exec(answer)?.[1]),
+      refused: /"code":"([a-z-]+)"/.exec(answer)?.[1] ?? null,
     };
   }
 
   it("signs its person in when it is sent once", async () => {
     expect(await ask(["X-Acme-User: ada", "X-Acme-Email: ada@example.com"])).toEqual({
       cookie: true,
-      signedIn: true,
+      status: 200,
       refused: null,
     });
   });
@@ -369,8 +433,8 @@ describe("a header sent twice", () => {
   ])("signs no one in: %s", async (_name, lines) => {
     expect(await ask(lines)).toEqual({
       cookie: false,
-      signedIn: false,
-      refused: "invalid-response",
+      status: 503,
+      refused: "unavailable",
     });
   });
 });
@@ -409,7 +473,7 @@ describe("the session", () => {
     expect(next.user.id).not.toBe(ada);
   });
 
-  it("does not begin anywhere but where a page asks who is signed in", async () => {
+  it("does not begin anywhere but where a page goes on", async () => {
     const browser = world.behind("ada");
     expect(await holds(browser)).toBe(401);
     expect((await browser.call(collectionRoutes.tree, {})).status).toBe(401);
@@ -454,8 +518,13 @@ describe("the session", () => {
       expect(status.signedIn).toBe(false);
       expect(status.methods[0]).toMatchObject({ id: world.provider.id, shape: "per-request" });
       expect(sessions(browser)).toEqual([]);
+      expect(status.methods[0]).not.toHaveProperty("arriving");
+      // A page that has not heard of it goes on by itself, and is refused.
+      expect((await goOn(browser, world.provider.id, false)).status).toBe(409);
+      expect(sessions(browser)).toEqual([]);
       const me = await browser.ok(authRoutes.continueThrough, {
         params: { id: world.provider.id },
+        body: { asked: true },
       });
       expect(me.user.email).toBe("ada@example.com");
       expect(browser.cookies("novi_signed_out")).toEqual([]);
@@ -590,7 +659,8 @@ describe("who may use it", () => {
   type Call = (client: TestClient, id: string) => Promise<CallResult>;
   const tryIt: Call = (client, id) =>
     client.call(signInProviderRoutes.tryHere, { params: { id }, body: {} });
-  const goOn: Call = (client, id) => client.call(authRoutes.continueThrough, { params: { id } });
+  const continues: Call = (client, id) =>
+    client.call(authRoutes.continueThrough, { params: { id }, body: { asked: true } });
   const signIn: Call = (client, id) =>
     client.call(authRoutes.signInThrough, { params: { id }, body: { name: "ada", password: "x" } });
   let person: TestClient;
@@ -602,8 +672,8 @@ describe("who may use it", () => {
     ["try it", "person", tryIt, "forbidden"],
     ["try it", "nobody", tryIt, "unauthenticated"],
     // None of these comes through the proxy.
-    ["go on", "admin", goOn, "not-found"],
-    ["go on", "nobody", goOn, "not-found"],
+    ["go on", "admin", continues, "not-found"],
+    ["go on", "nobody", continues, "not-found"],
     ["sign in with a password", "nobody", signIn, "not-found"],
   ];
   it.each(cases)("%s, as %s", async (_what, who, call, expected) => {

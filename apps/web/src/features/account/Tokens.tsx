@@ -398,7 +398,7 @@ function NewTokenDialog({
     else {
       void again.run(
         ({ signal }) =>
-          call(authRoutes.continueThrough, { params: { id } }, { signal }),
+          call(authRoutes.continueThrough, { params: { id }, body: { asked: true } }, { signal }),
         { done: signedInAgain },
       );
     }

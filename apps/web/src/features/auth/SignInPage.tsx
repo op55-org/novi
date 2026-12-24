@@ -1,5 +1,5 @@
 import { authRoutes, type Me, type SignInMethod } from "@novi/core";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { LogIn } from "lucide-react";
 import { useState } from "react";
@@ -11,6 +11,7 @@ import { t } from "../../i18n/index.ts";
 import { Button, errorMessage, Notice } from "../../ui/index.ts";
 import { tryAgainIn, useWait } from "../../ui/rateLimit.ts";
 import { AuthAlert, AuthFrame } from "./AuthLayout.tsx";
+import { arrivalError } from "./arrival.ts";
 import { CredentialsForm } from "./CredentialsForm.tsx";
 import { failureWords } from "./failures.ts";
 import { useSession } from "./session.ts";
@@ -42,6 +43,7 @@ export function SignInPage() {
   useDocumentTitle(t("Sign in"));
   const { next, failed, provider: failedProvider } = route.useSearch();
   const navigate = route.useNavigate();
+  const queryClient = useQueryClient();
   const session = useSession();
   const status = useQuery({ ...authStatusQuery(), staleTime: 60_000 });
   const keep = useKeptWork();
@@ -85,7 +87,8 @@ export function SignInPage() {
   );
   const siteName = status.data?.siteName ?? "Novi";
   const nameOf = (id: string | undefined) => methods.find((method) => method.id === id)?.name;
-  const refused = way === null ? status.data?.refused : undefined;
+  // Why going on by itself signed no one in, until something else was tried.
+  const notArrived = way === null && status.data ? arrivalError(queryClient, status.data) : null;
   const goingBy = submit.busy ? way : null;
   const errorBy = (id: string) => (way === id ? submit.error : null);
   /** The error of a way that has no form here to say it in. */
@@ -95,7 +98,7 @@ export function SignInPage() {
     if (shape === "redirect") begin(id, () => start.go(id));
     else if (shape === "per-request") {
       signIn(id, (signal) =>
-        call(authRoutes.continueThrough, { params: { id } }, { signal }),
+        call(authRoutes.continueThrough, { params: { id }, body: { asked: true } }, { signal }),
       );
     } else {
       begin(id, () => {
@@ -135,8 +138,8 @@ export function SignInPage() {
 
       {failed !== undefined ? (
         <AuthAlert>{failureWords(failed, nameOf(failedProvider))}</AuthAlert>
-      ) : refused ? (
-        <AuthAlert>{failureWords(refused.failure, nameOf(refused.provider))}</AuthAlert>
+      ) : notArrived ? (
+        <AuthAlert>{errorMessage(notArrived)}</AuthAlert>
       ) : null}
 
       {chosen === null && buttons.length > 0 ? (
