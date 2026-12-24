@@ -20,7 +20,7 @@ const collection = {
   path: [{ id: ROOT_COLLECTION_ID, name: "Our analytics" }],
   archived: false,
   revision: 1,
-  actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+  actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
   audience: { kind: "everyone" },
 };
 

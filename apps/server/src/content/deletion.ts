@@ -71,7 +71,7 @@ import { takeCardsOff } from "./revisions.ts";
  * publication) either is found or finds them gone. The plan is made under
  * those locks, compared with the one confirmed (`seal`), and carried out in
  * that same transaction. Every column that can hold an id without a foreign
- * key is accounted for in `test/stored-ids.ts`; a new one is added there
+ * key is accounted for in `test/support/stored-ids.ts`; a new one is added there
  * with what a deletion does to it.
  */
 

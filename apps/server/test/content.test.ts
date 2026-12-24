@@ -39,7 +39,7 @@ describe("collections", () => {
     });
     expect(child.path.map((step) => step.name)).toEqual(["Our analytics", "Shared", "Marketing"]);
     expect(child).toMatchObject({
-      actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+      actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
       archived: false,
       personalOwnerId: null,
     });
@@ -182,7 +182,14 @@ describe("collections", () => {
     });
     expect(personal).toMatchObject({
       personalOwnerId: world.ids.viewer,
-      actions: { rename: false, edit: true, move: false, trash: false, restore: false },
+      actions: {
+        rename: false,
+        edit: true,
+        move: false,
+        trash: false,
+        restore: false,
+        delete: false,
+      },
       parentId: null,
     });
   });
@@ -411,7 +418,7 @@ describe("dashboards", () => {
       cards: [],
       tabs: [],
       parameters: [],
-      actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+      actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
     });
     const tab = { id: newId(), name: "Summary" };
     const second = { id: newId(), name: "Details" };
@@ -639,7 +646,14 @@ describe("dashboards", () => {
       collectionId: null,
       dashboardId: board.id,
       revision: 1,
-      actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+      actions: {
+        rename: false,
+        edit: false,
+        move: false,
+        trash: false,
+        restore: false,
+        delete: false,
+      },
     });
     for (const [route, body] of [
       [questionRoutes.update, { revision: 1, name: "Renamed" }],
@@ -789,6 +803,7 @@ describe("settings and audit", () => {
       weekStart: 1,
       runsKeptDays: 90,
       auditKeptDays: 730,
+      trashKeptDays: null,
       baseMap: null,
       revision: 0,
       limits,
@@ -813,6 +828,7 @@ describe("settings and audit", () => {
       weekStart: 0,
       runsKeptDays: 90,
       auditKeptDays: 730,
+      trashKeptDays: null,
       baseMap: null,
       revision: 1,
       limits,

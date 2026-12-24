@@ -1,0 +1,525 @@
+import {
+  ADMIN_GROUP_ID,
+  activityRoutes,
+  authRoutes,
+  collectionRoutes,
+  dashboardRoutes,
+  historyRoutes,
+  newId,
+  type Query,
+  questionRoutes,
+  type RemovalPreview,
+  type RemovedItems,
+  ROOT_COLLECTION_ID,
+  tokenRoutes,
+  userRoutes,
+} from "@novi/core";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { decideRemoval } from "../src/access/removal.ts";
+import type { Database } from "../src/db/database.ts";
+import {
+  agentUsage,
+  auditEvents,
+  collections,
+  dashboards,
+  identities,
+  publicLinks,
+  queryExecutions,
+  questions,
+  signInProviders,
+  subscriptions,
+  tables,
+  uploads,
+  users,
+} from "../src/db/schema.ts";
+import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
+import { makeToken, turnOnAgents } from "./support/agents.ts";
+import { DATABASES, draft, previewOf, showOn, subscribe, trash } from "./support/deletions.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
+import { changePerson, revisionOf, TestClient } from "./support/server.ts";
+import { STORED_IDS, whereWritten } from "./support/stored-ids.ts";
+import { buildWorld, type World } from "./support/world.ts";
+
+/**
+ * Removing a deactivated person for good: who may, what of theirs is
+ * erased, ends, moves, or goes, and that nothing left anywhere names them,
+ * by id, name, address, or anything they came with.
+ */
+
+const preview = (client: TestClient, id: string): Promise<RemovalPreview> =>
+  client.ok(userRoutes.removePreview, { params: { id } });
+const confirmRemoval = (
+  client: TestClient,
+  id: string,
+  shown: Pick<RemovalPreview, "revision" | "seal">,
+  items: RemovedItems,
+) =>
+  client.call(userRoutes.remove, {
+    params: { id },
+    body: { revision: shown.revision, seal: shown.seal, items },
+  });
+async function remove(client: TestClient, id: string, items: RemovedItems) {
+  const shown = await preview(client, id);
+  const answer = await confirmRemoval(client, id, shown, items);
+  if (answer.status !== 200) throw new Error(`Refused: ${JSON.stringify(answer.body)}`);
+  return shown;
+}
+
+describe("who may remove whom", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world?.server.stop());
+
+  it("is an administrator, for someone else who is deactivated", async () => {
+    const { db } = world.server.services;
+    const adminId = (await world.admin.me()).user.id;
+    const admin = await loadUserSubject(db, adminId, null);
+    const viewer = await loadUserSubject(db, world.ids.viewer, null);
+    if (!admin || !viewer) throw new Error("Missing people.");
+    const agent = {
+      ...admin,
+      invocation: {} as NonNullable<typeof admin.invocation>,
+    };
+    const other = { id: world.ids.seller, name: "Sam Seller", active: false };
+    const table = [
+      [admin, other, null],
+      [admin, { ...other, active: true }, "conflict"],
+      [admin, { id: adminId, name: "Ada Admin", active: false }, "forbidden"],
+      [viewer, other, "forbidden"],
+      [viewer, { ...other, id: viewer.userId }, "forbidden"],
+      [agent, other, "forbidden"],
+      [systemSubject("empty the trash"), other, "forbidden"],
+    ] as const;
+    expect(table.map(([who, whom]) => decideRemoval(who, whom)?.code ?? null)).toEqual(
+      table.map(([, , expected]) => expected),
+    );
+  });
+
+  it("is refused by the routes alike, and removes nobody", async () => {
+    const seller = world.ids.seller;
+    const guess = { revision: 1, seal: "guessed" };
+    const to: RemovedItems = { do: "move", collectionId: world.ids.shared };
+    for (const client of [world.analyst, world.viewer]) {
+      await client.fails(userRoutes.removePreview, { params: { id: seller } }, "forbidden");
+      expect((await confirmRemoval(client, seller, guess, to)).status).toBe(403);
+    }
+    // Still active: deactivated first.
+    await world.admin.fails(userRoutes.removePreview, { params: { id: seller } }, "conflict");
+    expect((await confirmRemoval(world.admin, seller, guess, to)).status).toBe(409);
+    // Oneself, who is the last administrator too.
+    const me = (await world.admin.me()).user.id;
+    await world.admin.fails(userRoutes.removePreview, { params: { id: me } }, "forbidden");
+    expect((await confirmRemoval(world.admin, me, guess, to)).status).toBe(403);
+    // The last administrator cannot be deactivated, so nobody can come to remove them.
+    const readPerson = (id: string) => world.admin.ok(userRoutes.get, { params: { id } });
+    const refused = await world.admin.call(userRoutes.update, {
+      params: { id: me },
+      body: { revision: (await readPerson(me)).revision, active: false },
+    });
+    expect(refused.status).toBe(409);
+    await world.admin.fails(userRoutes.removePreview, { params: { id: newId() } }, "not-found");
+    expect(await world.server.services.db.select().from(users)).toHaveLength(4);
+  });
+
+  it("is what was confirmed: a change to them or theirs since is refused", async () => {
+    const leaver = await world.server.addUser(world.admin, {
+      email: "leaver@example.com",
+      name: "Lee Leaver",
+    });
+    const { id, personalCollectionId } = (await leaver.me()).user;
+    await changePerson(world.admin, id, { active: false });
+    const to: RemovedItems = { do: "move", collectionId: world.ids.shared };
+    const shown = await preview(world.admin, id);
+    await world.admin.ok(questionRoutes.create, {
+      body: { name: "Put among theirs", collectionId: personalCollectionId, query: world.orders() },
+    });
+    expect((await confirmRemoval(world.admin, id, shown, to)).status).toBe(409);
+    const again = await preview(world.admin, id);
+    expect(again.items.inside.questions).toBe(1);
+    // Reactivated: not the person who was shown.
+    await changePerson(world.admin, id, { active: true });
+    expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(409);
+    await changePerson(world.admin, id, { active: false });
+    expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(409);
+    await remove(world.admin, id, to);
+    // Twice is refused as for nobody.
+    expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(404);
+  });
+});
+
+/** Every place that held a removed person's id, over the removals below. */
+const filled = new Set<string>();
+
+describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
+  let world: World;
+  let db: Database;
+  let drop: () => Promise<void> = async () => {};
+  let analystId: string;
+
+  beforeAll(async () => {
+    if (skipped) return;
+    const opened = await open();
+    drop = opened.drop;
+    world = await buildWorld(opened.database ? { database: opened.database } : {});
+    db = world.server.services.db;
+    analystId = world.ids.analyst;
+    await sharing(world.admin);
+    await turnOnAgents(world.admin);
+  }, 120_000);
+  afterAll(async () => {
+    await world?.server.stop();
+    await drop();
+  });
+
+  let person = 0;
+  /** Someone with one of everything a person can have, deactivated. */
+  async function leaver() {
+    person++;
+    const now = world.server.clock.now();
+    const email = `rita${person}@leaver.example`;
+    const name = `Rita Removed${person}`;
+    const ip = `198.51.100.${person}`;
+    // An administrator, so public links can be published as them.
+    await world.server.addUser(world.admin, { email, name, groupIds: [ADMIN_GROUP_ID] });
+    const client = new TestClient(world.server, { ip });
+    await client.ok(authRoutes.signIn, { body: { email, password: "a good password" } });
+    const { id, personalCollectionId: own } = (await client.me()).user;
+    const make = async (body: { name: string; collectionId: string; query: Query }) =>
+      (await client.ok(questionRoutes.create, { body })).id;
+
+    // In shared collections, and in their own: a folder, a dashboard, questions, one in the trash.
+    const shared = await make({
+      name: "Left for everyone",
+      collectionId: world.ids.shared,
+      query: world.orders(),
+    });
+    const folder = (
+      await client.ok(collectionRoutes.create, { body: { name: "Folder", parentId: own } })
+    ).id;
+    const kept = await make({ name: "In the folder", collectionId: folder, query: world.orders() });
+    const top = await make({ name: "At the top", collectionId: own, query: world.orders() });
+    const binned = await make({ name: "Thrown away", collectionId: own, query: world.orders() });
+    await trash(world.server, client, "question", binned);
+    const board = (
+      await client.ok(dashboardRoutes.create, { body: { name: "Board", collectionId: own } })
+    ).id;
+    await showOn(client, board, top);
+
+    // What runs as them, and what others send them.
+    const link = await makeLink(client, { kind: "question", id: world.ids.ordersQuestion });
+    const theirs = await subscribe(db, {
+      ownerId: id,
+      item: { kind: "question", id: shared },
+      people: [id, world.ids.viewer],
+      now,
+      sending: { requestedBy: id, to: world.ids.viewer },
+    });
+    const sentToThem = await subscribe(db, {
+      ownerId: analystId,
+      item: { kind: "question", id: world.ids.ordersQuestion },
+      people: [analystId, id],
+      now,
+      sending: { requestedBy: id, to: id },
+    });
+
+    // Tokens, drafts, identities, uploads, usage, runs, attributes.
+    const token = await makeToken(client, ["content:read"], { name: `${name}'s laptop` });
+    await client.ok(tokenRoutes.revoke, { params: { id: token.id } });
+    await makeToken(client, ["content:read"], { name: `${name}'s other` });
+    await draft(db, { userId: id, now });
+    const provider = newId();
+    await db.insert(signInProviders).values({
+      id: provider,
+      type: "oidc",
+      name: `Provider ${person}`,
+      slug: `provider-${person}`,
+      settings: {},
+      admission: {
+        version: 1,
+        rules: {
+          newPeople: "none",
+          domains: [],
+          requiredClaim: null,
+          existingAccounts: false,
+          vouches: false,
+        },
+      },
+      groupMappings: { version: 1, mappings: [] },
+      attributeMappings: { version: 1, mappings: [] },
+      createdAt: now,
+      updatedAt: now,
+    });
+    await db.insert(identities).values({
+      id: newId(),
+      userId: id,
+      providerId: provider,
+      subject: `subject-of-${email}`,
+      createdAt: now,
+    });
+    await db.insert(agentUsage).values({ key: `person:${id}`, windowStart: now, calls: 3 });
+    await db.update(tables).set({ uploadedBy: id }).where(eq(tables.id, world.ids.customers));
+    for (const stage of ["sending", "published"] as const) {
+      await db.insert(uploads).values({
+        id: newId(),
+        userId: id,
+        source: world.ids.source,
+        fileName: "numbers.csv",
+        size: 1,
+        stage,
+        mode: "create",
+        tableId: world.ids.customers,
+        revision: 0,
+        physical: newId(),
+        name: "numbers",
+        plan: { version: 1, choices: {} },
+        expiresAt: new Date(now.getTime() + 60 * 60_000),
+      });
+    }
+    await db.insert(queryExecutions).values({
+      id: newId(),
+      startedAt: now,
+      userId: id,
+      questionId: shared,
+      context: "question",
+    });
+    await changePerson(world.admin, id, { attributes: { desk: `desk-of-${id}` } });
+    // What the server wrote of attempts at their account.
+    await db.insert(auditEvents).values({
+      id: newId(),
+      at: now,
+      actorType: "system",
+      action: "user.sign-in-limited",
+      entityType: "user",
+      entityId: id,
+      details: { address: ip, minutes: 15 },
+      ipAddress: ip,
+    });
+    await changePerson(world.admin, id, { active: false });
+    return {
+      id,
+      name,
+      email,
+      ip,
+      own,
+      folder,
+      kept,
+      top,
+      binned,
+      board,
+      shared,
+      link,
+      theirs,
+      sentToThem,
+      says: [id, name, email, ip, `subject-of-${email}`, `desk-of-${id}`],
+    };
+  }
+
+  /** What is the same however their own items were dealt with. */
+  async function expectForgotten(gone: Awaited<ReturnType<typeof leaver>>) {
+    // Not one value of any column of any table says who it was.
+    expect(await whereWritten(db, gone.says)).toEqual([]);
+    expect(await db.select().from(users).where(eq(users.id, gone.id))).toEqual([]);
+    expect(await db.select().from(collections).where(eq(collections.id, gone.own))).toEqual([]);
+    // What ran as them has ended; what others send went on without them.
+    expect(await db.select().from(publicLinks).where(eq(publicLinks.id, gone.link.id))).toEqual([]);
+    expect(
+      await db.select().from(subscriptions).where(eq(subscriptions.id, gone.theirs)),
+    ).toEqual([]);
+    const [sent] = await db
+      .select()
+      .from(subscriptions)
+      .where(eq(subscriptions.id, gone.sentToThem));
+    expect(sent?.spec.people).toEqual([analystId]);
+    // What they made in a shared collection stays, made by nobody, and its history opens.
+    const shared = await world.analyst.ok(questionRoutes.get, { params: { id: gone.shared } });
+    expect(shared).toMatchObject({ name: "Left for everyone", createdBy: null, updatedBy: null });
+    const { entries } = await world.analyst.ok(historyRoutes.list, {
+      params: { kind: "question", id: gone.shared },
+      query: {},
+    });
+    expect(entries.map((entry) => entry.by)).toEqual([null]);
+    // An uploaded table is still one, for administrators to manage.
+    const [table] = await db.select().from(tables).where(eq(tables.id, world.ids.customers));
+    expect(table?.uploadedBy).not.toBeNull();
+    // Their events are one person's still, and say of nobody whose.
+    const { events } = await world.admin.ok(activityRoutes.list, { query: { limit: 100 } });
+    const removal = events.find((event) => event.action === "user.remove");
+    const marker = removal?.entity?.id;
+    expect(removal).toMatchObject({
+      actor: { name: "Ada Admin" },
+      entity: { name: null },
+    });
+    const of = events.filter((event) => event.actor?.id === marker);
+    expect(of.map((event) => event.action)).toEqual(
+      expect.arrayContaining(["question.create", "public-link.create", "token.create"]),
+    );
+    expect(of.every((event) => event.actor?.name === null)).toBe(true);
+    expect(events.find((event) => event.action === "user.deactivate")?.entity).toEqual({
+      id: marker,
+      name: null,
+    });
+    return removal;
+  }
+
+  it.skipIf(skipped)(
+    "is told of in full, and their items move where the administrator says",
+    { timeout: 120_000 },
+    async () => {
+      const gone = await leaver();
+      for (const place of await whereWritten(db, [gone.id])) filled.add(place);
+      const home = (
+        await world.admin.ok(collectionRoutes.create, {
+          body: { name: "Handed over", parentId: ROOT_COLLECTION_ID },
+        })
+      ).id;
+      const shown = await preview(world.admin, gone.id);
+      expect(shown).toMatchObject({
+        items: { inside: { collections: 1, dashboards: 1, questions: 3 } },
+        subscriptions: { count: 1, named: [{ id: gone.theirs, name: "Left for everyone" }] },
+        publicLinks: {
+          count: 1,
+          named: [{ id: gone.link.id, name: `Website (${gone.link.reference})` }],
+        },
+      });
+      // Not into what is theirs, nor into the trash, nor nowhere.
+      for (const [collectionId, status] of [
+        [gone.folder, 400],
+        [gone.own, 400],
+        [newId(), 404],
+      ] as const) {
+        const refused = await confirmRemoval(world.admin, gone.id, shown, {
+          do: "move",
+          collectionId,
+        });
+        expect({ collectionId, status: refused.status }).toEqual({ collectionId, status });
+      }
+      const placedAt = await revisionOf(world.server, "question", gone.top);
+      expect(
+        (
+          await confirmRemoval(world.admin, gone.id, shown, { do: "move", collectionId: home })
+        ).status,
+      ).toBe(200);
+
+      const removal = await expectForgotten(gone);
+      expect(removal?.details).toEqual({
+        items: "moved",
+        to: home,
+        collections: 1,
+        dashboards: 1,
+        questions: 3,
+        subscriptions: 1,
+        publicLinks: 1,
+      });
+      const folder = await world.analyst.ok(collectionRoutes.get, { params: { id: gone.folder } });
+      expect(folder).toMatchObject({ parentId: home, personalOwnerId: null });
+      const kept = await world.analyst.ok(questionRoutes.get, { params: { id: gone.kept } });
+      expect(kept.collectionId).toBe(gone.folder);
+      const board = await world.analyst.ok(dashboardRoutes.get, { params: { id: gone.board } });
+      expect(board).toMatchObject({ collectionId: home, createdBy: null });
+      expect(board.cards).toHaveLength(1);
+      const top = await world.analyst.ok(questionRoutes.get, { params: { id: gone.top } });
+      expect(top).toMatchObject({ collectionId: home, revision: placedAt + 1 });
+      // What was in the trash is there still, where its new place's people find it.
+      expect((await previewOf(world.analyst, "question", gone.binned)).revision).toBeGreaterThan(0);
+    },
+  );
+
+  it.skipIf(skipped)(
+    "or their items are deleted with them, unless something that stays needs one",
+    { timeout: 120_000 },
+    async () => {
+      const gone = await leaver();
+      for (const place of await whereWritten(db, [gone.id])) filled.add(place);
+      const built = await world.admin.ok(questionRoutes.create, {
+        body: {
+          name: "Built on theirs",
+          collectionId: world.ids.shared,
+          query: {
+            type: "structured",
+            version: 1,
+            datasourceId: world.ids.source,
+            source: { type: "question", questionId: gone.top },
+            stages: [{}],
+          },
+        },
+      });
+      const shown = await preview(world.admin, gone.id);
+      expect(shown.items.heldBy.questions).toEqual({
+        count: 1,
+        named: [{ id: built.id, name: "Built on theirs" }],
+      });
+      const refused = await confirmRemoval(world.admin, gone.id, shown, { do: "delete" });
+      expect(refused).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      expect((refused.body as { error: { message: string } }).error.message).toContain(
+        "“Built on theirs” is built on something in it",
+      );
+      // Refused whole: they, and what runs as them, are as they were.
+      expect((await preview(world.admin, gone.id)).seal).toBe(shown.seal);
+      await trash(world.server, world.admin, "question", built.id);
+      await db.delete(questions).where(eq(questions.id, built.id));
+      await remove(world.admin, gone.id, { do: "delete" });
+      const removal = await expectForgotten(gone);
+      expect(removal?.details).toMatchObject({ items: "deleted", questions: 3 });
+      expect(await db.select().from(dashboards).where(eq(dashboards.id, gone.board))).toEqual([]);
+      const items = [gone.folder, gone.kept, gone.top, gone.binned, gone.board];
+      const kept = Object.entries(STORED_IDS).flatMap(([place, { content }]) =>
+        content === "stays" ? [place] : [],
+      );
+      expect((await whereWritten(db, items)).filter((place) => !kept.includes(place))).toEqual([]);
+    },
+  );
+
+  it.skipIf(skipped)("cannot sign in again, by any way they had", async () => {
+    const gone = await leaver();
+    const client = new TestClient(world.server, { ip: "203.0.113.77" });
+    await remove(world.admin, gone.id, { do: "delete" });
+    await client.fails(
+      authRoutes.signIn,
+      { body: { email: gone.email, password: "a good password" } },
+      "unauthenticated",
+    );
+    // The address is free: whoever is invited with it is someone new.
+    const next = await world.admin.ok(userRoutes.create, {
+      body: { email: gone.email, name: "Rita Returned" },
+    });
+    expect(next.user.id).not.toBe(gone.id);
+    const { events } = await world.admin.ok(activityRoutes.list, {
+      query: { person: next.user.id },
+    });
+    expect(events.map((event) => event.action)).toEqual(["user.invite"]);
+  });
+});
+
+describe("each place a person's id can be", () => {
+  it("held one of someone removed above, so what a removal does with it was seen", () => {
+    const expected = Object.entries(STORED_IDS).flatMap(([place, { person }]) =>
+      person === undefined ? [] : [place],
+    );
+    expect(expected.filter((place) => !filled.has(place))).toEqual([]);
+  });
+});
+
+describe("someone who had nothing of their own", () => {
+  it("is removed with one event, their personal collection's end being part of it", async () => {
+    const world = await buildWorld();
+    try {
+      const { db } = world.server.services;
+      const id = world.ids.viewer;
+      await changePerson(world.admin, id, { active: false });
+      const shown = await preview(world.admin, id);
+      expect(shown.items.inside).toEqual({ collections: 0, dashboards: 0, questions: 0 });
+      await remove(world.admin, id, { do: "delete" });
+      const [events] = await db
+        .select({ n: sql<number>`count(*)::int` })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "collection.delete"));
+      // Their personal collection's own end is the removal's event.
+      expect(events?.n).toBe(0);
+    } finally {
+      await world.server.stop();
+    }
+  });
+});

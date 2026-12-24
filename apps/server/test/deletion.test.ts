@@ -1,0 +1,602 @@
+import {
+  activityRoutes,
+  collectionRoutes,
+  dashboardRoutes,
+  EVERYONE_GROUP_ID,
+  newId,
+  permissionRoutes,
+  type Query,
+  questionRoutes,
+  ROOT_COLLECTION_ID,
+} from "@novi/core";
+import { eq, inArray, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Database } from "../src/db/database.ts";
+import {
+  accessTokens,
+  auditEvents,
+  dashboardCards,
+  dashboards,
+  drafts,
+  jobs,
+  publicLinks,
+  queryExecutions,
+  questions,
+  revisions,
+  storedResultChunks,
+  storedResults,
+  subscriptions,
+} from "../src/db/schema.ts";
+import { makeToken, turnOnAgents } from "./support/agents.ts";
+import { addOwnedQuestion } from "./support/dashboards.ts";
+import {
+  confirmDeletion,
+  DATABASES,
+  deleteForGood,
+  draft,
+  type Kind,
+  previewOf,
+  showOn,
+  subscribe,
+  takeOff,
+  trash,
+} from "./support/deletions.ts";
+import { makeLink, sharing } from "./support/public-links.ts";
+import { revisionOf } from "./support/server.ts";
+import { allColumns, STORED_IDS, unguardedColumns, whereWritten } from "./support/stored-ids.ts";
+import { buildWorld, type World } from "./support/world.ts";
+
+/**
+ * Deleting for good takes everything that would be left pointing at what is
+ * gone, or is refused: each kind is deleted with everything that can name
+ * it around it, on both databases, and then no value of any column of any
+ * table holds an id of what went, but the records that keep it
+ * (`support/stored-ids.ts`). Who may is `deletion-access.test.ts`.
+ */
+
+describe("the account of where ids are stored", () => {
+  it("lists every column that can hold one without a foreign key, and no other", () => {
+    const columns = allColumns();
+    const listed = Object.keys(STORED_IDS);
+    expect(
+      unguardedColumns().filter((column) => !(column in STORED_IDS)),
+      "say in support/stored-ids.ts what a deletion does with these",
+    ).toEqual([]);
+    expect(listed.filter((column) => !columns.has(column))).toEqual([]);
+  });
+});
+
+/** Something in the trash, and everything around it. */
+interface Arranged {
+  id: string;
+  name: string;
+  /** Every id that goes with it, its own among them. */
+  gone: string[];
+  /** Questions among them, in the thing or left off a dashboard that stays. */
+  goneQuestions: string[];
+  /** The dashboard that stays, for one that shows a question that goes. */
+  stays: string | null;
+}
+
+/** Every place that held an id of what a deletion took, over all the kinds deleted. */
+const filled = new Set<string>();
+
+describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) => {
+  let world: World;
+  let db: Database;
+  let drop: () => Promise<void> = async () => {};
+  let analystId: string;
+
+  beforeAll(async () => {
+    if (skipped) return;
+    const opened = await open();
+    drop = opened.drop;
+    world = await buildWorld(opened.database ? { database: opened.database } : {});
+    db = world.server.services.db;
+    analystId = world.ids.analyst;
+    await sharing(world.admin);
+    await turnOnAgents(world.admin);
+  }, 120_000);
+  afterAll(async () => {
+    await world?.server.stop();
+    await drop();
+  });
+
+  const question = async (name: string, collectionId: string, query: Query = world.orders()) =>
+    (await world.analyst.ok(questionRoutes.create, { body: { name, collectionId, query } })).id;
+  const dashboard = async (name: string, collectionId: string) =>
+    (await world.analyst.ok(dashboardRoutes.create, { body: { name, collectionId } })).id;
+  const builtOn = (questionId: string): Query => ({
+    type: "structured",
+    version: 1,
+    datasourceId: world.ids.source,
+    source: { type: "question", questionId },
+    stages: [{}],
+  });
+
+  /** What names a question or dashboard from beside it: everything but what would hold it. */
+  async function surround(target: { kind: "question" | "dashboard"; id: string }, shown: string[]) {
+    const now = world.server.clock.now();
+    const link = await makeLink(world.admin, target);
+    const run = newId();
+    await db.insert(queryExecutions).values({
+      id: run,
+      startedAt: now,
+      userId: analystId,
+      questionId: target.kind === "question" ? target.id : null,
+      dashboardId: target.kind === "dashboard" ? target.id : null,
+      context: "question",
+      publicLinkId: link.id,
+      publicationId: newId(),
+    });
+    const subscription = await subscribe(db, {
+      ownerId: world.ids.viewer,
+      item: target,
+      people: [world.ids.viewer],
+      now,
+      sending: { requestedBy: world.ids.viewer, to: world.ids.viewer },
+    });
+    const made = [
+      await draft(db, { userId: analystId, now, kind: target.kind, replaces: target.id }),
+      await draft(db, { userId: analystId, now, shows: shown }),
+      await draft(db, { userId: analystId, now, kind: target.kind, publishedAs: target.id }),
+    ];
+    await db.insert(jobs).values({
+      id: newId(),
+      kind: "history",
+      payload: { entityType: target.kind, entityId: target.id },
+      runAt: new Date(now.getTime() + 60_000),
+      createdAt: now,
+    });
+    const [first] = shown;
+    if (first) {
+      const result = newId();
+      await db.insert(storedResults).values({
+        id: result,
+        key: result,
+        kind: "cache",
+        datasourceId: world.ids.source,
+        questionId: first,
+        settingsVersion: 1,
+        metadataGeneration: 1,
+        resultBytes: 1,
+        storedBytes: 1,
+        chunks: 1,
+        computedAt: now,
+        expiresAt: new Date(now.getTime() + 60 * 60_000),
+        usedAt: now,
+      });
+      await db
+        .insert(storedResultChunks)
+        .values({ resultId: result, seq: 0, data: Buffer.from("rows") });
+    }
+    return { run, gone: [link.id, subscription, ...made] };
+  }
+
+  /** A dashboard that stays, showing a question that goes, with one it no longer shows built on it. */
+  async function shownElsewhere(questionId: string): Promise<{ stays: string; leftOff: string }> {
+    const stays = await dashboard(`Stays ${newId()}`, world.ids.shared);
+    await showOn(world.analyst, stays, world.ids.ordersQuestion);
+    await showOn(world.analyst, stays, questionId);
+    const { id: leftOff } = await addOwnedQuestion(world.analyst, stays, {
+      name: "Left off",
+      query: builtOn(questionId),
+    });
+    await takeOff(world.analyst, stays, leftOff);
+    // A link stopped since still holds the copy it showed.
+    const stopped = await makeLink(world.admin, { kind: "dashboard", id: stays });
+    await db
+      .update(publicLinks)
+      .set({ stoppedAt: world.server.clock.now() })
+      .where(eq(publicLinks.id, stopped.id));
+    return { stays, leftOff };
+  }
+
+  const arrangements: Record<Kind, () => Promise<Arranged>> = {
+    async question() {
+      const name = `Doomed question ${newId()}`;
+      const id = await question(name, world.ids.shared);
+      const { stays, leftOff } = await shownElsewhere(id);
+      const around = await surround({ kind: "question", id }, [id]);
+      return {
+        id,
+        name,
+        stays,
+        goneQuestions: [id, leftOff],
+        gone: [id, leftOff, ...around.gone],
+      };
+    },
+    async dashboard() {
+      const name = `Doomed dashboard ${newId()}`;
+      const id = await dashboard(name, world.ids.shared);
+      const own = await addOwnedQuestion(world.analyst, id, {
+        name: "Its own",
+        query: world.orders(),
+      });
+      const off = await addOwnedQuestion(world.analyst, id, {
+        name: "Its own, taken off",
+        query: world.orders(),
+      });
+      await takeOff(world.analyst, id, off.id);
+      const around = await surround({ kind: "dashboard", id }, [own.id]);
+      return {
+        id,
+        name,
+        stays: null,
+        goneQuestions: [own.id, off.id],
+        gone: [id, own.id, off.id, ...around.gone],
+      };
+    },
+    async collection() {
+      const make = async (called: string, parentId: string) =>
+        (await world.analyst.ok(collectionRoutes.create, { body: { name: called, parentId } })).id;
+      const name = `Doomed collection ${newId()}`;
+      const id = await make(name, world.ids.shared);
+      const inner = await make("Inside it", id);
+      const base = await question("Read by another", id);
+      const built = await question("Built on it", inner, builtOn(base));
+      await db.execute(sql`
+        update questions set reads_basis = ${JSON.stringify({
+          generation: 1,
+          questions: [{ id: base, revision: 1 }],
+          resolved: true,
+        })}::jsonb where id = ${built}::uuid`);
+      const board = await dashboard("A board in it", inner);
+      await showOn(world.analyst, board, built);
+      const own = await addOwnedQuestion(world.analyst, board, {
+        name: "The board's own",
+        query: world.orders(),
+      });
+      const { stays, leftOff } = await shownElsewhere(base);
+      const around = await surround({ kind: "dashboard", id: board }, [base]);
+      // What names the collection itself: sharing, a draft made for it, limits of tokens.
+      const content = await world.admin.ok(permissionRoutes.content, {});
+      await world.admin.ok(permissionRoutes.replaceContent, {
+        body: {
+          revision: content.revision,
+          grants: [
+            ...content.grants,
+            { groupId: EVERYONE_GROUP_ID, collectionId: inner, level: "view" },
+          ],
+        },
+      });
+      await draft(db, { userId: analystId, now: world.server.clock.now(), into: inner });
+      const only = await makeToken(world.analyst, ["content:read"], {
+        name: "Only there",
+        collectionIds: [id, inner],
+      });
+      await makeToken(world.analyst, ["content:read"], {
+        name: "There and elsewhere",
+        collectionIds: [inner, world.ids.shared],
+      });
+      return {
+        id,
+        name,
+        stays,
+        goneQuestions: [base, built, own.id, leftOff],
+        gone: [id, inner, base, built, board, own.id, leftOff, only.id, ...around.gone],
+      };
+    },
+  };
+
+  it.skipIf(skipped).each(["question", "dashboard", "collection"] as const)(
+    "of a %s: every place that named it is empty, but the records that keep it",
+    async (kind) => {
+      const arranged = await arrangements[kind]();
+      await trash(world.server, world.analyst, kind, arranged.id);
+      await db.execute(sql`
+        insert into recent_views (user_id, entity_type, entity_id, viewed_at)
+        values (${world.ids.viewer}::uuid, ${kind}, ${arranged.id}::uuid, now())
+        on conflict do nothing`);
+      for (const place of await whereWritten(db, arranged.gone)) filled.add(place);
+      const before = arranged.stays
+        ? await revisionOf(world.server, "dashboard", arranged.stays)
+        : 0;
+
+      const shown = await deleteForGood(world.analyst, kind, arranged.id);
+
+      const kept = Object.entries(STORED_IDS).flatMap(([place, { content }]) =>
+        content === "stays" ? [place] : [],
+      );
+      // A token's own events name it as every event names what it was about.
+      expect((await whereWritten(db, arranged.gone)).filter((at) => !kept.includes(at))).toEqual(
+        [],
+      );
+      expect(shown).toMatchObject({
+        leftOff: arranged.stays ? 1 : 0,
+        subscriptions: 1,
+        publicLinks: { count: 1, named: [] },
+        // One published already goes unsaid: it is a draft no more.
+        drafts: 2,
+        dashboards: { count: arranged.stays ? 1 : 0 },
+        tokens: kind === "collection" ? 1 : 0,
+        heldBy: { questions: { count: 0 }, publicLinks: { count: 0 } },
+      });
+
+      if (arranged.stays) {
+        // The dashboard that stays keeps its other card, at a new revision its history has.
+        const board = await world.analyst.ok(dashboardRoutes.get, {
+          params: { id: arranged.stays },
+        });
+        expect(board.revision).toBe(before + 1);
+        expect(board.cards.map((card) => card.kind === "question" && card.questionId)).toEqual([
+          world.ids.ordersQuestion,
+        ]);
+        const [snapshot] = await db
+          .select({ snapshot: revisions.snapshot, automatic: revisions.automatic })
+          .from(revisions)
+          .where(sql`${revisions.entityId} = ${arranged.stays}
+            and ${revisions.revision} = ${before + 1}`);
+        expect(snapshot?.automatic).toBe(false);
+        expect(JSON.stringify(snapshot?.snapshot)).not.toContain(arranged.id);
+        // Its next save starts from what is stored.
+        await showOn(world.analyst, arranged.stays, world.ids.ordersQuestion);
+      }
+    },
+    120_000,
+  );
+
+  it.skipIf(skipped)("the runs of what went stay, with nothing of it", async () => {
+    const id = await question(`Ran ${newId()}`, world.ids.shared);
+    const { run } = await surround({ kind: "question", id }, [id]);
+    await trash(world.server, world.analyst, "question", id);
+    await deleteForGood(world.analyst, "question", id);
+    const [left] = await db.select().from(queryExecutions).where(eq(queryExecutions.id, run));
+    expect(left).toMatchObject({
+      userId: analystId,
+      questionId: null,
+      publicLinkId: null,
+      publicationId: null,
+    });
+  });
+
+  it.skipIf(skipped)("a token's limit never widens: narrowed, or revoked with the last", async () => {
+    const make = async (name: string) =>
+      (
+        await world.analyst.ok(collectionRoutes.create, {
+          body: { name, parentId: world.ids.shared },
+        })
+      ).id;
+    const [first, second] = [await make("First"), await make("Second")];
+    const token = await makeToken(world.analyst, ["content:read"], {
+      name: "Two places",
+      collectionIds: [first, second],
+    });
+    const limits = async () =>
+      (await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).map(
+        (row) => row.collectionIds,
+      );
+    for (const id of [first, second]) await trash(world.server, world.analyst, "collection", id);
+    expect((await previewOf(world.analyst, "collection", first)).tokens).toBe(0);
+    await deleteForGood(world.analyst, "collection", first);
+    expect(await limits()).toEqual([[second]]);
+    expect((await deleteForGood(world.analyst, "collection", second)).tokens).toBe(1);
+    expect(await limits()).toEqual([]);
+    const events = await db
+      .select({ details: auditEvents.details, entityId: auditEvents.entityId })
+      .from(auditEvents)
+      .where(eq(auditEvents.action, "token.revoke"));
+    expect(events).toContainEqual({
+      entityId: token.id,
+      details: { owner: analystId, name: "Two places" },
+    });
+  });
+
+  it.skipIf(skipped)("what holds a deletion is named, and nothing is done", async () => {
+    const base = await question(`Needed ${newId()}`, world.ids.shared);
+    const mine = await question("Built by the analyst", world.ids.shared, builtOn(base));
+    const theirs = await world.admin.ok(questionRoutes.create, {
+      body: {
+        name: "Built out of sight",
+        collectionId: (await world.admin.me()).user.personalCollectionId,
+        query: builtOn(base),
+      },
+    });
+    const board = await dashboard("Shown to strangers", world.ids.shared);
+    await showOn(world.analyst, board, base);
+    const link = await makeLink(world.admin, { kind: "dashboard", id: board });
+    await trash(world.server, world.analyst, "question", base);
+
+    const shown = await previewOf(world.analyst, "question", base);
+    expect(shown.heldBy).toEqual({
+      questions: { count: 2, named: [{ id: mine, name: "Built by the analyst" }] },
+      publicLinks: { count: 1, named: [] },
+    });
+    const refused = await confirmDeletion(world.analyst, "question", base, shown);
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { error: { code: "conflict", details: { heldBy: { questions: 2, publicLinks: 1 } } } },
+    });
+    const { message } = (refused.body as { error: { message: string } }).error;
+    expect(message).toContain("“Built by the analyst” and 1 more are built on it");
+    expect(JSON.stringify(refused.body)).not.toContain("Built out of sight");
+    expect(JSON.stringify(shown)).not.toContain("Built out of sight");
+    expect(JSON.stringify([shown, refused.body])).not.toContain(link.reference);
+    // An administrator is told of both, and of the link.
+    const all = await previewOf(world.admin, "question", base);
+    expect(all.heldBy.questions.named.map((each) => each.id).sort()).toEqual(
+      [mine, theirs.id].sort(),
+    );
+    expect(all.heldBy.publicLinks.named).toEqual([
+      { id: link.id, name: `Website (${link.reference})` },
+    ]);
+    // Nothing was done: it is still shown, still linked, still in the trash.
+    expect(
+      await db.select().from(dashboardCards).where(eq(dashboardCards.questionId, base)),
+    ).toHaveLength(1);
+
+    // Free of both, it goes.
+    for (const id of [mine, theirs.id]) {
+      await trash(world.server, world.admin, "question", id);
+      await deleteForGood(world.admin, "question", id);
+    }
+    await db
+      .update(publicLinks)
+      .set({ stoppedAt: world.server.clock.now() })
+      .where(eq(publicLinks.id, link.id));
+    await deleteForGood(world.analyst, "question", base);
+    expect(await db.select().from(questions).where(eq(questions.id, base))).toEqual([]);
+  });
+
+  it.skipIf(skipped)("what was confirmed is what is deleted", async () => {
+    const id = await question(`Confirmed ${newId()}`, world.ids.shared);
+    await trash(world.server, world.analyst, "question", id);
+    const shown = await previewOf(world.analyst, "question", id);
+    // Something more would go with it than was shown.
+    await subscribe(db, {
+      ownerId: world.ids.viewer,
+      item: { kind: "question", id },
+      people: [world.ids.viewer],
+      now: world.server.clock.now(),
+    });
+    const more = await confirmDeletion(world.analyst, "question", id, shown);
+    expect(more).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    // Another person's confirmation is not theirs to send.
+    const again = await previewOf(world.analyst, "question", id);
+    const borrowed = await confirmDeletion(world.admin, "question", id, again);
+    expect(borrowed.status).toBe(409);
+    expect(await revisionOf(world.server, "question", id)).toBe(shown.revision);
+    // Restored and put there again, it is not what was confirmed.
+    const revision = await revisionOf(world.server, "question", id);
+    await world.analyst.ok(questionRoutes.restore, { params: { id }, body: { revision } });
+    expect((await confirmDeletion(world.analyst, "question", id, again)).status).toBe(409);
+    await trash(world.server, world.analyst, "question", id);
+    expect((await confirmDeletion(world.analyst, "question", id, again)).status).toBe(409);
+    // Shown anew, it goes once; twice is refused as for what does not exist.
+    const last = await previewOf(world.analyst, "question", id);
+    expect((await confirmDeletion(world.analyst, "question", id, last)).status).toBe(200);
+    expect(await confirmDeletion(world.analyst, "question", id, last)).toMatchObject({
+      status: 404,
+      body: { error: { message: "There is no such question, or you do not have access to it." } },
+    });
+  });
+
+  it.skipIf(skipped)("a deletion that fails midway leaves everything", async () => {
+    const collection = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Whole", parentId: world.ids.shared },
+    });
+    const held = await question("In it", collection.id);
+    const viewer = await subscribe(db, {
+      ownerId: world.ids.viewer,
+      item: { kind: "question", id: held },
+      people: [world.ids.viewer],
+      now: world.server.clock.now(),
+    });
+    await trash(world.server, world.analyst, "collection", collection.id);
+    const shown = await previewOf(world.analyst, "collection", collection.id);
+    // The last of its writes is refused by the database.
+    await db.execute(sql`
+      create function refuse_event() returns trigger language plpgsql as
+        $$ begin raise exception 'refused for the test'; end $$`);
+    await db.execute(sql`
+      create trigger refuse_event before insert on audit_events for each row
+        when (new.action = 'collection.delete') execute function refuse_event()`);
+    try {
+      const failed = await confirmDeletion(world.analyst, "collection", collection.id, shown);
+      expect(failed.status).toBe(500);
+    } finally {
+      await db.execute(sql`drop trigger refuse_event on audit_events`);
+      await db.execute(sql`drop function refuse_event()`);
+    }
+    expect(await db.select().from(questions).where(eq(questions.id, held))).toHaveLength(1);
+    expect(
+      await db.select().from(subscriptions).where(eq(subscriptions.id, viewer)),
+    ).toHaveLength(1);
+    // The same confirmation still says what would go.
+    expect(
+      (await confirmDeletion(world.analyst, "collection", collection.id, shown)).status,
+    ).toBe(200);
+  });
+
+  it.skipIf(skipped)("Activity has who, when, what kind, and each name as it was", async () => {
+    const collection = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Last quarter", parentId: world.ids.shared },
+    });
+    const inside = await question("Revenue then", collection.id);
+    await trash(world.server, world.analyst, "collection", collection.id);
+    await deleteForGood(world.analyst, "collection", collection.id);
+    const { events } = await world.admin.ok(activityRoutes.list, { query: { limit: 20 } });
+    const of = (id: string, action: string) =>
+      events.find((event) => event.entity?.id === id && event.action === action);
+    expect(of(collection.id, "collection.delete")).toMatchObject({
+      actor: { id: analystId, name: "Ana Analyst" },
+      entity: { name: "Last quarter" },
+      details: { name: "Last quarter" },
+    });
+    expect(of(inside, "question.delete")).toMatchObject({
+      entity: { name: "Revenue then" },
+      details: { name: "Revenue then", with: "Last quarter" },
+    });
+    // Nothing of the question but its name.
+    expect(Object.keys(of(inside, "question.delete")?.details ?? {}).sort()).toEqual([
+      "name",
+      "with",
+    ]);
+  });
+
+  it.skipIf(skipped)("a draft for a collection that went is saved in its person's own", async () => {
+    const collection = await world.analyst.ok(collectionRoutes.create, {
+      body: { name: "Drafted into", parentId: world.ids.shared },
+    });
+    const id = await draft(db, {
+      userId: analystId,
+      now: world.server.clock.now(),
+      into: collection.id,
+    });
+    await trash(world.server, world.analyst, "collection", collection.id);
+    await deleteForGood(world.analyst, "collection", collection.id);
+    const [left] = await db.select().from(drafts).where(eq(drafts.id, id));
+    expect(left?.collectionId).toBeNull();
+  });
+});
+
+describe("each place an id can be", () => {
+  it("held one of something deleted above, so what a deletion does with it was seen", () => {
+    const expected = Object.entries(STORED_IDS).flatMap(([place, { content }]) =>
+      content === undefined ? [] : [place],
+    );
+    expect(expected.filter((place) => !filled.has(place))).toEqual([]);
+  });
+});
+
+describe("a dashboard whose history cannot be continued", () => {
+  it("is recorded whole at the revision it loses its card", async () => {
+    const world = await buildWorld();
+    try {
+      const { db } = world.server.services;
+      const { ordersQuestion, dashboard } = world.ids;
+      await db.delete(revisions).where(eq(revisions.entityId, dashboard));
+      await trash(world.server, world.analyst, "question", ordersQuestion);
+      await deleteForGood(world.analyst, "question", ordersQuestion);
+      const kept = await db.select().from(revisions).where(eq(revisions.entityId, dashboard));
+      expect(kept).toHaveLength(1);
+      const [row] = await db.select().from(dashboards).where(eq(dashboards.id, dashboard));
+      expect(kept[0]?.revision).toBe(row?.revision);
+      expect(JSON.stringify(kept[0]?.snapshot)).not.toContain(ordersQuestion);
+    } finally {
+      await world.server.stop();
+    }
+  });
+});
+
+describe("the root collection", () => {
+  it("and a personal collection are never deleted", async () => {
+    const world = await buildWorld();
+    try {
+      for (const id of [ROOT_COLLECTION_ID, world.ids.viewerPersonal]) {
+        const refused = await confirmDeletion(world.admin, "collection", id, {
+          revision: await revisionOf(world.server, "collection", id),
+          seal: "guessed",
+        });
+        expect(refused.status).toBe(403);
+      }
+      const left = await world.server.services.db
+        .select({ id: questions.id })
+        .from(questions)
+        .where(inArray(questions.id, [world.ids.ordersQuestion]));
+      expect(left).toHaveLength(1);
+    } finally {
+      await world.server.stop();
+    }
+  });
+});

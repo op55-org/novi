@@ -207,7 +207,7 @@ const question = (query: Question["query"]): Question => ({
   updatedBy: null,
   createdAt: "2026-12-05T10:00:00.000Z",
   updatedAt: "2026-12-05T10:00:00.000Z",
-  actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+  actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
   canEditQuery: true,
   audience: { kind: "everyone" },
 });

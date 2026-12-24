@@ -153,6 +153,7 @@ describe("what is in the trash", () => {
       move: false,
       trash: false,
       restore: false,
+      delete: false,
     });
     const after = await world.analyst.ok(searchRoutes.search, { query: { q: "Weekly numbers" } });
     expect(after.items.map((item) => item.id)).not.toContain(own.id);
@@ -535,8 +536,16 @@ describe("what each person may do", () => {
     move: false,
     trash: false,
     restore: false,
+    delete: false,
   };
-  const all: ContentActions = { rename: true, edit: true, move: true, trash: true, restore: false };
+  const all: ContentActions = {
+    rename: true,
+    edit: true,
+    move: true,
+    trash: true,
+    restore: false,
+    delete: false,
+  };
   const cases: {
     who: "admin" | "analyst" | "seller" | "viewer";
     what: keyof typeof things;
@@ -549,13 +558,21 @@ describe("what each person may do", () => {
     { who: "seller", what: "Sales team", may: { ...no, rename: true, edit: true } },
     { who: "admin", what: "the root", may: { ...no, rename: true, edit: true } },
     { who: "viewer", what: "their own personal collection", may: { ...no, edit: true } },
-    { who: "analyst", what: "a collection in the trash", may: { ...no, restore: true } },
+    {
+      who: "analyst",
+      what: "a collection in the trash",
+      may: { ...no, restore: true, delete: true },
+    },
     { who: "analyst", what: "a collection in one in the trash", may: no },
     { who: "analyst", what: "a question in Shared", may: all },
     { who: "viewer", what: "a question in Shared", may: no },
     { who: "seller", what: "a question in Sales team", may: all },
     { who: "analyst", what: "a dashboard in Shared", may: all },
-    { who: "analyst", what: "a dashboard in the trash", may: { ...no, restore: true } },
+    {
+      who: "analyst",
+      what: "a dashboard in the trash",
+      may: { ...no, restore: true, delete: true },
+    },
   ];
 
   it.each(cases)("$who on $what", async ({ who, what, may }) => {
@@ -609,7 +626,7 @@ describe("what each person may do", () => {
     await things["a collection in the trash"]!(world.analyst);
     const trash = await world.analyst.ok(trashRoutes.list, {});
     const binned = trash.items.find((item) => item.name.startsWith("Binned"));
-    expect(binned?.actions).toEqual({ ...no, restore: true });
+    expect(binned?.actions).toEqual({ ...no, restore: true, delete: true });
   });
 });
 

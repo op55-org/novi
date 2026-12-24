@@ -27,6 +27,7 @@ const secrets = vi.hoisted(
     weekStart: false,
     runsKeptDays: false,
     auditKeptDays: false,
+    trashKeptDays: false,
   }),
 );
 const agentSecrets = vi.hoisted(

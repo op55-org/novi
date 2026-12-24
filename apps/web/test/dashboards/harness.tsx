@@ -113,7 +113,7 @@ export function question(
     updatedBy: null,
     createdAt: NOW,
     updatedAt: NOW,
-    actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+    actions: { rename: true, edit: true, move: true, trash: true, restore: false, delete: false },
     canEditQuery: true,
     audience: { kind: "everyone" },
   };
@@ -203,7 +203,14 @@ export function ownedQuestion(owned: OwnedQuestion, revision = owned.revision ??
     collectionId: null,
     dashboardId: DASHBOARD_ID,
     revision,
-    actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    actions: {
+      rename: false,
+      edit: false,
+      move: false,
+      trash: false,
+      restore: false,
+      delete: false,
+    },
     canEditQuery: false,
   };
 }
@@ -790,6 +797,7 @@ export class FakeDashboardApi {
         weekStart: 1,
         runsKeptDays: 90,
         auditKeptDays: 730,
+        trashKeptDays: null,
         baseMap: null,
         revision: 0,
         limits: { downloadRows: 1_000_000, combineValues: 100_000 },
@@ -952,6 +960,7 @@ export class FakeDashboardApi {
           move: false,
           trash: false,
           restore: false,
+          delete: false,
         },
         audience: node.audience,
       });

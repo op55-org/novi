@@ -714,7 +714,14 @@ describe("a saved SQL question", () => {
     };
     const question: Question = {
       ...savedQuestion(ID, "Orders by status", byStatus()),
-      actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+      actions: {
+        rename: false,
+        edit: false,
+        move: false,
+        trash: false,
+        restore: false,
+        delete: false,
+      },
       canEditQuery: false,
     };
     api.questions.set(ID, question);

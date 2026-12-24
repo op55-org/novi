@@ -96,6 +96,7 @@ const NONE: ContentActions = {
   move: false,
   trash: false,
   restore: false,
+  delete: false,
 };
 
 export class FakeBrowserNovi {

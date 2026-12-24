@@ -208,7 +208,14 @@ export function draftQuestion(
     updatedBy: null,
     createdAt: EPOCH,
     updatedAt: EPOCH,
-    actions: { rename: false, edit: false, move: false, trash: false, restore: false },
+    actions: {
+      rename: false,
+      edit: false,
+      move: false,
+      trash: false,
+      restore: false,
+      delete: false,
+    },
     canEditQuery: false,
     // It is opened by whoever may open its dashboard.
     audience: dashboard.audience,

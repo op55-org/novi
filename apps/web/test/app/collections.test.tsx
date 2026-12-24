@@ -683,7 +683,14 @@ describe("actions on what a collection holds", () => {
 });
 
 describe("what the server says may be done", () => {
-  const NONE = { rename: false, edit: false, move: false, trash: false, restore: false };
+  const NONE = {
+    rename: false,
+    edit: false,
+    move: false,
+    trash: false,
+    restore: false,
+    delete: false,
+  };
 
   it("is what the rows, the header, and the New button offer, and nothing else", async () => {
     const user = userEvent.setup();
