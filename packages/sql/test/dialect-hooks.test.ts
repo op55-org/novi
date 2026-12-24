@@ -10,7 +10,7 @@ import { DATASOURCE, relations, tableQuery } from "./fixtures.ts";
  * the `%` operator, and one whose `WITH` takes no column list.
  */
 
-const options = { reportTimeZone: "UTC", weekStart: 1 };
+const options = { reportTimeZone: "UTC", weekStart: 1 as const };
 
 const orders = (dialect: Dialect, stage: Stage): string =>
   compile(
