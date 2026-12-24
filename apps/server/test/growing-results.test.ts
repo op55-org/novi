@@ -7,9 +7,8 @@ import { PIECE_BYTES } from "../src/pipeline/stream.ts";
 import {
   type Cluster,
   type ClusterOptions,
-  ON_POSTGRES,
   type Person,
-  POSTGRES_URL,
+  SERVERS_ON,
   startCluster,
 } from "./support/cluster.ts";
 import { type Answer, open, run } from "./support/cluster-runs.ts";
@@ -538,13 +537,8 @@ describe("a result past its time while it waits to grow", () => {
   });
 });
 
-const ON = [
-  { kind: "pglite" as const, title: "on PGlite" },
-  { kind: "postgres" as const, title: ON_POSTGRES },
-];
-
-for (const { kind, title } of ON) {
-  describe.skipIf(kind === "postgres" && POSTGRES_URL === null)(title, () => {
+for (const kind of SERVERS_ON) {
+  describe(`on ${kind}`, () => {
     describe("a shared execution whose result waits to grow", () => {
       it("is joined by another person, and both are answered once there is room", async () => {
         cluster = await startCluster({

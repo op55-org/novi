@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
+import {
+  type Cluster,
+  type ClusterDatabaseKind,
+  SERVERS_ON,
+  startCluster,
+} from "./support/cluster.ts";
 import { open, run } from "./support/cluster-runs.ts";
 import { opening, sleep, waitFor } from "./support/waiting.ts";
 
@@ -26,7 +31,7 @@ afterEach(async () => {
 
 /** Two servers on one source of one place, whose stops are waited out; its first statement waits. */
 async function withStops(
-  database: (typeof CLUSTER_DATABASES)[number],
+  database: ClusterDatabaseKind,
   runLimits: { timeoutMs: number; queueWaitMs: number },
 ) {
   cluster = await startCluster({
@@ -51,7 +56,7 @@ async function withStops(
   return { on, openStops };
 }
 
-for (const database of CLUSTER_DATABASES) {
+for (const database of SERVERS_ON) {
   describe(`a stop waited out on an engine with no time limit, two servers on ${database}`, () => {
     it("keeps its place until the stop settles: another server's run waits for it", async () => {
       const { on, openStops } = await withStops(database, {

@@ -3,13 +3,7 @@ import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { executionWaiters, sharedExecutions } from "../src/db/schema.ts";
-import {
-  type Cluster,
-  type ClusterOptions,
-  ON_POSTGRES,
-  POSTGRES_URL,
-  startCluster,
-} from "./support/cluster.ts";
+import { type Cluster, type ClusterOptions, SERVERS_ON, startCluster } from "./support/cluster.ts";
 import { nearExpiry, open, run } from "./support/cluster-runs.ts";
 import { opening, waitFor } from "./support/waiting.ts";
 
@@ -22,10 +16,9 @@ import { opening, waitFor } from "./support/waiting.ts";
  * it anywhere, kept results never cross row policies, and an entry about
  * to expire is computed again once while it is still served.
  *
- * Every test runs on PGlite, where the servers learn of others' work by
- * polling unless a test gives them a signal bus in the process, and again
- * on the PostgreSQL server of the run, with `LISTEN`, where there is one
- * (`support/cluster.ts`).
+ * Every test runs on the PostgreSQL server of the run, where the servers
+ * learn of others' work by `LISTEN` unless a test has them only poll; or
+ * on PGlite where there is no server (`SERVERS_ON`, `support/cluster.ts`).
  */
 
 let cluster: Cluster | null = null;
@@ -40,18 +33,10 @@ function serverOf(index: number, servers: number): number {
   return (index * 7 + Math.floor(index / 3)) % servers;
 }
 
-const ON = [
-  { kind: "pglite" as const, title: "on PGlite" },
-  {
-    kind: "postgres" as const,
-    title: ON_POSTGRES,
-  },
-];
-
-for (const { kind, title } of ON) {
+for (const kind of SERVERS_ON) {
   /** A cluster on this block's database. */
   const start = (options: ClusterOptions) => startCluster({ ...options, database: kind });
-  describe.skipIf(kind === "postgres" && POSTGRES_URL === null)(title, () => {
+  describe(`on ${kind}`, () => {
     describe("one warehouse behind three servers", () => {
       it.each([
         { signals: "none" as const, how: "looking on their own" },

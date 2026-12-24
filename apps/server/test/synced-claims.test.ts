@@ -6,7 +6,7 @@ import { eq } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { syncCopy } from "../src/datasources/synced.ts";
 import { dataSources, syncedCopies } from "../src/db/schema.ts";
-import { CLUSTER_DATABASES } from "./support/cluster.ts";
+import { SERVERS_ON } from "./support/cluster.ts";
 import {
   gateLedger as gate,
   holdAfterFinish,
@@ -93,7 +93,7 @@ async function writesToPublished(w: LedgerWorld): Promise<{ how: string; path: s
   return wrong;
 }
 
-for (const database of CLUSTER_DATABASES) {
+for (const database of SERVERS_ON) {
   describe(`a synced source's sync on two servers, on ${database}`, () => {
     it("publishes nothing from a server that stalled after its read while another took the sync over", async () => {
       const w = await ledgerWorld(database);

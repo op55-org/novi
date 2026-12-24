@@ -179,7 +179,8 @@ These hold on every screen; each was a real defect found in review.
 - Several servers sharing a source's limit are tested on PGlite, where
   statements can be held between two steps of a server
   (`apps/server/test/support/stage.ts`), and on the PostgreSQL server,
-  where connections really interleave. A test that waits on a clock holds
+  where connections really interleave; a test that stages nothing runs on
+  one of them (`SERVERS_ON` in `support/cluster.ts`). A test that waits on a clock holds
   what matters in counts (rounds, heartbeats), not in seconds, so a busy
   machine slows it without failing it. What only real processes show is
   checked by `pnpm several-servers` (`scripts/several-servers.mjs`): the

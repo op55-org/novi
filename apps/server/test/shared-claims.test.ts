@@ -14,7 +14,7 @@ import { sharedExecutions } from "../src/db/schema.ts";
 import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { runQuery } from "../src/pipeline/run.ts";
 import { scopeFor } from "../src/pipeline/scope.ts";
-import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
+import { type Cluster, SERVERS_ON, startCluster } from "./support/cluster.ts";
 import { nearExpiry, run } from "./support/cluster-runs.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { TestClient } from "./support/server.ts";
@@ -35,7 +35,7 @@ afterEach(async () => {
   cluster = null;
 });
 
-it.each(CLUSTER_DATABASES)(
+it.each(SERVERS_ON)(
   "keeps a visitor and a local joiner in step through a remote run and a local read (%s)",
   async (database) => {
     const heartbeatMs = 60_001;
@@ -140,7 +140,7 @@ it.each(CLUSTER_DATABASES)(
   },
 );
 
-it.each(CLUSTER_DATABASES)(
+it.each(SERVERS_ON)(
   "reports waiting for room to read another server's finished result (%s)",
   async (database) => {
     cluster = await startCluster({
@@ -211,7 +211,7 @@ it.each(CLUSTER_DATABASES)(
   },
 );
 
-it.each(CLUSTER_DATABASES)(
+it.each(SERVERS_ON)(
   "reports a queue on the other server independently of whether its clock is paused (%s)",
   async (database) => {
     cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
@@ -246,7 +246,7 @@ it.each(CLUSTER_DATABASES)(
   },
 );
 
-it.each(CLUSTER_DATABASES)(
+it.each(SERVERS_ON)(
   "preserves engine failures for another server reviewing SQL (%s)",
   async (database) => {
     cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
