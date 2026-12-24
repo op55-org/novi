@@ -127,9 +127,9 @@ describe("settings", () => {
       largeTableRows: null,
     });
     await user.click(none);
-    expect(
-      (screen.getByRole("spinbutton", { name: "Rows" }) as HTMLInputElement).value,
-    ).toBe("10000000");
+    expect((screen.getByRole("spinbutton", { name: "Rows" }) as HTMLInputElement).value).toBe(
+      "10000000",
+    );
   });
 
   it("keeps runs and the audit trail for the days given, or everything", async () => {

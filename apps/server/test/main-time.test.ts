@@ -59,7 +59,10 @@ async function events(client: TestClient = world.admin): Promise<TableMetadata> 
 }
 
 /** Changes the table from how it is read now. */
-async function change(changes: { mainTime?: string | null; reset?: "mainTime"[] }): Promise<TableMetadata> {
+async function change(changes: {
+  mainTime?: string | null;
+  reset?: "mainTime"[];
+}): Promise<TableMetadata> {
   const table = await events();
   return world.admin.ok(metadataRoutes.updateTable, {
     params: { id: table.id },
@@ -108,7 +111,10 @@ describe("an administrator's main time column", () => {
   });
 
   it("may be none, which a sync does not undo", async () => {
-    expect(await change({ mainTime: null })).toMatchObject({ mainTime: null, edited: ["mainTime"] });
+    expect(await change({ mainTime: null })).toMatchObject({
+      mainTime: null,
+      edited: ["mainTime"],
+    });
     await sync();
     expect(await events()).toMatchObject({ mainTime: null, edited: ["mainTime"] });
   });

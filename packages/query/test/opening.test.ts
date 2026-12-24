@@ -81,7 +81,11 @@ describe("a new question on a table", () => {
     opens: string | null;
   }>([
     { what: "a large table with a time", opens: "at" },
-    { what: "one whose estimate the person is not told", table: { rowEstimate: null }, opens: "at" },
+    {
+      what: "one whose estimate the person is not told",
+      table: { rowEstimate: null },
+      opens: "at",
+    },
     { what: "one that is not large", table: { large: false }, opens: null },
     { what: "one nobody says is large", table: { large: undefined }, opens: null },
     { what: "no main time column", table: { mainTime: null }, opens: null },
@@ -102,9 +106,7 @@ describe("a new question on a table", () => {
   it("does not start with a hidden field, and does with one shown in details only", () => {
     const showing = (visibility: "hidden" | "details") => ({
       ...events,
-      columns: events.columns.map((each) =>
-        each.name === "at" ? { ...each, visibility } : each,
-      ),
+      columns: events.columns.map((each) => (each.name === "at" ? { ...each, visibility } : each)),
     });
     expect(opened(showing("hidden")).stages).toEqual([{}]);
     expect(opened(showing("details")).stages).toEqual([{ filters: [recent("at")] }]);

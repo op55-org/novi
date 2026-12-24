@@ -320,9 +320,7 @@ async function describeRelations(
   const foreignKeys = await client.query<Row>(FOREIGN_KEYS, [oids]);
   const partitioned = relations.filter((row) => row.kind === "p").map((row) => String(row.oid));
   const partitions =
-    partitioned.length === 0
-      ? []
-      : (await client.query<Row>(PARTITIONED_ROWS, [partitioned])).rows;
+    partitioned.length === 0 ? [] : (await client.query<Row>(PARTITIONED_ROWS, [partitioned])).rows;
   const partitionRows = new Map(partitions.map((row) => [String(row.rel), row.estimate]));
   const primary = new Set(
     primaryKeys.rows.map((row) => `${String(row.rel)}\u0000${String(row.name)}`),

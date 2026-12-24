@@ -294,7 +294,10 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           [own.database],
         );
         const [status] = await own.admin.query("SHOW SESSION STATUS LIKE 'Handler\\_read%'");
-        const read = (status as { Value: string }[]).reduce((sum, row) => sum + Number(row.Value), 0);
+        const read = (status as { Value: string }[]).reduce(
+          (sum, row) => sum + Number(row.Value),
+          0,
+        );
         expect(read).toBeLessThan(1000);
       } finally {
         await source.close();
