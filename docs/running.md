@@ -2010,6 +2010,9 @@ terminates TLS in front of it.
   [Node's header limit](https://nodejs.org/docs/latest-v22.x/api/http.html#httpmaxheadersize)
   unchanged (16 KiB by default). At Novi, headers must arrive within
   15 seconds and the entire request within 30 seconds, checked each second.
+- The app's scripts and styles leave Novi compressed. The API's answers do
+  not: a proxy may compress them, as long as it passes each line of a
+  run's stream (`application/x-ndjson`) on as it comes.
 - Allow 4 MiB (4,194,304 bytes) per signed-in API request, including each
   upload part. Novi limits public API requests to 64 KiB, `/unsubscribe`
   to 4 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
