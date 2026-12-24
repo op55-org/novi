@@ -50,12 +50,12 @@ let world: CombinedWorld;
 let pglite: PGlite;
 beforeAll(async () => {
   world = await buildCombinedWorld({
-    shopSql: `CREATE TABLE visits (id INTEGER PRIMARY KEY, at DATETIME NOT NULL); INSERT INTO visits VALUES ${values("")};`,
-    ledgerSql: `CREATE TABLE visits (id BIGINT, at TIMESTAMPTZ); INSERT INTO visits VALUES ${values("+00")};`,
+    shopSql: `CREATE TABLE visits (id INTEGER PRIMARY KEY, seen_at DATETIME NOT NULL); INSERT INTO visits VALUES ${values("")};`,
+    ledgerSql: `CREATE TABLE visits (id BIGINT, seen_at TIMESTAMPTZ); INSERT INTO visits VALUES ${values("+00")};`,
   });
   pglite = await PGlite.create();
   await pglite.exec(
-    `CREATE TABLE visits (id integer, at timestamptz); INSERT INTO visits VALUES ${values("+00")};`,
+    `CREATE TABLE visits (id integer, seen_at timestamptz); INSERT INTO visits VALUES ${values("+00")};`,
   );
 }, 120_000);
 afterAll(async () => {
@@ -68,7 +68,7 @@ const metadataOf = ({ source }: StructuredQuery) => {
   if (source.type !== "table") throw new Error("The visits are a table.");
   const column = (name: string, baseType: "integer" | "datetime", databaseType: string | null) => ({
     name,
-    displayName: name === "id" ? "ID" : "At",
+    displayName: name === "id" ? "ID" : "Seen at",
     baseType,
     databaseType,
     semanticType: null,
@@ -86,7 +86,7 @@ const metadataOf = ({ source }: StructuredQuery) => {
       displayName: "Visits",
       columns: [
         column("id", "integer", null),
-        column("at", "datetime", "timestamp with time zone"),
+        column("seen_at", "datetime", "timestamp with time zone"),
       ],
     },
   ]);
@@ -145,8 +145,10 @@ describe.each([
     options: { timeZone: NEW_YORK },
     stages: [
       {
-        filters: [call("time-range", [col("at"), lit(from, "date"), lit(to, "date")])],
-        breakouts: [{ name: "when", expr: call("time-bucket", [col("at")], { unit: "auto" }) }],
+        filters: [call("time-range", [col("seen_at"), lit(from, "date"), lit(to, "date")])],
+        breakouts: [
+          { name: "when", expr: call("time-bucket", [col("seen_at")], { unit: "auto" }) },
+        ],
         aggregations: [{ name: "count", expr: call("count", []) }],
       },
     ],
@@ -175,7 +177,7 @@ describe.each([
     const engine = engineOf();
     const query = over(engine, "2024-11-03", "2024-11-04");
     const answer = await engine.run(query);
-    expect(answer.columns[0]).toMatchObject({ unit: "hour", displayName: "At: Hour" });
+    expect(answer.columns[0]).toMatchObject({ unit: "hour", displayName: "Seen at: Hour" });
     const hours = [
       [instant("2024-11-03T04:00"), 1],
       [instant("2024-11-03T05:00"), 2],
@@ -190,7 +192,7 @@ describe.each([
     const engine = engineOf();
     const query = over(engine, "2024-11-03", "2024-11-11");
     const answer = await engine.run(query);
-    expect(answer.columns[0]).toMatchObject({ unit: "day", displayName: "At: Day" });
+    expect(answer.columns[0]).toMatchObject({ unit: "day", displayName: "Seen at: Day" });
     const days = [
       [instant("2024-11-03T04:00"), 5],
       [instant("2024-11-10T05:00"), 1],
@@ -207,7 +209,7 @@ describe.each([
     ).find((drill) => drill.kind === "zoom");
     expect(zoom?.label).toBe("See this day by hour");
     expect(zoom?.query?.stages[0]?.breakouts?.[0]?.expr).toEqual(
-      call("time-bucket", [col("at")], { unit: AUTOMATIC_UNIT }),
+      call("time-bucket", [col("seen_at")], { unit: AUTOMATIC_UNIT }),
     );
     const zoomed = await engine.run(zoom?.query as StructuredQuery);
     expect(zoomed.columns[0]?.unit).toBe("hour");
