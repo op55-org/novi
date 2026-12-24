@@ -119,35 +119,35 @@ const UNAVAILABLE = refuse(503, "unavailable", "Novi's server is restarting. Try
 
 for (const fresh of [true, false])
   describe(fresh ? "a new dashboard" : "a saved dashboard", () => {
-    it.each([
-      "an addition",
-      "a replacement",
-    ])("holds Save for %s until it is placed", async (what) => {
-      const state = await edit(fresh);
-      const { api, user, writes, ordersCard } = state;
-      const { made, gate } = held(api);
-      try {
-        if (what === "an addition") await addSaved(state, "Revenue");
-        else await replaceOrders(state, "Revenue");
-        await waitFor(() => expect(readsOf(api, made)).not.toHaveLength(0));
-        expect(saveDisabled()).toBe(true);
-        expect(screen.getByText(/Adding the question/)).toBeDefined();
+    it.each(["an addition", "a replacement"])(
+      "holds Save for %s until it is placed",
+      async (what) => {
+        const state = await edit(fresh);
+        const { api, user, writes, ordersCard } = state;
+        const { made, gate } = held(api);
+        try {
+          if (what === "an addition") await addSaved(state, "Revenue");
+          else await replaceOrders(state, "Revenue");
+          await waitFor(() => expect(readsOf(api, made)).not.toHaveLength(0));
+          expect(saveDisabled()).toBe(true);
+          expect(screen.getByText(/Adding the question/)).toBeDefined();
+          await user.click(save());
+          expect(writes()).toHaveLength(0);
+        } finally {
+          gate.release();
+        }
+        await screen.findByRole("region", { name: "Revenue" });
+        expect(screen.queryByText(/Adding the question/)).toBeNull();
         await user.click(save());
-        expect(writes()).toHaveLength(0);
-      } finally {
-        gate.release();
-      }
-      await screen.findByRole("region", { name: "Revenue" });
-      expect(screen.queryByText(/Adding the question/)).toBeNull();
-      await user.click(save());
-      await screen.findByRole("button", { name: "Edit" });
-      expect(writes()).toHaveLength(1);
-      const saved = api.board.cards.filter(
-        (card) => card.kind === "question" && card.questionId === made.id,
-      );
-      expect(saved).toHaveLength(1);
-      if (what === "a replacement") expect(saved[0]?.id).toBe(ordersCard);
-    });
+        await screen.findByRole("button", { name: "Edit" });
+        expect(writes()).toHaveLength(1);
+        const saved = api.board.cards.filter(
+          (card) => card.kind === "question" && card.questionId === made.id,
+        );
+        expect(saved).toHaveLength(1);
+        if (what === "a replacement") expect(saved[0]?.id).toBe(ordersCard);
+      },
+    );
 
     it("keeps a choice that could not be read, by name, to try again", async () => {
       const state = await edit(fresh);

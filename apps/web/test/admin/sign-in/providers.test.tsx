@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createNoviApp, NoviApp } from "../../../src/app/create.tsx";
 import { goAway } from "../../../src/features/auth/away.ts";
 import { changedRows } from "../../conflict.ts";
+import { toastSaying } from "../../toast.ts";
 import { openApp } from "../harness.tsx";
 import { ADMIN_ID, FakeSignInNovi, SALES_ID } from "./fake.ts";
 
@@ -173,6 +174,69 @@ describe("a provider's page", () => {
     expect(patches(api)).toHaveLength(1);
     expect((name as HTMLInputElement).value).toBe("Okta AB");
     expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
+  });
+
+  it("keeps a name put back while its save is on its way as a change", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({ name: "Okta" });
+    openApp(`/admin/sign-in/${okta.id}`, api);
+    const name = (await screen.findByRole("textbox", { name: /^Name/ })) as HTMLInputElement;
+    await user.type(name, " A");
+    const held = api.wire.hold("PATCH", /sign-in-providers\//);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.clear(name);
+    await user.type(name, "Okta");
+    held.end();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeTruthy();
+    expect(name.value).toBe("Okta");
+    expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
+  });
+
+  it("asks before the page is left during a save, and reads the list again when it was made", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({ name: "Okta" });
+    const app = openApp(`/admin/sign-in/${okta.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), " A");
+    const held = api.wire.hold("PATCH", /sign-in-providers\//);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    act(() => void app.router.navigate({ to: "/admin/sign-in" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/sign-in"));
+    const lists = () => api.callsTo("GET", /^\/api\/v1\/sign-in-providers$/).length;
+    await waitFor(() => expect(lists()).toBeGreaterThan(0));
+    const before = lists();
+    held.end();
+    await waitFor(() => expect(lists()).toBeGreaterThan(before));
+    expect(screen.queryByText(toastSaying("Saved"))).toBeNull();
+  });
+
+  it("keeps what was changed while a provider was being added, to be saved to it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const held = api.wire.hold("POST", /^\/api\/v1\/sign-in-providers$/);
+    const app = openApp("/admin/sign-in/new", api);
+    const name = (await screen.findByRole("textbox", { name: /^Name/ })) as HTMLInputElement;
+    await user.type(name, "Okta");
+    await user.type(screen.getByRole("textbox", { name: /^Issuer/ }), "https://id.example.com");
+    await user.type(screen.getByRole("textbox", { name: /^Client ID/ }), "novi");
+    await user.type(screen.getByLabelText(/^Client secret/), "s3cret");
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.type(name, " main");
+    held.end();
+    expect(await screen.findByText(toastSaying("Added Okta"))).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe("/admin/sign-in/new");
+    expect(name.value).toBe("Okta main");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/admin\/sign-in\/0/));
+    // The name alone: the secret was kept with what was added.
+    expect(patches(api).map((call) => call.body)).toEqual([{ revision: 1, name: "Okta main" }]);
+    expect(api.callsTo("POST", /^\/api\/v1\/sign-in-providers$/)).toHaveLength(1);
   });
 
   it("sets who gets an account, and refuses rules the server would refuse before sending", async () => {

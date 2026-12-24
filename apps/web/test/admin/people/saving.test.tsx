@@ -429,39 +429,36 @@ describe("leaving while a save is with the server", () => {
     },
   ];
 
-  it.each(saves)("says that $what may still be saved, and before that that it is lost", async ({
-    path,
-    method,
-    route,
-    change,
-    lost,
-  }) => {
-    const user = userEvent.setup();
-    const api = new FakePeopleNovi();
-    const app = openApp(path(api), api);
-    await change(user);
-    const leave = () => void app.router.navigate({ to: "/admin/groups" });
+  it.each(saves)(
+    "says that $what may still be saved, and before that that it is lost",
+    async ({ path, method, route, change, lost }) => {
+      const user = userEvent.setup();
+      const api = new FakePeopleNovi();
+      const app = openApp(path(api), api);
+      await change(user);
+      const leave = () => void app.router.navigate({ to: "/admin/groups" });
 
-    act(leave);
-    const before = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
-    expect(before.textContent).toContain(lost);
-    await user.click(within(before).getByRole("button", { name: "Cancel" }));
+      act(leave);
+      const before = await screen.findByRole("alertdialog", { name: "Leave without saving?" });
+      expect(before.textContent).toContain(lost);
+      await user.click(within(before).getByRole("button", { name: "Cancel" }));
 
-    const held = api.hold(method, route);
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(held.count()).toBe(1));
-    act(leave);
-    const during = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
-    expect(during.textContent).toContain("The save you sent may still finish.");
-    expect(during.textContent).not.toContain(lost);
+      const held = api.hold(method, route);
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(held.count()).toBe(1));
+      act(leave);
+      const during = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+      expect(during.textContent).toContain("The save you sent may still finish.");
+      expect(during.textContent).not.toContain(lost);
 
-    // The answer comes while it asks: there is nothing left to lose, and it says so.
-    act(() => held.end());
-    const after = await screen.findByRole("alertdialog", { name: "Leave this page?" });
-    expect(after.textContent).toContain("Your changes are saved.");
-    await user.click(within(after).getByRole("button", { name: "Leave" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
-  });
+      // The answer comes while it asks: there is nothing left to lose, and it says so.
+      act(() => held.end());
+      const after = await screen.findByRole("alertdialog", { name: "Leave this page?" });
+      expect(after.textContent).toContain("Your changes are saved.");
+      await user.click(within(after).getByRole("button", { name: "Leave" }));
+      await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
+    },
+  );
 
   it("reads again what a save left on its way may have changed", async () => {
     const user = userEvent.setup();

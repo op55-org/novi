@@ -856,9 +856,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   };
   /** The tab a choice was made on, or the one shown when that tab is gone. */
   const tabFor = (chosen: string | null): string | null =>
-    latestState.current.present.tabs.some((tab) => tab.id === chosen)
-      ? chosen
-      : latestTab.current;
+    latestState.current.present.tabs.some((tab) => tab.id === chosen) ? chosen : latestTab.current;
   /** Moves to a card that arrived, unless the person is typing on the dashboard by now. */
   const showCard = (id: string | undefined) => {
     const at = document.activeElement;

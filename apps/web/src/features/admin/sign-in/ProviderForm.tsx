@@ -61,7 +61,8 @@ import { Rules } from "./Rules.tsx";
  * - A secret is never shown: left alone it is kept, typed it is replaced.
  * - Check reads what the provider publishes about itself with the settings
  *   as typed; a change to the settings drops what it found.
- * - Leaving the screen ends what was pending.
+ * - Leaving with changes asks first, during a save too, and ends what was
+ *   pending; a save already sent may still be made.
  */
 
 /** What a provider's page can do with what a trial found: add mappings to the draft. */
@@ -78,7 +79,8 @@ export interface ProviderFormProps {
   saved?: SignInProvider | undefined;
   /** The groups a claim can put people in. */
   groups: readonly GroupSummary[];
-  onSaved: (provider: SignInProvider) => void;
+  /** `left`: whether the form holds a change made since the save was sent, to be saved yet. */
+  onSaved: (provider: SignInProvider, left: boolean) => void;
   /** A way out beside the buttons. */
   cancel?: ReactNode;
   /** What a trial of the saved provider shows, under the form. */
@@ -98,7 +100,6 @@ type CheckState =
 
 export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: ProviderFormProps) {
   const queryClient = useQueryClient();
-  const adding = saved === undefined;
   const spec = kind.form;
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: draftOf(spec, saved) }));
   const latest = useRef(held);
@@ -125,6 +126,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const resultId = useId();
 
   const { base, draft } = held;
+  const adding = base === undefined;
   const choices = useMemo(
     () =>
       choicesFor(
@@ -233,39 +235,32 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     try {
       const provider =
         from && sent
-          ? await call(
-              signInProviderRoutes.update,
-              { params: { id: from.id }, body: { revision: from.revision, ...sent } },
-              { signal: attempt.signal },
-            )
-          : await call(
-              signInProviderRoutes.create,
-              {
-                body: {
-                  type: kind.type,
-                  slug: kind.slug,
-                  name: snapshot.draft.name.trim(),
-                  settings: formValueToSubmit(spec, snapshot.draft.settings),
-                },
+          ? await call(signInProviderRoutes.update, {
+              params: { id: from.id },
+              body: { revision: from.revision, ...sent },
+            })
+          : await call(signInProviderRoutes.create, {
+              body: {
+                type: kind.type,
+                slug: kind.slug,
+                name: snapshot.draft.name.trim(),
+                settings: formValueToSubmit(spec, snapshot.draft.settings),
               },
-              { signal: attempt.signal },
-            );
+            });
+      // Made, wherever the person is by now: the lists are read again.
       void invalidateSignIn(queryClient);
       if (!attempt.current()) return;
       queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
       // The answer is to what was sent: changes made since stay changes, on top of it.
-      setHeld((current) => {
+      const onto = (current: ProviderDraft) => {
         const next = draftOf(spec, provider);
-        return {
-          base: provider,
-          draft:
-            current.draft === snapshot.draft
-              ? next
-              : rebaseDraft(draftOf(spec, from), current.draft, next),
-        };
-      });
+        return current === snapshot.draft ? next : rebaseDraft(snapshot.draft, current, next);
+      };
+      setHeld((current) => ({ base: provider, draft: onto(current.draft) }));
       setTried(false);
-      onSaved(provider);
+      unsaved.current =
+        Object.keys(changesOf(spec, provider, onto(latest.current.draft))).length > 0;
+      onSaved(provider, unsaved.current);
     } catch (error) {
       if (!attempt.current() || isAbort(error)) return;
       if (from && isNoviError(error) && error.code === "conflict") {
@@ -292,7 +287,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
 
   // Read when someone leaves, which can be before the screen draws again after a save.
   const unsaved = useRef(false);
-  unsaved.current = dirty && !saving;
+  unsaved.current = dirty;
   const blocker = useBlocker({
     shouldBlockFn: () => unsaved.current,
     enableBeforeUnload: () => unsaved.current,
