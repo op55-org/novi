@@ -4,20 +4,13 @@ import {
   columnType,
   type FilterInput,
   familyOf,
-  type OperatorChoice,
   operatorsFor,
   readFilterExpr,
 } from "@novi/query";
-import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { type FormEvent, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
-import { Button, DateField, Select, TextField } from "../../../ui/index.ts";
-import {
-  DateRange,
-  fieldValuesSource,
-  RelativePeriod,
-  useReportZone,
-  ValuesEditor,
-} from "../../filters/index.ts";
+import { Button, Select, TextField } from "../../../ui/index.ts";
+import { emptyInput, FilterInputEditor, useReportZone } from "../../filters/index.ts";
 
 /**
  * One condition of a row policy: a column of the table, then how it is
@@ -72,31 +65,6 @@ function readCondition(
         reading: { kind: "operator", operator: read.operator, input: read.input },
       }
     : undefined;
-}
-
-/** An empty input for an operator's editor. */
-function emptyInput(choice: OperatorChoice | undefined): FilterInput | null {
-  switch (choice?.editor) {
-    case "none":
-      return { editor: "none" };
-    case "one":
-      return { editor: "one", value: "" };
-    case "two":
-      return { editor: "two", from: "", to: "" };
-    case "list":
-      return { editor: "list", values: [] };
-    case "date":
-      return { editor: "date", value: "" };
-    case "date-range":
-      return { editor: "date-range", from: null, to: null };
-    case "relative":
-      return {
-        editor: "relative",
-        period: { direction: "last", amount: 30, unit: "day", includeCurrent: false },
-      };
-    default:
-      return null;
-  }
 }
 
 const ATTRIBUTE_CHOICES: Record<string, AttributeOperator> = {
@@ -197,99 +165,9 @@ function Comparison({
     if (built && !("error" in built)) onApply(built);
   };
 
-  const numeric = family === "number";
   const invalid = tried && error !== null;
   // A policy's days are days of the instance's report zone, as a question's are.
   const timeZone = useReportZone(undefined);
-  // Each editor changes what it shows and keeps the rest of the input (whether
-  // a text match is case sensitive, and whatever an input gains later): a
-  // policy that loses an option when its value is edited shows other rows.
-  let editor: ReactNode = null;
-  if (attributeOperator) {
-    editor = (
-      <>
-        <TextField
-          aria-label={t("Attribute")}
-          placeholder={t("Attribute")}
-          size="compact"
-          list={listId}
-          value={attribute}
-          onChange={(event) => setAttribute(event.target.value)}
-          invalid={invalid}
-          aria-describedby={invalid ? errorId : undefined}
-          autoComplete="off"
-          spellCheck={false}
-          autoFocus
-        />
-        <datalist id={listId}>
-          {attributes.map((name) => (
-            <option key={name} value={name} />
-          ))}
-        </datalist>
-      </>
-    );
-  } else if (input?.editor === "one") {
-    editor = (
-      <TextField
-        aria-label={t("Value")}
-        size="compact"
-        inputMode={numeric ? "decimal" : undefined}
-        value={String(input.value)}
-        onChange={(event) => setInput({ ...input, value: event.target.value })}
-        invalid={invalid}
-        aria-describedby={invalid ? errorId : undefined}
-        autoFocus
-      />
-    );
-  } else if (input?.editor === "two") {
-    editor = (
-      <div className="perm-condition__pair">
-        <TextField
-          aria-label={t("From")}
-          placeholder={t("From")}
-          size="compact"
-          inputMode="decimal"
-          value={String(input.from)}
-          onChange={(event) => setInput({ ...input, from: event.target.value })}
-          autoFocus
-        />
-        <TextField
-          aria-label={t("To")}
-          placeholder={t("To")}
-          size="compact"
-          inputMode="decimal"
-          value={String(input.to)}
-          onChange={(event) => setInput({ ...input, to: event.target.value })}
-        />
-      </div>
-    );
-  } else if (input?.editor === "list") {
-    editor = (
-      <ValuesEditor
-        source={fieldValuesSource(fields.find((field) => field.name === column))}
-        values={input.values}
-        onChange={(values) => setInput({ ...input, values })}
-        numeric={numeric}
-        label={info?.displayName ?? column}
-      />
-    );
-  } else if (input?.editor === "date") {
-    editor = (
-      <DateField
-        size="compact"
-        aria-label={t("Date")}
-        day={input.value || null}
-        onDayChange={(value) => setInput({ ...input, value: value ?? "" })}
-      />
-    );
-  } else if (input?.editor === "date-range") {
-    editor = <DateRange input={input} onChange={setInput} timeZone={timeZone} />;
-  } else if (input?.editor === "relative") {
-    editor = (
-      <RelativePeriod period={input.period} onChange={(period) => setInput({ ...input, period })} />
-    );
-  }
-
   const options = [
     ...(comparesAttributes
       ? [
@@ -321,7 +199,38 @@ function Comparison({
         }}
         options={options}
       />
-      {editor}
+      {attributeOperator ? (
+        <>
+          <TextField
+            aria-label={t("Attribute")}
+            placeholder={t("Attribute")}
+            size="compact"
+            list={listId}
+            value={attribute}
+            onChange={(event) => setAttribute(event.target.value)}
+            invalid={invalid}
+            aria-describedby={invalid ? errorId : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            autoFocus
+          />
+          <datalist id={listId}>
+            {attributes.map((name) => (
+              <option key={name} value={name} />
+            ))}
+          </datalist>
+        </>
+      ) : input ? (
+        <FilterInputEditor
+          input={input}
+          onChange={setInput}
+          type={type}
+          label={info?.displayName ?? column}
+          field={fields.find((field) => field.name === column)}
+          timeZone={timeZone}
+          errorId={invalid ? errorId : undefined}
+        />
+      ) : null}
       {invalid ? (
         <p className="perm-condition__error" id={errorId} role="alert">
           {error}
