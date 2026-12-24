@@ -23,15 +23,15 @@ The page of a collection says who can open it.
 ## Find things
 
 **Search**, at the top of every page, finds questions, dashboards, and
-collections by name. It also takes you to any screen: type
-"trash" or "account". Control+K, or Command+K on a Mac, opens it. **Home**
-lists what you opened recently.
+collections by name. It also takes you to any screen: type "trash" or
+"account". Control+K, or Command+K on a Mac, opens it. **Home** lists what
+you opened recently.
 
 ## The trash
 
-**Move to trash**, in the same menu, takes something out of sight. A collection takes
-everything in it along. Nothing is deleted: open **Trash** in the sidebar
-and choose **Restore** to put it back where it was.
+**Move to trash**, in the same menu, takes something out of sight. A
+collection takes everything in it along. Nothing is deleted: open **Trash**
+in the sidebar and choose **Restore** to put it back where it was.
 
 While a question is in the trash, dashboards that show it say it is gone,
 and questions [built on it](../questions/questions-on-questions.md) do not

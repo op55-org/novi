@@ -12,13 +12,13 @@ a table like any other. You need a group that
    out**.
 4. Give the table a name and choose **Create table**.
 
-The preview names what will not read as the type you chose. Go back and
-choose another type, or **Leave these empty**.
+The preview names what will not read as the type you chose. Choose another
+type, or **Leave these empty**.
 
 | Watch for | Do |
 | --- | --- |
 | Dates such as 03/04/2026 | Choose **Date · day first** or **Date · month first**. |
-| Codes such as 00420 | Choose **Text**, or the zeros go. |
+| Codes such as 00420 | Leave them as **Text**, which the preview suggests. As a number, the zeros go. |
 | Times without a zone | They are read in the zone the preview names. |
 
 ## Change it later

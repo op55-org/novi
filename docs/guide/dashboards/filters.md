@@ -14,7 +14,7 @@ A filter sits above the cards and narrows every card it is connected to.
 | Choose | For |
 | --- | --- |
 | **Category or text** | Status, country, a name |
-| **Number** | A range of totals |
+| **Number** | A total equal to, over, under, or between amounts |
 | **Date range** | A period, with quick ones such as **Previous 30 days** |
 | **Single date** | One day |
 | **Yes or no** | A true or false column |

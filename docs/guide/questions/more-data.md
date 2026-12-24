@@ -26,8 +26,8 @@ data source.
 ## When rows repeat
 
 An order whose customer wrote three reviews becomes three rows, so its
-total is summed three times. When a join can do that to a summary, the join is
-marked with a warning that names it. Two ways out:
+total is summed three times. When a join can do that to a summary, the join
+is marked with a warning that names it. Two ways out:
 
 - Summarize the other table first, in a saved question with one row for
   each value you match on, and join that.

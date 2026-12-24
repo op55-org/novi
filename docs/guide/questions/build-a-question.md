@@ -57,8 +57,8 @@ number.
   each value.
 - Anything else is grouped by its values.
 
-Two groupings make a series for each value of the second in a chart, and a
-[pivot table](charts.md) as a table.
+With two groupings, a line or bar chart draws a series for each value of
+the second, and a [pivot table](charts.md) puts one down and one across.
 
 ## Filters
 

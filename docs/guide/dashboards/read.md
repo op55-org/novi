@@ -50,4 +50,4 @@ all in a sheet.
 | **A question you don't have access to** | You may open the dashboard, but not that question or its data. |
 | A filter needs a value | A required filter is empty. Choose one. |
 | **Could not run** | The database refused or could not be reached. **Why?** has the reason, and **Retry** tries again. When it is the same for every card, the page says it once, above them. |
-| **Not available** | The question is in the trash. |
+| **Not available** | The question is in the trash, or cannot be shown for the reason under it. |
