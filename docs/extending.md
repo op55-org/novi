@@ -2019,9 +2019,9 @@ against the real service.
 
 ## Adding a sign-in provider
 
-A kind of sign-in provider that sends the browser away and back (SAML,
-another protocol) is a **redirect provider**: a settings form and four
-operations. The routes, the transactions, who gets in, groups and
+A kind of sign-in provider that sends the browser away and back (as
+OpenID Connect and SAML do) is a **redirect provider**: a settings form,
+what it says of itself, and four operations. The routes, the transactions, who gets in, groups and
 attributes, trials, requiring single sign-on, and every screen are shared
 and know a kind from the registry alone; nothing outside the kind's own
 folder names it. Read [Sign-in](architecture.md#sign-in) first.
@@ -2047,21 +2047,26 @@ Then `pnpm fixtures` writes its form into the web app's test fixture
 | `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
 | `displayName` | The kind's name on the admin screens. |
 | `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
-| `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML would name its entity ID). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
+| `registration(addresses)` | What an administrator registers at the provider, as labels and values shown to copy, in order. `addresses` are Novi's for this provider: `callback` and `metadata`. |
+| `metadata(addresses)` (optional) | A document about Novi's side, served to anyone at `addresses.metadata` (`/auth/<slug>/metadata`), also at the address the kind's next provider would get. |
+| `answers` | How the provider's answer reaches the callback: `{ by: "query" }`, a redirect whose query holds it and Novi's `state`; or `{ by: "form", state }`, a form a page of the provider's posts, `state` naming the field that returns Novi's. For a form the binding cookie is `SameSite=None`, so signing in needs `https`. |
+| `startsThere(settings)` (optional) | Whether an administrator lets sign-ins start at the provider. When it answers false, or is absent, an answer nobody here asked for is refused; when true, `complete` is given one with no attempt. |
+| `problems` | What a trial can find wrong with an answer: a name for the log, and words that tell an administrator what to change. |
+| `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML: `issuer` and `subjectAttribute`). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
 | `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
 | `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
-| `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, PKCE `verifier`, and `redirectUri`. The server keeps all of them in the attempt's transaction. |
-| `complete(services, provider, attempt)` | Checks what came back to the callback (`attempt.callbackUrl`) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim. Throws `SignInError` with a failure kind and, for trials, a problem. |
+| `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, and PKCE `verifier`, and the provider's `addresses`. The server keeps all of them in the attempt's transaction. |
+| `complete(services, provider, answer, attempt)` | Checks what came back (`answer`: the callback's `url`, the posted `form`, and `at`, when it came on the database's clock) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim; `once`, where the answer is good for one use by itself (its id, and until when to remember it), which is required for one without an attempt; and `endsAt`, when the provider's own session ends. Throws `SignInError` with a failure kind and the name of one of its `problems`. |
 
 What every kind must hold to:
 
-- **Every request through `createOutbound`** (`identity/outbound.ts`), so
+- **Every request through `outboundFor`** (`identity/outbound.ts`), so
   it meets the operator's host rules, goes to the address they checked,
   has a time and a size limit, and follows no redirect.
 - **Nothing the provider sent leaves `complete`** except the identity:
   not in an error's message, a log line, or storage. Failures are
-  `SignInError`s named by `SIGN_IN_FAILURES` and `TRIAL_PROBLEMS`; add to
-  those lists (in `core`) only for a failure no existing name covers.
+  `SignInError`s named by `SIGN_IN_FAILURES` (in `core`; add to it only
+  for a failure no existing name covers) and by the kind's `problems`.
 - **The subject is stable and the provider's own**: the same person
   always has the same one, and it is never an address. Whatever settings
   it depends on are in `identifies`.
@@ -2095,7 +2100,8 @@ one that reads each request (a trusted proxy header) a
   (checks, trials, requiring, access, and what reaches logs). Copy what
   they do for the new kind with its own provider.
 - Nothing it is sent appears in logs, audit events, or answers: the leak
-  test in `sso-admin.test.ts` shows how to look.
+  test in `sso-admin.test.ts` shows how to look. `saml-answers.test.ts`
+  shows a table of answers, each refused by the check it is there for.
 
 ### What to document
 

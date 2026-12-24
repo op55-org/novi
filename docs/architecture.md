@@ -60,7 +60,7 @@ exploration are outside its scope. One installation serves one organization.
 | Charts and tables | `herceg`, `@herceg/react` | See [Visualizations](#visualizations). |
 | Dashboard layout | `react-grid-layout`, behind Novi's own layout schema | Drag and resize on a grid. |
 | SQL editor | CodeMirror 6 (`@codemirror/*`), loaded on demand | Light, accessible, works under the content security policy, and completes from the catalog a part at a time. See [The SQL editor](#the-sql-editor). |
-| Sign-in | Sessions in the application database; OpenID Connect through `openid-client` | See [Sign-in](#sign-in). |
+| Sign-in | Sessions in the application database; OpenID Connect through `openid-client`; SAML's signatures through `xml-crypto` | See [Sign-in](#sign-in). |
 
 Herceg is consumed as packed tarballs in `vendor/` until it is published to
 npm (`pnpm vendor:herceg` rebuilds them from a checkout).
@@ -109,7 +109,8 @@ The application database holds:
 | Session | Hashed token, created, last seen, expiry. |
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A group has a name, a description, and a revision raised by every change of either; a change names the revision it was started from, and one someone else's change has passed is refused. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, name, the address of its callback (`slug`), settings, sealed secrets, whether it is on, admission rules, claim-to-group and claim-to-attribute mappings (each a versioned document), and a revision. |
-| Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times. |
+| Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times; a trial's posted answer, sealed, until it is completed. |
+| Sign-in answer | An answer good for one use that was used: the provider, a hash of its id, and when it would be refused for its age. |
 | Provided attribute | Which of a person's attributes a provider gives. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, statements at once, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
@@ -5520,28 +5521,33 @@ too, for scheduled reports, and titles a chart's items the same way.
     provider removes, or gives less, keeps what Novi gave them at most
     that long: their next sign-in asks the provider again.
 - **Providers** come in three shapes behind one registry
-  (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
+  (`identity/providers.ts`): redirect (OpenID Connect, SAML),
   credentials (passwords; later LDAP), and per-request (later: API keys, a
   trusted proxy header). A redirect kind declares its settings form, which
-  the admin screen draws as it draws a database engine's, and four
-  operations: `normalize` (check settings, keep secrets apart), `check`
-  (read what the provider publishes), `begin` (where to send the browser),
-  and `complete` (who came back). Everything else below is the same for
-  every kind; only `identity/oidc/` names OpenID Connect.
+  the admin screen draws as it draws a database engine's, what an
+  administrator registers at the provider, how its answers come back (in
+  the callback's query, or as a form a page posts), what a trial can find
+  wrong and its words, and four operations: `normalize` (check settings,
+  keep secrets apart), `check` (read what the provider publishes), `begin`
+  (where to send the browser), and `complete` (who came back). Everything
+  else below is the same for every kind; only `identity/oidc/` names
+  OpenID Connect, and only `identity/saml/` SAML.
 
 ### Signing in through a provider
 
-An administrator adds a provider (`/admin/sign-in`): a name, the kind's
-settings (for OpenID Connect: the issuer, the client ID, the client
-secret, and the scopes, `openid email profile` by default), and the
-callback address to register there, `<site>/auth/<slug>/callback`, which
-is shown first. Secrets are sealed with the installation's key, never sent
-back, and kept when a change leaves them out. A provider starts turned
-off; turning it on and off is apart from saving its settings.
+An administrator adds a provider (`/admin/sign-in`): a kind, a name, the
+kind's settings (for OpenID Connect: the issuer, the client ID, the client
+secret, and the scopes, `openid email profile` by default; for SAML,
+[below](#saml)), and what to register there, which is shown first: the
+callback address, `<site>/auth/<slug>/callback`, and what else the kind
+says. Secrets are sealed with the installation's key, never sent back, and
+kept when a change leaves them out. A provider starts turned off; turning
+it on and off is apart from saving its settings.
 
-A sign-in is the authorization code flow with PKCE (`S256`), state, and
-nonce; the client is confidential (`client_secret_basic`, or
-`client_secret_post` when that is all the provider takes) or public.
+With OpenID Connect a sign-in is the authorization code flow with PKCE
+(`S256`), state, and nonce; the client is confidential
+(`client_secret_basic`, or `client_secret_post` when that is all the
+provider takes) or public.
 
 1. **Start.** The sign-in page posts to
    `/api/v1/auth/providers/:id/start` with the path the person was going
@@ -5551,19 +5557,22 @@ nonce; the client is confidential (`client_secret_basic`, or
    revision, and the hash of a value in a cookie that binds it to this
    browser (`HttpOnly`, `SameSite=Lax`, ten minutes; over HTTPS a
    `__Host-` cookie, so `Secure`, path `/`, and no `Domain`, which no
-   other host under the same parent domain can set). It answers with the
-   provider's authorization address.
-2. **Callback.** `GET /auth/<slug>/callback` finds the transaction by its
-   state, requires the cookie, and marks it used in the same statement,
-   before the provider is contacted, so a callback replayed or raced
-   finds it used. A transaction older than ten minutes, from another
+   other host under the same parent domain can set). For a kind whose
+   answers are posted by a page of the provider's it is `SameSite=None`,
+   without which a browser does not send it with such a form; browsers
+   take that only over HTTPS. It answers with the provider's address.
+2. **Callback.** `/auth/<slug>/callback`, a `GET` or a `POST` as the kind
+   says, finds the transaction by its state, requires the cookie, and
+   marks it used in the same statement, before the provider is contacted,
+   so a callback replayed or raced finds it used. A transaction older than ten minutes, from another
    browser, or made before the provider's settings changed is refused.
    Until the cookie has matched, a callback costs a lookup and is counted
    nowhere (see [Limits](#limits)).
-3. **Checks.** The response's `iss` (RFC 9207) where the provider
-   publishes it, the code exchanged with the verifier, and the ID token's
-   signature (asymmetric keys from the issuer's `jwks_uri`; none and
-   shared-secret algorithms refused), issuer, audience, expiry, and nonce.
+3. **Checks**, the kind's own ([SAML's](#saml)). OpenID Connect's: the
+   response's `iss` (RFC 9207) where the provider publishes it, the code
+   exchanged with the verifier, and the ID token's signature (asymmetric
+   keys from the issuer's `jwks_uri`; none and shared-secret algorithms
+   refused), issuer, audience, expiry, and nonce.
    User information, when fetched, must be about the same subject.
 4. **Who gets in** (below), in one transaction with the session it
    starts. The browser goes to the return path, signed in; or to
@@ -5581,23 +5590,91 @@ encoded slash or backslash, or an encoded control character in the path.
 It is its own answer when checked again.
 
 What a provider or a callback sends is never shown, logged, stored, or
-put in an error: not its `error_description`, a code, a token, or a
-claim's value. Failures are logged by Novi's own kind and problem names.
+put in an error: not its `error_description`, a code, a token, an
+assertion, or a claim's value. Failures are logged by Novi's own kind and
+problem names. The one exception is a posted answer to a
+[trial](#trying-a-provider), kept sealed until the trial is completed.
 
 Every request to a provider goes through the operator's host rules
 (`NOVI_ALLOWED_HOSTS`, as data sources do; cloud metadata addresses are
 never reached), to the address the rules checked, with a time limit (ten
-seconds) and a size limit (1 MiB), and follows no redirect. An issuer is
-`https`, except a loopback address over plain `http` where the operator
-allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
+seconds) and a size limit (1 MiB), and follows no redirect. An address of
+a provider's is `https`, except a loopback address over plain `http`
+where the operator allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
 per address in the application database ([Limits](#limits)).
 
 The settings that say whose subjects a provider's identities are (a
 kind's `identifies`: for OpenID Connect the issuer, where a subject is
 unique, and the client ID, which pairwise subjects such as Entra ID's
-depend on) do not change while anyone has an identity there: the same
+depend on; for SAML the issuer and which attribute names a person) do not
+change while anyone has an identity there: the same
 subject at another issuer is another person. Another issuer is another
 provider.
+
+### SAML
+
+Novi is a SAML 2.0 service provider for the web browser sign-on profile:
+a request by the redirect binding, an answer by the POST binding. Its
+entity ID is `<site>/auth/<slug>/metadata`, where its metadata is served
+to anyone; its assertion consumer service is the callback.
+
+**Setting it up.** An administrator gives the provider's metadata, by
+address or pasted, or its sign-on address, issuer, and signing
+certificates (up to ten, for moving from one to the next). An address is
+read once, when the form is checked or saved, through the outbound module
+(1 MiB, ten seconds, no redirect). What the metadata says is what is
+saved, as if entered, and what the form then shows: Novi reads it again
+only when an administrator asks. A certificate is RSA of 2048 bits or
+more, and is trusted because it is there, whatever its dates; a private
+key is refused.
+
+**The request** is not signed: Novi keeps no key. All it asks is an answer
+at an address the provider has registered already, and an answer is
+believed for its own signature and the browser that brings it. Its `ID` is
+the transaction's nonce and its `RelayState` the state, both random and
+apart.
+
+**The answer** is believed only when all of this holds:
+
+| Rule | How |
+| --- | --- |
+| It is read one way | One parser (`@xmldom/xmldom`, `xml-crypto`'s own) reads all XML. A document type or a processing instruction is refused before it reads any, so there are no entities but XML's five and nothing is fetched. At most 250,000 characters, 40 levels, and 40,000 elements and attributes. |
+| It holds one assertion | One `Response`, one `Assertion` directly in it, none anywhere else, no `ID` twice in any spelling. |
+| Every signature in it stands where it should and verifies | Directly in the assertion or the response, over exactly that element by its `ID`, with the two transforms SAML names (enveloped signature, exclusive canonical form). At least one; both when there are two. |
+| By an algorithm on the list | RSA with SHA-256 or SHA-512, or RSA-PSS with SHA-256; digests SHA-256 or SHA-512. |
+| With a certificate the administrator gave | One the answer carries is never a key: it only tells a trial that the provider has a new one. |
+| What is read is what was signed | The assertion is parsed from the canonical text whose digest was verified, never from the document it came in. That text has no comments, so none can cut a name short. |
+| It is from this provider, for this Novi | Issuer (the assertion's, and the response's where given), audience (every restriction), recipient, and destination, compared exactly. A condition Novi does not know is a refusal. |
+| It is in time | `NotBefore` and `NotOnOrAfter` of the conditions and of the bearer confirmation, which must have an end, on the database's clock with 60 seconds' allowance either way. |
+| It answers this browser's request | `InResponseTo` names the request of the transaction its `RelayState` and the browser's cookie find, which is used up first. |
+| It is used once | The assertion's `ID` is kept as a hash (`sign_in_answers`), in the transaction that starts the session, until the assertion would be refused for its age. Two servers meet at that row. |
+
+`xml-crypto` does the cryptography and the canonical form; Novi decides
+what a signature may look like before the library sees it, and gives it no
+other algorithm and no other key. The library neither fetches nor reads
+files. An encrypted assertion, name ID, or attribute is refused, in words
+that say to turn encryption off: it comes over TLS through the browser of
+the person it is about, and reading one would take a private key to keep
+and block ciphers whose padding can be guessed at.
+
+**Who it is about** is the name ID, exactly as written, or an attribute
+the administrator names; a transient name ID identifies no one and is
+refused. Email and name come from the attributes providers commonly use,
+or those named in the settings. Attributes are the claims of
+[who gets in](#who-gets-in), beside the name ID (as `NameID`). SAML has no
+word for a verified address, so one counts only where the provider's rules
+vouch for it. Where the provider says when its session ends
+(`SessionNotOnOrAfter`), Novi's ends then too, if that is sooner.
+
+**Started at the provider.** An answer nobody asked for is refused, with
+words that say to start at Novi, unless the provider's settings allow it:
+anyone who can sign in there can post their own answer from another
+person's browser, who then works in the wrong account without knowing.
+Allowed, it is held to every other rule, must name no request, is counted
+by address by itself, and leads to the home page whatever its `RelayState`
+says.
+
+Signing out ends Novi's session only: there is no single logout.
 
 ### Who gets in
 
@@ -5653,7 +5730,9 @@ that account.
 **Try it** on a saved provider, on or off, runs a sign-in that starts no
 session and changes nothing. The callback sends the administrator back to
 the provider's page with the provider's answer in the address's fragment
-(`#trial=`), which the page takes out of the address and posts to
+(`#trial=`; for a posted answer its state alone, with the answer kept
+sealed in the transaction, which completing it deletes), which the page
+takes out of the address and posts to
 `/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
 once, for the administrator who began it, and answers with who the
 provider said signed in, every claim, and what Novi would do with them.
@@ -5737,6 +5816,7 @@ block one subscriber is given.
 | Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
+| Answers nobody here asked for, one address | 50 that did not sign anyone in | Only at a provider whose settings take them; a page elsewhere that sends them fills nothing else. |
 | Setup, one address | 20 | Before the link is checked. |
 
 Ten guesses from another address never keep an account's owner out. The
@@ -6502,12 +6582,14 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Large request bodies | The router checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader in `http/body.ts` counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
+| Large request bodies | The router checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader in `http/body.ts` counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, a provider's form at `/auth/<slug>/callback` 512 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
 | Requests that never finish arriving | Node checks every second. A request still waiting for headers after 15 seconds or for its body after 30 gets `408` and closes. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
+| A forged, altered, or replayed SAML answer | One parser with no document types; one assertion, signed in its place by a listed algorithm with a certificate the administrator gave, and read from the text that was verified; held to its issuer, audience, address, time, and the request this browser made; its ID used once across servers ([SAML](#saml)). |
+| Signing someone in to another's account | A callback counts only in the browser that began the attempt; an answer nobody asked for is refused unless a provider's settings take it, which they say the risk of. |
 | Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
 | Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
 | Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
@@ -7146,10 +7228,11 @@ packages named in configuration is on the [roadmap](roadmap.md).
   PGlite; tables of who may do what, including what must be refused; runs
   through the real pipeline for row policies, nested questions, and cache
   separation. Sign-in through providers runs against an OpenID Connect
-  provider of Novi's own (`test/support/oidc-provider.ts`), as strict as a
-  real one and able to misbehave in each way Novi must refuse; the
-  sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
-  browser.
+  and a SAML provider of Novi's own (`test/support/oidc-provider.ts`,
+  `saml-provider.ts`), as strict as real ones and able to misbehave in
+  each way Novi must refuse; SAML answers are written and signed there
+  without the library that verifies them. The sign-in walkthroughs run
+  the same providers (`oidc-serve.ts`, `saml-serve.ts`) for a browser.
   Several servers on one database are tested on PGlite, with statements
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on

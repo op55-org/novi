@@ -1533,15 +1533,20 @@ a sync of a large table spends read units: choose a small one first.
 
 ## Single sign-on
 
-People can sign in through an OpenID Connect provider (Okta, Microsoft
-Entra ID, Google, Keycloak, Auth0, and any other that follows the
-standard). [Architecture: Sign-in](architecture.md#sign-in) says what Novi
-checks and who gets in.
+People can sign in through an identity provider (Okta, Microsoft Entra
+ID, Google, Keycloak, Auth0, AD FS, and others), by OpenID Connect or by
+SAML 2.0. Where a provider offers both, take OpenID Connect: it needs less
+setting up, and its keys change without anyone doing anything here.
+[Architecture: Sign-in](architecture.md#sign-in) says what Novi checks and
+who gets in.
 
 ### Setting up a provider
 
-1. In Novi: **Admin → Sign-in → Add a provider**. Copy the **callback
-   address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
+These are the steps for OpenID Connect; [SAML](#saml) differs in the
+first three.
+
+1. In Novi: **Admin → Sign-in → Add a provider → OpenID Connect**. Copy
+   the **callback address** at the top (`<NOVI_SITE_URL>/auth/oidc/callback`; later
    providers get `oidc-2` and on).
 2. At the provider: register a web application (a confidential client,
    with a secret) whose redirect address is exactly that callback address.
@@ -1585,9 +1590,9 @@ Signing out of Novi does not sign anyone out of the provider.
 - Novi refuses any of these that would leave no administrator who can
   sign in, and says what to do first; so do deactivating someone, taking
   them out of Administrators, and requiring single sign-on.
-- A provider's **issuer and client ID** do not change while anyone signs
-  in through it: the same subject at another issuer is someone else. For
-  another issuer, or another app registration, add a new provider and
+- A provider's **issuer and client ID** (for SAML, its issuer and
+  identifier attribute) do not change while anyone signs in through it:
+  the same subject at another issuer is someone else. For another issuer, or another app registration, add a new provider and
   connect people there (joining by verified address does it at their
   first sign-in).
 - An address the provider gave **unverified** is shown so on the People
@@ -1598,18 +1603,23 @@ Signing out of Novi does not sign anyone out of the provider.
 
 ### What the server must reach
 
-Novi's server, not the browser, reads the provider's discovery document,
-its keys, and its token and user information endpoints.
+With OpenID Connect Novi's server, not the browser, reads the provider's
+discovery document, its keys, and its token and user information
+endpoints. With SAML it reads only a metadata address, when an
+administrator checks or saves it; signing in goes through the browser
+alone.
 
 | Setting | Effect |
 | --- | --- |
 | `NOVI_ALLOWED_HOSTS` | When set, list the provider's hosts too (the issuer's, and its token endpoint's when it is elsewhere). **Check** names a host the rules refuse. |
-| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else the issuer is `https`. |
+| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `true` allows a provider at `localhost` or a loopback address over plain `http`, for trying a provider on the same machine; a name that resolves to a loopback address is refused. Anywhere else a provider's addresses are `https`. |
 
 A provider that redirects its discovery document elsewhere is refused:
 enter the issuer it names in that document.
 
 ### Common providers
+
+For OpenID Connect; [SAML's](#common-saml-providers) are apart.
 
 | Provider | Issuer | Register the callback as | Groups |
 | --- | --- | --- | --- |
@@ -1635,6 +1645,73 @@ enter the issuer it names in that document.
   kept as unverified and opens no existing account.
 - Group mappings name a value exactly as the claim holds it: Entra ID's
   group object IDs, Keycloak's names without a leading `/`.
+
+### SAML
+
+`NOVI_SITE_URL` must be `https`: the provider's page posts the answer to
+Novi from another site, and browsers send Novi's cookie with that only
+over HTTPS. (Trying it on one machine works over `http` where both are at
+`localhost`.)
+
+1. In Novi: **Admin → Sign-in → Add a provider → SAML**. At the top are the
+   two values to register: the **assertion consumer service address**
+   (`<NOVI_SITE_URL>/auth/saml/callback`; later providers get `saml-2` and
+   on) and the **entity ID**, which is also the address of Novi's own
+   metadata, for a provider that reads one.
+2. At the provider: register an application with both, exactly. Have it
+   sign its assertions, or its responses, with RSA and SHA-256; not
+   encrypt them; and not ask for signed requests, which Novi does not
+   send. Have it send the person's email and name, and a name ID that
+   never changes for a person.
+3. In Novi: a name, and the provider's settings: the address of its
+   **metadata**, the metadata pasted, or its sign-on address, issuer, and
+   signing certificates **as entered here**. **Check**, then **Add
+   provider**: what the metadata said is now in the form.
+4. Who gets an account, trying it, and turning it on are as in
+   [Setting up a provider](#setting-up-a-provider), from step 4. SAML has
+   no way to say an address is verified, so joining existing accounts and
+   "people with a verified address at these domains" need **Addresses at
+   these domains are the provider's own** (see
+   [Verified addresses](#common-providers)). The attributes it sends are
+   the claims to map.
+
+| Under Advanced options | Is |
+| --- | --- |
+| Email attribute, Name attribute | The attributes that hold them, by their exact names, where Novi does not find them itself. It knows `email`, `mail`, `displayName`, `givenName` with `surname`, and the names Entra ID and AD FS give theirs. |
+| Identifier attribute | An attribute that identifies a person instead of the name ID, for a provider whose name ID is an address or changes. It does not change while anyone signs in through the provider. |
+| People can start at the provider | Off by default: someone who opens Novi from a tile at the provider is told to choose the provider on Novi's sign-in page. On, they are signed in at once. Then anyone who can sign in at the provider can have another person's browser sign in to Novi as them, and what that person does is done in the wrong account; turn it on only if people need the tile. Without it, have the tile open Novi's address. |
+
+**A new certificate.** Novi keeps the certificates it read and does not
+look again. When the provider announces a new one, add it beside the old
+one in **Signing certificates** (up to ten), or read the metadata again
+once it names both; take the old one out after the change. If the
+provider changed first, sign-ins stop, and **Try it** says so.
+
+**Signing out** of Novi ends Novi's session alone. There is no single
+logout: signing out at the provider leaves Novi's session until **Sign in
+again after**, or until the provider's own session ends where it says when.
+
+**When it is refused**, the person is told only that Novi could not trust
+the answer. **Try it** says which check it did not pass and what to
+change, and the server's log names it (`problem`).
+
+### Common SAML providers
+
+These steps follow each provider's documentation as of December 2026 and
+**have not been followed against the real services**. The names of screens
+may differ.
+
+| Provider | Register Novi | Metadata for Novi | Name ID and attributes |
+| --- | --- | --- | --- |
+| Okta | Applications → Create App Integration → SAML 2.0. **Single sign-on URL**: the assertion consumer service address, with "Use this for Recipient URL and Destination URL" on. **Audience URI (SP Entity ID)**: the entity ID. Leave **Assertion Encryption** off. | The application's **Sign On** tab: **Metadata URL**, or under SAML Signing Certificates the SHA-2 one's **View IdP metadata**. | The name ID is the application username. Attribute statements such as `email` = `user.email` and `displayName` = `user.displayName`; a group attribute statement named `groups` with a filter. |
+| Microsoft Entra ID | An enterprise application → **Single sign-on** → **SAML** → Basic SAML Configuration. **Identifier (Entity ID)** and **Reply URL (ACS URL)** as shown in Novi. Leave token encryption unset. | **App Federation Metadata Url**. | The name ID is the user principal name, which can change: under Attributes & Claims set **Unique User Identifier** to `user.objectid`, with the format **Persistent**. A group claim arrives as `http://schemas.microsoft.com/ws/2008/06/identity/claims/groups`, with group object IDs. |
+| Google Workspace | Admin console → Apps → Web and mobile apps → Add app → **Add custom SAML app**. **ACS URL** and **Entity ID** as shown in Novi. Then turn the app on for the people who may use it. | **Download the IdP metadata** and paste it: there is no address. | The name ID is the primary email by default; choose an attribute that stays the same if you keep one. Add mappings to `email`, `givenName`, and `surname`; under Group membership name the app attribute `groups`. |
+| Keycloak | A client of type SAML whose **client ID** is the entity ID, with the assertion consumer service address under **Valid redirect URIs**. Turn **Client signature required** off (it is on for a new client), **Sign assertions** or **Sign documents** on, and **Encrypt assertions** off. | `https://<host>/realms/<realm>/protocol/saml/descriptor`. | **Name ID format** persistent, with **Force name ID format** on. Mappers for `email` and the name; a group list mapper named `groups` with "Full group path" off. |
+| AD FS | Add a relying party trust, importing its data from Novi's metadata address, or entering the entity ID and the assertion consumer service address (SAML 2.0 WebSSO). Set no encryption certificate. | `https://<host>/FederationMetadata/2007-06/FederationMetadata.xml`. | It sends no name ID until a claim issuance rule does: send an LDAP attribute that never changes for a person (or the primary SID) as **Name ID**, and the email address, name, and groups as claims. |
+
+An address as the name ID works, with two things to know: someone whose
+address changes is someone new to Novi, and an address given to another
+person signs them in as the one before.
 
 ### Requiring single sign-on
 
@@ -2011,7 +2088,8 @@ terminates TLS in front of it.
   15 seconds and the entire request within 30 seconds, checked each second.
 - Allow 4 MiB (4,194,304 bytes) per signed-in API request, including each
   upload part. Novi limits public API requests to 64 KiB, `/unsubscribe`
-  to 4 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
+  to 4 KiB, a SAML provider's answer at `/auth/<slug>/callback` to
+  512 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
   no memory budget per session. On each server up to three upload
   receivers per person and twelve in all can run at once. Up to eight
   request bodies per agent token can be read at once.
