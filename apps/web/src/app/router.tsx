@@ -1,4 +1,9 @@
-import { parameterValuesSchema, type SignInFailure, signInFailureSchema } from "@novi/core";
+import {
+  connectRequestSchema,
+  parameterValuesSchema,
+  type SignInFailure,
+  signInFailureSchema,
+} from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 import {
   createRootRouteWithContext,
@@ -393,6 +398,20 @@ const unsubscribeRoute = createRoute({
     "Unsubscribe",
   ),
 });
+/**
+ * Where an app that asks to connect sends its person: a page of its own,
+ * beside the sign-in pages, with none of the app around the question. The
+ * app's request stays in the address through a sign-in.
+ */
+const connectRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: "connect",
+  validateSearch: (search: { request?: string } & SearchSchemaInput) => ({
+    request: connectRequestSchema.safeParse(search.request).data,
+  }),
+  beforeLoad: ({ context, location }) => guardSignedIn(context, location.href),
+  component: lazyRouteComponent(() => import("../features/connect/ConnectPage.tsx"), "ConnectPage"),
+});
 const deliveryRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: "subscriptions",
@@ -471,6 +490,7 @@ const devRoutes = import.meta.env.DEV
 
 const routeTree = rootRoute.addChildren([
   unsubscribeRoute,
+  connectRoute,
   setupRoute,
   authRoute.addChildren([signInRoute, invitationRoute, resetRoute]),
   appRoute.addChildren([

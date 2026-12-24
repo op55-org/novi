@@ -1,22 +1,20 @@
 import {
   type AccessToken,
+  AGENT_SCOPES,
   type AgentScope,
-  datasourceRoutes,
   isNoviError,
-  SIGN_IN_AGAIN,
   type TokenPolicy,
   tokenRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Copy, KeyRound, LogIn } from "lucide-react";
+import { Copy, KeyRound } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, call } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
-  AdvancedOptions,
   Badge,
   Button,
   Checkbox,
@@ -26,17 +24,20 @@ import {
   DialogFooter,
   ErrorState,
   Field,
-  FieldSet,
   Loading,
-  PasswordField,
-  Select,
   SkeletonText,
   serverFieldErrors,
   TextField,
   useToast,
 } from "../../ui/index.ts";
-import { useStartProvider } from "../auth/startProvider.ts";
-import { CollectionPicker } from "../collections/CollectionPicker.tsx";
+import {
+  AgentChoicesFields,
+  choicesMade,
+  firstChoices,
+  ProofFields,
+  sentChoices,
+  useProof,
+} from "./choices.tsx";
 
 /**
  * Where a person sent to sign in again before making a token comes back
@@ -80,10 +81,11 @@ export function RevokeTokensChoice({
 }
 
 /**
- * The person's personal access tokens, which agents connect with: each
- * with what it may do and when it was last used, revoked here; and a new
- * one, made in a dialog that shows it once. Shown while agents may
- * connect, or while the person has tokens.
+ * What agents act for the person with: the apps they allowed, and their
+ * personal access tokens, each with what it may do and when it was last
+ * used, ended here; the address to give an app that connects by signing
+ * in; and a new token, made in a dialog that shows it once. Shown while
+ * agents may connect, or while the person has any of these.
  */
 export function Tokens() {
   const list = useQuery(apiQuery(tokenRoutes.list));
@@ -127,11 +129,21 @@ export function Tokens() {
   }
   const { policy, tokens } = list.data;
   if (!policy.enabled && tokens.length === 0) return null;
+  const apps = tokens.filter((token) => token.app !== null);
+  const personal = tokens.filter((token) => token.app === null);
   return (
     <section className="account__group" aria-label={t("Tokens")}>
-      {tokens.length > 0 ? (
+      {policy.enabled && policy.signingIn ? <ServerAddress /> : null}
+      {apps.length > 0 ? (
+        <ul className="account__tokens" aria-label={t("Connected apps")}>
+          {apps.map((app) => (
+            <TokenRow key={app.id} token={app} onRevoke={() => setRevoking(app)} />
+          ))}
+        </ul>
+      ) : null}
+      {personal.length > 0 ? (
         <ul className="account__tokens" aria-label={t("Tokens")}>
-          {tokens.map((token) => (
+          {personal.map((token) => (
             <TokenRow key={token.id} token={token} onRevoke={() => setRevoking(token)} />
           ))}
         </ul>
@@ -153,9 +165,7 @@ export function Tokens() {
         open={revoking !== null}
         onOpenChange={(open) => (open ? null : setRevoking(null))}
         tone="danger"
-        title={t("Revoke “{name}”?", { name: revoking?.name ?? "" })}
-        description={t("Agents using it are refused from their next request.")}
-        confirmLabel={t("Revoke")}
+        {...endingWords(revoking)}
         onConfirm={async () => {
           if (!revoking) return;
           await call(tokenRoutes.revoke, { params: { id: revoking.id } });
@@ -164,6 +174,45 @@ export function Tokens() {
       />
     </section>
   );
+}
+
+/** What a dialog that ends a token asks: revoking a personal one, or disconnecting an app. */
+export function endingWords(token: AccessToken | null): {
+  title: string;
+  description: string;
+  confirmLabel: string;
+} {
+  const name = token?.name ?? "";
+  return token === null || token.app === null
+    ? {
+        title: t("Revoke “{name}”?", { name }),
+        description: t("Agents using it are refused from their next request."),
+        confirmLabel: t("Revoke"),
+      }
+    : {
+        title: t("Disconnect “{name}”?", { name }),
+        description: t("It is refused from its next request. It can ask you again."),
+        confirmLabel: t("Disconnect"),
+      };
+}
+
+/**
+ * Which app holds a token, by what Novi knows of it: the host of the
+ * address it is identified by, or the host its person was sent back to.
+ * Its name is its own word. Nothing for a personal token.
+ */
+export function appOf(token: AccessToken): string[] {
+  if (token.app === null) return [];
+  const { address, sentTo } = token.app;
+  return [address === null ? sentTo : (hostOf(address) ?? sentTo)];
+}
+
+function hostOf(address: string): string | null {
+  try {
+    return new URL(address).host;
+  } catch {
+    return null;
+  }
 }
 
 /** What a token's scopes let an agent do beyond reading, in a few words. */
@@ -212,10 +261,12 @@ export function lastUseOf(token: AccessToken): string {
 
 function TokenRow({ token, onRevoke }: { token: AccessToken; onRevoke: () => void }) {
   const live = isLive(token);
+  const date = formatDate(token.createdAt);
   const facts = [
+    ...appOf(token),
     ...abilitiesOf(token.scopes),
     ...limitsOf(token),
-    t("Made {date}", { date: formatDate(token.createdAt) }),
+    token.app === null ? t("Made {date}", { date }) : t("Connected {date}", { date }),
     lastUseOf(token),
     ...(live ? [t("Expires {date}", { date: formatDate(token.expiresAt) })] : []),
   ];
@@ -227,35 +278,61 @@ function TokenRow({ token, onRevoke }: { token: AccessToken; onRevoke: () => voi
       </div>
       {live ? (
         <Button size="compact" onClick={onRevoke}>
-          {t("Revoke")}
+          {token.app === null ? t("Revoke") : t("Disconnect")}
         </Button>
       ) : (
-        <Badge>{token.revokedAt !== null ? t("Revoked") : t("Expired")}</Badge>
+        <Badge>
+          {token.revokedAt === null
+            ? t("Expired")
+            : token.app === null
+              ? t("Revoked")
+              : t("Disconnected")}
+        </Badge>
       )}
     </li>
   );
 }
 
-/** One text value of a refusal's details, by name. */
-function detail(details: unknown, name: string): string | undefined {
-  if (typeof details !== "object" || details === null) return undefined;
-  const value: unknown = (details as Record<string, unknown>)[name];
-  return typeof value === "string" ? value : undefined;
+/** The address an agent, or an app that connects by signing in, is given. */
+const serverAddress = () => new URL("/mcp", window.location.origin).toString();
+
+/** Copies `text`, and says so, or says what to do when the browser will not. */
+function useCopy(): (text: string) => Promise<void> {
+  const toast = useToast();
+  return async (text) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      toast({ tone: "success", title: t("Copied") });
+    } catch {
+      toast({
+        tone: "error",
+        title: t("Novi could not copy it"),
+        description: t("Select it and copy it."),
+      });
+    }
+  };
 }
 
-/** The lifetimes offered, in days, up to the longest the administrator allows. */
-function lifetimes(policy: TokenPolicy): number[] {
-  const days = [1, 7, 30, 90, 180, 365, policy.tokenDefaultDays, policy.tokenMaxDays];
-  return [...new Set(days)].filter((day) => day <= policy.tokenMaxDays).sort((a, b) => a - b);
+/** The server's address, to copy into an app or an agent's settings. */
+function ServerAddress() {
+  const copy = useCopy();
+  const address = serverAddress();
+  return (
+    <Field label={t("Server address")}>
+      <div className="account__copy-row">
+        <TextField
+          readOnly
+          value={address}
+          onFocus={(event) => event.currentTarget.select()}
+          spellCheck={false}
+        />
+        <Button icon={<Copy />} onClick={() => void copy(address)}>
+          {t("Copy")}
+        </Button>
+      </div>
+    </Field>
+  );
 }
-
-/** The scopes a person chooses among; reading is every token's. */
-const CHOSEN: { scope: AgentScope; label: () => string; needs?: AgentScope; rows?: true }[] = [
-  { scope: "data:read", label: () => t("Run queries and see rows"), rows: true },
-  { scope: "data:sql", label: () => t("Write SQL"), needs: "data:read", rows: true },
-  { scope: "drafts:write", label: () => t("Save drafts for me to open") },
-  { scope: "content:publish", label: () => t("Publish its drafts"), needs: "drafts:write" },
-];
 
 /**
  * Makes a token: a name, what it may do, and, behind Advanced options,
@@ -279,31 +356,19 @@ function NewTokenDialog({
   onMade: () => void;
 }) {
   const toast = useToast();
-  const me = useMe();
+  const copy = useCopy();
   const make = useSubmit();
-  const start = useStartProvider(BACK_TO_NEW_TOKEN);
-  const needsPassword = me.signIn.password;
-  const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
+  const proof = useProof(make.error);
   const [name, setName] = useState("");
-  const [password, setPassword] = useState("");
-  const [scopes, setScopes] = useState<ReadonlySet<AgentScope>>(new Set());
-  const [sourceId, setSourceId] = useState<string>("");
-  const [oneCollection, setOneCollection] = useState(false);
-  const [collectionId, setCollectionId] = useState<string | null>(null);
-  const [days, setDays] = useState(policy.tokenDefaultDays);
+  const [choices, setChoices] = useState(() => firstChoices(policy));
   const [tried, setTried] = useState(false);
   const [made, setMade] = useState<{ secret: string; name: string } | null>(null);
-  const sources = useQuery({ ...apiQuery(datasourceRoutes.list), enabled: open && made === null });
 
   useEffect(() => {
     if (!open) return;
     setName("");
-    setPassword("");
-    setScopes(new Set());
-    setSourceId("");
-    setOneCollection(false);
-    setCollectionId(null);
-    setDays(policy.tokenDefaultDays);
+    proof.setPassword("");
+    setChoices(firstChoices(policy));
     setTried(false);
     setMade(null);
   }, [open]);
@@ -313,49 +378,18 @@ function NewTokenDialog({
     setMade(null);
     onOpenChange(false);
   };
-  const toggle = (scope: AgentScope, on: boolean) =>
-    setScopes((now) => {
-      const next = new Set(now);
-      if (on) {
-        next.add(scope);
-      } else {
-        next.delete(scope);
-        // What builds on it goes with it.
-        for (const each of CHOSEN) if (each.needs === scope) next.delete(each.scope);
-      }
-      return next;
-    });
 
   const server =
     isNoviError(make.error) && make.error.code === "invalid-request"
       ? serverFieldErrors(make.error.details, "body")
       : {};
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : server.name;
-  const refusal = isNoviError(make.error) && make.error.code === "forbidden" ? make.error : null;
-  const wrongPassword = refusal !== null && detail(refusal.details, "field") === "password";
-  const signInAgain = refusal !== null && detail(refusal.details, "reason") === SIGN_IN_AGAIN;
-  const passwordError =
-    tried && needsPassword && password === ""
-      ? t("Enter your password.")
-      : wrongPassword
-        ? refusal.message
-        : server.password;
-  const collectionError =
-    tried && oneCollection && collectionId === null ? t("Choose a collection.") : undefined;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || (oneCollection && collectionId === null)) return;
-    if (needsPassword && password === "") return;
-    const body = {
-      name: name.trim(),
-      scopes: CHOSEN.map((each) => each.scope).filter((scope) => scopes.has(scope)),
-      dataSourceIds: sourceId === "" ? null : [sourceId],
-      collectionIds: oneCollection && collectionId !== null ? [collectionId] : null,
-      expiresInDays: days,
-      ...(needsPassword ? { password } : {}),
-    };
+    if (name.trim() === "" || !choicesMade(choices) || proof.missing) return;
+    const body = { name: name.trim(), ...sentChoices(choices), ...proof.sent };
     void make.run(() => call(tokenRoutes.create, { body }), {
       done: (answer) => {
         setMade({ secret: answer.secret, name: answer.token.name });
@@ -371,29 +405,6 @@ function NewTokenDialog({
       },
     });
   };
-
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({ tone: "success", title: t("Copied") });
-    } catch {
-      toast({
-        tone: "error",
-        title: t("Novi could not copy it"),
-        description: t("Select it and copy it."),
-      });
-    }
-  };
-
-  const offered = CHOSEN.filter((each) => policy.results === "rows" || !each.rows);
-  const sourceOptions = [
-    { value: "", label: t("Every data source") },
-    ...(sources.data?.datasources ?? []).map((source) => ({
-      value: source.id,
-      label: source.name,
-    })),
-  ];
-  const address = new URL("/mcp", window.location.origin).toString();
 
   return (
     <Dialog
@@ -414,19 +425,7 @@ function NewTokenDialog({
               className="account__secret"
             />
           </Field>
-          <Field label={t("Server address")}>
-            <div className="account__copy-row">
-              <TextField
-                readOnly
-                value={address}
-                onFocus={(event) => event.currentTarget.select()}
-                spellCheck={false}
-              />
-              <Button icon={<Copy />} onClick={() => void copy(address)}>
-                {t("Copy")}
-              </Button>
-            </div>
-          </Field>
+          <ServerAddress />
           <DialogFooter>
             <Button onClick={close}>{t("Done")}</Button>
             <Button variant="primary" onClick={() => void copy(made.secret)} autoFocus>
@@ -444,78 +443,17 @@ function NewTokenDialog({
               maxLength={255}
             />
           </Field>
-          <FieldSet legend={t("It may also")}>
-            {offered.map((each) => (
-              <Checkbox
-                key={each.scope}
-                checked={scopes.has(each.scope)}
-                disabled={each.needs !== undefined && !scopes.has(each.needs)}
-                onCheckedChange={(on) => toggle(each.scope, on)}
-              >
-                {each.label()}
-              </Checkbox>
-            ))}
-          </FieldSet>
-          <AdvancedOptions hasError={collectionError !== undefined}>
-            <Field label={t("Data sources")}>
-              <Select value={sourceId} onValueChange={setSourceId} options={sourceOptions} />
-            </Field>
-            <Checkbox checked={oneCollection} onCheckedChange={setOneCollection}>
-              {t("Only one collection, and what it holds")}
-            </Checkbox>
-            {oneCollection ? (
-              <Field label={t("Collection")} error={collectionError}>
-                <CollectionPicker
-                  value={collectionId}
-                  onValueChange={(id) => setCollectionId(id)}
-                  choosable={() => true}
-                />
-              </Field>
-            ) : null}
-            <Field label={t("Expires after")}>
-              <Select
-                value={String(days)}
-                onValueChange={(value) => setDays(Number(value))}
-                options={lifetimes(policy).map((day) => ({
-                  value: String(day),
-                  label: t("{count} days", { count: day }),
-                }))}
-              />
-            </Field>
-          </AdvancedOptions>
-          {needsPassword ? (
-            <>
-              <input type="email" autoComplete="username" value={me.user.email} readOnly hidden />
-              <Field label={t("Your password")} error={passwordError}>
-                <PasswordField
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </Field>
-            </>
-          ) : null}
-          {signInAgain ? (
-            <div className="account__sign-in-again" role="alert">
-              <p>{refusal.message}</p>
-              {provider ? (
-                <Button
-                  icon={<LogIn />}
-                  loading={start.going === provider.id}
-                  onClick={() => start.go(provider.id)}
-                >
-                  {t("Continue with {name}", { name: provider.name })}
-                </Button>
-              ) : null}
-              <DialogError error={start.error} />
-            </div>
-          ) : (
-            <DialogError
-              error={
-                make.error && !nameError && !server.scopes && !passwordError ? make.error : null
-              }
-            />
-          )}
+          <AgentChoicesFields
+            choices={choices}
+            onChange={setChoices}
+            policy={policy}
+            offered={AGENT_SCOPES.filter((scope) => policy.results === "rows" || !holdsRows(scope))}
+            tried={tried}
+          />
+          <ProofFields proof={proof} error={make.error} tried={tried} back={BACK_TO_NEW_TOKEN} />
+          <DialogError
+            error={make.error && !nameError && !server.scopes && !proof.refused ? make.error : null}
+          />
           <DialogFooter>
             <Button onClick={close}>{t("Cancel")}</Button>
             <Button type="submit" variant="primary" loading={make.busy}>
@@ -527,3 +465,6 @@ function NewTokenDialog({
     </Dialog>
   );
 }
+
+/** Whether a scope gives nothing where results hold names and structure alone. */
+const holdsRows = (scope: AgentScope) => scope === "data:read" || scope === "data:sql";

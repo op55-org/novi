@@ -1,0 +1,10 @@
+/* Signing in again before an agent is let in: what the server said, and the way back in. */
+.agent-proof {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+
+.agent-proof > p {
+  margin: 0;
+}

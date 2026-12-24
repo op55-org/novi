@@ -103,14 +103,3 @@
   flex: 1 1 auto;
   min-width: 0;
 }
-
-/* Signing in again before a token is made: what the server said, and the way back in. */
-.account__sign-in-again {
-  display: grid;
-  justify-items: start;
-  gap: var(--space-3);
-}
-
-.account__sign-in-again > p {
-  margin: 0;
-}

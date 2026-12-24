@@ -70,3 +70,7 @@
     flex: 1 1 auto;
   }
 }
+
+.agents-app__value {
+  font-family: var(--font-mono);
+}

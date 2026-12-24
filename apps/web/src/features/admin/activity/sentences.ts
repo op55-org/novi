@@ -149,11 +149,15 @@ const BUDGET: Record<keyof AgentSettings["tokenBudget"], SettingWords> = {
   },
 };
 
+/** Whether something is on, as the agents' page has a switch or a checkbox for it. */
+const yesOrNo = (on: unknown): string | null =>
+  typeof on === "boolean" ? (on ? t("yes") : t("no")) : null;
+
 /** Each of the agents' settings, by the name the agents' page gives it. */
 const AGENT_SETTINGS: Record<keyof AgentSettings, SettingWords> = {
   enabled: {
     label: () => t("Agents may connect"),
-    value: (on) => (typeof on === "boolean" ? (on ? t("yes") : t("no")) : null),
+    value: yesOrNo,
   },
   results: {
     label: () => t("What agents may read"),
@@ -168,6 +172,13 @@ const AGENT_SETTINGS: Record<keyof AgentSettings, SettingWords> = {
     parts: {
       token: { label: () => t("Each token"), value: wholeNumber },
       person: { label: () => t("Each person"), value: wholeNumber },
+    },
+  },
+  apps: {
+    label: () => t("Apps that may connect"),
+    parts: {
+      documents: { label: () => t("Known by a web address"), value: yesOrNo },
+      registration: { label: () => t("That register themselves"), value: yesOrNo },
     },
   },
   tokenDefaultDays: { label: () => t("Tokens last"), value: days },
@@ -251,6 +262,9 @@ const source = (e: ActivityEvent) => what(e, () => t("a deleted data source"));
 const group = (e: ActivityEvent) => what(e, () => t("a deleted group"));
 const signInProvider = (e: ActivityEvent) => what(e, () => t("a deleted provider"));
 const token = (e: ActivityEvent) => what(e, () => t("a deleted token"));
+const app = (e: ActivityEvent) => what(e, () => t("an app that was removed"));
+/** Whether a token's event is of one an app holds: it says where the app's person was sent back to. */
+const ofApp = (e: ActivityEvent) => typeof e.details.sentTo === "string";
 const user = (e: ActivityEvent) => what(e, someone);
 
 interface Kind {
@@ -260,6 +274,14 @@ interface Kind {
 }
 
 const KINDS: Record<AuditAction, Kind> = {
+  "agent-app.create": {
+    label: () => t("App registered"),
+    sentence: (e) => t("{who} registered the app {name}", { who: who(e), name: app(e) }),
+  },
+  "agent-app.delete": {
+    label: () => t("App removed"),
+    sentence: (e) => t("{who} removed the app {name}", { who: who(e), name: app(e) }),
+  },
   "agent.call": {
     label: () => t("Agent used a tool"),
     sentence: (e) => {
@@ -609,18 +631,46 @@ const KINDS: Record<AuditAction, Kind> = {
   },
   "token.create": {
     label: () => t("Token made"),
-    sentence: (e) => t("{who} made the token {name}", { who: who(e), name: token(e) }),
+    sentence: (e) =>
+      ofApp(e)
+        ? t("{who} connected the app {name}, at {host}", {
+            who: who(e),
+            name: token(e),
+            host: shownName(String(e.details.sentTo)),
+          })
+        : t("{who} made the token {name}", { who: who(e), name: token(e) }),
   },
   "token.revoke": {
     label: () => t("Token revoked"),
-    sentence: (e) =>
-      e.person === null || e.person.id === e.actor?.id
+    sentence: (e) => {
+      if (e.details.reused !== undefined) {
+        return t(
+          "{who} disconnected {person}’s app {name}: something it was given was used twice",
+          {
+            who: who(e),
+            person: person(e),
+            name: token(e),
+          },
+        );
+      }
+      const own = e.person === null || e.person.id === e.actor?.id;
+      if (ofApp(e)) {
+        return own
+          ? t("{who} disconnected the app {name}", { who: who(e), name: token(e) })
+          : t("{who} disconnected {person}’s app {name}", {
+              who: who(e),
+              person: person(e),
+              name: token(e),
+            });
+      }
+      return own
         ? t("{who} revoked the token {name}", { who: who(e), name: token(e) })
         : t("{who} revoked {person}’s token {name}", {
             who: who(e),
             person: person(e),
             name: token(e),
-          }),
+          });
+    },
   },
   "user.accept-invitation": {
     label: () => t("Invitation accepted"),
