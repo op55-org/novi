@@ -22,7 +22,7 @@ import {
   type TableMetadata,
   walkExpr,
 } from "@novi/core";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
@@ -190,7 +190,6 @@ export class AccessChecker {
   #everyContentGrant: Promise<ContentGrantIndex> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
-  readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
   readonly #dataReach = new Map<string, Promise<DataReach>>();
   readonly #builtOnUnread = new Map<string, Promise<BuiltOnUnread>>();
@@ -819,45 +818,6 @@ export class AccessChecker {
     if (this.report) return { level: access.level === "none" ? "none" : "view", native: false };
     if (invocation && !invocation.scopes.has("data:sql")) return { ...access, native: false };
     return access;
-  }
-
-  /**
-   * Access to a table named as a query names it. A table Novi does not
-   * know (never synced, or inactive) cannot be decided, so it is `none`
-   * for everyone but administrators.
-   */
-  namedTableAccess(
-    datasourceId: string,
-    ref: { schema: string | null; table: string },
-  ): Promise<TableAccess> {
-    const key = JSON.stringify([datasourceId, ref.schema, ref.table]);
-    let access = this.#namedTables.get(key);
-    if (!access) {
-      access = this.#lookUpNamedTable(datasourceId, ref);
-      this.#namedTables.set(key, access);
-    }
-    return access;
-  }
-
-  async #lookUpNamedTable(
-    datasourceId: string,
-    ref: { schema: string | null; table: string },
-  ): Promise<TableAccess> {
-    if (this.isAdmin) return { level: "query", rows: "all" };
-    if (!this.#withinSources(datasourceId)) return { level: "none", rows: [] };
-    const [table] = await this.#services.db
-      .select({ id: tables.id, schema: tables.schema })
-      .from(tables)
-      .where(
-        and(
-          eq(tables.datasourceId, datasourceId),
-          ref.schema === null ? isNull(tables.schema) : eq(tables.schema, ref.schema),
-          eq(tables.name, ref.table),
-          eq(tables.active, true),
-        ),
-      );
-    if (!table) return { level: "none", rows: [] };
-    return this.tableAccess(datasourceId, { tableId: table.id, schema: table.schema });
   }
 
   /** Whether the subject may see a data source at all: any table at `view` or more. */
