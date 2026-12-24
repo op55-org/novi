@@ -1,6 +1,9 @@
+import { type ChartConfig, colorbar, estimateText } from "herceg";
+import type { VizContext } from "../contracts.ts";
 import type { PanelControl } from "../panel.ts";
 import type { SettingsReader } from "../settings.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
+import type { HercegTable } from "../table.ts";
 
 /**
  * How a measure's values are placed along a color ramp, for charts that
@@ -39,4 +42,65 @@ export function readRamp(
     message: "Logarithmic colors need values above zero; the colors are linear.",
   });
   return "linear";
+}
+
+/** CSS pixels of the key Herceg draws of a ramp in one line: the ramp, what is around its words, and the drawing's padding. */
+const RAMP_LENGTH = 120;
+const RAMP_GAPS = 22;
+const RAMP_PADDING = 16;
+const RAMP_FONT = "12px sans-serif";
+const RAMP_THICKNESS = 10;
+/** CSS pixels a ramp is long at least, and its two ends apart. */
+const LEAST_RAMP = 40;
+const RAMP_CLEAR = 8;
+/** CSS pixels a drawing is high at least to give a ramp's name a line of its own. */
+const TITLED_HEIGHT = 220;
+
+/** CSS pixels a key that writes its values under its ramp takes past one in a line. */
+export const RAMP_BELOW = 18;
+
+/**
+ * The key of a ramp where the line Herceg draws it in, "Revenue 4,120
+ * [ramp] 412,300", is wider than the drawing, which would cut its highest
+ * value off: the ramp with its two ends written under it, and the
+ * measure's name over it where that has room. Nothing where the line fits.
+ * `data` is the table the cells are drawn of, a row a cell; `write` writes
+ * a value as its column does.
+ */
+export function rampKey(
+  context: Pick<VizContext, "width" | "height">,
+  data: HercegTable,
+  measure: { name: string; title: string; write: (value: number) => string },
+): Pick<ChartConfig, "guides"> {
+  let lowest = Number.POSITIVE_INFINITY;
+  let highest = Number.NEGATIVE_INFINITY;
+  const values = data.numbers(measure.name);
+  for (let row = 0; row < data.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (!Number.isFinite(value)) continue;
+    lowest = Math.min(lowest, value);
+    highest = Math.max(highest, value);
+  }
+  if (lowest > highest) return {};
+  const [low, high] = [lowest, highest].map((value) =>
+    estimateText(measure.write(value), RAMP_FONT),
+  ) as [number, number];
+  const title = estimateText(measure.title, RAMP_FONT);
+  const wide = context.width - RAMP_PADDING;
+  if (title + low + high + RAMP_LENGTH + RAMP_GAPS <= wide) return {};
+  // The ends stand under the ramp's, half of each past it, clear of each other.
+  const past = (low + high) / 2;
+  const length = Math.min(wide - past, Math.max(RAMP_LENGTH, past + RAMP_CLEAR));
+  return {
+    guides: [
+      colorbar({
+        place: { side: "top" },
+        length: Math.max(LEAST_RAMP, length),
+        thickness: RAMP_THICKNESS,
+        ticks: { values: lowest === highest ? [lowest] : [lowest, highest] },
+        labels: { overlap: "hide" },
+        ...(title <= wide && context.height >= TITLED_HEIGHT ? { title: measure.title } : {}),
+      }),
+    ],
+  };
 }

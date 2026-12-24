@@ -1,7 +1,7 @@
 import { type ChartConfig, fromGeoJSON, geometry, geoshape } from "herceg";
 import { partsOf, summedRows } from "../../charts/amounts.ts";
 import { baseOptions, requireColumn } from "../../charts/common.ts";
-import { type RampScale, rampControl, readRamp } from "../../charts/ramp.ts";
+import { type RampScale, rampControl, rampKey, readRamp } from "../../charts/ramp.ts";
 import { type Extent, extent, outlines } from "../../charts/world.ts";
 import {
   family,
@@ -13,7 +13,7 @@ import {
   type VizColumn,
 } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation, VizContext } from "../../contracts.ts";
-import { missingText } from "../../fields.ts";
+import { missingText, valueWriter } from "../../fields.ts";
 import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
 import { type Country, countryOf } from "../../maps/countries.ts";
 import {
@@ -164,6 +164,7 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
     const data = sums?.table ?? rows;
     const fields = sums?.fields ?? input.fields;
     const members = sums?.members;
+    const write = valueWriter(fields, color, context);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       // A country with no number says so as a table does.
@@ -172,6 +173,11 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
         { match: color.name, missing: { text: missingText(fields, color.name) ?? "–" } },
       ],
       projection: view,
+      ...rampKey(context, data, {
+        name: color.name,
+        title: write.label,
+        write: (value) => write.text(value),
+      }),
       marks: [
         outlines(context.theme, { inspect: false }),
         geoshape(data, {

@@ -5242,7 +5242,10 @@ evenly from the lowest value to the highest, or, where a person chooses
 for counts or amounts spanning several orders. That is never chosen
 automatically, and it is refused and said where any value is zero or
 below. A map of points is colored by a grouping only, so it has no ramp
-to make logarithmic.
+to make logarithmic. On a card or a phone too narrow for the key of a
+calendar or a map of countries in one line, its two ends are written
+under the ramp, and the measure's name over it where the drawing is high
+enough (`rampKey`).
 
 **A map of countries** colors each country by a number (Herceg's
 `geoshape` over the outlines the map of points stands on):

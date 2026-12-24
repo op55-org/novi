@@ -2,11 +2,11 @@ import { shiftBucket, startOf, type WeekStart } from "@novi/core";
 import { type ChartConfig, type ChartMark, heatmap, rule, table, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { partsOf, summedRows } from "../../charts/amounts.ts";
-import { baseOptions, requireColumn, weeksFrom } from "../../charts/common.ts";
-import { type RampScale, rampControl, readRamp } from "../../charts/ramp.ts";
+import { baseOptions, isSmall, requireColumn, weeksFrom } from "../../charts/common.ts";
+import { RAMP_BELOW, type RampScale, rampControl, rampKey, readRamp } from "../../charts/ramp.ts";
 import { isAdditive, isMeasure } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation, VizContext } from "../../contracts.ts";
-import { timeFormat } from "../../fields.ts";
+import { timeFormat, valueWriter } from "../../fields.ts";
 import { countKept, IssueList, keptRows, originalRow, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -175,6 +175,7 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
       ...(sums?.fields ?? input.fields),
       ...(isWholeDay(date) ? [] : [{ match: date.name, format: { time: DAY } }]),
     ];
+    const write = valueWriter(fields, color, context);
     const first = days.reduce(
       (early, day, row) => (kept[row] && day < early ? day : early),
       Number.POSITIVE_INFINITY,
@@ -187,6 +188,11 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
       ...baseOptions(input, settings),
       ...weeksFrom(weekStart),
       fields,
+      ...rampKey(context, data, {
+        name: color.name,
+        title: write.label,
+        write: (value) => write.text(value),
+      }),
       ...(edges === undefined
         ? {}
         : {
@@ -267,8 +273,12 @@ const MOST_CELLS = 4096;
 const weeksThatFit = ({ width }: Pick<VizContext, "width">): number =>
   Math.max(1, Math.min(Math.floor((width - BESIDE) / WEEK_WIDTH), Math.floor(MOST_CELLS / 7)));
 
-const monthsThatFit = ({ height }: Pick<VizContext, "height">): number =>
-  Math.max(1, Math.min(Math.floor((height - AROUND) / MONTH_HEIGHT), Math.floor(MOST_CELLS / 31)));
+const monthsThatFit = (context: Pick<VizContext, "width" | "height">): number => {
+  // A small card may write the key's values under it (`rampKey`).
+  const around = AROUND + (isSmall(context) ? RAMP_BELOW : 0);
+  const rows = Math.floor((context.height - around) / MONTH_HEIGHT);
+  return Math.max(1, Math.min(rows, Math.floor(MOST_CELLS / 31)));
+};
 
 /** Calendars of fewer weeks than this tick their weeks; longer ones their months. */
 const MONTH_TICKS = 10;
