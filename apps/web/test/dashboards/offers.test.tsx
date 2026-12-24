@@ -11,6 +11,7 @@ import {
   Gate,
   openDashboard,
   QUESTIONS,
+  questionReads,
   READ_IN_ROUNDS,
   shownOf,
   tableReads,
@@ -195,6 +196,43 @@ describe("what a card's answer offers", () => {
     expect(figure.isConnected).toBe(true);
   });
 
+  it("reads the questions of every card in one request, each refused or read on its own", async () => {
+    const api = shop();
+    const { orders, customers } = QUESTIONS;
+    api.answer = () => QUESTIONS.byStatus.answer();
+    for (const [index, { question }] of [orders, customers].entries()) {
+      const shown = { ...question, visualization: before.visualization };
+      api.board.cards.push(
+        questionCard(
+          shownOf(shown),
+          { x: 0, y: 7 * (index + 1), w: 12, h: 7 },
+          { questionId: question.id },
+        ),
+      );
+    }
+    // Taken from the person since the dashboard was read.
+    api.questions.delete(orders.question.id);
+    openDashboard(api);
+    await waitFor(() => expect(questionReads(api)).toHaveLength(1));
+    expect(questionReads(api)[0]?.toSorted()).toEqual(
+      [before.id, orders.question.id, customers.question.id].toSorted(),
+    );
+
+    const user = userEvent.setup();
+    (await figureOf("Orders")).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    const refused = await screen.findByRole("menu", { name: "Explore this value" });
+    expect(
+      await within(refused).findByText(
+        "There is no such question, or you do not have access to it.",
+      ),
+    ).toBeDefined();
+    await user.keyboard("{Escape}");
+    (await figureOf("Orders by status")).focus();
+    await user.keyboard("{ArrowRight}{Enter}");
+    expect(await screen.findByRole("menuitem", { name: "See these Orders" })).toBeDefined();
+  });
+
   it("keeps unrelated choices live and retries only the failed saved input", async () => {
     const api = shop();
     const source = QUESTIONS.customers.question;
@@ -220,7 +258,7 @@ describe("what a card's answer offers", () => {
       questionCard(shownOf(other), { x: 12, y: 0, w: 12, h: 7 }, { questionId: other.id }),
     );
     openDashboard(api);
-    const count = (id: string) => api.callsTo("GET", new RegExp(`/questions/${id}$`)).length;
+    const count = (id: string) => questionReads(api).filter((ids) => ids.includes(id)).length;
     await waitFor(() => expect(count(source.id)).toBe(1));
     const user = userEvent.setup();
     (await figureOf("Orders by status")).focus();
@@ -254,7 +292,7 @@ describe("what a card's answer offers", () => {
     api.refuseFieldReads = null;
     await user.click(screen.getByRole("menuitem", { name: "Retry" }));
     await screen.findByRole("menuitem", { name: "See these Orders" });
-    expect(api.callsTo("GET", new RegExp(`/questions/${before.id}$`))).toHaveLength(1);
+    expect(questionReads(api)).toEqual([[before.id]]);
     expect(tableReads(api)).toEqual([READ_IN_ROUNDS[0], ...READ_IN_ROUNDS]);
   });
 
@@ -266,9 +304,7 @@ describe("what a card's answer offers", () => {
     };
     openDashboard(api);
     await figureOf("Orders by status");
-    await waitFor(() =>
-      expect(api.callsTo("GET", /^\/api\/v1\/questions\/[^/]+$/).length).toBeGreaterThan(0),
-    );
+    await waitFor(() => expect(questionReads(api).length).toBeGreaterThan(0));
     (await figureOf("Orders by status")).focus();
     const user = userEvent.setup();
     await user.keyboard("{ArrowRight}{Enter}");
@@ -307,12 +343,13 @@ describe("what a card's answer offers", () => {
     expect(within(drawer).queryByText("Loading…")).toBeNull();
     api.refuseQuestionReads = null;
     await user.click(within(drawer).getByRole("button", { name: "Retry" }));
+    // The message goes as the reading starts again, and the choice opens once it has come.
     await waitFor(() =>
-      expect(within(drawer).queryByText("Novi's server is restarting. Try again.")).toBeNull(),
+      expect(
+        within(drawer).getByRole("combobox", { name: "Orders by status" }).hasAttribute("disabled"),
+      ).toBe(false),
     );
-    expect(
-      within(drawer).getByRole("combobox", { name: "Orders by status" }).hasAttribute("disabled"),
-    ).toBe(false);
+    expect(within(drawer).queryByText("Novi's server is restarting. Try again.")).toBeNull();
   });
 
   it("offers no download or picture of an answer that is out of date", async () => {

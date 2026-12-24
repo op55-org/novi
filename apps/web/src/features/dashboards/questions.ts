@@ -11,9 +11,9 @@ import {
   type StructuredQuery,
 } from "@novi/core";
 import { requiredMetadata } from "@novi/query";
-import { type QueryClient, useQueries } from "@tanstack/react-query";
+import { type QueryClient, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useMemo } from "react";
-import { apiQuery } from "../../api/index.ts";
+import { apiQuery, questionQuery } from "../../api/index.ts";
 import {
   type QuestionMetadata,
   questionInfo,
@@ -64,13 +64,14 @@ export function useCardQuestions(
   enabled: boolean,
   local: ReadonlyMap<string, Question> = NONE,
 ): CardQuestions {
+  const queryClient = useQueryClient();
   const unique = useMemo(
     () => [...new Set(ids)].filter((id) => !local.has(id)).sort(),
     [ids.join(","), local],
   );
   const questions = useQueries({
     queries: unique.map((id) => ({
-      ...apiQuery(questionRoutes.get, { params: { id } }),
+      ...questionQuery(queryClient, id),
       enabled,
     })),
   });

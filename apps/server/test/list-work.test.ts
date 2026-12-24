@@ -3,6 +3,8 @@ import {
   metadataRoutes,
   nameSortKey,
   newId,
+  permissionRoutes,
+  questionRoutes,
   type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
@@ -29,6 +31,8 @@ const MANY = 300;
 
 let counted: CountedDatabase;
 let world: World;
+/** Questions in Shared, each on its own table, which everyone may see and the analyst may build on. */
+let made: string[];
 
 beforeAll(async () => {
   counted = await openCountedDatabase();
@@ -67,6 +71,7 @@ beforeAll(async () => {
     };
   });
   await db.insert(questions).values(rows.map((row) => ({ ...row, createdAt: at, updatedAt: at })));
+  made = rows.map((row) => row.id);
 }, 300_000);
 afterAll(() => world.server.stop());
 
@@ -138,5 +143,94 @@ describe("what deciding many questions reads", () => {
     expect(many.value.questions).toHaveLength(100);
     expect(read(many, "fields")).toBeLessThanOrEqual(1);
     expect(many.statements).toBeLessThanOrEqual(few.statements + 1);
+  });
+
+  it("reads several questions with as many statements as one", async () => {
+    const reading = (ids: string[]) =>
+      counted.measure(() => world.viewer.ok(questionRoutes.read, { body: { ids } }));
+    const one = await reading(made.slice(0, 1));
+    const many = await reading(made.slice(0, 24));
+    expect(many.value.questions).toHaveLength(24);
+    expect(many.statements).toBe(one.statements);
+  });
+});
+
+describe("several questions read together", () => {
+  it("answer as each read alone does, refusals and what may be done included", async () => {
+    const gone = newId();
+    const ids = [
+      made[0] ?? "",
+      world.ids.salariesQuestion,
+      world.ids.nativeQuestion,
+      gone,
+      world.ids.financeQuestion,
+      world.ids.viaQuestion,
+      made[1] ?? "",
+    ];
+    for (const person of [world.admin, world.analyst, world.seller, world.viewer]) {
+      const together = await person.ok(questionRoutes.read, { body: { ids } });
+      const alone = [];
+      for (const id of ids) {
+        const answer = await person.call(questionRoutes.get, { params: { id } });
+        alone.push(
+          answer.status === 200 ? { question: answer.body } : { id, ...(answer.body as object) },
+        );
+      }
+      expect(together.questions).toEqual(alone);
+    }
+  });
+
+  it("are decided for whoever asks, at the same moment as someone else", async () => {
+    const ids = [world.ids.salariesQuestion, world.ids.financeQuestion, made[0] ?? ""];
+    const seen = async (person: World["viewer"]) =>
+      (await person.ok(questionRoutes.read, { body: { ids } })).questions.map(
+        (each) => "question" in each,
+      );
+    const answers = await Promise.all([
+      seen(world.admin),
+      seen(world.viewer),
+      seen(world.analyst),
+      seen(world.viewer),
+    ]);
+    expect(answers).toEqual([
+      [true, true, true],
+      [false, false, true],
+      [true, true, true],
+      [false, false, true],
+    ]);
+  });
+
+  it("are noted as opened, those the person was refused excepted", async () => {
+    const ids = [made[5] ?? "", world.ids.salariesQuestion, made[6] ?? ""];
+    await world.seller.ok(questionRoutes.read, { body: { ids } });
+    const recent = await world.seller.ok(searchRoutes.recents, {});
+    expect(recent.items.map((item) => item.id)).toEqual(expect.arrayContaining([made[5], made[6]]));
+    expect(recent.items.map((item) => item.id)).not.toContain(world.ids.salariesQuestion);
+  });
+
+  it("are refused by the next request once a grant is taken away", async () => {
+    const reading = () =>
+      world.analyst.ok(questionRoutes.read, { body: { ids: [world.ids.financeQuestion] } });
+    expect((await reading()).questions.map((each) => "question" in each)).toEqual([true]);
+    const content = await world.admin.ok(permissionRoutes.content, {});
+    await world.admin.ok(permissionRoutes.replaceContent, {
+      body: {
+        revision: content.revision,
+        grants: content.grants.map((grant) =>
+          grant.groupId === world.ids.analysts && grant.collectionId === world.ids.finance
+            ? { ...grant, level: "none" as const }
+            : grant,
+        ),
+      },
+    });
+    expect((await reading()).questions).toEqual([
+      {
+        id: world.ids.financeQuestion,
+        error: {
+          code: "not-found",
+          message: "There is no such question, or you do not have access to it.",
+        },
+      },
+    ]);
   });
 });
