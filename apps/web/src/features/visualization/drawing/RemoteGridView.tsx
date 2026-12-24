@@ -299,28 +299,32 @@ export function useWindowReader(reads: TableReads) {
   const latest = useRef(reads);
   latest.current = reads;
   const [phase, setPhase] = useState<RunPhase | null>(null);
-  const read = useMemo<WindowReader>(() => {
-    const active = new Map<symbol, RunPhase>();
-    return async (ask, signal) => {
-      const id = Symbol();
-      const progress = (next: RunPhase | null) => {
-        if (next && !signal.aborted) active.set(id, next);
-        else if (!active.delete(id)) return;
-        setPhase(
-          [...active.values()].includes("queued") ? "queued" : active.size ? "running" : null,
-        );
-      };
-      const clear = () => progress(null);
-      signal.addEventListener("abort", clear, { once: true });
-      try {
-        return await latest.current.read(ask, signal, progress);
-      } finally {
-        signal.removeEventListener("abort", clear);
-        clear();
-      }
-    };
-  }, []);
+  const read = useMemo(() => windowReader(latest, setPhase), []);
   return { latest, read, phase };
+}
+
+/** One progress line for all live windows of a table or pivot. */
+export function windowReader(
+  latest: { current: TableReads },
+  setPhase: (phase: RunPhase | null) => void,
+): WindowReader {
+  const active = new Map<symbol, RunPhase>();
+  return async (ask, signal) => {
+    const id = Symbol();
+    const progress = (next: RunPhase | null) => {
+      if (next && !signal.aborted) active.set(id, next);
+      else if (!active.delete(id)) return;
+      setPhase([...active.values()].includes("queued") ? "queued" : active.size ? "running" : null);
+    };
+    const clear = () => progress(null);
+    signal.addEventListener("abort", clear, { once: true });
+    try {
+      return await latest.current.read(ask, signal, progress);
+    } finally {
+      signal.removeEventListener("abort", clear);
+      clear();
+    }
+  };
 }
 
 /**

@@ -350,12 +350,15 @@ export const sqlite: Dialect = {
     },
   ],
   keyText: storedEquality,
-  keyEquality: (field, key, base, _target, sourceZone) => {
+  keyPresent: (value, field, sourceZone) => {
+    const type = field.baseType;
+    if (type !== "date" && type !== "datetime") return;
+    const storage = field.temporalStorage ?? sqlite.defaultTemporalStorage;
+    const read = sqlite.time.read(value, storage, { type, sourceZone });
+    return sql`${read.sql} IS NOT NULL`;
+  },
+  keyEquality: (field, key, base) => {
     const equal = storedEquality(field, key);
-    // Two identical invalid ISO strings are both displayed as missing.
-    if (base === "date") return sql`(${equal} AND NOVI_ISO_DAY(${key}) IS NOT NULL)`;
-    if (base === "datetime")
-      return sql`(${equal} AND NOVI_ISO_INSTANT(${key}, ${param(sourceZone, "zone")}) IS NOT NULL)`;
     return base === "float" ? sql`(${equal} AND (${key} > -9e999 AND ${key} < 9e999))` : equal;
   },
   textOrderTotal: true,
@@ -402,13 +405,18 @@ export const sqlite: Dialect = {
   nativeColumns: {
     reference: "qualified",
     compatible: (type) => type === "integer",
-    checkValue: (value, type, source, index, databaseType) => {
+    checkValue(value, type, source, index, databaseType) {
       // A numeric affinity still admits text. SUM would quietly take its
       // numeric prefix, or zero. DECIMAL can store integers and reals.
       if (databaseType && type !== "integer" && type !== "float" && type !== "decimal")
         return value;
       const expected = type === "decimal" ? "float" : type;
-      return sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      const checked = sql`novi_checked(${value}, ${param(expected, "text")}, ${raw(String(source))}, ${raw(String(index))})`;
+      // SQLite passes a text argument to a JS function up to its first NUL.
+      // Keep a verified string in SQLite until the driver's final projection.
+      return type === "string"
+        ? sql`CASE WHEN typeof(${value}) = 'text' THEN ${value} ELSE ${checked} END`
+        : checked;
     },
     key: asciiName,
     synthetic: (name) => /:[0-9]+$/.test(name),

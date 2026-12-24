@@ -477,9 +477,12 @@ async function runStages(
     if (isNoviError(error)) return { refused: error.message };
     throw error;
   }
-  const last = `c${compiled.columns.length - 1}`;
+  // The statement's own names for its outputs: over a SQL question whose text could meet
+  // them (a letter and a number, as in this table's column names) they carry a prefix.
+  const prefix = compiled.native?.[0]?.prefix ?? "";
+  const last = `${prefix}c${compiled.columns.length - 1}`;
   // In the order of the rows' ids where the step has them: an engine need not keep a subquery's order.
-  const order = compiled.columns.length > 1 ? " ORDER BY c0" : "";
+  const order = compiled.columns.length > 1 ? ` ORDER BY ${prefix}c0` : "";
   const text = `SELECT ${last}, ${engine.descriptor.asText(last)} AS shown FROM (${compiled.request.text}) AS typed_vector${order}`;
   try {
     const rows = await engine.raw(text, compiled.request.params, compiled.request.kinds);

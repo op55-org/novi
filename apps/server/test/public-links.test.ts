@@ -3,6 +3,7 @@ import {
   dashboardRoutes as boards,
   CLOSED_LINK,
   col,
+  datasourceRoutes,
   EVERYONE_GROUP_ID,
   historyRoutes,
   publicLinkRoutes as manage,
@@ -137,6 +138,91 @@ describe("a published copy", () => {
       expect(JSON.stringify(output).includes(token)).toBe(false);
   });
 
+  it("names matching choice fields by data source and counts the same field only once", async () => {
+    const { admin, server, ids } = w;
+    const original = server.fake.tables;
+    server.fake.tables = [
+      ...original,
+      { schema: null, name: "public.orders", columns: [{ name: "region", baseType: "string" }] },
+    ];
+    const source = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Warehouse",
+        engine: "fake",
+        settings: { host: "shop", database: "shop", password: "right" },
+        access: "view",
+      },
+    });
+    await server.services.jobs.runDue();
+    server.fake.tables = original;
+    const dotted = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Dotted",
+        collectionId: ids.shared,
+        query: {
+          ...w.orders(),
+          datasourceId: source.id,
+          source: { type: "table", schema: null, table: "public.orders" },
+        },
+      },
+    });
+    const more = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Stock",
+        collectionId: ids.shared,
+        query: { ...w.orders(), datasourceId: source.id },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Both", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          { id: "area", slug: "area", type: "text", name: "Area", values: { source: "targets" } },
+        ],
+        cards: [ids.ordersQuestion, more.id, ids.ordersQuestion, dotted.id].map(
+          (questionId, i) => ({
+            id: newId(),
+            kind: "question" as const,
+            questionId,
+            overrides: questionId === dotted.id ? { title: "Outlet" } : {},
+            tabId: null,
+            x: 0,
+            y: i * 6,
+            w: 8,
+            h: 6,
+            wiring: [
+              {
+                parameterId: "area",
+                target: { type: "column" as const, stage: 0, column: col("region") },
+              },
+            ],
+          }),
+        ),
+      },
+    });
+    const target = { kind: "dashboard" as const, id };
+    const link = await makeLink(admin, target);
+    const same = await admin.ok(manage.preview, { body: { ...target, linkId: link.id } });
+    for (const review of [link.preview, same]) {
+      expect
+        .soft(review.contents.controls[0]?.fields)
+        .toEqual([
+          "Shop · public.orders.region",
+          "Warehouse · public.orders.region · Stock",
+          "Warehouse · public.orders.region · Outlet",
+        ]);
+    }
+    expect(same.changes).toEqual([]);
+    const page = await server.client().ok(visit.page, {}, link.options);
+    expect(JSON.stringify(page)).not.toMatch(/Warehouse|public.orders.region/);
+  });
+
   it("reviews every visitor control and refuses changes to its name, kind, default, cards or choices", async () => {
     const { admin, ids } = w;
     const { id } = await admin.ok(boards.create, {
@@ -198,7 +284,16 @@ describe("a published copy", () => {
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
     }
-    for (const change of ["name", "default", "options", "source", "cards", "clear", "kind"]) {
+    for (const change of [
+      "name",
+      "default",
+      "comparison",
+      "options",
+      "source",
+      "cards",
+      "clear",
+      "kind",
+    ]) {
       const { seal, revision } = await review();
       const next = documentOf(board);
       const region = next.parameters[0],
@@ -207,12 +302,13 @@ describe("a published copy", () => {
       if (!region || !service || card?.kind !== "question") throw Error("Missing control");
       if (change === "name") region.name = "Area";
       if (change === "default") region.default = "APAC";
+      if (change === "comparison") region.operator = "not-equals";
       if (change === "options")
         service.values = { source: "list", options: [{ value: "fast" }, { value: "overnight" }] };
       if (change === "source") region.values = { source: "list", options: [{ value: "APAC" }] };
       if (change === "cards") card.wiring = [];
       if (change === "clear") Object.assign(region, { default: undefined, values: undefined });
-      if (change === "kind") region.type = "number";
+      if (change === "kind") Object.assign(region, { type: "number", operator: undefined });
       board = await admin.ok(boards.save, { params, body: next });
       const stale = await admin.call(manage.publish, {
         params: { id: link.id },

@@ -6,12 +6,14 @@ import {
   newId,
   type PublicLink,
   type PublicPage,
+  type PublicPreview,
   visitorRoutes as visit,
 } from "@novi/core";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../src/api/index.ts";
+import { operatorsOf } from "../src/features/dashboards/filterbar/words.ts";
 import { PublicView } from "../src/features/public/PublicView.tsx";
 import { FakeNovi, me, openApp } from "./admin/harness.tsx";
 import { column, resultOf } from "./dashboards/harness.tsx";
@@ -109,6 +111,7 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   const links = Array.isArray(existing) ? existing : existing ? [existing] : [];
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
   const state = {
+    controls: manage.preview.response.parse(preview).contents.controls,
     actor: me().user.id,
     revision: 1,
     seal: preview.seal,
@@ -149,24 +152,35 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     const link = links.find(
       (l) => l.state !== "stopped" && (l.id === body?.linkId || path.includes(l.id)),
     );
-    const seal = link ? `${link.id}.${link.revision}.${state.seal}`.slice(0, 64) : state.seal;
     const binding = (values: unknown) =>
-      JSON.stringify([state.actor, target, state.seal, link?.id, link?.revision, values]);
+      JSON.stringify([
+        state.actor,
+        target,
+        state.seal,
+        state.revision,
+        state.controls,
+        link?.id,
+        link?.revision,
+        values,
+      ]);
     if (path === manage.preview.path && body?.id === target.id && body.kind === target.kind) {
       if (body.linkId && !link) return refuse(404, "not-found", "This link has been stopped.");
       const values = manage.preview.body?.parse(body).reviewValues;
       if (state.required && !values?.[target.id]?.region)
         return refuse(400, "invalid-request", "Choose values to review the SQL.", { reviewInputs });
-      const bound = values ? newId().replaceAll("-", "").repeat(2) : seal;
-      if (values) reviewed.set(bound, binding(values));
-      return ok({
-        ...preview,
-        reviewValues: values,
-        revision: state.revision,
-        seal: bound,
-        link: link ? identity(link) : null,
-        queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
-      });
+      const bound = newId().replaceAll("-", "").repeat(2);
+      reviewed.set(bound, binding(values));
+      return ok(
+        manage.preview.response.parse({
+          ...preview,
+          contents: { ...preview.contents, controls: state.controls },
+          reviewValues: values,
+          revision: state.revision,
+          seal: bound,
+          link: link ? identity(link) : null,
+          queries: preview.queries.map((q) => ({ ...q, before: link ? "select 1" : null })),
+        }),
+      );
     }
     if (link && path === manage.stop.path.replace(":id", link.id)) {
       if (body?.linkRevision !== link.revision)
@@ -175,11 +189,10 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       link.revision++;
       return ok({ ok: true });
     }
-    const valid = state.required
-      ? typeof body?.seal === "string" &&
-        body.reviewValues &&
-        reviewed.get(body.seal) === binding(body.reviewValues)
-      : body?.seal === seal && !body.reviewValues;
+    const valid =
+      typeof body?.seal === "string" &&
+      body.revision === state.revision &&
+      reviewed.get(body.seal) === binding(body.reviewValues);
     if (!valid || !body || JSON.stringify(body.target) !== JSON.stringify(target))
       return refuse(409, "conflict", "Review the changed question.");
     if (method === "POST" && path === manage.make.path && typeof body.label === "string") {
@@ -270,6 +283,57 @@ describe("public links in Share", () => {
     });
     expect(changed.status).toBe(409);
   });
+  it("distinguishes every comparison with or without defaults and names the control flags", async () => {
+    const { state } = await share();
+    const controls: PublicPreview["contents"]["controls"] = [];
+    const expected: string[] = [];
+    for (const type of ["text", "number", "date"] as const) {
+      for (const { value: operator, label } of operatorsOf(type)) {
+        const id = `${type}-${operator}`;
+        const parameter = { id, slug: id, name: id, type, operator };
+        controls.push({ parameter, cards: [name], fields: [] });
+        expected.push(label);
+      }
+    }
+    for (const operator of ["equals", "not-equals"] as const) {
+      controls.push({
+        parameter: {
+          id: operator,
+          slug: operator,
+          name: "City",
+          type: "text",
+          operator,
+          multiple: true,
+          required: true,
+          default: ["Leeds", "Truro"],
+          values: { source: "targets" },
+        },
+        cards: [name],
+        fields: ["orders.city"],
+      });
+    }
+    state.controls = controls;
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const contents = summary.closest("details");
+    if (!contents) throw Error("Missing contents");
+    const labels = Array.from(contents.querySelectorAll("b"), (b) => b.textContent);
+    for (const [i, label] of expected.entries()) {
+      const heading = labels.find((text) => text?.startsWith(`${controls[i]?.parameter.name} · `));
+      expect.soft(heading).toMatch(new RegExp(` · ${label}$`));
+    }
+    expect(labels.filter((text) => text?.startsWith("City · "))).toEqual([
+      "City · Category or text · Is · Required · Multiple values",
+      "City · Category or text · Is not · Required · Multiple values",
+    ]);
+    for (const list of within(contents).getAllByRole("list", { name: "Default for City" }))
+      expect(
+        within(list)
+          .getAllByRole("listitem")
+          .map((item) => item.textContent),
+      ).toEqual(["Leeds", "Truro"]);
+  });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
@@ -315,7 +379,7 @@ describe("public links in Share", () => {
     ).toEqual(values);
   });
 
-  it.each(["content", "address", "publisher"])(
+  it.each(["content", "address", "publisher", "comparison"])(
     "expires a required-value review after a change of %s",
     async (change) => {
       const link = { ...example };
@@ -333,6 +397,8 @@ describe("public links in Share", () => {
       if (change === "content") state.seal = "b".repeat(64);
       if (change === "address") link.revision++;
       if (change === "publisher") state.actor = newId();
+      if (change === "comparison" && state.controls[0])
+        state.controls[0].parameter.operator = "not-equals";
       const publish = await post(manage.takeOver.path.replace(":id", link.id), {
         target,
         reviewValues,
@@ -343,14 +409,38 @@ describe("public links in Share", () => {
       expect(publish.status).toBe(409);
     },
   );
+  it("refuses a changed comparison after review without SQL variables", async () => {
+    const { wire, state } = await share();
+    const post = (path: string, body: unknown) =>
+      wire.fetch(path, { method: "POST", body: JSON.stringify(body) });
+    const review = await post(manage.preview.path, target);
+    const { seal, revision } = manage.preview.response.parse(await review.json());
+    const area = state.controls[0];
+    if (!area) throw Error("Missing filter");
+    area.parameter.operator = "not-equals";
+    const result = await post(manage.make.path, {
+      target,
+      seal,
+      revision,
+      label: "Another",
+      lifetime: 60,
+      ends: null,
+    });
+    expect(result.status).toBe(409);
+  });
   it("credits a creation to the acting administrator", async () => {
     const { wire } = await share(true, { ...example }, true);
+    const review = await wire.fetch(manage.preview.path, {
+      method: "POST",
+      body: JSON.stringify(target),
+    });
+    const { seal } = manage.preview.response.parse(await review.json());
     const made = await wire.fetch(manage.make.path, {
       method: "POST",
       body: JSON.stringify({
         target,
         revision: 1,
-        seal: preview.seal,
+        seal,
         label: "Another",
         lifetime: 60,
         ends: null,
@@ -547,6 +637,11 @@ describe("public links in Share", () => {
 
   it("allocates two more addresses in order and lets each one be stopped separately", async () => {
     const { wire } = await share(true, { ...example }, true);
+    const review = await wire.fetch(manage.preview.path, {
+      method: "POST",
+      body: JSON.stringify(target),
+    });
+    const { seal } = manage.preview.response.parse(await review.json());
     const make = async (label: string) =>
       (
         await wire.fetch(manage.make.path, {
@@ -554,7 +649,7 @@ describe("public links in Share", () => {
           body: JSON.stringify({
             target,
             revision: 1,
-            seal: preview.seal,
+            seal,
             label,
             lifetime: 60,
             ends: null,

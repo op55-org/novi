@@ -5,16 +5,26 @@ import {
   type RouteContract,
   type RouteRequest,
   type RouteResponse,
+  uploadRoutes,
 } from "@novi/core";
 import type { Context, Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
+import { except } from "hono/combine";
 import { getCookie } from "hono/cookie";
+import { matchedRoutes } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
 import { resolveSession, type SessionInfo, sessionCookieName } from "../identity/sessions.ts";
 import { isAdministrator, loadUserSubject, type UserSubject } from "../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
-import { BODY_CUT_SHORT, bodyText } from "./body.ts";
+import {
+  BODY_CUT_SHORT,
+  BODY_LIMIT_BYTES,
+  BodyTooLarge,
+  bodyText,
+  checkBodyLength,
+  checkUnusedBody,
+  declaredLength,
+} from "./body.ts";
 
 /**
  * Mounting route contracts. A contract from `@novi/core/api` says a
@@ -76,7 +86,7 @@ export interface Router {
   publicRoute<R extends RouteContract>(
     contract: R,
     handler: (context: PublicHandlerContext<R>) => Promise<RouteResponse<R> | Response>,
-    options?: { session: false },
+    options?: { session: false; beforeBody?: (c: Context<AppEnv>) => Promise<void> },
   ): void;
   /**
    * Mounts a route whose answer is a stream (`contract.stream`), of access
@@ -176,8 +186,8 @@ function queryObject(url: string): Record<string, string | string[]> {
   return out;
 }
 
-async function readBody(c: Context<AppEnv>): Promise<unknown> {
-  const text = await bodyText(c);
+async function readJson(c: Context<AppEnv>, limit: number): Promise<unknown> {
+  const text = await bodyText(c, limit);
   if (text === null) throw new NoviError("invalid-request", BODY_CUT_SHORT);
   if (text.trim() === "") return undefined;
   const type = c.req.header("content-type") ?? "";
@@ -236,25 +246,49 @@ async function requireUser(
 async function parseInput<R extends RouteContract>(
   contract: R,
   c: Context<AppEnv>,
+  limit = BODY_LIMIT_BYTES,
 ): Promise<RouteRequest<R>> {
+  if (
+    !contract.body &&
+    contract.path !== uploadRoutes.part.path &&
+    declaredLength(c.req.raw) === null
+  ) {
+    await checkUnusedBody(c, limit);
+  }
   return {
     params: contract.params ? parse(contract.params, c.req.param(), "params") : undefined,
     query: contract.query ? parse(contract.query, queryObject(c.req.url), "query") : undefined,
-    body: contract.body ? parse(contract.body, await readBody(c), "body") : undefined,
+    body: contract.body ? parse(contract.body, await readJson(c, limit), "body") : undefined,
   } as RouteRequest<R>;
 }
 
+/** Install the API-wide header check and provide the routes that enforce each contract. */
 export function createRouter(app: Hono<AppEnv>, services: Services): Router {
+  const publicRoutes = new Set<string>();
+  // A part's declaration is checked with its reservation after sign-in. Elsewhere, if
+  // the API-wide check refuses before the route runs, report that route's actual limit.
+  app.use(
+    "/api/*",
+    except(uploadRoutes.part.path, async (c, next) => {
+      if ((declaredLength(c.req.raw) ?? 0) > BODY_LIMIT_BYTES) {
+        const isPublic = matchedRoutes(c).some(({ method, path }) =>
+          publicRoutes.has(`${method} ${path}`),
+        );
+        throw new BodyTooLarge(isPublic ? PUBLIC_BODY_LIMIT_BYTES : BODY_LIMIT_BYTES);
+      }
+      await next();
+    }),
+  );
+
   /** Mounts `run`, which reads the request itself, and checks its answer against the contract. */
   const mount = <R extends RouteContract>(
     contract: R,
     run: (c: Context<AppEnv>) => Promise<RouteResponse<R> | Response>,
-    limit?: number,
   ) => {
     if (!contract.path.startsWith("/api/v1/")) {
       throw new Error(`Route ${contract.path} must start with /api/v1/.`);
     }
-    const answer = async (c: Context<AppEnv>) => {
+    app.on(contract.method, contract.path, async (c) => {
       const result = await run(c);
       if (result instanceof Response) return guardedStream(result, c, services);
       if (services.validateResponses) {
@@ -266,9 +300,7 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
         }
       }
       return c.json(result as Json, 200 as ContentfulStatusCode);
-    };
-    if (limit === undefined) app.on(contract.method, contract.path, answer);
-    else app.on(contract.method, contract.path, smallBodies(limit), answer);
+    });
   };
 
   return {
@@ -321,31 +353,20 @@ export function createRouter(app: Hono<AppEnv>, services: Services): Router {
       if (contract.access !== "public") {
         throw new Error(`Route ${contract.path} is not public: mount it with route.`);
       }
-      mount(
-        contract,
-        async (c) => {
-          const input = await parseInput(contract, c);
-          const auth = options?.session === false ? null : await authenticate(services, c);
-          return handler({
-            ...input,
-            subject: auth?.subject ?? null,
-            session: auth?.session ?? null,
-            request: c.get("request"),
-            c,
-          });
-        },
-        PUBLIC_BODY_LIMIT_BYTES,
-      );
+      publicRoutes.add(`${contract.method} ${contract.path}`);
+      mount(contract, async (c) => {
+        checkBodyLength(c.req.raw, PUBLIC_BODY_LIMIT_BYTES);
+        await options?.beforeBody?.(c);
+        const input = await parseInput(contract, c, PUBLIC_BODY_LIMIT_BYTES);
+        const auth = options?.session === false ? null : await authenticate(services, c);
+        return handler({
+          ...input,
+          subject: auth?.subject ?? null,
+          session: auth?.session ?? null,
+          request: c.get("request"),
+          c,
+        });
+      });
     },
   };
-}
-
-/** Refuses a body larger than `maxSize` bytes before it is read. */
-function smallBodies(maxSize: number) {
-  return bodyLimit({
-    maxSize,
-    onError: () => {
-      throw new NoviError("invalid-request", "The request is too large.");
-    },
-  });
 }

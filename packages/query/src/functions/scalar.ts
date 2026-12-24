@@ -255,6 +255,7 @@ const caseValues = (call: CallInfo): number[] => {
 export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
   define({
     name: "case",
+    valueArguments: caseValues,
     category: "conditional",
     displayName: "Case",
     description:
@@ -274,6 +275,7 @@ export const CONDITIONAL_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "coalesce",
+    valueArguments: "all",
     category: "conditional",
     displayName: "First present",
     description: "The first value that is not missing; missing when all are.",

@@ -47,7 +47,7 @@ import type {
 } from "./contracts.ts";
 import type { DrawOutcome } from "./drawing/index.tsx";
 import { VisualizationIcon } from "./icons.tsx";
-import { keptView, orderKey } from "./keptView.ts";
+import { keptView, orderKey, pivotViewShape } from "./keptView.ts";
 import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "./registry.tsx";
 import { VisualizationSkeleton } from "./Skeleton.tsx";
@@ -307,7 +307,22 @@ export const Visualization = memo(function Visualization({
       ? outcome.drawn.drawing.reading
       : null;
   const cutResult = cutDrawing && state.kind === "draw" ? state.result : null;
-  const readsOn = cutDrawing?.allowed;
+  const drawn = outcome?.status === "drawn" ? outcome.drawn.drawing : null;
+  let readsOn = cutDrawing?.allowed;
+  if (
+    readsOn === true &&
+    reads &&
+    drawn?.kind === "pivot" &&
+    cutResult &&
+    kept.bounded(JSON.stringify([reads.key, pivotViewShape(drawn)]), cutResult.runId)
+  ) {
+    const name =
+      cutResult.columns.find((column) => column.name === drawn.pivot)?.displayName ?? drawn.pivot;
+    readsOn = {
+      code: "pivot-heading",
+      message: t("A value of “{name}” cannot be read exactly.", { name }),
+    };
+  }
   // As the view was last kept or chosen, over the page's order, of columns the answer has.
   const sortedFirst = useMemo(() => {
     const view = cutDrawing === null ? null : kept.current();
@@ -318,11 +333,11 @@ export const Visualization = memo(function Visualization({
   }, [cutDrawing, cutResult, kept, keptVersion, pageOrder]);
   const reading = useMemo((): TableReading | undefined => {
     if (cutDrawing === null || reads === undefined) return undefined;
-    if (readsOn === true) return { reads };
+    if (readsOn === true) return { reads: reads.view ? reads : { ...reads, view: kept } };
     if (sortedFirst !== undefined && readsOn?.code === NO_ORDER)
       return { reads, sort: sortedFirst };
     return undefined;
-  }, [cutDrawing, reads, readsOn, sortedFirst]);
+  }, [cutDrawing, reads, readsOn, sortedFirst, kept]);
   // Rows in no particular order, under headers that are the table's own: a header sorts them
   // in the database, which is when the table reads on.
   const drawnHeaderSort = useMemo((): HeaderSort | undefined => {

@@ -1,12 +1,12 @@
 import { NoviError, newId, nextOccurrence, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
-import { bodyLimit } from "hono/body-limit";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
 import type { Executor } from "../db/database.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { channelConfigs, groups, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
+import { bodyForm, checkBodyLength } from "../http/body.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import { addressKey, takeAttempt } from "../identity/rate-limit.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -86,11 +86,15 @@ async function byLink(
 
 /** Mail clients send a form without a session or origin. Only the bearer grants this single operation. */
 export function mountOneClick(app: Hono<AppEnv>, services: Services) {
-  app.post("/unsubscribe", bodyLimit({ maxSize: 4096 }), async (c) => {
+  const limit = 4096;
+  app.post("/unsubscribe", async (c) => {
+    checkBodyLength(c.req.raw, limit);
     await limitStops(services, c.get("request").ipAddress);
     const token = c.req.query("token");
     if (token?.length !== 43) throw missing();
-    const fields = await c.req.formData().catch(() => null);
+    // Check the bearer before waiting for a form, then again in the transaction.
+    await deliveryAccess(services.db, token, null, false);
+    const fields = await bodyForm(c, limit);
     if (fields?.get("List-Unsubscribe") !== "One-Click") throw missing();
     await byLink(services, token, null, false);
     return c.body(null, 204);

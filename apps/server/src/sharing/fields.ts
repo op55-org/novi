@@ -1,5 +1,5 @@
 import type { ParameterTarget } from "@novi/core";
-import { choiceFields, choiceSource, outputFields } from "@novi/query";
+import { choiceFields, choiceSource, outputFields, rowFields } from "@novi/query";
 import type { SourceGraph } from "../pipeline/sources.ts";
 import { publishedNames } from "./visit.ts";
 
@@ -15,7 +15,7 @@ export function publishedFields(
     if (!resolved) return [];
     const outputs = outputFields(resolved, question);
     publishedNames(outputs, where.outputs);
-    return outputs;
+    return [...outputs, { name: null, fields: rowFields(resolved, question) }];
   }
   const source = choiceSource(query, where.target);
   if (!source) return [];

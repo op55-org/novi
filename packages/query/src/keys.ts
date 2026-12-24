@@ -1,4 +1,4 @@
-import type { ColumnInfo, KeyTypes, MetadataProvider } from "@novi/core";
+import type { ColumnInfo, KeyTypes, MetadataProvider, TemporalStorage } from "@novi/core";
 import { type KeyColumn, keyClassification, keyMatch } from "@novi/core";
 import type { ScopeColumn } from "./resolved.ts";
 import type { ScopeEntry } from "./scope.ts";
@@ -30,7 +30,10 @@ export function keyField(column: ScopeColumn, metadata: MetadataProvider): Colum
 }
 
 /** A join needs only the comparison type and a name for a diagnostic. */
-export type JoinColumn = KeyColumn & { displayName: string };
+export type JoinColumn = KeyColumn & {
+  displayName: string;
+  temporalStorage?: TemporalStorage | null;
+};
 
 /** Identity projections keep their field. Native outputs and materialized
  * inputs have a reported storage type of their own. Absence of both is

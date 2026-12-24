@@ -10,7 +10,7 @@ import {
   type Query,
   type RelationInfo,
 } from "@novi/core";
-import { filterTargets, lex, parameterFits, withFilterTargets } from "@novi/query";
+import { filterTargets, parameterFits, sqlTableUse, withFilterTargets } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { describeField } from "../datasources/field.ts";
 import { humanize, inferSemanticType } from "../datasources/naming.ts";
@@ -77,41 +77,10 @@ export async function uploadRelation(
   };
 }
 
-/** Match whole identifiers under the source’s quoting rules. A miss can
- * still read the table through a variable or a computed name. */
+/** Read native inputs using the syntax declared by the data source. */
 export function namesTable(engine: EngineDefinition | undefined, table: string) {
-  const name = table.toLowerCase();
-  return (query: NativeQuery) => {
-    if (query.tags.some((tag) => tag.kind === "field-filter" && tag.field?.table === table))
-      return true;
-    const language = engine && queryLanguage(engine, query.language);
-    if (!language) return false;
-    const { text } = query;
-    let start = 0,
-      found = false;
-    function plain(end: number) {
-      const words = text.slice(start, end).replaceAll(/\{\{[^}]*\}\}/gu, " ");
-      return (
-        words
-          .toLowerCase()
-          .match(/[\p{L}\p{N}_$]+/gu)
-          ?.includes(name) ?? false
-      );
-    }
-    lex(text, language.syntax, (kind, from, to) => {
-      found ||= plain(from);
-      if (kind === "identifier") {
-        const quote = text.charAt(from);
-        found ||=
-          text
-            .slice(from + 1, to - 1)
-            .replaceAll(quote + quote, quote)
-            .toLowerCase() === name;
-      }
-      start = to;
-    });
-    return found || plain(text.length);
-  };
+  return (query: NativeQuery) =>
+    sqlTableUse(query, engine && queryLanguage(engine, query.language)?.syntax, table);
 }
 
 type Wire = { type: ParameterType; target: ParameterTarget };
@@ -156,7 +125,7 @@ export async function uploadUses(
       target && query.type === "structured" ? withFilterTargets(query, [target]) : query;
     const native = (q: NativeQuery) => {
       if (q.datasourceId !== source) return;
-      if (names(q)) {
+      if (names(q).kind !== "possible") {
         use.direct = true;
         use.sql = true;
       } else use.possible = true;
