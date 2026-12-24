@@ -16,10 +16,7 @@ export interface TestCertificate {
  * several with one subject, OpenSSL looks for a server's own among the
  * trusted at one alone.
  */
-export function testCertificate(
-  names: readonly string[],
-  subject = "novi-test",
-): TestCertificate {
+export function testCertificate(names: readonly string[], subject = "novi-test"): TestCertificate {
   const folder = mkdtempSync(join(tmpdir(), "novi-cert-"));
   const key = join(folder, "key");
   const cert = join(folder, "cert");
