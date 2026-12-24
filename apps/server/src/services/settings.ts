@@ -105,7 +105,7 @@ export function readSettings(db: Database, limits: InstanceLimits): Promise<Sett
  * Changes the settings given, naming the revision they were read at, and
  * raises it. Refused with `conflict` when someone changed them since.
  * Returns each setting whose value it changed, as the audit trail records
- * it (`settingChanges`).
+ * it (`changedSettings`).
  */
 export async function updateSettings(
   executor: Executor,
@@ -133,41 +133,26 @@ export async function updateSettings(
   // Read after raising the revision: whoever raises it next waits for this transaction.
   const before = await readInstanceSettings(executor);
   await writeInstanceSettings(executor, changes, by);
-  return settingChanges(before, changes);
-}
-
-/**
- * Each setting `changes` gives a value other than the one it had, with
- * both, or only its name for one core declares a secret
- * (`INSTANCE_SETTING_SECRETS`), so neither value of a secret is written
- * anywhere it is passed.
- */
-function settingChanges(
-  before: InstanceSettings,
-  changes: Partial<InstanceSettings>,
-): SettingChange[] {
   return changedSettings(before, changes, INSTANCE_SETTING_SECRETS);
 }
+
+/** A setting's change: both values, or only its name, where it is a secret. */
+type Changed<Name> = { setting: Name; from: Json; to: Json } | { setting: Name; secret: true };
 
 /**
  * The rule every group of settings whose changes the audit trail records
  * follows: each setting `secrets` names that `changes` gives a value
  * other than the one it had (compared whole, so a budget changed in one
  * part is changed), with both values, or only its name where `secrets`
- * says it is one. The values are JSON: settings are stored as JSON.
+ * says it is one, so neither value of a secret is written anywhere this
+ * is passed. The values are JSON: settings are stored as JSON.
  */
 export function changedSettings<S extends { [K in keyof S]: Json }>(
   before: S,
   changes: Partial<S>,
   secrets: { readonly [K in keyof S]: boolean },
-): (
-  | { setting: keyof S & string; from: Json; to: Json }
-  | { setting: keyof S & string; secret: true }
-)[] {
-  const changed: (
-    | { setting: keyof S & string; from: Json; to: Json }
-    | { setting: keyof S & string; secret: true }
-  )[] = [];
+): Changed<keyof S & string>[] {
+  const changed: Changed<keyof S & string>[] = [];
   for (const setting of Object.keys(secrets) as (keyof S & string)[]) {
     const to = changes[setting];
     const from = before[setting];
@@ -182,19 +167,27 @@ export async function writeInstanceSettings(
   changes: Partial<InstanceSettings>,
   by: { userId: string | null; at: Date },
 ): Promise<void> {
-  for (const [name, given] of Object.entries(changes)) {
-    if (given === undefined) continue;
-    const key = KEYS[name as keyof InstanceSettings];
-    // A setting's null ("keep everything") is JSON's null; a parameter of null would be SQL's.
-    const value = given === null ? sql`'null'::jsonb` : given;
-    await executor
-      .insert(settings)
-      .values({ key, value, updatedAt: by.at, updatedBy: by.userId })
-      .onConflictDoUpdate({
-        target: settings.key,
-        set: { value, updatedAt: by.at, updatedBy: by.userId },
-      });
+  for (const [name, value] of Object.entries(changes)) {
+    if (value !== undefined) {
+      await writeSetting(executor, KEYS[name as keyof InstanceSettings], value, by);
+    }
   }
+}
+
+/** Writes what `settings` holds under a key, whether it held anything before. */
+export async function writeSetting(
+  executor: Executor,
+  key: string,
+  given: Json,
+  by: { userId: string | null; at: Date },
+): Promise<void> {
+  // A setting's null ("keep everything") is JSON's null; a parameter of null would be SQL's.
+  const value = given === null ? sql`'null'::jsonb` : given;
+  const set = { value, updatedAt: by.at, updatedBy: by.userId };
+  await executor
+    .insert(settings)
+    .values({ key, ...set })
+    .onConflictDoUpdate({ target: settings.key, set });
 }
 
 /** A counter kept in `settings`; 0 when absent. */
@@ -261,16 +254,5 @@ export async function writeSignInRequired(
       "Someone changed the sign-in settings while you were looking. Reload them and try again.",
     );
   }
-  await executor
-    .insert(settings)
-    .values({
-      key: SIGN_IN_REQUIRED,
-      value: input.required,
-      updatedAt: by.at,
-      updatedBy: by.userId,
-    })
-    .onConflictDoUpdate({
-      target: settings.key,
-      set: { value: input.required, updatedAt: by.at, updatedBy: by.userId },
-    });
+  await writeSetting(executor, SIGN_IN_REQUIRED, input.required, by);
 }

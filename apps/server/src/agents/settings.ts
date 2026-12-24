@@ -11,7 +11,7 @@ import { eq } from "drizzle-orm";
 import { z } from "zod";
 import type { Database, Executor } from "../db/database.ts";
 import { settings } from "../db/schema.ts";
-import { bumpCounter, changedSettings, readCounter } from "../services/settings.ts";
+import { bumpCounter, changedSettings, readCounter, writeSetting } from "../services/settings.ts";
 
 /**
  * The administrator's choices about agents, kept as one versioned document
@@ -80,13 +80,6 @@ export async function writeAgentSettings(
   }
   // Read after raising the revision: whoever raises it next waits for this transaction.
   const before = await readAgentSettings(executor);
-  const value = { version: 2 as const, settings: input.settings };
-  await executor
-    .insert(settings)
-    .values({ key: KEY, value, updatedAt: by.at, updatedBy: by.userId })
-    .onConflictDoUpdate({
-      target: settings.key,
-      set: { value, updatedAt: by.at, updatedBy: by.userId },
-    });
+  await writeSetting(executor, KEY, { version: 2, settings: input.settings }, by);
   return changedSettings(before, input.settings, AGENT_SETTING_SECRETS);
 }
