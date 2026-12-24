@@ -10,6 +10,9 @@ import { provideServer } from "./influxdb-test-server.mjs";
 
 let running;
 
+/** The compiler's tests of the files a question reads. */
+export const startedFor = ["packages/sql"];
+
 /** Vitest's global setup: provides `influxdbFiles` to the tests. */
 export async function setup(project) {
   running = await provideServer(project, "influxdbFiles", [

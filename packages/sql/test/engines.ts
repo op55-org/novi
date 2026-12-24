@@ -303,32 +303,4 @@ declare module "vitest" {
     /** The engine a case of a shared test ran on (`forEachEngine`). */
     engine?: string;
   }
-  export interface ProvidedContext {
-    /**
-     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
-     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
-     * or why there is none.
-     */
-    postgres: {
-      url: string | null;
-      ca: string | null;
-      version: string | null;
-      locale: string | null;
-      reason: string | null;
-    };
-    /** The ClickHouse server of the run (`scripts/clickhouse-test-server.mjs`), or why there is none. */
-    clickhouse: { url: string | null; reason: string | null };
-    /** The MariaDB server of the run (`scripts/mariadb-test-server.mjs`), or why there is none. */
-    mariadb: {
-      server: { host: string; port: number; user: string; password: string } | null;
-      reason: string | null;
-    };
-    /** The InfluxDB server of the run (`scripts/influxdb-test-server.mjs`) and its admin token, or why there is none. */
-    influxdb: { url: string | null; token: string | null; reason: string | null };
-    /**
-     * A second InfluxDB server, which reads at most two of a table's files in
-     * one query (`scripts/influxdb-files-test-server.mjs`), or why there is none.
-     */
-    influxdbFiles: { url: string | null; token: string | null; reason: string | null };
-  }
 }

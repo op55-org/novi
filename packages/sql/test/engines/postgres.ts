@@ -25,6 +25,23 @@ import {
   type TimeSql,
 } from "./descriptor.ts";
 
+declare module "vitest" {
+  export interface ProvidedContext {
+    /**
+     * The PostgreSQL server of the run (`scripts/postgres-test-server.mjs`):
+     * the one `NOVI_TEST_POSTGRES_URL` names, or one started for the run;
+     * or why there is none.
+     */
+    postgres: {
+      url: string | null;
+      ca: string | null;
+      version: string | null;
+      locale: string | null;
+      reason: string | null;
+    };
+  }
+}
+
 const asText = (value: string) => value;
 /** PostgreSQL's types as the PostgreSQL and Redshift drivers read them. */
 export const PARSERS: Record<number, (value: string) => unknown> = {

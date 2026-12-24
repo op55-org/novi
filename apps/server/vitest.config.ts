@@ -1,6 +1,7 @@
 import { configDefaults, defineConfig } from "vitest/config";
+import { testServers } from "../../scripts/engine-test-servers.mjs";
 
-/** The tests that also read ClickHouse and MariaDB servers: those start only when one of them runs. */
+/** The tests that put several engines side by side: their servers start only when one of them runs. */
 const ENGINES = [
   "test/combined-engines.test.ts",
   "test/windows-engines.test.ts",
@@ -10,13 +11,9 @@ const ENGINES = [
 export default defineConfig({
   test: {
     // Each test file starts its own in-memory PGlite and migrates it. Real servers started for
-    // the run, when their programs are here (each script says where it looks for them): a
-    // PostgreSQL server, for the tests of several servers and of real sessions, and an
-    // InfluxDB 3 Core, for the agents' run of a question in InfluxQL.
-    globalSetup: [
-      "../../scripts/postgres-test-server.mjs",
-      "../../scripts/influxdb-test-server.mjs",
-    ],
+    // the run, when their programs are here: each script says where it looks for them and
+    // what the server's tests need it for.
+    globalSetup: await testServers("apps/server"),
     testTimeout: 30_000,
     hookTimeout: 60_000,
     projects: [
@@ -26,15 +23,12 @@ export default defineConfig({
       },
       {
         extends: true,
-        // A ClickHouse and a MariaDB server, for questions over several data sources on them and
-        // tables read on in windows over each engine's values.
+        // More engines' servers, for questions over several data sources on them and tables read
+        // on in windows over each engine's values.
         test: {
           name: "engines",
           include: ENGINES,
-          globalSetup: [
-            "../../scripts/clickhouse-test-server.mjs",
-            "../../scripts/mariadb-test-server.mjs",
-          ],
+          globalSetup: await testServers("apps/server:engines"),
         },
       },
     ],

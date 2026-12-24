@@ -199,7 +199,8 @@ These hold on every screen; each was a real defect found in review.
   directory, and runs every walkthrough in `apps/web/scripts/walkthroughs/`
   with `--strict` on that new installation (`--themes light,dark` for
   both; `--only <names>` for some). A walkthrough added there is added to
-  the list in `scripts/walkthroughs.mjs`.
+  the list in `scripts/walkthroughs.mjs`; one of an engine or a synced
+  source, to that source's file in `sources/` beside it.
 
 ## Documentation
 
