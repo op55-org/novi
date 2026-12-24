@@ -172,7 +172,7 @@ import {
   writtenStatement,
 } from "./readings.ts";
 import { type Attempt, readied, withRoom } from "./room.ts";
-import type { QueryScope } from "./scope.ts";
+import { type QueryScope, reportZone } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
 import type { Turn } from "./turns.ts";
@@ -1074,7 +1074,7 @@ async function load(context: RunContext): Promise<void> {
   const settings = await scope.settings();
   const options = query.type === "structured" ? query.options : undefined;
   context.zones = {
-    report: options?.timeZone ?? source.timeZone ?? settings.reportTimeZone,
+    report: reportZone(query, source, settings),
     source: source.timeZone ?? "UTC",
     weekStart: (options?.weekStart ?? settings.weekStart) as WeekStart,
   };

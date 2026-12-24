@@ -114,7 +114,8 @@ async function readable(
 async function sentence(services: Services, checker: AccessChecker, question: QuestionSnapshot) {
   if (question.query.type === "native" && !question.query.tags.length) return null;
   try {
-    const graph = await resolveSources(scopeFor(services, checker), question.query, {
+    const scope = scopeFor(services, checker);
+    const graph = await resolveSources(scope, question.query, {
       rootScope: "all",
       trash: "read",
       resolve: ({ engine }) => ({
@@ -122,7 +123,13 @@ async function sentence(services: Services, checker: AccessChecker, question: Qu
         keyTypes: services.engines.get(engine)?.dialect?.keyTypes,
       }),
     });
-    return querySentence(services, graph, question.query, graph.root.resolved);
+    return querySentence(
+      services,
+      graph,
+      question.query,
+      graph.root.resolved,
+      await scope.settings(),
+    );
   } catch (error) {
     if (isNoviError(error)) return null;
     throw error;

@@ -3,7 +3,7 @@ import { type EngineDefinition, engineLanguages } from "../engines.ts";
 
 /**
  * Pieces of tools' answers: columns as tools describe them, rows read out
- * of a result within a bound, sentences as text, and links into the app.
+ * of a result within a bound, and links into the app.
  */
 
 /**
@@ -94,8 +94,6 @@ export function rowsWithin(
   }
   return { rows, bytes, cut: false };
 }
-
-export { resolvedSentence, sentenceText } from "@novi/query";
 
 /** A link into the app at `path`, on the site people open. */
 export function appLink(site: string, path: string): string {

@@ -1,9 +1,10 @@
 import { checkQueryInput, checkQueryOutput, isNoviError } from "@novi/core";
 import { MAX_INPUTS, outputColumns } from "@novi/query";
 import { z } from "zod";
+import { querySentence } from "../../content/query-sentence.ts";
 import { authorizeOnly, checkOnly } from "../../pipeline/run.ts";
 import { scopeFor } from "../../pipeline/scope.ts";
-import { resolvedSentence, toolColumn } from "../answers.ts";
+import { toolColumn } from "../answers.ts";
 import { defineTool } from "../registry.ts";
 
 const diagnosticsSchema = z.array(
@@ -32,10 +33,11 @@ A query written by hand is {"type":"native","version":1,"datasourceId":"<id>","l
   output: checkQueryOutput,
   async handler(context, input) {
     try {
+      const scope = scopeFor(context.services, context.checker);
       const env = {
         services: context.services,
         subject: context.subject,
-        scope: scopeFor(context.services, context.checker),
+        scope,
         signal: context.signal,
         now: context.now,
       };
@@ -69,7 +71,13 @@ A query written by hand is {"type":"native","version":1,"datasourceId":"<id>","l
         ok: true,
         data: {
           problems: warnings,
-          sentence: resolvedSentence(resolved),
+          sentence: querySentence(
+            context.services,
+            graph,
+            graph.root.query,
+            resolved,
+            await scope.settings(),
+          ),
           columns: outputColumns(resolved).map(toolColumn),
         },
         note: "It would run. Nothing was run.",

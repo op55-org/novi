@@ -259,6 +259,7 @@ export async function publication(
   const { name, revision } = await publishable(services.db, subject, target);
   const checker = accessFor(services, subject);
   const scope = scopeFor(services, checker);
+  const settings = await scope.settings();
   const board =
     target.kind === "dashboard" ? await dashboardSnapshot(services.db, target.id) : null;
   if (board?.version === 1)
@@ -339,7 +340,7 @@ export async function publication(
       // PublishedScope needs the remembered columns for questions built on SQL.
       // The saved question's placement is checked live and never published.
       snapshot: { ...questionSnapshot(q), collectionId: null, dashboardId: null },
-      sentence: querySentence(services, graph, q.query, resolved),
+      sentence: querySentence(services, graph, q.query, resolved, settings),
     });
   };
   const inspect = (graph: SourceGraph) => {

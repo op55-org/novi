@@ -3,11 +3,12 @@ import { outputColumns } from "@novi/query";
 import { eq } from "drizzle-orm";
 import { draftingChecker } from "../../access/checker.ts";
 import { requireWritableCollection } from "../../content/collections.ts";
+import { querySentence } from "../../content/query-sentence.ts";
 import { checkQuestionSize, getQuestion } from "../../content/questions.ts";
 import { dataSources } from "../../db/schema.ts";
 import { authorizeOnly } from "../../pipeline/run.ts";
 import { scopeFor } from "../../pipeline/scope.ts";
-import { resolvedSentence, toolColumn } from "../answers.ts";
+import { toolColumn } from "../answers.ts";
 import { saveDraft } from "../drafts.ts";
 import { defineTool, refuse } from "../registry.ts";
 
@@ -38,11 +39,12 @@ export const draftQuestion = defineTool({
     }
     const visualization = input.visualization ?? AUTO_VISUALIZATION;
     checkQuestionSize(input.name, { query: input.query, visualization });
+    const scope = scopeFor(services, checker);
     const graph = await authorizeOnly(
       {
         services,
         subject: checker.subject,
-        scope: scopeFor(services, checker),
+        scope,
         signal: context.signal,
         now: context.now,
       },
@@ -92,11 +94,14 @@ export const draftQuestion = defineTool({
       input.replaces ? { id: input.replaces.questionId, revision: input.replaces.revision } : null,
       input.replaces ? null : (input.collectionId ?? null),
     );
-    const resolved = graph.root.resolved;
+    const { query, resolved } = graph.root;
     return {
       draft,
       data: {
-        sentence: resolved ? resolvedSentence(resolved) : null,
+        // SQL is given as it was drafted; only what was built says itself in a sentence.
+        sentence: resolved
+          ? querySentence(services, graph, query, resolved, await scope.settings())
+          : null,
         columns: resolved ? outputColumns(resolved).map(toolColumn) : [],
       },
       note: "Saved as a draft for the person, and for no one else. Give them the link to open it.",

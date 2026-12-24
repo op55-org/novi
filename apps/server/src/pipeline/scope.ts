@@ -1,4 +1,4 @@
-import type { InstanceSettings, RelationInfo } from "@novi/core";
+import type { InstanceSettings, Query, RelationInfo } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -10,6 +10,20 @@ import { isUnreadableDocument } from "../db/documents.ts";
 import { questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import { SourceMetadata } from "./metadata.ts";
+
+/**
+ * The zone a query's times are reported in, which cuts its days and in
+ * which its answer and its sentence say them: the one it names, else its
+ * data source's, else the instance's.
+ */
+export function reportZone(
+  query: Query,
+  source: { timeZone: string | null } | undefined,
+  settings: Pick<InstanceSettings, "reportTimeZone">,
+): string {
+  const named = query.type === "structured" ? query.options?.timeZone : undefined;
+  return named ?? source?.timeZone ?? settings.reportTimeZone;
+}
 
 /**
  * What one request (or job) has loaded to decide and run queries: the

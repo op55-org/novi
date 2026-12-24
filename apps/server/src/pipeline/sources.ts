@@ -88,6 +88,8 @@ export interface GraphSource {
   name: string;
   /** The id of its engine (`EngineDefinition`). */
   engine: string;
+  /** Its own zone, where an administrator gave it one (`reportZone`). */
+  timeZone: string | null;
   metadata: SourceMetadata;
   /** Whether the subject may use it at all (`hasAnyDataAccess`). */
   usable: boolean;
@@ -163,6 +165,7 @@ export async function resolveSources(
           id: dataSources.id,
           name: dataSources.name,
           engine: dataSources.engine,
+          timeZone: dataSources.timeZone,
           settingsVersion: dataSources.settingsVersion,
           metadataGeneration: dataSources.metadataGeneration,
           grantsRevision: dataSources.grantsRevision,
