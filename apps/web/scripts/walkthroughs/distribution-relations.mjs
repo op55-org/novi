@@ -39,7 +39,7 @@ const TYPES = [
     stage: {},
     drawn: /violin/i,
     setting: { label: "Width", option: "By number of rows" },
-    hovered: /Median.*[\d,]+/s,
+    hovered: /median [\d,.]+, quartiles/,
   },
   {
     name: "Density",
@@ -89,6 +89,8 @@ const browser = await chromium.launch({ channel: "chrome" });
 async function open(context) {
   const page = await context.newPage();
   page.setDefaultTimeout(20_000);
+  // A question changed and not saved asks before it is left.
+  page.on("dialog", (dialog) => dialog.accept());
   page.on("pageerror", (error) => errors.push(error.message));
   page.on("console", (entry) => {
     if (["warning", "error"].includes(entry.type())) errors.push(entry.text());
@@ -99,6 +101,23 @@ async function open(context) {
     ),
   );
   return page;
+}
+
+/**
+ * One part of the walk. What fails in it is said, with what each page
+ * showed, and the parts after it are walked all the same.
+ */
+async function part(name, walked) {
+  try {
+    await walked();
+  } catch (error) {
+    errors.push(`${name}: ${error.message}`);
+    process.exitCode = 1;
+    let at = 0;
+    for (const context of browser.contexts())
+      for (const page of context.pages())
+        await page.screenshot({ path: join(out, `failed-${name}-${at++}.png`) }).catch(() => {});
+  }
 }
 
 const contextOf = (options) =>
@@ -359,7 +378,7 @@ async function walk() {
     type.id = made.id;
   }
   const page = await open(admin);
-  for (const type of TYPES) await onQuestion(page, type, type.id);
+  for (const type of TYPES) await part(type.name, () => onQuestion(page, type, type.id));
 
   // The dashboard: a row of the smallest cards, then each on a card of a chart's size.
   const name = "Shapes and links";
@@ -388,29 +407,31 @@ async function walk() {
     "PUT",
   );
   const address = `/dashboard/${board.id}`;
-  await page.goto(address);
-  await readCards(page, "on a desktop");
-  await page.evaluate(() => scrollTo(0, 0));
-  await shot(page, "dashboard-1-desktop");
-  for (const type of TYPES) {
-    await page.getByRole("button", { name: `Options for ${small(type)}`, exact: true }).click();
-    await page.getByRole("menuitem", { name: "Expand", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: small(type), exact: true });
-    await described(dialog.locator("[role=figure]"), type.drawn, `${type.name}, expanded`);
-    await page.waitForTimeout(400);
-    await shot(page, `dashboard-2-expanded-${type.name}`);
-    await page.keyboard.press("Escape");
-    await dialog.waitFor({ state: "hidden" });
-  }
-  await page.getByRole("button", { name: "Full screen", exact: true }).click();
-  await page.waitForTimeout(600);
-  await described(
-    cardOf(page, TYPES[0].question).locator("[role=figure]"),
-    TYPES[0].drawn,
-    "Full screen",
-  );
-  await shot(page, "dashboard-3-full-screen");
-  await page.getByRole("button", { name: "Leave full screen", exact: true }).click();
+  await part("desktop", async () => {
+    await page.goto(address);
+    await readCards(page, "on a desktop");
+    await page.evaluate(() => scrollTo(0, 0));
+    await shot(page, "dashboard-1-desktop");
+    for (const type of TYPES) {
+      await page.getByRole("button", { name: `Options for ${small(type)}`, exact: true }).click();
+      await page.getByRole("menuitem", { name: "Expand", exact: true }).click();
+      const dialog = page.getByRole("dialog", { name: small(type), exact: true });
+      await described(dialog.locator("[role=figure]"), type.drawn, `${type.name}, expanded`);
+      await page.waitForTimeout(400);
+      await shot(page, `dashboard-2-expanded-${type.name}`);
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({ state: "hidden" });
+    }
+    await page.getByRole("button", { name: "Full screen", exact: true }).click();
+    await page.waitForTimeout(600);
+    await described(
+      cardOf(page, TYPES[0].question).locator("[role=figure]"),
+      TYPES[0].drawn,
+      "Full screen",
+    );
+    await shot(page, "dashboard-3-full-screen");
+    await page.getByRole("button", { name: "Leave full screen", exact: true }).click();
+  });
 
   // On a phone, one column: a swipe over a network scrolls past it.
   const cookies = await admin.storageState();
@@ -418,43 +439,45 @@ async function walk() {
     ["phone", touch(390, 844)],
     ["tablet", touch(900, 800)],
   ]) {
-    const context = await contextOf({ ...options, storageState: cookies });
-    const held = await open(context);
-    await held.goto(address);
-    await readCards(held, `on a ${where}`);
-    for (const type of TYPES) {
-      const own = cardOf(held, type.question);
-      await own.scrollIntoViewIfNeeded();
-      await held.waitForTimeout(300);
-      await shot(held, `dashboard-4-${where}-${type.name}`);
-    }
-    await held.evaluate(() => scrollTo(0, 0));
-    await shot(held, `dashboard-4-${where}`);
-    const network = cardOf(held, "Views from source to page").locator("[role=figure]");
-    await network.scrollIntoViewIfNeeded();
-    // In the middle of the window, so there is page to scroll either way.
-    await network.evaluate((node) => node.scrollIntoView({ block: "center" }));
-    const from = (await network.boundingBox()).y;
-    await swipe(held, network);
-    const moved = from - (await network.boundingBox()).y;
-    console.log(`  on a ${where}, a swipe over the network scrolled the page ${moved} pixels`);
-    assert.ok(moved > 80, `A swipe over a network on a ${where} moved the page ${moved} pixels`);
-    if (where === "tablet") {
-      // Opened large, the same swipe moves the network.
-      await held
-        .getByRole("button", { name: "Options for Views from source to page", exact: true })
-        .click();
-      await held.getByRole("menuitem", { name: "Expand", exact: true }).click();
-      const dialog = held.getByRole("dialog", { name: "Views from source to page", exact: true });
-      const large = dialog.locator("[role=figure]");
-      await described(large, /Network of/, "The network, expanded on a tablet");
-      await held.waitForTimeout(500);
-      const still = await large.screenshot();
-      await swipe(held, large);
-      await shot(held, "dashboard-5-tablet-network-moved");
-      assert.ok(!still.equals(await large.screenshot()), "A swipe moved nothing of the network");
-    }
-    await context.close();
+    await part(where, async () => {
+      const context = await contextOf({ ...options, storageState: cookies });
+      const held = await open(context);
+      await held.goto(address);
+      await readCards(held, `on a ${where}`);
+      for (const type of TYPES) {
+        const own = cardOf(held, type.question);
+        await own.scrollIntoViewIfNeeded();
+        await held.waitForTimeout(300);
+        await shot(held, `dashboard-4-${where}-${type.name}`);
+      }
+      await held.evaluate(() => scrollTo(0, 0));
+      await shot(held, `dashboard-4-${where}`);
+      const network = cardOf(held, "Views from source to page").locator("[role=figure]");
+      await network.scrollIntoViewIfNeeded();
+      // In the middle of the window, so there is page to scroll either way.
+      await network.evaluate((node) => node.scrollIntoView({ block: "center" }));
+      const from = (await network.boundingBox()).y;
+      await swipe(held, network);
+      const moved = from - (await network.boundingBox()).y;
+      console.log(`  on a ${where}, a swipe over the network scrolled the page ${moved} pixels`);
+      assert.ok(moved > 80, `A swipe over a network on a ${where} moved the page ${moved} pixels`);
+      if (where === "tablet") {
+        // Opened large, the same swipe moves the network.
+        await held
+          .getByRole("button", { name: "Options for Views from source to page", exact: true })
+          .click();
+        await held.getByRole("menuitem", { name: "Expand", exact: true }).click();
+        const dialog = held.getByRole("dialog", { name: "Views from source to page", exact: true });
+        const large = dialog.locator("[role=figure]");
+        await described(large, /Network of/, "The network, expanded on a tablet");
+        await held.waitForTimeout(500);
+        const still = await large.screenshot();
+        await swipe(held, large);
+        await shot(held, "dashboard-5-tablet-network-moved");
+        assert.ok(!still.equals(await large.screenshot()), "A swipe moved nothing of the network");
+      }
+      await context.close();
+    });
   }
 
   // As a visitor sees it: another browser, with no session.
@@ -474,23 +497,25 @@ async function walk() {
     ["desktop", DESKTOP],
     ["phone", touch(390, 844)],
   ]) {
-    const guest = await contextOf(options);
-    const view = await open(guest);
-    await view.goto(`/public#${token}`);
-    await view.getByRole("heading", { name, exact: true }).first().waitFor();
-    await readCards(view, `for a visitor on a ${where}`);
-    await view.evaluate(() => scrollTo(0, 0));
-    await shot(view, `public-${where}`);
-    if (where === "desktop") {
-      const words = await hover(
-        cardOf(view, "Orders by total and discount").locator("[role=figure]"),
-        /Count: [\d,]+/,
-        "The visitor's density",
-      );
-      console.log(`  a visitor reads: ${words.replaceAll("\n", " / ")}`);
-    }
-    assert.equal((await guest.cookies()).length, 0);
-    await guest.close();
+    await part(`visitor-${where}`, async () => {
+      const guest = await contextOf(options);
+      const view = await open(guest);
+      await view.goto(`/public#${token}`);
+      await view.getByRole("heading", { name, exact: true }).first().waitFor();
+      await readCards(view, `for a visitor on a ${where}`);
+      await view.evaluate(() => scrollTo(0, 0));
+      await shot(view, `public-${where}`);
+      if (where === "desktop") {
+        const words = await hover(
+          cardOf(view, "Orders by total and discount").locator("[role=figure]"),
+          /Count: [\d,]+/,
+          "The visitor's density",
+        );
+        console.log(`  a visitor reads: ${words.replaceAll("\n", " / ")}`);
+      }
+      assert.equal((await guest.cookies()).length, 0);
+      await guest.close();
+    });
   }
   await admin.close();
 }
@@ -500,11 +525,6 @@ try {
 } catch (error) {
   console.error(error.stack);
   process.exitCode = 1;
-  // What each page showed when it failed.
-  let at = 0;
-  for (const context of browser.contexts())
-    for (const page of context.pages())
-      await page.screenshot({ path: join(out, `failed-${at++}.png`) }).catch(() => {});
 } finally {
   await browser.close();
 }

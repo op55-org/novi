@@ -1,0 +1,1742 @@
+{
+  "visualization": "tree",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "tree", "settings": {}, "version": 2 },
+      "account": {
+        "type": "tree",
+        "drawing": {
+          "annotations": ["branches", "names", "group-names"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "groups": {
+              "click": "(a function)",
+              "dimensions": ["product__category", "product__title"],
+              "measures": ["sum_total"],
+              "members": [
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+                [0, 1, 2, 3, 4],
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5, 6, 7, 8],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9, 10, 11],
+                [9],
+                [10],
+                [11],
+                [12, 13, 14],
+                [12],
+                [13],
+                [14],
+                [15, 16, 17, 18],
+                [15],
+                [16],
+                [17],
+                [18]
+              ],
+              "table": {
+                "rows": 25,
+                "fields": {
+                  "product__category": {
+                    "kind": "category",
+                    "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                  },
+                  "depth": {
+                    "kind": "number",
+                    "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                  },
+                  "parent depth": {
+                    "kind": "number",
+                    "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                  },
+                  "parent place": {
+                    "kind": "number",
+                    "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                  },
+                  "path": {
+                    "kind": "category",
+                    "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                  },
+                  "place": {
+                    "kind": "number",
+                    "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                  },
+                  "top": {
+                    "kind": "category",
+                    "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              {
+                "label": "Product → Category",
+                "mappings": [
+                  { "text": "Kitchen", "value": "Kitchen" },
+                  { "text": "Outdoor", "value": "Outdoor" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Total", "value": "all" }
+                ],
+                "match": "top"
+              },
+              { "label": "Level", "match": "depth" },
+              { "label": "Place", "match": "place" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "top",
+                  "id": "branches",
+                  "inspect": false,
+                  "pick": false,
+                  "series": "top",
+                  "type": "segment",
+                  "width": 1,
+                  "x": ["parent depth", "depth"],
+                  "y": ["parent place", "place"]
+                },
+                "table": {
+                  "rows": 24,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "3b44750993124b62c3386725173ba08bda88ca2b0fec85ddf6bbb8694f3152b8"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "10609998e1fb072762aa486fe1575ffa65ea24b6d80dd657e55a0fd54932217a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "1838a530592be5fbc7ae9786766e044b82ae672b4f90ba1213e444bec80a9513"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "84eacc2e1a4a7e3da8594509a82ffbeffbcfaf961f914c9ca6f258f3f79f0144"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "3daf0e590784341f77e03a79fdee7f9157b1f7c99460bd5ef2fc0529228bb340"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "fe8f67367bc7959c3af83c36d19b9e6d3133f1a1f830f7569f4fbb8b3eb6ce4e"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "color": "top",
+                  "id": "groups",
+                  "legend": false,
+                  "radiusRange": [2, 12],
+                  "size": "sum_total",
+                  "tooltip": {
+                    "content": [{ "field": "amount text" }],
+                    "heading": [{ "field": "path" }]
+                  },
+                  "type": "point",
+                  "x": "depth",
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 25,
+                  "fields": {
+                    "product__category": {
+                      "kind": "category",
+                      "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                    },
+                    "depth": {
+                      "kind": "number",
+                      "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                    },
+                    "path": {
+                      "kind": "category",
+                      "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 0,
+                    "style": { "align": "start", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": 16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "bdce375870eb0cabb5a938baa2ebc3c9639c9be48dd36035dccae08e25a0ef2b"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "445887e8a19c8208d80ed800cb66e9b4bf237f21cf2a6676e4c4aa4511c2252a"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "a080a2f9afce355ed4dae802b8d8981461d0928003be8d61f235a5b695a5ba8d"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "08dc99dd64283da0588c137535be6dc0e79dba06a6cafee7896c8a2e73e2b9f8"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "group-names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 1,
+                    "style": { "align": "end", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": -16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "depth": { "kind": "number", "values": [0, 1, 1, 1, 1, 1] },
+                    "name": {
+                      "kind": "category",
+                      "values": ["Total", "Kitchen", "Outdoor", "Books", "Toys", "Garden"]
+                    },
+                    "parent depth": { "kind": "number", "values": [null, 0, 0, 0, 0, 0] },
+                    "parent place": {
+                      "kind": "number",
+                      "values": [null, -9.25, -9.25, -9.25, -9.25, -9.25]
+                    },
+                    "place": { "kind": "number", "values": [-9.25, -2, -6.5, -10, -13, -16.5] },
+                    "top": {
+                      "kind": "category",
+                      "values": ["all", "Kitchen", "Outdoor", "Books", "Toys", "Garden"]
+                    }
+                  }
+                }
+              }
+            ],
+            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8",
+                  "all": "#51666b"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels true",
+      "stored": { "type": "tree", "settings": { "labels": true }, "version": 2 },
+      "account": {
+        "type": "tree",
+        "drawing": {
+          "annotations": ["branches", "names", "group-names"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "groups": {
+              "click": "(a function)",
+              "dimensions": ["product__category", "product__title"],
+              "measures": ["sum_total"],
+              "members": [
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+                [0, 1, 2, 3, 4],
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5, 6, 7, 8],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9, 10, 11],
+                [9],
+                [10],
+                [11],
+                [12, 13, 14],
+                [12],
+                [13],
+                [14],
+                [15, 16, 17, 18],
+                [15],
+                [16],
+                [17],
+                [18]
+              ],
+              "table": {
+                "rows": 25,
+                "fields": {
+                  "product__category": {
+                    "kind": "category",
+                    "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                  },
+                  "depth": {
+                    "kind": "number",
+                    "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                  },
+                  "parent depth": {
+                    "kind": "number",
+                    "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                  },
+                  "parent place": {
+                    "kind": "number",
+                    "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                  },
+                  "path": {
+                    "kind": "category",
+                    "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                  },
+                  "place": {
+                    "kind": "number",
+                    "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                  },
+                  "top": {
+                    "kind": "category",
+                    "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              {
+                "label": "Product → Category",
+                "mappings": [
+                  { "text": "Kitchen", "value": "Kitchen" },
+                  { "text": "Outdoor", "value": "Outdoor" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Total", "value": "all" }
+                ],
+                "match": "top"
+              },
+              { "label": "Level", "match": "depth" },
+              { "label": "Place", "match": "place" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "top",
+                  "id": "branches",
+                  "inspect": false,
+                  "pick": false,
+                  "series": "top",
+                  "type": "segment",
+                  "width": 1,
+                  "x": ["parent depth", "depth"],
+                  "y": ["parent place", "place"]
+                },
+                "table": {
+                  "rows": 24,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "3b44750993124b62c3386725173ba08bda88ca2b0fec85ddf6bbb8694f3152b8"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "10609998e1fb072762aa486fe1575ffa65ea24b6d80dd657e55a0fd54932217a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "1838a530592be5fbc7ae9786766e044b82ae672b4f90ba1213e444bec80a9513"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "84eacc2e1a4a7e3da8594509a82ffbeffbcfaf961f914c9ca6f258f3f79f0144"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "3daf0e590784341f77e03a79fdee7f9157b1f7c99460bd5ef2fc0529228bb340"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "fe8f67367bc7959c3af83c36d19b9e6d3133f1a1f830f7569f4fbb8b3eb6ce4e"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "color": "top",
+                  "id": "groups",
+                  "legend": false,
+                  "radiusRange": [2, 12],
+                  "size": "sum_total",
+                  "tooltip": {
+                    "content": [{ "field": "amount text" }],
+                    "heading": [{ "field": "path" }]
+                  },
+                  "type": "point",
+                  "x": "depth",
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 25,
+                  "fields": {
+                    "product__category": {
+                      "kind": "category",
+                      "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                    },
+                    "depth": {
+                      "kind": "number",
+                      "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                    },
+                    "path": {
+                      "kind": "category",
+                      "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 0,
+                    "style": { "align": "start", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": 16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "bdce375870eb0cabb5a938baa2ebc3c9639c9be48dd36035dccae08e25a0ef2b"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "445887e8a19c8208d80ed800cb66e9b4bf237f21cf2a6676e4c4aa4511c2252a"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "a080a2f9afce355ed4dae802b8d8981461d0928003be8d61f235a5b695a5ba8d"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "08dc99dd64283da0588c137535be6dc0e79dba06a6cafee7896c8a2e73e2b9f8"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "group-names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 1,
+                    "style": { "align": "end", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": -16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "depth": { "kind": "number", "values": [0, 1, 1, 1, 1, 1] },
+                    "name": {
+                      "kind": "category",
+                      "values": ["Total", "Kitchen", "Outdoor", "Books", "Toys", "Garden"]
+                    },
+                    "parent depth": { "kind": "number", "values": [null, 0, 0, 0, 0, 0] },
+                    "parent place": {
+                      "kind": "number",
+                      "values": [null, -9.25, -9.25, -9.25, -9.25, -9.25]
+                    },
+                    "place": { "kind": "number", "values": [-9.25, -2, -6.5, -10, -13, -16.5] },
+                    "top": {
+                      "kind": "category",
+                      "values": ["all", "Kitchen", "Outdoor", "Books", "Toys", "Garden"]
+                    }
+                  }
+                }
+              }
+            ],
+            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8",
+                  "all": "#51666b"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "labels false",
+      "stored": { "type": "tree", "settings": { "labels": false }, "version": 2 },
+      "account": {
+        "type": "tree",
+        "drawing": {
+          "annotations": ["branches"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "groups": {
+              "click": "(a function)",
+              "dimensions": ["product__category", "product__title"],
+              "measures": ["sum_total"],
+              "members": [
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+                [0, 1, 2, 3, 4],
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5, 6, 7, 8],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9, 10, 11],
+                [9],
+                [10],
+                [11],
+                [12, 13, 14],
+                [12],
+                [13],
+                [14],
+                [15, 16, 17, 18],
+                [15],
+                [16],
+                [17],
+                [18]
+              ],
+              "table": {
+                "rows": 25,
+                "fields": {
+                  "product__category": {
+                    "kind": "category",
+                    "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                  },
+                  "depth": {
+                    "kind": "number",
+                    "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                  },
+                  "parent depth": {
+                    "kind": "number",
+                    "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                  },
+                  "parent place": {
+                    "kind": "number",
+                    "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                  },
+                  "path": {
+                    "kind": "category",
+                    "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                  },
+                  "place": {
+                    "kind": "number",
+                    "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                  },
+                  "top": {
+                    "kind": "category",
+                    "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              {
+                "label": "Product → Category",
+                "mappings": [
+                  { "text": "Kitchen", "value": "Kitchen" },
+                  { "text": "Outdoor", "value": "Outdoor" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Total", "value": "all" }
+                ],
+                "match": "top"
+              },
+              { "label": "Level", "match": "depth" },
+              { "label": "Place", "match": "place" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "top",
+                  "id": "branches",
+                  "inspect": false,
+                  "pick": false,
+                  "series": "top",
+                  "type": "segment",
+                  "width": 1,
+                  "x": ["parent depth", "depth"],
+                  "y": ["parent place", "place"]
+                },
+                "table": {
+                  "rows": 24,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "3b44750993124b62c3386725173ba08bda88ca2b0fec85ddf6bbb8694f3152b8"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "210a7a301622c4590ca61a54a9330b1184809142d0ea458d0464e0d08e57744e"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "1838a530592be5fbc7ae9786766e044b82ae672b4f90ba1213e444bec80a9513"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "84eacc2e1a4a7e3da8594509a82ffbeffbcfaf961f914c9ca6f258f3f79f0144"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "3daf0e590784341f77e03a79fdee7f9157b1f7c99460bd5ef2fc0529228bb340"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "fe8f67367bc7959c3af83c36d19b9e6d3133f1a1f830f7569f4fbb8b3eb6ce4e"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "color": "top",
+                  "id": "groups",
+                  "legend": false,
+                  "radiusRange": [2, 12],
+                  "size": "sum_total",
+                  "tooltip": {
+                    "content": [{ "field": "amount text" }],
+                    "heading": [{ "field": "path" }]
+                  },
+                  "type": "point",
+                  "x": "depth",
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 25,
+                  "fields": {
+                    "product__category": {
+                      "kind": "category",
+                      "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                    },
+                    "depth": {
+                      "kind": "number",
+                      "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                    },
+                    "path": {
+                      "kind": "category",
+                      "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                    }
+                  }
+                }
+              }
+            ],
+            "padding": { "bottom": 8, "left": 18, "right": 18, "top": 8 },
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8",
+                  "all": "#51666b"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"input\"",
+      "stored": { "type": "tree", "settings": { "sort": "input" }, "version": 2 },
+      "account": {
+        "type": "tree",
+        "drawing": {
+          "annotations": ["branches", "names", "group-names"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "groups": {
+              "click": "(a function)",
+              "dimensions": ["product__category", "product__title"],
+              "measures": ["sum_total"],
+              "members": [
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+                [0, 1, 2, 3, 4],
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5, 6, 7, 8],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9, 10, 11],
+                [9],
+                [10],
+                [11],
+                [12, 13, 14],
+                [12],
+                [13],
+                [14],
+                [15, 16, 17, 18],
+                [15],
+                [16],
+                [17],
+                [18]
+              ],
+              "table": {
+                "rows": 25,
+                "fields": {
+                  "product__category": {
+                    "kind": "category",
+                    "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                  },
+                  "depth": {
+                    "kind": "number",
+                    "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                  },
+                  "parent depth": {
+                    "kind": "number",
+                    "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                  },
+                  "parent place": {
+                    "kind": "number",
+                    "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                  },
+                  "path": {
+                    "kind": "category",
+                    "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                  },
+                  "place": {
+                    "kind": "number",
+                    "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                  },
+                  "top": {
+                    "kind": "category",
+                    "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              {
+                "label": "Product → Category",
+                "mappings": [
+                  { "text": "Kitchen", "value": "Kitchen" },
+                  { "text": "Outdoor", "value": "Outdoor" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Total", "value": "all" }
+                ],
+                "match": "top"
+              },
+              { "label": "Level", "match": "depth" },
+              { "label": "Place", "match": "place" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "top",
+                  "id": "branches",
+                  "inspect": false,
+                  "pick": false,
+                  "series": "top",
+                  "type": "segment",
+                  "width": 1,
+                  "x": ["parent depth", "depth"],
+                  "y": ["parent place", "place"]
+                },
+                "table": {
+                  "rows": 24,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "3b44750993124b62c3386725173ba08bda88ca2b0fec85ddf6bbb8694f3152b8"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "10609998e1fb072762aa486fe1575ffa65ea24b6d80dd657e55a0fd54932217a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "1838a530592be5fbc7ae9786766e044b82ae672b4f90ba1213e444bec80a9513"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "84eacc2e1a4a7e3da8594509a82ffbeffbcfaf961f914c9ca6f258f3f79f0144"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "3daf0e590784341f77e03a79fdee7f9157b1f7c99460bd5ef2fc0529228bb340"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "fe8f67367bc7959c3af83c36d19b9e6d3133f1a1f830f7569f4fbb8b3eb6ce4e"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "color": "top",
+                  "id": "groups",
+                  "legend": false,
+                  "radiusRange": [2, 12],
+                  "size": "sum_total",
+                  "tooltip": {
+                    "content": [{ "field": "amount text" }],
+                    "heading": [{ "field": "path" }]
+                  },
+                  "type": "point",
+                  "x": "depth",
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 25,
+                  "fields": {
+                    "product__category": {
+                      "kind": "category",
+                      "values": "084a789c6dc1df9227b797ff6f53110d3a266ba9fd2aad8c96ec7dd01505e9f8"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "1355c9780fe8352e29ad7d5f507f89d8e632bac53bb9e278438e7ce82efc8eab"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "270c90f6ba4767b2ef1633e1ba0c173f05f878cede463ebee9255517f8879270"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "8da8f9c3cc61b3ceb91f21381bef3ce76f91e34bd4d9bcfb98663f34c37d1fe2"
+                    },
+                    "depth": {
+                      "kind": "number",
+                      "values": "595f82050e86fb81967755e868a6c6c904b0802a8e35df5e8e2376debb435a1a"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "ec65f055375314e9f3b0fa76a89ac35c143e40759b1467fcf6fa2d4011630423"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "7524593428f60de4422519f8207400a8fd79cacbaf9f76b6fa3c05f9c79ae6ed"
+                    },
+                    "path": {
+                      "kind": "category",
+                      "values": "e7385342fc6fd17cda1b8f611e261f9165ae728f918a9a1cac7ab3612de636f5"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "e20c1083802691ac8be0e0f8e5618b754b26494aac98d7883489a7f901c98b7b"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "5214369939f144cc13b7c8f0c4f88bcad5da72d3263d3ececc995d83bf0213f7"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 0,
+                    "style": { "align": "start", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": 16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "bdce375870eb0cabb5a938baa2ebc3c9639c9be48dd36035dccae08e25a0ef2b"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "514a944fcb4ceaed752ee997a00b164850188368013b59eed2c8384bbc3e44e7"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "445887e8a19c8208d80ed800cb66e9b4bf237f21cf2a6676e4c4aa4511c2252a"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "a080a2f9afce355ed4dae802b8d8981461d0928003be8d61f235a5b695a5ba8d"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "08dc99dd64283da0588c137535be6dc0e79dba06a6cafee7896c8a2e73e2b9f8"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "63e079eaf4725b83e49ad76cf7ebceeefc79900a5408ea33da3a32c616c970a5"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "group-names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 1,
+                    "style": { "align": "end", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": -16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "depth": { "kind": "number", "values": [0, 1, 1, 1, 1, 1] },
+                    "name": {
+                      "kind": "category",
+                      "values": ["Total", "Kitchen", "Outdoor", "Books", "Toys", "Garden"]
+                    },
+                    "parent depth": { "kind": "number", "values": [null, 0, 0, 0, 0, 0] },
+                    "parent place": {
+                      "kind": "number",
+                      "values": [null, -9.25, -9.25, -9.25, -9.25, -9.25]
+                    },
+                    "place": { "kind": "number", "values": [-9.25, -2, -6.5, -10, -13, -16.5] },
+                    "top": {
+                      "kind": "category",
+                      "values": ["all", "Kitchen", "Outdoor", "Books", "Toys", "Garden"]
+                    }
+                  }
+                }
+              }
+            ],
+            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "scales": {
+              "color": {
+                "domain": ["Kitchen", "Outdoor", "Books", "Toys", "Garden"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8",
+                  "all": "#51666b"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
+          },
+          "series": [
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "sort \"value\"",
+      "stored": { "type": "tree", "settings": { "sort": "value" }, "version": 2 },
+      "account": {
+        "type": "tree",
+        "drawing": {
+          "annotations": ["branches", "names", "group-names"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "groups": {
+              "click": "(a function)",
+              "dimensions": ["product__category", "product__title"],
+              "measures": ["sum_total"],
+              "members": [
+                [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+                [5, 6, 7, 8],
+                [7],
+                [8],
+                [6],
+                [5],
+                [12, 13, 14],
+                [13],
+                [14],
+                [12],
+                [15, 16, 17, 18],
+                [16],
+                [15],
+                [18],
+                [17],
+                [0, 1, 2, 3, 4],
+                [2],
+                [4],
+                [3],
+                [0],
+                [1],
+                [9, 10, 11],
+                [10],
+                [11],
+                [9]
+              ],
+              "table": {
+                "rows": 25,
+                "fields": {
+                  "product__category": {
+                    "kind": "category",
+                    "values": "e9c617cc3aacf28bfc69cee032c4323a8a36ab0e20216bcda7587878fd1cd7e8"
+                  },
+                  "product__title": {
+                    "kind": "category",
+                    "values": "0f2825972fc88a5c006930b1161548f7e2c072969fd16d07b86139a1382448c1"
+                  },
+                  "sum_total": {
+                    "kind": "number",
+                    "values": "d89688296826d5a4e572f3a6306e155bfab65b1bcfc6a5bd987ff9204d1c82f0"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "993666a056beee97f6ae2c432235849ae946278c15b76413c15effed434b3fd9"
+                  },
+                  "depth": {
+                    "kind": "number",
+                    "values": "d6c340c1f3eec67d93af55adcb0fafdf56e6239b2d37b95117d26bca151e3737"
+                  },
+                  "parent depth": {
+                    "kind": "number",
+                    "values": "310ec58f07086d6803733ddf0e947af026fd94de15e9aff6a5a1fa46436abbca"
+                  },
+                  "parent place": {
+                    "kind": "number",
+                    "values": "6678b9e78d966c4947029ab6f11742003fa6ecdd9fdb6e2af79fa7de28e34c1f"
+                  },
+                  "path": {
+                    "kind": "category",
+                    "values": "afe1b963172d6e6b68fc9aa422336e14f88355227811667ad8a90c6604a8ff87"
+                  },
+                  "place": {
+                    "kind": "number",
+                    "values": "b6385cd352bc0929ff7f57e39eb126b95182be7c39e36cdde624c0090d1cb75f"
+                  },
+                  "top": {
+                    "kind": "category",
+                    "values": "64605cdf3ec8bbf8e84e6831629314b590e88706cf7d40c02bf58ad67577b52a"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              { "label": "Product → Category", "match": "product__category" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__category"
+              },
+              { "label": "Product → Title", "match": "product__title" },
+              {
+                "mappings": [{ "text": "(empty)", "value": "(empty)" }],
+                "match": "product__title"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Sum of Total",
+                "match": "sum_total"
+              },
+              { "expectMissing": true, "match": "sum_total" },
+              {
+                "label": "Product → Category",
+                "mappings": [
+                  { "text": "Outdoor", "value": "Outdoor" },
+                  { "text": "Toys", "value": "Toys" },
+                  { "text": "Garden", "value": "Garden" },
+                  { "text": "Kitchen", "value": "Kitchen" },
+                  { "text": "Books", "value": "Books" },
+                  { "text": "Total", "value": "all" }
+                ],
+                "match": "top"
+              },
+              { "label": "Level", "match": "depth" },
+              { "label": "Place", "match": "place" },
+              { "format": { "maximumFractionDigits": 0 }, "label": "Rows", "match": "rows" }
+            ],
+            "legend": false,
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "top",
+                  "id": "branches",
+                  "inspect": false,
+                  "pick": false,
+                  "series": "top",
+                  "type": "segment",
+                  "width": 1,
+                  "x": ["parent depth", "depth"],
+                  "y": ["parent place", "place"]
+                },
+                "table": {
+                  "rows": 24,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "7796c7bb8fd5dcb20a119c90b3af1390d5407234b350dab30f1e64eaaac4c220"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "a3f45e901d114a866d1656a11679f15febeb1a7714ed0675d1bdf1bb8e668a22"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "e2dd72c87d83d2566a611dae438a478bc7244798c72737b12832318bb366aafe"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "44348a478bb75d639546484b2874fd69c6be132d00a37284d0de713ab147260c"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "5ae55d391f9ed279bdafada3286cba7ce4271f16853976cf25918be9960820b9"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "8bb7e7da9876720b37d6d4b6a61f3e772e11b8485821fade224b3dff3bc152c2"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "color": "top",
+                  "id": "groups",
+                  "legend": false,
+                  "radiusRange": [2, 12],
+                  "size": "sum_total",
+                  "tooltip": {
+                    "content": [{ "field": "amount text" }],
+                    "heading": [{ "field": "path" }]
+                  },
+                  "type": "point",
+                  "x": "depth",
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 25,
+                  "fields": {
+                    "product__category": {
+                      "kind": "category",
+                      "values": "e9c617cc3aacf28bfc69cee032c4323a8a36ab0e20216bcda7587878fd1cd7e8"
+                    },
+                    "product__title": {
+                      "kind": "category",
+                      "values": "0f2825972fc88a5c006930b1161548f7e2c072969fd16d07b86139a1382448c1"
+                    },
+                    "sum_total": {
+                      "kind": "number",
+                      "values": "d89688296826d5a4e572f3a6306e155bfab65b1bcfc6a5bd987ff9204d1c82f0"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "993666a056beee97f6ae2c432235849ae946278c15b76413c15effed434b3fd9"
+                    },
+                    "depth": {
+                      "kind": "number",
+                      "values": "d6c340c1f3eec67d93af55adcb0fafdf56e6239b2d37b95117d26bca151e3737"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "310ec58f07086d6803733ddf0e947af026fd94de15e9aff6a5a1fa46436abbca"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "6678b9e78d966c4947029ab6f11742003fa6ecdd9fdb6e2af79fa7de28e34c1f"
+                    },
+                    "path": {
+                      "kind": "category",
+                      "values": "afe1b963172d6e6b68fc9aa422336e14f88355227811667ad8a90c6604a8ff87"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "b6385cd352bc0929ff7f57e39eb126b95182be7c39e36cdde624c0090d1cb75f"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "64605cdf3ec8bbf8e84e6831629314b590e88706cf7d40c02bf58ad67577b52a"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 0,
+                    "style": { "align": "start", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": 16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 19,
+                  "fields": {
+                    "depth": {
+                      "kind": "number",
+                      "values": "bdce375870eb0cabb5a938baa2ebc3c9639c9be48dd36035dccae08e25a0ef2b"
+                    },
+                    "name": {
+                      "kind": "category",
+                      "values": "a75c664441556506fcdf42476a6aab19f5b7ca2475b51ace899b136c549c26d6"
+                    },
+                    "parent depth": {
+                      "kind": "number",
+                      "values": "445887e8a19c8208d80ed800cb66e9b4bf237f21cf2a6676e4c4aa4511c2252a"
+                    },
+                    "parent place": {
+                      "kind": "number",
+                      "values": "f6cda5df933f82eed06b5fc95aad14d4f283e49c8983f0aebd1b7c735f811f7c"
+                    },
+                    "place": {
+                      "kind": "number",
+                      "values": "08dc99dd64283da0588c137535be6dc0e79dba06a6cafee7896c8a2e73e2b9f8"
+                    },
+                    "top": {
+                      "kind": "category",
+                      "values": "8e369d79664b24daa4c01e5df07eac935c80887649e6271980180a0e1007f61a"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "clip": false,
+                  "id": "group-names",
+                  "inspect": false,
+                  "label": {
+                    "field": "name",
+                    "overlap": "hide",
+                    "priority": 1,
+                    "style": { "align": "end", "fontSize": 11, "verticalAlign": "middle" }
+                  },
+                  "pick": false,
+                  "type": "text",
+                  "x": { "field": "depth", "offset": -16 },
+                  "y": "place"
+                },
+                "table": {
+                  "rows": 6,
+                  "fields": {
+                    "depth": { "kind": "number", "values": [0, 1, 1, 1, 1, 1] },
+                    "name": {
+                      "kind": "category",
+                      "values": ["Total", "Outdoor", "Toys", "Garden", "Kitchen", "Books"]
+                    },
+                    "parent depth": { "kind": "number", "values": [null, 0, 0, 0, 0, 0] },
+                    "parent place": {
+                      "kind": "number",
+                      "values": [null, -9.25, -9.25, -9.25, -9.25, -9.25]
+                    },
+                    "place": { "kind": "number", "values": [-9.25, -1.5, -5, -8.5, -13, -17] },
+                    "top": {
+                      "kind": "category",
+                      "values": ["all", "Outdoor", "Toys", "Garden", "Kitchen", "Books"]
+                    }
+                  }
+                }
+              }
+            ],
+            "padding": { "bottom": 8, "left": 44.898300000000006, "right": 126.2829, "top": 8 },
+            "scales": {
+              "color": {
+                "domain": ["Outdoor", "Toys", "Garden", "Kitchen", "Books"],
+                "map": {
+                  "Books": "#ec6a2c",
+                  "Garden": "#e0464f",
+                  "Kitchen": "#c4489b",
+                  "Outdoor": "#3266d6",
+                  "Toys": "#1f8fc8",
+                  "all": "#51666b"
+                },
+                "type": "ordinal"
+              }
+            },
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "domain": [-0.02, 2.02], "grid": false, "show": false },
+            "y": { "domain": [-18.5, 0.5], "grid": false, "show": false }
+          },
+          "series": [
+            { "color": "#3266d6", "key": "Outdoor", "label": "Outdoor" },
+            { "color": "#1f8fc8", "key": "Toys", "label": "Toys" },
+            { "color": "#e0464f", "key": "Garden", "label": "Garden" },
+            { "color": "#c4489b", "key": "Kitchen", "label": "Kitchen" },
+            { "color": "#ec6a2c", "key": "Books", "label": "Books" }
+          ],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}
