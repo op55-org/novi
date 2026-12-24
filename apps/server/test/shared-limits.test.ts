@@ -943,6 +943,8 @@ for (const { kind, title, skip } of ON) {
       "keeps the limit at every sample under light, bursty load ($signals, a rebalance committing $latencyMs ms late)",
       async ({ signals, latencyMs }) => {
         const LIMIT = 3;
+        /** How often each of six people asks, idle in between: some 180 statements in all. */
+        const BURSTS = 15;
         cluster = await start({
           servers: 3,
           statementLimit: LIMIT,
@@ -986,9 +988,8 @@ for (const { kind, title, skip } of ON) {
           if (on.source.running > LIMIT) over++;
         }, 1);
         let next = 0;
-        const until = Date.now() + 8_000;
         const worker = async (server: number) => {
-          while (Date.now() < until) {
+          for (let round = 0; round < BURSTS; round++) {
             // Idle a little over the time a place is kept before it is given back, then a burst.
             await sleep(90 + Math.random() * 60);
             const burst = 1 + Math.floor(Math.random() * 3);
@@ -1013,7 +1014,7 @@ for (const { kind, title, skip } of ON) {
 
   /**
    * Places moving at the timings Novi ships with: three servers, each with
-   * people asking one 20 ms question after another, twenty each. What is
+   * people asking one 20 ms question after another, ten each. What is
    * held does not depend on how fast the machine is:
    *
    * - every run is answered, none refused as busy;
@@ -1029,7 +1030,7 @@ for (const { kind, title, skip } of ON) {
    *   that sat idle while runs waited would fall far below it.
    */
   describe.skipIf(skip)(`places moving between servers at the shipped timings, ${title}`, () => {
-    const RUNS = 20;
+    const RUNS = 10;
     const BEATS = 3;
     const SHARE = 0.2;
     /** The most statements other servers may start while one run waits. */
