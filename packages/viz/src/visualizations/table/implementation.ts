@@ -105,12 +105,7 @@ export const implementation: VisualizationImplementation<TableSettings> = {
     const order = [...ordered, ...names.filter((name) => !ordered.includes(name))];
     const hidden = reader.columnList("hidden", any, () => [], 0);
     const groupBy = reader.columnList("groupBy", viewGroups, () => [], 0, VIEW_GROUP_LEVELS);
-    const bars = reader.columnList(
-      "bars",
-      (column) => isMeasure(column),
-      () => [],
-      0,
-    );
+    const bars = reader.columnList("bars", isMeasure, () => [], 0);
     const widths: Record<string, number> = {};
     const rawWidths = stored.widths;
     if (rawWidths !== null && typeof rawWidths === "object" && !Array.isArray(rawWidths)) {

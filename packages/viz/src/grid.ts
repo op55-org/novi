@@ -138,9 +138,8 @@ export const QUIET_GROUPS = { groupCheckboxes: false } as const;
 export function gridModelOptions(
   drawing: GridDrawing,
   table: HercegTable,
-  view: RowView<Schema> = rowView(table),
+  data: RowView<Schema> = rowView(table),
 ): GridModelOptions {
-  const data = view;
   const untotalled = new Map(
     (drawing.untotalled ?? []).map(({ column, name }) => [column, name] as const),
   );

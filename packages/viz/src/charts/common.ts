@@ -322,9 +322,6 @@ export function niceCeil(value: number): number {
   return 10 * power;
 }
 
-/** The format the rules give a column, for tiles that write values outside a chart. */
-export { formatOf };
-
 /**
  * The most of a drawing's height a legend above or below the plot takes:
  * a third in a card (`LEGEND_SHARE`), half in a drawing as tall as an
