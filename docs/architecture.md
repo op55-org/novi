@@ -6670,6 +6670,12 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- The code of most pages is loaded when the page is first opened. The
+  routes of a dashboard and a question start reading it at the same moment
+  (`app/readAhead.ts`), under the entry the page reads, so the two trips
+  to the server are one wait. A link that is only pointed at loads the
+  code and reads nothing, since opening is recorded; a page left before
+  its code came stops the read.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was
