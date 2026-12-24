@@ -940,6 +940,28 @@ export class FakeQuestionApi {
       this.questions.set(next.id, next);
       return ok(next);
     }
+    const restored = /^POST \/api\/v1\/questions\/([^/]+)\/restore$/.exec(route);
+    if (restored?.[1]) {
+      const found = this.questions.get(restored[1]);
+      if (!found)
+        return refuse(
+          404,
+          "not-found",
+          "There is no such question, or you do not have access to it.",
+        );
+      if (body.revision !== found.revision) {
+        return refuse(409, "conflict", "Someone changed this question since you opened it.");
+      }
+      if (!found.actions.restore) return this.mayNotChange(found);
+      const next: Question = {
+        ...found,
+        archived: false,
+        revision: found.revision + 1,
+        actions: { rename: true, edit: true, move: true, trash: true, restore: false },
+      };
+      this.questions.set(found.id, next);
+      return ok(next);
+    }
     const trash = /^POST \/api\/v1\/questions\/([^/]+)\/trash$/.exec(route);
     if (trash?.[1]) {
       const found = this.questions.get(trash[1]);

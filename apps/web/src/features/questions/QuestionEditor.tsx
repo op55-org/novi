@@ -841,6 +841,27 @@ export function QuestionEditor({
       await queryClient.invalidateQueries({ queryKey: apiKey(questionRoutes.get) });
     },
   });
+  /**
+   * Takes the question out of the trash, as this page read it. Refused, it
+   * is read again, so what the page says next (it may be out already) is
+   * what the server has.
+   */
+  const restore = useMutation({
+    mutationFn: ({ id, revision }: Pick<Question, "id" | "name" | "revision">) =>
+      sendChange(revision, (at) =>
+        call(questionRoutes.restore, { params: { id }, body: { revision: at } }),
+      ),
+    onSuccess: async (_answer, { name: restored }) => {
+      await invalidateContent(queryClient);
+      toast({ title: t("Restored “{name}”", { name: restored }), tone: "success" });
+    },
+    onError: (error, { id }) => {
+      void queryClient.invalidateQueries({
+        queryKey: apiKey(questionRoutes.get, { params: { id } }),
+      });
+      toast({ title: t("Novi could not restore it"), description: error.message, tone: "error" });
+    },
+  });
   /** Puts the question in the trash, on top of `from`, and leaves for where it was. */
   const trashFrom = async (from: number) => {
     if (!question) return;
@@ -1224,7 +1245,22 @@ export function QuestionEditor({
               <div className="question-page__actions">{actions}</div>
             </header>
             {question.archived ? (
-              <Notice role="note">{t("This question is in the trash.")}</Notice>
+              <Notice
+                role="note"
+                action={
+                  question.actions.restore ? (
+                    <Button
+                      size="compact"
+                      loading={restore.isPending}
+                      onClick={() => restore.mutate(question)}
+                    >
+                      {t("Restore")}
+                    </Button>
+                  ) : undefined
+                }
+              >
+                {t("This question is in the trash.")}
+              </Notice>
             ) : null}
             {sentenceView}
           </>

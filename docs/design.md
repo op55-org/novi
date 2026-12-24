@@ -241,7 +241,9 @@ stairs, and Novi turns a cell of a table into a point.
   line under it where it has one (a collection's description, a data
   source's engine), and its actions at the right. A saved question's name
   and description are changed where they are read, by whoever may; where
-  there is no description, its menu offers to add one.
+  there is no description, its menu offers to add one. A question or a
+  collection in the trash says so under its title, with Restore for whoever
+  may.
 - Places to go (admin's areas, the kinds of database, a source's tables,
   what was opened recently) are one list in one frame, its rows a table's
   height and inset. Things to act on are a table.
