@@ -367,3 +367,16 @@
     display: none;
   }
 }
+
+@media (pointer: coarse) {
+  .viz {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  .viz__footer > button,
+  .viz__notices button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
