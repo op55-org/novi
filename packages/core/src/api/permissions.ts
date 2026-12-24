@@ -23,7 +23,6 @@ export const grantedCollectionSchema = z.strictObject({
   /** From the root down to the collection it is in; empty for the root. */
   path: z.array(z.strictObject({ id: idSchema, name: z.string() })),
 });
-export type GrantedCollection = z.infer<typeof grantedCollectionSchema>;
 
 export const contentPermissionsSchema = z.strictObject({
   revision: z.number().int().min(0),
@@ -41,7 +40,6 @@ export const liftedPolicySchema = z.strictObject({
   /** Groups that give the same table without a policy; their members see every row. */
   liftedBy: z.array(groupSummarySchema),
 });
-export type LiftedPolicy = z.infer<typeof liftedPolicySchema>;
 
 /**
  * How one group's members are among other groups' (core's `GroupOverlap`):

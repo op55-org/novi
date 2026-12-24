@@ -75,4 +75,3 @@ export type ViewWindowEnd = z.infer<typeof viewWindowEndSchema>;
 
 /** The event a window's stream ends with, after its `result`. */
 export const viewWindowEventSchema = viewWindowEndSchema.extend({ type: z.literal("window") });
-export type ViewWindowEvent = z.infer<typeof viewWindowEventSchema>;

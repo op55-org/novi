@@ -113,7 +113,6 @@ export const authStatusSchema = z.strictObject({
   siteName: z.string(),
   methods: z.array(signInMethodSchema),
 });
-export type AuthStatus = z.infer<typeof authStatusSchema>;
 
 /** What a one-time link is for, shown before someone chooses a password. */
 export const linkInfoSchema = z.strictObject({
@@ -124,7 +123,6 @@ export const linkInfoSchema = z.strictObject({
   /** How many of the person's tokens for agents still let one in: what using it offers to revoke. */
   liveTokens: z.number().int().min(0),
 });
-export type LinkInfo = z.infer<typeof linkInfoSchema>;
 
 export const authRoutes = {
   status: defineRoute({

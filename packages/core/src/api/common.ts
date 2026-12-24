@@ -11,7 +11,6 @@ import { heldAsName } from "../names.ts";
 
 /** The answer of a route that changes something and has nothing else to say. */
 export const okSchema = z.strictObject({ ok: z.literal(true) });
-export type Ok = z.infer<typeof okSchema>;
 
 /** An instant as ISO 8601 text, as every response writes times. */
 export const instantSchema = z.iso.datetime({ offset: true });

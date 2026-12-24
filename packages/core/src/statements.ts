@@ -38,19 +38,6 @@ export type ParamKind =
   | "zone"
   | "list";
 
-export const PARAM_KINDS: readonly ParamKind[] = [
-  "text",
-  "integer",
-  "number",
-  "exact",
-  "boolean",
-  "date",
-  "local",
-  "instant",
-  "zone",
-  "list",
-];
-
 /**
  * What a dialect's SQL needs of the engine beyond the server itself, which
  * the engine's driver sets up: declared once by the dialect, handed to the

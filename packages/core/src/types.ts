@@ -68,7 +68,6 @@ export function typeFamily(type: BaseType): TypeFamily {
   return FAMILIES[type];
 }
 
-export const isNumeric = (type: BaseType): boolean => FAMILIES[type] === "number";
 export const isTemporal = (type: BaseType): boolean => FAMILIES[type] === "temporal";
 
 /**
@@ -151,7 +150,6 @@ export const timeZoneSchema = z
   );
 
 export const sortDirectionSchema = z.enum(["asc", "desc"]);
-export type SortDirection = z.infer<typeof sortDirectionSchema>;
 
 /**
  * How a field's values are written and colored for people: Herceg's field

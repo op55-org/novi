@@ -61,7 +61,6 @@ export const engineCapabilitiesSchema = z.strictObject({
   /** Whether a sync that stopped can go on from where it stopped, rather than list from the start. */
   resumesListing: z.boolean(),
 });
-export type EngineCapabilities = z.infer<typeof engineCapabilitiesSchema>;
 
 /**
  * A language people may write an engine's questions in by hand: its id

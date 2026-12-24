@@ -164,7 +164,6 @@ export const formSectionSchema = z.strictObject({
   description: z.string().max(500).optional(),
   controls: z.array(formControlSchema),
 });
-export type FormSection = z.infer<typeof formSectionSchema>;
 
 export const formSpecSchema = z.strictObject({ sections: z.array(formSectionSchema) });
 export type FormSpec = z.infer<typeof formSpecSchema>;
