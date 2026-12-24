@@ -384,10 +384,7 @@ export class WindowsFixture {
     const next = more && !full ? place(start + limit) : null;
     if (heading) {
       const read = [...keys, ...kept.map((row) => row[0])];
-      this.#pivots.set(
-        readingId,
-        JSON.stringify([pivotShape(pivot), read, next, next !== null]),
-      );
+      this.#pivots.set(readingId, JSON.stringify([pivotShape(pivot), read, next, next !== null]));
     }
     return { reading, result: this.#result(names, kept, more), next, more };
   }

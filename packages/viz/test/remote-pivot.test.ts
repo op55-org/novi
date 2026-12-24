@@ -6,11 +6,7 @@ import { clickedValues } from "../src/click.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import { pivotCellClick, pivotModelOptions } from "../src/grid.ts";
 import { pivotAggregates, remotePivotModelOptions, tableSource } from "../src/remote.ts";
-import {
-  PivotHeadingMismatch,
-  ReadingPivotModel,
-  remotePivotClick,
-} from "../src/remote-pivot.ts";
+import { PivotHeadingMismatch, ReadingPivotModel, remotePivotClick } from "../src/remote-pivot.ts";
 import { toHercegTable } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
 import { draw } from "./helpers.ts";
@@ -793,11 +789,7 @@ describe("the records a pivot's opening counted", () => {
       [record("A", "East"), record("B", "West")],
       [record("A", "East"), record("B", "North")],
     ],
-    [
-      "an end that comes short",
-      [record("A", "East"), record("B", "East")],
-      [record("A", "East")],
-    ],
+    ["an end that comes short", [record("A", "East"), record("B", "East")], [record("A", "East")]],
     [
       "an end that comes long",
       [record("A", "East"), record("B", "East")],

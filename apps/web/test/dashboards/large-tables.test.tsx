@@ -118,7 +118,10 @@ function pivotShop() {
   const windows = new WindowsFixture({ columns, rows });
   api.windows.set(CARD, windows);
   api.answer = () => ({
-    ...resultOf(columns, rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount])),
+    ...resultOf(
+      columns,
+      rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount]),
+    ),
     truncated: true,
     readsOn: true,
   });

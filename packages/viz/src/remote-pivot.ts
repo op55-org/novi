@@ -160,11 +160,7 @@ export async function openPivot(
     // Every heading, shown or left out, holds a record at least.
     const omitted = BigInt(acrossCount - keys.length);
     const shown = headings.reduce((sum, each) => sum + each, 0n);
-    if (
-      headings.includes(0n) ||
-      shown + omitted > records ||
-      (omitted === 0n && shown !== records)
-    )
+    if (headings.includes(0n) || shown + omitted > records || (omitted === 0n && shown !== records))
       throw new PivotHeadingMismatch();
   }
   return {
