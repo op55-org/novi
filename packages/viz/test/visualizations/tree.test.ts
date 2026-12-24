@@ -146,6 +146,11 @@ describe("a tree's groups", () => {
     );
   });
 
+  it("are read with no line across the plot, whose levels are no values", async () => {
+    const { drawing } = await chart(SHOPS);
+    expect(drawing.options.theme).toMatchObject({ style: { crosshair: { stroke: "none" } } });
+  });
+
   it("have no group of all around a single outermost one", async () => {
     const { drawing } = await chart(
       sales([

@@ -333,7 +333,7 @@
             "theme": {
               "extends": "light",
               "style": {
-                "crosshair": { "stroke": "#7f9195" },
+                "crosshair": { "stroke": "none" },
                 "text": {
                   "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
                 },
@@ -701,7 +701,7 @@
             "theme": {
               "extends": "light",
               "style": {
-                "crosshair": { "stroke": "#7f9195" },
+                "crosshair": { "stroke": "none" },
                 "text": {
                   "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
                 },
@@ -986,7 +986,7 @@
             "theme": {
               "extends": "light",
               "style": {
-                "crosshair": { "stroke": "#7f9195" },
+                "crosshair": { "stroke": "none" },
                 "text": {
                   "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
                 },
@@ -1354,7 +1354,7 @@
             "theme": {
               "extends": "light",
               "style": {
-                "crosshair": { "stroke": "#7f9195" },
+                "crosshair": { "stroke": "none" },
                 "text": {
                   "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
                 },
@@ -1722,7 +1722,7 @@
             "theme": {
               "extends": "light",
               "style": {
-                "crosshair": { "stroke": "#7f9195" },
+                "crosshair": { "stroke": "none" },
                 "text": {
                   "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
                 },

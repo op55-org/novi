@@ -43,6 +43,7 @@ import {
 } from "../../settings.ts";
 import { nestedNames } from "../../suitability.ts";
 import { isEmptyKey, keyText, MARK } from "../../table.ts";
+import { themeFor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { type Branch, branchesOf, foldSmallest, placeBranches, walk } from "./branches.ts";
 
@@ -322,11 +323,14 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       },
     );
     const base = baseOptions(input, settings);
+    const theme = themeFor(context.theme);
     const options: ChartConfig = {
       ...base,
       ...(outer.length > 0
         ? { description: [base.description, groupsSaid].filter(Boolean).join(" ") }
         : {}),
+      // The pointer draws no line across the plot: a level is no value on an axis.
+      theme: { ...theme, style: { ...theme.style, crosshair: { stroke: "none" } } },
       fields: [
         ...fields,
         {
