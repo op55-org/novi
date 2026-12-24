@@ -33,6 +33,7 @@ import {
   Select,
   SkeletonText,
   TextField,
+  useCopy,
   useToast,
 } from "../../ui/index.ts";
 import { useStartProvider } from "../auth/startProvider.ts";
@@ -281,6 +282,8 @@ function NewTokenDialog({
   const toast = useToast();
   const me = useMe();
   const make = useSubmit();
+  const copyText = useCopy();
+  const copy = (text: string) => void copyText(text, t("Novi could not copy it"));
   const start = useStartProvider(BACK_TO_NEW_TOKEN);
   const needsPassword = me.signIn.password;
   const provider = me.signIn.sessionProvider ?? me.signIn.providers[0] ?? null;
@@ -369,19 +372,6 @@ function NewTokenDialog({
     });
   };
 
-  const copy = async (text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast({ tone: "success", title: t("Copied") });
-    } catch {
-      toast({
-        tone: "error",
-        title: t("Novi could not copy it"),
-        description: t("Select it and copy it."),
-      });
-    }
-  };
-
   const offered = CHOSEN.filter((each) => policy.results === "rows" || !each.rows);
   const sourceOptions = [
     { value: "", label: t("Every data source") },
@@ -419,14 +409,14 @@ function NewTokenDialog({
                 onFocus={(event) => event.currentTarget.select()}
                 spellCheck={false}
               />
-              <Button icon={<Copy />} onClick={() => void copy(address)}>
+              <Button icon={<Copy />} onClick={() => copy(address)}>
                 {t("Copy")}
               </Button>
             </div>
           </Field>
           <DialogFooter>
             <Button onClick={close}>{t("Done")}</Button>
-            <Button variant="primary" onClick={() => void copy(made.secret)} autoFocus>
+            <Button variant="primary" onClick={() => copy(made.secret)} autoFocus>
               {t("Copy token")}
             </Button>
           </DialogFooter>

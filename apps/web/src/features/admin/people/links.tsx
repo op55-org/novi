@@ -12,7 +12,7 @@ import {
   Loading,
   Skeleton,
   TextField,
-  useToast,
+  useCopy,
 } from "../../../ui/index.ts";
 
 /**
@@ -43,19 +43,7 @@ export function LinkView({
   kind: LinkKind;
   onDone: () => void;
 }) {
-  const toast = useToast();
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(link.url);
-      toast({ tone: "success", title: t("Copied") });
-    } catch {
-      toast({
-        tone: "error",
-        title: t("Novi could not copy the link"),
-        description: t("Select it and copy it."),
-      });
-    }
-  };
+  const copy = useCopy();
   return (
     <div className="app-dialog-form">
       <Field
@@ -71,7 +59,11 @@ export function LinkView({
       </Field>
       <DialogFooter>
         <Button onClick={onDone}>{t("Done")}</Button>
-        <Button variant="primary" onClick={() => void copy()} autoFocus>
+        <Button
+          variant="primary"
+          onClick={() => void copy(link.url, t("Novi could not copy the link"))}
+          autoFocus
+        >
           {t("Copy link")}
         </Button>
       </DialogFooter>

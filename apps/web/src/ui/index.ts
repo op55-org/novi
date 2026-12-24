@@ -69,3 +69,4 @@ export {
   useToast,
 } from "./Toast.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";
+export { useCopy } from "./useCopy.ts";
