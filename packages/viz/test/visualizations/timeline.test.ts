@@ -74,7 +74,8 @@ async function seen(
   const read = readDrawing(chartToSVG(drawn.drawing, { width, height }));
   const info = drawn.drawing.marks.bars;
   if (info === undefined) throw new Error("no bars");
-  const named = info.table.fields().includes("task") ? "task" : "team";
+  const held = info.table.fields();
+  const named = ["task", "team", "shift"].find((name) => held.includes(name)) ?? "";
   // Herceg draws a mark's rows in their order.
   const bars = new Map(
     read.boxes
