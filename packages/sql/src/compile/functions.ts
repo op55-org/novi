@@ -533,7 +533,7 @@ export function binnedDouble(dialect: Dialect, number: Sql, binning: Binning): S
     dialect.quotient === undefined
       ? dialect.divide({ sql: difference, type: "unknown" }, { sql: width, type: "unknown" })
       : sql`(CASE WHEN ABS(${difference}) >= ${param(binning.width * 2 ** -1000, "number")} THEN ${dialect.quotient(difference, width)} WHEN ${difference} < 0 THEN -0.5 WHEN ${difference} >= 0 THEN 0 END)`;
-  const guess = sql`FLOOR(${quotient})`;
+  const guess = dialect.floor?.(quotient) ?? sql`FLOOR(${quotient})`;
   const reached = (index: Sql) => sql`(CASE WHEN ${edge(index)} <= ${number} THEN 1 ELSE 0 END)`;
   const start = edge(sql`(${guess} - 1 + ${reached(guess)} + ${reached(sql`(${guess} + 1)`)})`);
   // A number this far from zero is its own bin's start (`HUGE_BINS`), and
