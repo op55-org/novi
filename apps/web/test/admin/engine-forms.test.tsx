@@ -31,6 +31,7 @@ const NEWCOMER: Engine = {
     billsByRead: false,
     resumesListing: true,
   },
+  defaultStatementLimit: 4,
   languages: [{ id: "sql", displayName: "SQL" }],
   form: {
     sections: [

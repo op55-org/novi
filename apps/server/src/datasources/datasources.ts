@@ -55,6 +55,7 @@ export function describeEngine(engine: EngineDefinition): Engine {
     ...(driver.schemaChoices ? { schemaChoices: driver.schemaChoices } : {}),
     capabilities: driver.capabilities,
     keyTypes: engine.dialect?.keyTypes,
+    defaultStatementLimit: driver.defaultStatementLimit,
     languages: describeLanguages(engine),
     ...(synced
       ? { synced: { ...synced.limits, ...(synced.managedFiles ? { managedFiles: true } : {}) } }

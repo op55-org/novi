@@ -195,6 +195,15 @@ Permissions, group by group):
 - *Sync tables and fields.* How often Novi reads the list of tables and
   fields. A sync reads no rows. Novi also syncs after the connection
   changes.
+- *Keep results.* Off, or for how long a result is kept and served again
+  to whoever may see the same rows, without asking the database. Refresh
+  always asks the database. A dashboard many people open each morning is
+  quick and cheap with results kept for an hour; a screen that must show
+  this minute's numbers wants it off.
+- *Queries at once.* How many of Novi's queries may run on the source at
+  the same time; the rest wait their turn. Give a warehouse its number of
+  slots, less any kept for others. Empty is the engine's own number, which
+  the field shows.
 
 **Sync.** A source's title row says where its sync stands: waiting,
 syncing, synced (with how many tables), or failed. A failed sync says why

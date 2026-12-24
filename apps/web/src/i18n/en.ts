@@ -117,6 +117,8 @@ export const en: Catalog = {
     other: "{count} attributes it gave are removed.",
   },
   "{count} hours": { one: "{count} hour", other: "{count} hours" },
+  "{count} minutes": { one: "{count} minute", other: "{count} minutes" },
+  "{count} seconds": { one: "{count} second", other: "{count} seconds" },
   "{count} groups": { one: "{count} group", other: "{count} groups" },
   "{count} matches": { one: "{count} match", other: "{count} matches" },
   "{count} collections": { one: "{count} collection", other: "{count} collections" },

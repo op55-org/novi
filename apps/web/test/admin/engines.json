@@ -119,6 +119,7 @@
       { "baseType": "date", "pattern": "date", "group": "day" },
       { "baseType": "boolean", "pattern": "bool|boolean", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -239,6 +240,7 @@
       { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -361,6 +363,7 @@
       { "baseType": "boolean", "pattern": "bit\\(1\\)", "group": "same", "identical": true },
       { "baseType": "binary", "pattern": "varbinary\\(\\d+\\)", "group": "bytes" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -418,6 +421,7 @@
         "losesKeyOnGrouping": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -529,6 +533,7 @@
       { "baseType": "date", "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -680,6 +685,7 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -794,6 +800,7 @@
         "group": "instant"
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }]
   },
   {
@@ -898,6 +905,7 @@
         "identical": true
       }
     ],
+    "defaultStatementLimit": 16,
     "languages": [
       { "id": "sql", "displayName": "SQL" },
       { "id": "influxql", "displayName": "InfluxQL" }
@@ -1066,6 +1074,7 @@
       { "baseType": "date", "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
@@ -1222,6 +1231,7 @@
       { "baseType": "date", "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 60, "minIntervalMinutes": 15 }
   },
@@ -1273,6 +1283,7 @@
       { "baseType": "date", "pattern": "DATE", "group": "day" },
       { "baseType": "boolean", "pattern": "BOOLEAN", "group": "flag" }
     ],
+    "defaultStatementLimit": 16,
     "languages": [{ "id": "sql", "displayName": "SQL" }],
     "synced": { "defaultIntervalMinutes": 1440, "minIntervalMinutes": 1, "managedFiles": true }
   }

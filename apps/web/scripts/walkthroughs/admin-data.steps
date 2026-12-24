@@ -22,6 +22,13 @@
   |click=role=button[name="Test connection"]|expect=text=Connected|shot=test-passed
   |click=role=button[name="Connect" s]|expect=role=heading[name="Shop" s]|shot=added
   |expect=text=2 tables|shot=synced
+# Its results are kept for an hour and it runs four queries at once; both are there when read again.
+  |click=role=button[name="Advanced options"]|click=role=combobox[name=/^Keep results/]
+  |expect=role=option[name="Off"]|shot=keep-results|click=role=option[name="1 hour"]
+  |fill=role=textbox[name="Queries at once"]::4|click=role=button[name="Save changes"]|expect=text=Saved
+  |goto=/admin/datasources|click=role=link[name="Shop" s]|click=role=button[name="Advanced options"]
+  |expect-value=role=textbox[name="Queries at once"]::4|expect=role=combobox[name=/^Keep results/] >> text=1 hour
+  |scroll=role=textbox[name="Queries at once"]|shot=results-kept
 # Describing a table and a field, then putting a value back.
   |click=role=link[name="Describe its tables"]|expect=role=link[name=/^Orders/]|shot=tables
   |click=role=link[name=/^Orders/]|expect=role=textbox[name=/Display name of the table/]|shot=table

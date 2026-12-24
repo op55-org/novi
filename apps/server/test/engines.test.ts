@@ -292,6 +292,8 @@ describe("an engine registered from outside", () => {
     const toy = engines.find((engine) => engine.id === "toy");
     expect(toy?.form.sections[0]?.controls[0]?.key).toBe("region");
     expect(toy?.capabilities).toMatchObject({ billsByRead: true, cancellation: "abandon" });
+    // How many statements its sources run at once unless an administrator says, as its driver has it.
+    expect(toy?.defaultStatementLimit).toBe(DEFAULT_STATEMENT_LIMIT);
 
     // It bills by data read, so it is not profiled unless asked.
     expect(source.profiling).toBe(false);

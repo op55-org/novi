@@ -18,7 +18,7 @@ is planned and in what order.
 | Dashboards | Cards on a grid with tabs, text, and filters wired to cards. A click on a card sets a filter; a dashboard can refresh by itself. |
 | Access | People, groups, and collections. Access to content by collection and to data by table, with row policies that say which rows a group may read. Sign-in by password or OpenID Connect. |
 | Agents | An MCP endpoint (`/mcp`) with personal access tokens. An agent reads what its person may read, and what it makes arrives as a draft the person opens and saves. |
-| Large data | Every result is bounded, each data source has a limit on statements at once that several servers share, and results are cached and shared. A table past its row limit reads on from the database as it is scrolled, sorted and totalled there. |
+| Large data | Every result is bounded, each data source has a limit on statements at once that several servers share, and results can be kept and shared for as long as you set. A table past its row limit reads on from the database as it is scrolled, sorted and totalled there. |
 
 ## Run it
 

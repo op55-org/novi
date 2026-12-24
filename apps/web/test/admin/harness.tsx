@@ -377,6 +377,8 @@ export class FakeNovi {
   private create(body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === body.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.", { field: "engine" });
+    const invalid = refusedBody(datasourceRoutes.create.body?.safeParse(body));
+    if (invalid) return invalid;
     const least = engine.synced?.minIntervalMinutes;
     if (
       least !== undefined &&
@@ -422,7 +424,7 @@ export class FakeNovi {
       profiling: body.profiling !== false,
       schemas: Array.isArray(body.schemas) ? (body.schemas as string[]) : null,
       statementLimit: typeof body.statementLimit === "number" ? body.statementLimit : null,
-      defaultStatementLimit: 16,
+      defaultStatementLimit: engine.defaultStatementLimit,
       cacheTtlSeconds: typeof body.cacheTtlSeconds === "number" ? body.cacheTtlSeconds : null,
       copyLimitGb: engine.synced
         ? typeof body.copyLimitGb === "number"
@@ -490,19 +492,8 @@ export class FakeNovi {
   private change(detail: DatasourceDetail, body: Record<string, unknown>): Answer {
     const engine = this.engines.find((candidate) => candidate.id === detail.engine);
     if (!engine) return refuse(400, "invalid-request", "No such engine.");
-    // Refused as the server refuses it: by the route's own contract.
-    const parsed = datasourceRoutes.update.body?.safeParse(body);
-    if (parsed && !parsed.success) {
-      const issue = parsed.error.issues[0];
-      return refuse(
-        400,
-        "invalid-request",
-        `The request is not valid: ${issue?.message ?? "see the contract"} (body.${issue?.path.join(".") ?? ""}).`,
-        {
-          issues: [{ path: `body.${issue?.path.join(".") ?? ""}`, message: issue?.message ?? "" }],
-        },
-      );
-    }
+    const invalid = refusedBody(datasourceRoutes.update.body?.safeParse(body));
+    if (invalid) return invalid;
     const settings = body.settings as FormValue | undefined;
     const timeZoneChanged = body.timeZone !== undefined && body.timeZone !== detail.timeZone;
     const changesConnection = settings !== undefined || timeZoneChanged;
@@ -705,6 +696,24 @@ export class FakeNovi {
   }
 }
 
+/** A body the route's own contract refuses, refused as the server refuses it; null for one it takes. */
+function refusedBody(
+  parsed:
+    | { success: true }
+    | { success: false; error: { issues: { message: string; path: PropertyKey[] }[] } }
+    | undefined,
+): Answer | null {
+  if (parsed === undefined || parsed.success) return null;
+  const issue = parsed.error.issues[0];
+  const path = `body.${issue?.path.join(".") ?? ""}`;
+  return refuse(
+    400,
+    "invalid-request",
+    `The request is not valid: ${issue?.message ?? "see the contract"} (${path}).`,
+    { issues: [{ path, message: issue?.message ?? "" }] },
+  );
+}
+
 /** A data source's properties under its `revision`, as the server has them: all but the connection. */
 const DATASOURCE_PROPERTIES = [
   "name",
@@ -764,7 +773,7 @@ export function savedSource(
     profiling: true,
     schemas: null,
     statementLimit: null,
-    defaultStatementLimit: 16,
+    defaultStatementLimit: engine.defaultStatementLimit,
     cacheTtlSeconds: null,
     copyLimitGb: engine.synced ? DEFAULT_COPY_LIMIT_GB : null,
     copy: null,
