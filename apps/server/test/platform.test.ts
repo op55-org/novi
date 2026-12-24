@@ -194,7 +194,10 @@ describe("configuration", () => {
       await expect(context.resolveFile(join(root, "shop.duckdb"))).resolves.toBe(
         join(root, "shop.duckdb"),
       );
-      for (const path of [["synced", "copy.duckdb"], ["syncing", "work.duckdb"]]) {
+      for (const path of [
+        ["synced", "copy.duckdb"],
+        ["syncing", "work.duckdb"],
+      ]) {
         await expect(context.resolveFile(join(root, ...path))).rejects.toMatchObject({
           code: "forbidden",
         });

@@ -311,7 +311,8 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
   const syncWork = env.NOVI_SYNC_WORK_DIR?.trim();
   // The sync folder itself is what it is when not set.
-  const syncWorkDir = syncWork && resolve(cwd, syncWork) !== syncDir ? resolve(cwd, syncWork) : null;
+  const syncWorkDir =
+    syncWork && resolve(cwd, syncWork) !== syncDir ? resolve(cwd, syncWork) : null;
   const syncServerCredentials = read(
     "NOVI_SYNC_SERVER_CREDENTIALS",
     z.enum(["true", "false"]),
