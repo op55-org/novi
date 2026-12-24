@@ -344,12 +344,15 @@ export function bucketIsSpan(bucketStart: number, unit: TimeUnit, timeZone: stri
 
 /**
  * The span `clockChanges` finds a zone's changes over (epoch
- * milliseconds, the end not included): before it the zone database holds
- * none, after it its rules repeat.
+ * milliseconds, the end not included). Before it the zone database holds
+ * none. The changes it lists one by one end by 2087 (Morocco's and Gaza's),
+ * and after them a zone's clock follows one rule a year or none, so the 28
+ * years from 2101 to 2128, which have a year of every length and every day
+ * of the week to begin on, show each year there can be after them.
  */
 export const CLOCK_CHANGES_SPAN: readonly [number, number] = [
   Date.UTC(1800, 0, 1),
-  Date.UTC(2100, 0, 1),
+  Date.UTC(2129, 0, 1),
 ];
 /**
  * The step the scan reads the offset at. Two changes of a zone's clock in
@@ -398,7 +401,7 @@ export function clockChanges(timeZone: string): readonly ClockChange[] {
   return changes;
 }
 
-/** The changes of `timeZone`'s clock that skip readings, from 1800 to 2100. */
+/** The changes of `timeZone`'s clock that skip readings, over `CLOCK_CHANGES_SPAN`. */
 const changesForward = (timeZone: string): ClockChange[] =>
   clockChanges(timeZone).filter((change) => change.after > change.before);
 
