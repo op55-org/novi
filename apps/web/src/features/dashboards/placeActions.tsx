@@ -89,10 +89,10 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
           .fetchQuery({ ...readOf(of.id), staleTime: 0 })
           .catch(() => null);
         if (now) {
-          const { revision, collectionId, cards } = now;
+          const { revision, collectionId, copyLeavesOut } = now;
           setAsked((current) =>
             current?.of.id === of.id
-              ? { ...current, of: { ...current.of, revision, collectionId, cards } }
+              ? { ...current, of: { ...current.of, revision, collectionId, copyLeavesOut } }
               : current,
           );
         }
