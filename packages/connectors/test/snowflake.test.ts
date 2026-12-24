@@ -603,6 +603,11 @@ describe("a statement sent to Snowflake", () => {
       ["SELECT 1; SELECT 2", /one statement at a time/],
       ["SELECT 1 // it\n FROM t", /Write a comment with --/],
       ["SELECT $a$ ; DROP TABLE t; $a$", /no strings between/],
+      ["SELECT * FROM TABLE(RESULT_SCAN('01b71944'))", /earlier questions/],
+      ["SELECT * FROM TABLE ( result_scan /* the last */ ( LAST_QUERY_ID() ) ) AS r", /earlier/],
+      ["WITH r AS (SELECT * FROM TABLE(Result_Scan(-1))) SELECT * FROM r", /earlier questions/],
+      [`SELECT * FROM TABLE("RESULT_SCAN"('01b71944'))`, /earlier questions/],
+      ["SELECT * FROM TABLE(IDENTIFIER('RESULT_SCAN')('01b71944'))", /named with IDENTIFIER/],
       ["", /no statement/],
     ];
     for (const [text, message] of cases) {
@@ -623,6 +628,11 @@ describe("a statement sent to Snowflake", () => {
       // A backslash keeps the quote after it in the string.
       "SELECT 'it\\' ; one'",
       "SELECT 1; -- done",
+      // The name of something else, or only text.
+      `SELECT "RESULT_SCAN" FROM "PUBLIC"."RESULT_SCAN"`,
+      "SELECT 'TABLE(RESULT_SCAN(-1))' -- RESULT_SCAN\n/* RESULT_SCAN */",
+      "SELECT results_scanned FROM t",
+      "SELECT * FROM IDENTIFIER('T') AS t (a)",
     ]) {
       expect(await rowsOf(await run(connection, text)), text).toHaveLength(1);
     }

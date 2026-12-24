@@ -1847,7 +1847,9 @@ driver's `capabilities` say which of these it enforces. The admin
 screen warns where only the credentials keep a run from writing; showing
 the rest there is planned. Snowflake's SQL API has no read-only mode:
 the role it signs in with is the only lock behind the check of each
-statement.
+statement, and it does not cover what the user's earlier statements gave,
+so data sources that may read different things sign in as different users
+([Snowflake](running.md#snowflake)).
 
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists

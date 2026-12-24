@@ -951,7 +951,7 @@ in as a user with a key pair; passwords and OAuth are not supported.
 | Private key passphrase | | Only for an encrypted key. |
 | Warehouse | | The warehouse questions run on. |
 | Database | | A data source reads one database. |
-| Role | The user's default role | The role statements run with. |
+| Role | The user's default role | The role statements run with. It does not keep two data sources apart: give each a user of its own ([below](#one-user-for-each-reach)). |
 | Host, for a private connection (advanced) | The account's own | For AWS PrivateLink, Azure Private Link, or an account in China: the host alone, such as `myorg-myaccount.privatelink.snowflakecomputing.com`. |
 | CA certificate (PEM) (advanced) | | Only behind a proxy that presents its own certificate. Connections are always encrypted and verified. |
 | Connections at most (advanced) | 8 | How many statements each Novi server runs on Snowflake at once. A warehouse runs eight at once unless its `MAX_CONCURRENCY_LEVEL` says otherwise, and queues the rest. |
@@ -996,6 +996,20 @@ ALTER USER NOVI ADD KEY PAIR NOVI_KEY PUBLIC_KEY = 'MIIBIjANBgkqh...';
 - `DEFAULT_SECONDARY_ROLES = ()` keeps the user to the one role: with
   `ALL`, Snowflake's default, a statement may also use what the user's
   other roles may.
+- <a id="one-user-for-each-reach"></a>**A data source that may read other
+  things than another gets a Snowflake user of its own**, not only a role
+  of its own. The role bounds what a statement reads from tables. It does
+  not bound what the user's earlier statements gave: Snowflake keeps each
+  result for 24 hours and hands it to the user who ran the statement,
+  whatever role they have by then
+  ([`RESULT_SCAN`](https://docs.snowflake.com/en/sql-reference/functions/result_scan)),
+  and its query history shows a user the text of all of their own
+  statements. So with one user for two data sources, someone who may write
+  SQL on one can read what the other was asked. Novi refuses a statement
+  that names `RESULT_SCAN`, which does not stop a view or a function that
+  calls it.
+- Give the role no `MONITOR` or `OPERATE` on a warehouse: with either, the
+  query history shows it every user's statements there.
 - External tables, materialized views, and dynamic tables are granted by
   statements of their own (`GRANT SELECT ON ALL DYNAMIC TABLES IN
   DATABASE …`).

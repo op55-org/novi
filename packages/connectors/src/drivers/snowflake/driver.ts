@@ -20,7 +20,7 @@ import {
   runLabel,
   untilStopped,
 } from "../../run-control.ts";
-import type { Statement as Lexed } from "../../sql-lexer.ts";
+import type { Statement as Lexed, Token } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
 import type {
   ConnectContext,
@@ -662,5 +662,44 @@ function checkReads(statement: Lexed): void {
         "Snowflake has no strings between $tag$ and $tag$. Write the text between $$ and $$, or in single quotes.",
       );
     }
+    checkEarlierResults(tokens, index);
   });
+}
+
+/**
+ * Refuses a statement that names `RESULT_SCAN`. Snowflake keeps what every
+ * statement gave for 24 hours and gives it to the user who ran it whatever
+ * role they have now
+ * (docs.snowflake.com/en/sql-reference/functions/result_scan), so the
+ * function reads the answers of every data source that signs in as this
+ * user. A first lock only: a view or a function someone made can call it
+ * out of sight. What keeps two data sources apart is a user for each
+ * ("Snowflake" in docs/running.md). A quoted name is a table's or a
+ * column's unless it is called, and `IDENTIFIER(…)` calls what a value
+ * names.
+ */
+function checkEarlierResults(tokens: readonly Token[], index: number): void {
+  const token = tokens[index];
+  const called = (at: number) => tokens[at]?.text === "(";
+  if (
+    (token?.kind === "word" && token.text === "RESULT_SCAN") ||
+    (token?.kind === "name" && /^"result_scan"$/i.test(token.text) && called(index + 1))
+  ) {
+    throw new NoviError(
+      "invalid-query",
+      "RESULT_SCAN reads the results of earlier questions, other people's among them, and Novi cannot check that you may see those. Read the tables instead.",
+    );
+  }
+  if (token?.kind === "word" && token.text === "IDENTIFIER" && called(index + 1)) {
+    const depth = tokens[index + 1]?.depth;
+    const end = tokens.findIndex(
+      (each, at) => at > index + 1 && each.text === ")" && each.depth === depth,
+    );
+    if (end > 0 && called(end + 1)) {
+      throw new NoviError(
+        "invalid-query",
+        "Novi cannot check a function named with IDENTIFIER(). Write the function's own name.",
+      );
+    }
+  }
 }
