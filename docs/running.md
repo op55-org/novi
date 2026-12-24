@@ -1745,6 +1745,13 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
+Every time promised is sent once or recorded in Activity as not sent. An
+edit that keeps the schedule keeps the time promised, even one that came
+due a moment before: it goes at the next 30-second check, as last saved.
+A new schedule first sends what was already due under the old one. A
+pause records a time that was already due as skipped. When the item or
+its owner pauses delivery, Activity names the first time passed over.
+
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
 A time crossed before the next 30-second check still counts, including
