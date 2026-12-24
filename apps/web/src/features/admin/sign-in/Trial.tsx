@@ -269,9 +269,7 @@ function ClaimValue({ value }: { value: Json }) {
 /** The values a claim offers to map: its own, or each of its list's. */
 function valuesOf(value: Json): string[] {
   const all = Array.isArray(value) ? value : [value];
-  return all
-    .filter((one): one is string | number | boolean => typeof one !== "object" && one !== null)
-    .map(String);
+  return all.filter((one): one is string | number | boolean => typeof one !== "object").map(String);
 }
 
 /** Whether a claim's value can give a group or an attribute. */

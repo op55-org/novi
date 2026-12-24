@@ -82,7 +82,7 @@ export function titleIfCut(event: PointerEvent<HTMLElement>): void {
   const target = event.target;
   const cell = target instanceof Element ? target.closest("[role=gridcell]") : null;
   if (!(cell instanceof HTMLElement)) return;
-  const text = cell.textContent ?? "";
+  const text = cell.textContent;
   if (text !== "" && cell.scrollWidth > cell.clientWidth) cell.title = text;
   else cell.removeAttribute("title");
 }

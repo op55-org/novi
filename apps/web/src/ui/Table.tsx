@@ -111,7 +111,7 @@ export function Table<Row>({
                   data-align={column.align}
                   data-hide={column.hideOnPhone ? "phone" : undefined}
                   style={column.width ? { width: column.width } : undefined}
-                  aria-sort={active ? sort?.direction : column.sortable ? "none" : undefined}
+                  aria-sort={active ? sort.direction : column.sortable ? "none" : undefined}
                 >
                   {column.sortable && onSortChange ? (
                     <button
@@ -122,13 +122,13 @@ export function Table<Row>({
                         onSortChange({
                           key: column.key,
                           direction:
-                            active && sort?.direction === "ascending" ? "descending" : "ascending",
+                            active && sort.direction === "ascending" ? "descending" : "ascending",
                         })
                       }
                     >
                       {column.header}
                       {active ? (
-                        sort?.direction === "ascending" ? (
+                        sort.direction === "ascending" ? (
                           <ArrowUp aria-hidden />
                         ) : (
                           <ArrowDown aria-hidden />

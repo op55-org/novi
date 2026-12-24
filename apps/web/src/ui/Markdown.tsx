@@ -133,7 +133,7 @@ export function inline(text: string): ReactNode[] {
   let last = 0;
   let key = 0;
   for (const match of text.matchAll(INLINE)) {
-    const at = match.index ?? 0;
+    const at = match.index;
     if (at > last) nodes.push(text.slice(last, at));
     last = at + match[0].length;
     const next = key++;

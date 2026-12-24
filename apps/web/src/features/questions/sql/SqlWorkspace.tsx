@@ -365,7 +365,7 @@ export function SqlWorkspace({
         onLeave={flush}
         syntax={syntax}
         catalog={catalog}
-        label={language?.displayName ?? t("SQL")}
+        label={language.displayName}
         describedBy={describedBy}
         placeholder={t("Write a query, then {keys} to run it", {
           keys: isMac() ? "⌘ Enter" : "Ctrl Enter",
