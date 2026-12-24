@@ -140,13 +140,15 @@ export function lex(
     // Strings.
     const stringSyntax = syntax.strings.find((candidate) => candidate.quote === char);
     if (stringSyntax) {
+      // A prefix is a letter of its own before the quote, not a name's last.
+      const prefix =
+        i > 1 && IDENT_CHAR.test(text[i - 2] as string) ? undefined : previous?.toLowerCase();
       const escaped =
-        stringSyntax.backslash ||
-        (syntax.escapeStrings &&
-          char === "'" &&
-          (previous === "E" || previous === "e") &&
-          !(i > 1 && IDENT_CHAR.test(text[i - 2] as string)));
-      const end = quotedEnd(text, i, char, escaped);
+        stringSyntax.backslash || (syntax.escapeStrings && char === "'" && prefix === "e");
+      const end =
+        syntax.rawStrings === true && prefix === "r"
+          ? rawEnd(text, i, char)
+          : quotedEnd(text, i, char, escaped);
       span?.("literal", i, end);
       keep(i, end);
       operand(end);
@@ -374,6 +376,12 @@ function quotedEnd(text: string, from: number, quote: string, backslash: boolean
     i += 1;
   }
   return text.length;
+}
+
+/** The index after a raw string starting at `from`: nothing escapes in one, so its first quote ends it. */
+function rawEnd(text: string, from: number, quote: string): number {
+  const close = text.indexOf(quote, from + 1);
+  return close === -1 ? text.length : close + 1;
 }
 
 /** A tag's use in the text. */

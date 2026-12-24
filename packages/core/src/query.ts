@@ -370,6 +370,12 @@ export const nativeSyntaxSchema = z.strictObject({
   strings: z.array(z.strictObject({ quote: z.enum(["'", '"']), backslash: z.boolean() })).max(2),
   /** `E'…'` strings, where a backslash escapes. */
   escapeStrings: z.boolean(),
+  /**
+   * `r'…'` and `r"…"` strings (either case), for each quote `strings` lists:
+   * nothing escapes in them, so a backslash is itself and the string ends at
+   * the first quote. Absent where the engine has none.
+   */
+  rawStrings: z.boolean().optional(),
   /** `$tag$ … $tag$` strings. */
   dollarQuotes: z.boolean(),
   /** Identifier quotes, the one names are written with first: `"…"`, `` `…` ``, `[…]`. */

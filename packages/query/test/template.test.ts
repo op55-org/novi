@@ -85,6 +85,22 @@ describe("templateTags", () => {
       }),
     ).toEqual(["b"]);
     expect(names("select E'\\' {{a}}', {{b}}", { ...plain, escapeStrings: true })).toEqual(["b"]);
+    const escaping: NativeSyntax = {
+      ...plain,
+      strings: [
+        { quote: "'", backslash: true },
+        { quote: '"', backslash: true },
+      ],
+      identifiers: ["`"],
+    };
+    const raw: NativeSyntax = { ...escaping, rawStrings: true };
+    // A raw string ends at its first quote; the string after it escapes as any other does.
+    for (const text of ["select r'\\', {{a}} --'", 'select R"\\", {{a}} --"']) {
+      expect(names(text, raw)).toEqual(["a"]);
+      expect(names(text, escaping)).toEqual([]);
+    }
+    expect(names("select r'x''\\' {{a}}', {{b}}", raw)).toEqual(["b"]);
+    expect(names("select ptr'\\' {{a}}', {{b}}", raw)).toEqual(["b"]);
     expect(names("select $q$ {{a}} $q$, {{b}}", { ...plain, dollarQuotes: true })).toEqual(["b"]);
     expect(names('select "{{a}}", {{b}}', { ...plain, identifiers: ["`"] })).toEqual(["a", "b"]);
     expect(
