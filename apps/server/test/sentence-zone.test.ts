@@ -46,7 +46,8 @@ beforeAll(async () => {
   await admin.ok(settingsRoutes.update, {
     body: { revision, reportTimeZone: "America/New_York" },
   });
-  await turnOnAgents(admin);
+  // A saved question's sentence says the values it compares with, which an agent reads with rows.
+  await turnOnAgents(admin, { results: "rows" });
   await sharing(admin);
   const { secret } = await makeToken(analyst, ["drafts:write"]);
   agent = await connect(world.server, secret);
