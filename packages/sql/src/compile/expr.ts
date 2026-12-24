@@ -325,7 +325,9 @@ export class ExprCompiler {
     if (typeof value === "number") {
       return { sql: numberParam(value), type: expr.type, literal };
     }
-    return { sql: param(value, "text"), type: "string", literal };
+    const text = param(value, "text");
+    const { textConstant } = this.statement.dialect;
+    return { sql: textConstant?.(text) ?? text, type: "string", literal };
   }
 
   private call(call: ResolvedCall, use: Use): Compiled {

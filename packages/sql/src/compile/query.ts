@@ -26,6 +26,7 @@ import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, join, raw, type Sql, sql, word } from "../sql.ts";
+import { AppliedValues } from "./applied.ts";
 import { bounded, type ColumnReader, ExprCompiler, Statement, storedColumn } from "./expr.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
@@ -763,6 +764,56 @@ export class QueryCompiler {
     return size;
   }
 
+  /**
+   * A select from what it reads (`from`), limited to `rows` rows where
+   * given. On an engine that names values beside its input
+   * (`Dialect.applies`), the values its parts repeat are computed there
+   * once, and then its groupings (`applied`), which may read them.
+   */
+  private select(
+    parts: {
+      columns: Sql;
+      distinct?: boolean | undefined;
+      from: Sql;
+      applied?: { alias: string; columns: readonly Sql[] } | undefined;
+      clauses: readonly Sql[];
+      order?: readonly Sql[] | undefined;
+    },
+    rows?: number | undefined,
+    skip = 0,
+  ): Sql {
+    const { dialect } = this.statement;
+    const { distinct, from, applied, order = [] } = parts;
+    if (dialect.applies !== true) {
+      const clauses = [sql`FROM ${from}`, ...parts.clauses];
+      return limited(dialect, { columns: parts.columns, distinct, clauses, order }, rows, skip);
+    }
+    const values = new AppliedValues(
+      () => this.statement.alias("x"),
+      (index) => this.statement.name("v", index),
+      (reference, value) => this.merged.set(reference, this.mergedSize(value)),
+    );
+    // The groupings and what they read first: the rest may read a grouping by its name.
+    const beside: Sql[] = [];
+    if (applied !== undefined) {
+      const groupings = applied.columns.map((column) => values.lift(column));
+      beside.push(
+        ...values.take(),
+        sql`CROSS APPLY (SELECT ${join(groupings, ", ")}) AS ${raw(applied.alias)}`,
+      );
+    }
+    const columns = values.lift(parts.columns);
+    const clauses = parts.clauses.map((clause) => values.lift(clause));
+    const sorted = order.map((key) => values.lift(key));
+    const input = join([sql`FROM ${from}`, ...beside, ...values.take()], "\n");
+    return limited(
+      dialect,
+      { columns, distinct, clauses: [input, ...clauses], order: sorted },
+      rows,
+      skip,
+    );
+  }
+
   /** A table's column, read as it stores times. */
   private tableColumn(alias: string, column: ScopeColumn): Compiled {
     if (column.read.type !== "table") return { sql: raw("NULL"), type: column.baseType };
@@ -1135,7 +1186,7 @@ export class QueryCompiler {
     const written = [...compiled];
     /** The groupings computed beside the input, for an engine that groups by them so. */
     const applied =
-      dialect.groupBy === "applied" && stage.breakouts.length > 0 && !distinct
+      dialect.applies === true && stage.breakouts.length > 0 && !distinct
         ? { alias: this.statement.alias("g"), columns: [] as Sql[], names: [] as Sql[] }
         : undefined;
     /** `value` computed beside the input, and the name it is grouped by. */
@@ -1242,11 +1293,7 @@ export class QueryCompiler {
       });
     }
 
-    const clauses: Sql[] = [
-      applied === undefined
-        ? sql`FROM ${from}`
-        : sql`FROM ${from}\nCROSS APPLY (SELECT ${join(applied.columns, ", ")}) AS ${raw(applied.alias)}`,
-    ];
+    const clauses: Sql[] = [];
     /** The columns of the select, written once its order has added its own. */
     const columns = () =>
       join(
@@ -1332,11 +1379,7 @@ export class QueryCompiler {
           key.written ? sql`${value} ASC` : dialect.orderKey(value, key.direction, key.present),
         );
       });
-      const inner = limited(
-        dialect,
-        { columns: columns(), distinct, clauses, order: [] },
-        undefined,
-      );
+      const inner = this.select({ columns: columns(), distinct, from, applied, clauses });
       statement = limited(
         dialect,
         {
@@ -1358,7 +1401,11 @@ export class QueryCompiler {
           ? sql`${key.value} ASC`
           : dialect.orderKey(key.value, key.direction, key.present),
       );
-      statement = limited(dialect, { columns: columns(), distinct, clauses, order }, limit, offset);
+      statement = this.select(
+        { columns: columns(), distinct, from, applied, clauses, order },
+        limit,
+        offset,
+      );
     }
     if (dialect.mergesSubqueries && this.mergedSize(statement) > MAX_MERGED_SIZE) {
       this.statement.report(
@@ -1398,7 +1445,7 @@ export class QueryCompiler {
   ): { from: Sql; values: Compiled[] } | undefined {
     const { dialect } = this.statement;
     const groupings = stage.breakouts.length;
-    if (dialect.groupBy === "applied") return undefined;
+    if (dialect.applies === true) return undefined;
     if (!stage.grouped || groupings === 0 || stage.outputs.length !== values.length)
       return undefined;
     const keys = values.slice(0, groupings);
@@ -1737,15 +1784,14 @@ export class QueryCompiler {
       const alias = this.statement.alias("l");
       // Its rows alone are counted: most engines take no empty select list.
       if (select.length === 0) select.push(sql`1 AS ${raw(this.statement.name("a", 0))}`);
-      const clauses = [sql`FROM ${from}`];
+      const clauses: Sql[] = [];
       if (where.length > 0) clauses.push(sql`WHERE ${join(where, " AND ")}`);
       // A limit keeps the planner from merging the select as a fence does.
       const rows = level === 0 ? start.limit : undefined;
       const { fence } = this.statement.dialect;
       if (rows === undefined && fence !== null) clauses.push(raw(fence));
-      const body = limited(
-        this.statement.dialect,
-        { columns: join(select, ", "), clauses, order: rows?.order ?? [] },
+      const body = this.select(
+        { columns: join(select, ", "), from, clauses, order: rows?.order },
         rows?.rows,
       );
       from = sql`(${body}) AS ${raw(alias)}`;

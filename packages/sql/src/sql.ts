@@ -40,6 +40,8 @@ export type Chunk =
    * what a tag became. Rendering lists where each landed (`RenderedSql.marks`).
    */
   | { kind: "mark"; at: number; verbatim: boolean }
+  /** A value to compute once where a statement can (`once`); written out in place elsewhere. */
+  | { kind: "once"; of: Sql }
   | {
       kind: "param";
       value: string | number | boolean | null;
@@ -51,6 +53,8 @@ export type Chunk =
        * own type): that name, which only that dialect's `bind` writes.
        */
       elementType?: string | undefined;
+      /** Set for a table of Novi's own (`tableParam`). */
+      table?: true | undefined;
     };
 
 declare const fragment: unique symbol;
@@ -81,9 +85,14 @@ export function chunkSize(chunk: Chunk): number {
     case "ident":
       return chunk.name.length + 2;
     case "param":
-      return PARAM_SIZE + (typeof chunk.value === "string" ? chunk.value.length : 0);
+      return (
+        PARAM_SIZE +
+        (typeof chunk.value === "string" && chunk.table !== true ? chunk.value.length : 0)
+      );
     case "mark":
       return 0;
+    case "once":
+      return chunk.of.size;
   }
 }
 
@@ -115,6 +124,7 @@ function make(parts: readonly (Chunk | Sql)[]): Sql {
       if (part.kind === "mark") continue;
       size += chunkSize(part);
       if (part.kind === "param") params += 1;
+      else if (part.kind === "once") params += part.of.params;
       empty = false;
     } else {
       size += part.size;
@@ -125,6 +135,24 @@ function make(parts: readonly (Chunk | Sql)[]): Sql {
   if (size > MAX_STATEMENT_SIZE) throw statementTooLarge();
   return { parts, size, params, empty } as unknown as Sql;
 }
+
+/** A fragment of the same kind as another, from its parts written anew (`compile/applied.ts`). */
+export const withParts = (parts: readonly (Chunk | Sql)[]): Sql => make(parts);
+
+/** Below this many characters a value is as short as the name it would be read by. */
+const ONCE_SIZE = 40;
+
+/**
+ * A value a dialect's writer repeats, to be computed once for each row and
+ * read by a name, where the engine takes `CROSS APPLY` (`Dialect.applies`):
+ * a statement then grows by the value once, not by each of its repeats.
+ * Written out in place where the select it is in has nowhere to name it (a
+ * join's condition, a row policy, a field filter). The value is computed
+ * for every row, also for one whose `CASE` would not reach it, so only a
+ * value that cannot fail may be written so.
+ */
+export const once = (value: Sql): Sql =>
+  value.size <= ONCE_SIZE ? value : make([{ kind: "once", of: value }]);
 
 /** A fragment from a template: its text is Novi's own; every interpolation is a fragment. */
 export function sql(strings: TemplateStringsArray, ...values: Sql[]): Sql {
@@ -166,6 +194,16 @@ export const marked = (at: number, verbatim: boolean, fragment: Sql): Sql =>
 /** A value, bound as a parameter of the statement. */
 export const param = (value: string | number | boolean | null, type: ParamKind): Sql =>
   make([{ kind: "param", value, type }]);
+
+/**
+ * A table of Novi's own a dialect's functions read by position (letters and
+ * their capitals, a zone's changes), bound as one value. No question makes
+ * it larger, and a target that names its placeholders sends it once
+ * however often a statement reads it, so it counts as its placeholder
+ * towards the statement's size.
+ */
+export const tableParam = (value: string, type: ParamKind): Sql =>
+  make([{ kind: "param", value, type, table: true }]);
 
 /**
  * A list of values of kind `element`, written as the engine's text of a
@@ -325,6 +363,10 @@ export function render(fragment: Sql, target: RenderTarget): RenderedSql {
     top.next += 1;
     if (!isChunk(part)) {
       stack.push({ parts: part.parts, next: 0 });
+      continue;
+    }
+    if (part.kind === "once") {
+      stack.push({ parts: part.of.parts, next: 0 });
       continue;
     }
     if (part.kind === "text") write(part.text);

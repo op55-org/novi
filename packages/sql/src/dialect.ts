@@ -503,6 +503,13 @@ export interface TimeDialect {
    * computed from times grow by a step, not a multiple, a calculation.
    */
   shownLocal?: ((local: Sql, zone: string) => Sql) | undefined;
+  /**
+   * The reading `to`'s clock shows at the instant a reading of `from`'s
+   * clock stands for, neither of them UTC:
+   * `toLocal(fromLocal(local, from), to)` where absent; a dialect gives it
+   * when it can write it in one step.
+   */
+  betweenZones?: ((local: Sql, from: string, to: string) => Sql) | undefined;
   /** A calendar day as wall-clock time at its midnight. */
   dateToLocal(date: Sql): Sql;
   /** The calendar day of a wall-clock time. */
@@ -657,13 +664,14 @@ export interface Dialect extends RenderTarget {
    */
   orderByInputs: "select" | "subquery" | "always";
   /**
-   * How a step groups by what it groups by: by the positions of its
-   * select's columns (`GROUP BY 1, 2`), or (`applied`) by the names of
-   * columns computed beside its input with `CROSS APPLY (SELECT …)`, for an
-   * engine that takes no position there, nor an expression that reads no
-   * column (T-SQL). `position` where absent.
+   * Whether the engine names a value for the rest of a select with
+   * `CROSS APPLY (SELECT …)` after its input (T-SQL). A step then groups by
+   * names given so, since such an engine takes no position in `GROUP BY`,
+   * nor an expression that reads no column; and a value a writer marks as
+   * computed once (`once` of `sql.ts`) is. Where absent, a step groups by
+   * the positions of its select's columns (`GROUP BY 1, 2`).
    */
-  groupBy?: "position" | "applied" | undefined;
+  applies?: true | undefined;
   /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address
@@ -773,6 +781,15 @@ export interface Dialect extends RenderTarget {
    * clause writes them another way.
    */
   definite: ((condition: Sql, negate: boolean) => Sql) | null;
+  /**
+   * A text constant of a question built from parts, given its placeholder:
+   * for an engine that compares a bare placeholder by the database's own
+   * collation, the placeholder under the collation text is compared by.
+   * The value of a tag in a question a person wrote stays bare, so their
+   * SQL means what it says. Absent where a placeholder compares as the
+   * dialect's text does.
+   */
+  textConstant?: ((placeholder: Sql) => Sql) | undefined;
   /**
    * How a predicate is made a value and a value a predicate, for an engine
    * whose predicates are not values (T-SQL: `SELECT a = b` is no true or

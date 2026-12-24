@@ -151,7 +151,7 @@ const decimalOperand = (context: CallContext, rules: DecimalRules): Digits | nul
  * a whole number, negative for tens): one more whole digit, for a carry,
  * where it loses places; as it is where it keeps them all.
  */
-export const roundedDigits = (digits: Digits, places: number): Digits => {
+const roundedDigits = (digits: Digits, places: number): Digits => {
   if (places >= digits.scale) return digits;
   const scale = Math.max(0, places);
   return { precision: digits.precision - digits.scale + 1 + scale, scale };

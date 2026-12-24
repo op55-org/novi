@@ -10,3 +10,4 @@ export { mysql } from "./mysql.ts";
 export { postgres } from "./postgres.ts";
 export { redshift } from "./redshift.ts";
 export { sqlite } from "./sqlite.ts";
+export { sqlserver } from "./sqlserver.ts";

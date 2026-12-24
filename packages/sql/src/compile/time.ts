@@ -249,7 +249,10 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       case "source-local": {
         // A reading the zone skips becomes the reading it stands for: in the
         // same zone, the reading its instant shows, written the shorter way.
-        const through = t.toLocal(t.fromLocal(value.sql, source), report);
+        const through =
+          t.betweenZones !== undefined && source !== "UTC" && report !== "UTC"
+            ? t.betweenZones(value.sql, source, report)
+            : t.toLocal(t.fromLocal(value.sql, source), report);
         if (source !== report) return through;
         if (report === "UTC") return value.sql;
         const direct = shown(value.sql);
