@@ -1,5 +1,5 @@
 import type { ResultSet } from "@novi/core";
-import { hercegTheme, type PivotDrawing, PivotHeadingMismatch, remotePivotClick } from "@novi/viz";
+import { hercegTheme, type PivotDrawing, remotePivotClick } from "@novi/viz";
 import type { GridEvents } from "herceg/grid";
 import { createRemotePivotGrid } from "herceg/grid/remote";
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -106,10 +106,6 @@ function PivotGrid({
     return kept.draw(drawer);
   }, [kept, model, shape]);
   const line = useLine(model, reading);
-  useLayoutEffect(() => {
-    if (line.error instanceof PivotHeadingMismatch && model.status.error === line.error)
-      kept?.mismatch(JSON.stringify([reads.key, shape]), result.runId);
-  }, [kept, model, line.error, reads.key, result.runId, shape]);
   const ended = readingEnded(line.error);
   const clicksEnd = useClicksEnd(source, result, ended);
   const { box, onPointerDownCapture, place } = useClickPlace();

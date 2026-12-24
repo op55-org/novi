@@ -2,7 +2,7 @@ import type { Json, ResultColumn, ResultSet } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
@@ -91,6 +91,40 @@ function shop(settings: Record<string, Json> = {}, rows: readonly (typeof ROWS)[
   };
   const windows = new WindowsFixture({ columns: COLUMNS, rows });
   api.windows.set(CARD, windows);
+  return { api, windows };
+}
+
+/** The dashboard's card as a pivot of orders by id and status, over 3,000 orders. */
+function pivotShop() {
+  const { api } = shop();
+  const saved = {
+    ...everyOrder,
+    visualization: {
+      type: "pivot",
+      settings: { rows: "id", pivot: "status", measures: ["amount"], totals: true },
+    },
+  };
+  api.questions.set(saved.id, saved);
+  api.board = dashboard({
+    cards: [
+      questionCard(shownOf(saved), { x: 0, y: 0, w: 24, h: 8 }, { id: CARD, questionId: saved.id }),
+    ],
+  });
+  const columns = [
+    ...COLUMNS,
+    { ...column("amount", "Amount", "aggregation", "integer"), additive: true },
+  ];
+  const rows = ROWS.slice(0, 3000).map((row) => ({ ...row, amount: 1 }));
+  const windows = new WindowsFixture({ columns, rows });
+  api.windows.set(CARD, windows);
+  api.answer = () => ({
+    ...resultOf(
+      columns,
+      rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount]),
+    ),
+    truncated: true,
+    readsOn: true,
+  });
   return { api, windows };
 }
 
@@ -209,39 +243,7 @@ describe("a dashboard card's table the row limit cut", () => {
   useBoxes(1200, 800);
 
   it("expands the card's loaded pivot and refreshes both views once", async () => {
-    const { api } = shop();
-    const saved = {
-      ...everyOrder,
-      visualization: {
-        type: "pivot",
-        settings: { rows: "id", pivot: "status", measures: ["amount"], totals: true },
-      },
-    };
-    api.questions.set(saved.id, saved);
-    api.board = dashboard({
-      cards: [
-        questionCard(
-          shownOf(saved),
-          { x: 0, y: 0, w: 24, h: 8 },
-          { id: CARD, questionId: saved.id },
-        ),
-      ],
-    });
-    const columns = [
-      ...COLUMNS,
-      { ...column("amount", "Amount", "aggregation", "integer"), additive: true },
-    ];
-    const rows = ROWS.slice(0, 3000).map((row) => ({ ...row, amount: 1 }));
-    const windows = new WindowsFixture({ columns, rows });
-    api.windows.set(CARD, windows);
-    api.answer = () => ({
-      ...resultOf(
-        columns,
-        rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount]),
-      ),
-      truncated: true,
-      readsOn: true,
-    });
+    const { api, windows } = pivotShop();
     const { router } = openDashboard(api);
     const region = await card();
     await waitFor(() =>
@@ -262,6 +264,54 @@ describe("a dashboard card's table the row limit cut", () => {
     await within(region).findByText(/3,001 rows/);
     expect(cardGrid(region).querySelector("[role=gridcell]")?.textContent).toBe("1");
     expect(windows.asked.slice(before).filter((a) => a.window.part === "totals")).toHaveLength(1);
+  });
+
+  it("counts a lost heading once for the card and its expanded view, and draws the first rows in both once the retry loses one", async () => {
+    const { api, windows } = pivotShop();
+    const relabel = (status: string) => {
+      windows.rows = windows.rows.map((row) =>
+        Number(row.id) % 3 === 1 ? { ...row, status } : row,
+      );
+    };
+    let changing = false;
+    const read = windows.answer.bind(windows);
+    vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
+      const value = read(ask, target);
+      if (changing && ask.window.part === "across") relabel("Always another");
+      return value;
+    });
+    openDashboard(api);
+    const region = await card();
+    await waitFor(() =>
+      expect(windows.asked.filter((a) => a.window.part === "pivot")).toHaveLength(2),
+    );
+    const dialog = await expandCard(userEvent.setup());
+    await within(dialog).findByText(/3,000 rows/);
+    relabel("Held");
+    const grid = within(dialog).getByRole("grid");
+    grid.focus();
+    fireEvent.keyDown(grid, { key: "End", ctrlKey: true });
+    const notice = await within(dialog).findByText("These rows are out of date.", {
+      selector: ".hg-status-text",
+    });
+    // Both views show the one reading, which one heading ended: neither blames the field.
+    for (const view of [region, dialog]) {
+      expect(view.querySelector(".viz-reading")).not.toBeNull();
+      expect(view.textContent).not.toMatch(/cannot be read exactly/);
+    }
+    changing = true;
+    const before = windows.asked.length;
+    const refresh = notice.closest(".hg-status")?.querySelector("button");
+    if (!refresh) throw new Error("No Refresh.");
+    fireEvent.click(refresh);
+    await within(dialog).findByText(/a value of “Status” cannot be read exactly/i);
+    await waitFor(() => {
+      for (const view of [region, dialog]) {
+        expect(view.querySelector(".viz-reading")).toBeNull();
+        expect(view.querySelector("[role=gridcell]")?.textContent).toBe("1");
+      }
+    });
+    expect(windows.asked.slice(before).map((a) => a.window.part)).toEqual(["across", "totals"]);
   });
 
   it("reads on through the card's window route, at the revisions the page read", async () => {
