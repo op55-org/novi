@@ -4,7 +4,7 @@ import type { HercegTable } from "../src/table.ts";
 import { fieldOf, type Spec } from "./accounting.ts";
 import type { DrawingRead } from "./drawn.ts";
 import { amountIn } from "./numbers.ts";
-import { type DataMark, type Naming, rowValue } from "./placed.ts";
+import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
 import { NONE, resultKey, tableKey } from "./prepared.ts";
 
 /**
@@ -193,7 +193,7 @@ export function branchRows(
               .map((key, level) =>
                 naming.value(
                   mark.info.dimensions[level] ?? "",
-                  key === NONE ? "(empty)" : key,
+                  keyOf(key === NONE ? null : key),
                   level === 0,
                 ),
               )

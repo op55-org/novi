@@ -21,6 +21,8 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   candlestick: ["candlestick: unsupported-mark"],
   gauge: ["gauge: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
+  // Its branches, which are no items: nothing reads or clicks them.
+  tree: ["segment: unsupported-mark"],
   violin: ["violin: unsupported-mark"],
 };
 

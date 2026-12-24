@@ -758,6 +758,9 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
         groups: [{ field: x, from: from + bin * step, to: from + (bin + 1) * step }],
       }));
     }
+    case "hexbin":
+      // Which hexagon holds a row, its items' keys say (`hexagonsOf`).
+      return undefined;
     case "pie":
     case "funnel":
       return sized(by([fieldOf(spec, "category")]));
