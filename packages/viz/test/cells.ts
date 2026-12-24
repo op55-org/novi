@@ -27,7 +27,7 @@ import { keysInOrder, says, ticksOf, writtenNumber } from "./texts.ts";
  */
 
 /** A hex color's channels. */
-function rgb(color: string): [number, number, number] | undefined {
+export function rgb(color: string): [number, number, number] | undefined {
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(color.trim())?.[1];
   if (hex === undefined) return undefined;
   const full = hex.length === 3 ? [...hex].map((digit) => digit + digit).join("") : hex;
@@ -39,7 +39,7 @@ function rgb(color: string): [number, number, number] | undefined {
 }
 
 /** The color a ramp gives a share of its length: between the stops around it. */
-function rampAt(ramp: Ramp, share: number): [number, number, number] | undefined {
+export function rampAt(ramp: Ramp, share: number): [number, number, number] | undefined {
   const stops = ramp.stops
     .map((stop) => ({ offset: stop.offset, color: rgb(stop.color) }))
     .filter((stop): stop is { offset: number; color: [number, number, number] } => !!stop.color);
@@ -60,12 +60,12 @@ function rampAt(ramp: Ramp, share: number): [number, number, number] | undefined
 }
 
 /** How far two colors are apart: their channels' largest difference, of 255. */
-function apart(a: readonly number[], b: readonly number[]): number {
+export function apart(a: readonly number[], b: readonly number[]): number {
   return Math.max(...a.map((channel, at) => Math.abs(channel - (b[at] ?? 0))));
 }
 
 /** Channels two colors of one value may differ by: the ramp's own interpolation, and rounding. */
-const COLOR_SLACK = 12;
+export const COLOR_SLACK = 12;
 
 /** The bands of a heatmap's axis: its places' keys in the order Herceg lays them. */
 function bandsOf(result: ResultSet, field: string, keys: ReadonlySet<string>): string[] {

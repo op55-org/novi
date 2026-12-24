@@ -151,6 +151,7 @@ export function crossBases(): { name: string; result: ResultSet }[] {
     ),
     placed(),
     ...spans().slice(0, 1),
+    ...byCountry().slice(1, 2),
   ];
 }
 
@@ -305,7 +306,79 @@ export function crossResults(): { name: string; result: ResultSet }[] {
       });
       return out;
     }),
-  ).concat(placed(), spans(), hardResults());
+  ).concat(placed(), spans(), byCountry(), hardResults());
+}
+
+/**
+ * Numbers by country, as data sources write countries: by name and by code;
+ * then with what can go wrong (one country written three ways, one with no
+ * outline, two that are none, no country, no number, one below zero); an
+ * average, whose rows of one country cannot be added up; and by a second
+ * grouping, a country on several rows.
+ */
+function byCountry(): { name: string; result: ResultSet }[] {
+  const country: ColumnSpec = {
+    name: "country",
+    displayName: "Country",
+    baseType: "string",
+    semanticType: "country",
+  };
+  const hard: Value[][] = [
+    ["United Kingdom", 8],
+    ["Singapore", 5],
+    ["GB", 3],
+    ["Atlantis", 4],
+    [null, 2],
+    ["France", null],
+    ["UK", 6],
+    ["Korea", 1],
+    ["Côte d'Ivoire", -2],
+  ];
+  return [
+    {
+      name: "count by country",
+      result: makeResult(
+        [country, COUNT],
+        [
+          ["Germany", 12],
+          ["France", 7],
+          ["Spain", 3],
+        ],
+      ),
+    },
+    {
+      name: "count by country code, over the world",
+      result: makeResult(
+        [country, COUNT],
+        [
+          ["US", 40],
+          ["DEU", 12],
+          ["jp", 9],
+          ["BR", 7],
+          ["LU", 1],
+        ],
+      ),
+    },
+    {
+      name: "count by country, with what can go wrong",
+      result: makeResult([country, COUNT], hard),
+    },
+    {
+      name: "average by country, with what can go wrong",
+      result: makeResult([country, AVERAGE], hard),
+    },
+    {
+      name: "count by country and region",
+      result: makeResult(
+        [country, GROUPINGS.other.spec, COUNT],
+        [
+          ["Norway", "East", 4],
+          ["Norway", "West", 6],
+          ["Sweden", "East", 5],
+        ],
+      ),
+    },
+  ];
 }
 
 /**

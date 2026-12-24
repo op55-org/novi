@@ -228,6 +228,17 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (series !== undefined) each((row) => placed(table, series, row));
       break;
     }
+    case "geoshape": {
+      // A region needs its shape; one with no value is drawn as the ground is.
+      const shape = fieldOf(spec, "geometry");
+      const color = fieldOf(spec, "color");
+      if (shape !== undefined) {
+        const { codes } = table.geometries(shape);
+        each((row) => (codes[row] ?? -1) >= 0);
+      }
+      if (color !== undefined) each((row) => gapOrFinite(table, color, row));
+      break;
+    }
     case "geopoint": {
       for (const key of ["latitude", "longitude"]) {
         const field = fieldOf(spec, key);

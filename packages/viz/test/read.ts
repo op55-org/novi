@@ -66,6 +66,7 @@ import {
   withHiddenAxesRead,
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
+import { regionFaults } from "./regions.ts";
 import {
   axisTitleFaults,
   categoryFaults,
@@ -113,6 +114,7 @@ import { declared, writeCell } from "./written.ts";
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
  * | Waterfalls | Each step's body, left to right, from the total before it to the total after it, by the suite's own running total along the result's rows |
  * | Segments | Each row's bar level, in the band of the line it is on, from its first time or number to its second as the mark holds them, as thick as the mark asks, in its series' color; no two on one line over each other |
+ * | Regions of a map | Each country the result names, once, under a name its rows give it, with its number, in that number's color on the scale, its outline where the ground's is or a dot of a few pixels |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
@@ -146,7 +148,7 @@ export const MARK_KINDS: Readonly<Record<string, true | string>> = {
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
   radar: "A radar's points lie on spokes about a center the reader does not yet find.",
   geopoint: "Points stand on a projection of the earth the reader does not invert.",
-  geoshape: "Shapes stand on a projection of the earth the reader does not invert.",
+  geoshape: true,
 };
 
 /** Herceg's mark types the suite reads from the drawing (`MARK_KINDS`). */
@@ -516,6 +518,9 @@ function chartFaults(
   }
   const segments = of("segment");
   if (segments.length > 0) faults.push(...segmentFaults(read, segments, options));
+  if (of("geoshape").length > 0) {
+    faults.push(...regionFaults(drawing, marks, result, naming, SIZE));
+  }
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   const waterfalls = of("waterfall");

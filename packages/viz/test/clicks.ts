@@ -26,7 +26,7 @@ import type { Rect } from "./drawn.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
 import { seriesField, valueFields } from "./placed.ts";
-import { channelFields, NONE, resultKey, tableKey } from "./prepared.ts";
+import { channelFields, NONE, placesOf, resultKey, tableKey } from "./prepared.ts";
 
 /**
  * Clicks, held to the rows they stand for. The suite clicks every item
@@ -622,6 +622,14 @@ function itemsOf({ spec, table }: DataMark, timeZone: string): Item[] | undefine
         drawn,
       );
     }
+    case "geoshape":
+      // A region for each row, one with no number among them, drawn as the ground is.
+      return Array.from({ length: table.length }, (_, row) => ({
+        fields: [fieldOf(spec, "labelField")].filter(own),
+        positions: [row],
+        groups: [],
+        row,
+      }));
     case "boxplot": {
       // A box counts the rows with a value of what it measures.
       const measured = fieldOf(spec, "y");
@@ -799,10 +807,9 @@ function heldRows(
     (field) =>
       !info.members || result.columns.find((column) => column.name === field)?.role === "dimension",
   );
-  // A calendar's sum of a day's rows holds the day, not any row's time.
-  const date = info.members ? fieldOf(spec, "date") : undefined;
-  const placeOf = (field: string, key: string) =>
-    field === date && key !== NONE ? String(dayOf(Number(key), result.timeZone)) : key;
+  // A calendar's sum of a day's rows holds the day, not any row's time, and a
+  // region's the country, not any row's name for it.
+  const placeOf = info.members ? placesOf(spec, result.timeZone) : (_: string, key: string) => key;
   const index = new Map<string, number[]>();
   for (let row = 0; row < result.rowCount; row++) {
     const key = JSON.stringify(
@@ -884,6 +891,14 @@ function clickFault(
     }
   } else {
     for (const position of item.positions) for (const row of held.rows(position)) rows.add(row);
+  }
+  // A country its rows write two ways is no one value of its column: a click names none.
+  const region = spec.type === "geoshape" ? fieldOf(spec, "labelField") : undefined;
+  if (region !== undefined) {
+    const written = new Set([...rows].map((row) => resultKey(valueIn(result, region, row))));
+    if (written.size > 1) {
+      return clicked.length === 0 ? undefined : "a country written two ways names one of them";
+    }
   }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
   if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;

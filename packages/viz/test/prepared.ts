@@ -1,5 +1,6 @@
 import { type ResultSet, valueAt } from "@novi/core";
 import type { ChartDrawing, HercegTable } from "../src/index.ts";
+import { countryOf } from "../src/maps/countries.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { emptyHeld, fieldOf, heldText, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
@@ -43,6 +44,7 @@ const CHANNELS = [
   "color",
   "weight",
   "date",
+  "labelField",
 ] as const;
 
 /** A value as a key: digits for a number, the text, `true` or `false`, or none. */
@@ -89,6 +91,22 @@ export function channelFields(spec: Spec): string[] {
   const path = spec.path;
   if (Array.isArray(path)) for (const entry of path) if (typeof entry === "string") out.add(entry);
   return [...out];
+}
+
+/**
+ * The place a value of a field names, where rows of several values share
+ * one: a calendar's cell holds the rows of its day, whatever time each has,
+ * and a map's region those of its country, however each writes it. Any
+ * other value is its own.
+ */
+export function placesOf(spec: Spec, timeZone: string): (field: string, key: string) => string {
+  const date = fieldOf(spec, "date");
+  const region = spec.type === "geoshape" ? fieldOf(spec, "labelField") : undefined;
+  return (field, key) => {
+    if (key === NONE) return key;
+    if (field === date) return String(dayOf(Number(key), timeZone));
+    return field === region ? (countryOf(key)?.name ?? key) : key;
+  };
 }
 
 /** Faults of what each data mark of a chart hands Herceg, against the result. */
@@ -175,13 +193,11 @@ function markFaults(
       continue;
     }
     if (members) {
-      const measure = spec.type === "heatmap" ? fieldOf(spec, "color") : value;
+      const measure =
+        spec.type === "heatmap" || spec.type === "geoshape" ? fieldOf(spec, "color") : value;
       if (!measure) throw new Error("a sum needs a measure");
       const grouping = fields.filter((field) => field !== measure);
-      // A calendar's cell holds the rows of its day, whatever time each has.
-      const date = fieldOf(spec, "date");
-      const placeOf = (field: string, key: Key) =>
-        field === date && key !== NONE ? String(dayOf(Number(key), result.timeZone)) : key;
+      const placeOf = placesOf(spec, result.timeZone);
       const expected = Array.from({ length: result.rowCount }, (_, i) => i).filter((i) => {
         const one = Number(resultAt(measure, i));
         if (Math.abs(one) === Infinity) return false;
@@ -225,8 +241,8 @@ function markFaults(
 /**
  * Faults of how a mark that draws one place of several rows combines
  * them (a radar's spoke of a series, a heatmap's cell; Herceg's `reduce`,
- * the last by default; a calendar's cell is a day): a measure that adds
- * up is shown as its rows' sum, and of any other only the last is drawn,
+ * the last by default; a calendar's cell is a day, a map's region a
+ * country): a measure that adds up is shown as its rows' sum, and of any other only the last is drawn,
  * the rest left out and counted (`account`).
  */
 function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string[] {
@@ -236,24 +252,22 @@ function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string
       ? [fieldOf(spec, "category"), fieldOf(spec, "series")]
       : type === "heatmap"
         ? [fieldOf(spec, "x"), fieldOf(spec, "y"), fieldOf(spec, "date")]
-        : undefined;
-  const value = fieldOf(spec, type === "heatmap" ? "color" : "value");
+        : type === "geoshape"
+          ? [fieldOf(spec, "labelField")]
+          : undefined;
+  const value = fieldOf(spec, type === "radar" ? "value" : "color");
   if (places === undefined || value === undefined) return [];
   const fields = places.filter(
     (field): field is string => field !== undefined && has(table, field),
   );
   const column = result.columns.find((one) => one.name === value);
   if (column === undefined || !addsUp(column)) return [];
-  const date = fieldOf(spec, "date");
+  const placeOf = placesOf(spec, result.timeZone);
   const seen = new Set<string>();
   let shared = 0;
   for (let row = 0; row < table.length; row++) {
     const key = JSON.stringify(
-      fields.map((field) =>
-        field === date
-          ? dayOf(table.numbers(field)[row] ?? Number.NaN, result.timeZone)
-          : tableKey(table, field, row),
-      ),
+      fields.map((field) => placeOf(field, tableKey(table, field, row))),
     );
     if (seen.has(key)) shared++;
     seen.add(key);

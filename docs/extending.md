@@ -570,8 +570,8 @@ over each variation; one still left fails, naming it.
   falling, as set), legend entries, a pie's and a funnel's labels, a
   tile's number, and every tooltip Herceg writes as a title (up to the
   5,000 it writes in one SVG): those of bars, lines, points, areas,
-  heatmap cells, a calendar's days, segments, sectors, funnel stages, and
-  waterfall steps word for word, each held to the result through the column's display, and any
+  heatmap cells, a calendar's days, segments, a map's countries, sectors,
+  funnel stages, and waterfall steps word for word, each held to the result through the column's display, and any
   other chart's for the numbers they write, each one its rows say (a
   value, a group's total, a share, a scale's ends that hold what is
   drawn, or what Herceg reckons of rows within their extent); its text alternative writes a bar's, a line's, an
@@ -623,12 +623,12 @@ For all that, a definition declares:
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
 funnels, treemaps, sunbursts, gauges, candles, waterfalls, level segments
-from one time to another, and heatmaps and calendars of up to 4,096
-cells, and tiles, tables, and pivots. What it knows of a
+from one time to another, a map's countries, and heatmaps and calendars of
+up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
 kind of Herceg mark is registered once, in `MARK_KINDS`
 (`test/read.ts`): read, or why not (a box plot's quartiles need
-Herceg's method; a Sankey's flows, a radar's spokes, and a map's
-projection are not measured). A chart drawing a kind of mark not
+Herceg's method; a Sankey's flows, a radar's spokes, and where a map's
+points stand are not measured). A chart drawing a kind of mark not
 registered fails, whichever chart it is; a chart adds nothing to the
 list. Marks not read still have their rows accounted for and their
 values held by what they hand Herceg. A visualization that draws itself

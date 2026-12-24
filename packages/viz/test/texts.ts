@@ -529,6 +529,8 @@ export function tooltipFaults(
   }
   // Marks whose words the suite has no model of, in a chart of only such:
   // their titles are read for the numbers they write.
+  // A map's regions are read with their titles (`regionFaults`).
+  if (marks.some(({ spec }) => spec.type === "geoshape")) return faults;
   const others = marks.filter(({ spec }) => !TITLED.has(String(spec.type)));
   if (others.length === marks.length && others.length > 0) {
     if ("fault" in tooltips) return [tooltips.fault];
