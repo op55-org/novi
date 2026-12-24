@@ -1,8 +1,8 @@
 import "./dashboard.css";
-import { dashboardRoutes, isNoviError } from "@novi/core";
+import { dashboardRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { apiQuery } from "../../api/index.ts";
+import { apiQuery, isForbidden, isNotFound } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
 import { EmptyState, ErrorState, Loading, NoAccess, Skeleton } from "../../ui/index.ts";
@@ -43,9 +43,9 @@ export function DashboardPage() {
     const error = dashboard.error;
     return (
       <Page title={t("Dashboard")} width="full">
-        {isNoviError(error) && error.code === "forbidden" ? (
+        {isForbidden(error) ? (
           <NoAccess what={t("this dashboard")} headingLevel={1} />
-        ) : isNoviError(error) && error.code === "not-found" ? (
+        ) : isNotFound(error) ? (
           <EmptyState
             title={t("This dashboard is not available")}
             description={t("It does not exist, or you do not have access to it.")}

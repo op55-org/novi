@@ -3,7 +3,7 @@ import { type ActivityEvent, AUDIT_ACTIONS, activityRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useState } from "react";
-import { useListParts } from "../../../api/index.ts";
+import { isForbidden, isNotFound, useListParts } from "../../../api/index.ts";
 import { formatDateTime, formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -19,7 +19,7 @@ import {
   SkeletonText,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { isForbidden, isNotFound, personQuery } from "../people/data.ts";
+import { personQuery } from "../people/data.ts";
 import { PersonChooser } from "../permissions/AccessPage.tsx";
 import { isKnownKind, kindLabel, sentenceOf, shownName } from "./sentences.ts";
 

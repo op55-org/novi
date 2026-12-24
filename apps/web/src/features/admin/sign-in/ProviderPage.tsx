@@ -9,7 +9,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import { Ellipsis } from "lucide-react";
 import { useState } from "react";
-import { call } from "../../../api/index.ts";
+import { call, isForbidden, isNotFound } from "../../../api/index.ts";
 import { useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -30,7 +30,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery, isForbidden, isNotFound } from "../people/data.ts";
+import { groupsQuery } from "../people/data.ts";
 import {
   invalidateSignIn,
   providerImpactQuery,

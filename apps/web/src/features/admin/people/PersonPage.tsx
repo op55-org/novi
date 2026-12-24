@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { call, useMe } from "../../../api/index.ts";
+import { call, isForbidden, isNotFound, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative, joinNames } from "../../../i18n/format.ts";
@@ -40,14 +40,7 @@ import {
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
 import { type AttributeRow, attributeErrors, emptyAttributeRow, typedEntry } from "./attributes.ts";
-import {
-  groupsQuery,
-  invalidatePeople,
-  isForbidden,
-  isNotFound,
-  personQuery,
-  statusOf,
-} from "./data.ts";
+import { groupsQuery, invalidatePeople, personQuery, statusOf } from "./data.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { linkActionLabel, linkKindFor } from "./links.tsx";
 import { isAdministrator, membershipsOf } from "./memberships.ts";

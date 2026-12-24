@@ -4,7 +4,7 @@ import { isNoviError, type Me, meRoutes, tokenRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import { apiKey, call, useMe } from "../../api/index.ts";
+import { apiKey, call, isForbidden, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { Page } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
@@ -187,7 +187,7 @@ function PasswordForm() {
   const [revokeTokens, setRevokeTokens] = useState(true);
   const [tried, setTried] = useState(false);
 
-  const wrongCurrent = isNoviError(change.error) && change.error.code === "forbidden";
+  const wrongCurrent = isForbidden(change.error);
   const server =
     isNoviError(change.error) && change.error.code === "invalid-request"
       ? serverFieldErrors(change.error.details, "body")

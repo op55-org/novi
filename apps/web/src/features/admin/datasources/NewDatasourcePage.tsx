@@ -1,6 +1,7 @@
 import type { Engine } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { isForbidden } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -16,7 +17,7 @@ import {
 } from "../../../ui/index.ts";
 import { AdminDataPage, DataNoAccess } from "./AdminDataPage.tsx";
 import { DatasourceForm } from "./DatasourceForm.tsx";
-import { enginesQuery, isForbidden } from "./data.ts";
+import { enginesQuery } from "./data.ts";
 
 /**
  * Adding a data source: first which engine, from those the server offers,

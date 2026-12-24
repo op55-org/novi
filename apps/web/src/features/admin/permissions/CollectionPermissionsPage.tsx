@@ -11,7 +11,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, useMe } from "../../../api/index.ts";
+import { apiQuery, call, isForbidden, useMe } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -29,7 +29,6 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { CollectionPicker } from "../../collections/CollectionPicker.tsx";
-import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import { contentKey, type GrantChange, type GrantMap, withContentLevel } from "./draft.ts";

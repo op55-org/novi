@@ -6,6 +6,8 @@ import { useState } from "react";
 import {
   addressOf,
   failedReads,
+  isForbidden,
+  isNotFound,
   tableByIdQuery,
   useListParts,
   useTables,
@@ -30,8 +32,6 @@ import {
   datasourceQuery,
   datasourcesQuery,
   isFollowing,
-  isForbidden,
-  isNotFound,
   SyncSummary,
   useSyncEnd,
 } from "../datasources/index.ts";

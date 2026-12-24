@@ -2,13 +2,14 @@ import {
   type DatasourceDetail,
   type DatasourceSummary,
   datasourceRoutes,
-  isNoviError,
   metadataRoutes,
   type SyncState,
 } from "@novi/core";
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
-import { apiKey, apiQuery, endSourceTables } from "../../../api/index.ts";
+import { apiKey, apiQuery, endSourceTables, isForbidden, isNotFound } from "../../../api/index.ts";
+
+export { isForbidden, isNotFound };
 
 /**
  * Server state of the data source screens: the queries they read, how a
@@ -115,14 +116,4 @@ export function useSyncEnd(id: string | undefined, sync: SyncState | undefined):
       void endSourceTables(queryClient, id);
     }
   }, [id, sync, queryClient]);
-}
-
-/** Whether an error is the server's refusal because the person may not do this. */
-export function isForbidden(error: unknown): boolean {
-  return isNoviError(error) && error.code === "forbidden";
-}
-
-/** Whether an error says the thing asked for does not exist. */
-export function isNotFound(error: unknown): boolean {
-  return isNoviError(error) && error.code === "not-found";
 }

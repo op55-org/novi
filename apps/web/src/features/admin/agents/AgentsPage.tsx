@@ -11,7 +11,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
-import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
+import { apiKey, apiQuery, call, isForbidden, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
@@ -36,7 +36,6 @@ import {
 } from "../../../ui/index.ts";
 import { abilitiesOf, lastUseOf, limitsOf } from "../../account/Tokens.tsx";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { isForbidden } from "../people/data.ts";
 
 /**
  * Agents: whether they may connect, what their results may hold, their

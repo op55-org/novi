@@ -5,6 +5,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
+import { isForbidden } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -27,7 +28,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery, isForbidden } from "../people/data.ts";
+import { groupsQuery } from "../people/data.ts";
 import {
   changeMembers,
   groupMembersQuery,

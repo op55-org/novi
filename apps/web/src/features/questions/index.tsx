@@ -1,10 +1,10 @@
 import "./questions.css";
-import { isNoviError, type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
+import { type OwnedQuestion, QUERY_VERSION, questionRoutes } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { apiQuery, useMe } from "../../api/index.ts";
+import { apiQuery, isForbidden, isNotFound, useMe } from "../../api/index.ts";
 import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { t } from "../../i18n/index.ts";
@@ -146,9 +146,9 @@ export function SavedQuestionPage() {
     const error = question.error;
     return (
       <Page title={t("Question")} width="full">
-        {isNoviError(error) && error.code === "forbidden" ? (
+        {isForbidden(error) ? (
           <NoAccess what={t("this question")} headingLevel={1} />
-        ) : isNoviError(error) && error.code === "not-found" ? (
+        ) : isNotFound(error) ? (
           <EmptyState
             title={t("This question is not available")}
             description={t("It does not exist, or you do not have access to it.")}

@@ -1,5 +1,6 @@
 import {
   errorBodySchema,
+  isNoviError,
   type Json,
   NoviError,
   ResultAssembler,
@@ -96,6 +97,16 @@ export const UNREACHABLE = "unreachable";
 /** Whether an error says that Novi's server could not be reached at all. */
 export function isUnreachable(error: unknown): boolean {
   return error instanceof NoviError && error.details?.reason === UNREACHABLE;
+}
+
+/** Whether an error is the server's refusal because the person may not do this. */
+export function isForbidden(error: unknown): boolean {
+  return isNoviError(error) && error.code === "forbidden";
+}
+
+/** Whether an error says the thing asked for does not exist. */
+export function isNotFound(error: unknown): boolean {
+  return isNoviError(error) && error.code === "not-found";
 }
 
 const SAFE_METHODS = new Set(["GET", "HEAD"]);

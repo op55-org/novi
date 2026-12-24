@@ -3,7 +3,7 @@ import { isNoviError, type OneTimeLink, type UserDetail, userRoutes } from "@nov
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Search, UserPlus, X } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiQuery, call } from "../../../api/index.ts";
+import { apiQuery, call, isForbidden } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -28,7 +28,7 @@ import {
   TextField,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "./AdminScreen.tsx";
-import { groupsQuery, invalidatePeople, isForbidden, statusOf, usePeople } from "./data.ts";
+import { groupsQuery, invalidatePeople, statusOf, usePeople } from "./data.ts";
 import { GroupsField } from "./GroupsField.tsx";
 import { LinkView } from "./links.tsx";
 import { membershipsOf } from "./memberships.ts";

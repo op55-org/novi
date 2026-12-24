@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Plus, Settings2 } from "lucide-react";
 import { useState } from "react";
-import { call } from "../../../api/index.ts";
+import { call, isForbidden } from "../../../api/index.ts";
 import { useOneAtATime } from "../../../app/saving.tsx";
 import { joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -26,7 +26,6 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { isForbidden } from "../people/data.ts";
 import { invalidateSignIn, providersQuery, signInSettingsQuery } from "./data.ts";
 
 /** The sign-in providers, and whether single sign-on is required. */

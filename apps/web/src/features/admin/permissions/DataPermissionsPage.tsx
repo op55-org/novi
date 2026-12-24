@@ -22,7 +22,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Plus, UserSearch, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { apiQuery, call, useListParts, useTables } from "../../../api/index.ts";
+import { apiQuery, call, isForbidden, useListParts, useTables } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -44,7 +44,6 @@ import {
   useShownPart,
   useToast,
 } from "../../../ui/index.ts";
-import { isForbidden } from "../people/data.ts";
 import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
 import { DraftBar } from "./DraftBar.tsx";
 import {

@@ -2,6 +2,7 @@ import "./sign-in.css";
 import type { SignInProviderKind } from "@novi/core";
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
+import { isForbidden } from "../../../api/index.ts";
 import { t } from "../../../i18n/index.ts";
 import {
   ButtonLink,
@@ -16,7 +17,7 @@ import {
   useToast,
 } from "../../../ui/index.ts";
 import { AdminScreen } from "../people/AdminScreen.tsx";
-import { groupsQuery, isForbidden } from "../people/data.ts";
+import { groupsQuery } from "../people/data.ts";
 import { providerKindsQuery } from "./data.ts";
 import { ProviderForm } from "./ProviderForm.tsx";
 

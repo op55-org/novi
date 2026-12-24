@@ -1,4 +1,4 @@
-import { groupRoutes, isNoviError, type UserDetail, userRoutes } from "@novi/core";
+import { groupRoutes, type UserDetail, userRoutes } from "@novi/core";
 import type { QueryClient } from "@tanstack/react-query";
 
 import { apiKey, apiQuery, useListParts } from "../../../api/index.ts";
@@ -30,16 +30,6 @@ export function invalidatePeople(queryClient: QueryClient): Promise<void> {
       queryClient.invalidateQueries({ queryKey: apiKey(contract) }),
     ),
   ).then(() => undefined);
-}
-
-/** Whether an error is the server's refusal because the person may not do this. */
-export function isForbidden(error: unknown): boolean {
-  return isNoviError(error) && error.code === "forbidden";
-}
-
-/** Whether an error says the thing asked for does not exist. */
-export function isNotFound(error: unknown): boolean {
-  return isNoviError(error) && error.code === "not-found";
 }
 
 export function statusOf(user: Pick<UserDetail, "active" | "hasPassword" | "lastSignInAt">) {
