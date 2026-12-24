@@ -2,7 +2,7 @@ import type { ColumnInfo, Expr, Stage } from "@novi/core";
 import { call, col, custom, isNoviError, lit, metadataFrom } from "@novi/core";
 import { lex, resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
-import { compile, redshift, tryCompile } from "../src/index.ts";
+import { compile, raw, redshift, render, tryCompile } from "../src/index.ts";
 import { REDSHIFT } from "./engines/redshift.ts";
 import { type Engine, forEachEngine } from "./engines.ts";
 import { DATASOURCE, relations, schemaOf, tableQuery } from "./fixtures.ts";
@@ -179,6 +179,25 @@ describe("Redshift statements", () => {
     expect(where).toContain("CONVERT_TIMEZONE('UTC', CAST($");
     expect(where).not.toMatch(/CONVERT_TIMEZONE\(CAST/);
     expect(where).not.toContain("AT TIME ZONE");
+  });
+
+  it("read a zone's reading with the offsets a day before and a day after, from UTC only", () => {
+    const at = raw('t0."at"');
+    const zone = "CAST($1 AS VARCHAR(65535))";
+    const shown = (instant: string) => `CONVERT_TIMEZONE('UTC', ${zone}, ${instant})`;
+    /** The reading as an instant, by the offset its zone has `days` from it. */
+    const read = (days: number) => {
+      const near = `DATEADD('day', ${days}, t0."at")`;
+      return `DATEADD('second', CAST(- DATEDIFF('second', ${near}, ${shown(near)}) AS INTEGER), t0."at")`;
+    };
+    expect(render(redshift.time.fromLocal(at, NY), redshift)).toMatchObject({
+      text: `(CASE WHEN ${shown(read(-1))} <> t0."at" AND ${shown(read(1))} = t0."at" THEN ${read(1)} ELSE ${read(-1)} END)`,
+      params: [NY],
+    });
+    expect(render(redshift.time.shownLocal?.(at, NY) ?? at, redshift)).toMatchObject({
+      text: `(CASE WHEN ${shown(read(1))} = t0."at" THEN t0."at" ELSE ${shown(read(-1))} END)`,
+      params: [NY],
+    });
   });
 
   it("make conditions true or false for every row without IS TRUE", () => {
