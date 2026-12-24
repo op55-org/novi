@@ -53,13 +53,40 @@ interface Change {
   after: number;
 }
 
-/** The zone's changes from 1970 to 2040: its offset each day, and each change found to the millisecond. */
+/** The date of each UTC day from the one before 1970 to the one after 2040, as two digits. */
+const DATES: string[] = [];
+for (let day = FROM - DAY; day <= TO + DAY; day += DAY) {
+  DATES.push(String(new Date(day).getUTCDate()).padStart(2, "0"));
+}
+
+/**
+ * The zone's changes from 1970 to 2040: what its clock shows at each UTC
+ * midnight, and each change found to the millisecond between two that
+ * differ. One short text a day, its time and whether its date is that UTC
+ * day's or the one beside it, is another wherever the offset is another;
+ * `offset` read every day instead takes most of a minute over every zone.
+ */
 function changesOf(zone: string): Change[] {
+  const format = new Intl.DateTimeFormat("en-GB", {
+    timeZone: zone,
+    hourCycle: "h23",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
   const changes: Change[] = [];
-  let before = offset(FROM, zone);
-  for (let day = FROM + DAY; day <= TO; day += DAY) {
-    const after = offset(day, zone);
-    if (after === before) continue;
+  let shown = "";
+  for (let index = 1, day = FROM; day <= TO; index++, day += DAY) {
+    // "31, 19:00:00"
+    const text = format.format(day);
+    const beside = [0, 1, -1].find((days) => text.startsWith(`${DATES[index + days]}, `));
+    if (beside === undefined) throw new Error(`${zone} shows "${text}" on day ${DATES[index]}.`);
+    const now = `${text.slice(4)} ${beside}`;
+    const same = shown === "" || shown === now;
+    shown = now;
+    if (same) continue;
+    const before = offset(day - DAY, zone);
     let low = day - DAY;
     let high = day;
     while (high - low > 1) {
@@ -67,8 +94,7 @@ function changesOf(zone: string): Change[] {
       if (offset(middle, zone) === before) low = middle;
       else high = middle;
     }
-    changes.push({ at: high, before, after });
-    before = after;
+    changes.push({ at: high, before, after: offset(day, zone) });
   }
   return changes;
 }
@@ -172,6 +198,10 @@ describe("clock buckets in every zone the database has", () => {
     // What the walk met: buckets that come twice, and buckets whose first reading the clock skips.
     let split = 0;
     let skippedFirst = 0;
+    // Most changes are many zones' (Europe's since 1996 are some 40 zones'), and what a bucket
+    // is follows from the clock around its moments and its two edges: the same bucket under
+    // the same clock is asked about once.
+    const asked = new Set<string>();
     for (const zone of ZONES) {
       const found = changesOf(zone);
       changes += found.length;
@@ -210,6 +240,14 @@ describe("clock buckets in every zone the database has", () => {
           if (seen.split) split += 1;
           if (seen.first === undefined) continue;
           if (seen.first + offset(seen.first, zone) !== reading) skippedFirst += 1;
+          const next = label(reading + STEP[unit], unit, weekStart);
+          const moments = [seen.first, next, ...seen.instants];
+          const clock = found.filter((change) =>
+            moments.some((at) => Math.abs(change.at - at) <= 3 * DAY),
+          );
+          const question = JSON.stringify([unit, weekStart, reading, seen, clock]);
+          if (asked.has(question)) continue;
+          asked.add(question);
           for (const at of seen.instants) {
             const start = startOf(at, unit, zone, weekStart);
             if (start !== seen.first) {
