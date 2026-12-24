@@ -124,7 +124,8 @@ export interface Engine {
   denseRows(count: number): string;
   /**
    * A statement that returns the engine's own time limit for the statement
-   * running it, in milliseconds; or why there is none.
+   * running it, in milliseconds; or why there is none, or, for an engine
+   * that has one (`capabilities.limits.time`), why no statement can say it.
    */
   engineLimit: string | Lacking;
   /** The schema the fixture's tables are in; null where the engine has none. */
@@ -1388,11 +1389,13 @@ export function describeConformance(
     });
 
     it("sets the engine's own time limit a little above the run's, where it has one", async (context) => {
-      expect(!isLacking(engine.engineLimit)).toBe(engine.driver.capabilities.limits.time);
+      const { time } = engine.driver.capabilities.limits;
       if (isLacking(engine.engineLimit)) {
-        context.skip(engine.engineLimit.lacking);
+        if (!time) context.skip(engine.engineLimit.lacking);
+        await notObserved(context, "the engine's own time limit", engine.engineLimit);
         return;
       }
+      expect(time).toBe(true);
       const result = await rowsOf(await run(connection, engine.engineLimit, [], [], 10_000));
       const limit = Number(at(result.columns[0]?.data, 0));
       expect(limit).toBeGreaterThan(10_000);
