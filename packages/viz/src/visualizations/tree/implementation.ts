@@ -230,7 +230,13 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       context.width * (small ? 0.18 : 0.25),
     );
     const after = widest(branches.filter(isLeaf), context.width * (small ? 0.3 : 0.35));
-    const column = Math.max(0, context.width - before - after) / Math.max(1, columns - 1);
+    const steps = Math.max(1, columns - 1);
+    const column = Math.max(1, (context.width - before - after) / steps);
+    // As large as there is room for between two leaves. The plot reaches a
+    // point's radius past its first and last columns, which draws theirs whole.
+    const between = context.height / Math.max(1, leaves);
+    const largest = Math.max(3, Math.min(small ? 8 : 12, between * 0.7));
+    const edge = largest / column;
     const roomOf = (branch: Branch) =>
       (isLeaf(branch) ? after : branch.depth === 0 ? before : column * 0.8) - NAME_GAP;
 
@@ -280,9 +286,6 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       }
       return table(columns, { origin: drawn });
     };
-    // As large as there is room for between two leaves.
-    const between = context.height / Math.max(1, leaves);
-    const largest = Math.max(3, Math.min(small ? 8 : 12, between * 0.7));
     const names = (leaf: boolean) =>
       text(
         some((branch, row) => isLeaf(branch) === leaf && written[row] !== ""),
@@ -320,8 +323,8 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       ],
       scales: { color: scale },
       legend: false,
-      padding: { left: before, right: after, top: 8, bottom: 8 },
-      x: { show: false, grid: false, domain: [-0.02, Math.max(1, columns - 1) + 0.02] },
+      padding: { left: before - largest, right: after - largest, top: 8, bottom: 8 },
+      x: { show: false, grid: false, domain: [-edge, steps + edge] },
       y: { show: false, grid: false, domain: [-Math.max(1, leaves) + 0.5, 0.5] },
       marks: [
         segment(
@@ -345,8 +348,6 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
           color: TOP,
           legend: false,
           tooltip: { heading: [{ field: PATH }], content: [{ field: AMOUNT_TEXT }] },
-          // The first and last columns stand at the plot's edges.
-          clip: false,
         }),
         ...(named ? [names(true), names(false)] : []),
       ],
