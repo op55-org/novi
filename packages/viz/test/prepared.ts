@@ -3,6 +3,7 @@ import type { ChartDrawing, HercegTable } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { emptyHeld, fieldOf, heldText, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { dayOf } from "./days.ts";
 import { handed } from "./handed.ts";
 import { rowSum } from "./numbers.ts";
 
@@ -41,6 +42,7 @@ const CHANNELS = [
   "close",
   "color",
   "weight",
+  "date",
 ] as const;
 
 /** A value as a key: digits for a number, the text, `true` or `false`, or none. */
@@ -176,12 +178,19 @@ function markFaults(
       const measure = spec.type === "heatmap" ? fieldOf(spec, "color") : value;
       if (!measure) throw new Error("a sum needs a measure");
       const grouping = fields.filter((field) => field !== measure);
+      // A calendar's cell holds the rows of its day, whatever time each has.
+      const date = fieldOf(spec, "date");
+      const placeOf = (field: string, key: Key) =>
+        field === date && key !== NONE ? String(dayOf(Number(key), result.timeZone)) : key;
       const expected = Array.from({ length: result.rowCount }, (_, i) => i).filter((i) => {
         const one = Number(resultAt(measure, i));
         if (Math.abs(one) === Infinity) return false;
         if (["pie", "funnel", "treemap", "sunburst"].includes(String(spec.type)) && !(one >= 0))
           return false;
-        return grouping.every((field) => resultAt(field, i) === tableKey(table, field, row));
+        return grouping.every(
+          (field) =>
+            placeOf(field, resultAt(field, i)) === placeOf(field, tableKey(table, field, row)),
+        );
       });
       const finite = expected.map((row) => Number(resultAt(measure, row))).filter(Number.isFinite);
       const amount = Number(
@@ -216,9 +225,9 @@ function markFaults(
 /**
  * Faults of how a mark that draws one place of several rows combines
  * them (a radar's spoke of a series, a heatmap's cell; Herceg's `reduce`,
- * the last by default): a measure that adds up is shown as its rows' sum,
- * and of any other only the last is drawn, the rest left out and counted
- * (`account`).
+ * the last by default; a calendar's cell is a day): a measure that adds
+ * up is shown as its rows' sum, and of any other only the last is drawn,
+ * the rest left out and counted (`account`).
  */
 function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string[] {
   const type = String(spec.type);
@@ -226,7 +235,7 @@ function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string
     type === "radar"
       ? [fieldOf(spec, "category"), fieldOf(spec, "series")]
       : type === "heatmap"
-        ? [fieldOf(spec, "x"), fieldOf(spec, "y")]
+        ? [fieldOf(spec, "x"), fieldOf(spec, "y"), fieldOf(spec, "date")]
         : undefined;
   const value = fieldOf(spec, type === "heatmap" ? "color" : "value");
   if (places === undefined || value === undefined) return [];
@@ -235,10 +244,17 @@ function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string
   );
   const column = result.columns.find((one) => one.name === value);
   if (column === undefined || !addsUp(column)) return [];
+  const date = fieldOf(spec, "date");
   const seen = new Set<string>();
   let shared = 0;
   for (let row = 0; row < table.length; row++) {
-    const key = JSON.stringify(fields.map((field) => tableKey(table, field, row)));
+    const key = JSON.stringify(
+      fields.map((field) =>
+        field === date
+          ? dayOf(table.numbers(field)[row] ?? Number.NaN, result.timeZone)
+          : tableKey(table, field, row),
+      ),
+    );
     if (seen.has(key)) shared++;
     seen.add(key);
   }

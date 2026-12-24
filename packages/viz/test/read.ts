@@ -112,6 +112,7 @@ import { declared, writeCell } from "./written.ts";
  * | Heatmaps of up to 4,096 cells | Each cell in the bands its axes name for its row's places, a band in size, in the color its value takes on the legend's scale, whose ends are the values' lowest and highest |
  * | Candles, price bars | Each candle in time order: its reach the low and the high, its level edges (a body's top and bottom, a bar's ticks) the open and the close |
  * | Waterfalls | Each step's body, left to right, from the total before it to the total after it, by the suite's own running total along the result's rows |
+ * | Segments | Each row's bar level, in the band of the line it is on, from its first time or number to its second as the mark holds them, as thick as the mark asks, in its series' color; no two on one line over each other |
  * | Tiles | The number, the period compared, and a trend's line as a line |
  * | Tables, pivots | Each cell's text, as the result's value written |
  */
@@ -139,6 +140,7 @@ export const MARK_KINDS: Readonly<Record<string, true | string>> = {
   gauge: true,
   candlestick: true,
   waterfall: true,
+  segment: true,
   boxplot:
     "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
@@ -182,9 +184,20 @@ function positionPixels(
   fields: readonly string[],
   along: "x" | "y",
 ): number[] | undefined {
-  const values = [
-    ...new Set(fields.flatMap((field) => [...numbersOf(result, field)].filter(Number.isFinite))),
-  ].sort((a, b) => a - b);
+  return pixelsOf(
+    options,
+    fields.flatMap((field) => [...numbersOf(result, field)]),
+    along,
+  );
+}
+
+/** Where some values along a number or time axis stand, in ascending order, each value once (`positionPixels`). */
+function pixelsOf(
+  options: ChartConfig,
+  places: readonly number[],
+  along: "x" | "y",
+): number[] | undefined {
+  const values = [...new Set(places.filter(Number.isFinite))].sort((a, b) => a - b);
   if (values.length === 0) return undefined;
   const rules = values.map((value) =>
     rule(
@@ -498,7 +511,11 @@ function chartFaults(
   const gauges = of("gauge");
   if (gauges.length > 0) faults.push(...gaugeFaults(read, gauges, result));
   const heatmaps = of("heatmap");
-  if (heatmaps.length > 0) faults.push(...cellFaults(read, heatmaps, result, naming));
+  if (heatmaps.length > 0) {
+    faults.push(...cellFaults(read, heatmaps, result, naming, drawing.issues));
+  }
+  const segments = of("segment");
+  if (segments.length > 0) faults.push(...segmentFaults(read, segments, options));
   const candles = of("candlestick");
   if (candles.length > 0) faults.push(...candleFaults(read, candles, result));
   const waterfalls = of("waterfall");
@@ -1576,6 +1593,107 @@ function candleFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
       if (!fits) wrong++;
     });
     if (wrong > 0) faults.push(`${wrong} candles are not drawn at their four prices`);
+  }
+  return faults;
+}
+
+// Segments.
+
+/**
+ * Faults of level segments (a timeline's bars), against the table Herceg
+ * was handed: `prepared.ts` holds its columns of the result to the result,
+ * and what a visualization works out itself (the line a bar stands on,
+ * where an end not known is drawn) is its own tests'. Each row whose ends
+ * are both finite has its box.
+ */
+function segmentFaults(
+  read: DrawingRead,
+  marks: readonly DataMark[],
+  options: ChartConfig,
+): string[] {
+  const plot = read.plots[0];
+  if (plot === undefined) return [];
+  const faults: string[] = [];
+  const { map } = colorScaleOf(options);
+  for (const { spec, table } of marks) {
+    const [from, to] = fieldsOf(spec, "x");
+    const line = fieldOf(spec, "y");
+    const series = seriesField(spec);
+    if (from === undefined || to === undefined || line === undefined) {
+      faults.push(`${String(spec.id)} is drawn in a way the suite cannot read`);
+      continue;
+    }
+    const starts = table.numbers(from);
+    const ends = table.numbers(to);
+    const rows = Array.from({ length: table.length }, (_, row) => row).filter(
+      (row) => Number.isFinite(starts[row]) && Number.isFinite(ends[row]),
+    );
+    if (rows.length === 0) continue;
+    const values = [...new Set(rows.flatMap((row) => [starts[row] ?? 0, ends[row] ?? 0]))].sort(
+      (a, b) => a - b,
+    );
+    const pixels = pixelsOf(options, values, "x");
+    if (pixels === undefined) {
+      faults.push(`where the ends of ${String(spec.id)} stand cannot be read`);
+      continue;
+    }
+    const at = new Map(values.map((value, index) => [value, pixels[index] ?? 0]));
+    // Bands run down in the axis' order, a fifth of a step before, between,
+    // and after them (Herceg's guide "Axes and legends", `padding`).
+    const { y } = options;
+    const domain = y !== undefined && "domain" in y && Array.isArray(y.domain) ? y.domain : [];
+    const lines = domain.map(String);
+    const step = (plot.y1 - plot.y0) / (lines.length + 0.2);
+    const boxes = read.boxes.filter((box) => beyond(box, plot) < 1);
+    const taken = new Set<Box>();
+    const onLine = new Map<string, Rect[]>();
+    const thickness = typeof spec.width === "number" ? spec.width : undefined;
+    let lost = 0;
+    let recolored = 0;
+    for (const row of rows) {
+      const key = String(table.value(line, row));
+      const middle = plot.y0 + (lines.indexOf(key) + 0.6) * step;
+      const x0 = at.get(starts[row] ?? 0) ?? 0;
+      const x1 = at.get(ends[row] ?? 0) ?? 0;
+      const color =
+        typeof spec.color === "string"
+          ? spec.color.toLowerCase()
+          : series === undefined
+            ? undefined
+            : map.get(String(table.value(series, row)));
+      const own = boxes.filter(
+        (box) =>
+          !taken.has(box) &&
+          Math.abs(box.x0 - x0) <= ROUNDING &&
+          Math.abs(box.x1 - x1) <= ROUNDING &&
+          Math.abs((box.y0 + box.y1) / 2 - middle) <= 1 &&
+          (thickness === undefined || Math.abs(box.y1 - box.y0 - thickness) <= ROUNDING),
+      );
+      const box = own.find((one) => one.fill.toLowerCase() === color) ?? own[0];
+      if (box === undefined) {
+        lost++;
+        continue;
+      }
+      taken.add(box);
+      if (color !== undefined && box.fill.toLowerCase() !== color) recolored++;
+      onLine.set(key, [...(onLine.get(key) ?? []), box]);
+    }
+    if (lost > 0) faults.push(`${lost} rows have no bar from their start to their end`);
+    if (boxes.length > taken.size) {
+      faults.push(`${boxes.length - taken.size} bars are drawn that stand for no row`);
+    }
+    if (recolored > 0) {
+      faults.push(`${recolored} rows' bars are drawn in another color than their series'`);
+    }
+    let covering = 0;
+    for (const own of onLine.values()) {
+      own.sort((a, b) => a.x0 - b.x0);
+      covering += own.filter((box, index) => {
+        const next = own[index + 1];
+        return next !== undefined && next.x0 < box.x1 - ROUNDING;
+      }).length;
+    }
+    if (covering > 0) faults.push(`${covering} bars are drawn over another on their line`);
   }
   return faults;
 }

@@ -5,6 +5,7 @@ import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { dayOf } from "./days.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
@@ -19,6 +20,8 @@ import {
   waterfallRoles,
 } from "./placed.ts";
 import { channelFields } from "./prepared.ts";
+import { tooltipFields } from "./roles.ts";
+import { writeInstant } from "./written.ts";
 
 /**
  * The words a chart writes of its values and categories, read from what
@@ -359,6 +362,12 @@ export function markTextFaults(
         write(measure, partTotals(result, field, measure));
       }
     }
+    // A name a mark's own tooltip gives its items may be written on them.
+    for (const field of tooltipFields(spec)) {
+      const column = columnNamed(result.columns, field);
+      if (column === undefined || column.role !== "dimension") continue;
+      for (const key of keysInOrder(result, field)) allowedNames.add(naming.value(field, key));
+    }
     if (type === "gauge") {
       for (const end of [spec.min, spec.max]) if (typeof end === "number") amounts.push(end);
     }
@@ -372,6 +381,7 @@ export function markTextFaults(
   const left = [...amounts];
   for (const writing of onMarks(read)) {
     // A text of parts ("9,412 · 100%"), each a name, a number, or a name and its number.
+    if (allowedNames.has(writing.text)) continue;
     const parts = writing.text
       .replace(/(^| )≈(?=\d)/g, "$1")
       .split(" · ")
@@ -490,7 +500,9 @@ const MOST_TITLES = /at most \d+ items/;
  * sum of its rows where they are summed, else its last), under its row's
  * name, headed by its column's. A sector or a stage: the sum of its rows,
  * under its name, headed by the measure's ("Other" for the rows a pie
- * gathers), a sector's share after it. Marks of other kinds take Herceg's
+ * gathers), a sector's share after it. A calendar's cell says its measure,
+ * headed by its day. A segment says what its own words name of its row
+ * (`segmentTitleFaults`). Marks of other kinds take Herceg's
  * own tooltips, of their table's fields as the field rules write them: one
  * given words of its own fails, since they cannot be read. A chart of more
  * items than Herceg titles in one SVG has none read. `tooltips` are what
@@ -508,6 +520,13 @@ export function tooltipFaults(
   const titled = marks.filter(
     ({ spec }) => TITLED.has(String(spec.type)) && spec.type !== "waterfall",
   );
+  const segments = marks.filter(({ spec }) => spec.type === "segment");
+  if (segments.length > 0 && segments.length === marks.length) {
+    if ("fault" in tooltips) return [tooltips.fault];
+    return tooltips.titles === undefined
+      ? []
+      : segmentTitleFaults(segments, result, naming, tooltips.titles);
+  }
   // Marks whose words the suite has no model of, in a chart of only such:
   // their titles are read for the numbers they write.
   const others = marks.filter(({ spec }) => !TITLED.has(String(spec.type)));
@@ -652,6 +671,79 @@ export function tooltipFaults(
     faults.push(`${strays} tooltips say what no row is (“${first}”)`);
   }
   return faults;
+}
+
+/** How far Herceg writes an instant given no format: as far as the time axis resolves it. */
+const PRECISIONS = ["day", "minute", "second", "millisecond"] as const;
+type Precision = (typeof PRECISIONS)[number];
+
+/** An instant to a precision, on a zone's clock: "Jan 5, 2026", "Jan 5, 2026, 09:00", and on. */
+function instantTo(precision: Precision, epochMs: number, timeZone: string): string {
+  const day = writeInstant(epochMs, { time: "%b %-d, %Y" }, timeZone);
+  if (precision === "day") return day;
+  const minute = `${day}, ${writeInstant(epochMs, { time: "%H:%M" }, timeZone)}`;
+  if (precision === "minute") return minute;
+  const whole = Math.floor(epochMs / 1000);
+  const two = (value: number, digits = 2) => String(value).padStart(digits, "0");
+  const second = `${minute}:${two(((whole % 60) + 60) % 60)}`;
+  return precision === "second" ? second : `${second}.${two(epochMs - whole * 1000, 3)}`;
+}
+
+/**
+ * Faults of the titles of segments, whose tooltips name fields of their
+ * rows: a line of one field's value, then each other field under its name
+ * ("Checkout, Starts on: Mar 9, 2026, Ends on: –"), as their columns write
+ * them. Each title is one row's.
+ */
+function segmentTitleFaults(
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  titles: readonly string[],
+): string[] {
+  // Each row by its words, once for each way its times may be written.
+  const expected = new Map<string, number[]>();
+  for (const { spec } of marks) {
+    const [head, ...fields] = tooltipFields(spec);
+    if (head === undefined) return [`${String(spec.id)} names none of its rows in its tooltips`];
+    const text = (field: string, row: number, precision: Precision) => {
+      const value = rowValue(result, field, row);
+      const none = value === null || (typeof value === "number" && !Number.isFinite(value));
+      const written = naming.value(field, keyOf(value), field === seriesField(spec));
+      const column = columnNamed(result.columns, field);
+      if (column?.encoding !== "epoch-ms") return written;
+      // A time with none is written as a cell with none is, unless its column says how.
+      if (none) return written === "(empty)" ? "–" : written;
+      return written === writeInstant(Number(value), undefined, result.timeZone)
+        ? instantTo(precision, Number(value), result.timeZone)
+        : written;
+    };
+    for (let row = 0; row < result.rowCount; row++) {
+      for (const precision of PRECISIONS) {
+        const words = [
+          text(head, row, precision),
+          ...fields.map(
+            (field) => `${naming.measure(field, false)}: ${text(field, row, precision)}`,
+          ),
+        ].join(", ");
+        const own = expected.get(words) ?? [];
+        if (!own.includes(row)) expected.set(words, [...own, row]);
+      }
+    }
+  }
+  const taken = new Set<number>();
+  let strays = 0;
+  let first: string | undefined;
+  for (const title of titles) {
+    const words = title.replaceAll("\n", ", ");
+    const row = expected.get(words)?.find((one) => !taken.has(one));
+    if (row !== undefined) taken.add(row);
+    else {
+      strays++;
+      first ??= words;
+    }
+  }
+  return strays > 0 ? [`${strays} tooltips say what no row is (“${first}”)`] : [];
 }
 
 /**
@@ -1094,6 +1186,8 @@ function partRows(
   naming: Naming,
 ): { label: string; value: string; place: string | undefined }[] {
   const heatmap = spec.type === "heatmap";
+  const date = heatmap ? fieldOf(spec, "date") : undefined;
+  if (date !== undefined) return dayRows(spec, date, result, naming);
   const value = heatmap ? fieldOf(spec, "color") : fieldOf(spec, "value");
   const name = heatmap ? fieldOf(spec, "y") : fieldOf(spec, "category");
   const head = heatmap ? fieldOf(spec, "x") : undefined;
@@ -1139,6 +1233,55 @@ function partRows(
         )
       : naming.written(value, part.values.at(-1) ?? 0),
     place: part.head ?? naming.measure(value, false),
+  }));
+}
+
+/**
+ * What a calendar's cells say: each day that holds a value, headed by the
+ * day as its column writes it, or as a day where the column holds finer
+ * times, and its measure's name and value (the sum of the day's rows where
+ * it adds up, else the last).
+ */
+function dayRows(
+  spec: Spec,
+  date: string,
+  result: ResultSet,
+  naming: Naming,
+): { label: string; value: string; place: string | undefined }[] {
+  const measure = fieldOf(spec, "color");
+  const time = columnNamed(result.columns, date);
+  const column = measure === undefined ? undefined : columnNamed(result.columns, measure);
+  if (measure === undefined || time === undefined || column === undefined) return [];
+  const whole = time.unit === "day" || (time.unit === undefined && time.baseType === "date");
+  const days = new Map<number, { place: string; rows: number[]; values: number[] }>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const at = rowValue(result, date, row);
+    const value = rowValue(result, measure, row);
+    if (typeof at !== "number" || !Number.isFinite(at)) continue;
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    const day = dayOf(at, result.timeZone);
+    const own = days.get(day) ?? {
+      place: whole
+        ? naming.value(date, keyOf(at))
+        : writeInstant(at, { time: "%b %-d, %Y" }, result.timeZone),
+      rows: [],
+      values: [],
+    };
+    own.rows.push(row);
+    own.values.push(value);
+    days.set(day, own);
+  }
+  const summed = addsUp(column);
+  return [...days.values()].map(({ place, rows, values }) => ({
+    label: naming.measure(measure, false),
+    value:
+      summed && rows.length > 1
+        ? naming.amount(
+            measure,
+            rowSum(result, measure, rows) ?? values.reduce((sum, one) => sum + one, 0),
+          )
+        : naming.written(measure, values.at(-1) ?? 0),
+    place,
   }));
 }
 

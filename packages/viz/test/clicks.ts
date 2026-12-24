@@ -21,6 +21,7 @@ import {
 } from "../src/index.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
+import { dayOf } from "./days.ts";
 import type { Rect } from "./drawn.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
@@ -137,7 +138,7 @@ export function chartClickFaults(
     const index = drawing.options.marks.findIndex(
       (one) => (one as { spec?: { id?: unknown } }).spec?.id === id,
     );
-    const items = itemsOf(mark);
+    const items = itemsOf(mark, result.timeZone);
     if (listed !== undefined && !unlisted.has(id)) {
       const own = listed.items.filter((item) => item.markId === id && item.rowTable === "data");
       // Bins Herceg made: the rows each interval its keys name holds.
@@ -511,7 +512,7 @@ export function tileClickFaults(drawing: TileDrawing, result: ResultSet): string
  * made: undefined for a mark whose items the suite cannot make (a
  * histogram of bins Herceg chooses).
  */
-function itemsOf({ spec, table }: DataMark): Item[] | undefined {
+function itemsOf({ spec, table }: DataMark, timeZone: string): Item[] | undefined {
   const own = (field: string | undefined): field is string =>
     field !== undefined && has(table, field);
   const series = seriesField(spec);
@@ -595,11 +596,30 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
       return sized(by([fieldOf(spec, "category")]));
     case "heatmap": {
       const color = fieldOf(spec, "color");
+      const drawn = (row: number) => !own(color) || finite(table, color, row);
+      const date = fieldOf(spec, "date");
+      if (own(date)) {
+        // A calendar's cell is a day of the chart's zone, which carries no
+        // groups (the guide, "Interaction"), only its rows.
+        const times = table.numbers(date);
+        const days = new Map<number, number[]>();
+        for (let row = 0; row < table.length; row++) {
+          if (!drawn(row) || !finite(table, date, row)) continue;
+          const day = dayOf(times[row] ?? Number.NaN, timeZone);
+          days.set(day, [...(days.get(day) ?? []), row]);
+        }
+        return [...days.values()].map((positions) => ({
+          fields: [date],
+          positions,
+          groups: [],
+          row: positions.length === 1 ? positions[0] : undefined,
+        }));
+      }
       return groupedItems(
         table,
         [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own),
         {},
-        (row) => !own(color) || finite(table, color, row),
+        drawn,
       );
     }
     case "boxplot": {
@@ -779,15 +799,25 @@ function heldRows(
     (field) =>
       !info.members || result.columns.find((column) => column.name === field)?.role === "dimension",
   );
+  // A calendar's sum of a day's rows holds the day, not any row's time.
+  const date = info.members ? fieldOf(spec, "date") : undefined;
+  const placeOf = (field: string, key: string) =>
+    field === date && key !== NONE ? String(dayOf(Number(key), result.timeZone)) : key;
   const index = new Map<string, number[]>();
   for (let row = 0; row < result.rowCount; row++) {
-    const key = JSON.stringify(shared.map((field) => resultKey(valueIn(result, field, row))));
+    const key = JSON.stringify(
+      shared.map((field) => placeOf(field, resultKey(valueIn(result, field, row)))),
+    );
     index.set(key, [...(index.get(key) ?? []), row]);
   }
   const rows = (position: number) =>
     info.filled?.[position] === 1
       ? []
-      : (index.get(JSON.stringify(shared.map((field) => tableKey(table, field, position)))) ?? []);
+      : (index.get(
+          JSON.stringify(
+            shared.map((field) => placeOf(field, tableKey(table, field, position))),
+          ),
+        ) ?? []);
   // The rows drawn of each value field a mark draws apart, or of all.
   const drawn = new Map<string | undefined, Set<number>>();
   const x = fieldOf(spec, "x");

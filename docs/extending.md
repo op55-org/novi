@@ -543,7 +543,10 @@ over each variation; one still left fails, naming it.
 - reads the columns its settings choose (`test/roles.ts`): which column
   each picker holds is worked out by the suite from the result and the
   stored settings, by the panel's own filters; a mark that reads a column
-  no setting chose fails, as does a choice nothing reads;
+  no setting chose fails, as does a choice nothing reads. Where a chart
+  places its marks by fields of its own (a timeline's bars, on the lines
+  of their lanes), the columns those fields are labelled as count as
+  read, and so do those its tooltip names the mark by;
 - draws what the numbers are (`test/read.ts`): each mark is read back
   from the SVG Herceg draws (`test/drawn.ts`) and compared, row by row,
   with the result's own values. Each value not counted as left out has
@@ -567,8 +570,8 @@ over each variation; one still left fails, naming it.
   falling, as set), legend entries, a pie's and a funnel's labels, a
   tile's number, and every tooltip Herceg writes as a title (up to the
   5,000 it writes in one SVG): those of bars, lines, points, areas,
-  heatmap cells, sectors, funnel stages, and waterfall steps word for
-  word, each held to the result through the column's display, and any
+  heatmap cells, a calendar's days, segments, sectors, funnel stages, and
+  waterfall steps word for word, each held to the result through the column's display, and any
   other chart's for the numbers they write, each one its rows say (a
   value, a group's total, a share, a scale's ends that hold what is
   drawn, or what Herceg reckons of rows within their extent); its text alternative writes a bar's, a line's, an
@@ -619,8 +622,9 @@ For all that, a definition declares:
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, candles, waterfalls, and heatmaps
-of up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
+funnels, treemaps, sunbursts, gauges, candles, waterfalls, level segments
+from one time to another, and heatmaps and calendars of up to 4,096
+cells, and tiles, tables, and pivots. What it knows of a
 kind of Herceg mark is registered once, in `MARK_KINDS`
 (`test/read.ts`): read, or why not (a box plot's quartiles need
 Herceg's method; a Sankey's flows, a radar's spokes, and a map's

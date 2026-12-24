@@ -150,6 +150,7 @@ export function crossBases(): { name: string; result: ResultSet }[] {
       })),
     ),
     placed(),
+    ...spans().slice(0, 1),
   ];
 }
 
@@ -304,7 +305,107 @@ export function crossResults(): { name: string; result: ResultSet }[] {
       });
       return out;
     }),
-  ).concat(placed(), hardResults());
+  ).concat(placed(), spans(), hardResults());
+}
+
+/**
+ * Rows from a start to an end, in teams and states: what a timeline's
+ * pickers can choose among. Some overlap in their team, two touch, and one
+ * is a moment; then with what can go wrong (a row with no start, two with
+ * no end, one that ends before it starts, no team, no state); more teams
+ * than have room; the first and last time of each team; and days in New
+ * York across its clock change, each end the whole of its day.
+ */
+function spans(): { name: string; result: ResultSet }[] {
+  const team = GROUPINGS.name.spec;
+  const at = (day: number, hour = 0) => Date.UTC(2026, 0, day, hour);
+  const column = (name: string, displayName: string, own: Partial<ColumnSpec> = {}): ColumnSpec => ({
+    name,
+    displayName,
+    baseType: "datetime",
+    kind: "raw",
+    ...own,
+  });
+  const task: ColumnSpec = { name: "task", displayName: "Task", baseType: "string", kind: "raw" };
+  const state: ColumnSpec = { name: "state", displayName: "State", baseType: "string" };
+  const specs = [
+    task,
+    team,
+    state,
+    column("started_at", "Started at"),
+    column("ended_at", "Ended at"),
+  ];
+  const rows: Value[][] = [
+    ["Plan", "A", "Done", at(5, 9), at(9, 17)],
+    ["Draft", "A", "Done", at(8), at(14, 12)],
+    ["Check", "A", "Late", at(14, 12), at(20)],
+    ["Build", "B", "Done", at(6), at(19)],
+    ["Try", "B", "Late", at(12), at(12)],
+    ["Ship", "C", "Late", at(19), at(21)],
+  ];
+  // Midnights in New York, whose clocks go forward on March 8, 2026.
+  const day = (date: number) => Date.UTC(2026, 2, date, date > 8 ? 4 : 5);
+  return [
+    { name: "tasks from a start to an end", result: makeResult(specs, rows) },
+    {
+      name: "tasks from a start to an end, with what can go wrong",
+      result: makeResult(specs, [
+        ...rows,
+        ["Repair", "B", "Late", at(10), null],
+        ["Return", "C", null, null, at(12)],
+        ["Survey", null, "Done", at(7), at(11)],
+        ["Undo", "A", "Done", at(18), at(10)],
+        ["Wait", "C", "Late", at(21), null],
+      ]),
+    },
+    {
+      name: "tasks from a start to an end, of 90 teams",
+      result: makeResult(
+        specs,
+        Array.from({ length: 100 }, (_, index) => [
+          `Task ${index + 1}`,
+          `Team ${(index % 90) + 1}`,
+          index % 3 === 0 ? "Late" : "Done",
+          at(1 + (index % 20)),
+          at(3 + (index % 23)),
+        ]),
+      ),
+    },
+    {
+      name: "the first and last time of each team",
+      result: makeResult(
+        [
+          team,
+          column("min_at", "Min of At", { kind: "aggregation", role: "measure" }),
+          column("max_at", "Max of At", { kind: "aggregation", role: "measure" }),
+        ],
+        [
+          ["A", at(2), at(9)],
+          ["B", at(4), at(4)],
+          ["C", at(1), at(30)],
+        ],
+      ),
+    },
+    {
+      name: "tasks of whole days across New York's clock change",
+      result: makeResult(
+        [
+          task,
+          team,
+          column("starts_on", "Starts on", { baseType: "date" }),
+          column("ends_on", "Ends on", { baseType: "date" }),
+        ],
+        [
+          ["Plan", "A", day(6), day(8)],
+          ["Draft", "A", day(9), day(9)],
+          ["Build", "B", day(7), day(12)],
+        ],
+        { timeZone: "America/New_York" },
+      ),
+    },
+    { name: "tasks from a start to an end, no rows", result: makeResult(specs, []) },
+    { name: "tasks from a start to an end, one row", result: makeResult(specs, rows.slice(4, 5)) },
+  ];
 }
 
 /**
