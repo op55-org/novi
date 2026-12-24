@@ -1,6 +1,7 @@
 import { CompletionContext } from "@codemirror/autocomplete";
 import { EditorState } from "@codemirror/state";
 import { metadataRoutes, type TableMetadata } from "@novi/core";
+import { waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   apiQuery,
@@ -96,11 +97,11 @@ describe("the page's cache of tables", () => {
     const client = createQueryClient();
     const leaving = new AbortController();
     const read = fetchTables(client, [at(DATASOURCE, "orders")], leaving.signal);
-    await vi.waitFor(() => expect(held.count()).toBe(1));
+    await waitFor(() => expect(held.count()).toBe(1));
     leaving.abort();
     await expect(read).rejects.toBeDefined();
     // The request was stopped: it no longer waits for its answer.
-    await vi.waitFor(() => expect(held.count()).toBe(0));
+    await waitFor(() => expect(held.count()).toBe(0));
     held.end();
     expect(client.getQueryData(tableKey(at(DATASOURCE, "orders")))).toBeUndefined();
   });
@@ -112,7 +113,7 @@ describe("the page's cache of tables", () => {
     const leaving = new AbortController();
     const first = fetchTables(client, [at(DATASOURCE, "orders")], leaving.signal);
     const second = fetchTables(client, [at(DATASOURCE, "orders")]);
-    await vi.waitFor(() => expect(held.count()).toBe(1));
+    await waitFor(() => expect(held.count()).toBe(1));
     leaving.abort();
     await expect(first).rejects.toBeDefined();
     expect(held.count()).toBe(1);
@@ -167,7 +168,7 @@ describe.each(["before", "after"])("a read answered %s a save", (order) => {
           ? client.fetchQuery(opened)
           : fetchTables(client, [address])
     ).catch(() => undefined);
-    await vi.waitFor(() => expect(held.count()).toBe(1));
+    await waitFor(() => expect(held.count()).toBe(1));
     if (order === "before") {
       held.end();
       await read;
@@ -252,7 +253,7 @@ it.each([
     older === "id" ? /\/tables\// : /table-list$|fields$/,
   );
   const pending = read[older]().catch(() => undefined);
-  await vi.waitFor(() => expect(held.count()).toBe(1));
+  await waitFor(() => expect(held.count()).toBe(1));
   wire.failWhile("GET", /./, () => refuse(404, "not-found", "No longer available."));
   wire.failWhile("POST", /fields$/, () => ok({ tables: [] }));
   if (newer === "id") expect(await read.id()).toBeNull();

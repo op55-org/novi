@@ -6,6 +6,7 @@ import {
   type RunEvent,
   searchRoutes,
 } from "@novi/core";
+import { waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { createApiClient, isUnreachable, type RunStreamEvent } from "../src/api/client.ts";
 
@@ -475,7 +476,7 @@ describe("a file", () => {
     const client = createApiClient({ fetch });
     const file = client.file("/api/v1/queries/download", { format: "csv" }, "text/csv");
     file.catch(() => undefined);
-    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    await waitFor(() => expect(calls).toHaveLength(1));
     client.endRequests();
     // The request was told to stop; a server that answers anyway is not listened to.
     expect(calls[0]?.init.signal?.aborted).toBe(true);

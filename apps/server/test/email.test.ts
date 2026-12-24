@@ -9,6 +9,7 @@ import { emailMessage } from "../src/channels/email-message.ts";
 import { channelConfigs } from "../src/db/schema.ts";
 import { createTestServer } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { waitFor } from "./support/waiting.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "novi-cert-"));
 const key = join(folder, "key"),
@@ -327,7 +328,7 @@ it("bounds an unfinished greeting and closes the socket", async () => {
         new AbortController().signal,
       ),
     ).rejects.toThrow();
-    await expect.poll(() => relay.open).toBe(0);
+    await waitFor(() => relay.open === 0, "the end of the connection");
     expect(relay.flooded).toBeLessThan(8 * 1024 * 1024);
   } finally {
     relay.close();
@@ -335,9 +336,10 @@ it("bounds an unfinished greeting and closes the socket", async () => {
 });
 
 it("allows progress past one silence interval", async () => {
-  const relay = await smtpServer({ delayMs: 120 });
+  // Six answers and more, each well within the interval and together past it.
+  const relay = await smtpServer({ delayMs: 300 });
   try {
-    await email({ allowedHosts: [], timeoutMs: 450 }).send(
+    await email({ allowedHosts: [], timeoutMs: 1_500 }).send(
       { ...settings, port: relay.port },
       to,
       message,
@@ -359,10 +361,10 @@ it("closes a conversation stopped during DATA", async () => {
       message,
       controller.signal,
     );
-    await expect.poll(() => relay.commands.includes("DATA")).toBe(true);
+    await waitFor(() => relay.commands.includes("DATA"), "the conversation's DATA");
     controller.abort();
     await expect(sent).rejects.toThrow();
-    await expect.poll(() => relay.open).toBe(0);
+    await waitFor(() => relay.open === 0, "the end of the connection");
   } finally {
     relay.close();
   }

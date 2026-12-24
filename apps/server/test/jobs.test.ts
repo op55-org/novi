@@ -455,7 +455,7 @@ it("a kind with its own limit runs beside the default queue and leaves its other
   const running = q.runDue();
   try {
     await held.started;
-    await expect.poll(() => other, { timeout: 1500 }).toBe(true);
+    await waitFor(() => other, "the other kind's job");
     expect(peak).toBe(1);
   } finally {
     held.release();
