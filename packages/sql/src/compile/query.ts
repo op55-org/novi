@@ -26,7 +26,14 @@ import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
-import { bounded, type ColumnReader, ExprCompiler, Statement, storedColumn } from "./expr.ts";
+import {
+  bounded,
+  type ColumnReader,
+  ExprCompiler,
+  Statement,
+  storedColumn,
+  storedPresence,
+} from "./expr.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
 import {
@@ -672,7 +679,13 @@ export class QueryCompiler {
         storage,
         column: reference,
         present: this.statement.dialect.time.ordered.has(storage)
-          ? this.statement.present(reference, info, "reference")
+          ? storedPresence(
+              this.statement.dialect,
+              this.statement.settings,
+              reference,
+              info,
+              "reference",
+            )
           : undefined,
       },
       databaseType,

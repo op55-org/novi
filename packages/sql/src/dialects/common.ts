@@ -13,6 +13,7 @@ export const calendarPresent: NonNullable<Dialect["keyPresent"]> = (value, field
   const base = field.baseType,
     storage = field.temporalStorage;
   if (base !== "date" && base !== "datetime") return;
+  if (storage === "epoch-ms" || storage === "epoch-seconds" || storage === "iso-text") return;
   const local =
     storage === "local" ||
     (!storage && !/timestamptz|with time zone/i.test(field.databaseType ?? ""));

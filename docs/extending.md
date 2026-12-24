@@ -1130,6 +1130,11 @@ covers. What most often needs care:
   ranges of the stored column), truncation and arithmetic in a zone, and
   `instantAs` when a column of a type without a zone holds instants and an
   instant must be bound as its reading to compare with it as stored.
+  Opt into `time.readableWithinCalendar` only if every ordered storage
+  reads every value between two bounds in years 1 through 9999.
+  Open ranges still check whether the reader can display the value.
+  The shared tests allow the declared presence checks beside the bounds
+  and require the bounds themselves to compare the bare column.
 - **Columns of SQL questions** (`nativeColumns`). Set `reference` to
   `qualified` when the engine reads the table alias and quoted column
   separately. Use `unqualified` when the engine reads a qualification

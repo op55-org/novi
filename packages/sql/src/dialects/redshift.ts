@@ -524,6 +524,7 @@ export const redshift: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Every TIMESTAMP and TIMESTAMPTZ holds microseconds.
     finerThanMilliseconds: () => true,
     storedInstant: null,

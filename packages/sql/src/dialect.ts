@@ -396,6 +396,9 @@ export interface TimeDialect {
    * before they are compared.
    */
   ordered: ReadonlySet<TemporalStorage>;
+  /** All ordered storage kinds are readable between two bounds within
+   * years 1–9999. A dynamic storage class may need checking even there. */
+  readableWithinCalendar?: true;
   /**
    * How an instant is bound to compare with a column of `databaseType`
    * stored as instants: `local` binds its UTC reading, for a type without

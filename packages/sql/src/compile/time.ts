@@ -518,13 +518,18 @@ export function timeOps(dialect: Dialect, settings: TimeSettings): TimeOps {
       }
     }
     const dates = value.stored.storage === "date";
-    const bounded = dates && read?.presentBetween?.(from, to) === true;
-    if (!bounded) {
-      if (read?.present) parts.push(read.present);
-      // Comparing as stored bypasses the clock's conversion. Keep the
-      // indexable bounds and require a value the configured reader shows.
-      if (value.stored.present) parts.push(value.stored.present);
-    }
+    if (read?.present && !(dates && read.presentBetween?.(from, to))) parts.push(read.present);
+    // A typed calendar can prove presence from a pair of bounds alone.
+    // Open bounds and dynamically typed columns still need the reader.
+    const bounded =
+      t.readableWithinCalendar &&
+      from &&
+      to &&
+      /^\d{4}-/.test(from) &&
+      /^\d{4}-/.test(to) &&
+      from >= "0001" &&
+      to >= "0001";
+    if (value.stored.present && !bounded) parts.push(value.stored.present);
     return parts.length === 1 ? (parts[0] as Sql) : sql`(${join(parts, " AND ")})`;
   };
 

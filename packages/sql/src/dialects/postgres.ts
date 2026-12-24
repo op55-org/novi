@@ -317,6 +317,7 @@ export const postgres: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Microseconds, unless the type names three digits or fewer (`timestamp(3) with time zone`).
     finerThanMilliseconds: (type) => !/\(\s*[0-3]\s*\)/.test(type),
     storedInstant: null,

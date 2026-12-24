@@ -429,6 +429,7 @@ export const duckdb: Dialect = {
       }
     },
     ordered: new Set(["instant", "local", "date", "epoch-seconds", "epoch-ms"]),
+    readableWithinCalendar: true,
     // Microseconds (`TIMESTAMPTZ`) or nanoseconds (`TIMESTAMP_NS`); not `TIMESTAMP_MS` or `TIMESTAMP_S`.
     finerThanMilliseconds: (type) => !/^TIMESTAMP_(?:MS|S)\b/i.test(type),
     storedInstant: null,
@@ -529,6 +530,8 @@ export const duckdb: Dialect = {
     // Each accepted pair uses the same clock and precision. Filtering
     // only the reference keeps the target available for an indexed probe.
     if (side === "target" || (field.baseType !== "datetime" && field.baseType !== "date")) return;
+    const storage = field.temporalStorage;
+    if (storage === "epoch-ms" || storage === "epoch-seconds" || storage === "iso-text") return;
     const type = timeTypeOf({
       databaseType: field.databaseType ?? undefined,
       time: field.baseType === "date" ? "date" : "source-local",
