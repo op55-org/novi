@@ -366,17 +366,29 @@ export function inReadersTrees(
 }
 
 /** Notes that a person opened something, for their recent items. */
-export async function recordView(
+export function recordView(
   services: Pick<Services, "clock">,
   executor: Executor,
   userId: string,
   type: ItemType,
   id: string,
 ): Promise<void> {
+  return recordViews(services, executor, userId, type, [id]);
+}
+
+/** Notes that a person opened several things of a kind at once, each named once. */
+export async function recordViews(
+  services: Pick<Services, "clock">,
+  executor: Executor,
+  userId: string,
+  type: ItemType,
+  ids: readonly string[],
+): Promise<void> {
+  if (ids.length === 0) return;
   const now = services.clock.now();
   await executor
     .insert(recentViews)
-    .values({ userId, entityType: type, entityId: id, viewedAt: now })
+    .values(ids.map((id) => ({ userId, entityType: type, entityId: id, viewedAt: now })))
     .onConflictDoUpdate({
       target: [recentViews.userId, recentViews.entityType, recentViews.entityId],
       set: { viewedAt: now },
