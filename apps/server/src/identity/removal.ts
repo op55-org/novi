@@ -241,6 +241,8 @@ export async function removePerson(
     const theirs = await readRunningAs(tx, id);
     const plan = await planItems(tx, person, theirs, now, true);
     if (sealFor(services, decide, person, theirs, plan) !== input.seal) throw changed(person.name);
+    // Before any is ended: what is recorded of a sending names whoever asked for it.
+    await tx.update(sendings).set({ requestedBy: marker }).where(eq(sendings.requestedBy, id));
     await endSubscriptions(services, tx, actor, theirs.subscriptions);
     await endLinks(services, tx, actor, [...theirs.openLinks, ...theirs.closedLinks]);
 
@@ -278,7 +280,6 @@ export async function removePerson(
         expiresAt: sql`case when ${uploads.stage} in ('sending', 'ready', 'failed') then least(${uploads.expiresAt}, now()) else ${uploads.expiresAt} end`,
       })
       .where(eq(uploads.userId, id));
-    await tx.update(sendings).set({ requestedBy: marker }).where(eq(sendings.requestedBy, id));
     await tx
       .delete(agentUsage)
       .where(
