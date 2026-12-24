@@ -207,16 +207,14 @@ describe("saving", () => {
     world.provider = on;
   });
 
-  it("offers each kind with its form and the one address to register", async () => {
+  it("offers each kind with its form and what to register at the provider", async () => {
     const { kinds } = await world.admin.ok(signInProviderRoutes.kinds, {});
-    expect(kinds).toEqual([
-      expect.objectContaining({
-        type: "oidc",
-        slug: "oidc-2",
-        callbackUrl: `${ORIGIN}/auth/oidc-2/callback`,
-      }),
-    ]);
-    const keys = kinds[0]?.form.sections.flatMap((section) => section.controls.map((c) => c.key));
+    const oidc = kinds.find((kind) => kind.type === "oidc");
+    expect(oidc).toMatchObject({
+      slug: "oidc-2",
+      registration: [{ label: "Callback address", value: `${ORIGIN}/auth/oidc-2/callback` }],
+    });
+    const keys = oidc?.form.sections.flatMap((section) => section.controls.map((c) => c.key));
     expect(keys).toEqual(["issuer", "clientId", "clientSecret", "scopes"]);
     const taken = await world.admin.call(signInProviderRoutes.create, {
       body: {
@@ -328,7 +326,11 @@ describe("a trial", () => {
       params: { id: world.provider.id },
       body: { response: decodeURIComponent(back.hash.replace(/^#trial=/, "")) },
     });
-    expect(answer).toEqual({ status: "failed", failure: "invalid-response", problem: "nonce" });
+    expect(answer).toEqual({
+      status: "failed",
+      failure: "invalid-response",
+      problem: { name: "nonce", words: "The ID token does not belong to this sign-in." },
+    });
   });
 
   it("runs on a provider that is turned off, and sends a failure back to its page", async () => {
@@ -675,7 +677,7 @@ describe("a second provider beside the first", () => {
       const made = await world.admin.ok(signInProviderRoutes.create, {
         body: {
           type: "oidc",
-          slug: kinds[0]?.slug ?? "",
+          slug: kinds.find((kind) => kind.type === "oidc")?.slug ?? "",
           name: "Beta",
           settings: { issuer: second.issuer, clientId: "second", clientSecret: "two" },
           admission: { ...DEFAULT_ADMISSION, newPeople: "anyone" },

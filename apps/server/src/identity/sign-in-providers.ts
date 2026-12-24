@@ -34,7 +34,7 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
-import type { RedirectProvider, RedirectProviderConfig } from "./providers.ts";
+import type { ProviderAddresses, RedirectProvider, RedirectProviderConfig } from "./providers.ts";
 import {
   capProviderSessions,
   countProviderSessions,
@@ -96,21 +96,23 @@ function sealSecrets(
 
 /** The configuration its implementation receives. */
 export function configOf(
-  services: Pick<Services, "secrets">,
+  services: Pick<Services, "secrets" | "config">,
   row: ProviderRow,
 ): RedirectProviderConfig {
   return {
     id: row.id,
     slug: row.slug,
+    addresses: addressesOf(services, row.slug),
     revision: row.revision,
     settings: row.settings,
     secrets: openSecrets(services, row),
   };
 }
 
-/** The one address to register at the provider. */
-export function callbackUrl(services: Pick<Services, "config">, slug: string): string {
-  return `${services.config.site.origin}/auth/${slug}/callback`;
+/** The addresses of the provider named `slug` in them. */
+export function addressesOf(services: Pick<Services, "config">, slug: string): ProviderAddresses {
+  const at = `${services.config.site.origin}/auth/${slug}`;
+  return { callback: `${at}/callback`, metadata: `${at}/metadata` };
 }
 
 export async function findProvider(executor: Executor, id: string): Promise<ProviderRow | null> {
@@ -189,7 +191,7 @@ async function describe(
     ...summaryOf(services, row, people),
     typeAvailable: implementation !== undefined,
     slug: row.slug,
-    callbackUrl: callbackUrl(services, row.slug),
+    registration: implementation?.registration(addressesOf(services, row.slug)) ?? [],
     settings: row.settings,
     secrets: Object.fromEntries([...secretKeys].map((key) => [key, { set: key in stored }])),
     admission: row.admission.rules,
@@ -231,10 +233,34 @@ export async function listKinds(services: Services): Promise<SignInProviderKind[
       displayName: provider.displayName,
       form: provider.form,
       slug,
-      callbackUrl: callbackUrl(services, slug),
+      registration: provider.registration(addressesOf(services, slug)),
     });
   }
   return kinds;
+}
+
+/**
+ * What Novi publishes about itself at the address of the provider named
+ * `slug`: of the provider there, on or off, or of the kind whose next
+ * provider would be given that address, so it can be registered at the
+ * provider before it is added here. Null for neither, and for a kind that
+ * publishes nothing.
+ */
+export async function publishedMetadata(
+  services: Services,
+  slug: string,
+): Promise<{ contentType: string; body: string } | null> {
+  const [row] = await services.db
+    .select({ type: signInProviders.type })
+    .from(signInProviders)
+    .where(eq(signInProviders.slug, slug));
+  const addresses = addressesOf(services, slug);
+  if (row) return services.signIn.redirect(row.type)?.metadata?.(addresses) ?? null;
+  for (const kind of services.signIn.list()) {
+    if (kind.shape !== "redirect" || !kind.metadata) continue;
+    if ((await nextSlug(services.db, kind.type)) === slug) return kind.metadata(addresses);
+  }
+  return null;
 }
 
 export async function listProviders(services: Services): Promise<SignInProviderSummary[]> {

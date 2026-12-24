@@ -61,22 +61,28 @@ export function bindingCookieName(secure: boolean, state: string): string {
 }
 
 /**
- * Binds an attempt to this browser: `HttpOnly`, `SameSite=Lax` (sent when
- * the provider sends the browser back), `Secure` and host-only over HTTPS,
- * for the attempt's lifetime.
+ * Binds an attempt to this browser: `HttpOnly`, `Secure` and host-only
+ * over HTTPS, for the attempt's lifetime. `SameSite=Lax`, which a browser
+ * sends when the provider redirects it back; for a provider whose page
+ * posts the answer (`crossSitePost`) `SameSite=None`, which it needs to
+ * send a cookie with a post from another site and takes only with
+ * `Secure`. Sent so, the cookie gives another site nothing: it is a random
+ * value that counts only beside the state of the attempt it was made for.
+ * Over plain http such an answer finds its cookie only from the same site.
  */
 export function setBindingCookie(
   c: Context<AppEnv>,
   config: Config,
   state: string,
   value: string,
-  maxAgeSeconds: number,
+  { maxAgeSeconds, crossSitePost }: { maxAgeSeconds: number; crossSitePost: boolean },
 ): void {
-  setCookie(c, bindingCookieName(config.site.secure, state), value, {
+  const secure = config.site.secure;
+  setCookie(c, bindingCookieName(secure, state), value, {
     path: BINDING_PATH,
     httpOnly: true,
-    sameSite: "Lax",
-    secure: config.site.secure,
+    sameSite: crossSitePost && secure ? "None" : "Lax",
+    secure,
     maxAge: maxAgeSeconds,
   });
 }

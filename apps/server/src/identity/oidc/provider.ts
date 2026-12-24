@@ -10,7 +10,13 @@ import {
 } from "@novi/core";
 import * as client from "openid-client";
 import type { Services } from "../../services.ts";
-import { createOutbound, namesLoopback, type Outbound, outboundCause } from "../outbound.ts";
+import {
+  mayReach,
+  namesLoopback,
+  type Outbound,
+  outboundCause,
+  outboundFor,
+} from "../outbound.ts";
 import {
   type ExternalIdentity,
   type RedirectProvider,
@@ -19,6 +25,8 @@ import {
 } from "../providers.ts";
 import { classifyCompletion } from "./classify.ts";
 import { exactJsonFrom, exactPayload } from "./exact.ts";
+import { libraryFetch } from "./fetch.ts";
+import { OIDC_PROBLEMS } from "./problems.ts";
 
 /**
  * OpenID Connect, through `openid-client`: the authorization code flow with
@@ -112,11 +120,10 @@ function readIssuer(services: Pick<Services, "config">, value: Json | undefined)
   if (url.username !== "" || url.password !== "" || url.search !== "" || url.hash !== "") {
     throw invalid("issuer", "An issuer's address has no user name, password, query, or fragment.");
   }
-  const loopback = url.protocol === "http:" && namesLoopback(url.hostname);
-  if (url.protocol !== "https:" && !(loopback && services.config.signInLoopbackHttp)) {
+  if (!mayReach(services, url)) {
     throw invalid(
       "issuer",
-      loopback
+      url.protocol === "http:" && namesLoopback(url.hostname)
         ? "An issuer is reached over https. For one on this machine, the operator can set NOVI_SIGN_IN_LOOPBACK_HTTP=true."
         : "An issuer's address starts with https://.",
     );
@@ -178,10 +185,8 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
   /** What each provider's issuer published, at its revision; per server. */
   const discovered = new Map<string, Discovered>();
 
-  const outboundFor = (services: Services): Outbound =>
-    createOutbound({
-      allowedHosts: services.config.allowedHosts,
-      loopbackHttp: services.config.signInLoopbackHttp,
+  const outbound = (services: Services): Outbound =>
+    outboundFor(services, {
       timeoutMs,
       maxBytes,
       ...(options.lookup ? { lookup: options.lookup } : {}),
@@ -193,7 +198,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     settings: OidcSettings,
     secret: string | undefined,
   ): Promise<client.Configuration> {
-    const fetcher = outboundFor(services).fetch;
+    const fetcher = outbound(services).fetch;
     const insecure = new URL(settings.issuer).protocol === "http:";
     const execute = [client.enableNonRepudiationChecks];
     // Reached at all only where the outbound fetch allowed http: a loopback address the operator allows.
@@ -205,7 +210,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       undefined,
       undefined,
       {
-        [client.customFetch]: fetcher as client.CustomFetch,
+        [client.customFetch]: libraryFetch(fetcher),
         timeout: Math.ceil(timeoutMs / 1000),
         execute,
       },
@@ -218,10 +223,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       clientAuthentication(metadata, secret),
     );
     // User information's numbers kept as the provider wrote them, as the ID token's are.
-    config[client.customFetch] = exactJsonFrom(
-      metadata.userinfo_endpoint,
-      fetcher,
-    ) as client.CustomFetch;
+    config[client.customFetch] = libraryFetch(exactJsonFrom(metadata.userinfo_endpoint, fetcher));
     config.timeout = Math.ceil(timeoutMs / 1000);
     for (const extension of execute) extension(config);
     return config;
@@ -259,6 +261,9 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     form: FORM,
     // A subject is unique at its issuer, and a pairwise one (Entra ID's) at its client too.
     identifies: ["issuer", "clientId"],
+    registration: ({ callback }) => [{ label: "Callback address", value: callback }],
+    answers: { by: "query" },
+    problems: OIDC_PROBLEMS,
 
     async normalize(services, value) {
       const settings = readSettings(services, value);
@@ -280,7 +285,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       } catch (error) {
         return { ok: false, problem: discoveryProblem(error, settings.issuer, host) };
       }
-      return checkPublished(services, config, outboundFor(services));
+      return checkPublished(services, config, outbound(services));
     },
 
     async begin(services, provider, attempt) {
@@ -294,7 +299,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       }
       const settings = readSettings(services, provider.settings);
       const url = client.buildAuthorizationUrl(config, {
-        redirect_uri: attempt.redirectUri,
+        redirect_uri: provider.addresses.callback,
         scope: settings.scopes,
         code_challenge: await client.calculatePKCECodeChallenge(attempt.verifier),
         code_challenge_method: "S256",
@@ -304,10 +309,12 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
       return { redirectUrl: url.href };
     },
 
-    async complete(services, provider, attempt) {
+    async complete(services, provider, answer, attempt) {
+      // Every answer here carries a code the provider gives for a request of Novi's.
+      if (attempt === null) throw new SignInError("expired");
       try {
         const config = await configurationOf(services, provider);
-        const tokens = await client.authorizationCodeGrant(config, attempt.callbackUrl, {
+        const tokens = await client.authorizationCodeGrant(config, answer.url, {
           pkceCodeVerifier: attempt.verifier,
           expectedState: attempt.state,
           expectedNonce: attempt.nonce,
@@ -437,14 +444,7 @@ async function checkPublished(
   ]) {
     if (endpoint === undefined) continue;
     const url = new URL(endpoint);
-    if (
-      url.protocol !== "https:" &&
-      !(
-        url.protocol === "http:" &&
-        services.config.signInLoopbackHttp &&
-        namesLoopback(url.hostname)
-      )
-    ) {
+    if (!mayReach(services, url)) {
       return {
         ok: false,
         problem: `The issuer sends people to ${url.host} over plain http. Novi signs in over https only.`,

@@ -22,7 +22,7 @@ import { ProviderForm } from "./ProviderForm.tsx";
 
 /**
  * Adding a sign-in provider: which kind, when the server offers more than
- * one, then that kind's form, with the callback address to register first.
+ * one, then that kind's form, with what to register at the provider first.
  * The kind is in the address, so the browser's Back returns to the choice.
  */
 export function NewProviderPage() {

@@ -11,6 +11,7 @@ import {
   type ProviderCheck,
   type ProviderImpact,
   type ProviderRefusal,
+  type Registration,
   type SignInProviderKind,
   signInProviderKindSchema,
   signInProviderRoutes,
@@ -30,22 +31,45 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * required, which only an administrator whose session began through a
  * provider that is on may turn on; turning one off or deleting it is
  * refused when it would leave no administrator who can sign in
- * (`strandsAdministrators`); its issuer and client ID do not change while
- * anyone signs in through it; a trial completes once, for the
- * administrator who began it. Only administrators get answers. The kinds
- * and their forms are the server's own (`sign-in-kinds.json`, written by
- * `pnpm fixtures`).
+ * (`strandsAdministrators`); the settings that say who its people are do
+ * not change while anyone signs in through it; a trial completes once, for
+ * the administrator who began it. Only administrators get answers. The
+ * kinds, their forms, what each registers, and which settings identify
+ * people are the server's own (`sign-in-kinds.json`, written by `pnpm
+ * fixtures`); how a kind tidies its settings (`TIDIES`) is written here as
+ * its `normalize` does it.
  */
 
 export const ADMIN_ID = "01a24000-0000-7000-8000-000000000a01";
 export const SALES_ID = "01a24000-0000-7000-8000-000000000b01";
 const NOW = "2026-12-05T10:00:00.000Z";
-const SITE = "https://novi.example.com";
 
-const KINDS = signInProviderKindSchema
-  .omit({ slug: true, callbackUrl: true })
-  .array()
-  .parse(served);
+/** The kinds as served, but for the address each is given, which depends on what is saved. */
+const KINDS = served.map(({ identifies, ...kind }) => ({
+  ...signInProviderKindSchema.omit({ slug: true }).parse(kind),
+  identifies,
+}));
+
+/** What `kind` registers at the address `slug`: as served, for the address a first provider is given. */
+const registrationAt = (kind: { type: string; registration: Registration }, slug: string) =>
+  kind.registration.map(({ label, value }) => ({
+    label,
+    value: value.replace(`/auth/${kind.type}/`, `/auth/${slug}/`),
+  }));
+
+/** A setting a kind refuses, in the server's shape: the field it names, and the words. */
+interface Refused {
+  field: string;
+  message: string;
+}
+
+/** What each kind makes of the settings it is given, as its `normalize` does; as they are when absent. */
+const TIDIES: Record<string, (settings: FormValue) => FormValue | Refused> = {
+  oidc: (settings) =>
+    typeof settings.issuer === "string" && settings.issuer.startsWith("https://")
+      ? settings
+      : { field: "issuer", message: "An issuer's address starts with https://." },
+};
 
 let counter = 0;
 function newId(): string {
@@ -74,9 +98,6 @@ export interface StoredProvider {
   /** Which of turning it off and deleting it would leave no administrator who can sign in. */
   strandsAdministrators: { turnOff: boolean; delete: boolean };
 }
-
-/** The settings whose change re-identifies a provider's people (the kind's `identifies`). */
-const IDENTIFYING = ["issuer", "clientId"];
 
 /** What a contract found wrong with a body. */
 interface Issues {
@@ -210,7 +231,8 @@ export class FakeSignInNovi {
   private kinds(): SignInProviderKind[] {
     return KINDS.map((kind) => {
       const slug = this.nextSlug(kind.type);
-      return { ...kind, slug, callbackUrl: `${SITE}/auth/${slug}/callback` };
+      const { identifies: _, ...offered } = kind;
+      return { ...offered, slug, registration: registrationAt(kind, slug) };
     });
   }
 
@@ -239,11 +261,12 @@ export class FakeSignInNovi {
   }
 
   private detail(provider: StoredProvider) {
+    const kind = this.kindOf(provider.type);
     return {
       ...this.summary(provider),
-      typeAvailable: this.kindOf(provider.type) !== undefined,
+      typeAvailable: kind !== undefined,
       slug: provider.slug,
-      callbackUrl: `${SITE}/auth/${provider.slug}/callback`,
+      registration: kind ? registrationAt(kind, provider.slug) : [],
       settings: provider.settings,
       secrets: Object.fromEntries(
         Object.entries(provider.secrets).map(([key, set]) => [key, { set }]),
@@ -279,14 +302,13 @@ export class FakeSignInNovi {
 
   /** Splits a body's settings into what is kept and the secrets it sets or removes. */
   private takeSettings(provider: StoredProvider, settings: FormValue): Answer | null {
-    if (typeof settings.issuer === "string" && !settings.issuer.startsWith("https://")) {
-      return refuse(400, "invalid-request", "The issuer must be an https address.", {
-        issues: [{ path: "body.settings.issuer", message: "The issuer must be an https address." }],
-      });
+    const tidied = TIDIES[provider.type]?.(settings) ?? settings;
+    if (typeof tidied.field === "string" && typeof tidied.message === "string") {
+      return refuse(400, "invalid-request", tidied.message, { field: tidied.field });
     }
     const secrets = this.secretKeys(provider.type);
     const kept: Record<string, FormValue[string]> = {};
-    for (const [key, value] of Object.entries(settings)) {
+    for (const [key, value] of Object.entries(tidied as FormValue)) {
       if (secrets.includes(key)) {
         // Left out keeps it, text replaces it, null removes it.
         provider.secrets[key] = value !== null;
@@ -465,7 +487,7 @@ export class FakeSignInNovi {
     if (input.settings !== undefined) {
       const refused = this.takeSettings(next, input.settings);
       if (refused) return refused;
-      const changed = IDENTIFYING.filter(
+      const changed = (this.kindOf(provider.type)?.identifies ?? []).filter(
         (key) =>
           JSON.stringify(next.settings[key] ?? null) !==
           JSON.stringify(provider.settings[key] ?? null),

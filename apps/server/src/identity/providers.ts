@@ -5,8 +5,8 @@ import {
   type Json,
   normalizeEmail,
   type ProviderCheck,
+  type Registration,
   type SignInFailure,
-  type TrialProblem,
 } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
@@ -21,7 +21,7 @@ import type { Subject } from "./subject.ts";
  * | Shape | Signs in by | Examples |
  * | --- | --- | --- |
  * | `credentials` | A form the sign-in page posts | Passwords; later LDAP |
- * | `redirect` | Sending the browser to the provider and back | Single sign-on (`identity/oidc/`); later SAML |
+ * | `redirect` | Sending the browser to the provider and back | Single sign-on (`identity/oidc/`, `identity/saml/`) |
  * | `per-request` | Reading each request | Later: API keys, a trusted proxy header |
  *
  * The registry holds implementations. A redirect provider's configured
@@ -72,12 +72,31 @@ export interface ExternalIdentity {
   name: string | null;
   /** Every claim, for admission rules and group and attribute mappings. */
   claims: Record<string, Json>;
+  /**
+   * For a protocol whose answer proves itself, with nothing exchanged at
+   * the provider that would refuse it a second time: what names this
+   * answer among the provider's, and until when it would pass the checks.
+   * The server records it with the session and refuses it again on every
+   * server until then.
+   */
+  once?: { id: string; until: Date };
+  /** When the provider says the person must sign in again, where it does: the session ends by then. */
+  endsAt?: Date | null;
+}
+
+/** A provider's addresses on this site. */
+export interface ProviderAddresses {
+  /** Where the provider sends the browser back: `/auth/<slug>/callback`. */
+  callback: string;
+  /** Where the kind's `metadata` is served, for a kind that has it: `/auth/<slug>/metadata`. */
+  metadata: string;
 }
 
 /** A configured redirect provider, as its implementation receives it. */
 export interface RedirectProviderConfig {
   id: string;
   slug: string;
+  addresses: ProviderAddresses;
   /** Raised by each saved change: what an implementation caches is good for one revision. */
   revision: number;
   /** Its kind's form's value, without the secret ones. */
@@ -90,18 +109,51 @@ export interface RedirectProviderConfig {
  * A sign-in through a provider that did not sign anyone in, in Novi's terms
  * (`SIGN_IN_FAILURES`). Its message is Novi's own words for the server's
  * log; nothing the provider sent is in it. `problem` says more of what was
- * wrong, for the administrator who runs a trial.
+ * wrong, for the log and the administrator who runs a trial: one of the
+ * names its kind says in words (`RedirectProvider.problems`).
  */
 export class SignInError extends Error {
   readonly failure: SignInFailure;
-  readonly problem: TrialProblem | null;
-  constructor(failure: SignInFailure, problem: TrialProblem | null = null) {
+  readonly problem: string | null;
+  constructor(failure: SignInFailure, problem: string | null = null) {
     super(`A sign-in through a provider failed: ${failure}${problem ? ` (${problem})` : ""}.`);
     this.name = "SignInError";
     this.failure = failure;
     this.problem = problem;
   }
 }
+
+/** The random values of an attempt, kept in its transaction until its answer comes. */
+export interface SignInAttempt {
+  /** Names the attempt: the provider sends it back beside its answer. */
+  state: string;
+  /** Ties the answer itself to the attempt, where the protocol has the provider repeat one. */
+  nonce: string;
+  /** Proves to the provider that who exchanges the answer began the attempt (PKCE). */
+  verifier: string;
+}
+
+/** What came back to the callback. */
+export interface ProviderAnswer {
+  /** The callback's address, with what the provider put in its query. */
+  url: URL;
+  /** The fields the browser posted, of a kind whose answer is a form; empty for any other. */
+  form: ReadonlyMap<string, string>;
+  /** When it came, on the database's clock, which every server shares: what it is judged at. */
+  at: Date;
+}
+
+/**
+ * How a kind's answer reaches the callback:
+ *
+ * - `query`: the provider redirects the browser there, with the attempt's
+ *   state as `state` in the query.
+ * - `form`: a page of the provider's has the browser post a form there,
+ *   with the attempt's state in the field `state` names. Over HTTPS the
+ *   cookie that binds the attempt to the browser is then one a browser
+ *   sends with a post from another site (`SameSite=None`).
+ */
+export type AnswersBy = { by: "query" } | { by: "form"; state: string };
 
 /**
  * Sends the browser to a provider and checks what comes back. The server
@@ -144,26 +196,49 @@ export interface RedirectProvider {
   ): Promise<FormValue>;
   /** Reads what the provider publishes about itself and says what is wrong, for an administrator. */
   check(services: Services, settings: FormValue): Promise<ProviderCheck>;
+  /** What an administrator registers at the provider, in the order the form shows it. */
+  registration(addresses: ProviderAddresses): Registration;
   /**
-   * Where to send the browser, given the attempt's random `state` and
-   * `nonce`, its PKCE `verifier`, and the callback address it must come
-   * back to. Throws `SignInError` (`unreachable`) when the provider cannot
-   * be reached.
+   * What Novi publishes about itself to a provider of this kind, served to
+   * anyone at `addresses.metadata`: nothing in it is a secret or a
+   * setting. Absent for a protocol without such a document.
+   */
+  metadata?(addresses: ProviderAddresses): { contentType: string; body: string };
+  /** How the provider's answer reaches the callback. */
+  answers: AnswersBy;
+  /**
+   * Whether these settings let people start at the provider, whose answer
+   * then comes to a browser that asked for none. Absent for a protocol, or
+   * an implementation, without such answers.
+   */
+  startsThere?(settings: FormValue): boolean;
+  /**
+   * The names of what a trial can find wrong with an answer, each said in
+   * words for the administrator: what it is, and what to do.
+   */
+  problems: Readonly<Record<string, string>>;
+  /**
+   * Where to send the browser for `attempt`, to come back to
+   * `provider.addresses.callback`. Throws `SignInError` (`unreachable`)
+   * when the provider cannot be reached.
    */
   begin(
     services: Services,
     provider: RedirectProviderConfig,
-    attempt: { state: string; nonce: string; verifier: string; redirectUri: string },
+    attempt: SignInAttempt,
   ): Promise<{ redirectUrl: string }>;
   /**
-   * Checks the callback (`callbackUrl`, with what the provider sent in its
-   * query) against the attempt, exchanges what it carries, and returns who
-   * signed in. Throws `SignInError` for every way it can fail.
+   * Checks `answer` against the attempt it answers, exchanges what it
+   * carries, and returns who signed in. `attempt` is null for an answer
+   * nobody here asked for, which comes only where `startsThere` allows it
+   * and must say what makes it good for one use (`ExternalIdentity.once`).
+   * Throws `SignInError` for every way it can fail.
    */
   complete(
     services: Services,
     provider: RedirectProviderConfig,
-    attempt: { callbackUrl: URL; state: string; nonce: string; verifier: string },
+    answer: ProviderAnswer,
+    attempt: SignInAttempt | null,
   ): Promise<ExternalIdentity>;
 }
 

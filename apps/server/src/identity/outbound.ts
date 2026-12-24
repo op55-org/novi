@@ -7,6 +7,7 @@ import {
   SIGN_IN_CALLER,
   sendOutbound,
 } from "@novi/connectors";
+import type { Services } from "../services.ts";
 
 export { OutboundError, type OutboundProblem, outboundCause } from "@novi/connectors";
 
@@ -35,12 +36,16 @@ export interface OutboundOptions {
   lookup?: HostLookup;
 }
 
-/** What `fetch` takes here: what `openid-client` passes to a custom fetch. */
+/**
+ * What `fetch` takes here: plain values, the same for every kind. A kind
+ * whose library calls a fetch of its own translates in its folder.
+ */
 export interface OutboundInit {
+  /** `GET` when absent. */
   method?: string;
-  headers?: Record<string, string> | Headers;
-  body?: string | URLSearchParams | Uint8Array | ArrayBuffer | null | undefined;
-  signal?: AbortSignal | null | undefined;
+  headers?: Readonly<Record<string, string>>;
+  body?: string | Uint8Array | null;
+  signal?: AbortSignal | null;
 }
 
 export type OutboundFetch = (url: string, init?: OutboundInit) => Promise<Response>;
@@ -58,6 +63,30 @@ export interface Outbound {
 /** Whether a host as written in a URL names this machine: `localhost` or a loopback address. */
 export function namesLoopback(hostname: string): boolean {
   return isLoopbackName(hostname);
+}
+
+/** The limits a kind sets on its own requests; the rest are the operator's. */
+export type OutboundLimits = Pick<OutboundOptions, "timeoutMs" | "maxBytes" | "lookup">;
+
+/** A kind's requests to a provider, held to this server's host rules and the kind's `limits`. */
+export function outboundFor(services: Pick<Services, "config">, limits: OutboundLimits): Outbound {
+  return createOutbound({
+    allowedHosts: services.config.allowedHosts,
+    loopbackHttp: services.config.signInLoopbackHttp,
+    ...limits,
+  });
+}
+
+/**
+ * Whether a provider's address may be one: `https`, or plain `http` to
+ * this machine as written where the operator allows it. An address a
+ * browser is sent to is held to it as one Novi's server reads is.
+ */
+export function mayReach(services: Pick<Services, "config">, url: URL): boolean {
+  return (
+    url.protocol === "https:" ||
+    (url.protocol === "http:" && services.config.signInLoopbackHttp && namesLoopback(url.hostname))
+  );
 }
 
 /** Requests held to the host rules, limits, and protocols of `options`. */
@@ -81,8 +110,8 @@ export function createOutbound(options: OutboundOptions): Outbound {
           prepared,
           {
             method: init.method ?? "GET",
-            headers: headersOf(init),
-            body: bodyOf(init),
+            headers: lowerCased(init.headers ?? {}),
+            body: bytesOf(init.body),
             signal: init.signal ?? null,
             timeoutMs: options.timeoutMs,
             maxBytes: options.maxBytes,
@@ -123,23 +152,14 @@ export function createOutbound(options: OutboundOptions): Outbound {
   };
 }
 
-function headersOf(init: OutboundInit): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (init.headers instanceof Headers) {
-    init.headers.forEach((value, key) => {
-      out[key] = value;
-    });
-  } else if (init.headers) {
-    for (const [key, value] of Object.entries(init.headers)) out[key.toLowerCase()] = value;
-  }
-  return out;
+/** A body as the bytes sent; text as UTF-8. */
+function bytesOf(body: OutboundInit["body"]): Buffer | null {
+  if (body === undefined || body === null) return null;
+  return typeof body === "string"
+    ? Buffer.from(body, "utf8")
+    : Buffer.from(body.buffer, body.byteOffset, body.byteLength);
 }
 
-function bodyOf(init: OutboundInit): Buffer | null {
-  const body = init.body;
-  if (body === undefined || body === null) return null;
-  if (typeof body === "string") return Buffer.from(body, "utf8");
-  if (body instanceof URLSearchParams) return Buffer.from(body.toString(), "utf8");
-  if (body instanceof ArrayBuffer) return Buffer.from(body);
-  return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-}
+/** Headers with their names as Node sends and compares them. */
+const lowerCased = (headers: Readonly<Record<string, string>>): Record<string, string> =>
+  Object.fromEntries(Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]));

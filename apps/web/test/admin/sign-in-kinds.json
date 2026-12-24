@@ -25,6 +25,10 @@
           ]
         }
       ]
-    }
+    },
+    "registration": [
+      { "label": "Callback address", "value": "https://novi.example.com/auth/oidc/callback" }
+    ],
+    "identifies": ["issuer", "clientId"]
   }
 ]

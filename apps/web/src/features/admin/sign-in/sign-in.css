@@ -38,12 +38,17 @@
   max-width: none;
 }
 
-.signin-callback__row {
+.signin-registration {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.signin-registration__row {
   display: flex;
   gap: var(--space-2);
 }
 
-.signin-callback__row > :first-child {
+.signin-registration__row > :first-child {
   flex: 1;
   min-width: 0;
 }

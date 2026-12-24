@@ -25,7 +25,7 @@ import {
   TextField,
 } from "../../../ui/index.ts";
 import { goAway } from "../../auth/away.ts";
-import { failureWords, problemWords } from "../../auth/failures.ts";
+import { failureWords } from "../../auth/failures.ts";
 import type { TrialTools } from "./ProviderForm.tsx";
 
 /**
@@ -182,7 +182,7 @@ function TrialResult({
     return (
       <Notice tone="danger" role="alert" title={t("The trial did not sign anyone in")}>
         {failureWords(answer.failure, provider.name)}
-        {answer.problem ? ` ${problemWords(answer.problem)}` : null}
+        {answer.problem ? ` ${answer.problem.words}` : null}
       </Notice>
     );
   }

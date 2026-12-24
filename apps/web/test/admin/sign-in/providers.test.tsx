@@ -12,7 +12,7 @@ import { ADMIN_ID, FakeSignInNovi, SALES_ID } from "./fake.ts";
 /**
  * The sign-in screens hold to what the server holds: a provider's draft
  * keeps the revision it was started from; a secret is never shown and is
- * kept unless replaced; the callback address comes first; a trial's answer
+ * kept unless replaced; what to register at the provider comes first; a trial's answer
  * is taken out of the address and shown once; requiring single sign-on
  * says who could not sign in, and is offered only to someone signed in
  * through a provider.
@@ -33,7 +33,7 @@ describe("adding a provider", () => {
       settings.issuer === "https://login.example.com"
         ? { ok: true }
         : { ok: false, problem: "Novi could not reach id.example.com." };
-    const app = openApp("/admin/sign-in/new", api);
+    const app = openApp("/admin/sign-in/new?type=oidc", api);
 
     const callback = await screen.findByRole("textbox", { name: "Callback address" });
     expect((callback as HTMLInputElement).value).toBe(
@@ -77,14 +77,14 @@ describe("adding a provider", () => {
   it("says what the server found wrong with a setting, beside it", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    openApp("/admin/sign-in/new", api);
+    openApp("/admin/sign-in/new?type=oidc", api);
     await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Okta");
     await user.type(screen.getByRole("textbox", { name: /^Issuer/ }), "http://id.example.com");
     await user.type(screen.getByRole("textbox", { name: /^Client ID/ }), "novi");
     await user.click(screen.getByRole("button", { name: "Add provider" }));
-    expect(
-      (await screen.findAllByText("The issuer must be an https address.")).length,
-    ).toBeGreaterThan(0);
+    const issuer = screen.getByRole("textbox", { name: /^Issuer/ });
+    await waitFor(() => expect(issuer.getAttribute("aria-invalid")).toBe("true"));
+    expect(screen.getAllByText("An issuer's address starts with https://.").length).toBe(2);
     expect(api.providers.size).toBe(0);
   });
 });
@@ -471,7 +471,10 @@ describe("trying a provider", () => {
     api.trialAnswer = () => ({
       status: "failed",
       failure: "invalid-response",
-      problem: "audience",
+      problem: {
+        name: "audience",
+        words: "The ID token is for another client. Check the client ID.",
+      },
     });
     openApp(`/admin/sign-in/${okta.id}#trial=state%3Dt1`, api);
     expect(

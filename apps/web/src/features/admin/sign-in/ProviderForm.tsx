@@ -30,7 +30,6 @@ import {
   validateForm,
 } from "../../../ui/index.ts";
 import { choicesFor } from "../choices.ts";
-import { CallbackAddress } from "./CallbackAddress.tsx";
 import { invalidateSignIn, providerQuery } from "./data.ts";
 import {
   changedBetween,
@@ -42,10 +41,11 @@ import {
   ruleErrors,
   rulesReady,
 } from "./draft.ts";
+import { RegistrationFields } from "./RegistrationFields.tsx";
 import { Rules } from "./Rules.tsx";
 
 /**
- * Adding or changing a sign-in provider: the callback address to register
+ * Adding or changing a sign-in provider: what to register at the provider
  * first, its name, its kind's own settings form (drawn from the form the
  * kind declares, never written per kind), and, once it exists, who gets in
  * and what it gives them.
@@ -153,10 +153,13 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   }
 
   const secrets = base?.secrets ?? {};
-  const server =
-    isNoviError(saveError) && saveError.code === "invalid-request"
-      ? serverFieldErrors(saveError.details, "body.settings")
-      : {};
+  // Beside the setting it is about: one the kind named, or a part of the body that was refused.
+  const server: Record<string, string> = {};
+  if (isNoviError(saveError) && saveError.code === "invalid-request") {
+    Object.assign(server, serverFieldErrors(saveError.details, "body.settings"));
+    const named = saveError.details?.field;
+    if (typeof named === "string") server[named] = saveError.message;
+  }
   const settingErrors = {
     ...server,
     ...(tried ? validateForm(spec, draft.settings, secrets) : {}),
@@ -329,7 +332,6 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       })),
   };
 
-  const callbackUrl = base?.callbackUrl ?? kind.callbackUrl;
   return (
     <>
       <form
@@ -338,7 +340,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         onSubmit={(event) => void submit(event)}
         noValidate
       >
-        <CallbackAddress url={callbackUrl} />
+        <RegistrationFields registration={base?.registration ?? kind.registration} />
         <Field label={t("Name")} error={nameError} required>
           <TextField
             value={draft.name}
