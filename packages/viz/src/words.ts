@@ -105,6 +105,18 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     other:
       "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
   },
+  "{count} rows are not shown: their links are not among the {limit} widest.": {
+    one: "{count} row is not shown: its link is not among the {limit} widest.",
+    other: "{count} rows are not shown: their links are not among the {limit} widest.",
+  },
+  "{count} rows link something to itself and are not shown.": {
+    one: "{count} row links something to itself and is not shown.",
+    other: "{count} rows link something to itself and are not shown.",
+  },
+  "{count} rows have no {column}: what they name is drawn with no link.": {
+    one: "{count} row has no {column}: what it names is drawn with no link.",
+    other: "{count} rows have no {column}: what they name is drawn with no link.",
+  },
   "Showing the first {count} rows.": {
     one: "Showing the first row.",
     other: "Showing the first {count} rows.",

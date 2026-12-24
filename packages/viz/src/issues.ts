@@ -67,6 +67,9 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   gathered: "{count} smaller slices are gathered as “{other}”.",
   "small-group":
     "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
+  "thin-link": "{count} rows are not shown: their links are not among the {limit} widest.",
+  loop: "{count} rows link something to itself and are not shown.",
+  "no-link": "{count} rows have no {column}: what they name is drawn with no link.",
   "rounded-shares": "Shares of {column} in the chart are approximate.",
   approximate:
     "Some {column} labels and totals are approximate. From the original values: {examples}.",
@@ -84,9 +87,9 @@ export const PAST_DIAL = "{count} rows go past the ends set for the dial and are
 /**
  * Reasons whose rows are drawn, only not as they are: cut off at a set
  * end, gathered with others into one part, of series a legend does
- * not name, a balance the steps before it do not add up to, or of a
- * column whose values the data source rounded or that arrived missing
- * for being infinite or not a number.
+ * not name, a balance the steps before it do not add up to, naming a
+ * thing linked to nothing, or of a column whose values the data source
+ * rounded or that arrived missing for being infinite or not a number.
  */
 export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "cut-off",
@@ -98,6 +101,7 @@ export const DRAWN_OTHERWISE: ReadonlySet<DrawingIssueReason> = new Set([
   "not-finite",
   "size-key",
   "unbalanced",
+  "no-link",
 ]);
 
 /** What else an issue's words say, besides its rows and column. */
@@ -110,7 +114,8 @@ export interface IssueDetail {
   count?: number;
   /**
    * Values the words name, written: a balance and the sum before it
-   * (`unbalanced`), the most a drawing has room for (`small-group`'s `limit`).
+   * (`unbalanced`), the most a drawing has room for (the `limit` of
+   * `small-group` and `thin-link`).
    */
   words?: Readonly<Record<string, string>>;
 }
