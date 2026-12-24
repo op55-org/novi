@@ -1761,6 +1761,22 @@ old zone. The next time is the first in the new zone after the save.
 A time crossed before the next 30-second check still counts, including
 when another zone change or a sending in progress crosses it.
 
+The save moves every schedule before it answers. With 50,000
+subscriptions on PostgreSQL it took four to five seconds, and seven with
+a thousand of them due, measured on a busy machine. Until it ends:
+
+| What | Meanwhile |
+| --- | --- |
+| Creating, editing, pausing or stopping a subscription, and **Send now** | Waits for the save. |
+| Reports being sent | The next copy to be handed over waits, and so does recording the end of a sending. |
+| Times that come due | The save queues them, or the first check after it does. |
+| Lists, questions and dashboards | Go on. |
+
+The embedded database does one thing at a time, so there the whole server
+waits. If any part of the save fails, nothing is changed. The settings
+page keeps what was entered and shows the error, and reports keep the old
+zone and their times. Save again.
+
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
