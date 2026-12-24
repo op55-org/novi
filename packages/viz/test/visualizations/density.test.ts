@@ -236,7 +236,7 @@ describe("cells of bins the query made", () => {
     const cells = said(drawing);
     expect(cells).toHaveLength(result.rowCount);
     expect(cells[0]).toBe(
-      `Total: $20 bins: 0.00 – 20.00 | Discount: $4 bins: 0.00 – 4.00 | Orders: ${(result.data[2] as number[])[0]}`,
+      `Total: $20 bins: 0.00 – 20.00 | Discount: $4 bins: 0.00 – 4.00 | Count: ${(result.data[2] as number[])[0]}`,
     );
     expect(clicked(drawing, result, 0)).toEqual([
       { column: "total_bins", from: 0, to: 20 },
@@ -306,8 +306,7 @@ describe("contours", () => {
       const part = (column % (along - 1) === 0 ? 0.5 : 1) * (row % (up - 1) === 0 ? 0.5 : 1);
       held += (drawn.value[at] ?? 0) * part;
     }
-    const share =
-      ((highX - lowX) / (along - 1) / width) * ((highY - lowY) / (up - 1) / height);
+    const share = ((highX - lowX) / (along - 1) / width) * ((highY - lowY) / (up - 1) / height);
     expect(held * share).toBeCloseTo(400, 0);
   });
 
@@ -363,7 +362,9 @@ describe("a density's fit", () => {
 
   it("is over a scatter's only for more rows than points can show, and never automatic for rows", () => {
     expect(score(fixtures.rawOrders(400))).toBeLessThan(score(fixtures.rawOrders(400), "scatter"));
-    expect(score(fixtures.rawOrders(2000))).toBeLessThan(score(fixtures.rawOrders(2000), "scatter"));
+    expect(score(fixtures.rawOrders(2000))).toBeLessThan(
+      score(fixtures.rawOrders(2000), "scatter"),
+    );
     const many = fixtures.rawOrders(2001);
     expect(score(many)).toBeGreaterThan(score(many, "scatter"));
     expect(registry.automatic(many.columns, resultStats(many))).toBe("table");

@@ -51,7 +51,9 @@ function spreadOf(samples: Samples, middle: number): { first: number; shares: nu
     const place = placeOf(samples, at);
     shares.push(
       scale *
-        (curve(place - middle) + curve(place - (2 * low - middle)) + curve(place - (2 * high - middle))),
+        (curve(place - middle) +
+          curve(place - (2 * low - middle)) +
+          curve(place - (2 * high - middle))),
     );
   }
   return { first, shares };

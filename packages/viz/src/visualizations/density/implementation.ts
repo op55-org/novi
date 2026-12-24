@@ -2,6 +2,7 @@ import type { ClickedValue } from "@novi/core";
 import {
   type ChartConfig,
   type ChartMark,
+  type ColumnInput,
   category,
   contour,
   heatmap,
@@ -38,7 +39,7 @@ import {
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
 import { isAdditiveMeasure } from "../../suitability.ts";
-import { type HercegTable, MARK } from "../../table.ts";
+import { MARK } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
 import { type Cell, type Cut, cellsFor, cellsOf, cellsUp, cutOf, endOf } from "./cells.ts";
 import { fieldOf, levelsOf } from "./field.ts";
@@ -366,19 +367,17 @@ function squares(
   const format = value === undefined ? undefined : formatOf(fields, value.name);
   const texts = sums.map((sum) => writeDigits(sum, format, context.locale));
   const color = value?.name ?? ROWS;
-  const data: HercegTable = table(
-    {
-      [x.name]: Float64Array.from(startsX),
-      [X_END]: Float64Array.from(startsX, (start) => endOf(cuts.x, start)),
-      [y.name]: Float64Array.from(startsY),
-      [Y_END]: Float64Array.from(startsY, (start) => endOf(cuts.y, start)),
-      [color]: amounts,
-      [X_TEXT]: places(cuts.x, x, startsX),
-      [Y_TEXT]: places(cuts.y, y, startsY),
-      [AMOUNT_TEXT]: category(texts.map((text) => `${label}: ${text}`)),
-    },
-    { origin: input.table },
-  );
+  const columns: Record<string, ColumnInput> = {
+    [x.name]: Float64Array.from(startsX),
+    [X_END]: Float64Array.from(startsX, (start) => endOf(cuts.x, start)),
+    [y.name]: Float64Array.from(startsY),
+    [Y_END]: Float64Array.from(startsY, (start) => endOf(cuts.y, start)),
+    [color]: amounts,
+    [X_TEXT]: places(cuts.x, x, startsX),
+    [Y_TEXT]: places(cuts.y, y, startsY),
+    [AMOUNT_TEXT]: category(texts.map((text) => `${label}: ${text}`)),
+  };
+  const data = table(columns, { origin: input.table });
   const contours = settings.shape === "contours";
   const most = amounts.reduce((top, one) => Math.max(top, one), 0) || 1;
   const log = settings.colorScale === "log";
@@ -406,6 +405,8 @@ function squares(
   ];
   if (contours) {
     const surface = fieldOf(cuts.x, cuts.y, cells, amounts);
+    const levels = levelsOf(surface.most, settings.colorScale);
+    const [lowest = 0] = levels;
     marks.push(
       contour(table({ x: surface.x, y: surface.y, value: surface.value }), {
         id: "contours",
@@ -413,8 +414,16 @@ function squares(
         y: "y",
         color: "value",
         variant: "bands",
-        thresholds: levelsOf(surface.most, settings.colorScale),
-        ...(log ? { colorType: "log" as const } : {}),
+        thresholds: levels,
+        // By logarithms, from half the lowest level: the surface itself
+        // comes as near nothing as it likes, which would leave every level
+        // at the ramp's far end.
+        ...(log
+          ? {
+              colorType: "log" as const,
+              colorDomain: [lowest / 2, levels.at(-1) ?? 1] as const,
+            }
+          : {}),
         label: wordsOf(context)("{name}, smoothed", { name: label }),
         pick: false,
         inspect: false,
@@ -452,9 +461,7 @@ function squares(
       measures: value === undefined ? [] : [value.name],
       click: (target) => {
         const cell = cells[target.rows?.().positions[0] ?? target.row ?? -1];
-        return cell === undefined
-          ? []
-          : [named(x, cuts.x, cell.x), named(y, cuts.y, cell.y)];
+        return cell === undefined ? [] : [named(x, cuts.x, cell.x), named(y, cuts.y, cell.y)];
       },
     },
   };
@@ -491,9 +498,7 @@ function hexagons(
         x: x.name,
         y: y.name,
         bins,
-        ...(value === undefined
-          ? {}
-          : { aggregate: { op: "sum" as const, field: value.name } }),
+        ...(value === undefined ? {} : { aggregate: { op: "sum" as const, field: value.name } }),
         ...(settings.colorScale === "log" ? { colorType: "log" as const } : {}),
         label: amountLabel(input, value),
       }),

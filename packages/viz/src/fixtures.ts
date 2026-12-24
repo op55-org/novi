@@ -7,6 +7,7 @@ import {
   type ResultColumn,
   type ResultSet,
   type TimeUnit,
+  valueAt,
   zonedToEpoch,
 } from "@novi/core";
 

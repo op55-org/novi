@@ -66,7 +66,10 @@ export function cutOf(
   }
   const made = column.binning !== undefined;
   const none = least > most;
-  const binning = column.binning ?? { width: none ? 1 : widthOf(column, least, most, count), origin: 0 };
+  const binning = column.binning ?? {
+    width: none ? 1 : widthOf(column, least, most, count),
+    origin: 0,
+  };
   if (none) return { binning, made, closed: undefined, low: 0, high: 1 };
   if (made) return { binning, made, closed: undefined, low: least, high: binEnd(most, binning) };
   const low = binStart(least, binning);
