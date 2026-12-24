@@ -153,7 +153,7 @@ const addDays = (day: string, days: number) =>
 const dateKey = (day: string) => day.replaceAll("-", "");
 
 /** The project filter of an organization-wide query of the chosen projects. */
-const projectFilter = (chosen: readonly string[]) =>
+export const projectFilter = (chosen: readonly string[]) =>
   chosen.map((name) => `ProjectName eq ${literal(name)}`).join(" or ");
 
 /** The plan of a table read in full: one query of the organization's feed, or one per project. */
@@ -500,23 +500,11 @@ export async function pullTable(
             else rows.push(...rowsOf(source, entity));
           }
           const whole = offset >= got.value.length;
+          // Its own copies: the pull goes on changing them while the batch is written.
+          const seen = { latest: { ...latest }, projects: [...projects], from };
           const resume: Position = whole
-            ? {
-                step: link === null ? index + 1 : index,
-                link,
-                latest: { ...latest },
-                projects: [...projects],
-                from,
-              }
-            : {
-                step: index,
-                link: null,
-                page: reading,
-                skip: offset,
-                latest: { ...latest },
-                projects: [...projects],
-                from,
-              };
+            ? { step: link === null ? index + 1 : index, link, ...seen }
+            : { step: index, link: null, page: reading, skip: offset, ...seen };
           yield {
             rows,
             ...(deletes.length > 0 ? { deletes } : {}),
