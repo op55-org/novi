@@ -256,7 +256,8 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       void invalidateSignIn(queryClient);
       if (!attempt.current()) return;
       queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
-      // The answer is to what was sent: changes made since stay changes, on top of what was made of it.
+      // The answer is to what was sent, and can hold other settings than it (a kind that read
+      // them from a document): changes made since stay changes, on top of it.
       setHeld((current) => {
         const next = draftOf(spec, provider);
         return {
