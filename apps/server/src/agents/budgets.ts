@@ -1,5 +1,6 @@
 import { type AgentBudget, type AgentSettings, NoviError } from "@novi/core";
 import { and, eq, inArray, lt, sql } from "drizzle-orm";
+import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import type { Executor } from "../db/database.ts";
 import { agentUsage } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -72,23 +73,25 @@ export interface CountedCall {
   charge(usage: Usage): Promise<void>;
 }
 
+/** A counter as it is read. */
+const COUNTED = {
+  key: agentUsage.key,
+  windowStart: agentUsage.windowStart,
+  calls: agentUsage.calls,
+  statements: agentUsage.statements,
+  rows: agentUsage.rows,
+  bytes: agentUsage.bytes,
+  bytesRead: agentUsage.bytesRead,
+  leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
+};
+
 /** The counters of these keys as they are, each with whether its window has ended. */
 async function readCounters(
   services: Pick<Services, "db">,
   keys: readonly string[],
 ): Promise<Map<string, Counted & { ended: boolean }>> {
   const rows = await services.db
-    .select({
-      key: agentUsage.key,
-      windowStart: agentUsage.windowStart,
-      calls: agentUsage.calls,
-      statements: agentUsage.statements,
-      rows: agentUsage.rows,
-      bytes: agentUsage.bytes,
-      bytesRead: agentUsage.bytesRead,
-      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
-      ended: sql<boolean>`${agentUsage.windowStart} <= now() - ${WINDOW}`,
-    })
+    .select({ ...COUNTED, ended: sql<boolean>`${agentUsage.windowStart} <= now() - ${WINDOW}` })
     .from(agentUsage)
     .where(inArray(agentUsage.key, [...keys]));
   return new Map(
@@ -96,80 +99,62 @@ async function readCounters(
   );
 }
 
-async function countCall(services: Pick<Services, "db">, key: string): Promise<Counted> {
+/**
+ * Counts calls and statements against a key, in one statement: in the
+ * key's day as it is now, one begun if it ended. With `most`, only while
+ * at most that many statements are taken in the day after. The counter as
+ * it is after, or null when too few statements were left.
+ */
+async function count(
+  executor: Executor,
+  key: string,
+  taken: { calls: number; statements: number },
+  most?: number,
+): Promise<Counted | null> {
   // To the millisecond, as a charge finds the window again by it.
   const now = sql`date_trunc('milliseconds', now())`;
   const fresh = sql`${agentUsage.windowStart} <= now() - ${WINDOW}`;
-  const [row] = await services.db
+  const added = (column: AnyPgColumn, amount: number) =>
+    sql`case when ${fresh} then ${amount} else ${column} + ${amount} end`;
+  const [row] = await executor
     .insert(agentUsage)
-    .values({ key, windowStart: now, calls: 1 })
+    .values({ key, windowStart: now, ...taken })
     .onConflictDoUpdate({
       target: agentUsage.key,
       set: {
         windowStart: sql`case when ${fresh} then ${now} else ${agentUsage.windowStart} end`,
-        calls: sql`case when ${fresh} then 1 else ${agentUsage.calls} + 1 end`,
-        statements: sql`case when ${fresh} then 0 else ${agentUsage.statements} end`,
-        rows: sql`case when ${fresh} then 0 else ${agentUsage.rows} end`,
-        bytes: sql`case when ${fresh} then 0 else ${agentUsage.bytes} end`,
-        bytesRead: sql`case when ${fresh} then 0 else ${agentUsage.bytesRead} end`,
+        calls: added(agentUsage.calls, taken.calls),
+        statements: added(agentUsage.statements, taken.statements),
+        rows: added(agentUsage.rows, 0),
+        bytes: added(agentUsage.bytes, 0),
+        bytesRead: added(agentUsage.bytesRead, 0),
       },
+      // Decided on the row as it is once locked, so statements at once cannot pass it.
+      ...(most === undefined
+        ? {}
+        : { setWhere: sql`${fresh} or ${agentUsage.statements} + ${taken.statements} <= ${most}` }),
     })
-    .returning({
-      key: agentUsage.key,
-      windowStart: agentUsage.windowStart,
-      calls: agentUsage.calls,
-      statements: agentUsage.statements,
-      rows: agentUsage.rows,
-      bytes: agentUsage.bytes,
-      bytesRead: agentUsage.bytesRead,
-      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
-    });
-  if (!row) throw new Error("Counting a call returned nothing.");
-  return { ...row, leftMs: Number(row.leftMs) };
+    .returning(COUNTED);
+  return row ? { ...row, leftMs: Number(row.leftMs) } : null;
+}
+
+async function countCall(services: Pick<Services, "db">, key: string): Promise<Counted> {
+  const counted = await count(services.db, key, { calls: 1, statements: 0 });
+  if (!counted) throw new Error("Counting a call returned nothing.");
+  return counted;
 }
 
 /**
- * Takes `count` statements from a key's budget in one conditional
- * statement: counted in the key's day as it is now (one begun if it ended,
- * as a call begins one), and only while at most `budget` are taken in it
- * after. The counter as it is after, or null when too few were left.
+ * Takes `statements` from a key's budget of `most` in a day, before they
+ * run. The counter as it is after, or null when too few were left.
  */
 async function takeStatementsOf(
   executor: Executor,
   key: string,
-  budget: number,
-  count: number,
+  most: number,
+  statements: number,
 ): Promise<Counted | null> {
-  if (count > budget) return null;
-  const now = sql`date_trunc('milliseconds', now())`;
-  const fresh = sql`${agentUsage.windowStart} <= now() - ${WINDOW}`;
-  const [row] = await executor
-    .insert(agentUsage)
-    .values({ key, windowStart: now, calls: 0, statements: count })
-    .onConflictDoUpdate({
-      target: agentUsage.key,
-      set: {
-        windowStart: sql`case when ${fresh} then ${now} else ${agentUsage.windowStart} end`,
-        calls: sql`case when ${fresh} then 0 else ${agentUsage.calls} end`,
-        statements: sql`case when ${fresh} then ${count} else ${agentUsage.statements} + ${count} end`,
-        rows: sql`case when ${fresh} then 0 else ${agentUsage.rows} end`,
-        bytes: sql`case when ${fresh} then 0 else ${agentUsage.bytes} end`,
-        bytesRead: sql`case when ${fresh} then 0 else ${agentUsage.bytesRead} end`,
-      },
-      // Decided on the row as it is once locked, so statements at once cannot pass it.
-      setWhere: sql`${fresh} or ${agentUsage.statements} + ${count} <= ${budget}`,
-    })
-    .returning({
-      key: agentUsage.key,
-      windowStart: agentUsage.windowStart,
-      calls: agentUsage.calls,
-      statements: agentUsage.statements,
-      rows: agentUsage.rows,
-      bytes: agentUsage.bytes,
-      bytesRead: agentUsage.bytesRead,
-      leftMs: sql<number>`(extract(epoch from (${agentUsage.windowStart} + ${WINDOW} - now())) * 1000)::float8`,
-    });
-  return row ? { ...row, leftMs: Number(row.leftMs) } : null;
+  return statements > most ? null : count(executor, key, { calls: 0, statements }, most);
 }
 
 /**
