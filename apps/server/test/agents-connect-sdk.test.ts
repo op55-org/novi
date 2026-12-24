@@ -1,17 +1,11 @@
 import {
   Client,
-  type OAuthClientMetadata,
-  type OAuthClientProvider,
-  type OAuthDiscoveryState,
-  type StoredOAuthClientInformation,
-  type StoredOAuthTokens,
   StreamableHTTPClientTransport,
   UnauthorizedError,
 } from "@modelcontextprotocol/client";
 import { type AgentScope, agentAppAdminRoutes, connectRoutes, tokenRoutes } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { APP_TOKEN_MS } from "../src/identity/app-tokens.ts";
-import { newToken } from "../src/platform/tokens.ts";
 import { appFetch, turnOnAgents } from "./support/agents.ts";
 import {
   allow,
@@ -25,6 +19,7 @@ import {
   SITE,
 } from "./support/app-client.ts";
 import { type DocumentSite, documentSite } from "./support/app-documents.ts";
+import { Kept } from "./support/sdk-app.ts";
 import type { TestClient, TestServer } from "./support/server.ts";
 
 /**
@@ -52,65 +47,6 @@ afterAll(async () => {
   await server?.stop();
   await site?.stop();
 });
-
-/** What an app keeps of its connection, as the client asks it to. */
-class Kept implements OAuthClientProvider {
-  readonly redirectUrl = CALLBACK;
-  readonly clientMetadata: OAuthClientMetadata = {
-    client_name: "SDK app",
-    redirect_uris: [CALLBACK],
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none",
-  };
-  /** Its words on what went wrong are not a test's output. */
-  readonly sdkLogger = {};
-  clientMetadataUrl?: string;
-  info: StoredOAuthClientInformation | undefined;
-  held: StoredOAuthTokens | undefined;
-  discovered: OAuthDiscoveryState | undefined;
-  /** Where the person was last sent, and with what. */
-  sent: URL | undefined;
-  lastState = "";
-  #verifier = "";
-
-  state(): string {
-    this.lastState = newToken();
-    return this.lastState;
-  }
-  clientInformation(): StoredOAuthClientInformation | undefined {
-    return this.info;
-  }
-  saveClientInformation(info: StoredOAuthClientInformation): void {
-    this.info = info;
-  }
-  tokens(): StoredOAuthTokens | undefined {
-    return this.held;
-  }
-  saveTokens(tokens: StoredOAuthTokens): void {
-    this.held = tokens;
-  }
-  redirectToAuthorization(url: URL): void {
-    this.sent = url;
-  }
-  saveCodeVerifier(verifier: string): void {
-    this.#verifier = verifier;
-  }
-  codeVerifier(): string {
-    return this.#verifier;
-  }
-  discoveryState(): OAuthDiscoveryState | undefined {
-    return this.discovered;
-  }
-  saveDiscoveryState(state: OAuthDiscoveryState): void {
-    this.discovered = state;
-  }
-  invalidateCredentials(scope: "all" | "client" | "tokens" | "verifier" | "discovery"): void {
-    if (scope === "all" || scope === "client") this.info = undefined;
-    if (scope === "all" || scope === "tokens") this.held = undefined;
-    if (scope === "all" || scope === "discovery") this.discovered = undefined;
-  }
-}
 
 const MODES = ["legacy", "auto"] as const;
 type Mode = (typeof MODES)[number];
@@ -156,19 +92,19 @@ const WAYS: [string, () => Promise<Kept>][] = [
   [
     "a document",
     async () => {
-      const kept = new Kept();
+      const kept = new Kept("SDK app", CALLBACK);
       kept.clientMetadataUrl = site.app("/sdk.json", { client_name: "SDK app" });
       return kept;
     },
   ],
-  ["registering itself", async () => new Kept()],
+  ["registering itself", async () => new Kept("SDK app", CALLBACK)],
   [
     "a secret an administrator gave it",
     async () => {
       const { app, secret } = await admin.ok(agentAppAdminRoutes.create, {
         body: { name: "SDK app", addresses: [CALLBACK], secret: true },
       });
-      const kept = new Kept();
+      const kept = new Kept("SDK app", CALLBACK);
       kept.info = { client_id: app.id, client_secret: secret ?? "" };
       return kept;
     },
@@ -179,7 +115,7 @@ const WAYS: [string, () => Promise<Kept>][] = [
       const { app } = await admin.ok(agentAppAdminRoutes.create, {
         body: { name: "SDK app", addresses: [CALLBACK], secret: false },
       });
-      const kept = new Kept();
+      const kept = new Kept("SDK app", CALLBACK);
       kept.info = { client_id: app.id };
       return kept;
     },
@@ -228,7 +164,7 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
   );
 
   it("disconnected by its person, has to ask again", async () => {
-    const kept = new Kept();
+    const kept = new Kept("SDK app", CALLBACK);
     const { client } = await connected(kept, mode, ann);
     const [listed] = (await ann.ok(tokenRoutes.list, {})).tokens;
     await ann.ok(tokenRoutes.revoke, { params: { id: listed?.id ?? "" } });
@@ -244,7 +180,7 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
   });
 
   it("calling a tool it was not allowed, asks its person for that", async () => {
-    const kept = new Kept();
+    const kept = new Kept("SDK app", CALLBACK);
     const { client, transport } = await connected(kept, mode, ann);
     kept.sent = undefined;
     const draft = () => client.callTool({ name: "draft_question", arguments: {} });
@@ -266,7 +202,7 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
 
 describe("the maintained client", () => {
   it("sends the person with everything Novi asks for", async () => {
-    const kept = new Kept();
+    const kept = new Kept("SDK app", CALLBACK);
     const { client, transport } = clientOf(kept, "legacy");
     await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
     expect(Object.fromEntries(kept.sent?.searchParams ?? [])).toMatchObject({
@@ -281,7 +217,7 @@ describe("the maintained client", () => {
   });
 
   it("is told when its person declines, and by which server", async () => {
-    const kept = new Kept();
+    const kept = new Kept("SDK app", CALLBACK);
     const { client, transport } = clientOf(kept, "legacy");
     await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
     const { ticket } = await askedOf(server, ann, kept.sent?.search.slice(1) ?? "");
@@ -294,7 +230,7 @@ describe("the maintained client", () => {
   });
 
   it("trades nothing for an answer another server gave, by the issuer Novi names", async () => {
-    const kept = new Kept();
+    const kept = new Kept("SDK app", CALLBACK);
     const { client, transport } = clientOf(kept, "legacy");
     await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
     const back = await answered(kept, ann);
@@ -314,7 +250,7 @@ describe("the maintained client", () => {
   it("asks nobody to sign in while agents are off", async () => {
     await turnOnAgents(admin, { enabled: false });
     try {
-      const kept = new Kept();
+      const kept = new Kept("SDK app", CALLBACK);
       const { client, transport } = clientOf(kept, "legacy");
       const failure = await client.connect(transport).then(
         () => null,
@@ -331,7 +267,7 @@ describe("the maintained client", () => {
 
   it("finds a request it was sent with is still a question the page can read", async () => {
     // What the address carries is what the client wrote, through the browser and back.
-    const kept = new Kept();
+    const kept = new Kept("SDK app", CALLBACK);
     const { client, transport } = clientOf(kept, "legacy");
     await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
     const request = await pageRequest(server, kept.sent?.search.slice(1) ?? "");
