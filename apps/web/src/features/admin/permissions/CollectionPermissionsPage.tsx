@@ -147,7 +147,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
             onPicked={(place) => setPicked((now) => new Map(now).set(place.id, place))}
           />
         ))}
-        {search.trim() === "" ? (
+        {search.trim() === "" || matches(t("Administrators"), search) ? (
           <li className="perm-group">
             <p className="perm-sentence">
               {tRich("{group} can do everything", {
