@@ -7,12 +7,13 @@ import {
   categoryValues,
   chosenFor,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping, requireAdditive } from "../../charts/parts.ts";
 import { emptyColor } from "../../colors.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
@@ -144,11 +145,11 @@ export const implementation: VisualizationImplementation<SankeySettings> = {
     const sources = new Set(categoryValues(rows, source.name));
     const nameFrom = valueNames(fields, source.name);
     const nameTo = valueNames(fields, target.name);
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: sources.has(key) ? nameFrom(key) : nameTo(key),
-      color: scale.map[key] ?? "",
-    }));
+    const series = seriesInfo(
+      keys,
+      (key) => (sources.has(key) ? nameFrom(key) : nameTo(key)),
+      scale,
+    );
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields: [...fields, ...approximate],

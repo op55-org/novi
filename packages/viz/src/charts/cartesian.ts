@@ -89,6 +89,7 @@ import {
   isSmall,
   legendOption,
   requireColumn,
+  seriesInfo,
   timeAxisFormat,
   valueAxisFormat,
   valueNames,
@@ -947,7 +948,7 @@ export function buildCartesian(
     const title = own(key)?.title;
     return title === undefined ? [] : [{ ...pair, name: title }];
   });
-  const seriesInfo: SeriesInfo[] =
+  const series: SeriesInfo[] =
     pairs.length > 0
       ? pairs.map(({ key, pair }) => ({
           key,
@@ -956,15 +957,11 @@ export function buildCartesian(
             pairName(measureName(pair.field), seriesName?.(pair.value) ?? pair.value),
           color: scale.map[key] ?? "",
         }))
-      : seriesKeys.map((key) => ({
-          key,
-          label: seriesName?.(key) ?? measureName(key),
-          color: scale.map[key] ?? "",
-        }));
+      : seriesInfo(seriesKeys, seriesName ?? measureName, scale);
 
   // A grouping's values and pairs share one axis, so there is no axis to choose per series.
   if (seriesColumn && kind === "line") {
-    for (const info of seriesInfo) info.controls = ["title", "color"];
+    for (const info of series) info.controls = ["title", "color"];
   }
 
   // Rows a time or number axis cannot place are counted and left out here:
@@ -1088,7 +1085,7 @@ export function buildCartesian(
     }
   }
   if (!paired || byValue) {
-    for (const info of seriesInfo) info.color = scale.map[info.key] ?? info.color;
+    for (const info of series) info.color = scale.map[info.key] ?? info.color;
   }
   const dimensions = seriesColumn ? [x.name, seriesColumn.name] : [x.name];
   const yNames = measures.map((column) => column.name);
@@ -1355,7 +1352,7 @@ export function buildCartesian(
 
   const legend = legendOption(
     settings.legend,
-    seriesInfo.map((one) => one.label),
+    series.map((one) => one.label),
     context,
     {
       issues,
@@ -1428,7 +1425,7 @@ export function buildCartesian(
   return {
     kind: "chart",
     options,
-    series: seriesInfo,
+    series,
     marks: drawn.info,
     annotations: drawn.marks.flatMap((mark) => {
       const id = "spec" in mark ? mark.spec.id : undefined;

@@ -8,6 +8,7 @@ import {
   chosenFor,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueAxisFormat,
   valueNames,
   wholeTicks,
@@ -22,12 +23,7 @@ import {
   rowDimensions,
   type VizColumn,
 } from "../../columns.ts";
-import type {
-  ChartDrawing,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
-} from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import {
   type AxesSettings,
@@ -270,10 +266,7 @@ export const implementation: VisualizationImplementation<ScatterSettings> = {
         own === undefined ? paletteColor(0, context.theme) : chosenColor(own, context.theme);
     }
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
-    const name = color ? valueNames(fields, color.name) : undefined;
-    const series: SeriesInfo[] = name
-      ? keys.map((key) => ({ key, label: name(key), color: scale.map[key] ?? "" }))
-      : [];
+    const series = color ? seriesInfo(keys, valueNames(fields, color.name), scale) : [];
     // A point needs both numbers, and a size of zero or more where bubbles
     // are sized: rows without are counted and not handed to Herceg, which
     // would draw a negative size at its smallest.

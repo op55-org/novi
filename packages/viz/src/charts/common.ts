@@ -12,7 +12,7 @@ import type { FieldRule, ValueMapping } from "herceg/fields";
 import { displayOf } from "herceg/fields";
 import { colorScale } from "../colors.ts";
 import { columnNamed, family, type VizColumn } from "../columns.ts";
-import type { BuildInput, Drawing, VizContext } from "../contracts.ts";
+import type { BuildInput, Drawing, SeriesInfo, VizContext } from "../contracts.ts";
 import { formatOf, missingText, timeFormat, valueWriter } from "../fields.ts";
 import { IssueList } from "../issues.ts";
 import type { SeriesSettings } from "../settings.ts";
@@ -150,6 +150,13 @@ export function chosenFor(
   }
   return { overrides, titles, scale: colorScale(keys, appearance, overrides) };
 }
+
+/** A chart's series as its legend lists them and its settings offer them: a key's name and color. */
+export const seriesInfo = (
+  keys: readonly string[],
+  name: (key: string) => string,
+  { map }: { map: Readonly<Record<string, string>> },
+): SeriesInfo[] => keys.map((key) => ({ key, label: name(key), color: map[key] ?? "" }));
 
 /** Rules that name series values (a person's titles for them), kept with the column's own mappings. */
 export function withSeriesTitles(

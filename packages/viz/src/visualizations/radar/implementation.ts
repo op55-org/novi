@@ -7,13 +7,14 @@ import {
   chosenFor,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueNames,
   withMeasureTitles,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
 import { columnNamed, isAdditive, isMeasure, type VizColumn } from "../../columns.ts";
-import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
+import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { labelOf } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, rowsMeeting } from "../../issues.ts";
 import {
@@ -141,11 +142,7 @@ export const implementation: VisualizationImplementation<RadarSettings> = {
     const name = series
       ? valueNames(rules, series.name)
       : () => titles[value.name] ?? labelOf(input.fields, value);
-    const info: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: name(key),
-      color: scale.map[key] ?? "",
-    }));
+    const info = seriesInfo(keys, name, scale);
     // A missing value leaves its vertex out, as a gap. Rows sharing a spoke
     // and shape are summed where their measure adds up, so the vertex shows
     // their sum; otherwise the last is shown, and the others counted.

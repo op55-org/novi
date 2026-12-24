@@ -1,13 +1,7 @@
 import { NoviError, SERIES_SETTINGS_KEY } from "@novi/core";
 import { type ChartConfig, type ChartMark, funnel, sunburst, treemap } from "herceg";
 import { isAdditive, isMeasure, type VizColumn } from "../columns.ts";
-import type {
-  BuildInput,
-  ChartDrawing,
-  Resolved,
-  SeriesInfo,
-  StoredSettings,
-} from "../contracts.ts";
+import type { BuildInput, ChartDrawing, Resolved, StoredSettings } from "../contracts.ts";
 import { carriedAsDigits } from "../exact.ts";
 import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
@@ -30,6 +24,7 @@ import {
   categoryValues,
   chosenFor,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "./common.ts";
@@ -193,12 +188,7 @@ export function buildHierarchy(
     }
   }
   const fields = withSeriesTitles(input.fields, top, titles);
-  const name = valueNames(fields, top);
-  const series: SeriesInfo[] = keys.map((key) => ({
-    key,
-    label: name(key),
-    color: scale.map[key] ?? "",
-  }));
+  const series = seriesInfo(keys, valueNames(fields, top), scale);
 
   const approximate = layoutAmounts(
     input,

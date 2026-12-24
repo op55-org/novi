@@ -14,6 +14,7 @@ import {
   chosenFor,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
@@ -27,12 +28,7 @@ import {
   isNumber,
   rowDimensions,
 } from "../../columns.ts";
-import type {
-  ChartDrawing,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
-} from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
 import world from "../../maps/world.json" with { type: "json" };
 import {
@@ -219,12 +215,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
     const keys = color ? categoryValues(table, color.name) : [];
     const { titles, scale } = chosenFor(keys, settings, context.theme);
     const fields = color ? withSeriesTitles(input.fields, color.name, titles) : input.fields;
-    const pointName = color ? valueNames(fields, color.name) : (key: string) => key;
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: pointName(key),
-      color: scale.map[key] ?? "",
-    }));
+    const series = color ? seriesInfo(keys, valueNames(fields, color.name), scale) : [];
     const chrome = chromeColors(context.theme);
     // A point needs coordinates, and a size where points are sized.
     const issues = new IssueList(input);

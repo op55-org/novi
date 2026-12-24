@@ -16,18 +16,14 @@ import {
   isSmall,
   legendOption,
   requireColumn,
+  seriesInfo,
   valueNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping, partRows, requireAdditive } from "../../charts/parts.ts";
 import { compactFormat } from "../../charts/single.ts";
 import { chosenColor } from "../../colors.ts";
-import type {
-  ChartDrawing,
-  SeriesInfo,
-  StoredSettings,
-  VisualizationImplementation,
-} from "../../contracts.ts";
+import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
 import { belowShare, carriedAsDigits, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf } from "../../fields.ts";
 import { IssueList } from "../../issues.ts";
@@ -254,12 +250,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
             { origin: input.table },
           )
         : rows);
-    const name = valueNames(fields, dimension.name);
-    const series: SeriesInfo[] = keys.map((key) => ({
-      key,
-      label: name(key),
-      color: scale.map[key] ?? "",
-    }));
+    const series = seriesInfo(keys, valueNames(fields, dimension.name), scale);
 
     const marks: ChartMark[] = [
       pie(slices, {
