@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { type NoviError, type ParamKind, valueAt } from "@novi/core";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { readServiceAccount } from "../src/drivers/bigquery/auth.ts";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
 import { placeIn, readableBytes } from "../src/drivers/bigquery/failures.ts";
 import { PageReader, UnreadableAnswer } from "../src/drivers/bigquery/rows.ts";
 import {
@@ -61,6 +61,7 @@ beforeEach(async () => {
 });
 
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(opened.splice(0).map((connection) => connection.close()));
   await service.stop();
 });
@@ -468,6 +469,54 @@ describe("signing in", () => {
     service.forgetTokens();
     expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
     expect(service.to(/^POST \/token$/)).toHaveLength(3);
+  });
+
+  it("keeps a token it replaced a secret until Google stops taking it", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const minutes = (count: number) => vi.setSystemTime(Date.now() + count * 60_000);
+    const connection = await connect();
+    /** The token the last statement carried. */
+    const carried = () =>
+      service
+        .to(/^POST .*\/queries$/)
+        .at(-1)
+        ?.headers.authorization?.slice(7) ?? "";
+    await read(connection, "SELECT 1 AS one");
+    const first = carried();
+    minutes(56);
+    await read(connection, "SELECT 1 AS one");
+    const second = carried();
+    expect([first, second].every((token) => token.startsWith("ya29."))).toBe(true);
+    expect(second).not.toBe(first);
+    // An answer to a request that still carried the first says it back.
+    service.answers("SELECT echo", {
+      fails: { reason: "invalidQuery", message: `Said back: ${first} and ${second}` },
+    });
+    const error = await failure(read(connection, "SELECT echo"));
+    const everything = JSON.stringify([error.message, error.toBody(), error.stack]);
+    expect(everything).toContain("Said back");
+    expect(everything).not.toContain(first);
+    expect(everything).not.toContain(second);
+  });
+
+  it("holds as secrets the tokens Google may still take, and no others", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const minutes = (count: number) => vi.setSystemTime(Date.now() + count * 60_000);
+    let given = 0;
+    const tokens = new Tokens(async () => {
+      given += 1;
+      return { status: 200, body: { access_token: `token-${given}`, expires_in: 3600 } };
+    });
+    expect(await tokens.token("read")).toBe("token-1");
+    minutes(56);
+    expect(await tokens.token("read")).toBe("token-2");
+    expect(tokens.secrets).toEqual(["token-1", "token-2"]);
+    minutes(5);
+    expect(tokens.secrets).toEqual(["token-2"]);
+    // One it refuses works no more.
+    await tokens.refused("read", "token-2");
+    expect(tokens.secrets).toEqual([]);
+    expect(await tokens.token("read")).toBe("token-3");
   });
 
   it("asks once for a token many statements wait for", async () => {

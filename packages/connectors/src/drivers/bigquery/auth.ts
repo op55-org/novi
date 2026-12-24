@@ -167,17 +167,22 @@ interface Token {
 export class Tokens {
   readonly #ask: (scope: Scope) => Promise<TokenAnswer>;
   readonly #held = new Map<Scope, Promise<Token>>();
-  /** The tokens still in use, so none is ever shown. */
-  readonly #known = new Set<string>();
+  /**
+   * Each token given out and when Google stops taking it, as epoch
+   * milliseconds, so none that still works is ever shown: one replaced
+   * before its end, which a request may still carry, is among them.
+   */
+  readonly #known = new Map<string, number>();
 
   /** `ask` sends a token request and resolves with its answer, refusals included. */
   constructor(ask: (scope: Scope) => Promise<TokenAnswer>) {
     this.#ask = ask;
   }
 
-  /** The tokens given out, which must never be shown. */
+  /** The tokens Google may still take, which must never be shown. */
   get secrets(): string[] {
-    return [...this.#known];
+    const now = Date.now();
+    return [...this.#known].flatMap(([value, ends]) => (ends > now ? value : []));
   }
 
   /** A token of `scope` with some minutes left. */
@@ -188,7 +193,6 @@ export class Tokens {
       if (token.until > Date.now()) return token.value;
       // Another caller may have replaced it while this one waited.
       if (this.#held.get(scope) !== held) return this.token(scope);
-      this.#forget(scope, token.value);
     }
     const asked = this.#request(scope);
     this.#held.set(scope, asked);
@@ -202,10 +206,7 @@ export class Tokens {
   /** Forgets a token BigQuery no longer takes, so the next request asks for another. */
   async refused(scope: Scope, value: string): Promise<void> {
     const held = await this.#held.get(scope)?.catch(() => undefined);
-    if (held?.value === value) this.#forget(scope, value);
-  }
-
-  #forget(scope: Scope, value: string): void {
+    if (held?.value !== value) return;
     this.#held.delete(scope);
     this.#known.delete(value);
   }
@@ -214,9 +215,11 @@ export class Tokens {
     const { status, body } = await this.#ask(scope);
     const value = textOf(body.access_token);
     if (status !== 200 || value === undefined) throw refusal(status, body);
-    this.#known.add(value);
-    const seconds = countOf(body.expires_in) ?? TOKEN_SECONDS;
-    return { value, until: Date.now() + Math.max(0, seconds * 1000 - EARLY_MS) };
+    const now = Date.now();
+    for (const [old, ends] of this.#known) if (ends <= now) this.#known.delete(old);
+    const lasts = (countOf(body.expires_in) ?? TOKEN_SECONDS) * 1000;
+    this.#known.set(value, now + lasts);
+    return { value, until: now + Math.max(0, lasts - EARLY_MS) };
   }
 }
 
