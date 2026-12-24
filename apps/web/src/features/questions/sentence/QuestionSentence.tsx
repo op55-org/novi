@@ -101,16 +101,27 @@ function kindWords(kind: Kind): string {
   }
 }
 
+/** The editor of each kind of part: of the part it is given, or of one to add. */
+const EDITORS: Record<Kind, (props: EditorProps) => ReactNode> = {
+  measure: MeasureEditor,
+  source: SourceEditor,
+  join: JoinEditor,
+  custom: CustomColumnEditor,
+  grouping: GroupingEditor,
+  filter: FilterEditor,
+  sort: SortEditor,
+  fields: FieldsEditor,
+  limit: LimitEditor,
+};
+
 /** A quiet prompt where the grammar allows another part. */
 interface Prompt {
-  key: string;
   /** The kind of phrase it adds. */
   kind: Kind;
   /** Words shown beside the plus when there is no such part yet; the plus alone otherwise. */
   words?: string | undefined;
   label: string;
   title: string;
-  editor: (props: EditorProps) => ReactNode;
   stage: number;
 }
 
@@ -121,8 +132,9 @@ interface Addition {
   kind: Kind;
   label: string;
   /** More words that find it: what an analyst would call it. */
-  keywords?: string;
-  editor: (props: { close: () => void }) => ReactNode;
+  keywords: string;
+  stage: number;
+  editor: (props: EditorProps) => ReactNode;
 }
 
 /**
@@ -273,7 +285,7 @@ export function QuestionSentence({
         <Folded compact={compact} parts={parts.length} after={compact ? add : null}>
           <Sentence size={compact ? "title" : "display"}>
             {(prompts.get(-1) ?? []).map((prompt) => (
-              <PromptButton key={prompt.key} prompt={prompt} onApply={focusKind} />
+              <PromptButton key={prompt.kind} prompt={prompt} onApply={focusKind} />
             ))}
             {parts.map((part, index) => (
               <Fragment key={`${part.path ?? "text"}-${index}`}>
@@ -287,7 +299,7 @@ export function QuestionSentence({
                 )}
                 {(prompts.get(index) ?? []).map((prompt, at, all) => (
                   <PromptButton
-                    key={prompt.key}
+                    key={prompt.kind}
                     prompt={prompt}
                     onApply={focusKind}
                     glued={at === all.length - 1 && startsWithStop(parts[index + 1])}
@@ -400,6 +412,20 @@ function Folded({
   );
 }
 
+/** Lets the editors in it focus, once an edit is drawn, a phrase of the kind added. */
+function Adding({ onApply, children }: { onApply: () => void; children: ReactNode }) {
+  const environment = useSentenceEnvironment();
+  const apply: SentenceEnvironment["apply"] = (edit, signal) => {
+    onApply();
+    return environment.apply(edit, signal);
+  };
+  return (
+    <SentenceEnvironmentProvider value={{ ...environment, apply }}>
+      {children}
+    </SentenceEnvironmentProvider>
+  );
+}
+
 function PromptButton({
   prompt,
   onApply,
@@ -410,19 +436,7 @@ function PromptButton({
   /** Whether a comma follows, which keeps to the prompt with no space between. */
   glued?: boolean;
 }) {
-  const environment = useSentenceEnvironment();
-  const Editor = prompt.editor;
-  // The editor applies through this, so focus goes to the phrase it adds.
-  const scoped = useMemo<SentenceEnvironment>(
-    () => ({
-      ...environment,
-      apply: (edit, signal) => {
-        onApply(prompt.kind);
-        return environment.apply(edit, signal);
-      },
-    }),
-    [environment, onApply, prompt.kind],
-  );
+  const Editor = EDITORS[prompt.kind];
   return (
     <>
       {" "}
@@ -431,9 +445,9 @@ function PromptButton({
         title={prompt.title}
         className="question-sentence__prompt"
         editor={({ close }) => (
-          <SentenceEnvironmentProvider value={scoped}>
+          <Adding onApply={() => onApply(prompt.kind)}>
             <Editor stage={prompt.stage} close={close} />
-          </SentenceEnvironmentProvider>
+          </Adding>
         )}
       >
         {prompt.words}
@@ -451,18 +465,7 @@ function AddButton({
   additions: readonly Addition[];
   onApply: (kind: string) => void;
 }) {
-  const environment = useSentenceEnvironment();
   const chosen = useRef<Kind | null>(null);
-  const scoped = useMemo<SentenceEnvironment>(
-    () => ({
-      ...environment,
-      apply: (edit, signal) => {
-        onApply(chosen.current ?? "any");
-        return environment.apply(edit, signal);
-      },
-    }),
-    [environment, onApply],
-  );
   return (
     <>
       {" "}
@@ -471,7 +474,7 @@ function AddButton({
         title={t("Add")}
         className="question-sentence__add"
         editor={({ close }) => (
-          <SentenceEnvironmentProvider value={scoped}>
+          <Adding onApply={() => onApply(chosen.current ?? "any")}>
             <AddEditor
               additions={additions}
               close={close}
@@ -479,7 +482,7 @@ function AddButton({
                 chosen.current = kind;
               }}
             />
-          </SentenceEnvironmentProvider>
+          </Adding>
         )}
       >
         {t("add")}
@@ -529,6 +532,7 @@ function AddEditor({
       />
     );
   }
+  const Editor = chosen.editor;
   return (
     <>
       {inner === 0 ? (
@@ -540,7 +544,9 @@ function AddEditor({
           }}
         />
       ) : null}
-      <StepNesting.Provider value={nesting}>{chosen.editor({ close })}</StepNesting.Provider>
+      <StepNesting.Provider value={nesting}>
+        <Editor stage={chosen.stage} close={close} />
+      </StepNesting.Provider>
     </>
   );
 }
@@ -557,77 +563,35 @@ function additionsFor(query: StructuredQuery): Addition[] {
   const lastStage = query.stages.length - 1;
   const last = query.stages[lastStage] ?? {};
   const summarized = (first.aggregations?.length ?? 0) > 0 || (first.breakouts?.length ?? 0) > 0;
-  const additions: Addition[] = [
-    {
-      key: "filter",
-      kind: "filter",
-      label: t("Filter"),
-      keywords: t("where"),
-      editor: ({ close }) => <FilterEditor stage={0} close={close} />,
-    },
-    {
-      key: "measure",
-      kind: "measure",
-      label: t("Summary"),
-      keywords: t("measure count sum average"),
-      editor: ({ close }) => <MeasureEditor stage={0} close={close} />,
-    },
-    {
-      key: "grouping",
-      kind: "grouping",
-      label: t("Grouping"),
-      keywords: t("group by"),
-      editor: ({ close }) => <GroupingEditor stage={0} close={close} />,
-    },
-    {
-      key: "sort",
-      kind: "sort",
-      label: t("Sort"),
-      keywords: t("order"),
-      editor: ({ close }) => <SortEditor stage={lastStage} close={close} />,
-    },
+  const offer = (kind: Kind, label: string, keywords: string, stage = 0): Addition => ({
+    key: kind,
+    kind,
+    label,
+    keywords,
+    stage,
+    editor: EDITORS[kind],
+  });
+  const additions = [
+    offer("filter", t("Filter"), t("where")),
+    offer("measure", t("Summary"), t("measure count sum average")),
+    offer("grouping", t("Grouping"), t("group by")),
+    offer("sort", t("Sort"), t("order"), lastStage),
   ];
   if (last.limit === undefined) {
-    additions.push({
-      key: "limit",
-      kind: "limit",
-      label: t("Row limit"),
-      keywords: t("limit first rows"),
-      editor: ({ close }) => <LimitEditor stage={lastStage} close={close} />,
-    });
+    additions.push(offer("limit", t("Row limit"), t("limit first rows"), lastStage));
   }
   additions.push(
-    {
-      key: "join",
-      kind: "join",
-      label: t("Data from another table"),
-      keywords: t("join table saved question combine"),
-      editor: ({ close }) => <JoinEditor stage={0} close={close} />,
-    },
-    {
-      key: "custom",
-      kind: "custom",
-      label: t("Column of your own"),
-      keywords: t("custom column formula calculated expression"),
-      editor: ({ close }) => <CustomColumnEditor stage={0} close={close} />,
-    },
+    offer("join", t("Data from another table"), t("join table saved question combine")),
+    offer("custom", t("Column of your own"), t("custom column formula calculated expression")),
   );
   if (!summarized && query.stages.length === 1 && first.fields === undefined) {
-    additions.push({
-      key: "fields",
-      kind: "fields",
-      label: t("Which columns to show"),
-      keywords: t("fields hide columns order"),
-      editor: ({ close }) => <FieldsEditor stage={0} close={close} />,
-    });
+    additions.push(offer("fields", t("Which columns to show"), t("fields hide columns order")));
   }
   if (summarized) {
     additions.push({
+      ...offer("filter", t("Filter on the result"), t("having summary")),
       key: "result-filter",
-      kind: "filter",
-      label: t("Filter on the result"),
-      keywords: t("having summary"),
-      editor: ({ close }) => <ResultFilterEditor close={close} />,
+      editor: ResultFilterEditor,
     });
   }
   return additions;
@@ -662,46 +626,7 @@ function PartPhrase({
   // A step after the first left with nothing goes too: the person never hears of steps.
   const removeAll = remove && emptied(remove, stage, environment.context);
 
-  const editor = ({ close }: { close: () => void }) => {
-    const props: EditorProps = { stage, at: ref, close };
-    let body: ReactNode;
-    switch (kind) {
-      case "measure":
-        body = <MeasureEditor {...props} />;
-        break;
-      case "grouping":
-        body = <GroupingEditor {...props} />;
-        break;
-      case "filter":
-        body = <FilterEditor {...props} />;
-        break;
-      case "sort":
-        body = <SortEditor {...props} />;
-        break;
-      case "limit":
-        body = <LimitEditor {...props} />;
-        break;
-      case "source":
-        body = <SourceEditor close={close} />;
-        break;
-      case "join":
-        body = <JoinEditor {...props} />;
-        break;
-      case "custom":
-        body = <CustomColumnEditor {...props} />;
-        break;
-      case "fields":
-        body = <FieldsEditor {...props} />;
-        break;
-    }
-    return (
-      <>
-        <Problems diagnostics={part.diagnostics} />
-        {body}
-      </>
-    );
-  };
-
+  const Editor = EDITORS[kind];
   return (
     <Phrase
       kind={words}
@@ -712,7 +637,12 @@ function PartPhrase({
         `question-phrase--${kind}`,
         part.severity && `question-phrase--${part.severity}`,
       )}
-      editor={editor}
+      editor={({ close }) => (
+        <>
+          <Problems diagnostics={part.diagnostics} />
+          <Editor stage={stage} at={ref} close={close} />
+        </>
+      )}
       onRemove={removeAll ? () => void environment.apply(removeAll) : undefined}
       describedBy={describedBy}
     >
@@ -753,65 +683,45 @@ function promptsFor(query: StructuredQuery, parts: readonly SentencePart[]): Map
   const prompts = new Map<number, Prompt[]>();
   const add = (at: number, prompt: Prompt) => prompts.set(at, [...(prompts.get(at) ?? []), prompt]);
   const first = query.stages[0] ?? {};
-  const lastIndex = (test: (part: SentencePart) => boolean) => {
-    let found = -1;
-    parts.forEach((part, index) => {
-      if (test(part)) found = index;
-    });
-    return found;
-  };
-  const inFirst = (part: SentencePart, kinds: readonly string[]) =>
-    part.stage === 0 && kinds.includes(part.kind);
+  const lastOf = (stage: number, ...kinds: SentencePart["kind"][]) =>
+    parts.findLastIndex((part) => part.stage === stage && kinds.includes(part.kind));
 
   const hasMeasures = (first.aggregations?.length ?? 0) > 0;
-  add(hasMeasures ? lastIndex((part) => inFirst(part, ["measure"])) : -1, {
-    key: "measure",
+  add(hasMeasures ? lastOf(0, "measure") : -1, {
     kind: "measure",
     words: hasMeasures ? undefined : t("pick what to measure"),
     label: hasMeasures ? t("Add another measure") : t("Add a measure"),
     title: t("Measure"),
-    editor: MeasureEditor,
     stage: 0,
   });
 
   const hasGroupings = (first.breakouts?.length ?? 0) > 0;
-  const groupAt = lastIndex((part) =>
-    inFirst(part, ["source", "join", "custom", "fields", "grouping"]),
-  );
+  const groupAt = lastOf(0, "source", "join", "custom", "fields", "grouping");
   add(groupAt, {
-    key: "grouping",
     kind: "grouping",
     words: hasGroupings ? undefined : t("group by"),
     label: hasGroupings ? t("Add another grouping") : t("Add a grouping"),
     title: t("Group by"),
-    editor: GroupingEditor,
     stage: 0,
   });
 
   const hasFilters = (first.filters?.length ?? 0) > 0;
-  const filterAt = hasFilters ? lastIndex((part) => inFirst(part, ["filter"])) : groupAt;
+  const filterAt = hasFilters ? lastOf(0, "filter") : groupAt;
   add(filterAt, {
-    key: "filter",
     kind: "filter",
     words: hasFilters ? undefined : t("filter"),
     label: hasFilters ? t("Add another filter") : t("Add a filter"),
     title: t("Filter"),
-    editor: FilterEditor,
     stage: 0,
   });
 
   if ((query.stages[1]?.filters?.length ?? 0) > 0) {
-    add(
-      lastIndex((part) => part.stage === 1 && part.kind === "filter"),
-      {
-        key: "result-filter",
-        kind: "filter",
-        label: t("Add another filter on the result"),
-        title: t("Filter"),
-        editor: FilterEditor,
-        stage: 1,
-      },
-    );
+    add(lastOf(1, "filter"), {
+      kind: "filter",
+      label: t("Add another filter on the result"),
+      title: t("Filter"),
+      stage: 1,
+    });
   }
 
   return prompts;
