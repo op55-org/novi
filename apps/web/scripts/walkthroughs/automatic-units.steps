@@ -1,0 +1,164 @@
+# A grouping by time that leaves its unit to Novi, on the sample data, as a
+# person meets it: the editor offers Automatic first and says the unit it
+# would take now; the sentence says the unit it took once the question is
+# answered; a month clicked on the chart is cut by day, twelve months by
+# week, yesterday by hour; saved and opened again it is still automatic.
+# A question built on that one says no unit before its answer, since the
+# page cannot know the one it will take. On a dashboard, the card's unit
+# follows the date filter, and a brush across its chart.
+#
+# Signed in as an administrator, on the sample data source (see the header
+# of screenshot.mjs):
+#
+#   node scripts/screenshot.mjs --base <url> --viewport-only --strict \
+#     --sizes desktop --script scripts/walkthroughs/automatic-units.steps
+
+# Orders over time, with nothing said of the period.
+/question/new
+  expect=role=option[name="Orders"]
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Count of rows"]
+  click=role=button[name="Add a grouping"]
+  click=role=option[name=/^Created at/]
+  # Automatic comes first, with the unit it would take now, and the list starts on it.
+  expect=role=listbox[name="Group by"] >> role=option >> nth=0 >> text=Automatic
+  expect=role=option[name=/^Automatic\s+Suggested\s+Month$/]
+  tree=01-units::role=listbox[name="Group by"]
+  wait=300
+  shot=01-units
+  press=Enter
+  expect=role=button[name="Grouping: Created at: Automatic (Month)"]
+  expect=css=.viz-chart
+  wait=600
+  shot=02-by-month
+  # The answer's own column says it too.
+  click=role=radio[name="Table"]
+  expect=role=columnheader[name=/Created at: Month/]
+  click=role=radio[name="Chart"]
+  expect=css=.viz-chart [role=figure]
+  # A month clicked is offered by day, and stays automatic.
+  focus=css=.viz-chart [role=figure]
+  press=ArrowRight
+  press=ArrowRight
+  press=ArrowRight
+  press=Enter
+  expect=role=menu[name="Explore this value"] >> role=menuitem[name="See this month by day"]
+  wait=300
+  shot=03-month-menu
+  click=role=menuitem[name="See this month by day"]
+  expect=role=button[name="Grouping: Created at: Automatic (Day)"]
+  expect=role=button[name=/^Filter: Created at/]
+  expect=css=.viz-chart
+  wait=600
+  shot=04-by-day
+  # A longer period: twelve months, by week.
+  click=role=button[name=/^Filter: Created at/]
+  fill=role=dialog >> role=spinbutton[name="How many"]::12
+  press=Enter
+  expect=role=button[name=/^Filter: Created at.*previous 12 months/]
+  expect=role=button[name="Grouping: Created at: Automatic (Week)"]
+  expect=css=.viz-chart
+  wait=600
+  shot=05-by-week
+  # A shorter one: yesterday, by hour.
+  click=role=button[name=/^Filter: Created at/]
+  click=role=dialog >> role=button[name="Yesterday"]
+  expect=role=button[name=/^Filter: Created at.*previous day/]
+  expect=role=button[name="Grouping: Created at: Automatic (Hour)"]
+  expect=css=.viz-chart
+  wait=600
+  shot=06-by-hour
+  # Back to the twelve months, and to their weeks.
+  click=role=button[name="Undo"]
+  expect=role=button[name="Grouping: Created at: Automatic (Week)"]
+  # Kept.
+  click=role=button[name="Save"]
+  expect=role=dialog[name="Save question"]
+  fill=role=dialog >> role=textbox[name="Name"]::Orders over the past year
+  click=role=dialog >> role=button[name="Save"]
+  expect=role=textbox[name="Question name"]
+  expect=css=.viz-chart
+
+# Opened again: automatic as it was saved, and the editor says the unit the answer took.
+/
+  eval=(async () => { const found = await (await fetch("/api/v1/search?q=Orders%20over%20the%20past%20year&type=question&limit=50")).json(); const saved = found.items.find((item) => item.name === "Orders over the past year"); if (!saved) throw new Error("The question was not saved."); location.assign(`/question/${saved.id}`); })()
+  expect-value=role=textbox[name="Question name"]::Orders over the past year
+  expect=role=button[name="Grouping: Created at: Automatic (Week)"]
+  expect=css=.viz-chart
+  click=role=button[name="Grouping: Created at: Automatic (Week)"]
+  expect=role=dialog[name="Grouping"] >> role=option[name=/^Automatic\s+Suggested\s+Week$/][selected=true]
+  wait=300
+  shot=07-opened-again
+  press=Escape
+  expect-none=role=dialog[name="Grouping"]
+  # Onto a dashboard, whose date filter reaches the question's time.
+  click=role=button[name="More"]
+  click=role=menuitem[name="Add to dashboard"]
+  click=role=dialog >> role=button[name="New dashboard"]
+  expect=role=dialog[name="New dashboard"]
+  fill=role=dialog[name="New dashboard"] >> role=textbox[name="Name"]::Orders, for any period
+  click=role=dialog[name="New dashboard"] >> role=button[name="Create dashboard"]
+  expect=role=region[name="Orders over the past year"]
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Date range"]
+  expect=role=dialog[name="Created at"]
+  click=role=dialog[name="Created at"] >> role=button[name="Close"]
+  click=role=button[name="Save"]
+  expect=role=button[name="Edit"]
+  expect=role=region[name="Orders over the past year"] >> css=.viz-chart [role=figure]
+  # With no period chosen the card has its question's weeks: its table names the unit.
+  click=role=button[name="Options for Orders over the past year"]
+  click=role=menuitem[name="Show as table"]
+  expect=role=region[name="Orders over the past year"] >> role=columnheader[name=/Created at: Week/]
+  wait=300
+  shot=08-card-by-week
+  # Thirty days, by day.
+  click=css=.dash-filters >> role=button[name=/^Created at/]
+  click=role=button[name="Previous 30 days"]
+  expect=css=.dash-filters >> role=button[name=/^Created at.*Previous 30 days/]
+  expect=role=region[name="Orders over the past year"] >> role=columnheader[name=/Created at: Day/]
+  wait=300
+  shot=09-card-by-day
+  click=role=button[name="Options for Orders over the past year"]
+  click=role=menuitem[name="Show as chart"]
+  expect=role=region[name="Orders over the past year"] >> css=.viz-chart [role=figure]
+  expect-none=css=[data-card-id] [data-stale]
+  wait=600
+  shot=10-card-chart
+  # A brush across a day of the chart sets the filter to it, and the card is by hour.
+  focus=role=region[name="Orders over the past year"] >> css=.viz-chart [role=figure]
+  press=ArrowRight
+  press=Shift+ArrowRight
+  expect-none=css=.dash-filters >> role=button[name=/^Created at.*Previous 30 days/]
+  expect-none=css=[data-card-id] [data-stale]
+  wait=600
+  shot=11-card-brushed
+  click=role=button[name="Options for Orders over the past year"]
+  click=role=menuitem[name="Show as table"]
+  expect=role=region[name="Orders over the past year"] >> role=columnheader[name=/Created at: Hour/]
+  wait=300
+  shot=12-card-by-hour
+
+# A question on the saved one: its weeks may not be weeks when it runs, so the page says no unit
+# until the answer does.
+/question/new
+  expect=role=group[name="Saved questions"]
+  click=role=group[name="Saved questions"] >> role=option[name="Orders over the past year"]
+  expect=role=button[name="Data: Orders over the past year"]
+  click=role=button[name="Add a measure"]
+  click=role=option[name="Sum"]
+  click=role=option[name="Count"]
+  expect=css=.viz-tile
+  click=role=button[name="Add a grouping"]
+  click=role=option[name=/^Created at/]
+  expect=role=option[name=/^Automatic\s+Suggested$/]
+  tree=13-no-unit::role=listbox[name="Group by"]
+  wait=300
+  shot=13-no-unit
+  press=Enter
+  expect=role=button[name=/^Grouping: Created at.*Automatic \(Week\)$/]
+  expect=css=.viz-chart
+  wait=600
+  shot=14-the-answers-unit

@@ -114,6 +114,12 @@ const WALKTHROUGHS = [
   },
   { name: "waterfall", script: "waterfall.steps", sizes: "desktop", viewportOnly: true },
   {
+    name: "automatic-units",
+    script: "automatic-units.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+  },
+  {
     name: "content",
     script: "content.steps",
     sizes: "desktop",
