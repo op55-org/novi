@@ -270,6 +270,34 @@
     "nativeTimes": [{ "pattern": "^Timestamp\\b", "flags": "", "time": "instant" }]
   },
   {
+    "id": "snowflake",
+    "dialect": "snowflake",
+    "synced": false,
+    "languages": [
+      {
+        "id": "sql",
+        "syntax": {
+          "optionalClauses": true,
+          "tagKinds": ["value", "field-filter"],
+          "strings": [{ "quote": "'", "backslash": true }],
+          "escapeStrings": false,
+          "dollarQuotes": true,
+          "identifierCase": "upper",
+          "identifiers": ["\""],
+          "dashCommentNeedsSpace": false,
+          "hashComments": false,
+          "nestedBlockComments": false,
+          "executableComments": false,
+          "placeholders": { "question": true, "dollarNumber": false, "named": [] }
+        }
+      }
+    ],
+    "nativeTimes": [
+      { "pattern": "^TIMESTAMP_(?:LTZ|TZ)\\b", "flags": "i", "time": "instant" },
+      { "pattern": "^(?:TIMESTAMP_NTZ|DATETIME)\\b", "flags": "i", "time": "source-local" }
+    ]
+  },
+  {
     "id": "azure-devops-boards",
     "dialect": "duckdb",
     "synced": true,
