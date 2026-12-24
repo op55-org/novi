@@ -1888,7 +1888,9 @@ An operator may list the hosts and networks sources may use
 source's service's) go through one module, `packages/connectors/src/outbound.ts`,
 which states each caller's rules in one table: what it reaches by default,
 what the operator adds, where plain `http` may go, and whether answers are
-decompressed and waits honoured. Each reaches this machine only by
+decompressed and waits honoured. A client of another protocol (an email
+relay's, a directory's) is given a socket the same module opened to the
+address it checked (`outboundSocket`). Each reaches this machine only by
 `localhost` or a loopback address as written, never by a name that
 resolves to one ([running.md](running.md#who-may-reach-what)).
 
@@ -5519,27 +5521,45 @@ too, for scheduled reports, and titles a chart's items the same way.
     Lowering the lifetime shortens sessions already open. So a person the
     provider removes, or gives less, keeps what Novi gave them at most
     that long: their next sign-in asks the provider again.
+  - A session begun through a provider that reads each request ends too at
+    the first request that does not name its person
+    ([below](#a-proxy-that-has-signed-people-in)).
 - **Providers** come in three shapes behind one registry
-  (`identity/providers.ts`): redirect (OpenID Connect; later SAML),
-  credentials (passwords; later LDAP), and per-request (later: API keys, a
-  trusted proxy header). A redirect kind declares its settings form, which
-  the admin screen draws as it draws a database engine's, and four
-  operations: `normalize` (check settings, keep secrets apart), `check`
-  (read what the provider publishes), `begin` (where to send the browser),
-  and `complete` (who came back). Everything else below is the same for
-  every kind; only `identity/oidc/` names OpenID Connect.
+  (`identity/providers.ts`), beside Novi's own passwords:
+
+  | Shape | Signs in by | Kinds | Shared code |
+  | --- | --- | --- | --- |
+  | `redirect` | Sending the browser to the provider and back | OpenID Connect; later SAML | `redirect.ts` |
+  | `credentials` | A name and a password typed on Novi's page, checked elsewhere | [LDAP](#signing-in-with-a-directory) | `credentials.ts` |
+  | `per-request` | Reading each request, which says by itself who it is from | [Proxy header](#a-proxy-that-has-signed-people-in) | `arrival.ts` |
+
+  Every kind declares its settings form, which the admin screen draws as
+  it draws a database engine's, `normalize` (check settings, keep secrets
+  apart), and `check` (ask the provider about itself); and then what its
+  shape needs: `begin` and `complete` (where to send the browser, and who
+  came back), `authenticate` (whose a name and a password are), or `read`
+  (who a request is from). What follows once a provider said who someone
+  is, [who gets in](#who-gets-in), the account, the session, and the words
+  of a refusal, is one piece of code for all (`through.ts`). No kind is
+  named outside its own folder (`identity/oidc/`, `identity/ldap/`,
+  `identity/proxy/`) and its one entry in `identity/builtin.ts`.
 
 ### Signing in through a provider
 
 An administrator adds a provider (`/admin/sign-in`): a name, the kind's
 settings (for OpenID Connect: the issuer, the client ID, the client
-secret, and the scopes, `openid email profile` by default), and the
-callback address to register there, `<site>/auth/<slug>/callback`, which
-is shown first. Secrets are sealed with the installation's key, never sent
-back, and kept when a change leaves them out. A provider starts turned
-off; turning it on and off is apart from saving its settings.
+secret, and the scopes, `openid email profile` by default), and, for one
+that sends people away, the callback address to register there,
+`<site>/auth/<slug>/callback`, which is shown first. Secrets are sealed
+with the installation's key, never sent back, and kept when a change
+leaves them out; where a kind says which settings decide where its secrets
+go (`resetOn`), a change to one of them asks for the stored secret again,
+saving and checking alike, so no one can have it sent somewhere it was not
+entered for. A provider starts turned off; turning it on and off is apart
+from saving its settings, and refused with what to do where this server
+cannot use it (`cannotUse`).
 
-A sign-in is the authorization code flow with PKCE (`S256`), state, and
+An OpenID Connect sign-in is the authorization code flow with PKCE (`S256`), state, and
 nonce; the client is confidential (`client_secret_basic`, or
 `client_secret_post` when that is all the provider takes) or public.
 
@@ -5599,6 +5619,106 @@ depend on) do not change while anyone has an identity there: the same
 subject at another issuer is another person. Another issuer is another
 provider.
 
+### Signing in with a directory
+
+LDAP (`identity/ldap/`) signs people in on Novi's own page with the name
+and password they have in a directory, through `ldapts`. The sign-in page
+posts them to `/api/v1/auth/providers/:id/sign-in`. One connection serves
+one sign-in, in this order:
+
+1. **A password that is empty, or could be taken for empty, is refused**
+   before anything is counted or asked. A directory answers a bind with a
+   name and no password as success, for anyone (RFC 4513, 5.1.2). That is
+   a password of no characters; one of blanks is an ordinary password by
+   the document, but no one's, and one made only of characters that show
+   nothing may be prepared into an empty one (RFC 4013), so both are
+   refused too, as is one holding a NUL, where a directory might stop
+   reading.
+2. **The attempt is counted** ([Limits](#limits)).
+3. **Novi finds the person** as an account of its own, or as no one where
+   the administrator chose so: a search under the search base for the
+   entries whose sign-in attributes equal the name, of which there must be
+   one. The name is the value of an equality filter and is never written
+   into a filter's text, and no distinguished name is ever made of it, so
+   no character typed means anything there. A name that is not text a name
+   can be (a NUL, a line's end, half a character) is searched for as a
+   name nobody has.
+4. **Novi binds as that entry** with the password. The directory says
+   whether it is right; Novi keeps it for the request alone, in no log,
+   error, or row.
+5. **Groups** are read as Novi's own account again: from an attribute of
+   the person's entry (`memberOf`), or by searching for the groups that
+   list the person, and, where asked for, the groups those are in, each
+   once. More than 1,000 refuses the sign-in, since leaving some out would
+   change what someone may see without a word.
+
+No such person, more than one, someone whose guesses are used up, and a
+wrong password have one answer. Each asks the directory the same, one
+search and one bind (to a random name nobody has, where there is no one to
+try the password on), and is answered after a whole number of seconds, so
+neither the words, nor what the directory is asked, nor, as nearly as can
+be arranged, the time says which it was. A directory that takes more than
+a second to refuse one of them and not another can still be told apart by
+someone who asks often enough; the limits bound how often. An
+administrator's trial says which it was.
+
+- **Who a person is** is an id the directory gives once and never to
+  another entry (`entryUUID`, `objectGUID`, and two others on offer), not
+  a user name, which may be changed or given to someone else later. It is
+  the kind's `identifies`; the directory's address is not, since a copy of
+  a directory, or one that moved, holds the same ids.
+- **The connection** goes through the outbound module
+  (`outboundSocket`), to the address the operator's host rules checked;
+  the library is handed that open socket and can open none. It is
+  encrypted before anything is sent on it, from the start or by StartTLS,
+  its certificate checked for the host as entered against the system's
+  authorities or the one the administrator gave. An unencrypted one is the
+  administrator's choice, whose line on the form says that it lets the
+  network read everyone's password. No referral is followed. All of a
+  sign-in has ten seconds, and the directory may send 4 MiB in it. One
+  that is down, slow, or broken fails for itself alone.
+- **Claims** are `dn`, `groups` (each a distinguished name), the
+  attributes Novi reads, and any attribute a rule or a mapping names. A
+  directory does not say whether an address is verified, so it counts as
+  verified only where the rules vouch for its domain.
+
+### A proxy that has signed people in
+
+**Proxy header** (`identity/proxy/`) signs in whoever a proxy in front of
+Novi names in a header the administrator chose. A header is text anyone
+can send, so it is believed on one condition: the connection came from an
+address in `NOVI_TRUSTED_PROXIES`, read as the
+client's address is (`http/client-address.ts`). From anywhere else, the
+request is read as naming no one. A server that lists no proxy, or a
+network so wide that it is nearly everyone, cannot turn the provider on,
+and one already on is not believed there. Whether the proxy removes the
+same header from what it is sent, Novi cannot see; the form says that it
+must, and there is no header by default, not even one proxies commonly
+send. [Running Novi](running.md#behind-a-proxy-that-signs-people-in) says
+what must be true of the network.
+
+- **One name.** The header must be sent once and hold one name or address,
+  in UTF-8, without blanks, commas, or characters that show nothing. Two
+  headers, or a list, is what a proxy that adds its own beside a visitor's
+  makes; they are read from the request as it arrived (Node's
+  `rawHeaders`), since Node drops or joins them. Anything else signs no
+  one in. An empty header names no one.
+- **The session is Novi's own.** It begins when a page first asks who is
+  signed in (`GET /api/v1/auth/status`), or when the person asks to go on
+  (`/api/v1/auth/providers/:id/continue`), and nowhere else. Every request
+  of it is held to the header still naming the same person: one that names
+  someone else, or no one, or did not come through the proxy, ends the
+  session and is answered as without one. So a session's cookie taken from
+  a browser opens nothing by itself.
+- **Signing out** lasts in that browser until the person goes on by a
+  button on the sign-in page: a cookie remembers it, since the next
+  request names them again.
+- **Requests that change things** keep their own protections (the site's
+  `Origin` and the custom header): the proxy adds its header to requests a
+  page elsewhere has the browser send, too.
+- **Tokens** are asked for as ever: the header stands in for none, and
+  `/mcp` does not read it.
+
 ### Who gets in
 
 An identity is (provider, subject). Someone with an identity signs in to
@@ -5651,14 +5771,19 @@ that account.
 ### Trying a provider
 
 **Try it** on a saved provider, on or off, runs a sign-in that starts no
-session and changes nothing. The callback sends the administrator back to
+session and changes nothing: with the name and password typed on the
+provider's page, or on the administrator's own request
+(`/api/v1/sign-in-providers/:id/trial/here`, counted against the limits a
+sign-in is), or by going to the provider and back. That callback sends the
+administrator back to
 the provider's page with the provider's answer in the address's fragment
 (`#trial=`), which the page takes out of the address and posts to
 `/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
 once, for the administrator who began it, and answers with who the
 provider said signed in, every claim, and what Novi would do with them.
-It is shown once and stored nowhere. From the claims shown, a value can be
-mapped to a group or a claim to an attribute, as a change to save.
+It is shown once and stored nowhere. Where a kind can say what was wrong
+in words of its own (`SignInError`'s `said`), the trial shows them, and
+the sign-in page never does. From the claims shown, a value can be mapped to a group or a claim to an attribute, as a change to save.
 
 ### Requiring single sign-on
 
@@ -5734,10 +5859,19 @@ block one subscriber is given.
 | Password sign-in, one account from one address | 10 failures | Before the password is hashed; a success gives its attempt back. |
 | Password sign-in, one account from anywhere | 100 failures | As above. Its tripping is audited (`user.sign-in-limited`, with the address) once per window. |
 | Password sign-in, one address | 50 failures | As above. |
+| A name and password a provider checks | As the three above | By the name as typed (letter case, blanks, and characters that show nothing make no other name) at that provider; the count for an address is the same one, so a provider adds no guesses. Not counted when the provider did not answer. |
+| Wrong passwords for one person at a provider that checks them | As many in a row as its settings say (4 by default), then none for 30 minutes after the last | Before each is sent on, by the provider's own id for the person, so the ways of typing one name share it. A right one begins it again. Audited as above. |
 | Checking a person's own password, one account (changing it; making a token) | 10 wrong passwords | Before the check; a right one gives it back. |
 | Sign-ins through a provider begun, one address | 200 that did not end in a sign-in | At the start; given back when the callback signs someone in. |
 | Callbacks from a provider, one address | 50 that did not sign anyone in | Only once the binding cookie matched a live attempt: a page elsewhere can make its visitors' browsers send callbacks, and none of them is counted. |
 | Setup, one address | 20 | Before the link is checked. |
+
+A directory counts wrong passwords itself, and locks the account past its
+own limit, everywhere the account is used. Kept below that limit, the
+count for one person means that nobody can have Novi's sign-in page lock
+someone out of the directory: at most, someone who keeps guessing keeps
+them out of Novi's page. While it is used up, the right password is
+answered as a wrong one is, and not sent on.
 
 Ten guesses from another address never keep an account's owner out. The
 account's own ceiling bounds guessing spread over many addresses: 100 in
@@ -6492,7 +6626,7 @@ logged by its kind alone.
 | Belongs to | A person and a client: personal tokens to the one built-in `personal` client, so tokens a registered client is issued later fit the same rows. |
 | Lifetime | 30 days unless the person chooses (at most the administrator's longest, 90 by default). |
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
-| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page sends them through their provider and back. |
+| Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or in the dialog). |
 | Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
 | Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
@@ -6510,7 +6644,13 @@ logged by its kind alone.
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
 | Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
 | Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
-| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects followed; `https` only, but loopback where the operator allows plain `http`. |
+| Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects or referrals followed; `https` only, but loopback where the operator allows plain `http`. |
+| Typed text that means something to a directory | A name is only ever the value of an equality filter; no filter's text and no distinguished name is made of it. |
+| A directory that takes an empty password | An empty password, and one a directory could take for empty, refused before anything is asked; an entry without a name signs no one in. |
+| Learning who has an account in a directory | One answer for nobody, two people, and a wrong password, from the same questions asked, at whole seconds. |
+| Guessing at a directory, or locking people out of it, through Novi | The limits passwords have, and a few wrong passwords in a row for one person, by the directory's own id for them ([Limits](#limits)). |
+| Passwords on their way to a directory | TLS from the start or StartTLS, checked before anything is sent; unencrypted only by an administrator's choice; a stored password asked for again when the address it goes to changes. |
+| Someone writing a trusted proxy's header themselves | Believed from the addresses in `NOVI_TRUSTED_PROXIES` alone, sent once, holding one name; read again at every request of the session; never in place of a token. |
 | Provider text in pages and logs | What a provider or a callback sends is never shown, logged, or stored; failures are said in Novi's own words. |
 | Stolen or stale sessions | Hashed tokens, idle and absolute expiry, rotation at sign-in, revocation on password change and deactivation. |
 | Claiming a new installation | A one-time setup token, checked before any hashing, with attempts limited per address; setup closes atomically. |
@@ -7019,7 +7159,7 @@ startup.
 | `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
-| `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
+| `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed, and whose header may [sign people in](#a-proxy-that-has-signed-people-in) where an administrator set that up. |
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
@@ -7149,7 +7289,13 @@ packages named in configuration is on the [roadmap](roadmap.md).
   provider of Novi's own (`test/support/oidc-provider.ts`), as strict as a
   real one and able to misbehave in each way Novi must refuse; the
   sign-in walkthrough runs the same provider (`oidc-serve.ts`) for a
-  browser.
+  browser. Signing in with a directory runs against one of Novi's own too
+  (`ldap-directory.ts`), which reads and writes the protocol's messages
+  itself, counts wrong passwords and locks entries, and can answer an
+  empty password as success, stall, break off, or refer elsewhere; the
+  `sign-in-directory` walkthrough runs it over TLS (`ldap-serve.ts`). A
+  proxy's header is tested in process, and over real connections where it
+  is sent twice.
   Several servers on one database are tested on PGlite, with statements
   held between a server's steps, and on a PostgreSQL server, each with
   pools of their own; `pnpm several-servers` runs real server processes on
