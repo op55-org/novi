@@ -15,8 +15,8 @@ import { renderWithRegistry, useBoxes } from "./visualization/harness.tsx";
  * What stands after something is typed over a number, on three screens
  * whose fields are the one control (`ui/NumberField.tsx`): a goal in a
  * chart's settings, how long runs are kept in the site's settings, and a
- * question's row limit. An entry that is not a number as a whole leaves
- * what was there, and the field says so.
+ * question's row limit. An entry that is not a number as a whole changes
+ * nothing, and stays in the field with what to type under it.
  */
 
 /** What stands: a number, nothing, or what was there before. */
@@ -31,22 +31,29 @@ interface Entry {
   whole?: { stands: Stands; says: string };
 }
 
+/** What a field says of an entry that is no plain number, and of one of a part. */
+const ANY = "Type the number with digits only, like 1000 or 0.5.";
+const WHOLE_ONLY = "Type the number with digits only, like 1000.";
+const NO_PART = "Type a whole number, like 1000.";
+
 const ENTRIES: Entry[] = [
-  { typed: "600K", stands: "before", says: "“600K” is not a plain number." },
-  { typed: "$600,000", stands: "before", says: "“$600,000” is not a plain number." },
+  { typed: "600K", stands: "before", says: ANY },
+  { typed: "$600,000", stands: "before", says: ANY },
   { typed: "1e3", stands: 1000 },
-  { typed: "-", stands: "before", says: "“-” is not a plain number." },
+  { typed: "-", stands: "before", says: ANY },
   { typed: "1.", stands: 1 },
-  {
-    typed: ".5",
-    stands: 0.5,
-    whole: { stands: "before", says: "“.5” is not a whole number." },
-  },
+  { typed: ".5", stands: 0.5, whole: { stands: "before", says: NO_PART } },
   { typed: "", stands: null },
-  { typed: "1 000", pasted: true, stands: "before", says: "“1 000” is not a plain number." },
+  { typed: "1 000", pasted: true, stands: "before", says: ANY },
+  { typed: "1,000", pasted: true, stands: "before", says: ANY },
+  { typed: "$600", pasted: true, stands: "before", says: ANY },
 ];
 
-const WHOLE = ENTRIES.map(({ whole, ...entry }) => ({ ...entry, ...whole }));
+const WHOLE = ENTRIES.map(({ whole, ...entry }): Entry => ({
+  ...entry,
+  ...(entry.says === ANY ? { says: WHOLE_ONLY } : {}),
+  ...whole,
+}));
 
 /** Types over what a field holds, as a person does: emptied first, then a key at a time. */
 async function enter(
@@ -95,7 +102,9 @@ describe("a chart's goal", () => {
     const goal = entry.stands === "before" ? 30_000 : entry.stands;
     // Emptied, it is automatic again: nothing is stored.
     expect(stored()).toEqual(goal === null ? {} : { goal });
-    expect(field.value).toBe(goal === null ? "" : String(goal));
+    // What was not taken is still there to mend, over a chart drawn as before.
+    if (entry.stands === "before") expect(field.value).toBe(entry.typed);
+    else expect(field.value).toBe(goal === null ? "" : String(goal));
     expect(screen.queryByRole("alert")?.textContent).toBe(entry.says);
   });
 
@@ -110,8 +119,9 @@ describe("a chart's goal", () => {
     expect(stored()).toMatchObject({ maxSlices: 6 });
     await user.type(slices, "K");
     expect(stored()).toEqual({});
-    await user.tab();
+    await user.keyboard("{Escape}");
     expect(slices.value).toBe(before);
+    expect(stored()).toEqual({});
   });
 });
 
@@ -126,7 +136,8 @@ describe("how long runs are kept", () => {
     await enter(user, field, entry);
     await user.tab();
     const days = entry.stands === "before" ? 90 : entry.stands;
-    expect(field.value).toBe(days === null ? "" : String(days));
+    if (entry.stands === "before") expect(field.value).toBe(entry.typed);
+    else expect(field.value).toBe(days === null ? "" : String(days));
     if (entry.says) expect(within(runs).getByRole("alert").textContent).toBe(entry.says);
     const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
     // What did not change is not there to save.
@@ -143,6 +154,33 @@ describe("how long runs are kept", () => {
         revision: 0,
         runsKeptDays: days,
       }),
+    );
+  });
+});
+
+describe("a form with an entry that is no number", () => {
+  it("sends nothing until it is mended, then what the page says", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const runs = await screen.findByRole("group", { name: "Runs kept (days)" });
+    const field = within(runs).getByRole<HTMLInputElement>("spinbutton", { name: "Days" });
+    await user.clear(field);
+    await user.paste("1 000");
+    // Something else on the page changed, so there is something to save.
+    const name = screen.getByRole("textbox", { name: "Site name" });
+    await user.type(name, " East");
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save changes" });
+    expect(save.disabled).toBe(false);
+    await user.click(save);
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("1 000");
+    await user.clear(field);
+    await user.type(field, "1000");
+    await user.click(save);
+    await waitFor(() =>
+      expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toMatchObject({ runsKeptDays: 1000 }),
     );
   });
 });

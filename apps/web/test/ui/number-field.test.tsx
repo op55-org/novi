@@ -41,6 +41,8 @@ function setup(start: number | null, props: Partial<NumberFieldProps> = {}) {
   };
 }
 
+const PLAIN = "Type the number with digits only, like 1000 or 0.5.";
+
 describe("a number field", () => {
   it("gives each number on the way to one, and shows it as it was typed until it is left", async () => {
     const { user, field, given, held } = setup(5);
@@ -64,17 +66,47 @@ describe("a number field", () => {
     expect(held()).toBe("5");
     expect(field.getAttribute("aria-invalid")).toBe("true");
     const problem = screen.getByRole("alert");
-    expect(problem.textContent).toBe("“600K” is not a plain number.");
+    expect(problem.textContent).toBe(PLAIN);
     expect(field.getAttribute("aria-describedby")?.split(" ")).toContain(problem.id);
     await user.tab();
-    // The field shows what stands, and still says why it is not what was typed.
-    expect(field.value).toBe("5");
-    expect(field.getAttribute("aria-invalid")).toBeNull();
-    expect(screen.getByRole("alert").textContent).toBe("“600K” is not a plain number.");
-    await user.clear(field);
-    await user.type(field, "7");
+    // Left as it was typed, to be mended where it is wrong; the page still holds what it held.
+    expect(field.value).toBe("600K");
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    expect(screen.getByRole("alert").textContent).toBe(PLAIN);
+    expect(held()).toBe("5");
+    await user.type(field, "{Backspace}");
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(held()).toBe("7");
+    expect(held()).toBe("600");
+  });
+
+  it.each(["1 000", "1,000", "$600", "1\u00a0000", "1\u202f000", "15%"])(
+    "leaves %s, pasted, in the field, and says what to type",
+    async (pasted) => {
+      const { user, field, held, given } = setup(5);
+      await user.clear(field);
+      await user.paste(pasted);
+      expect(field.value).toBe(pasted);
+      expect(screen.getByRole("alert").textContent).toBe(PLAIN);
+      await user.tab();
+      expect(field.value).toBe(pasted);
+      expect(screen.getByRole("alert").textContent).toBe(PLAIN);
+      expect(held()).toBe("5");
+      // Emptied, then put back: no part of what was pasted.
+      expect(given).toEqual([null, 5]);
+    },
+  );
+
+  it("says a beginning is no number once the field is left, not on the way", async () => {
+    const { user, field, held } = setup(5);
+    await user.clear(field);
+    await user.type(field, "-");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await user.tab();
+    expect(field.value).toBe("-");
+    expect(screen.getByRole("alert").textContent).toBe(PLAIN);
+    await user.type(field, "3");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(held()).toBe("-3");
   });
 
   it("drops the edit on Escape, whatever was typed on the way", async () => {
@@ -111,9 +143,19 @@ describe("a number field", () => {
     await user.type(field, "K{Enter}");
     expect(submitted).not.toHaveBeenCalled();
     expect(field.value).toBe("5K");
+    // Nor from its button, which would send the value from before the edit.
+    const save = screen.getByRole("button", { name: "Save" });
+    await user.click(save);
+    expect(submitted).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(field);
+    expect(screen.getByRole("alert").textContent).toBe(PLAIN);
     await user.clear(field);
     await user.type(field, "6{Enter}");
     expect(submitted).toHaveBeenCalledOnce();
+    await user.type(field, "-");
+    await user.keyboard("{Escape}");
+    await user.click(save);
+    expect(submitted).toHaveBeenCalledTimes(2);
   });
 
   it("starts the next edit from the number Enter finished", async () => {
@@ -138,9 +180,9 @@ describe("a number field", () => {
     await user.type(field, typed);
     expect(field.value).toBe(typed);
     expect(held()).toBe("5");
-    expect(screen.getByRole("alert").textContent).toBe(`“${typed}” has too many digits to keep.`);
-    await user.tab();
-    expect(field.value).toBe("5");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "This has too many digits to keep. Type up to 15.",
+    );
   });
 
   it.each([
@@ -163,7 +205,12 @@ describe("a number field", () => {
     await user.clear(field);
     await user.type(field, "1.5");
     expect(held()).toBe("5");
-    expect(screen.getByRole("alert").textContent).toBe("“1.5” is not a whole number.");
+    expect(screen.getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
+    await user.clear(field);
+    await user.paste("1 000");
+    expect(screen.getByRole("alert").textContent).toBe(
+      "Type the number with digits only, like 1000.",
+    );
   });
 
   it("steps from what is typed, within its bounds", async () => {
@@ -182,6 +229,25 @@ describe("a number field", () => {
     change(8);
     expect(field.value).toBe("8");
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("drops an entry it can no longer be mended in, and lets the form go", () => {
+    const sent = vi.fn((event: FormEvent) => event.preventDefault());
+    const page = (disabled: boolean) => (
+      <form onSubmit={sent}>
+        <NumberField aria-label="Amount" value={null} onValueChange={() => {}} disabled={disabled} />
+        <button type="submit">Save</button>
+      </form>
+    );
+    const { rerender } = render(page(false));
+    const field = screen.getByRole<HTMLInputElement>("spinbutton", { name: "Amount" });
+    fireEvent.change(field, { target: { value: "600K" } });
+    expect(screen.getByRole("alert").textContent).toBe(PLAIN);
+    rerender(page(true));
+    expect(field.value).toBe("");
+    expect(screen.queryByRole("alert")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(sent).toHaveBeenCalledOnce();
   });
 
   it("puts back all a page held, where it holds more than the number", async () => {

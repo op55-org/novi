@@ -473,10 +473,13 @@ be typed in each case.
 
 A number field takes a plain number: digits, a point, a sign, an
 exponent, and no more digits than can be kept. Any other entry changes
-nothing, `600K`, `$600,000`, and `1 000` included: what was there before
-the edit stands, not the part of the entry that is a number, and a few
-words under the field name what was typed. Escape drops the edit and
-leaves open what the field is in; the next closes it.
+nothing, `600K`, `$600,000`, and `1 000` included: the page keeps the value
+from before the edit, not the part of the entry that is a number. The
+entry stays in the field to be mended, also once the field is left, and a
+few words under it say what to type: "Type the number with digits only,
+like 1000." A form around it is not sent until it is mended or dropped.
+Escape drops the edit and leaves open what the field is in; the next
+closes it.
 
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen

@@ -80,13 +80,13 @@ function holds(value: number, typed: string): boolean {
   return exact !== undefined && exact.as === undefined;
 }
 
-/** Why an entry was not taken, naming it. */
-function problemText(problem: Problem, entry: string): string {
-  const typed = entry.trim();
-  const text = typed.length > 24 ? `${typed.slice(0, 24)}…` : typed;
-  if (problem === "whole") return t("“{text}” is not a whole number.", { text });
-  if (problem === "digits") return t("“{text}” has too many digits to keep.", { text });
-  return t("“{text}” is not a plain number.", { text });
+/** What to type in place of an entry that was not taken, which is still in the field to mend. */
+function problemText(problem: Problem, integer: boolean): string {
+  if (problem === "digits") return t("This has too many digits to keep. Type up to 15.");
+  if (problem === "whole") return t("Type a whole number, like 1000.");
+  return integer
+    ? t("Type the number with digits only, like 1000.")
+    : t("Type the number with digits only, like 1000 or 0.5.");
 }
 
 /** What is being typed over a value. */
@@ -96,15 +96,18 @@ interface Edit {
   from: number | null;
   /** Whether the page was given another value since. */
   given: boolean;
+  /** Whether the person was done with it (left the field, sent the form): a number's beginning is then no number. */
+  done: boolean;
 }
 
 /**
  * A number, typed plainly: digits, a point, a sign, an exponent, and no
  * unit, currency, or mark between thousands, whose meaning depends on who
  * types it. An entry is taken whole or not at all: while it reads as a
- * number the page is given it, and one that does not leaves the value from
- * before the edit, with a few words saying so. Escape drops the edit. Arrow
- * keys step the value within its bounds.
+ * number the page is given it, and one that does not leaves the page the
+ * value from before the edit. It stays in the field to be mended, with what
+ * to type under it, and a form is not sent around it. Escape drops the edit.
+ * Arrow keys step the value within its bounds.
  */
 export function NumberField({
   value,
@@ -123,33 +126,38 @@ export function NumberField({
   ...rest
 }: NumberFieldProps) {
   const [edit, setEdit] = useState<Edit | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const entry = edit === null ? null : read(edit.text, integer);
+  const problem = entry !== null && "problem" in entry ? entry.problem : null;
+  const says =
+    problem === null || (problem === "unfinished" && !edit?.done)
+      ? null
+      : problemText(problem, integer);
   const problemId = useId();
   const field = useFieldControl({
     id: rest.id,
     "aria-describedby":
-      [problem === null ? null : problemId, rest["aria-describedby"]].filter(Boolean).join(" ") ||
+      [says === null ? null : problemId, rest["aria-describedby"]].filter(Boolean).join(" ") ||
       undefined,
-    invalid: invalid || (problem !== null && edit !== null),
+    invalid: invalid || says !== null,
     required: rest.required,
   });
   const box = useRef<HTMLDivElement>(null);
   const putBack = useRef<(() => void) | null>(null);
 
-  // A value changed from outside (a reset, a default) ends the edit. What the page made of a
-  // value this field gave it does not: it comes with the field's own change.
+  // A value changed from outside (a reset, a default) ends the edit, as does a field that takes no
+  // more typing. What the page made of a value this field gave it does not: it comes with the
+  // field's own change.
   const seen = useRef(value);
   const answering = useRef(false);
   useLayoutEffect(() => {
     const answered = answering.current;
     answering.current = false;
+    if (rest.disabled && edit !== null) setEdit(null);
     if (seen.current === value) return;
     seen.current = value;
     if (answered) return;
-    const entry = edit === null ? null : read(edit.text, integer);
     if (entry !== null && "value" in entry && entry.value === value) return;
     setEdit(null);
-    setProblem(null);
   });
 
   // While there is an edit to drop, Escape drops it and leaves open the popover or dialog around
@@ -166,6 +174,22 @@ export function NumberField({
     return () => window.removeEventListener("keydown", keep, { capture: true });
   }, [editing]);
 
+  // A page sends the values it was given, and an entry that is no number is not among them: the
+  // form waits for it to be mended or dropped, however it is sent.
+  const refused = problem !== null;
+  useEffect(() => {
+    const form = box.current?.closest("form");
+    if (!refused || !form) return;
+    const wait = (event: SubmitEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setEdit((now) => (now === null ? now : { ...now, done: true }));
+      box.current?.querySelector("input")?.focus();
+    };
+    form.addEventListener("submit", wait);
+    return () => form.removeEventListener("submit", wait);
+  }, [refused]);
+
   const give = (next: number | null) => {
     answering.current = true;
     onValueChange(next);
@@ -181,25 +205,19 @@ export function NumberField({
 
   const changeTo = (text: string) => {
     if (edit === null) putBack.current = hold?.() ?? null;
-    const before = edit ?? { text, from: value, given: false };
-    const entry = read(text, integer);
-    if ("value" in entry) {
-      if (!finished) give(entry.value);
-      setProblem(null);
-      setEdit({ text, from: before.from, given: !finished });
-      return;
-    }
-    restore(before);
-    setProblem(entry.problem === "unfinished" ? null : problemText(entry.problem, text));
-    setEdit({ text, from: before.from, given: false });
+    const before = edit ?? { text, from: value, given: false, done: false };
+    const next = read(text, integer);
+    const taken = "value" in next && !finished;
+    if (taken) give(next.value);
+    else if ("problem" in next) restore(before);
+    setEdit({ text, from: before.from, given: taken, done: false });
   };
 
-  /** Ends an edit that is a number, or says why it is none; false for one that is none. */
+  /** Ends an edit that is a number; false for one that is none, which stays to be mended. */
   const finish = (): boolean => {
-    if (edit === null) return true;
-    const entry = read(edit.text, integer);
+    if (edit === null || entry === null) return true;
     if ("problem" in entry) {
-      setProblem(problemText(entry.problem, edit.text));
+      setEdit({ ...edit, done: true });
       return false;
     }
     if (finished && entry.value !== edit.from) give(entry.value);
@@ -211,11 +229,9 @@ export function NumberField({
     Math.min(max ?? Number.POSITIVE_INFINITY, Math.max(min ?? Number.NEGATIVE_INFINITY, n));
 
   const stepBy = (direction: 1 | -1) => {
-    const entry = edit === null ? null : read(edit.text, integer);
     const at = entry !== null && "value" in entry ? entry.value : value;
     const base = at ?? (direction === 1 ? (min ?? 0) - step : (max ?? 0) + step);
     give(clamp(Number((base + direction * step).toFixed(10))));
-    setProblem(null);
     setEdit(null);
   };
 
@@ -224,7 +240,6 @@ export function NumberField({
       event.preventDefault();
       event.stopPropagation();
       restore(edit);
-      setProblem(null);
       setEdit(null);
       return;
     }
@@ -257,14 +272,14 @@ export function NumberField({
         onChange={(event) => changeTo(event.target.value)}
         onKeyDown={press}
         onBlur={(event) => {
-          if (!finish()) setEdit(null);
+          finish();
           onBlur?.(event);
         }}
         lang={locale()}
       />
-      {problem === null ? null : (
+      {says === null ? null : (
         <p className="ui-number__problem" id={problemId} role="alert">
-          {problem}
+          {says}
         </p>
       )}
     </div>
