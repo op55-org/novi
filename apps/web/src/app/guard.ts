@@ -7,7 +7,8 @@ import type { RouterContext } from "./router.tsx";
 /**
  * The routing guard. `auth/status` decides between setup, sign-in, and the
  * app; the person is loaded before any page of the app renders, so pages
- * can rely on `useMe()`.
+ * can rely on `useMe()`. The first answer names them, so a page's first
+ * open asks once.
  */
 export async function guardSignedIn(
   { queryClient, session }: RouterContext,
@@ -18,6 +19,12 @@ export async function guardSignedIn(
   if (!status.signedIn) {
     session.foundNoOne();
     throw redirect({ to: "/auth/sign-in", search: { next: safeNext(href) } });
+  }
+  const { queryKey } = meQuery();
+  if (status.me && queryClient.getQueryData(queryKey) === undefined) {
+    // As old as the answer it came with.
+    const updatedAt = queryClient.getQueryState(authStatusQuery().queryKey)?.dataUpdatedAt;
+    queryClient.setQueryData(queryKey, status.me, updatedAt === undefined ? {} : { updatedAt });
   }
   try {
     await queryClient.ensureQueryData(meQuery());

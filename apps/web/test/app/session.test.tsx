@@ -43,6 +43,17 @@ beforeEach(() => {
   localStorage.clear();
 });
 
+describe("the first page", () => {
+  it("opens on the one answer that says who is signed in", async () => {
+    const { api, secret } = browser();
+    const tab = open(api, `/collection/${secret}`);
+    await tab.page().findByRole("button", { name: /^Account menu for Ana/ });
+    await tab.page().findByRole("heading", { name: "Ana's plans" });
+    expect(api.callsTo("GET", /^\/api\/v1\/auth\/status$/)).toHaveLength(1);
+    expect(api.callsTo("GET", /^\/api\/v1\/me$/)).toHaveLength(0);
+  });
+});
+
 describe("in one tab", () => {
   it("shows the next person nothing the first one loaded, kept, or was told", async () => {
     const user = userEvent.setup();

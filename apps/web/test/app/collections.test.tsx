@@ -289,7 +289,7 @@ describe("a background read", () => {
     await user.type(name, "Ana B");
     ana.name = "Ana";
     await act(() => tab.app.queryClient().invalidateQueries());
-    await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/me$/).length).toBeGreaterThan(2));
+    await waitFor(() => expect(api.callsTo("GET", /^\/api\/v1\/me$/).length).toBeGreaterThan(1));
     await settle();
     expect(name.value).toBe("Ana B");
   });

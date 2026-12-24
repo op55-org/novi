@@ -135,11 +135,13 @@ export function registerIdentityRoutes(router: Router, services: Services): void
     return { status: "ready" as const };
   });
 
-  router.publicRoute(authRoutes.status, async ({ subject }) => ({
-    setupRequired: !(await hasUsers(services.db)),
+  router.publicRoute(authRoutes.status, async ({ subject, session }) => ({
+    // Someone signed in is a user: only without one is there anything to ask.
+    setupRequired: subject === null && !(await hasUsers(services.db)),
     signedIn: subject !== null,
     siteName: (await readInstanceSettings(services.db)).siteName,
     methods: await signInMethods(services),
+    ...(subject && session ? { me: await describeMe(services, subject, session.expiresAt) } : {}),
   }));
 
   router.publicRoute(authRoutes.setup, async ({ body, request, c }) =>

@@ -625,9 +625,11 @@ export class FakeBrowserNovi {
         : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
     if (route === "GET /api/v1/auth/status") {
+      const here = this.people.get(this.signedIn ?? "");
       return ok({
         setupRequired: false,
         signedIn: this.signedIn !== null,
+        ...(here ? { me: this.me(here) } : {}),
         siteName: "Novi",
         methods: [
           ...(this.ssoRequired

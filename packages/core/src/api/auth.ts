@@ -112,6 +112,11 @@ export const authStatusSchema = z.strictObject({
   signedIn: z.boolean(),
   siteName: z.string(),
   methods: z.array(signInMethodSchema),
+  /**
+   * Who is signed in, as `meRoutes.get` answers them, so a page opens on
+   * one answer; absent when no session is active.
+   */
+  me: meSchema.optional(),
 });
 export type AuthStatus = z.infer<typeof authStatusSchema>;
 

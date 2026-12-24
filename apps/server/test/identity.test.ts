@@ -173,6 +173,24 @@ describe("sign-in and sessions", () => {
       );
   });
 
+  it("names who is signed in with the sign-in state, and nobody without their session", async () => {
+    const client = server.client();
+    await client.ok(authRoutes.signIn, { body: { email: first, password: "correct horse" } });
+    const status = await client.ok(authRoutes.status, {});
+    expect(status).toMatchObject({ setupRequired: false, signedIn: true });
+    expect(status.me).toEqual(await client.ok(meRoutes.get, {}));
+
+    const forged = server.client();
+    forged.cookie = "novi_session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    for (const other of [server.client(), forged]) {
+      const answer = await other.ok(authRoutes.status, {});
+      expect(answer.signedIn).toBe(false);
+      expect("me" in answer).toBe(false);
+    }
+    await client.ok(authRoutes.signOut, {});
+    expect("me" in (await client.ok(authRoutes.status, {}))).toBe(false);
+  });
+
   it("needs a session for user routes", async () => {
     await server.client().fails(meRoutes.get, {}, "unauthenticated");
     const forged = server.client();
