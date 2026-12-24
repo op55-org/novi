@@ -74,7 +74,7 @@ import type { UserSubject } from "./subject.ts";
  */
 
 /** How long an attempt may take, from start to callback. */
-export const ATTEMPT_LIFETIME_MS = 10 * 60_000;
+const ATTEMPT_LIFETIME_MS = 10 * 60_000;
 
 /** The longest `state` a callback is read with; Novi's are 43 characters. */
 const MAX_STATE = 512;

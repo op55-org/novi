@@ -4,7 +4,7 @@ import type { Executor } from "../db/database.ts";
 import { collections } from "../db/schema.ts";
 
 /** The name of a person's personal collection, as others (administrators) see it. */
-export const personalCollectionName = (name: string): string => `${name}'s personal collection`;
+const personalCollectionName = (name: string): string => `${name}'s personal collection`;
 
 /** Makes a person's personal collection; every user has exactly one, made with them. */
 export async function createPersonalCollection(

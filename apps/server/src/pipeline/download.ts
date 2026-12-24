@@ -370,7 +370,7 @@ async function download(
  * An instant as the report zone's clock shows it, for a file's name:
  * `2026-12-10 14.05` (no colon, which some systems refuse in names).
  */
-export function wallClock(instant: Date, timeZone: string): string {
+function wallClock(instant: Date, timeZone: string): string {
   const parts = new Intl.DateTimeFormat("en-CA", {
     timeZone,
     year: "numeric",

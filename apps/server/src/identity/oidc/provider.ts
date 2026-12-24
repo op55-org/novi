@@ -39,10 +39,10 @@ import { exactJsonFrom, exactPayload } from "./exact.ts";
  */
 
 /** This kind's `type`. */
-export const OIDC_TYPE = "oidc";
+const OIDC_TYPE = "oidc";
 
 /** The scopes a new provider asks for. */
-export const DEFAULT_SCOPES = "openid email profile";
+const DEFAULT_SCOPES = "openid email profile";
 
 const FORM: FormSpec = {
   sections: [

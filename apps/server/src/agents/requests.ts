@@ -16,7 +16,7 @@ import type { Services } from "../services.ts";
  */
 
 /** How long a request limit's window lasts. */
-export const REQUEST_WINDOW_MS = 60_000;
+const REQUEST_WINDOW_MS = 60_000;
 
 /** A request refused by the limit: whose limit, and in how many seconds to try again. */
 export interface RequestRefused {

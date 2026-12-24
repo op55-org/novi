@@ -132,7 +132,7 @@ export interface RunLimits {
  * its rows' end included, and a run of an aggregate's few rows would
  * otherwise wait in line behind large results to learn it has ended.
  */
-export const SMALL_RESULT_BYTES = 256 * 1024;
+const SMALL_RESULT_BYTES = 256 * 1024;
 
 export const DEFAULT_RUN_LIMITS: RunLimits = {
   defaultRows: 2_000,

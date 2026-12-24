@@ -61,7 +61,7 @@ export function likeLiteral(text: string): string {
 const BATCH = 200;
 
 /** The ORDER BY terms of a key; constant parts order nothing within one source. */
-export function orderOf(parts: readonly KeyPart[]): SQL[] {
+function orderOf(parts: readonly KeyPart[]): SQL[] {
   return parts
     .filter((part) => part.constant === undefined)
     .map((part) => (part.direction === "asc" ? sql`${part.expr} asc` : sql`${part.expr} desc`));
@@ -129,7 +129,7 @@ export function after(parts: readonly KeyPart[], cursor: readonly KeyValue[]): S
 }
 
 /** Compares two keys as the database orders them. */
-export function compareKeys(
+function compareKeys(
   parts: readonly KeyPart[],
   a: readonly KeyValue[],
   b: readonly KeyValue[],
@@ -280,7 +280,7 @@ export async function judgedPart<R, I>(input: {
 }
 
 /** A key part's value as the database gives it: numbers may come as text (a bigint). */
-export function keyValue(part: KeyPart, value: unknown): KeyValue {
+function keyValue(part: KeyPart, value: unknown): KeyValue {
   if (part.constant !== undefined) return part.constant;
   return part.kind === "text" ? String(value) : Number(value);
 }

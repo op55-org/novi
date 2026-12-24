@@ -99,9 +99,9 @@ export interface LockOptions {
 }
 
 /** The holder's heartbeat. */
-export const LOCK_HEARTBEAT_MS = 1_000;
+const LOCK_HEARTBEAT_MS = 1_000;
 /** How long a lock that does not change is watched before it is taken over: four heartbeats. */
-export const LOCK_WATCH_MS = 4_000;
+const LOCK_WATCH_MS = 4_000;
 const POLL_MS = 250;
 
 interface LockContent {

@@ -47,7 +47,7 @@ const POLICY: readonly (readonly [string, readonly string[]])[] = [
  * sites that may frame a visitor's page (`frameSites`), when there are
  * any, stand in place of `frame-ancestors 'none'`.
  */
-export function contentSecurityPolicy(
+function contentSecurityPolicy(
   styleNonce?: string,
   page: { baseMap?: BaseMap; frameSites?: readonly string[] } = {},
 ): string {

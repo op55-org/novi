@@ -7,7 +7,7 @@ import type { Readiness } from "./database.ts";
  * release migrated the database. (Its transactions are refused from the
  * migration's commit on: `database.ts`, `fenced`.)
  */
-export const SCHEMA_POLL_MS = 5_000;
+const SCHEMA_POLL_MS = 5_000;
 
 /**
  * Whether a newer release has upgraded the database, as the server last

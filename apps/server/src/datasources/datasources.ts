@@ -46,7 +46,7 @@ const NOT_FOUND = "There is no such data source.";
 const TEST_TIMEOUT_MS = 30_000;
 
 /** An engine as the admin screens see it. */
-export function describeEngine(engine: EngineDefinition): Engine {
+function describeEngine(engine: EngineDefinition): Engine {
   const { driver, synced } = engine;
   return {
     id: driver.id,

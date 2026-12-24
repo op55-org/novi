@@ -111,7 +111,7 @@ export interface TableRef {
 }
 
 /** The key of a table among a source's: its schema and name, exactly. */
-export const tableKey = (ref: TableRef): string => JSON.stringify([ref.schema, ref.table]);
+const tableKey = (ref: TableRef): string => JSON.stringify([ref.schema, ref.table]);
 
 /** A table a query reads, with its data source. */
 export interface SourceTableRef extends TableRef {

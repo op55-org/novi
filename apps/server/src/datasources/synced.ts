@@ -146,7 +146,7 @@ import { claimSyncFolder, copyNotFound, ownsSyncFolder } from "./sync-folder.ts"
  */
 
 /** How long one pass of a copy's sync reads before it stops and leaves the rest to the next. */
-export const COPY_PASS_MS = 10 * 60_000;
+const COPY_PASS_MS = 10 * 60_000;
 
 /** How often a pass writes where it has got and looks whether it was asked to stop. */
 const PROGRESS_EVERY_MS = 1_000;
@@ -156,15 +156,15 @@ const PROGRESS_EVERY_MS = 1_000;
  * less than `MIN_FREE_SHARE` of it: the sync stops before it fills the disk
  * the application database or the server's own files may share.
  */
-export const MIN_FREE_BYTES = 2 * 1024 ** 3;
+const MIN_FREE_BYTES = 2 * 1024 ** 3;
 /** See `MIN_FREE_BYTES`. */
-export const MIN_FREE_SHARE = 0.05;
+const MIN_FREE_SHARE = 0.05;
 
 /**
  * How long a copy no longer published is kept: the longest a run, a
  * download, or a sync may go on reading the copy it began on, and a minute.
  */
-export function supersededKeepMs(services: Pick<Services, "pipeline">): number {
+function supersededKeepMs(services: Pick<Services, "pipeline">): number {
   const limits = services.pipeline.limits;
   return Math.max(limits.timeoutMs, limits.downloadTimeoutMs, SYNC_JOB_TIMEOUT_MS) + 60_000;
 }

@@ -81,7 +81,7 @@ export function holds(value: Json | undefined, wanted: string): boolean {
 }
 
 /** A claim's value as a person's attribute, or null when it cannot be one. */
-export function attributeOf(value: Json | undefined): AttributeValue | null {
+function attributeOf(value: Json | undefined): AttributeValue | null {
   if (value === undefined || value === null) return null;
   const parsed = attributeValueSchema.safeParse(value);
   if (!parsed.success) return null;
@@ -96,7 +96,7 @@ export function attributeOf(value: Json | undefined): AttributeValue | null {
  * name show as other text, and characters that are not shown), else the
  * address before its `@`.
  */
-export function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
+function newName(identity: Pick<ExternalIdentity, "name">, email: string): string {
   const parsed = entityNameSchema.safeParse(
     withoutHiddenCharacters(identity.name ?? "")
       .replace(/\s+/g, " ")
@@ -114,7 +114,7 @@ const domainOf = (email: string) => email.slice(email.lastIndexOf("@") + 1);
  * rules vouch for the provider's addresses at its domain and the provider
  * does not say it is not.
  */
-export function verifiedEmailOf(rules: ProviderRules["admission"], identity: ExternalIdentity) {
+function verifiedEmailOf(rules: ProviderRules["admission"], identity: ExternalIdentity) {
   const email = identity.email;
   if (email === null) return null;
   if (identity.emailVerified === true) return email;

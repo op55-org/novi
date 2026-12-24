@@ -58,7 +58,7 @@ export type ContentFacts =
 const ACTIONS: readonly ContentAction[] = ["rename", "edit", "move", "trash", "restore"];
 
 /** For each action, null when the person may take it, or the error that says why not. */
-export function decideActions(facts: ContentFacts): Record<ContentAction, NoviError | null> {
+function decideActions(facts: ContentFacts): Record<ContentAction, NoviError | null> {
   const decided = {} as Record<ContentAction, NoviError | null>;
   for (const action of ACTIONS) decided[action] = decideAction(facts, action);
   return decided;
@@ -181,7 +181,7 @@ export interface Making {
  * moves anything. Answers say it (a move's account), and the route refuses
  * with it.
  */
-export function decideMove(
+function decideMove(
   facts: ContentFacts,
   making: Making,
   into: { theirOwn: boolean },

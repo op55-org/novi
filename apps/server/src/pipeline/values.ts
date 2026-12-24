@@ -134,7 +134,7 @@ function searchable(type: BaseType | null): "string" | "number" | null {
  * The condition that a column's values hold `search` (a substring, ignoring
  * case), for types that can be searched; null otherwise.
  */
-export function searchFilter(
+function searchFilter(
   column: Expr,
   type: BaseType | null,
   search: string | null | undefined,

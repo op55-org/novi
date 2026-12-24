@@ -77,7 +77,7 @@ import { readAgentSettings } from "./settings.ts";
  */
 
 /** The largest request body the endpoint reads. */
-export const MCP_BODY_LIMIT_BYTES = 1024 * 1024;
+const MCP_BODY_LIMIT_BYTES = 1024 * 1024;
 
 /**
  * Requests with a bearer token that is not a live token, per client address
@@ -165,7 +165,7 @@ const INSTRUCTIONS = [
 ].join("\n");
 
 /** Where the endpoint is, and where its protected resource metadata is (RFC 9728). */
-export function mcpAddresses(site: string): { resource: string; metadata: string } {
+function mcpAddresses(site: string): { resource: string; metadata: string } {
   return {
     resource: new URL("/mcp", site).toString(),
     metadata: new URL("/.well-known/oauth-protected-resource/mcp", site).toString(),

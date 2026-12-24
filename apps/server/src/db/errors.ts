@@ -58,7 +58,7 @@ export const isTransientConflict = (error: unknown): boolean => {
  * statement limit or a cancel ended (`57014`): the statement was rolled
  * back, and the same request may succeed in a moment.
  */
-export const isWaitEnded = (error: unknown): boolean => {
+const isWaitEnded = (error: unknown): boolean => {
   const state = sqlState(error);
   return state === "55P03" || state === "57014";
 };
@@ -105,7 +105,7 @@ const NO_CONNECTION =
  * one of the pool's was held for longer than it waits, or the database did
  * not answer a new one. Nothing was sent, so nothing was changed.
  */
-export function isNoConnection(error: unknown): boolean {
+function isNoConnection(error: unknown): boolean {
   for (let current = error, depth = 0; current && depth < 4; depth++) {
     if (typeof current !== "object") break;
     if (current instanceof Error && NO_CONNECTION.test(current.message)) return true;

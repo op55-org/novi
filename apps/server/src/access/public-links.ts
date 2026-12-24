@@ -95,7 +95,7 @@ export async function publishedVersions(db: Executor, subject: Subject, target: 
 }
 
 /** A target's current placement, independent of the published layout and queries. */
-export async function linkTarget(db: Executor, maker: UserSubject | null, target: HistoryTarget) {
+async function linkTarget(db: Executor, maker: UserSubject | null, target: HistoryTarget) {
   const read = await placements(db, [target.id]);
   return read(maker, target);
 }
@@ -222,7 +222,7 @@ type Facts = Pick<typeof publicLinks.$inferSelect, Exclude<keyof typeof linkFact
 };
 
 /** Settings, maker, and content are judged as they stand now, including for the administrator's list. */
-export async function linkState(db: Executor, row: Facts | undefined) {
+async function linkState(db: Executor, row: Facts | undefined) {
   const maker = await loadUserSubject(db, row?.makerId ?? ROOT_COLLECTION_ID, null);
   const current = await linkTarget(db, maker, {
     kind: row?.kind ?? "dashboard",

@@ -111,7 +111,7 @@ async function setPlace(
 }
 
 /** A collection as the API returns it. */
-export async function describeCollection(
+async function describeCollection(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   id: string,

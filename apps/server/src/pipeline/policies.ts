@@ -92,7 +92,7 @@ export function tablePolicy(
 }
 
 /** A policy with the person's attributes put in, as the module comment describes. */
-export function applyAttributes(
+function applyAttributes(
   policy: Expr,
   attributes: UserAttributes,
   table: Pick<LoadedTable, "displayName" | "relation">,

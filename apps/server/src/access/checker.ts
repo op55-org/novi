@@ -163,7 +163,7 @@ export function pathOf(nodes: ReadonlyMap<string, CollectionNode>, id: string): 
  * into a cycle or a parent that is not there cannot be decided, and every
  * decision on it refuses.
  */
-export function isWholePath(path: readonly CollectionNode[]): boolean {
+function isWholePath(path: readonly CollectionNode[]): boolean {
   return path.length > 0 && path.at(-1)?.parentId === null;
 }
 

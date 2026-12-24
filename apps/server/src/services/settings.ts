@@ -38,7 +38,7 @@ const KEYS: Record<keyof InstanceSettings, string> = {
 export const CONTENT_GRANTS_REVISION = "content-grants-revision";
 
 /** Bumped each time an administrator changes the instance settings. */
-export const SETTINGS_REVISION = "settings-revision";
+const SETTINGS_REVISION = "settings-revision";
 
 /** The map available without sign-in, read together with its image policy. */
 export async function readBaseMap(db: Executor, config: Config): Promise<BaseMap | null> {
@@ -142,7 +142,7 @@ export async function updateSettings(
  * (`INSTANCE_SETTING_SECRETS`), so neither value of a secret is written
  * anywhere it is passed.
  */
-export function settingChanges(
+function settingChanges(
   before: InstanceSettings,
   changes: Partial<InstanceSettings>,
 ): SettingChange[] {

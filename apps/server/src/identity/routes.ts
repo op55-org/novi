@@ -95,7 +95,7 @@ async function signInMethods(services: Services): Promise<SignInMethod[]> {
  * milliseconds: a server whose connections are all held cannot serve, and a
  * load balancer should stop sending it people.
  */
-export const READY_WITHIN_MS = 2_000;
+const READY_WITHIN_MS = 2_000;
 
 /** Whether the server can serve, as `services.ready` says it within `ms`. */
 async function readyWithin(
