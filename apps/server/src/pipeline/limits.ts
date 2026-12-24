@@ -416,7 +416,7 @@ export class RunGate {
         ),
         onAbort: () => this.#leave(waiter, cancelled()),
       };
-      waiter.timer.unref?.();
+      waiter.timer.unref();
       signal.addEventListener("abort", waiter.onAbort, { once: true });
       if (holdsUser || user === null) {
         this.#enqueue(source, waiter);
@@ -647,7 +647,7 @@ export class RunGate {
       const resume = options.pause?.();
       const end = turns.start();
       const timer = setTimeout(() => expired(this.#refusal("source")), turns.left);
-      timer.unref?.();
+      timer.unref();
       return () => {
         clearTimeout(timer);
         end();

@@ -244,7 +244,7 @@ function fileResponse(
         if (signal.aborted) return cancelled();
         signal.addEventListener("abort", cancelled, { once: true });
         limit = setTimeout(() => fail(outOfTime()), Math.max(0, download.deadline - Date.now()));
-        limit.unref?.();
+        limit.unref();
         const head = format.head(columns);
         if (head !== "") controller.enqueue(encoder.encode(head));
       },

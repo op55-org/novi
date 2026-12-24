@@ -106,7 +106,7 @@ export class CombiningPlaces {
         timer: setTimeout(() => this.#leave(waiter, this.#refusal(who)), waitMs),
         onAbort: () => this.#leave(waiter, cancelled()),
       };
-      waiter.timer.unref?.();
+      waiter.timer.unref();
       signal.addEventListener("abort", waiter.onAbort, { once: true });
       const line = this.#lines.get(who);
       if (line === undefined) {

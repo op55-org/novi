@@ -109,7 +109,7 @@ export class RunControl {
   #arm(): void {
     clearTimeout(this.#timer);
     this.#timer = setTimeout(() => this.stop("timeout"), Math.max(0, this.#deadline - Date.now()));
-    this.#timer.unref?.();
+    this.#timer.unref();
   }
 
   /**

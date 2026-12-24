@@ -392,7 +392,7 @@ export class ResultMemory {
       return;
     }
     waiter.timer = setTimeout(() => this.#leave(waiter, this.#refusal(waiter)), waitMs);
-    waiter.timer.unref?.();
+    waiter.timer.unref();
     waiter.onAbort = () => this.#leave(waiter, cancelled());
     waiter.signal.addEventListener("abort", waiter.onAbort, { once: true });
   }

@@ -111,7 +111,7 @@ export class PrepareTurns {
         timer: setTimeout(() => this.#leave(userId, waiter, personBusy(this.#limits)), waitMs),
         onAbort: () => this.#leave(userId, waiter, cancelled()),
       };
-      waiter.timer.unref?.();
+      waiter.timer.unref();
       signal.addEventListener("abort", waiter.onAbort, { once: true });
       this.#lifetime.addEventListener("abort", waiter.onAbort, { once: true });
       line.push(waiter);
