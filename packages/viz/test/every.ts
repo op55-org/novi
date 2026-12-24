@@ -27,7 +27,7 @@ import {
 } from "../src/index.ts";
 import { ISSUE_MESSAGES } from "../src/issues.ts";
 import { account, readText, specOf, writesKey } from "./accounting.ts";
-import { crossBases, crossResults } from "./cross.ts";
+import { type Crossed, crossBases, crossResults } from "./cross.ts";
 import { readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext, withResources } from "./helpers.ts";
 import { KNOWN, type KnownFault, knows } from "./known.ts";
@@ -896,11 +896,13 @@ export interface Held {
  * A visualization held to the suite over the results it fits, with every
  * setting worth trying (`settingsToTry`): what each drawing shows wrong,
  * and every control no setting moves (`movedControls`, then `moveTheRest`).
+ * A result of the cross that takes turns with others is drawn with none,
+ * and with its share of the settings (`Crossed.turn`).
  */
 export function heldToSuite(
   implementation: VisualizationImplementation,
   id: string,
-  results: readonly { name: string; result: ResultSet; settings?: readonly StoredSettings[] }[],
+  results: readonly (Crossed & { settings?: readonly StoredSettings[] })[],
   fits: (result: ResultSet, stats: ResultStats) => boolean,
 ): Held {
   const held: Held = { faults: [], tried: [], declared: [], unread: new Set() };
@@ -915,7 +917,7 @@ export function heldToSuite(
   const hold = (label: string, faults: readonly string[]) => {
     for (const fault of faults) held.faults.push({ label, fault });
   };
-  for (const { name, result, settings: own = [] } of results) {
+  for (const { name, result, turn, settings: own = [] } of results) {
     const stats = resultStats(result);
     if (!fits(result, stats)) continue;
     let first: Drawn | undefined;
@@ -940,7 +942,9 @@ export function heldToSuite(
     held.declared.push(...variations);
     let none: Seen | undefined;
     const run: Run = { name, result, stats, none: { faults: [] }, tried: [], variations };
-    for (const settings of [...settingsToTry(implementation, id, result, stats, first), ...own]) {
+    const all = settingsToTry(implementation, id, result, stats, first);
+    const its = all.filter((_, at) => at === 0 || turn === undefined || at % turn.of === turn.at);
+    for (const settings of [...its, ...own]) {
       held.tried.push(settings);
       run.tried.push(settings);
       const seen =
