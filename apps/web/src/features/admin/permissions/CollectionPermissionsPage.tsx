@@ -1,5 +1,4 @@
 import {
-  ADMIN_GROUP_ID,
   type ContentGrant,
   type ContentLevel,
   type ContentPermissions,
@@ -19,19 +18,15 @@ import {
   Button,
   EmptyState,
   IconButton,
-  LoadMore,
-  matches,
   Popover,
   PopoverContent,
   PopoverTrigger,
   Select,
-  useShownPart,
-  useToast,
 } from "../../../ui/index.ts";
 import { CollectionPicker } from "../../collections/CollectionPicker.tsx";
-import { ListSkeleton, SearchField } from "../people/PeoplePage.tsx";
-import { DraftBar } from "./DraftBar.tsx";
+import { ListSkeleton } from "../people/PeoplePage.tsx";
 import { contentKey, type GrantChange, type GrantMap, withContentLevel } from "./draft.ts";
+import { GrantsEditor, groupNames } from "./GrantsEditor.tsx";
 import { PermissionsScreen } from "./PermissionsScreen.tsx";
 import { useGrantDraft } from "./useGrantDraft.ts";
 import { contentChoices, contentLevelWords } from "./words.ts";
@@ -81,7 +76,6 @@ function placeOf(collection: {
 }
 
 function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
-  const toast = useToast();
   const draft = useGrantDraft<ContentGrant, ContentPermissions>({
     initial,
     queryKey: apiQuery(permissionRoutes.content).queryKey,
@@ -90,7 +84,6 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
     replace: (body, signal) => call(permissionRoutes.replaceContent, { body }, { signal }),
   });
   const [announcement, setAnnouncement] = useState("");
-  const [search, setSearch] = useState("");
   // The collections grants are on, as the server names them, and those picked since.
   const [picked, setPicked] = useState<ReadonlyMap<string, Place>>(new Map());
   const placeById = useMemo(() => {
@@ -100,12 +93,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
   }, [initial.collections, picked]);
   const root = placeById.get(ROOT_COLLECTION_ID);
   const rootName = root?.name ?? t("The top collection");
-  const groups = useMemo(
-    () => initial.groups.filter((group) => group.id !== ADMIN_GROUP_ID),
-    [initial.groups],
-  );
-  const groupName = (id: string) =>
-    initial.groups.find((group) => group.id === id)?.name ?? t("A removed group");
+  const groupName = groupNames(initial.groups);
   const placeName = (id: string) =>
     id === ROOT_COLLECTION_ID ? rootName : (placeById.get(id)?.label ?? t("a removed collection"));
 
@@ -114,61 +102,29 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
     draft.change(next);
     setAnnouncement(said);
   };
-  const found = useMemo(
-    () => (search.trim() === "" ? groups : groups.filter((group) => matches(group.name, search))),
-    [groups, search],
-  );
-  const part = useShownPart(found);
 
   return (
-    <>
-      {groups.length > 8 ? (
-        <div className="perm-toolbar">
-          <SearchField value={search} onChange={setSearch} label={t("Search groups")} />
-        </div>
-      ) : null}
-      <ul className="perm-list" aria-label={t("Groups on collections")}>
-        {part.shown.map((group) => (
-          <GroupContent
-            key={group.id}
-            group={group}
-            grants={draft.held}
-            placeById={placeById}
-            rootName={rootName}
-            placeName={placeName}
-            onChange={update}
-            onPicked={(place) => setPicked((now) => new Map(now).set(place.id, place))}
-          />
-        ))}
-        {search.trim() === "" ? (
-          <li className="perm-group">
-            <p className="perm-sentence">
-              {tRich("{group} can do everything", {
-                group: <strong className="perm-group__name">{groupName(ADMIN_GROUP_ID)}</strong>,
-              })}
-            </p>
-          </li>
-        ) : null}
-      </ul>
-      <LoadMore hasMore={part.hasMore} onMore={part.more} />
-      <p className="visually-hidden" aria-live="polite">
-        {announcement}
-      </p>
-      <DraftBar
-        changes={changeWords}
-        subject={t("the permissions on collections")}
-        onSave={async () => {
-          await draft.save();
-          toast({ tone: "success", title: t("Saved") });
-        }}
-        onDiscard={() => {
-          const undo = draft.discard();
-          toast({ title: t("Discarded"), action: { label: t("Undo"), onAction: undo } });
-        }}
-        onTakeTheirs={draft.takeTheirs}
-        onKeepMine={draft.keepMine}
-      />
-    </>
+    <GrantsEditor
+      draft={draft}
+      groups={initial.groups}
+      label={t("Groups on collections")}
+      subject={t("the permissions on collections")}
+      changes={changeWords}
+      said={announcement}
+    >
+      {(group) => (
+        <GroupContent
+          key={group.id}
+          group={group}
+          grants={draft.held}
+          placeById={placeById}
+          rootName={rootName}
+          placeName={placeName}
+          onChange={update}
+          onPicked={(place) => setPicked((now) => new Map(now).set(place.id, place))}
+        />
+      )}
+    </GrantsEditor>
   );
 }
 
