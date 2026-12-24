@@ -77,6 +77,8 @@ export interface AppDocumentOptions {
   loopback?: readonly LoopbackPlace[];
   /** Name resolution, for tests; the system's when absent. */
   lookup?: HostLookup;
+  /** The longest a document may take, for tests; `DOCUMENT_TIMEOUT_MS` otherwise. */
+  timeoutMs?: number;
 }
 
 /**
@@ -143,13 +145,14 @@ export function createAppDocuments(options: AppDocumentOptions): AppDocuments {
     loopbackHttp: options.loopback ?? [],
   };
   const site = new URL(options.site).host;
+  const timeoutMs = options.timeoutMs ?? DOCUMENT_TIMEOUT_MS;
   /** What was read, by address, the oldest first; never a failure, nor a document that cannot be used. */
   const kept = new Map<string, { document: AppDocument; until: number }>();
 
   async function fetched(address: string): Promise<{ document: AppDocument; keepMs: number }> {
     if (new URL(address).host === site) throw new Unusable("It is an address of this site.");
     // One limit for the whole request, finding the host included.
-    const signal = AbortSignal.timeout(DOCUMENT_TIMEOUT_MS);
+    const signal = AbortSignal.timeout(timeoutMs);
     const target = await prepareOutbound(address, rules, signal);
     if (target.url.protocol !== "https:") throw new Unusable("It is not at an https address.");
     const answer = await sendOutbound(
@@ -157,7 +160,7 @@ export function createAppDocuments(options: AppDocumentOptions): AppDocuments {
       {
         headers: { accept: "application/json" },
         signal,
-        timeoutMs: DOCUMENT_TIMEOUT_MS,
+        timeoutMs,
         maxBytes: DOCUMENT_BYTES,
       },
       APP_DOCUMENT_CALLER,
@@ -191,9 +194,11 @@ export function createAppDocuments(options: AppDocumentOptions): AppDocuments {
         read = await fetched(address);
       } catch (error) {
         const known = error instanceof Unusable || error instanceof OutboundError;
+        const problem = error instanceof OutboundError ? error.problem : undefined;
         options.logger[known ? "info" : "warn"]("An app's document could not be used.", {
           host: new URL(address).host,
-          problem: error instanceof OutboundError ? error.problem : undefined,
+          // Nothing but its time running out stops one.
+          problem: problem === "stopped" ? "timeout" : problem,
           reason: error instanceof Unusable ? error.message : undefined,
           ...(known ? {} : { error }),
         });

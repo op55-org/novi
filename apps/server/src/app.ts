@@ -69,7 +69,7 @@ export interface AppDependencies {
   /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
   tools?: ToolRegistry;
   /** Where the documents apps are identified by may be read beside public addresses (tests). */
-  appDocuments?: Pick<AppDocumentOptions, "loopback" | "lookup">;
+  appDocuments?: Pick<AppDocumentOptions, "loopback" | "lookup" | "timeoutMs">;
   /** The built web app to serve; nothing is served when null or missing. */
   webDist?: string | null;
   /** Check each response against its contract (tests). */
