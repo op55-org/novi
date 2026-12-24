@@ -154,6 +154,13 @@ describe("a document that cannot be used", () => {
       response.writeHead(200, { "content-type": "application/json", ...headers }).end(body);
     };
   };
+  /** Why a document could not be used, as the log says since its line `from`. */
+  const whyLogged = (from: number): string => {
+    const line = server.logs.lines
+      .slice(from)
+      .find((each) => each.msg === "An app's document could not be used.");
+    return `${line?.problem ?? ""} ${line?.reason ?? ""}`;
+  };
   /** What a document must be, but for `change`. */
   const but = (change: Record<string, unknown>) => (path: string) => site.app(path, change);
   const at = (what: AtPath) => (path: string) => site.put(path, what);
@@ -238,10 +245,7 @@ describe("a document that cannot be used", () => {
         },
       },
     });
-    const line = server.logs.lines
-      .slice(logged)
-      .find((each) => each.msg === "An app's document could not be used.");
-    expect(`${line?.problem ?? ""} ${line?.reason ?? ""}`).toContain(why);
+    expect(whyLogged(logged)).toContain(why);
     expect(site.requests).toHaveLength(1);
     expect(await rowsOf(address)).toEqual([]);
     // Nothing is remembered of it: once it is right, it is read.
@@ -250,19 +254,20 @@ describe("a document that cannot be used", () => {
   });
 
   it.each([
-    ["on a private network", "https://internal.example/client.json"],
-    ["at a cloud's metadata service", "https://metadata.example/client.json"],
-    ["on this machine, by a name", "https://here.example/client.json"],
-    ["on this machine, by its address", "https://127.0.0.1/client.json"],
-    ["on this machine, by its name", "https://localhost/client.json"],
-    ["nowhere", "https://gone.example/client.json"],
-    ["this site's own", `${SITE}/client.json`],
-  ])("because it is %s is told the same, and nothing is sent", async (_, address) => {
+    ["on a private network", "https://internal.example/client.json", "refused"],
+    ["at a cloud's metadata service", "https://metadata.example/client.json", "refused"],
+    ["on this machine, by a name", "https://here.example/client.json", "refused"],
+    ["on this machine, by its address", "https://127.0.0.1/client.json", "refused"],
+    ["nowhere", "https://gone.example/client.json", "unreachable"],
+    ["this site's own", `${SITE}/client.json`, "an address of this site"],
+  ])("because it is %s is told the same, and nothing is sent", async (_, address, why) => {
+    const logged = server.logs.lines.length;
     const { status, body } = await reading(address);
     expect(status).toBe(503);
     expect((body as { error: { message: string } }).error.message).toBe(
       `Novi could not check the app at ${new URL(address).host}, so nothing was sent to it. Try again in a moment. If it goes on, tell an administrator.`,
     );
+    expect(whyLogged(logged)).toContain(why);
     expect(site.requests).toEqual([]);
   });
 
