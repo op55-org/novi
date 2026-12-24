@@ -816,7 +816,11 @@ function titleNumberFaults(
       rest = rest.replace(/\S+\s*–\s*\S+/g, " ");
       // A scale's ends: the dial's own, or holding every value.
       const number = String.raw`[-+−]?[$€£¥]?\d(?:[\d,]*\d)?(?:\.\d+)?(?:\s?[KMBT%])?`;
-      const range = new RegExp(String.raw`(?:of|from) (${number}) to (${number})`, "g");
+      // A violin's "values from 6 to 592" are its rows' own, read below.
+      const range = new RegExp(
+        String.raw`(?:of|(?<!\bvalues )from) (${number}) to (${number})`,
+        "g",
+      );
       rest = rest.replace(range, (_, from: string, to: string) => {
         const low = writtenNumber(from);
         const high = writtenNumber(to);

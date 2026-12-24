@@ -24,6 +24,7 @@ import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
 import { isBranching, isInnermost } from "./branches.ts";
 import type { Rect } from "./drawn.ts";
 import { isEdged } from "./edges.ts";
+import { rowDigits } from "./numbers.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
 import { seriesField, valueFields } from "./placed.ts";
@@ -1168,7 +1169,14 @@ function clickFault(
 function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
   const held = valueIn(result, value.column, row);
   const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
-  if ("value" in value) return resultKey(own) === resultKey(value.value);
+  if ("value" in value) {
+    // A mark that says itself what a click stands for reads the result as it
+    // travels: a number carried as its digits, as those.
+    const digits = rowDigits(result, value.column, row);
+    return (
+      resultKey(own) === resultKey(value.value) || (digits !== undefined && digits === value.value)
+    );
+  }
   if (typeof own !== "number") return false;
   return (
     own >= Number(value.from) &&
