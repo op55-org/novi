@@ -226,6 +226,7 @@ What each engine's driver holds uncounted, for each statement running:
 | --- | --- | --- |
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
+| SQL Server | Handed over whole by the client's library: given room at once, or dropped. The server cuts each long value at what the run may read, and a statement is stopped once one row has brought 1 MB more than that | The row that is arriving, and 1 MB |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
 | ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
@@ -457,8 +458,8 @@ that work alone, from a quarter second up to five seconds.
 
 ### Encryption
 
-PostgreSQL, MySQL, MariaDB, ClickHouse, Redshift, and InfluxDB offer the same choices, and
-a new data source starts at "Encrypted and verified". A data source keeps
+PostgreSQL, MySQL, MariaDB, SQL Server, ClickHouse, Redshift, and InfluxDB
+offer the same choices, and a new data source starts at "Encrypted and verified". A data source keeps
 the choice it was saved with.
 
 | Choice | Means |
@@ -491,6 +492,7 @@ database says the statement has ended.
 | --- | --- |
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
+| SQL Server | The protocol's attention signal, on the statement's own connection, which the server answers once the statement has ended. Without an answer in 15 seconds the connection is closed. SQL Server has no time limit of its own: a question whose stop was not confirmed keeps its place until its own time limit has passed. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
@@ -508,7 +510,8 @@ PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
 them within a second or two: each run asks its statement to check every
 second that its client is still connected (`client_connection_check_interval`).
 On other engines, and older PostgreSQL, a dead server's statements run to
-their own time limit.
+their own time limit; on SQL Server, which has none, until it finds the
+connection gone.
 
 ### Type changes and indexes for links
 
@@ -526,6 +529,7 @@ used for matching.
 | PostgreSQL | A B-tree under the database default. For a column with another collation, index `(code COLLATE "default")`. |
 | DuckDB | An ordinary index on the VARCHAR key with binary ordering. |
 | MariaDB and MySQL | Index the VARCHAR key. Give both columns the same utf8mb4 character set and collation. With different orders, conversion can require a scan. |
+| SQL Server | An ordinary index on the text key serves the lookup where both columns have the same collation. With two collations every row is compared. |
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
 | ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
@@ -739,6 +743,212 @@ each was written from its documentation.
 | The connection test's probes: `ICU_VERSION()`, `REGEXP_LIKE('a', 'A', 'c')`, and `CONVERT_TZ` in 2999 answer as recorded, and an 8.0.27 is refused as too old | `mysql-family.test.ts` (recorded answers) against the server's own |
 | Case: the letters `upper` and `lower` leave alone under Unicode 9.0, written from the tables rather than a server | `text.test.ts`, from `MYSQL_CASE` in `packages/sql/test/engines/mysql-family.ts`: correct the list to what the server gives |
 | A join of two text columns under `utf8mb4_0900_bin` checks the bytes as well as using the common order | `mysql-family.test.ts` |
+
+### SQL Server and Azure SQL Database
+
+Experimental: this connection has not yet been tested against a server.
+SQL Server 2017, 2019, 2022, and 2025, Azure SQL Database, and Azure SQL
+Managed Instance connect the same way, over TDS, SQL Server's own
+protocol. The database must run at compatibility level 110 or higher.
+Azure Synapse Analytics and Microsoft Fabric's warehouses speak the
+protocol with another SQL, and testing the connection refuses them.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Host | | The server's name or address, as Novi's server reaches it: `sql.example.com`, `myserver.database.windows.net`, or an availability group's listener. The host alone: no port, and no instance name (below). |
+| Port | 1433 | |
+| Database name | | Each data source reads one database. |
+| User name, Password | | A SQL Server sign-in that can only read (below). Windows and Microsoft Entra sign-ins are not supported yet. |
+| Encryption (TLS) | Encrypted and verified | [Encryption](#encryption). A server that was given no certificate makes one of its own, which nothing can verify: give it one, or choose "Encrypted, certificate not checked". |
+| CA certificate (PEM) (advanced) | | [Encryption](#encryption). Azure's certificates need none. |
+| Connections at most (advanced) | 5 | How many statements each Novi server runs on it at once. |
+
+- **A named instance** (`sql.example.com\SALES`) listens on a port of its
+  own, which SQL Server's configuration manager shows. Enter that port.
+  Novi does not ask the server's browser service for it.
+- **TLS** is version 1.2. A server set to accept strict encryption only
+  (TDS 8.0, "Force Strict Encryption") refuses Novi.
+
+**An account that can only read.** For the tables of the schema `sales`,
+in the database `analytics`. On SQL Server and Azure SQL Managed Instance
+the password belongs to a login of the server:
+
+```sql
+USE master;
+CREATE LOGIN novi_reader WITH PASSWORD = 'A long random passw0rd';
+USE analytics;
+CREATE USER novi_reader FOR LOGIN novi_reader;
+GRANT SELECT ON SCHEMA::sales TO novi_reader;
+```
+
+On Azure SQL Database, connected to the database itself as an
+administrator, it belongs to a user of the database:
+
+```sql
+CREATE USER novi_reader WITH PASSWORD = 'A long random passw0rd';
+GRANT SELECT ON SCHEMA::sales TO novi_reader;
+```
+
+- Repeat the last line for each schema to read, or grant every table of
+  the database with `ALTER ROLE db_datareader ADD MEMBER novi_reader;`.
+- Grant nothing else. SQL Server has no session or transaction that only
+  reads, so the account's rights are the firm limit on what a question
+  can do. Beside it, Novi refuses a hand-written statement that holds
+  anything but a `SELECT`, and rolls back every statement it runs.
+- Novi lists the tables and views the account may read. A synonym, and a
+  table of another database, are not listed; a view over one is.
+- A column encrypted with Always Encrypted is shown as binary: Novi holds
+  no keys.
+
+**Reaching the server.** Novi's server must reach the host and port.
+Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)).
+
+- Azure SQL Database refuses every address its firewall does not name:
+  add that of Novi's server to the server's firewall rules, or connect
+  through a private endpoint.
+- From inside Azure, or where the server's connection policy is
+  "Redirect", Azure sends Novi on to the machine that holds the database,
+  on a port from 11000 to 11999. Let Novi's server reach those ports, and
+  allow `.database.windows.net` rather than the one host. That machine is
+  checked against the operator's rules like any host, and a refusal names
+  it.
+- Novi says that it only reads (`ApplicationIntent=ReadOnly`). Where the
+  database has replicas for reading (an availability group's read-only
+  routing, or read scale-out, which Azure turns on for new Premium,
+  Business Critical, and Hyperscale databases), questions run there: they
+  leave the primary alone, and may be some seconds behind it.
+- An Azure SQL database that pauses itself refuses the first connection
+  while it starts. Testing the connection, and a question, say to try
+  again in a minute.
+
+**Times.**
+
+| Type | Holds |
+| --- | --- |
+| `datetimeoffset` | An instant. |
+| `datetime2`, `datetime`, `smalldatetime` | A wall-clock time, read in the data source's zone. Where the columns hold UTC, as `SYSUTCDATETIME()` gives, set the data source's zone to UTC, or mark the field as an instant in the data model. |
+| `date` | A day. |
+
+- `datetime` holds three-hundredths of a second (.000, .003, .007): a time
+  is shown to its nearest millisecond, and a filter for it finds it.
+- Zones follow the zone database of the Node that runs Novi, not
+  Windows'. From 2100-01-01 on, a time is missing in every zone but UTC.
+- A `datetime2`'s year is 1 to 9999: a time a question moves past either
+  end is missing.
+
+**Text.**
+
+- Text is compared, grouped, and sorted by its characters, with case and
+  accents, whatever the column's collation. Trailing blanks do not count:
+  `a` and `a ` are one group.
+- A filter for one value still uses the column's index. In a hand-written
+  question the database's own collation decides, as it does elsewhere;
+  most ignore case.
+
+**What Novi reads differently from the server.**
+
+- Quotients and averages of whole numbers are not cut to whole numbers.
+- A product or a sum of decimals that SQL Server would round to fit 38
+  digits is refused, saying so.
+- `float` and `real` are rounded, and written as text, by their 15
+  significant digits.
+- An `sql_variant` is shown as text; a decimal of more than 15 digits in
+  one is shown rounded.
+- `geography`, `geometry`, `hierarchyid`, `varbinary`, and types made from
+  an assembly are shown as binary, by their size.
+- Variance, standard deviation, median, percentile, and the approximate
+  distinct count are not offered. Nor are chains of more than two moves of
+  a time in a zone other than UTC, which could make a statement larger
+  than the server can plan.
+
+**A hand-written question** is one `SELECT`, which may start with `WITH`.
+Refused: any word that starts a statement which writes or changes the
+session, `SELECT … INTO`, `OPENROWSET`, `OPENQUERY`, `OPENDATASOURCE`, and
+the hints that lock rows against others (`UPDLOCK`, `XLOCK`, `TABLOCKX`).
+A column with one of those words for a name is written in brackets
+(`[close]`). Where another question is built on it, each of its columns
+needs a name of its own.
+
+**What a question costs, and how to bound it.** Neither SQL Server nor
+Azure SQL Database bills by the data a statement reads; an Azure SQL
+database that is serverless bills by the second it computes, so a
+dashboard that refreshes by itself keeps it from pausing.
+
+- The server has no time limit for a statement. Novi stops one at the
+  question's own limit.
+- On SQL Server and Managed Instance, an administrator can give Novi's
+  login a workload group of the resource governor, with
+  `REQUEST_MAX_CPU_TIME_SEC` and a share of memory. SQL Server stops a
+  statement past that time only under trace flag 2422; Managed Instance
+  always does.
+- By default a SQL Server makes readers wait for writers, and writers for
+  readers. A question waits for changed rows as long as it may run, then
+  says so; meanwhile it holds shared locks on what it is reading. Where
+  that disturbs an application, turn on row versions for the database, as
+  Azure SQL Database has by default:
+  `ALTER DATABASE analytics SET READ_COMMITTED_SNAPSHOT ON;`. Where two
+  statements wait for each other, Novi's gives way.
+
+**Finding Novi's statements.** Every connection is named `Novi`, and each
+question's statement carries the question's run in its context:
+
+```sql
+SELECT r.session_id, r.status, r.start_time,
+       CONVERT(varchar(128), r.context_info) AS run
+FROM sys.dm_exec_requests AS r
+JOIN sys.dm_exec_sessions AS s ON s.session_id = r.session_id
+WHERE s.program_name = N'Novi';
+```
+
+A stop is sent on the statement's own connection
+([Stopping queries](#stopping-queries)), so the account needs no right to
+stop others.
+
+**Checking Novi against a server.** With a user that may create schemas,
+tables, logins, and users in a database made for the purpose (not
+`novi_reader`); `?trust=1` for a server whose certificate cannot be
+verified:
+
+```sh
+export NOVI_TEST_SQLSERVER_URL='mssql://novi_test:Passw0rd@sql.example.com:1433/novi_test'
+pnpm --filter @novi/sql exec vitest run test/sqlserver.test.ts        # the dialect's own cases
+pnpm --filter @novi/sql test                                          # the compiler's suites
+pnpm --filter @novi/connectors exec vitest run test/conformance.test.ts test/sqlserver.test.ts
+```
+
+A name or a password with a character a URL reads (`@`, `/`, `#`) is
+percent-encoded. Each run works in a schema of its own
+(`novi_test_<process id>`, `novi_conformance_<process id>`) and drops it
+at the end, with the login and the user (`novi_reader_<process id>`) the
+conformance suite makes to read as. Run it on SQL Server first: Azure SQL
+Database lets nobody see another connection's statements, so the cases
+that watch a statement stop cannot observe it there.
+
+Without the address, the compiler's suites run on PostgreSQL with
+stand-ins for T-SQL's functions, and the driver's on a server of the
+tests' own that speaks the protocol. Only a run on a server shows:
+
+- whether the planner computes a value a `CROSS APPLY` names once, or in
+  each place that reads it, which decides how many moves of a time a
+  question may chain (`Dialect.mergesSubqueries`), and what a time read in
+  a zone costs over millions of rows;
+- whether filters written as ranges of a stored column seek its index, for
+  each type of time, `varchar` and `nvarchar` under each collation, and
+  `money`;
+- whether a statement's result is sent in the types asked for with
+  `EXECUTE … WITH RESULT SETS`, `money` as its bytes and a decimal as its
+  text, without a loss;
+- totals, products, and sums at the ends of each decimal type, against
+  the documented rules of precision and scale;
+- rounding of doubles at halves, and their text;
+- `TRANSLATE` with Novi's tables of letters, and `LIKE` under a binary
+  collation with characters past U+FFFF;
+- a stop confirmed while the server sorts, waits for a lock, and sends
+  rows, and what remains of a statement whose Novi server was killed;
+- signing in to a contained user, to a listener that routes readers to a
+  replica, and to Azure through a redirect;
+- the errors of a paused, moving, or throttled Azure SQL database.
 
 ### ClickHouse
 

@@ -169,7 +169,8 @@ These hold on every screen; each was a real defect found in review.
   `tmp/engines/mariadb` or at `NOVI_TEST_MARIADB`
   ([how to unpack one](docs/running.md#mysql-and-mariadb)); their tests
   skip without them. MySQL's run only against a server named by
-  `NOVI_TEST_MYSQL_URL`. Say plainly in your report what was not
+  `NOVI_TEST_MYSQL_URL`, and SQL Server's against one named by
+  `NOVI_TEST_SQLSERVER_URL`, with stand-ins for it otherwise. Say plainly in your report what was not
   exercised against a live server, and which tests were skipped.
 - Several servers sharing a source's limit are tested on PGlite, where
   statements can be held between two steps of a server

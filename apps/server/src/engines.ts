@@ -13,6 +13,7 @@ import {
   redshiftDriver,
   type SyncedKind,
   sqliteDriver,
+  sqlserverDriver,
   syncedDriver,
   uploadedFiles,
 } from "@novi/connectors";
@@ -30,6 +31,7 @@ import {
   redshift,
   sqlite,
   sqlLanguage,
+  sqlserver,
 } from "@novi/sql";
 
 /**
@@ -259,6 +261,7 @@ export function builtinEngines(): EngineDefinition[] {
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
+    { driver: sqlserverDriver(), dialect: sqlserver },
     ...builtinSyncedKinds().map(syncedEngine),
   ];
 }
