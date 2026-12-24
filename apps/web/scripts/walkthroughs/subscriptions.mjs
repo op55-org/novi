@@ -258,6 +258,7 @@ async function walk(viewport) {
   await page.getByText("Free", { exact: true }).last().waitFor();
   await page.keyboard.press("Escape");
   // Resetting a saved filter to nothing widens the report, so saving asks.
+  if (viewport.width === 390) await dialog.getByRole("button", { name: /Filters/ }).click();
   await dialog.getByRole("button", { name: "Reset filters" }).click();
   if (viewport.width === 390) await page.keyboard.press("Escape");
   await button(dialog, "Save").click();

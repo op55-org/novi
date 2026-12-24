@@ -34,6 +34,7 @@ import {
   useToast,
 } from "../../ui/index.ts";
 import { FilterBar } from "../dashboards/filterbar/FilterBar.tsx";
+import { currentValue } from "../dashboards/filters.ts";
 import { savedValuesSource } from "../dashboards/saved-values.ts";
 import { Recipients } from "./Recipients.tsx";
 import { When } from "./Schedule.tsx";
@@ -65,10 +66,6 @@ interface Props {
   edit?: SubscriptionRow;
   close: () => void;
 }
-
-/** The value a filter has in a report: one that is not in the subscription goes by its default. */
-const valueIn = (values: ParameterValues, p: Parameter) =>
-  Object.hasOwn(values, p.id) ? values[p.id] : p.default;
 
 /** Create from the open item's tab and filters or edit a frozen account row. */
 export function Subscribe(props: Props) {
@@ -190,8 +187,8 @@ function Editor({
     const saved = definition?.spec.parameters;
     const dropped = (saved && data ? data.filters : []).filter(
       (p) =>
-        hasValue(valueIn(saved ?? {}, p)) &&
-        !hasValue(valueIn(spec.parameters, p)) &&
+        hasValue(currentValue(p, saved ?? {})) &&
+        !hasValue(currentValue(p, spec.parameters)) &&
         !agreed.includes(p.id),
     );
     if (dropped.length) setWidening({ filters: dropped, body });
