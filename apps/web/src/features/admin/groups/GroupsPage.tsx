@@ -103,12 +103,19 @@ function GroupTable({ groups }: { groups: readonly GroupDetail[] }) {
       header: t("Name"),
       rowHeader: true,
       cell: (group) => (
-        <span className="groups-name">
-          <Link to="/admin/groups/$id" params={{ id: group.id }} className="app-item-link" quiet>
-            <span>{group.name}</span>
-          </Link>
-          {group.kind === "custom" ? null : <Badge>{t("Built in")}</Badge>}
-        </span>
+        <>
+          <span className="groups-name">
+            <Link to="/admin/groups/$id" params={{ id: group.id }} className="app-item-link" quiet>
+              <span>{group.name}</span>
+            </Link>
+            {group.kind === "custom" ? null : <Badge>{t("Built in")}</Badge>}
+          </span>
+          {group.kind === "custom" && group.description ? (
+            <span className="app-item-description app-item-description--flush">
+              {group.description}
+            </span>
+          ) : null}
+        </>
       ),
     },
     {

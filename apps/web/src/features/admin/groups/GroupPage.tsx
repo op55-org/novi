@@ -114,11 +114,14 @@ function GroupView({ group }: { group: GroupDetail }) {
       <PageHeader
         title={group.name}
         description={
-          group.kind === "custom"
-            ? t("{count} people", { count: group.memberCount })
-            : t("Built in · {people}", {
-                people: t("{count} people", { count: group.memberCount }),
-              })
+          group.kind === "custom" ? (
+            <span className="app-facts">
+              {group.description ? <span>{group.description}</span> : null}
+              <span>{t("{count} people", { count: group.memberCount })}</span>
+            </span>
+          ) : (
+            t("Built in · {people}", { people: t("{count} people", { count: group.memberCount }) })
+          )
         }
         actions={
           <>

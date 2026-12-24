@@ -50,7 +50,7 @@
 /admin/people|click=role=link[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]|expect=role=heading[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=self
 
-# Groups: the list, one group's members, adding people, and what removing it takes.
+# Groups: the list, one group's members, adding people, what removing it takes, and what it is for.
 /admin/groups|expect=role=link[name="Support"]|shot=list
   |click=role=link[name="Support"]|expect=role=table|shot=group
   |click=role=button[name="Add people"]|expect=role=dialog >> role=checkbox|shot=add-people
@@ -59,8 +59,12 @@
   |click=role=button[name="More"]|click=role=menuitem[name="Remove group"]
   |expect=text=lose the access it gives|shot=remove
   |click=role=alertdialog >> role=button[name="Cancel"]
+  |click=role=button[name="More"]|click=role=menuitem[name="Rename"]
+  |fill=role=dialog >> role=textbox[name=/^Description/]::People who answer customers
+  |shot=describe|click=role=dialog >> role=button[name="Save"]|expect-none=role=dialog
+  |expect=text=People who answer customers|shot=described
   |goto=/admin/groups/00000000-0000-7000-8000-000000000001|expect=text=Every active person|shot=everyone
-  |goto=/admin/groups|click=role=button[name="New group"]|expect=role=dialog|fill=role=dialog >> role=textbox::support
+  |goto=/admin/groups|click=role=button[name="New group"]|expect=role=dialog|fill=role=dialog >> role=textbox[name="Name"]::support
   |expect-error=**/api/v1/groups
   |click=role=dialog >> role=button[name="Make group"]|expect=text=already exists|shot=new-taken
 

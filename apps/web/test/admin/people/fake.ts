@@ -84,7 +84,8 @@ interface Group {
   id: string;
   name: string;
   kind: "everyone" | "administrators" | "custom";
-  /** Raised by every change of its name, as the server does. */
+  description?: string | null;
+  /** Raised by every change of its name or description, as the server does. */
   revision: number;
 }
 
@@ -393,7 +394,7 @@ export class FakePeopleNovi {
     return {
       id: group.id,
       name: group.name,
-      description: null,
+      description: group.description ?? null,
       kind: group.kind,
       memberCount,
       canEdit: group.kind === "custom",
@@ -734,9 +735,14 @@ export class FakePeopleNovi {
             `Someone changed ${found.name} while you were editing. Reload it and make your changes again.`,
           );
         }
-        if (found.kind !== "custom")
+        if (found.kind !== "custom" && body.name !== undefined)
           return refuse(403, "forbidden", "Built-in groups keep their names.");
-        found.name = String(body.name ?? found.name);
+        const name = String(body.name ?? found.name);
+        const taken = this.nameTaken(name, found);
+        if (taken) return taken;
+        found.name = name;
+        if (body.description !== undefined)
+          found.description = (body.description as string | null) || null;
         found.revision++;
         return ok(this.groupDetail(found));
       }
@@ -1051,12 +1057,19 @@ export class FakePeopleNovi {
 
   private makeGroup(body: Record<string, unknown>): Answer {
     const name = String(body.name);
-    if (
-      [...this.groups.values()].some((group) => group.name.toLowerCase() === name.toLowerCase())
-    ) {
-      return refuse(409, "conflict", `A group named "${name}" already exists.`);
-    }
-    return ok(this.groupDetail(this.group(name)));
+    const taken = this.nameTaken(name);
+    if (taken) return taken;
+    const made = this.group(name);
+    made.description = (body.description as string | null | undefined) || null;
+    return ok(this.groupDetail(made));
+  }
+
+  /** Refuses a name another group has, ignoring case. */
+  private nameTaken(name: string, but?: Group): Answer | null {
+    const has = [...this.groups.values()].some(
+      (group) => group !== but && group.name.toLowerCase() === name.toLowerCase(),
+    );
+    return has ? refuse(409, "conflict", `A group named "${name}" already exists.`) : null;
   }
 
   private members(group: Group): Answer {

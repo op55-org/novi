@@ -21,6 +21,7 @@ import {
   Field,
   listEnd,
   serverFieldErrors,
+  TextArea,
   TextField,
   useToast,
 } from "../../../ui/index.ts";
@@ -28,12 +29,34 @@ import { invalidatePeople, usePeople } from "../people/data.ts";
 import { changeMembers } from "../people/memberships.ts";
 import { SearchField } from "../people/PeoplePage.tsx";
 
+/** What a group's dialog holds: its name, and what it is for. */
+interface GroupText {
+  name: string;
+  description: string;
+}
+
+const textOf = (group: GroupDetail | undefined): GroupText => ({
+  name: group?.name ?? "",
+  description: group?.description ?? "",
+});
+
+/** What the person changed of a group, as a change sends it. */
+function changesOf(text: GroupText, from: GroupDetail | undefined) {
+  const name = text.name.trim();
+  const description = text.description.trim();
+  const before = textOf(from);
+  return {
+    ...(name !== before.name ? { name } : {}),
+    ...(description !== before.description.trim() ? { description: description || null } : {}),
+  };
+}
+
 /**
- * Making a group, or renaming one: its name, which no other group has. A
- * rename keeps the read of the group it was opened on while its name is
- * changed, and names that read's revision, so a change someone made
- * meanwhile is refused rather than written over; without a change it
- * follows newer reads.
+ * Making a group, or renaming one: its name, which no other group has, and
+ * its description. A rename keeps the read of the group it was opened on
+ * while either is changed, sends only what was changed, and names that
+ * read's revision, so a change someone made meanwhile is refused rather
+ * than written over; without a change it follows newer reads.
  */
 export function GroupNameDialog({
   group,
@@ -51,25 +74,34 @@ export function GroupNameDialog({
   const toast = useToast();
   const leaving = useLeaveSignal();
   const once = useOneAtATime<"save">();
-  const [name, setName] = useState("");
+  const [text, setText] = useState<GroupText>(textOf(undefined));
+  const { name } = text;
   const [tried, setTried] = useState(false);
   // The read of the group the rename started from.
   const [from, setFrom] = useState(group);
   const save = useMutation({
-    mutationFn: ({ sent, of }: { sent: string; of: GroupDetail | undefined }) =>
+    mutationFn: ({ sent, of }: { sent: GroupText; of: GroupDetail | undefined }) =>
       of
         ? call(
             groupRoutes.update,
-            { params: { id: of.id }, body: { revision: of.revision, name: sent } },
+            { params: { id: of.id }, body: { revision: of.revision, ...changesOf(sent, of) } },
             { signal: leaving() },
           )
-        : call(groupRoutes.create, { body: { name: sent } }, { signal: leaving() }),
-    onSuccess: async (saved) => {
+        : call(
+            groupRoutes.create,
+            { body: { name: sent.name.trim(), description: sent.description.trim() || null } },
+            { signal: leaving() },
+          ),
+    onSuccess: async (saved, { of }) => {
       await invalidatePeople(queryClient);
       onOpenChange(false);
       toast({
         tone: "success",
-        title: group ? t("Renamed") : t("Made “{name}”", { name: saved.name }),
+        title: !of
+          ? t("Made “{name}”", { name: saved.name })
+          : saved.name === of.name
+            ? t("Saved")
+            : t("Renamed"),
       });
       onSaved?.(saved);
     },
@@ -86,7 +118,7 @@ export function GroupNameDialog({
     if (opened.current) return;
     opened.current = true;
     setFrom(group);
-    setName(group?.name ?? "");
+    setText(textOf(group));
     setTried(false);
     reset();
   }, [open, group, reset]);
@@ -98,28 +130,33 @@ export function GroupNameDialog({
     group !== from &&
     group.id === from.id &&
     !save.isPending &&
-    name.trim() === from.name
+    Object.keys(changesOf(text, from)).length === 0
   ) {
     setFrom(group);
-    setName(group.name);
+    setText(textOf(group));
   }
   const server =
     isNoviError(save.error) && save.error.code === "invalid-request"
       ? serverFieldErrors(save.error.details, "body")
       : {};
+  // A name was refused beside the name; a change of the description alone was only out of date.
   const taken =
-    isNoviError(save.error) && save.error.code === "conflict" ? save.error.message : undefined;
+    isNoviError(save.error) &&
+    save.error.code === "conflict" &&
+    save.variables !== undefined &&
+    "name" in changesOf(save.variables.sent, save.variables.of)
+      ? save.error.message
+      : undefined;
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : (server.name ?? taken);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
     if (name.trim() === "") return;
-    if (from && name.trim() === from.name) {
+    if (from && Object.keys(changesOf(text, from)).length === 0) {
       onOpenChange(false);
       return;
     }
-    const sent = name.trim();
-    void once.run("save", () => save.mutateAsync({ sent, of: from })).catch(() => undefined);
+    void once.run("save", () => save.mutateAsync({ sent: text, of: from })).catch(() => undefined);
   };
   return (
     <Dialog
@@ -131,19 +168,28 @@ export function GroupNameDialog({
         <Field label={t("Name")} error={nameError}>
           <TextField
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => setText({ ...text, name: event.target.value })}
             autoComplete="off"
             maxLength={255}
             autoFocus
           />
         </Field>
-        <DialogError error={save.isError && !nameError ? save.error : null} />
+        <Field label={t("Description")} error={server.description} optional>
+          <TextArea
+            value={text.description}
+            onChange={(event) => setText({ ...text, description: event.target.value })}
+            rows={2}
+          />
+        </Field>
+        <DialogError
+          error={save.isError && !nameError && !server.description ? save.error : null}
+        />
         <DialogFooter>
           <Button onClick={() => onOpenChange(false)} disabled={save.isPending}>
             {t("Cancel")}
           </Button>
           <Button type="submit" variant="primary" loading={save.isPending}>
-            {group ? t("Rename") : t("Make group")}
+            {group ? t("Save") : t("Make group")}
           </Button>
         </DialogFooter>
       </form>
