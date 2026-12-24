@@ -194,7 +194,8 @@ These hold on every screen; each was a real defect found in review.
   back for room run at most twice, and what its run learned read by the
   server that takes it over from one killed. It also checks subscription
   handoffs through process stops, a crossed due time, unanswered relay
-  acceptance and the shared minute limit. Run it after a change to how servers
+  acceptance and the shared minute limit. `--only <names>` runs some of its checks
+  and `--lanes <n>` that many at the same time. Run it after a change to how servers
   share a source's limit, statements, results, a synced source's copy,
   a question over several data sources, or what a result holds in memory.
 - The web app is checked as it is served, not only in the dev server, which

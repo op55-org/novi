@@ -5,9 +5,13 @@
 // on the same server, and server processes on free ports), and removes it
 // afterwards.
 //
-//   node scripts/several-servers.mjs [--only <list>] [--keep]
+//   node scripts/several-servers.mjs [--only <list>] [--lanes <n>] [--keep]
 //
 //   --only <list>   checks by name, comma-separated (default: all)
+//   --lanes <n>     checks run at the same time (default: 1), the last named
+//                   first, which is the longest: most of a check is waiting
+//                   (for a lease, a suspension, a slow statement), and each
+//                   has databases and servers of its own
 //   --keep          leave each installation's logs in tmp/several-servers
 //
 // | Check           | Holds |
@@ -2023,6 +2027,12 @@ async function main() {
     );
     process.exit(2);
   }
+  const lanesAt = args.indexOf("--lanes");
+  const lanes = lanesAt >= 0 ? Number(args[lanesAt + 1]) : 1;
+  if (!Number.isInteger(lanes) || lanes < 1) {
+    console.error("--lanes takes how many checks run at the same time: 1 or more.");
+    process.exit(2);
+  }
   const provided = {};
   await startPostgres({ provide: (key, value) => Object.assign(provided, { [key]: value }) });
   const { url, reason, version } = provided.postgres;
@@ -2033,7 +2043,10 @@ async function main() {
   console.log(`On ${version ?? "the PostgreSQL server NOVI_TEST_POSTGRES_URL names"}.`);
   let failed = 0;
   try {
-    for (const name of names) {
+    const waiting = lanes > 1 ? names.toReversed() : [...names];
+    const lane = async () => {
+      const name = waiting.shift();
+      if (name === undefined) return;
       const began = Date.now();
       let outcome;
       try {
@@ -2046,7 +2059,9 @@ async function main() {
         `${outcome.ok ? "ok  " : "FAIL"} ${name} (${Math.round((Date.now() - began) / 1000)} s)`,
       );
       for (const line of outcome.lines) console.log(`     ${line}`);
-    }
+      await lane();
+    };
+    await Promise.all(Array.from({ length: lanes }, lane));
   } finally {
     await stopPostgres();
   }
