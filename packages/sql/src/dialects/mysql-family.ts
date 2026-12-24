@@ -39,7 +39,8 @@ import {
   spaced,
 } from "./common.ts";
 import { groupArithmetic, rootOfVariance } from "./doubles.ts";
-import { exactProduct, exactResults, exactSum, exactTotal } from "./mysql-exact.ts";
+import { exactDecimals } from "./exact.ts";
+import { mysqlDecimals } from "./mysql-exact.ts";
 
 /**
  * What MySQL and MariaDB share: the SQL both products run with the same
@@ -371,14 +372,6 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
   const functions: Record<string, FunctionWriter> = {
     ...without(STANDARD_FUNCTIONS),
     ...arithmetic,
-    "*": exactProduct(arithmetic["*"], product.decimalScale, product.displayName),
-    "+": exactSum(arithmetic["+"], product.decimalScale, product.displayName),
-    "-": exactSum(arithmetic["-"], product.decimalScale, product.displayName),
-    sum: exactTotal(
-      STANDARD_FUNCTIONS.sum as FunctionWriter,
-      product.decimalScale,
-      product.displayName,
-    ),
     min: neverInfinite(STANDARD_FUNCTIONS.min),
     max: neverInfinite(STANDARD_FUNCTIONS.max),
     bin: binWriter(undefined, (value) => (value.type === "integer" ? wide(value) : value.sql)),
@@ -439,20 +432,27 @@ export function mysqlFamily(product: MysqlProduct): Dialect {
       type: "string",
     }),
   };
-  // What gives a decimal carries its digits, so a product or a sum of it is held to the rule.
+  // Decimals are held to what the servers compute exactly.
   const writer = (name: string) => functions[name] as FunctionWriter;
   Object.assign(
     functions,
-    exactResults({
-      abs: writer("abs"),
-      min: writer("min"),
-      max: writer("max"),
-      round: writer("round"),
-      floor: writer("floor"),
-      ceil: writer("ceil"),
-      coalesce: writer("coalesce"),
-      case: writer("case"),
-    }),
+    exactDecimals(
+      {
+        "*": writer("*"),
+        "+": writer("+"),
+        "-": writer("-"),
+        sum: writer("sum"),
+        abs: writer("abs"),
+        min: writer("min"),
+        max: writer("max"),
+        round: writer("round"),
+        floor: writer("floor"),
+        ceil: writer("ceil"),
+        coalesce: writer("coalesce"),
+        case: writer("case"),
+      },
+      mysqlDecimals(product.displayName, product.decimalScale),
+    ),
   );
 
   /**
