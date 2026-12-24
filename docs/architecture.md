@@ -5446,9 +5446,15 @@ too, for scheduled reports, and titles a chart's items the same way.
   dashboard" on the question page saves nothing: the
   question goes into the draft on a new card, as the dashboard's own, and
   "Edit question" on such a card brings it back the same way with "Apply
-  to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
-  save by the same merge, which says the same of what it replaced. What
-  is kept belongs to the session, and is forgotten when it ends.
+  to dashboard", its cards keeping the wires that still fit it: one built
+  in the builder, and one written in SQL in the SQL editor, for whoever may
+  write SQL on its data source. The page's address says which dashboard,
+  and which of its questions, a question is for (`dashboard`, `owned`) for
+  as long as the person builds it: starting over, choosing other data, a
+  drill and "Edit as SQL" keep both. Coming back after someone else saved
+  puts the draft on their save by the same merge, which says the same of
+  what it replaced. What is kept belongs to the session, and is forgotten
+  when it ends.
 
   | Kept in the tab | Until |
   | --- | --- |

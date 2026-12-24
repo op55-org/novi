@@ -9,6 +9,7 @@ import {
   type DashboardDocument,
   type DashboardDraftRun,
   type DataAudience,
+  type DatasourceSummary,
   type Draft,
   dashboardDocumentSchema,
   dashboardRoutes,
@@ -29,6 +30,7 @@ import {
   type ResultSet,
   type RunEvent,
   runRoutes,
+  type SqlStatement,
   type StructuredQuery,
   type TableMetadata,
   targetKey,
@@ -407,6 +409,10 @@ export class FakeDashboardApi {
   /** Closed: reads of a question answer once it is released. */
   questionReadsGate = new Gate();
   readonly inputs = new Map<string, { gate: Gate; failure: Answer | null }>();
+  /** The data source, as the person may use it. */
+  datasource: DatasourceSummary = datasource;
+  /** The statement a built query compiles to, for "View the SQL". */
+  statement: SqlStatement = { text: 'SELECT count(*) AS "count" FROM "orders"', params: [] };
   /** The data source's tables, as the person may see them. */
   tables: TableMetadata[] = [orders, customers];
   /** Closed: reads of tables with their fields answer once it is released. */
@@ -540,6 +546,8 @@ export class FakeDashboardApi {
     if (route === "POST /api/v1/queries/run") {
       const query = body?.query as Query;
       this.queryRuns.push(query);
+      const refused = this.composedRefused(query);
+      if (refused) return responseOf(refused);
       return stream(
         () => [{ type: "result", result: this.answerQuery(query) }, { type: "done" }],
         this.runsGate,
@@ -685,7 +693,12 @@ export class FakeDashboardApi {
         }
         if (card.query) {
           this.queryRuns.push(card.query);
-          list.push({ type: "result", key: id, result: this.answerQuery(card.query) });
+          const refused = this.composedRefused(card.query);
+          list.push(
+            refused
+              ? { type: "error", key: id, error: refused.toBody().error }
+              : { type: "result", key: id, result: this.answerQuery(card.query) },
+          );
           continue;
         }
         const shown: Extract<Card, { kind: "question" }> | undefined =
@@ -783,9 +796,18 @@ export class FakeDashboardApi {
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me" && this.person) return ok(this.person);
-    if (route === "GET /api/v1/datasources") return ok({ datasources: [datasource] });
+    if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
+    if (route === "POST /api/v1/queries/sql") {
+      return this.writesSql()
+        ? ok(this.statement)
+        : refuse(
+            403,
+            "forbidden",
+            "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
+          );
+    }
     if (route === `GET /api/v1/datasources/${DATASOURCE}/questions`) {
-      return savedListAnswer(datasource, this.tables, this.questions, {
+      return savedListAnswer(this.datasource, this.tables, this.questions, {
         method,
         path: url.pathname,
         query: url.searchParams,
@@ -1172,6 +1194,23 @@ export class FakeDashboardApi {
     return null;
   }
 
+  /** Whether the person may write SQL on the data source. */
+  private writesSql(): boolean {
+    const { sourceLevel, canWriteNative } = this.datasource.access;
+    return sourceLevel === "query" && canWriteNative;
+  }
+
+  /** Why the person may not run, or save, a query they composed: SQL they may not write. */
+  private composedRefused(query: Query): NoviError | null {
+    if (query.type !== "native" || this.writesSql()) return null;
+    return new NoviError(
+      "forbidden",
+      this.datasource.access.sourceLevel === "query"
+        ? "You may build questions on this data source, but not write SQL on it or build on questions written in SQL."
+        : "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
+    );
+  }
+
   /** Why the person may not change the dashboard; null when they may. */
   private changeRefused(): NoviError | null {
     return this.board.actions.edit
@@ -1394,9 +1433,15 @@ export class FakeDashboardApi {
           `The dashboard's question “${input.name}” has an id another question has. Give it a new id, then save again.`,
         );
       }
+      // A query it makes or changes is one the person composed; one as it is stored is not.
+      const composed =
+        !stored || JSON.stringify(stored.query) !== JSON.stringify(input.query)
+          ? this.composedRefused(input.query)
+          : null;
       if (!stored) {
         // One that was read and is not there is not found: it cannot be made again under its id.
         if (input.revision !== undefined) return answerOf(unseen("question"));
+        if (composed) return answerOf(composed);
         owned.set(input.id, ownedQuestion(input, 1));
         continue;
       }
@@ -1407,6 +1452,7 @@ export class FakeDashboardApi {
         JSON.stringify(stored.query) === JSON.stringify(input.query) &&
         JSON.stringify(stored.visualization) === JSON.stringify(input.visualization);
       if (same) continue;
+      if (composed) return answerOf(composed);
       // Nothing changes a question in the trash, so one coming back takes what is sent.
       if (!stored.archived && input.revision !== stored.revision) {
         return refuse(

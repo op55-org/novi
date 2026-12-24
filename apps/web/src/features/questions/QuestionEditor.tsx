@@ -421,10 +421,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     (next: StructuredQuery) => {
       void navigate({
         to: "/question/new",
-        search: { q: draftAddress(keep, draftOf(next)), dashboard: forDashboard },
+        search: {
+          q: draftAddress(keep, draftOf(next)),
+          dashboard: forDashboard,
+          owned: owned?.id,
+        },
       });
     },
-    [navigate, forDashboard, keep],
+    [navigate, forDashboard, owned?.id, keep],
   );
 
   // -- Running --
@@ -505,7 +509,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       ? t("New {language} query", { language: language.displayName })
       : t("New query")
     : t("New question");
-  const name = question?.name ?? (suggestedName || newName);
+  const name = question?.name ?? owned?.name ?? (suggestedName || newName);
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags, in the order its table on screen reads on in.
   const downloadRequest = useCallback(
@@ -1152,13 +1156,13 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         {question === null && native ? (
           <header className="question-page__header">
             <div className="question-page__titles">
-              <h1 className="question-title">{newName}</h1>
+              <h1 className="question-title">{owned?.name ?? newName}</h1>
             </div>
             <div className="question-page__actions">{actions}</div>
           </header>
         ) : question === null ? (
           <header className="question-page__header">
-            <h1 className="visually-hidden">{t("New question")}</h1>
+            <h1 className="visually-hidden">{owned?.name ?? t("New question")}</h1>
             {sentenceView}
             <div className="question-page__actions">{actions}</div>
           </header>
@@ -1372,6 +1376,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                         visualization: present.visualization,
                       }),
                       dashboard: forDashboard,
+                      owned: owned?.id,
                     },
                   });
                 }

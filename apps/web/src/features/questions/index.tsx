@@ -3,7 +3,7 @@ import { isNoviError, type OwnedQuestion, QUERY_VERSION, questionRoutes } from "
 import { useQuery } from "@tanstack/react-query";
 import { getRouteApi, useNavigate } from "@tanstack/react-router";
 import { ChartColumnBig } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { apiQuery, useMe } from "../../api/index.ts";
 import { useKeptWork, useUnkeptWork } from "../../app/keep.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -30,6 +30,7 @@ import {
 import { QuestionEditor, UnkeptLine } from "./QuestionEditor.tsx";
 import { useSqlSources } from "./sql/source.ts";
 import { firstLanguageOf, inLanguage } from "./sql/syntax.ts";
+import { builtFor } from "./start.ts";
 
 /**
  * The question pages: a new question (`/question/new`), which first asks
@@ -38,6 +39,9 @@ import { firstLanguageOf, inLanguage } from "./sql/syntax.ts";
  */
 
 const newRoute = getRouteApi("/app/question/new");
+
+/** What a question started over is for (`builtFor`); nothing for one of its own. */
+type BuiltFor = Partial<ReturnType<typeof builtFor>>;
 
 /**
  * The draft an address's `q` names, as the page shows it. Until a draft is
@@ -73,7 +77,8 @@ function useAddressedDraft(q: string | undefined): {
 
 /** `/question/new`: what data, then the question; or the draft the address names. */
 export function NewQuestionPage() {
-  const { q, mode, dashboard, owned } = newRoute.useSearch();
+  const search = newRoute.useSearch();
+  const { q, mode, dashboard, owned } = search;
   const { read, editing } = useAddressedDraft(q);
   const keep = useKeptWork();
   // The dashboard's draft, kept while a question is built for it: while it is held in memory
@@ -84,26 +89,31 @@ export function NewQuestionPage() {
   // It waits as long as this page is open, however long the question takes.
   useEffect(() => (dashboard ? holdStashedEdit(keep, dashboard) : undefined), [keep, dashboard]);
   // The dashboard's own question being changed, as the dashboard's kept changes have it.
-  const [ownedQuestion] = useState(() =>
-    dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null,
+  const ownedQuestion = useMemo(
+    () => (dashboard && owned ? stashedQuestion(keep, dashboard, owned) : null),
+    [keep, dashboard, owned],
   );
   // SQL is one editor from its first keystroke on, before and after the address names its draft.
   if (mode === "sql" && (editing === undefined || editing.query.type === "native")) {
-    if (editing === undefined && read?.kind === "missing") return <MissingDraft />;
+    if (editing === undefined && read?.kind === "missing") {
+      return <MissingDraft over={builtFor(search)} />;
+    }
     if (editing === undefined && read?.kind === "broken") {
-      return <BrokenLink message={read.error} />;
+      return <BrokenLink message={read.error} over={builtFor(search)} />;
     }
     return (
       <NewSqlQuery forDashboard={dashboard} editing={editing} owned={ownedQuestion ?? undefined} />
     );
   }
   if (editing === undefined) {
-    if (read?.kind === "missing") return <MissingDraft />;
-    if (read?.kind === "broken") return <BrokenLink message={read.error} />;
+    if (read?.kind === "missing") return <MissingDraft over={builtFor(search)} />;
+    if (read?.kind === "broken") {
+      return <BrokenLink message={read.error} over={builtFor(search)} />;
+    }
     return (
       <Page title={t("New question")}>
         <PageHeader title={t("New question")} actions={unkept ? <UnkeptLine /> : undefined} />
-        <DataPicker forDashboard={dashboard} />
+        <DataPicker forDashboard={dashboard} owned={owned} />
       </Page>
     );
   }
@@ -183,9 +193,10 @@ export function SavedQuestionPage() {
 /**
  * The address names an unsaved question of this session's that this tab
  * does not keep: said in a line, with a way on. From a saved question's
- * address, the way on is the question as saved.
+ * address, the way on is the question as saved; from a new one's, to start
+ * over for what it was for (`over`).
  */
-function MissingDraft({ question }: { question?: string }) {
+function MissingDraft({ question, over = {} }: { question?: string; over?: BuiltFor }) {
   return (
     <Page title={t("Question")}>
       <EmptyState
@@ -205,7 +216,7 @@ function MissingDraft({ question }: { question?: string }) {
           ) : (
             <ButtonLink
               to="/question/new"
-              search={{}}
+              search={over}
               variant="primary"
               icon={<ChartColumnBig aria-hidden />}
             >
@@ -218,7 +229,7 @@ function MissingDraft({ question }: { question?: string }) {
   );
 }
 
-function BrokenLink({ message }: { message: string }) {
+function BrokenLink({ message, over = {} }: { message: string; over?: BuiltFor }) {
   return (
     <Page title={t("Question")}>
       <EmptyState
@@ -228,7 +239,7 @@ function BrokenLink({ message }: { message: string }) {
         action={
           <ButtonLink
             to="/question/new"
-            search={{}}
+            search={over}
             variant="primary"
             icon={<ChartColumnBig aria-hidden />}
           >

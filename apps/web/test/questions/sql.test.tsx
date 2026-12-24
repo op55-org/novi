@@ -1,5 +1,4 @@
 import { EditorSelection } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
 import { datasourceRoutes, type NativeQuery, type Question, querySchema } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
 import { act, screen, waitFor, within } from "@testing-library/react";
@@ -12,6 +11,7 @@ import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { change, holdSelectionChange, sqlEditor, type } from "./sql-editor.ts";
 
 /**
  * Writing SQL on the question page, as a person does it: the editor, Run,
@@ -21,15 +21,7 @@ import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
  * statements, a tag the query does not declare, a stale revision).
  */
 
-// happy-dom sends `selectionchange` at once, from inside CodeMirror's own update of the
-// selection, and whether or not it changed; a browser queues one for a change. The tests move
-// the selection through the editor's state, which needs no word from the page's selection.
-beforeEach(() => {
-  const send = document.dispatchEvent.bind(document);
-  vi.spyOn(document, "dispatchEvent").mockImplementation((event: Event) =>
-    event.type === "selectionchange" ? true : send(event),
-  );
-});
+beforeEach(holdSelectionChange);
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -40,35 +32,6 @@ const ID = "0193b000-0000-7000-8000-00000000d001";
 const NEW_SQL = "/question/new?mode=sql";
 /** More digits than a JavaScript number holds. */
 const LONG = "12345678901234567890";
-
-/** The editor on the page, once it has loaded; named after its language. */
-async function sqlEditor(language = "SQL"): Promise<EditorView> {
-  const content = await screen.findByRole("textbox", { name: language });
-  const view = EditorView.findFromDOM(content);
-  if (!view) throw new Error("The SQL editor has no view.");
-  return view;
-}
-
-/** Types `text` where the cursor is, as a person typing does: in the editor, focused. */
-function type(view: EditorView, text: string) {
-  view.focus();
-  const at = view.state.selection.main.head;
-  view.dispatch({
-    changes: { from: at, insert: text },
-    selection: EditorSelection.cursor(at + text.length),
-    userEvent: "input.type",
-  });
-}
-
-/** Replaces `old` in the editor's text with `next`, as a person editing it does. */
-function change(view: EditorView, old: string, next: string) {
-  const from = view.state.doc.toString().indexOf(old);
-  if (from < 0) throw new Error(`The editor holds no "${old}".`);
-  view.dispatch({
-    changes: { from, to: from + old.length, insert: next },
-    userEvent: "input.type",
-  });
-}
 
 const variables = () => screen.getByRole("list", { name: "Variables" });
 /** The tags listed beside the editor, by what each is called. */

@@ -14,9 +14,16 @@ import { buildsQuestions, newQuestionSearch, queryableTables } from "./start.ts"
  * checked against what the server says of it now), each with its
  * description, then the saved questions they may build on.
  * `forDashboard` is the dashboard the question is built for, kept in the
- * address of the question that follows.
+ * address of the question that follows, as is `owned`, the dashboard's own
+ * question it changes, when it is one.
  */
-export function DataPicker({ forDashboard }: { forDashboard?: string | undefined } = {}) {
+export function DataPicker({
+  forDashboard,
+  owned,
+}: {
+  forDashboard?: string | undefined;
+  owned?: string | undefined;
+} = {}) {
   const navigate = useNavigate();
   const me = useMe();
   const datasources = useDatasources();
@@ -99,6 +106,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
               search: {
                 ...newQuestionSearch(option.datasourceId, { questionId: option.question.id }),
                 dashboard: forDashboard,
+                owned,
               },
             });
             return;
@@ -113,6 +121,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
             search: {
               ...newQuestionSearch(option.datasourceId, option.table),
               dashboard: forDashboard,
+              owned,
             },
           });
         }}

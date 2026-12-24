@@ -23,6 +23,20 @@ export function newQuestionSearch(
   return { q: startAddress(datasourceId, data) };
 }
 
+/**
+ * What an address of `/question/new` says the question is for: the
+ * dashboard it is built for, and which of the dashboard's own questions it
+ * changes. Starting over keeps it, so the question stays the dashboard's
+ * until the person leaves the builder.
+ */
+export function builtFor(search: Record<string, unknown>): {
+  dashboard: string | undefined;
+  owned: string | undefined;
+} {
+  const id = (value: unknown) => (typeof value === "string" ? value : undefined);
+  return { dashboard: id(search.dashboard), owned: id(search.owned) };
+}
+
 /** The tables a person may build questions on: the visible ones they have `query` on. */
 export function queryableTables<T extends Pick<TableMetadata, "visible" | "access">>(
   tables: readonly T[],
