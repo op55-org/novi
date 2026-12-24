@@ -18,7 +18,7 @@ import type {
   VisualizationClickEvent,
 } from "../contracts.ts";
 import { ChartView } from "./ChartView.tsx";
-import { DrawBoundary } from "./DrawFailure.tsx";
+import { DrawBoundary } from "./DrawBoundary.tsx";
 import { ElementView } from "./ElementView.tsx";
 import { GridView, PivotView } from "./GridView.tsx";
 import { RemoteGridView } from "./RemoteGridView.tsx";
@@ -85,6 +85,8 @@ export interface DrawingViewProps {
   /** The box's size, which the drawing was made for. */
   size: { width: number; height: number };
   label: string | undefined;
+  /** Someone reading a published page; see `Visualization`. */
+  visitor: boolean | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   /** Which clicks `onClick` hears; see `Visualization`. */
   takesClick?: TakesClick | undefined;
@@ -109,6 +111,7 @@ export function DrawingView({
   result,
   size,
   label,
+  visitor,
   onClick,
   takesClick,
   onRender,
@@ -123,47 +126,60 @@ export function DrawingView({
   const said = describedBy === undefined ? "" : noticeTexts(notices).join(" ");
   const description = said === "" ? undefined : said;
   return (
-    <DrawBoundary guarding={drawing}>
-      {drawing.kind === "chart" ? (
-        <ChartView drawing={drawing} onBaseMapFailure={onBaseMapFailure} {...common} />
-      ) : drawing.kind === "grid" && reading !== undefined ? (
-        <RemoteGridView
-          key={reading.reads.key}
-          drawing={drawing}
-          result={result}
-          reads={reading.reads}
-          sort={reading.sort}
-          label={label}
-          onClick={onClick}
-          takesClick={takesClick}
-          onRender={onRender}
-          headerSort={headerSort}
-          description={description}
-        />
-      ) : drawing.kind === "grid" ? (
-        <GridView drawing={drawing} headerSort={headerSort} description={description} {...common} />
-      ) : drawing.kind === "pivot" && reading !== undefined ? (
-        <RemotePivotView
-          key={reading.reads.key}
-          drawing={drawing}
-          reads={reading.reads}
-          description={description}
-          {...common}
-        />
-      ) : drawing.kind === "pivot" ? (
-        <PivotView drawing={drawing} description={description} {...common} />
-      ) : drawing.kind === "tile" ? (
-        <TileView drawing={drawing} {...common} {...described} />
-      ) : (
-        <ElementView
-          key={drawn.type}
-          drawing={drawing}
-          settings={drawn.settings}
-          size={size}
-          {...common}
-          {...described}
-        />
-      )}
+    <DrawBoundary guarding={drawing} visitor={visitor}>
+      {(onFailure) =>
+        drawing.kind === "chart" ? (
+          <ChartView
+            drawing={drawing}
+            onBaseMapFailure={onBaseMapFailure}
+            onFailure={onFailure}
+            {...common}
+          />
+        ) : drawing.kind === "grid" && reading !== undefined ? (
+          <RemoteGridView
+            key={reading.reads.key}
+            drawing={drawing}
+            result={result}
+            reads={reading.reads}
+            sort={reading.sort}
+            label={label}
+            onClick={onClick}
+            takesClick={takesClick}
+            onRender={onRender}
+            headerSort={headerSort}
+            description={description}
+          />
+        ) : drawing.kind === "grid" ? (
+          <GridView
+            drawing={drawing}
+            headerSort={headerSort}
+            description={description}
+            {...common}
+          />
+        ) : drawing.kind === "pivot" && reading !== undefined ? (
+          <RemotePivotView
+            key={reading.reads.key}
+            drawing={drawing}
+            reads={reading.reads}
+            description={description}
+            {...common}
+          />
+        ) : drawing.kind === "pivot" ? (
+          <PivotView drawing={drawing} description={description} {...common} />
+        ) : drawing.kind === "tile" ? (
+          <TileView drawing={drawing} visitor={visitor} {...common} {...described} />
+        ) : (
+          <ElementView
+            key={drawn.type}
+            drawing={drawing}
+            settings={drawn.settings}
+            size={size}
+            onFailure={onFailure}
+            {...common}
+            {...described}
+          />
+        )
+      }
     </DrawBoundary>
   );
 }

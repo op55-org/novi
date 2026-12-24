@@ -29,7 +29,6 @@ import {
   Button,
   cx,
   EmptyState,
-  ErrorState,
   LinkButton,
   Popover,
   PopoverContent,
@@ -46,6 +45,7 @@ import type {
   VisualizationRun,
 } from "./contracts.ts";
 import type { DrawOutcome } from "./drawing/index.tsx";
+import { Failure } from "./Failure.tsx";
 import { VisualizationIcon } from "./icons.tsx";
 import { keptView, orderKey, pivotViewShape } from "./keptView.ts";
 import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
@@ -54,7 +54,10 @@ import { VisualizationSkeleton } from "./Skeleton.tsx";
 import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
 export interface VisualizationProps {
-  /** Keep technical errors out of public pages, including closed disclosures. */
+  /**
+   * Someone reading a published page: a failure says what failed and what
+   * to do, and nothing of what was thrown, even behind a disclosure.
+   */
   visitor?: boolean;
   /** The state of the query's run, as the page knows it. The visualization never fetches. */
   run: VisualizationRun;
@@ -454,15 +457,15 @@ export const Visualization = memo(function Visualization({
       break;
     case "error":
       content = (
-        <div className="viz-state">
-          <ErrorState
-            size={errorSize}
-            align={small ? "center" : undefined}
-            title={small ? t("Could not run") : t("This question could not run")}
-            error={state.error}
-            onRetry={onRetry}
-          />
-        </div>
+        <Failure
+          visitor={visitor}
+          size={errorSize}
+          title={small ? t("Could not run") : t("This question could not run")}
+          advice={t("Try refreshing the page.")}
+          error={state.error}
+          ownMessage
+          onRetry={onRetry}
+        />
       );
       break;
     case "empty":
@@ -492,17 +495,14 @@ export const Visualization = memo(function Visualization({
             : null;
       if (failed !== null) {
         content = (
-          <div className="viz-state">
-            <ErrorState
-              size={errorSize}
-              align={small ? "center" : undefined}
-              title={small ? t("Could not load") : t("Novi could not load this visualization")}
-              description={t("Try loading the chart again.")}
-              hideDetails={visitor}
-              error={visitor ? undefined : failed.error}
-              onRetry={failed.retry}
-            />
-          </div>
+          <Failure
+            visitor={visitor}
+            size={errorSize}
+            title={small ? t("Could not load") : t("Novi could not load this visualization")}
+            advice={t("Try loading the chart again.")}
+            error={failed.error}
+            onRetry={failed.retry}
+          />
         );
       } else if (newer) {
         content = (
@@ -548,16 +548,13 @@ export const Visualization = memo(function Visualization({
         );
       } else if (outcome.status === "failed") {
         content = (
-          <div className="viz-state">
-            <ErrorState
-              size={errorSize}
-              align={small ? "center" : undefined}
-              title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
-              description={t("Try refreshing the page.")}
-              hideDetails={visitor}
-              error={visitor ? undefined : outcome.error}
-            />
-          </div>
+          <Failure
+            visitor={visitor}
+            size={errorSize}
+            title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
+            advice={t("Try refreshing the page.")}
+            error={outcome.error}
+          />
         );
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;
@@ -579,6 +576,7 @@ export const Visualization = memo(function Visualization({
             notices={notices}
             result={state.result}
             label={label}
+            visitor={visitor}
             size={size ?? { width: 0, height: 0 }}
             onClick={onClick}
             takesClick={takesClick}

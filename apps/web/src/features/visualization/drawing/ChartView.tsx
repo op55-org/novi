@@ -8,7 +8,7 @@ import { watchCoverage } from "../../../ui/floating.tsx";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf, within } from "./anchor.ts";
 import { causeOf, clickEvent, takenValues } from "./clicks.ts";
-import { DrawFailure } from "./DrawFailure.tsx";
+import type { ReportFailure } from "./DrawBoundary.tsx";
 
 export interface ChartViewProps {
   drawing: ChartDrawing;
@@ -20,6 +20,8 @@ export interface ChartViewProps {
   /** Which clicks `onClick` hears; a target whose click is not heard shows no pointer. */
   takesClick?: TakesClick | undefined;
   onRender: ((omissions?: Notice[]) => void) | undefined;
+  /** Hears what keeps the chart from drawing. */
+  onFailure: ReportFailure;
 }
 
 /** Brushing selects along x, and only where the drawing says a brush means something. */
@@ -39,17 +41,17 @@ export function ChartView({
   onClick,
   takesClick,
   onRender,
+  onFailure,
 }: ChartViewProps) {
   const chart = useRef<HercegChart | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
   // A keyboard brush's range, reported once Shift is let go.
   const pendingRange = useRef<(() => void) | null>(null);
-  const [failure, setFailure] = useState<{ error: unknown; drawing: ChartDrawing } | null>(null);
   const { marks, ...options } = drawing.options;
   // Dashboards prepare nearby cards. Wait for the viewer before mounting
   // a tiled chart. After that Herceg tracks the viewport and document
   // itself, but only the page knows which charts a dialog or drawer covers.
-  const tiled = !!options.basemap && failure?.drawing !== drawing;
+  const tiled = !!options.basemap;
   const [seen, setSeen] = useState(false);
   if (seen && !tiled) setSeen(false);
   const waiting = tiled && !seen;
@@ -121,9 +123,6 @@ export function ChartView({
   );
 
   if (waiting) return <div ref={box} className="viz-chart" />;
-  if (failure !== null && failure.drawing === drawing) {
-    return <DrawFailure error={failure.error} />;
-  }
 
   const handleClick = (event: ChartEvents["click"]) => {
     if (onClick === undefined) return;
@@ -216,7 +215,7 @@ export function ChartView({
             if (error.code === "load-failed") return onBaseMapFailure("load");
             if (error.code === "layout-failed") return onBaseMapFailure("layout");
           }
-          setFailure({ error, drawing });
+          onFailure(error, drawing);
         }}
       />
     </div>

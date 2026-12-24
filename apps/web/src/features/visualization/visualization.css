@@ -197,6 +197,16 @@
   }
 }
 
+/* A part of a drawing that failed, beside the parts that did not. */
+.viz-state__line {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink-2);
+  font: var(--text-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
 /* Skeletons: the final shape, still. */
 .viz-skeleton {
   display: grid;

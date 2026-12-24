@@ -362,6 +362,7 @@ const rankedRenderer: ElementRenderer<RankedSettings> = {
 | `mount(element, input)` | Draw into `element`: empty, positioned, the size of the drawing. Return the view. |
 | `view.update(input)` | Draw again: the settings, result, size, or colors changed. The page keeps the view while the renderer object is the same, so return the same renderer from every `build`. |
 | `view.destroy()` | Take out what was drawn, with listeners and timers. |
+| What either throws | Takes the drawing's place, with its message for people signed in and none of it for a visitor of a published page. |
 | `toSVG(input)` | Optional: a standalone SVG document for pictures and exports, with text written through `escapeText` and nothing that runs or loads (a picture holding a script, an event attribute, HTML, or a link elsewhere is refused). Without it, `drawsAsPicture` is false: the page offers no picture of it, and exports say it is drawn in a page only. |
 | `input` | `result`, the resolved `settings`, `width` and `height`, `colors` (text, muted, faint, line, background, accent, the series palette, and the font: the page's variables, which follow light and dark mode), `timeZone`, `locale`, and `onClick` where the page takes clicks. |
 

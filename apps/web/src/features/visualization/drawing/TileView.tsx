@@ -8,11 +8,14 @@ import { t } from "../../../i18n/index.ts";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { pointAt, rectOf } from "./anchor.ts";
 import { clickEvent, takenValues } from "./clicks.ts";
+import { DrawBoundary } from "./DrawBoundary.tsx";
 
 export interface TileViewProps {
   drawing: TileDrawing;
   result: ResultSet;
   label: string | undefined;
+  /** Someone reading a published page (`VisualizationProps.visitor`). */
+  visitor: boolean | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
@@ -34,6 +37,7 @@ export function TileView({
   drawing,
   result,
   label,
+  visitor,
   onClick,
   takesClick,
   onRender,
@@ -60,7 +64,7 @@ export function TileView({
         <span className="viz-tile__label">{tile.label}</span>
       </>
     ) : tile.type === "trend" ? (
-      <Trend tile={tile} />
+      <Trend tile={tile} visitor={visitor} />
     ) : (
       <Progress tile={tile} />
     );
@@ -131,7 +135,7 @@ function spoken({ tile }: TileDrawing): string {
   }
 }
 
-function Trend({ tile }: { tile: TrendTile }) {
+function Trend({ tile, visitor }: { tile: TrendTile; visitor: boolean | undefined }) {
   const Icon =
     tile.direction === "up" ? TrendingUp : tile.direction === "down" ? TrendingDown : Minus;
   const tone = tile.good === null ? "neutral" : tile.good ? "good" : "bad";
@@ -157,23 +161,37 @@ function Trend({ tile }: { tile: TrendTile }) {
           ) : null}
         </span>
       ) : null}
-      {tile.sparkline !== null ? <Sparkline options={tile.sparkline} /> : null}
+      {tile.sparkline !== null ? <Sparkline options={tile.sparkline} visitor={visitor} /> : null}
     </>
   );
 }
 
-/** The line of every period: a picture of what the numbers above say, so kept from the keyboard and screen readers. */
-function Sparkline({ options }: { options: NonNullable<TrendTile["sparkline"]> }) {
+/**
+ * The line of every period: a picture of what the numbers above say, so
+ * kept from the keyboard and screen readers. One that cannot be drawn
+ * leaves those numbers standing.
+ */
+function Sparkline({
+  options,
+  visitor,
+}: {
+  options: NonNullable<TrendTile["sparkline"]>;
+  visitor: boolean | undefined;
+}) {
   const { marks, ...rest } = options;
   return (
     <div className="viz-tile__sparkline" inert aria-hidden>
-      <Chart
-        {...rest}
-        marks={marks}
-        tooltip={false}
-        style={{ width: "100%", height: "100%" }}
-        errorMode="inline"
-      />
+      <DrawBoundary guarding={options} visitor={visitor} part>
+        {() => (
+          <Chart
+            {...rest}
+            marks={marks}
+            tooltip={false}
+            style={{ width: "100%", height: "100%" }}
+            errorMode="throw"
+          />
+        )}
+      </DrawBoundary>
     </div>
   );
 }

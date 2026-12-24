@@ -380,8 +380,9 @@ A single question uses the page for its answer. The visitor's system
 chooses light or dark. On a phone the filters open in a sheet, with cards
 in reading order. There is no navigation, sign-in prompt, branding, card
 menu, download, picture command or drill. A card that cannot answer says
-so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
-Reload if it cannot catch up. A closed link replaces everything with
+so in one line and offers Retry. A chart that cannot be drawn says so and
+what to try, whatever made it fail, and nothing of what was thrown. A
+changed page reloads once and offers Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 
 In Share, distinguish access in Novi from an address anyone can use.
