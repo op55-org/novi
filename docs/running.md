@@ -137,14 +137,14 @@ still works):
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
 
-**What an administrator sets per data source** (Admin, Data sources, the
-source, under Advanced options; in the API, the properties named in
-brackets):
+**What an administrator sets per data source**, in its form under **Admin →
+Data sources**, **Advanced options** (in brackets, the property that
+`PATCH /api/v1/datasources/:id` takes):
 
 | Setting | Default | Means |
 | --- | --- | --- |
-| Queries at once (`statementLimit`) | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
-| Keep results (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+| **Queries at once** (`statementLimit`) | Empty: the engine's, which the field shows (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
+| **Keep results** (`cacheTtlSeconds`) | Off | How long a result is kept and served again, to anyone the access rules give the same rows. A change removes the results already kept. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
 
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection

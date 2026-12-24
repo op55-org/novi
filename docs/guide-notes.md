@@ -60,9 +60,6 @@ the screen they belong to.
 - A new question starts from its data: pick a table to see its rows. Tables
   used recently are listed first.
 - Saved questions can be found, shared, and added to dashboards.
-- A saved question's name and description are changed where they are read:
-  leaving the text saves it, and Escape puts it back. **Add a
-  description** is in its menu while it has none.
 - **View the SQL** shows the statement a question sends to its data source.
   Values are sent apart from the text, as parameters, never written into it.
 - A question written by hand takes variables, `{{name}}`, filled in from
@@ -164,10 +161,6 @@ Novi lists its tables and fields (a sync), and people can ask questions of
 them. To add one you need the database's address, its name, and an account
 that can only read it.
 
-**Experimental** beside a kind of database means Novi's connection to it
-has only been tried against a stand-in or a close relative, never the
-real thing. Check its first answers against figures you know.
-
 **Adding one.** Fill in how Novi reaches it, test the connection, then
 connect. Saving a connection that changed tests it first. When the test
 fails because the database cannot be reached, the source can be saved
@@ -202,15 +195,6 @@ Permissions, group by group):
 - *Sync tables and fields.* How often Novi reads the list of tables and
   fields. A sync reads no rows. Novi also syncs after the connection
   changes.
-- *Keep results.* Off, or for how long a result is kept and served again
-  to whoever may see the same rows, without asking the database. Refresh
-  always asks the database. A dashboard many people open each morning is
-  quick and cheap with results kept for an hour; a screen that must show
-  this minute's numbers wants it off.
-- *Queries at once.* How many of Novi's queries may run on the source at
-  the same time; the rest wait their turn. Give a warehouse its number of
-  slots, less any kept for others. Empty is the engine's own number, which
-  the field shows.
 
 **Sync.** A source's title row says where its sync stands: waiting,
 syncing, synced (with how many tables), or failed. A failed sync says why
@@ -398,10 +382,6 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Deactivating** someone stops them signing in and ends their sessions.
   What they made stays: questions, dashboards, collections. They can be
   reactivated.
-- **Personal collection**, under someone's name on their page, opens what
-  they kept to themselves, where the person looking may open it.
-  Administrators may, so what someone who left had made can be moved to a
-  collection others can open.
 - Nobody can deactivate themselves, and the last administrator who can
   sign in can be neither deactivated nor taken out of Administrators:
   Novi always keeps one. An administrator who has not accepted their
