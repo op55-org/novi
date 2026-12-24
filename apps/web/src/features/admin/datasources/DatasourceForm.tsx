@@ -45,6 +45,7 @@ import {
 } from "../../../ui/index.ts";
 import { type AskForChoices, ListedChoices } from "../../../ui/ListedChoices.tsx";
 import { choicesFor } from "../choices.ts";
+import { changedSettings, rebaseSettings, same } from "../declaredSettings.ts";
 import { enginesQuery, invalidateDatasources } from "./data.ts";
 import { accessChoices, type InitialAccess, syncIntervalChoices, timeZones } from "./words.ts";
 
@@ -151,8 +152,6 @@ function startDraft(engine: Engine, saved: DatasourceDetail | undefined): Draft 
   };
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 type Update = NonNullable<RouteInput<typeof datasourceRoutes.update>["body"]>;
 
 /** What saving `draft` over `base` sends: only what differs. */
@@ -203,17 +202,10 @@ function basedOn(changes: Update, from: DatasourceDetail): Update {
 function rebaseDraft(from: Draft, mine: Draft, to: Draft): Draft {
   const pick = <K extends keyof Draft>(key: K): Draft[K] =>
     same(mine[key], from[key]) ? to[key] : mine[key];
-  const settings: Record<string, FormValue[string]> = { ...to.settings };
-  for (const key of new Set([...Object.keys(from.settings), ...Object.keys(mine.settings)])) {
-    if (same(mine.settings[key], from.settings[key])) continue;
-    const value = mine.settings[key];
-    if (value === undefined) delete settings[key];
-    else settings[key] = value;
-  }
   return {
     name: pick("name"),
     description: pick("description"),
-    settings,
+    settings: rebaseSettings(from.settings, mine.settings, to.settings),
     access: mine.access,
     profiling: pick("profiling"),
     timeZone: pick("timeZone"),
@@ -245,28 +237,11 @@ function changedBetween(
       values: shortValues(yours.description, after.description),
     });
   }
-  let connection = false;
-  for (const control of formControls(engine.form)) {
-    // A secret is never sent back: only whether one is stored can differ.
-    const changed =
-      control.kind === "secret"
-        ? before.secrets[control.key]?.set !== after.secrets[control.key]?.set
-        : !same(before.settings[control.key], after.settings[control.key]);
-    if (changed) {
-      labels.push(
-        control.kind === "secret"
-          ? control.label
-          : {
-              label: control.label,
-              values: shortValues(yours.settings[control.key], after.settings[control.key]),
-            },
-      );
-      connection = true;
-    }
-  }
+  const settings = changedSettings(engine.form, before, after, yours.settings);
+  labels.push(...settings);
   // A new revision with nothing to show replaced a secret with another.
   if (
-    !connection &&
+    settings.length === 0 &&
     before.settingsVersion !== after.settingsVersion &&
     before.timeZone === after.timeZone
   ) {
