@@ -163,7 +163,8 @@ async function shot(page, name) {
 /** The words that describe a drawing to someone who cannot see it. */
 const describedBy = (figure) =>
   figure.evaluate(
-    (node) => document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
+    (node) =>
+      document.getElementById(node.getAttribute("aria-describedby") ?? "")?.textContent ?? "",
   );
 
 /** Waits until a drawing's description reads as `pattern`, and returns it. */
@@ -214,7 +215,10 @@ async function hover(figure, pattern, what) {
 /** What the keyboard's cursor on a drawing says. */
 const said = (figure) =>
   figure.evaluate((node) =>
-    [...node.querySelectorAll("[aria-live]")].map((each) => each.textContent).join(" ").trim(),
+    [...node.querySelectorAll("[aria-live]")]
+      .map((each) => each.textContent)
+      .join(" ")
+      .trim(),
   );
 
 /** Steps through a drawing's items: each step says another, and `i` reads the place. */
@@ -310,10 +314,16 @@ async function onQuestion(page, type, id) {
   await shot(page, `${type.name}-4-setting`);
   await page.getByRole("button", { name: "Close Settings" }).click();
 
-  await page.locator("label").filter({ hasText: /^Table$/ }).click();
+  await page
+    .locator("label")
+    .filter({ hasText: /^Table$/ })
+    .click();
   await page.locator(".viz-grid [role=gridcell]").first().waitFor();
   await shot(page, `${type.name}-5-table`);
-  await page.locator("label").filter({ hasText: /^Chart$/ }).click();
+  await page
+    .locator("label")
+    .filter({ hasText: /^Chart$/ })
+    .click();
   await described(figure, type.changed ?? type.drawn, `${type.name}, back from the table`);
   for (const format of ["SVG", "PNG"]) await download(page, format, type.question);
 }
