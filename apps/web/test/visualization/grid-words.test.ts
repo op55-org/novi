@@ -92,7 +92,12 @@ describe("the words of Novi's grids", () => {
     const local = instructions({ kind: "grid", grouped: false, copy: true });
     const remote = instructions({ kind: "remote", grouped: true, copy: true });
     expect(local).not.toMatch(/as they come into view/);
-    expect(local).toMatch(/Control C copies/);
+    for (const words of [local, remote])
+      expect(words).toContain("Control C copies the selected rows");
+    for (const kind of ["pivot", "remote pivot"] as const)
+      expect(instructions({ kind, grouped: false, copy: true })).toContain(
+        "Control C copies the focused cell.",
+      );
     expect(remote).toMatch(/^Rows are read as they come into view\./);
     expect(remote).toMatch(/Rows are grouped\./);
     expect(instructions({ kind: "pivot", grouped: false, copy: false })).not.toMatch(/Control C/);

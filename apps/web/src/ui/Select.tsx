@@ -66,14 +66,17 @@ export function Select({
   const container = useFloatingContainer();
   // At the end of the list the arrow unmounts under a held pointer.
   // The option beneath can then receive both the release and its click.
-  const scrolling = useRef(false);
-  function resetGesture() {
-    scrolling.current = false;
+  const scrolling = useRef(new Set<number>());
+  // Browsers that send a MouseEvent for a touch click omit its pointer id.
+  const released = useRef<number | null>(null);
+  function forget(event: PointerEvent<HTMLDivElement>) {
+    scrolling.current.delete(event.pointerId);
+    if (released.current === event.pointerId) released.current = null;
   }
   // Mounting the opposite arrow brings the focused option back into view.
   // Touch starts without the pointer move that normally hands focus to the list.
   function focusList(event: PointerEvent<HTMLDivElement>) {
-    scrolling.current = true;
+    scrolling.current.add(event.pointerId);
     event.currentTarget.closest<HTMLElement>('[role="listbox"]')?.focus({ preventScroll: true });
   }
 
@@ -81,6 +84,12 @@ export function Select({
     <Primitive.Root
       value={value ?? undefined}
       onValueChange={onValueChange}
+      onOpenChange={(open) => {
+        if (!open) {
+          scrolling.current.clear();
+          released.current = null;
+        }
+      }}
       disabled={disabled}
       required={field.required}
       name={name}
@@ -99,15 +108,23 @@ export function Select({
       <Primitive.Portal container={container}>
         <Primitive.Content
           className="ui-floating ui-select__content"
-          onPointerDownCapture={resetGesture}
-          onKeyDownCapture={resetGesture}
-          onPointerCancel={resetGesture}
+          onPointerDownCapture={forget}
+          onPointerCancelCapture={forget}
           onPointerUpCapture={(event) => {
-            if (scrolling.current) event.stopPropagation();
+            const held = scrolling.current.has(event.pointerId);
+            // Another finger can lift before the primary touch's compatibility click.
+            if (event.isPrimary || held) released.current = event.pointerId;
+            if (held) event.stopPropagation();
           }}
           onClickCapture={(event) => {
-            if (scrolling.current && event.detail) event.stopPropagation();
-            resetGesture();
+            if (!event.detail) return;
+            const click = event.nativeEvent;
+            const id =
+              "pointerId" in click && typeof click.pointerId === "number" && click.pointerId > 0
+                ? click.pointerId
+                : released.current;
+            if (id !== null && scrolling.current.delete(id)) event.stopPropagation();
+            if (released.current === id) released.current = null;
           }}
           position="popper"
           sideOffset={4}

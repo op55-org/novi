@@ -5,10 +5,21 @@ import type { AppEnv } from "./router.ts";
 /** Largest ordinary API request, allowing for a dashboard with many cards. */
 export const BODY_LIMIT_BYTES = UPLOAD_PART_BYTES;
 
+/** Request limits use binary units. Give callers the exact byte count for their client or proxy. */
+export function requestSize(bytes: number): string {
+  if (bytes % 1024 !== 0) return bytes === 1 ? "1 byte" : `${bytes.toLocaleString("en-US")} bytes`;
+  const kib = bytes / 1024;
+  const size = kib % 1024 === 0 ? `${kib / 1024} MiB` : `${kib} KiB`;
+  return `${size} (${bytes.toLocaleString("en-US")} bytes)`;
+}
+
 /** The API answers this as invalid input. The agents' protocol calls for 413. */
 export class BodyTooLarge extends NoviError {
-  constructor() {
-    super("invalid-request", "The request is too large.");
+  constructor(limit: number) {
+    super(
+      "invalid-request",
+      `The request is too large. Remove some content to fit within ${requestSize(limit)}, then try again.`,
+    );
   }
 }
 
@@ -22,7 +33,7 @@ export function declaredLength(request: Request): number | null {
 
 /** Refuse a declared oversize body even if the sender never sends a byte. */
 export function checkBodyLength(request: Request, limit: number): void {
-  if ((declaredLength(request) ?? 0) > limit) throw new BodyTooLarge();
+  if ((declaredLength(request) ?? 0) > limit) throw new BodyTooLarge(limit);
 }
 
 /**
@@ -45,7 +56,7 @@ export async function readBody(
         throw invalidPart?.() ?? error;
       });
       if (done) return bytes;
-      if (bytes + value.byteLength > limit) throw invalidPart?.() ?? new BodyTooLarge();
+      if (bytes + value.byteLength > limit) throw invalidPart?.() ?? new BodyTooLarge(limit);
       await consume?.(value, bytes);
       bytes += value.byteLength;
     }

@@ -325,9 +325,12 @@ until an administrator reviews and publishes each one again.
   addresses when a destination changes. Every review, including a
   takeover without edits, has one disclosure for all included cards,
   destinations, output names, queries, sources and visitor controls.
-  Derive the controls from the visitor layout. Show their kinds, defaults,
+  Derive controls from the visitor layout. Show the kind, comparison in
+  the filter bar’s words, required and multiple settings, all defaults,
   affected cards and either the fixed choices or the fields that supply
-  them. The comparison above the disclosure covers changes alone. Keep the
+  them. Keep distinct fields by source, schema, table and column. Qualify
+  matching paths with the data source and, if needed, the card title.
+  The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
@@ -2345,10 +2348,14 @@ in Browse data and in the administrator's data model.
 
 **Transport.** A reservation in PostgreSQL records a generated id, sender,
 declared size, intended operation and revision. The name the sender gave
-is only for display. Numbered parts of up to 4 MB arrive independently
-with a content length. A server writes the stream to a private file,
-then holds the reservation while it installs the part once. Finishing
-requires every part and installs one assembled file. Another server can
+is only for display. Each numbered part declares its reserved size in
+`Content-Length`, up to 4 MiB (4,194,304 bytes). A part not yet stored
+must deliver exactly that many bytes. A server writes the stream to a
+private file, then holds the reservation while it installs the part once.
+If the part is already stored, the server checks the declaration and
+returns the receipt without reading the part into the application or
+changing the stored bytes. Finishing requires every part and installs
+one assembled file. Another server can
 do any step. The browser keeps only the id across a reload and checks
 the chosen file against the SHA-256 digests of the parts already received.
 An unused reservation expires in two minutes by the database clock. Receiving
@@ -2440,10 +2447,18 @@ rows keeps the schema.
   answer, including an empty projection, questions that lose outputs,
   and filters that stop applying. Trace each approved output's expression
   through joins, stages and saved questions to the fields it reads.
+  A function declares which arguments can supply its result unchanged.
+  A minimum, maximum, branch or fallback can return an input value.
+  Counts, conditions, matches, sorting and filtering use inputs without
+  exposing those fields as outputs. Keep those uses distinct even when
+  a calculation is the source of a filter's choices.
   Trace a filter's choices through the same target as the visitor's list,
   even when the field does not appear in the answer. A fixed list reads
   no field. Link managers see references, output names and losses per
   address. Other senders see counts and the file's own column names.
+  Tell them once, with the audience, who can identify the links.
+  Put losses before possible SQL readers. Page long lists of names
+  separately from the summary. Confirmation covers every page.
   Returning or reusing a name can show its values immediately under
   another name or in a filter. The person replacing the rows confirms
   that choice. If another missing field prevents tracing a question or
@@ -2452,9 +2467,14 @@ rows keeps the schema.
   approved name on a visit. A preview runs no source statement. It
   cannot predict expansion of a star, an alias or a computed table.
   Count possible exposure and loss separately, including fields SQL can
-  return under a different name. Warn that even SQL computing a table
-  name may stop answering when an input goes or changes type, or when
-  an added name matches a confirmed output.
+  return under a different name. A matching identifier can be an alias.
+  Describe the audience as possible when only SQL text suggests the table.
+  On any column change, warn for all SQL readers, including saved questions
+  without links and statements computing a name. Adding a column can make
+  a join ambiguous or change one side of a union. Count addresses at risk
+  separately from proven failures. Flag matches with approved SQL names and
+  mentions of removed names. An append or same-schema replacement carries
+  no warning about SQL failing.
   File changes and link writes take opposing locks on upload settings
   through commit.
 - Row policies are resolved on both schemas. The sender's own effective
@@ -3986,13 +4006,14 @@ keep the pivot local, with an explanation beside the cut. Editing a
 card, a card out of date, a public link and a mailed report all use the
 bounded answer. A window is unavailable through an agent's tools.
 
-The remote grid (`createRemotePivotModel`, `createRemotePivotGrid`)
+The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
 appearance. Whole numbers and exact decimals on the axes use their
 digits as labels so neighbouring keys stay distinct. Named aggregates
 can give a number or a time. A cell holding several different values
 of a non-additive measure is blank where the local pivot says "Several
-values". The pivot says what differs once. The grid says how many
+values". Only a present cell without a value uses the measure’s missing
+text. The pivot says what differs once. The grid says how many
 keys across are shown when it leaves any out and, with total columns,
 that totals include them all.
 
@@ -4286,6 +4307,23 @@ drawn as missing values. Its rows take no clicks, and a menu a click
 opened on them closes. A draft with unsaved changes keeps the revision
 it was started from through all of this.
 
+A live pivot holds its headings, counts and totals. Before drawing
+a page it checks that the groups end where counted, that no group
+lies beyond that end and, whenever the statement groups the whole
+answer, that group and record counts still match the opening. With
+all headings present the cell counts must add up to each group’s
+record count. With omitted headings the sum may be smaller. A
+contradiction ends the reading and asks for Refresh. An update that
+preserves these counts can still change a measure, exchange keys or
+move a group in the sort between windows. A continuation narrowed by
+the key down cannot see changes outside its range. Novi holds no
+transaction or grouped copy across live windows.
+
+If records still fall under no heading on a fresh answer with every
+heading shown, the page draws the bounded pivot from that answer’s
+first rows and names the field it could not read exactly. The card and
+Expand share this decision for the same answer, axes and measures.
+
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
 settings or metadata, the row policies, its age, and the revisions the
@@ -4460,31 +4498,44 @@ gives the server's message and Retry, as for other failed queries.
 
 - `across` groups by the across key and takes the first keys in order.
   Missing is a key of its own on either axis and sorts last.
-- `totals` counts distinct keys on each axis, including missing. For a
+- `totals` counts records and distinct keys on each axis, including missing. For a
   totals row it computes the measures for each key across. The grand
   total includes every key, even those past the bound.
-- `pivot` groups by the down key. Each cell counts its records and
-  aggregates the values matching its bound key. Zero records means an
-  absent cell. A total column aggregates all records of the row. The
-  requested sort is followed by the key down to settle ties. A place
-  holds those values and skips the equal row as for a table.
+- `pivot` counts the records of each group down and those under each
+  heading, and aggregates the values matching each bound key. The row
+  total includes every record in the group. Where the statement groups
+  the whole input, it also counts all groups and sums their counts with
+  window functions before selecting the page. A place on the key down
+  can narrow the input, so a continuation in that order omits both
+  whole counts.
 
 The inputs are the values of the answer. Text groups by its exact bytes,
 times by epoch millisecond, exact decimals by value before projecting
 their digits. A sum adds the non-missing values. The named aggregate
-`only` compares the minimum and maximum of the non-missing values and
-gives their common value if they agree, otherwise nothing. No totals are
-asked when a measure does not add up.
+`only` projects the conditional input once, groups its minimum and
+maximum and compares them in their own type. It returns the common value
+where they agree and a separate flag where they differ. No totals are
+asked when a measure does not add up. A cell sort puts values in the
+chosen order, then several values, then missing, then absent (zero
+records). The place holds the rank and value of each such sort and the
+key down that settles ties.
 
-The source holds the keys across and the totals and counts once per
-reading. The server seals a digest of the pivot and ordered keys into
-the reading. If a limit cuts a page of keys before the bound, the digest
-also binds the next place. Every later window must present those same
-keys. The page retains counts of zero, one or several records per cell
-for clicks, bounded to 32 blocks. A live insert cannot add a heading or
-change a totals row already read. Rows read later can include that record
-in their own total. A changed result that no longer fits the reading
-asks for Refresh. Refresh starts over, including the headings and totals.
+The server seals the axes, measures, totals options, heading order,
+bound and exact ordered keys into the reading. If a limit cuts the list
+before the bound it also seals the place to continue from. A row sort
+keeps this reading and its totals. Each place still binds the full
+order, so changing the order discards places and loaded blocks. Only
+a sort by the key down reads a block ahead. A cell or total sort waits
+for a block to come into view or receive focus. Refresh starts over
+with the headings and totals.
+
+The page keeps one byte per cell in up to 32 blocks. Two bits hold
+membership capped at two for clicks. Six flag disagreements, one per
+measure. The grid holds the values. If a place is too long the grid
+shows the rows through that place and the footer gives the reason.
+A grid revision has a fixed length. If a later block reaches a stop,
+the source keeps that block while the grid takes the shorter length
+on the same reading. Totals still cover the whole answer.
 
 **Herceg's conformance**
 
@@ -4549,27 +4600,14 @@ ClickHouse's rows read by its own account.
 | Count alone | 551 ms | 0.5 ms | | 1.6 ms (from its parts' counts) |
 | A stage over the question, by the key: first / after a place 1 million deep / offset 1 million | 0.5 / 0.6 / 66 ms | 2.4 / 3.5 / 7.1 ms | | 1.8 / 1.9 / 22 ms |
 
-Pivot statements on 50 million rows, in milliseconds. Each number is
-the median of three runs after one warm-up, including the result read,
-without the application cache. The question sums the double by a key
-and the UTC month of the time (12 months). The key is the text column
-(100 values) or the whole number (id modulo 1,000,000). The pivot sums
-the answer by that key down and month across. Both totals are on.
-DuckDB used four threads in id order. ClickHouse used a MergeTree in
-id order. PostgreSQL used its primary key index and default work memory.
-
-| Key and window | PostgreSQL 17 | DuckDB | ClickHouse |
-| --- | ---: | ---: | ---: |
-| Text, keys across | 2,847 | 97 | 182 |
-| First 32 | 2,833 | 115 | 205 |
-| After g70 | 1,607 | 87 | 148 |
-| By January descending | 3,141 | 128 | 226 |
-| Counts and totals | 2,795 | 119 | 214 |
-| Whole number, keys across | 15,778 | 976 | 342 |
-| First 128 | 7,459 | 1,484 | 1,030 |
-| After 899,999 | 928 | 175 | 113 |
-| By January descending | 85,616 | 1,489 | 967 |
-| Counts and totals | 33,206 | 1,605 | 652 |
+The pivot measurement uses the same 50 million rows, with one warm-up
+and three runs including the result read, without the application cache.
+The question sums the double by key and UTC month (12 months). The
+pivot sums by key down and month across with both totals. For text
+(100 keys) read 32 groups and continue after g70. For numbers (id
+modulo 1,000,000) read 128 and continue after 899,999. Also read the
+headings, totals and a page sorted by January descending. There are
+no timings here for statements with the whole counts and cell ranks.
 
 A place on the grouping key can narrow the input before grouping. A
 sort by a cell or a total can cost the whole grouping on every window.
@@ -6464,8 +6502,8 @@ logged by its kind alone.
 | --- | --- |
 | SQL injection | The compiler quotes every identifier and binds every value; uploaded table and column names use the copy store’s quoted identifiers; native tags bind as parameters. The one name written as a literal is a time zone on InfluxDB, whose SQL takes a zone in no parameter: what is written is the name from Node's own list of zones that the zone resolves to, as a function's unit is a word Novi holds, never the text supplied, and is checked again to be of letters, digits, `/`, `_`, `+`, and `-`. |
 | Seeing data without a grant | One access module; separate operations for saved and ad-hoc runs; every table of the resolved query authorized; row policies applied where tables are read; field values, drills, and downloads through the same pipeline; authorization before every cache read. |
-| Large request bodies | `http/body.ts` checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB. Each [upload part](#uploaded-files) must declare and deliver its reserved size, at most 4 MiB. An early answer closes the connection if the request is still arriving. |
-| Requests that never finish arriving | Node checks every second and answers `408` if the headers have not arrived in 15 seconds or the whole request in 30. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
+| Large request bodies | The router checks the declared length without opening the stream. After the route checks the required session, administrator access or bearer, one reader in `http/body.ts` counts bytes before decoding JSON, parsing a form or writing a file. Public API routes take at most 64 KiB, `/unsubscribe` 4 KiB, `/mcp` 1 MiB and signed-in API routes 4 MiB (4,194,304 bytes). Each [upload part](#uploaded-files) must declare its reserved size. Only a part still to be stored must also deliver it. When an answer goes out before the request ends, the [HTTP listener](running.md#behind-a-proxy) discards the remaining input within byte, time and connection limits. |
+| Requests that never finish arriving | Node checks every second. A request still waiting for headers after 15 seconds or for its body after 30 gets `408` and closes. An interrupted read is a refusal and fills no error log. These limits cover arrival only. A run streams as long as it runs. Limit open connections per address [at the proxy](running.md#behind-a-proxy). |
 | Learning of a data source or table from its id | Access is decided before either is looked for: one that is not there and one the person (or the token) may not use answer alike, in the pipeline, the tables' metadata, and the tools. |
 | Learning of what one may not see from a list | Lists hold only what the person may see, decided in their statements and judged again after reading; a part holds the next things they may see and gives a cursor only when another follows, so what it holds and where it stops depend on nothing else; a cursor is sealed with the installation's key, padded to one length, and bound to its list and its person. |
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |

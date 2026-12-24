@@ -21,7 +21,6 @@ export async function uploadLinks(
   table: typeof tables.$inferSelect,
   current: RelationInfo,
   proposed: RelationInfo | null | undefined,
-  changed: string[],
   renamed: string[],
   names: ReturnType<typeof namesTable>,
 ) {
@@ -57,6 +56,9 @@ export async function uploadLinks(
     uncertain: group(),
     fewer: group(),
     atRisk: group(),
+    collisions: group(),
+    missingSql: group(),
+    mayRead: false,
   };
   const exposures: NonNullable<Summary["exposures"]> = [];
   const losses: NonNullable<Summary["losses"]> = [];
@@ -68,6 +70,7 @@ export async function uploadLinks(
   const lost = [...prior].filter((name) => !next.has(name));
   const shown = new Set<string>(),
     choices = new Set<string>(),
+    used = new Set<string>(),
     possible = new Set<string>(),
     possibleGone = new Set<string>(),
     gone = new Set<string>();
@@ -83,22 +86,29 @@ export async function uploadLinks(
     };
     add(summary);
     const sqlNames = new Set<string>();
-    let direct = copy.tables.some((t) => t.id === table.id);
+    let bound = copy.tables.some((t) => t.id === table.id);
+    let direct = bound;
+    let missingName = false;
     const hasSql = copy.nativeSources.includes(source);
     for (const {
       id,
       snapshot: { query },
     } of copy.questions) {
       if (query.type !== "native" || query.datasourceId !== source) continue;
-      if (names(query)) direct = true;
+      const input = names(query);
+      bound ||= input.kind === "field";
+      direct ||= input.kind !== "possible";
+      missingName ||= lost.some(input.names);
       for (const name of copy.outputs[id] ?? []) sqlNames.add(name);
     }
     add(direct ? summary.direct : summary.uncertain);
-    // A star can expand into an approved alias. The engine alone knows
-    // whether the statement now returns the name twice or omits it.
-    const collision = added.some((name) => sqlNames.has(name));
-    const risk = collision || (hasSql && (proposed === null || changed.some((c) => prior.has(c))));
+    summary.mayRead ||= !bound;
+    // Even an unrelated addition can make a join ambiguous or change
+    // one side of a union. Only the engine could prove the outcome.
+    const risk = hasSql && proposed !== undefined;
     if (risk) add(summary.atRisk);
+    if (added.some((name) => sqlNames.has(name))) add(summary.collisions);
+    if (missingName) add(summary.missingSql);
     // SQL can return a field under an unrelated alias or name its table dynamically.
     if (hasSql) {
       for (const name of candidates) possible.add(name);
@@ -106,6 +116,7 @@ export async function uploadLinks(
     }
     const missing = new Set<string>();
     const visible = new Map<string, Set<string>>();
+    const calculated = new Map<string, Set<string>>();
     let broken = false,
       filters = false;
     if (direct && (proposed !== undefined || renamed.length)) {
@@ -126,19 +137,21 @@ export async function uploadLinks(
         unresolved ||= !future.valid;
         const kept = new Set(future.outputs.map((output) => output.name));
         for (const { name, fields } of prior.outputs) {
-          if (name !== null && future.valid && !kept.has(name)) missing.add(name);
+          if (name === null) continue;
+          if (future.valid && !kept.has(name)) missing.add(name);
           for (const field of fields)
             if (fromFile(field) && !next.has(field.column)) gone.add(field.column);
         }
         for (const { name, fields } of future.outputs) {
-          if (name === null) continue;
           for (const field of fields) {
             if (!fromFile(field) || !candidates.has(field.column)) continue;
-            shown.add(field.column);
-            if (identify) {
-              const outputs = visible.get(field.column) ?? new Set<string>();
+            const value = field.role === "value";
+            (value ? shown : used).add(field.column);
+            if (identify && name !== null) {
+              const byField = value ? visible : calculated;
+              const outputs = byField.get(field.column) ?? new Set<string>();
               outputs.add(name);
-              visible.set(field.column, outputs);
+              byField.set(field.column, outputs);
             }
           }
         }
@@ -151,7 +164,8 @@ export async function uploadLinks(
           unresolved ||= !wire.future.valid;
           for (const { fields } of wire.future.outputs)
             for (const field of fields)
-              if (fromFile(field) && candidates.has(field.column)) choices.add(field.column);
+              if (fromFile(field) && candidates.has(field.column))
+                (field.role === "value" ? choices : used).add(field.column);
         }
       }
       // A second missing field can prevent tracing this one until a later
@@ -161,6 +175,13 @@ export async function uploadLinks(
           if (candidates.has(name)) possible.add(name);
       for (const [field, outputs] of visible)
         exposures.push({ reference: linkReference(row.number), field, outputs: [...outputs] });
+      for (const [field, outputs] of calculated)
+        exposures.push({
+          reference: linkReference(row.number),
+          field,
+          outputs: [...outputs],
+          calculated: true,
+        });
       if (broken) add(summary.broken);
       if (filters) add(summary.filters);
       if (missing.size) {
@@ -183,11 +204,16 @@ export async function uploadLinks(
   if (!summary.count) return;
   const columns = {
     shown: [...candidates].filter((name) => shown.has(name)),
+    used: [...candidates].filter(
+      (name) => used.has(name) && !shown.has(name) && !choices.has(name),
+    ),
     choices: [...candidates].filter((name) => choices.has(name)),
     possible: [...candidates].filter(
       (name) => !shown.has(name) && !choices.has(name) && possible.has(name),
     ),
-    private: added.filter((name) => !shown.has(name) && !choices.has(name) && !possible.has(name)),
+    private: added.filter(
+      (name) => !shown.has(name) && !choices.has(name) && !used.has(name) && !possible.has(name),
+    ),
     gone: lost.filter((name) => gone.has(name)),
     possibleGone: lost.filter((name) => !gone.has(name) && possibleGone.has(name)),
   };

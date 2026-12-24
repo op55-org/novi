@@ -537,10 +537,17 @@ used for matching.
 | File on the server that runs Novi | | The full path of the file on Novi's server, such as `/data/files/shop.db`. It must be in a folder [the operator allows](#what-data-sources-may-reach), which the form lists under it; a file on someone's own computer must be copied there, or mounted into Novi's container. |
 | Queries at once (advanced) | 2 | How many queries may read the file at the same time. Each uses a process of its own. |
 
-Novi opens the file read-only, with extensions off. A key comparison
-uses BINARY even on numeric columns, which can hold text. A NOCASE or
-RTRIM index cannot serve that comparison. Integer and real values match
-only when numerically equal. Text and numbers are distinct.
+Novi opens the file read-only, with extensions off. Text in a query
+result keeps embedded NUL characters. Tables show them as ␀ and escape
+a literal ␀ or ␛ with ␛. The driver prepares the original statement for
+its column descriptions and runs one streaming projection. It checks
+each value's storage type and quotes and decodes text as JSON strings
+so the SQLite client can read past a NUL.
+
+A key comparison uses BINARY even on numeric columns, which can hold
+text. A NOCASE or RTRIM index cannot serve that comparison. Integer and
+real values match only when numerically equal. Text and numbers are
+distinct.
 
 ### DuckDB
 
@@ -1086,24 +1093,31 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
+- A minimum, maximum, branch or fallback can show a field’s values.
+  A count, condition, match or sort can use a field without showing it.
+  For example, counting trips by city can show the city and use the
+  trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
 - Removing columns can leave a link with fewer columns or prevent a
   question from answering at all. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references. Other senders see counts and the
-file's column names. Ask an administrator to identify the links.
+Link managers see address references and output names. Other senders
+see counts and the file’s column names. The audience notice tells them
+an administrator can identify the links.
 
 Check questions, cards and links that read or name the table. SQL can
 use the same name for something else. Other SQL might build the name
-or take it from a variable. Even these possible readers may stop
-answering when you remove a column or change its type. Use **Show all**
-for the names you can see. File previews
-do not run SQL. A new column can repeat the name of an approved SQL
-output, for example when `SELECT *` expands alongside an alias. The
-question can stop answering. Check the SQL in **Share**. If a reader
-changes, preview the file again before confirming.
+or take it from a variable. When only a name suggests a link reads
+the file, its audience is a possibility. Any column change can stop SQL
+from answering. Even an added column can make a name ambiguous in a
+join, change one side of a union, or repeat an approved name when
+`SELECT *` expands alongside an alias. File previews flag matching and
+removed names without running SQL. Use **Show all** to check the names you
+can see. For long lists, use **Next** and **Previous** to read 20 at a
+time. Check the SQL in **Share**. If a reader changes, preview the file
+again before confirming.
 
 Give each record as many fields as the heading. Novi accepts one
 extra unquoted empty field at the end of a row, as in `1,North,` below
@@ -1139,10 +1153,11 @@ one. Closing the tab leaves unused places and drafts until they expire. Each ser
 receivers to three per person and twelve in all, preview writers to two
 per person and four in all. A preview or file read uses a private DuckDB
 reader with a 384 MB memory setting in addition to the copy writer when
-publishing. A proxy must pass the content length of each part and allow
-4 MB bodies. The server must receive each within 30 seconds. A row can
-use up to 2,000,000 bytes. The [preview sample](architecture.md#uploaded-files)
-holds up to 12 rows, 2,400 cells and 1 MiB of row arrays.
+publishing. A [proxy](#behind-a-proxy) must pass each part's `Content-Length`
+and allow bodies of 4 MiB (4,194,304 bytes). Novi must receive each part
+within 30 seconds. A row can use up to 2,000,000 bytes. The
+[preview sample](architecture.md#uploaded-files) holds up to 12 rows,
+2,400 cells and 1 MiB of row arrays.
 
 ### Azure DevOps Boards
 
@@ -1811,8 +1826,10 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   default, the cards it affects and its fixed choices or the fields that
-   supply them. For SQL, check the text and each variable’s field, type,
+   comparison, defaults and affected cards. Check whether a value is
+   required or several are allowed, and read the fixed choices or the
+   fields that supply them. Matching field names include the source and,
+   if needed, the card. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change
@@ -1986,12 +2003,33 @@ terminates TLS in front of it.
   anything at a trusted address can claim to be any address.
 - Publish Novi's own port only where the proxy can reach it, so nothing
   goes around the proxy.
-- Limit how many connections one client address may keep open at the
-  proxy. Novi sets no such limit. It allows 15 seconds for headers and
-  30 seconds in all for the request to arrive. It limits each body as it
-  arrives to 64 KiB on public API routes, 4 KiB on `/unsubscribe`, 1 MiB
-  on `/mcp`, and 4 MiB on signed-in API routes, including each upload part.
-- Do not buffer responses under `/api/`: a running question answers as a
+- Limit open connections per client address at the proxy. Novi sets no
+  such limit. Set the proxy's own limit on request headers and its own
+  deadline for receiving a body from the client. Novi leaves
+  [Node's header limit](https://nodejs.org/docs/latest-v22.x/api/http.html#httpmaxheadersize)
+  unchanged (16 KiB by default). At Novi, headers must arrive within
+  15 seconds and the entire request within 30 seconds, checked each second.
+- Allow 4 MiB (4,194,304 bytes) per signed-in API request, including each
+  upload part. Novi limits public API requests to 64 KiB, `/unsubscribe`
+  to 4 KiB and `/mcp` to 1 MiB. Each limit applies to one body and gives
+  no memory budget per session. On each server up to three upload
+  receivers per person and twelve in all can run at once. Up to eight
+  request bodies per agent token can be read at once.
+- With [request buffering](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_request_buffering)
+  that collects the whole body before forwarding it, the client has
+  finished uploading before Novi sees the request. An early answer goes
+  to the proxy while it may still be sending that body to Novi.
+- Novi can answer early when a session has ended or a part is already
+  stored. Closing immediately can lose the answer while the sender is
+  still writing. After answering, each server lets up to 16 such requests
+  finish at once. It discards up to 4 MiB (4,194,304 bytes) more per
+  request for up to five seconds, within the original 30 seconds. A full
+  group uses 16 sockets and 16 timers and can pass 64 MiB through network
+  buffers. Novi keeps no copy of that input. It closes the connection on
+  excess bytes or expiry and closes the next sender's connection after
+  answering if all 16 places are taken. This bounds only the work after
+  an early answer. It leaves the general connection limit to the proxy.
+- Do not buffer responses under `/api/`. A running question answers as a
   stream, a line at a time. Novi sends a line every few seconds while a
   database works, so an idle timeout of a minute or more is enough.
 

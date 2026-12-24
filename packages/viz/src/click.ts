@@ -482,21 +482,32 @@ function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[]
 function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedValue[] {
   const { drawing, result } = context;
   if (drawing.kind !== "pivot") return [];
-  const data = (name: string) =>
-    result.data[result.columns.findIndex((column) => column.name === name)];
-  const rowsData = data(drawing.rows);
-  const pivotData = data(drawing.pivot);
-  if (!rowsData || !pivotData) return [];
-  // The keys as Herceg's table holds them: booleans by their labels.
-  const same = (values: typeof rowsData, row: number, key: string | number | null) => {
-    const value = valueAt(values, row);
-    return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
+  // Compare in the grid's coordinates. Two neighbouring integers can
+  // round to the same double, so use the same ordered mapping as the
+  // drawing and take the drill's value from the matching original row.
+  const axis = (name: string) => {
+    const index = result.columns.findIndex((column) => column.name === name);
+    const data = result.data[index];
+    const column = result.columns[index];
+    if (!data || !column) return undefined;
+    const numbers = carriedAsDigits(column) ? exactColumn(data, result.rowCount).values : null;
+    return {
+      data,
+      matches(row: number, key: string | number | null) {
+        if (numbers && typeof key === "number") return numbers[row] === key;
+        const value = valueAt(data, row);
+        return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
+      },
+    };
   };
+  const rows = axis(drawing.rows);
+  const across = axis(drawing.pivot);
+  if (!rows || !across) return [];
   let found = -1;
   let matches = 0;
   for (let row = 0; row < result.rowCount; row++) {
-    if (!same(rowsData, row, click.rows)) continue;
-    if (click.pivot !== undefined && !same(pivotData, row, click.pivot)) continue;
+    if (!rows.matches(row, click.rows)) continue;
+    if (click.pivot !== undefined && !across.matches(row, click.pivot)) continue;
     if (found < 0) found = row;
     matches++;
   }
@@ -507,8 +518,8 @@ function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedVal
     }
     const values: ClickedValue[] = [];
     for (const [name, data] of [
-      [drawing.rows, rowsData],
-      [drawing.pivot, pivotData],
+      [drawing.rows, rows.data],
+      [drawing.pivot, across.data],
     ] as const) {
       const column = columnNamed(result.columns, name);
       if (column) values.push(fromValue(column, valueAt(data, found), result.timeZone));
@@ -516,5 +527,5 @@ function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedVal
     return values;
   }
   const column = columnNamed(result.columns, drawing.rows);
-  return column ? [fromValue(column, valueAt(rowsData, found), result.timeZone)] : [];
+  return column ? [fromValue(column, valueAt(rows.data, found), result.timeZone)] : [];
 }

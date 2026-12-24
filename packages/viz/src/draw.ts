@@ -172,6 +172,7 @@ export function drawWith(
     const fields = [
       ...sourceFields,
       ...exactRules(result, sourceFields, context.locale),
+      ...keyRules(result, sourceFields, true),
       ...drawing.fields.slice(rules.length),
     ];
     drawn =
