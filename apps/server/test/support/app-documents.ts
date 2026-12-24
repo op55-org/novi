@@ -15,7 +15,10 @@ import type { TestServerOptions } from "./server.ts";
  */
 
 /** What is at a path: a document sent as JSON, or an answer of the test's own. */
-export type AtPath = object | ((request: IncomingMessage, response: ServerResponse) => void);
+export type AtPath =
+  | Record<string, unknown>
+  | unknown[]
+  | ((request: IncomingMessage, response: ServerResponse) => void);
 
 export interface DocumentSite {
   /** Lets a test server read here, and nowhere else on this machine. */

@@ -301,7 +301,7 @@ describe("an identifier that is no document's address", () => {
 
 describe("a document read before", () => {
   const minute = 60_000;
-  it.each([
+  it.each<[string, string | undefined, number]>([
     ["says nothing of it", undefined, 5 * minute],
     ["asks for no time at all", "max-age=0", minute],
     ["asks for ten minutes", "public, max-age=600", 10 * minute],

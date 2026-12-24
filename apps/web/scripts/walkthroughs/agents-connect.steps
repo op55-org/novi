@@ -20,7 +20,7 @@
   expect=text=Desk app
   expect=text=This computer
   expect=text=/^http:\/\/127\.0\.0\.1:\d+\/callback$/
-  expect-none=css=[role="checkbox"][data-state="checked"]
+  expect-none=css=input[type="checkbox"]:checked
   shot=02-asked
   click=role=button[name="Decline"]
   expect=text=You declined.
