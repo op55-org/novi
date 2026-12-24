@@ -325,8 +325,9 @@ export class WindowsFixture {
       }
     }
     const cell = (each: ViewAggregate, group: FixtureRow[]) => {
-      const value = aggregate(each, group);
       const of = each.of;
+      const type = of.kind === "column" ? columns.get(of.column)?.baseType : undefined;
+      const value = aggregate(each, group, NUMBER_TYPES.has(type ?? ""));
       const several =
         of.kind === "column" &&
         of.function === "only" &&
@@ -502,16 +503,21 @@ export class WindowsFixture {
     });
   }
 
-  /** The column of an aggregate: a sum, minimum, or maximum of a number column is of its type. */
+  /**
+   * The column of an aggregate: a sum, minimum, maximum, or sole value of a
+   * number column is of its type, and the sole text or yes or no its own.
+   */
   #aggregated(of: ViewAggregate): ResultColumn {
-    if (of.of.kind === "column" && ["sum", "min", "max"].includes(of.of.function)) {
-      const name = of.of.column;
-      const column = this.columns.find((each) => each.name === name);
-      if (column !== undefined && NUMBER_TYPES.has(column.baseType)) {
-        return { ...this.#number(of.name), baseType: column.baseType };
-      }
-    }
-    return this.#number(of.name);
+    const number = this.#number(of.name);
+    if (of.of.kind !== "column") return number;
+    const { function: fn, column: name } = of.of;
+    const column = this.columns.find((each) => each.name === name);
+    if (column === undefined || !["sum", "min", "max", "only"].includes(fn)) return number;
+    if (NUMBER_TYPES.has(column.baseType)) return { ...number, baseType: column.baseType };
+    if (fn !== "only") return number;
+    if (column.baseType === "string") return { ...number, baseType: "string", encoding: "string" };
+    if (column.baseType === "boolean") return { ...number, baseType: "boolean", encoding: "bool" };
+    return number;
   }
 
   #number(name: string): ResultColumn {
@@ -577,9 +583,15 @@ function compare(a: Value, b: Value, direction: "asc" | "desc", column?: ResultC
 
 const NUMBER_TYPES: ReadonlySet<string> = new Set(["integer", "float", "decimal"]);
 
-function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | string | null {
+function aggregate(of: ViewAggregate, rows: readonly FixtureRow[], numeric = false): Value {
   if (of.of.kind === "rows") return rows.length;
   const column = of.of.column;
+  if (of.of.function === "only") {
+    // Numbers are one value however their digits are written, text only where it is the same text.
+    const values = rows.map((row) => row[column] ?? null).filter((value) => value !== null);
+    const kinds = new Set(values.map((value) => (numeric ? digitsOf(value) : undefined) ?? value));
+    return kinds.size === 1 ? (values[0] ?? null) : null;
+  }
   // Where any value is digits, a sum, minimum, or maximum is exact, of every value's digits.
   const texts = rows
     .map((row) => row[column] ?? null)
@@ -598,10 +610,6 @@ function aggregate(of: ViewAggregate, rows: readonly FixtureRow[]): number | str
         break;
     }
   }
-  if (of.of.function === "only")
-    return new Set(texts).size === 1
-      ? (rows.find((row) => row[column] != null)?.[column] as number | string)
-      : null;
   const values = texts.map(Number);
   switch (of.of.function) {
     case "count":

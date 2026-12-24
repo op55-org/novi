@@ -190,6 +190,7 @@ export {
   type VisualizationRegistry,
 } from "./registry.ts";
 export {
+  pivotAggregates,
   ReadingRefused,
   type ReadingState,
   remoteCellClick,
@@ -207,7 +208,6 @@ export {
 } from "./remote.ts";
 export {
   PivotHeadingMismatch,
-  pivotAggregates,
   ReadingPivotModel,
   remotePivotClick,
 } from "./remote-pivot.ts";

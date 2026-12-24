@@ -9,12 +9,13 @@ import {
   valueAt,
 } from "@novi/core";
 import {
-  type GridNamedAggregate,
   type GridSchema,
+  type GridSeveral,
   GridSourceError,
   type PivotRequest,
   type PivotRow,
   type PivotWindow,
+  type PivotWindowValue,
   RemotePivotModel,
   type RemotePivotModelOptions,
 } from "herceg/grid/remote";
@@ -37,10 +38,19 @@ export interface PivotReading {
   totals: ResultSet;
   /** Records under each heading, where the reading has a totals row to say so. */
   headings: bigint[] | undefined;
-  /** Low two bits are membership capped at two. One bit per measure marks disagreement. */
-  counts: Map<number, Uint8Array>;
   count: number;
   records: bigint;
+  /** The measures whose amounts go with their digits, which the source remembers past a reading. */
+  exact: Set<string>;
+  /** Those of them its first window's totals went with, which every other window repeats. */
+  digits: string | undefined;
+}
+
+/** A window for the grid, and what the grid has no place for. */
+export interface PivotBlock {
+  window: PivotWindow;
+  /** For each cell, row by row and key by key, 1 where it stands for one record. */
+  single: Uint8Array;
 }
 
 /** The headings overlap or leave records unaccounted for. */
@@ -68,11 +78,19 @@ function count(value: ViewGroupValue): bigint {
   return changed();
 }
 
-/** Labels identify exact numbers. No double is substituted for an identifier. */
+/** A value as a category of the grid holds it, a number as its digits. */
+function labelOf(value: string | number | boolean): string {
+  if (typeof value === "boolean") return value ? TRUE_LABEL : FALSE_LABEL;
+  return typeof value === "number" ? (digitsOf(value) ?? String(value)) : visibleKey(value);
+}
+
+/**
+ * A key as the grid takes it. A number of the grid's is its double, so a
+ * whole number or a decimal goes as a label of its digits (`tableSchema`).
+ */
 function keyOf(schema: GridSchema, field: string, value: ViewGroupValue): Key {
   if (value === null) return null;
-  if (typeof value === "boolean") return value ? TRUE_LABEL : FALSE_LABEL;
-  if (schema.fields[field] === "category") return visibleKey(String(value));
+  if (schema.fields[field] === "category" || typeof value === "boolean") return labelOf(value);
   if (typeof value === "string" && digitsOf(Number(value)) !== digitsOf(value))
     throw new GridSourceError(
       "unsupported-query",
@@ -93,6 +111,7 @@ function keyOf(schema: GridSchema, field: string, value: ViewGroupValue): Key {
 export async function openPivot(
   pivot: ViewPivot,
   schema: GridSchema,
+  exact: Set<string>,
   ask: (window: ViewWindow) => Promise<ViewWindowAnswer>,
 ): Promise<PivotReading> {
   const keys: ViewGroupValue[] = [];
@@ -156,9 +175,10 @@ export async function openPivot(
     totals,
     headings,
     list: { total, places: new Map() },
-    counts: new Map(),
     count: total,
     records,
+    exact,
+    digits: undefined,
   };
 }
 
@@ -211,80 +231,100 @@ export function checkPivotPage(
   if (held.headings?.some((most, i) => (under[i] ?? 0n) > most)) changed();
 }
 
-/** The flags for a loaded cell. An evicted block cannot establish a single record. */
-export function pivotFlags(held: PivotReading | undefined, row: number, key: Key) {
-  if (!held) return;
-  const index = held.across.indexOf(key);
-  if (index < 0) return;
-  for (const [offset, page] of held.counts) {
-    const at = (row - offset) * held.keys.length + index;
-    if (at >= 0 && at < page.length) return page[at];
-  }
-}
+/** A result as the database gave it, or that its records hold several values. */
+type Result = ViewGroupValue | GridSeveral;
+const SEVERAL: GridSeveral = { several: true };
 
-/** A page for Herceg. An absent combination and a present row without a value are different. */
-export function pivotPage(
+/**
+ * A page for the grid. A combination no record has is no cell at all. One
+ * whose records have no value is a cell with none, and one whose records
+ * disagree says so.
+ */
+export function pivotBlock(
   request: PivotRequest,
   snapshot: string,
   held: PivotReading,
   results: ResultSet[],
-): PivotWindow {
-  const { pivot, schema, across, totals, list } = held;
+): PivotBlock {
+  const { pivot, schema, across, totals, list, exact } = held;
   const down = pivot.by[0]?.column ?? changed();
-  const vector = (read: ReturnType<typeof readRow>, row: number, key?: number) => {
-    const values = pivot.aggregates.map((_, i) =>
-      read(row, key === undefined ? names.total(i) : names.cell(key, i)),
+  const measures = pivot.aggregates.map(({ of }) => {
+    const column = of.kind === "column" ? of.column : "";
+    return {
+      column,
+      only: of.kind === "column" && of.function === "only",
+      labels: schema.aggregates?.some((a) => a.name === column && a.kind === "category") === true,
+    };
+  });
+  type Read = ReturnType<typeof readRow>;
+  const cellOf = (read: Read, row: number, key: number): Result[] =>
+    measures.map(({ only }, j) =>
+      only && read(row, names.several(key, j)) === true ? SEVERAL : read(row, names.cell(key, j)),
     );
-    const numbers = values.map((value) =>
-      value === null || !Number.isFinite(Number(value)) ? null : Number(value),
-    );
-    const digits = values.map((value, i) =>
-      typeof value === "string" && numbers[i] !== null ? (digitsOf(value) ?? null) : null,
-    );
-    return { values: numbers, digits };
-  };
-  const acrossCount = Number(readRow(totals)(0, names.across));
-  const rows: PivotRow[] = [];
-  const counts = new Uint8Array(
+  const totalOf = (read: Read, row: number): Result[] =>
+    measures.map((_, j) => read(row, names.total(j)));
+
+  const rows: { key: Key; cells: (Result[] | null)[]; total: Result[] | null }[] = [];
+  const single = new Uint8Array(
     results.reduce((size, result) => size + result.rowCount, 0) * across.length,
   );
   for (const result of results) {
     const read = readRow(result);
     for (let row = 0; row < result.rowCount; row++) {
-      const key = keyOf(schema, down, read(row, names.key));
       const cells = across.map((_, i) => {
-        const n = Number(read(row, names.count(i)));
-        let flags = Math.min(2, n);
-        for (const [j, { of }] of pivot.aggregates.entries()) {
-          if (
-            of.kind === "column" &&
-            of.function === "only" &&
-            read(row, names.several(i, j)) === true
-          )
-            flags |= 1 << (j + 2);
-        }
-        counts[rows.length * across.length + i] = flags;
-        return n ? vector(read, row, i) : null;
+        const records = count(read(row, names.count(i)));
+        if (records === 1n) single[rows.length * across.length + i] = 1;
+        return records ? cellOf(read, row, i) : null;
       });
-      const total = pivot.totals.columns ? vector(read, row) : undefined;
       rows.push({
-        key: [key],
-        cells: cells.map((cell) => cell?.values ?? null),
-        cellDigits: cells.map((cell) => cell?.digits ?? null),
-        ...(total ? { rowTotals: total.values, rowTotalsDigits: total.digits } : {}),
+        key: keyOf(schema, down, read(row, names.key)),
+        cells,
+        total: pivot.totals.columns ? totalOf(read, row) : null,
       });
     }
   }
-  // At most 32 blocks of one byte per cell, separate from the grid's
-  // loaded values. A click without its count cannot claim a single row.
-  held.counts.delete(request.offset);
-  held.counts.set(request.offset, counts);
-  if (held.counts.size > 32) held.counts.delete(held.counts.keys().next().value ?? 0);
-  const read = readRow(totals);
+  const summary = readRow(totals);
+  const columnTotals = pivot.totals.row ? across.map((_, i) => cellOf(summary, 0, i)) : null;
+  const grandTotal = columnTotals && pivot.totals.columns ? totalOf(summary, 0) : null;
 
-  const columns = pivot.totals.row ? across.map((_, i) => vector(read, 0, i)) : undefined;
-  const grand = columns && pivot.totals.columns ? vector(read, 0) : undefined;
-  return {
+  // The grid takes an aggregate's digits for every value of an answer or
+  // for none, where the database gives them a column at a time. The totals
+  // repeat in every window, digits too. Amounts that first need digits
+  // after the totals went without begin another reading, which has them
+  // from its first window.
+  const vectors = [
+    ...rows.flatMap(({ cells, total }) => [...cells, total]),
+    ...(columnTotals ?? []),
+    grandTotal,
+  ];
+  measures.forEach(({ column, labels }, j) => {
+    if (!labels && vectors.some((vector) => typeof vector?.[j] === "string")) exact.add(column);
+  });
+  if (columnTotals) {
+    const carried = JSON.stringify(measures.map(({ column }) => exact.has(column)));
+    held.digits ??= carried;
+    if (held.digits !== carried) changed();
+  }
+  const values = (vector: Result[]): PivotWindowValue[] =>
+    vector.map((value, j) => {
+      if (value === null || typeof value === "object") return value;
+      if (measures[j]?.labels) return labelOf(value);
+      const number = Number(value);
+      return Number.isFinite(number) ? number : null;
+    });
+  const digits = (vector: Result[]) =>
+    vector.map((value, j) =>
+      value !== null &&
+      typeof value !== "object" &&
+      exact.has(measures[j]?.column ?? "") &&
+      Number.isFinite(Number(value))
+        ? (digitsOf(value) ?? null)
+        : null,
+    );
+  const some = measures.some(({ column }) => exact.has(column));
+
+  const acrossCount = Number(summary(0, names.across));
+  const window: PivotWindow = {
     kind: "pivot",
     revision: request.revision,
     snapshot,
@@ -294,86 +334,66 @@ export function pivotPage(
     across,
     acrossCount,
     truncated: acrossCount > across.length,
-    rows,
-    ...(columns
-      ? {
-          columnTotals: columns.map((cell) => cell.values),
-          columnTotalsDigits: columns.map((cell) => cell.digits),
-        }
-      : {}),
-    ...(grand ? { grandTotal: grand.values, grandTotalDigits: grand.digits } : {}),
+    rows: rows.map(
+      ({ key, cells, total }): PivotRow => ({
+        key: [key],
+        cells: cells.map((cell) => cell && values(cell)),
+        ...(some ? { cellDigits: cells.map((cell) => cell && digits(cell)) } : {}),
+        ...(total ? { rowTotals: values(total) } : {}),
+        ...(total && some ? { rowTotalsDigits: digits(total) } : {}),
+      }),
+    ),
+    ...(columnTotals ? { columnTotals: columnTotals.map(values) } : {}),
+    ...(columnTotals && some ? { columnTotalsDigits: columnTotals.map(digits) } : {}),
+    ...(grandTotal ? { grandTotal: values(grandTotal) } : {}),
+    ...(grandTotal && some ? { grandTotalDigits: digits(grandTotal) } : {}),
   };
-}
-
-/** The measures the source computes by name, with their own displays. */
-export function pivotAggregates(
-  drawing: PivotDrawing,
-  result: Pick<ResultSet, "columns">,
-): GridNamedAggregate[] {
-  return (drawing.apart ?? []).map(({ column }) => {
-    const display: Record<string, unknown> = {};
-    for (const { match, ...rule } of drawing.sourceFields ?? drawing.fields)
-      if (match === column) Object.assign(display, rule);
-    return {
-      name: column,
-      kind:
-        result.columns.find((c) => c.name === column)?.encoding === "epoch-ms" ? "time" : "number",
-      display,
-    };
-  });
+  return { window, single };
 }
 
 /**
- * The vendored grid exposes a generated column's target only in its id.
- * Read the raw value from it, never a column position or formatted label.
- * A single record drills by its measure, a shared cell by its groupings.
+ * A click on a cell of a pivot read from the database, as a `RowClick`.
+ * What the cell shows is what its column says of itself (`pivot`), never a
+ * column's id, place or heading. A cell of one record drills by its
+ * measure, one of several records by its groupings alone.
  */
 export function remotePivotClick(
-  model: RemotePivotModel,
-  source: TableSource,
-  drawing: PivotDrawing,
+  model: ReadingPivotModel,
+  drawing: Pick<PivotDrawing, "rows" | "pivot">,
   at: GridCellAt,
 ): RowClick | undefined {
   if (at.rowIndex < 0 || at.rowIndex >= model.rowCount) return undefined;
   const row = model.row(at.rowIndex);
-  if (row.kind !== "row") return undefined;
+  const shows = model.columns.find(({ id }) => id === at.column)?.pivot;
+  if (row.kind !== "row" || !shows) return undefined;
   const values: Record<string, Key> = { [drawing.rows]: rawKey(row.key[0] ?? null) };
-  if (!at.column.startsWith("[")) return { kind: "row", values };
-  const id = targetOf(at.column);
-  if (!id) return undefined;
-  if (id[0] === "by" || id[0] === "total") return { kind: "row", values };
-  const across: unknown = id[2];
-  const measure: unknown = id.at(-1);
-  if (
-    id[0] !== "across" ||
-    typeof measure !== "string" ||
-    (across !== null && typeof across !== "number" && typeof across !== "string")
-  )
-    return undefined;
-  const cell = model.cellAt(at.rowIndex, model.columnIndex(at.column));
-  if (cell.value === undefined) return undefined;
-  const keys = { ...values, [drawing.pivot]: rawKey(across) };
-  const single = source.single?.(at.rowIndex, across);
-  if (single === undefined) return undefined;
+  if (shows.part !== "cell") return { kind: "row", values };
+  const { aggregate: measure, across } = shows;
+  const cell = model.cellAt(at.rowIndex, at.column);
+  const single = model.single(at.rowIndex, across.value);
+  // No record has the combination, or the grid holds the row no more.
+  if (cell.value === undefined || single === undefined) return undefined;
+  const keys = { ...values, [drawing.pivot]: rawKey(across.value) };
   if (!single) return { kind: "row", values: keys };
   const value =
-    typeof cell.value === "number" ? clickedNumber(cell.value, cell.digits) : cell.value;
+    typeof cell.value === "number" ? clickedNumber(cell.value, cell.digits) : rawKey(cell.value);
   return { kind: "row", values: { ...keys, [measure]: value }, column: measure };
 }
 
-function targetOf(column: string) {
-  try {
-    const target: unknown = JSON.parse(column);
-    if (Array.isArray(target)) return target as unknown[];
-  } catch {
-    // A field name need not be a generated column id.
-  }
+/** Which cells of a block stand for one record, for as long as the grid holds the block. */
+interface HeldBlock {
+  revision: number;
+  signal: AbortSignal;
+  /** Whether the grid was seen to hold it. One handed over arrives a moment later. */
+  loaded: boolean;
+  across: readonly unknown[];
+  single: Uint8Array;
 }
 
-/** The vendored grid accepts only numbers and nulls. Keep disagreement out of missing text. */
+/** The grid's model of a pivot read from the database. */
 export class ReadingPivotModel extends RemotePivotModel {
-  readonly #table: TableSource;
   #waiting = 0;
+  readonly #blocks = new Map<number, HeldBlock>();
   constructor(options: RemotePivotModelOptions & { source: TableSource }) {
     const table = options.source;
     super({
@@ -384,22 +404,25 @@ export class ReadingPivotModel extends RemotePivotModel {
           const first = request.query.pivot.sort?.[0];
           if (request.snapshot !== null && first && !("field" in first))
             await this.#inView(request, signal);
-          if (!table.pivot)
-            throw new GridSourceError("unsupported-query", "This table cannot read a pivot.");
-          const block = await table.pivot(request, signal);
+          const { window, single } = await table.pivotBlock(request, signal);
+          if (signal.aborted) return window;
+          const held = this.#blocks.get(request.offset);
+          if (!held || held.revision <= request.revision)
+            this.#blocks.set(request.offset, {
+              revision: request.revision,
+              signal,
+              loaded: false,
+              across: window.across,
+              single,
+            });
           // A grid revision has one fixed length. The source retains the
           // terminal block through this handoff, including a short block.
-          if (
-            !signal.aborted &&
-            request.snapshot !== null &&
-            block.total < (this.status.total ?? 0)
-          )
-            this.refresh();
-          return block;
+          if (request.snapshot !== null && window.total < (this.status.total ?? 0)) this.refresh();
+          return window;
         },
       },
     });
-    this.#table = table;
+    this.subscribe(() => this.#prune());
   }
 
   override get status() {
@@ -407,19 +430,30 @@ export class ReadingPivotModel extends RemotePivotModel {
     return { ...status, loading: Math.max(0, status.loading - this.#waiting) };
   }
 
-  override cellAt(row: number, column: number) {
-    const cell = super.cellAt(row, column);
-    if (cell.value !== null || !cell.text) return cell;
-    const id = targetOf(this.columnLayout[column]?.id ?? "");
-    if (id?.[0] !== "across") return cell;
-    const key = id[2];
-    if (key !== null && typeof key !== "number" && typeof key !== "string") return cell;
-    const measure = this.query.pivot.aggregate.findIndex((a) => a.aggregate === id.at(-1));
-    if (measure < 0) return cell;
-    const flags = this.#table.flags?.(row, key);
-    return flags === undefined || (flags & (1 << (measure + 2))) !== 0
-      ? { ...cell, text: "" }
-      : cell;
+  /**
+   * Whether a loaded cell stands for one record, which a click on it
+   * opens. Undefined where the grid does not hold the row, or the heading.
+   */
+  single(rowIndex: number, across: string | number | null): boolean | undefined {
+    const place = rowIndex % this.blockSize;
+    const block = this.#blocks.get(rowIndex - place);
+    const key = block?.across.indexOf(across) ?? -1;
+    const flag = key < 0 ? undefined : block?.single[place * block.across.length + key];
+    return flag === undefined ? undefined : flag === 1;
+  }
+
+  // The grid keeps blocks by how far they are from the rows in view, and
+  // those in view, focused or mounted whatever their distance. So one of
+  // these goes when the grid lets its block go, never by an order of its
+  // own. There are as many as the grid's blocks (`cachedBlocks`, 16,
+  // besides those) and its requests under way, at a byte a cell.
+  #prune() {
+    for (const [offset, block] of this.#blocks) {
+      const row = offset < this.rowCount ? this.row(offset) : null;
+      if (row?.kind === "row") block.loaded = true;
+      else if (block.loaded || block.signal.aborted || (row && row.state !== "loading"))
+        this.#blocks.delete(offset);
+    }
   }
 
   // The grid asks one block ahead. Wait to regroup the whole input until

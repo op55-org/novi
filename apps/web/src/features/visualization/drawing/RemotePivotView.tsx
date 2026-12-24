@@ -118,7 +118,7 @@ function PivotGrid({
     onRender,
     click(event) {
       if (!onClick || ended) return;
-      const click = remotePivotClick(model, source, drawing, event);
+      const click = remotePivotClick(model, drawing, event);
       if (!click) return;
       const reported = clickEvent(
         "cell",
