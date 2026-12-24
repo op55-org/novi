@@ -37,6 +37,10 @@ const PASSING = new Set([429, 500, 502, 503, 504]);
 /** Connections kept for stopping statements, apart from the ones statements use. */
 const STOPPING = 2;
 
+/** The host of an account's SQL API: underscores are written as hyphens in it. */
+export const hostOf = (account: string): string =>
+  `${account.toLowerCase().replaceAll("_", "-")}.snowflakecomputing.com`;
+
 export interface ApiOptions {
   host: string;
   port: number;

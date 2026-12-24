@@ -37,7 +37,7 @@ import type {
   SqlParam,
   StopOutcome,
 } from "../../types.ts";
-import { Api } from "./api.ts";
+import { Api, hostOf } from "./api.ts";
 import { type CatalogRow, listTables, quotedName } from "./catalog.ts";
 import { Result } from "./result.ts";
 import { readPrivateKey, Tokens } from "./sign-in.ts";
@@ -168,10 +168,6 @@ interface Settings {
   ca: string | undefined;
   size: number;
 }
-
-/** The host of an account's SQL API: underscores are written as hyphens in it. */
-const hostOf = (account: string): string =>
-  `${account.toLowerCase().replaceAll("_", "-")}.snowflakecomputing.com`;
 
 /** What signs in, which a form's lists need, and the rest where it is there. */
 function readSettings(config: FormValue): Settings {

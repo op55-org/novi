@@ -7,6 +7,7 @@ import { MARIADB } from "./mariadb.ts";
 import { MYSQL } from "./mysql.ts";
 import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
+import { SNOWFLAKE } from "./snowflake.ts";
 import { SQLITE } from "./sqlite.ts";
 
 /**
@@ -22,6 +23,7 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
   MYSQL,
   REDSHIFT,
   INFLUXDB,
+  SNOWFLAKE,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

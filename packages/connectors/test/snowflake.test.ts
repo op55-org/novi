@@ -1,0 +1,1350 @@
+import { execFileSync } from "node:child_process";
+import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { Readable } from "node:stream";
+import { type FormValue, NoviError, valueAt } from "@novi/core";
+import { afterEach, describe, expect, it } from "vitest";
+import { READ_SLACK } from "../src/batch-bytes.ts";
+import { AnswerReader } from "../src/drivers/snowflake/answer.ts";
+import { clusteredBy, SHOWN_ROWS } from "../src/drivers/snowflake/catalog.ts";
+import type { SnowflakeOptions } from "../src/drivers/snowflake/driver.ts";
+import { readPrivateKey, Tokens } from "../src/drivers/snowflake/sign-in.ts";
+import {
+  type ApiColumn,
+  resultTypeName,
+  snowflakeBaseType,
+  snowflakeTemporalStorage,
+  valueReader,
+} from "../src/drivers/snowflake/types.ts";
+import {
+  type ConnectContext,
+  type Connection,
+  collect,
+  type IntrospectedTable,
+  NO_ROOM,
+  type RunHandle,
+  type RunOptions,
+  type StopOutcome,
+  snowflakeDriver,
+  TOO_LONG,
+} from "../src/index.ts";
+import { DIALECT_SETTINGS, keyPair } from "./engines/snowflake.ts";
+import { contextFor } from "./support/languages.ts";
+import { localhostLookup } from "./support/loopback.ts";
+import { RecordingRoom } from "./support/room.ts";
+import { catalogAnswer, type FixtureCatalog, type FixtureTable } from "./support/snowflake-fixture.ts";
+import {
+  type Arrived,
+  type Cell,
+  type Scripted,
+  type StandIn,
+  type StandInOptions,
+  startStandIn,
+} from "./support/snowflake-standin.ts";
+
+/**
+ * The Snowflake driver against a stand-in for its SQL API, which checks
+ * every request as the documentation says the service does
+ * (`support/snowflake-standin.ts`). Nothing here runs on an account; the
+ * conformance suite does where one is given (`engines/snowflake.ts`).
+ */
+
+const KEYS = keyPair();
+const PUBLIC = createPublicKey(KEYS.publicKey);
+
+const SETTINGS = {
+  account: "myorg-my_account",
+  user: "novi",
+  privateKey: KEYS.privateKey,
+  warehouse: "NOVI_WH",
+  database: "SHOP",
+  role: "NOVI_READER",
+};
+
+const context = (options: Parameters<typeof contextFor>[1] = {}): ConnectContext =>
+  contextFor("snowflake", { session: { settings: DIALECT_SETTINGS }, ...options });
+
+/** What a test started, to be ended after it. */
+const open: { close(): Promise<unknown> }[] = [];
+afterEach(async () => {
+  for (const each of open.splice(0).reverse()) await each.close();
+});
+
+/** A stand-in for the account of `SETTINGS`. */
+async function standIn(options: Partial<StandInOptions> = {}): Promise<StandIn> {
+  const started = await startStandIn({
+    account: SETTINGS.account,
+    user: SETTINGS.user,
+    publicKeys: [PUBLIC],
+    script: () => undefined,
+    ...options,
+  });
+  open.push(started);
+  return started;
+}
+
+async function connect(
+  to: StandIn,
+  settings: FormValue = {},
+  given: ConnectContext = context(),
+  options: SnowflakeOptions = {},
+): Promise<Connection> {
+  const connection = await snowflakeDriver({ origin: to.origin, ...options }).connect(
+    { ...SETTINGS, ...settings },
+    given,
+  );
+  open.push(connection);
+  return connection;
+}
+
+let runs = 0;
+const nextId = () => `0193b000-0000-7000-8000-${String(++runs).padStart(12, "0")}`;
+const run = (
+  connection: Connection,
+  text: string,
+  options: Partial<RunOptions> = {},
+  params: (string | number | boolean | null)[] = [],
+) =>
+  connection.run(
+    { kind: "sql", text, params, kinds: params.map(() => "text" as const) },
+    { runId: nextId(), signal: new AbortController().signal, timeoutMs: 20_000, ...options },
+  );
+
+const LIMITS = { maxRows: 1_000_000, maxBytes: 100_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+
+/** The rows of a run as `collect` keeps them. */
+async function rowsOf(handle: RunHandle): Promise<unknown[][]> {
+  const result = await collect(handle, LIMITS);
+  return Array.from({ length: result.rowCount }, (_, row) =>
+    result.columns.map((column) => valueAt(column.data, row)),
+  );
+}
+
+async function failure(work: Promise<unknown>): Promise<NoviError> {
+  try {
+    await work;
+  } catch (error) {
+    expect(error).toBeInstanceOf(NoviError);
+    return error as NoviError;
+  }
+  throw new Error("Expected the work to fail.");
+}
+
+/** The error of a run read to its end. */
+const runFailure = (connection: Connection, text = "SELECT 1", options?: Partial<RunOptions>) =>
+  failure(
+    (async () => {
+      for await (const _ of (await run(connection, text, options)).batches) {
+        // Read everything.
+      }
+    })(),
+  );
+
+const NUMBERS = (count: number, rest: object = {}): Scripted => ({
+  columns: [{ name: "N", type: "FIXED", precision: 38, scale: 0 }],
+  rows: { count, row: (index) => [String(index)] },
+  ...rest,
+});
+const until = async (check: () => boolean, ms = 5000) => {
+  const end = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > end) throw new Error("It did not happen in time.");
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+};
+const isSubmission = (arrived: Arrived) =>
+  arrived.method === "POST" && arrived.path === "/api/v2/statements";
+const isCancel = (arrived: Arrived) => arrived.path.endsWith("/cancel");
+
+describe("Snowflake's types", () => {
+  const column = (type: string, about: Partial<ApiColumn> = {}): ApiColumn => ({
+    name: "C",
+    type,
+    length: null,
+    precision: null,
+    scale: null,
+    collation: null,
+    ...about,
+  });
+
+  it("are named as SQL writes them, and read by those names", () => {
+    const cases: [ApiColumn, string, string, string | null][] = [
+      [column("fixed", { precision: 38, scale: 0 }), "NUMBER(38,0)", "integer", null],
+      [column("FIXED", { precision: 12, scale: 2 }), "NUMBER(12,2)", "decimal", null],
+      [column("real"), "FLOAT", "float", null],
+      [column("decfloat"), "DECFLOAT(38)", "decimal", null],
+      [column("text", { length: 16 }), "VARCHAR(16)", "string", null],
+      [
+        column("text", { length: 16, collation: "en-ci" }),
+        "VARCHAR(16) COLLATE 'en-ci'",
+        "string",
+        null,
+      ],
+      [column("boolean"), "BOOLEAN", "boolean", null],
+      [column("date"), "DATE", "date", "date"],
+      [column("time", { scale: 9 }), "TIME(9)", "time", null],
+      [column("timestamp_ntz", { scale: 3 }), "TIMESTAMP_NTZ(3)", "datetime", "local"],
+      [column("timestamp_ltz", { scale: 9 }), "TIMESTAMP_LTZ(9)", "datetime", "instant"],
+      [column("timestamp_tz", { scale: 9 }), "TIMESTAMP_TZ(9)", "datetime", "instant"],
+      [column("binary", { length: 8 }), "BINARY(8)", "binary", null],
+      [column("variant"), "VARIANT", "json", null],
+      [column("array"), "ARRAY", "json", null],
+      [column("geography"), "GEOGRAPHY", "json", null],
+      [column("uuid"), "UUID", "string", null],
+      [column("something_new"), "SOMETHING_NEW", "unknown", null],
+    ];
+    for (const [given, name, base, storage] of cases) {
+      const databaseType = resultTypeName(given);
+      expect({
+        databaseType,
+        base: snowflakeBaseType(databaseType),
+        storage: snowflakeTemporalStorage(databaseType),
+      }).toEqual({ databaseType: name, base, storage });
+    }
+  });
+
+  it("are read from the text the API writes, exactly", () => {
+    const cases: [string, string, unknown][] = [
+      ["NUMBER(38,0)", "99999999999999999999999999999999999999", "99999999999999999999999999999999999999"],
+      ["NUMBER(12,2)", "-0.10", "-0.10"],
+      ["DECFLOAT(38)", "1.5E+100", "1.5E+100"],
+      ["FLOAT", "0.30000000000000004", 0.30000000000000004],
+      ["FLOAT", "1e-7", 1e-7],
+      ["FLOAT", "inf", Number.POSITIVE_INFINITY],
+      ["FLOAT", "-inf", Number.NEGATIVE_INFINITY],
+      ["FLOAT", "NaN", Number.NaN],
+      ["BOOLEAN", "true", true],
+      ["BOOLEAN", "false", false],
+      ["DATE", "18262", "2020-01-01"],
+      ["DATE", "-1", "1969-12-31"],
+      ["DATE", "2932897", "+010000-01-01"],
+      ["TIME(9)", "82919.000000000", "23:01:59"],
+      ["TIME(9)", "0.120000000", "00:00:00.12"],
+      ["TIMESTAMP_NTZ(9)", "1611871777.123456789", "2021-01-28 22:09:37.123456789"],
+      ["TIMESTAMP_NTZ(9)", "-0.500000000", "1969-12-31 23:59:59.5"],
+      ["TIMESTAMP_NTZ(9)", "-1.000000000", "1969-12-31 23:59:59"],
+      // As one passage of the documentation writes the same time: in nanoseconds.
+      ["TIMESTAMP_NTZ(9)", "1611871777123456789", "2021-01-28 22:09:37.123456789"],
+      ["TIMESTAMP_LTZ(9)", "1611871777.123999999", 1611871777123],
+      ["TIMESTAMP_LTZ(9)", "-0.000000001", -1],
+      ["TIMESTAMP_TZ(9)", "1616173619.000000000 960", 1616173619000],
+      ["TIMESTAMP_TZ(9)", "1616173619.000000000 2160", 1616173619000],
+      ["BINARY(8)", "0102ff", { byteLength: 3 }],
+      ["VARIANT", '{"a": 1}', '{"a": 1}'],
+      ["VARCHAR(16)", "", ""],
+    ];
+    for (const [type, written, value] of cases) {
+      expect({ type, written, value: valueReader(type)(written) }).toEqual({
+        type,
+        written,
+        value,
+      });
+    }
+    expect(valueReader("DATE")(null)).toBeNull();
+  });
+
+  it("refuse text they cannot be, without repeating it", () => {
+    for (const type of ["DATE", "FLOAT", "BOOLEAN", "TIME(9)", "TIMESTAMP_TZ(9)", "BINARY(8)"]) {
+      expect(() => valueReader(type)("a person's secret"), type).toThrow(type);
+      expect(() => valueReader(type)("a person's secret"), type).not.toThrow(/secret/);
+      expect(() => valueReader(type)(7), type).toThrow(type);
+    }
+  });
+});
+
+describe("a clustering key", () => {
+  const columns = new Set(["REGION", "day", "AT", 'a"b']);
+  it.each([
+    ["LINEAR(region, AT)", ["REGION", "AT"]],
+    ['LINEAR("day", REGION)', ["day", "REGION"]],
+    ['("a""b")', ['a"b']],
+    // An expression ends what the table is known to be sorted by.
+    ["LINEAR(region, TO_DATE(at))", ["REGION"]],
+    ["LINEAR(SUBSTRING(region, 0, 2), at)", []],
+    ["LINEAR(elsewhere, at)", []],
+    ["", []],
+    [null, []],
+  ])("%s names the columns it begins with", (key, names) => {
+    expect(clusteredBy(key, columns)).toEqual(names);
+  });
+});
+
+describe("signing in to Snowflake", () => {
+  const claims = (token: string) =>
+    JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString());
+  const signer = (account: string, now: () => number) =>
+    new Tokens({ account, user: "novi", key: readPrivateKey(KEYS.privateKey, undefined) }, now);
+
+  it("names the account and the user as Snowflake compares them", () => {
+    for (const [account, name] of [
+      ["myorg-my_account", "MYORG-MY_ACCOUNT"],
+      ["xy12345", "XY12345"],
+      ["xy12345.us-east-2.aws", "XY12345"],
+    ] as const) {
+      const { sub, iss } = claims(signer(account, () => 0).token());
+      expect(sub).toBe(`${name}.NOVI`);
+      expect(iss).toMatch(new RegExp(`^${name}\\.NOVI\\.SHA256:[A-Za-z0-9+/]{43}=$`));
+    }
+  });
+
+  it("makes another token long before Snowflake would refuse the last", () => {
+    let now = 1_800_000_000_000;
+    const tokens = signer("myorg-myaccount", () => now);
+    const first = tokens.token();
+    expect(claims(first)).toMatchObject({ iat: 1_800_000_000, exp: 1_800_000_300 });
+    now += 29_000;
+    expect(tokens.token()).toBe(first);
+    now += 1000;
+    const second = tokens.token();
+    expect(claims(second).iat).toBe(1_800_000_030);
+    // A clock set back: the last token's time would be in the future.
+    now -= 10_000;
+    expect(claims(tokens.token()).iat).toBe(1_800_000_020);
+    // Both may be on their way: both are kept out of text.
+    expect(tokens.held).toContain(first);
+    expect(tokens.held).toContain(second);
+  });
+
+  const encrypted = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: {
+      type: "pkcs8",
+      format: "pem",
+      cipher: "aes-256-cbc",
+      passphrase: "open sesame",
+    },
+  });
+
+  it("opens a key with its passphrase", () => {
+    expect(readPrivateKey(encrypted.privateKey, "open sesame").asymmetricKeyType).toBe("rsa");
+  });
+
+  it("says what is wrong with a key, and nothing of what it holds", () => {
+    const elliptic = generateKeyPairSync("ec", {
+      namedCurve: "P-256",
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem" },
+    });
+    const cases: [string, string | undefined, RegExp][] = [
+      [encrypted.privateKey, undefined, /is encrypted\. Enter its passphrase/],
+      [encrypted.privateKey, "wrong", /passphrase does not open/],
+      [KEYS.publicKey, undefined, /This is the public key/],
+      [elliptic.privateKey, undefined, /RSA key/],
+      [keyPair(1024).privateKey, undefined, /2048 bits/],
+      ["not a key at all", undefined, /Paste the whole file/],
+      [KEYS.privateKey.split("\n").slice(0, 5).join("\n"), undefined, /Paste the whole file/],
+    ];
+    for (const [pem, passphrase, message] of cases) {
+      let error: unknown;
+      try {
+        readPrivateKey(pem, passphrase);
+      } catch (thrown) {
+        error = thrown;
+      }
+      expect(error).toMatchObject({ code: "invalid-request", message: expect.stringMatching(message) });
+      expect(String(error)).not.toContain(pem.split("\n")[1] ?? pem);
+    }
+  });
+});
+
+describe("an answer of the SQL API", () => {
+  const ANSWER = JSON.stringify({
+    statementHandle: "01b2",
+    code: "090001",
+    resultSetMetaData: {
+      numRows: 3,
+      partitionInfo: [{ rowCount: 3 }],
+      rowType: [
+        { name: 'a "quoted" name', type: "text", length: 5, nullable: true },
+        { name: "B", type: "fixed", precision: 38, scale: 0 },
+      ],
+    },
+    data: [
+      ['brackets ] } , [ { and \\ "quotes"', "1"],
+      ["héllo 🎉", null],
+      ["", "3"],
+    ],
+    message: "done",
+    stats: { numRows: [1, { a: "]" }] },
+  });
+  const reader = (text: string, size: number, room?: RecordingRoom) => {
+    const bytes = Buffer.from(text);
+    const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, index) =>
+      bytes.subarray(index * size, (index + 1) * size),
+    );
+    room?.first();
+    return new AnswerReader(Readable.from(pieces, { objectMode: true }), room);
+  };
+  const rowsIn = async (from: AnswerReader) => {
+    const rows: unknown[] = [];
+    for (;;) {
+      const row = await from.row(10_000);
+      if (row === null || typeof row === "symbol") return rows;
+      rows.push(row);
+    }
+  };
+
+  it("is read whatever pieces it arrives in", async () => {
+    for (const size of [1, 2, 3, 7, 64, 100_000]) {
+      const answer = reader(ANSWER, size);
+      const head = await answer.head();
+      expect(head).toMatchObject({ rows: true, statementHandle: "01b2" });
+      expect(head.description?.columns.map((column) => column.name)).toEqual([
+        'a "quoted" name',
+        "B",
+      ]);
+      expect(head.description).toMatchObject({ rowCount: 3, partitions: [3] });
+      expect(await rowsIn(answer)).toEqual(JSON.parse(ANSWER).data);
+      expect(answer.code).toBe("090001");
+    }
+  });
+
+  it("passes over rows that come before what describes them", async () => {
+    const answer = reader('{"data":[["1"],["]"]],"resultSetMetaData":{"rowType":[]}}', 5);
+    expect(await answer.head()).toMatchObject({ rows: false, description: { columns: [] } });
+    // Described by another answer, the rows are taken where they come.
+    const again = reader('{"data":[["1"],["]"]],"resultSetMetaData":{"rowType":[]}}', 5);
+    expect((await again.head(true)).rows).toBe(true);
+    expect(await rowsIn(again)).toEqual([["1"], ["]"]]);
+  });
+
+  it("that stops before its end is not a result", async () => {
+    for (const cut of [10, 200, ANSWER.indexOf('"héllo') + 3, ANSWER.length - 1]) {
+      const answer = reader(ANSWER.slice(0, cut), 50);
+      await expect(
+        (async () => {
+          await answer.head();
+          await rowsIn(answer);
+        })(),
+        String(cut),
+      ).rejects.toMatchObject({ code: "query-failed" });
+    }
+  });
+
+  it("that is no JSON is refused without being quoted", async () => {
+    for (const text of ["<html>a proxy's page</html>", '["1"]', '{"data" "a"}']) {
+      const error = await failure(reader(text, 50).head());
+      expect(error.message).toMatch(/cannot read/);
+      expect(JSON.stringify(error.toBody())).not.toContain("proxy's page");
+    }
+  });
+
+  it("gives no row longer than it was asked for, and reads nothing after it", async () => {
+    const long = `{"resultSetMetaData":{"rowType":[]},"data":[["1"],["${"x".repeat(5000)}"],["3"]]}`;
+    const answer = reader(long, 100);
+    await answer.head();
+    expect(await answer.row(1000)).toEqual(["1"]);
+    expect(await answer.row(1000)).toBe(TOO_LONG);
+    expect(answer.held).toBe(0);
+  });
+
+  it("counts a row in its room as it is kept, and drops one the room cannot take", async () => {
+    const width = 3 * READ_SLACK;
+    const text = `{"resultSetMetaData":{"rowType":[]},"data":[["${"x".repeat(width)}"]]}`;
+    const room = new RecordingRoom(10 * READ_SLACK);
+    const answer = reader(text, 16_384, room);
+    await answer.head();
+    expect(await answer.row(Number.POSITIVE_INFINITY)).toEqual(["x".repeat(width)]);
+    expect(room.peak).toBeGreaterThan(width - 16_384);
+    expect(room.taken).toBe(0);
+    // Room for a piece is asked for before it is read: refused, the rest stays where it is.
+    const refusing = new RecordingRoom(2 * READ_SLACK, { grant: "refuse" });
+    const refused = reader(text, 16_384, refusing);
+    await refused.head();
+    await expect(refused.row(Number.POSITIVE_INFINITY)).rejects.toThrow("no room");
+    expect(refusing.taken).toBe(0);
+    // A piece in hand the room cannot take is dropped, its size kept.
+    const small = new RecordingRoom(READ_SLACK, { grant: "refuse" });
+    const dropped = reader(text, 2 * READ_SLACK, small);
+    await dropped.head();
+    expect(await dropped.row(Number.POSITIVE_INFINITY)).toBe(NO_ROOM);
+    expect(dropped.dropped).toBeGreaterThan(READ_SLACK);
+    expect(small.taken).toBe(0);
+  });
+});
+
+describe("a statement sent to Snowflake", () => {
+  it("says who asks, where, for how long, and with which values", async () => {
+    const service = await standIn({ script: () => NUMBERS(1) });
+    const connection = await connect(service);
+    const runId = nextId();
+    const handle = await run(
+      connection,
+      "SELECT ?, ?, ?, ?, ?",
+      { runId, timeoutMs: 10_000, maxRows: 500 },
+      ["O'Brien; DROP TABLE x", 42, 1.5, true, null],
+    );
+    expect(await rowsOf(handle)).toEqual([[0]]);
+    const [submitted, asked] = service.requests;
+    expect(submitted?.path).toBe("/api/v2/statements");
+    expect(submitted?.query.get("async")).toBe("true");
+    expect(JSON.parse(submitted?.body ?? "")).toEqual({
+      // The text as it was given: no value is in it.
+      statement: "SELECT ?, ?, ?, ?, ?",
+      timeout: 12,
+      database: "SHOP",
+      warehouse: "NOVI_WH",
+      role: "NOVI_READER",
+      bindings: {
+        1: { type: "TEXT", value: "O'Brien; DROP TABLE x" },
+        2: { type: "FIXED", value: "42" },
+        3: { type: "REAL", value: "1.5" },
+        4: { type: "BOOLEAN", value: "true" },
+        5: { type: "TEXT", value: null },
+      },
+      parameters: {
+        timezone: "UTC",
+        multi_statement_count: "1",
+        client_result_chunk_size: 16,
+        query_tag: `novi-run-${runId}`,
+        rows_per_resultset: 500,
+      },
+    });
+    // Named by what Snowflake calls it, so an administrator finds it in the query history.
+    expect(handle.engineId).toBe(service.statements[0]?.handle);
+    expect(asked?.path).toBe(`/api/v2/statements/${handle.engineId}`);
+    // Neither the key nor its passphrase ever leaves.
+    const sent = JSON.stringify(service.requests.map(({ headers, body }) => [headers, body]));
+    expect(sent).not.toContain("PRIVATE KEY");
+  });
+
+  it("holds no connection while it runs, and is asked after less and less often", async () => {
+    const service = await standIn({ script: () => NUMBERS(1, { runsFor: 1200 }) });
+    const connection = await connect(service);
+    expect(await rowsOf(await run(connection, "SELECT 1"))).toEqual([[0]]);
+    const polls = service.requests.filter((each) => each.method === "GET").length;
+    // 60 ms, and half as much again each time.
+    expect(polls).toBeGreaterThan(2);
+    expect(polls).toBeLessThan(9);
+    // One after another on the same connection, none waiting on it for the statement.
+    expect(new Set(service.requests.map((each) => each.connection)).size).toBe(1);
+  });
+
+  it("is run once, however often its request is lost", async () => {
+    let lost = 0;
+    const service = await standIn({
+      script: () => NUMBERS(3),
+      fault: (arrived) => (isSubmission(arrived) && lost++ < 2 ? "reset" : undefined),
+    });
+    const connection = await connect(service);
+    expect(await rowsOf(await run(connection, "SELECT 1"))).toHaveLength(3);
+    const submissions = service.requests.filter(isSubmission);
+    expect(submissions).toHaveLength(3);
+    expect(new Set(submissions.map((each) => each.query.get("requestId"))).size).toBe(1);
+    expect(submissions.map((each) => each.query.get("retry"))).toEqual([null, "true", "true"]);
+    expect(service.statements).toHaveLength(1);
+  });
+
+  it("waits and is sent again where Snowflake is too busy, and says so in the end", async () => {
+    let busy = 2;
+    const service = await standIn({
+      script: () => NUMBERS(1),
+      fault: (arrived) =>
+        isSubmission(arrived) && busy-- > 0
+          ? { status: 429, body: { code: "390505", message: "Too many requests." } }
+          : undefined,
+    });
+    const connection = await connect(service);
+    expect(await rowsOf(await run(connection, "SELECT 1"))).toHaveLength(1);
+    busy = Number.POSITIVE_INFINITY;
+    const error = await runFailure(connection);
+    expect(error).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/too busy.*Try again/),
+    });
+    expect(service.statements).toHaveLength(1);
+  });
+
+  it("still runs where a question after it is answered as one too many", async () => {
+    let times = 0;
+    const service = await standIn({
+      script: () => NUMBERS(1),
+      fault: (arrived) =>
+        arrived.method === "GET" && times++ < 8
+          ? { status: 429, body: { code: "333334", message: "Still running." } }
+          : undefined,
+    });
+    // More often than a request that is refused would be sent.
+    expect(await rowsOf(await run(await connect(service), "SELECT 1"))).toHaveLength(1);
+  });
+
+  it("is refused before it is sent unless it is one statement that reads", async () => {
+    const service = await standIn({ script: () => NUMBERS(1) });
+    const connection = await connect(service);
+    const cases: [string, RegExp][] = [
+      ["DELETE FROM t", /This DELETE statement would change/],
+      ["CALL refresh()", /CALL/],
+      ["USE ROLE ACCOUNTADMIN", /USE/],
+      ["ALTER SESSION SET TIMEZONE = 'UTC'", /ALTER/],
+      ["EXECUTE IMMEDIATE 'DROP TABLE t'", /EXECUTE/],
+      ["COPY INTO @stage FROM t", /COPY/],
+      ["WITH a AS (SELECT 1) DELETE FROM t", /would change/],
+      ["WITH p AS PROCEDURE () RETURNS INT LANGUAGE SQL AS 'RETURN 1' CALL p()", /would change/],
+      ["SELECT 1 ->> INSERT INTO t SELECT * FROM $1", /piped/],
+      ["SELECT 1; SELECT 2", /one statement at a time/],
+      ["SELECT 1 // it\n FROM t", /Write a comment with --/],
+      ["SELECT $a$ ; DROP TABLE t; $a$", /no strings between/],
+      ["SELECT 'it\\' ; DROP TABLE t; --'", /./],
+      ["", /no statement/],
+    ];
+    for (const [text, message] of cases.filter(([text]) => !text.includes("\\'"))) {
+      const error = await failure(run(connection, text));
+      expect({ text, code: error.code }).toEqual({ text, code: "invalid-query" });
+      expect(error.message).toMatch(message);
+    }
+    expect(service.requests).toHaveLength(0);
+    for (const text of [
+      "SELECT 1",
+      "(SELECT 1) UNION ALL (SELECT 2)",
+      "WITH a AS (SELECT 1) SELECT * FROM a",
+      "SHOW TABLES",
+      "DESCRIBE TABLE t",
+      "DESC TABLE t",
+      "EXPLAIN SELECT 1",
+      "SELECT $$it's ; one$$",
+      // A backslash keeps the quote after it in the string.
+      "SELECT 'it\\' ; one'",
+      "SELECT 1; -- done",
+    ]) {
+      expect(await rowsOf(await run(connection, text)), text).toHaveLength(1);
+    }
+  });
+});
+
+describe("the rows of a statement", () => {
+  it("come partition after partition, each asked for once the last was read", async () => {
+    const service = await standIn({ script: () => NUMBERS(25_000, { partitionRows: 10_000 }) });
+    const connection = await connect(service);
+    const rows = await rowsOf(await run(connection, "SELECT 1"));
+    expect(rows).toHaveLength(25_000);
+    expect(rows.every(([value], index) => value === index)).toBe(true);
+    expect(service.requests.map((each) => each.query.get("partition"))).toEqual([
+      null,
+      null,
+      "1",
+      "2",
+    ]);
+  });
+
+  it("past what the run may read are never asked for", async () => {
+    const wide = "x".repeat(1000);
+    const service = await standIn({
+      script: () => ({
+        columns: [{ name: "T", type: "TEXT" }],
+        rows: { count: 1_000_000, row: () => [wide] },
+        partitionRows: 100,
+      }),
+    });
+    const connection = await connect(service);
+    const sent: Promise<StopOutcome>[] = [];
+    const handle = await run(connection, "SELECT 1", {
+      maxBytes: 250_000,
+      lingering: (stopped) => sent.push(stopped),
+    });
+    const result = await collect(handle, { ...LIMITS, maxBytes: 250_000 });
+    expect(result.truncated).toBe(true);
+    expect(result.rowCount).toBeGreaterThan(200);
+    // Three of ten thousand.
+    expect(service.requests.filter((each) => each.query.has("partition"))).toHaveLength(2);
+    // It had ended at Snowflake: there was nothing to stop.
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    expect(service.requests.some(isCancel)).toBe(false);
+  });
+
+  it("end as cut where the limit Snowflake was given is reached", async () => {
+    const service = await standIn({ script: () => NUMBERS(5000) });
+    const connection = await connect(service);
+    const read = async (maxRows: number) => {
+      const iterator = (await run(connection, "SELECT 1", { maxRows })).batches[
+        Symbol.asyncIterator
+      ]();
+      let rows = 0;
+      for (;;) {
+        const next = await iterator.next();
+        if (next.done) return { rows, end: next.value };
+        rows += next.value.length;
+      }
+    };
+    expect(await read(100)).toEqual({ rows: 100, end: { complete: false, cut: "rows" } });
+    expect(await read(5001)).toEqual({ rows: 5000, end: { complete: true } });
+  });
+
+  it("are no result where some are missing", async () => {
+    const short = (text: string, arrived: Arrived) =>
+      arrived.query.get("partition") === "1" ? text.replace(',["19"]', "") : text;
+    const service = await standIn({
+      script: () => NUMBERS(20, { partitionRows: 10 }),
+      rewrite: short,
+    });
+    const error = await runFailure(await connect(service));
+    expect(error).toMatchObject({
+      code: "query-failed",
+      message: expect.stringMatching(/before its end/),
+    });
+  });
+
+  it("are asked for again where they came before what describes them", async () => {
+    const turned = (text: string, arrived: Arrived) => {
+      if (arrived.query.has("partition") || !text.startsWith("{")) return text;
+      const { data, ...rest } = JSON.parse(text);
+      return JSON.stringify({ data, ...rest });
+    };
+    const service = await standIn({ script: () => NUMBERS(3), rewrite: turned });
+    expect(await rowsOf(await run(await connect(service), "SELECT 1"))).toEqual([[0], [1], [2]]);
+  });
+
+  it("end as cut where Snowflake says the result is too large for it to send", async () => {
+    const service = await standIn({
+      script: () => NUMBERS(3),
+      rewrite: (text) => text.replace('"090001"', '"391908"'),
+    });
+    const result = await collect(await run(await connect(service), "SELECT 1"), LIMITS);
+    expect([result.rowCount, result.truncated]).toEqual([3, true]);
+  });
+
+  it("keep two columns of one name apart", async () => {
+    const service = await standIn({
+      script: () => ({
+        columns: [
+          { name: "ID", type: "TEXT" },
+          { name: "ID", type: "TEXT" },
+        ],
+        rows: [["one", "other"]],
+      }),
+    });
+    const handle = await run(await connect(service), "SELECT 1");
+    expect(handle.columns.map((column) => column.name)).toEqual(["ID", "ID"]);
+    expect(await rowsOf(handle)).toEqual([["one", "other"]]);
+  });
+
+  it("holding a value of another form than its type's are refused, the value unsaid", async () => {
+    const service = await standIn({
+      script: () => ({ columns: [{ name: "D", type: "DATE" }], rows: [["a person's birthday"]] }),
+    });
+    const error = await runFailure(await connect(service));
+    expect(error).toMatchObject({ code: "query-failed", message: expect.stringMatching(/DATE/) });
+    expect(JSON.stringify(error.toBody())).not.toContain("birthday");
+  });
+});
+
+describe("stopping a statement at Snowflake", () => {
+  /** Runs what never ends, aborts it, and says how the stop ended. */
+  const stopped = async (
+    connection: Connection,
+    when: () => Promise<void>,
+    options: Partial<RunOptions> = {},
+  ) => {
+    const controller = new AbortController();
+    const sent: Promise<StopOutcome>[] = [];
+    const work = run(connection, "SELECT 1", {
+      signal: controller.signal,
+      lingering: (each) => sent.push(each),
+      ...options,
+    });
+    work.catch(() => undefined);
+    await when();
+    const at = Date.now();
+    controller.abort();
+    const error = await failure(work);
+    return { error, answeredIn: Date.now() - at, sent };
+  };
+  const ENDLESS = NUMBERS(1, { runsFor: Number.POSITIVE_INFINITY });
+
+  it("is done by its handle, and confirmed", async () => {
+    const service = await standIn({ script: () => ENDLESS });
+    const connection = await connect(service);
+    const { error, sent } = await stopped(connection, () =>
+      until(() => service.requests.some((each) => each.method === "GET")),
+    );
+    expect(error.code).toBe("query-cancelled");
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    expect(service.statements[0]?.state).toBe("cancelled");
+    expect(service.requests.filter(isCancel)).toHaveLength(1);
+  });
+
+  it("waits for the handle where the statement was still being submitted", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const service = await standIn({
+      script: () => ENDLESS,
+      fault: async (arrived) => {
+        if (isSubmission(arrived)) await held;
+        return undefined;
+      },
+    });
+    const connection = await connect(service);
+    const { error, answeredIn, sent } = await stopped(connection, () =>
+      until(() => service.requests.length === 1),
+    );
+    // The person is answered at once; the statement is accounted for until it is stopped.
+    expect(error.code).toBe("query-cancelled");
+    expect(answeredIn).toBeLessThan(500);
+    expect(service.requests.some(isCancel)).toBe(false);
+    answer();
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    expect(service.statements[0]?.state).toBe("cancelled");
+  });
+
+  it("is confirmed where the statement had ended by itself", async () => {
+    let service: StandIn;
+    const started = await standIn({
+      script: () => NUMBERS(1, { runsFor: 60_000 }),
+      fault: (arrived) => {
+        const [held] = service.statements;
+        // It ends just before the stop arrives, which is then refused.
+        if (isCancel(arrived) && held !== undefined) held.state = "done";
+        return undefined;
+      },
+    });
+    service = started;
+    const { sent } = await stopped(await connect(service), () =>
+      until(() => service.statements.length === 1),
+    );
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    // It was asked how the statement stands, since a refusal does not say.
+    expect(service.requests.at(-1)?.method).toBe("GET");
+  });
+
+  it("is not confirmed where Snowflake does not answer, and is waited out", async () => {
+    const service = await standIn({
+      script: () => ENDLESS,
+      fault: (arrived) =>
+        isCancel(arrived) ? { status: 403, body: { message: "Not now." } } : undefined,
+    });
+    const from = Date.now();
+    const { sent } = await stopped(
+      await connect(service),
+      () => until(() => service.statements.length === 1),
+      { timeoutMs: 300 },
+    );
+    const [outcome] = await Promise.all(sent);
+    expect(outcome).toMatchObject({ confirmed: false, reason: expect.stringMatching(/confirm/) });
+    // Held until the statement's own time limit, the run's and two seconds, had passed.
+    expect(Date.now() - from).toBeGreaterThan(2000);
+  });
+
+  it("happens at the run's time limit", async () => {
+    const service = await standIn({ script: () => ENDLESS });
+    const sent: Promise<StopOutcome>[] = [];
+    const error = await runFailure(await connect(service), "SELECT 1", {
+      timeoutMs: 200,
+      lingering: (each) => sent.push(each),
+    });
+    expect(error.code).toBe("query-timeout");
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    expect(service.statements[0]?.state).toBe("cancelled");
+  });
+
+  it("happens when the data source is closed", async () => {
+    const service = await standIn({ script: () => ENDLESS });
+    const connection = await connect(service);
+    const work = failure(run(connection, "SELECT 1"));
+    await until(() => service.statements.length === 1);
+    await connection.close();
+    expect(service.statements[0]?.state).toBe("cancelled");
+    expect((await work).code).toBe("datasource-unavailable");
+    expect((await failure(connection.test())).code).toBe("datasource-unavailable");
+    await until(() => service.connections() === 0);
+  });
+
+  it("goes past a source whose every connection is taken", async () => {
+    const service = await standIn({ script: () => ENDLESS });
+    const connection = await connect(service, { maxConnections: 1 });
+    const { sent } = await stopped(connection, () => until(() => service.requests.length > 1));
+    expect(await Promise.all(sent)).toEqual([{ confirmed: true }]);
+    const stop = service.requests.find(isCancel);
+    const others = service.requests.filter((each) => !isCancel(each));
+    expect(others.map((each) => each.connection)).not.toContain(stop?.connection);
+  });
+});
+
+describe("what Snowflake refuses", () => {
+  const refusal = async (code: string, sqlState: string, message: string, text?: string) => {
+    const service = await standIn({ script: () => ({ refusal: { code, sqlState, message } }) });
+    return runFailure(await connect(service), text);
+  };
+
+  it.each([
+    [
+      "002003",
+      "42S02",
+      "SQL compilation error:\nObject 'ORDERS' does not exist or not authorized.",
+      "query-failed",
+      /does not exist, or the role NOVI_READER may not use it/,
+    ],
+    [
+      "003001",
+      "42501",
+      "SQL access control error:\nInsufficient privileges to operate on table 'ORDERS'",
+      "query-failed",
+      /The role NOVI_READER may not do this/,
+    ],
+    [
+      "000606",
+      "57P03",
+      "No active warehouse selected in the current session.  Select an active warehouse with the 'use warehouse' command.",
+      "datasource-unavailable",
+      /could not use the warehouse NOVI_WH/,
+    ],
+    [
+      "090073",
+      "22000",
+      "Warehouse 'NOVI_WH' cannot be resumed because resource monitor 'LIMIT1' has exceeded its quota.",
+      "datasource-unavailable",
+      /used the credits its resource monitor allows/,
+    ],
+    [
+      "000604",
+      "57014",
+      "SQL execution canceled",
+      "query-cancelled",
+      /cancelled in Snowflake/,
+    ],
+    [
+      "000630",
+      "57014",
+      "Statement reached its statement or warehouse timeout of 30 second(s) and was canceled.",
+      "query-timeout",
+      /took longer than allowed/,
+    ],
+    ["100051", "22012", "Division by zero", "query-failed", /could not run this query/],
+  ])("%s is said in words of Novi's own", async (code, sqlState, message, as, words) => {
+    const error = await refusal(code, sqlState, message);
+    expect(error).toMatchObject({ code: as, message: expect.stringMatching(words) });
+    if (as === "query-failed") {
+      expect(error.details).toMatchObject({ databaseMessage: message, databaseCode: code });
+    }
+  });
+
+  it("is told by its words where its code is one Novi does not know", async () => {
+    const error = await refusal("999999", "42S02", "Schema 'X' does not exist or not authorized.");
+    expect(error.message).toMatch(/does not exist, or the role/);
+  });
+
+  it("names the place in the statement, counted in characters", async () => {
+    const text = "SELECT\n  '🎉', nope\nFROM t";
+    const error = await refusal(
+      "000904",
+      "42000",
+      "SQL compilation error: error line 2 at position 7\ninvalid identifier 'NOPE'",
+      text,
+    );
+    const at = Number(error.details?.databasePosition);
+    expect(error.details?.databasePositionUnit).toBe("character");
+    expect([...text].slice(at - 1, at + 3).join("")).toBe("nope");
+  });
+
+  it.each([
+    ["the time of the token", { now: () => Date.now() + 120_000 }, /clock/],
+    ["the user", { user: "someone_else" }, /no user named novi/],
+    ["the account", { account: "other-account" }, /account identifier is not/],
+    ["the key", { publicKeys: [] as KeyObject[] }, /does not match a public key novi has/],
+  ])("of the sign-in is said: %s", async (_what, options, message) => {
+    const service = await standIn(options);
+    const error = await failure((await connect(service)).test());
+    expect(error).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(message),
+    });
+    // The stand-in repeats the token in its refusal, as the documentation's example does.
+    const token = /Bearer (\S+)/.exec(service.requests[0]?.headers.authorization ?? "")?.[1] ?? "";
+    expect(token.length).toBeGreaterThan(100);
+    const shown = JSON.stringify(error.toBody());
+    expect(shown).not.toContain(token);
+    expect(shown).not.toContain(token.split(".")[2]);
+  });
+
+  it("is told apart from what a proxy answers", async () => {
+    const page = "<html>Sign in to the network</html>";
+    const service = await standIn({ fault: () => ({ status: 200, body: page }) });
+    expect((await runFailure(await connect(service))).message).toMatch(/cannot read/);
+    const refusing = await standIn({ fault: () => ({ status: 407, body: page }) });
+    const error = await runFailure(await connect(refusing));
+    expect(error).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/HTTP 407.*proxy/),
+    });
+  });
+
+  it("is never followed to another place", async () => {
+    const other = await standIn();
+    const service = await standIn({
+      fault: () => ({ status: 307, headers: { Location: `${other.origin}/api/v2/statements` } }),
+    });
+    const error = await runFailure(await connect(service));
+    expect(error.message).toMatch(/HTTP 307/);
+    expect(other.requests).toHaveLength(0);
+  });
+
+  it("holds a huge error to what Novi keeps of one", async () => {
+    const message = `SQL compilation error: ${"y".repeat(5_000_000)}`;
+    const error = await refusal("001003", "42000", message);
+    expect(error.details?.databaseCode).toBe("001003");
+    expect(JSON.stringify(error.toBody()).length).toBeLessThan(20_000);
+  });
+});
+
+describe("reaching Snowflake", () => {
+  it("goes to the account's own host, and to a private one when told", async () => {
+    const asked: [string, number][] = [];
+    const given = context({
+      lookup: async (host) => {
+        asked.push([host, 443]);
+        return [{ address: "169.254.169.254", family: 4 }];
+      },
+    });
+    const at = async (settings: FormValue) => {
+      const connection = await snowflakeDriver().connect({ ...SETTINGS, ...settings }, given);
+      open.push(connection);
+      // The address is one Novi never reaches: nothing is sent.
+      return failure(connection.test());
+    };
+    expect((await at({})).code).toBe("forbidden");
+    await at({ account: "XY12345.us-east-2.aws" });
+    await at({ host: "myorg-myaccount.privatelink.snowflakecomputing.com" });
+    expect(new Set(asked.map(([host]) => host))).toEqual(
+      new Set([
+        // The name in the address has no underscore, which a certificate could not cover.
+        "myorg-my-account.snowflakecomputing.com",
+        "xy12345.us-east-2.aws.snowflakecomputing.com",
+        "myorg-myaccount.privatelink.snowflakecomputing.com",
+      ]),
+    );
+  });
+
+  it("asks for a host again once it could not be found", async () => {
+    const service = await standIn({ script: () => NUMBERS(1) });
+    let found = false;
+    const given = context({
+      lookup: async () => {
+        if (!found) throw Object.assign(new Error("no"), { code: "ENOTFOUND" });
+        return [{ address: "127.0.0.1", family: 4 }];
+      },
+    });
+    const connection = await connect(service, {}, given, {
+      origin: `http://localhost:${service.port}`,
+    });
+    await failure(connection.test());
+    found = true;
+    expect((await connection.test()).version).toBe("Snowflake 9.40.1");
+  });
+
+  it("takes an account identifier, and nothing that is part of an address", async () => {
+    for (const account of [
+      "https://myorg-myaccount.snowflakecomputing.com",
+      "myorg-myaccount.snowflakecomputing.com",
+      "evil.example/",
+      "a@b",
+      "a b",
+      "a:1",
+    ]) {
+      const error = await failure(snowflakeDriver().connect({ ...SETTINGS, account }, context()));
+      expect({ account, code: error.code }).toEqual({ account, code: "invalid-request" });
+      expect(error.message).toMatch(/myorg-myaccount/);
+    }
+    const error = await failure(
+      snowflakeDriver().connect({ ...SETTINGS, host: "https://x.example/" }, context()),
+    );
+    expect(error.message).toMatch(/host alone/);
+  });
+
+  it("goes unencrypted only to a stand-in on this machine", async () => {
+    await expect(
+      snowflakeDriver({ origin: "http://example.com" }).connect(SETTINGS, context()),
+    ).rejects.toThrow(/only on this machine/);
+  });
+
+  /** A certificate for `name` that signs itself, or null where `openssl` is not here. */
+  const certificate = (name: string): { cert: string; key: string } | null => {
+    const dir = mkdtempSync(join(tmpdir(), "novi-snowflake-"));
+    const at = (file: string) => join(dir, file);
+    try {
+      execFileSync(
+        "openssl",
+        [
+          ...["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2"],
+          ...["-keyout", at("key.pem"), "-out", at("cert.pem")],
+          ...["-subj", `/CN=${name}`, "-addext", `subjectAltName=DNS:${name}`],
+        ],
+        { stdio: "ignore" },
+      );
+      return { cert: readFileSync(at("cert.pem"), "utf8"), key: readFileSync(at("key.pem"), "utf8") };
+    } catch {
+      return null;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it("checks the certificate, against an authority of the person's own when given", async (test) => {
+    const tls = certificate("localhost");
+    const elsewhere = certificate("elsewhere.example");
+    if (tls === null || elsewhere === null) {
+      test.skip("No openssl to make a certificate with");
+      return;
+    }
+    const service = await standIn({ tls });
+    const given = context({ lookup: localhostLookup });
+    const trusted = await connect(service, { caCertificate: tls.cert }, given);
+    expect((await trusted.test()).version).toBe("Snowflake 9.40.1");
+    const untrusted = await failure((await connect(service, {}, given)).test());
+    expect(untrusted).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/not signed by an authority Novi trusts.*CA certificate/),
+    });
+    const other = await standIn({ tls: elsewhere });
+    const wrong = await failure(
+      (await connect(other, { caCertificate: elsewhere.cert }, given)).test(),
+    );
+    expect(wrong.message).toMatch(/is for another host/);
+    // No request was sent where the certificate was refused.
+    expect(other.requests).toHaveLength(0);
+  });
+});
+
+describe("testing a connection to Snowflake", () => {
+  it("names the warehouse, the database, or the role that cannot be used", async () => {
+    const service = await standIn({
+      warehouses: ["NOVI_WH"],
+      databases: ["SHOP"],
+      roles: ["NOVI_READER"],
+    });
+    expect(await (await connect(service)).test()).toEqual({ version: "Snowflake 9.40.1" });
+    const cases: [FormValue, RegExp][] = [
+      [{ warehouse: "novi_wh" }, /no warehouse named novi_wh.*in capitals/],
+      [{ database: "shop" }, /no database named shop.*in capitals/],
+      [{ role: "NOBODY" }, /Check that the role/],
+    ];
+    for (const [settings, message] of cases) {
+      const error = await failure((await connect(service, settings)).test());
+      expect(error).toMatchObject({
+        code: "datasource-unavailable",
+        message: expect.stringMatching(message),
+      });
+    }
+  });
+
+  it("refuses a user whose quoted names are read as if they had no quotes", async () => {
+    const service = await standIn({
+      rewrite: (text) => text.replace('"name":"version"', '"name":"VERSION"'),
+    });
+    const error = await failure((await connect(service)).test());
+    expect(error.message).toMatch(/QUOTED_IDENTIFIERS_IGNORE_CASE/);
+  });
+
+  it("refuses a setting the SQL API does not take", async () => {
+    const service = await standIn();
+    const connection = await connect(
+      service,
+      {},
+      context({ session: { settings: { timezone: "UTC", week_start: 1 } } }),
+    );
+    for (const work of [connection.test(), run(connection, "SELECT 1")]) {
+      expect(await failure(work)).toMatchObject({
+        code: "unsupported",
+        message: expect.stringMatching(/week_start/),
+      });
+    }
+    expect(service.requests).toHaveLength(0);
+  });
+});
+
+describe("listing Snowflake's tables", () => {
+  const table = (schema: string, name: string, more: Partial<FixtureTable> = {}): FixtureTable => ({
+    schema,
+    name,
+    rows: 1,
+    columns: [{ name: "ID", type: "NUMBER", precision: 38, scale: 0, nullable: false }],
+    ...more,
+  });
+  const many = Array.from({ length: 250 }, (_, index) =>
+    table("BIG", `T${String(index).padStart(4, "0")}`),
+  );
+  const CATALOG: FixtureCatalog = {
+    database: "SHOP",
+    schemas: ["BIG", "EMPTY", "it's \"odd\"", "SALES"],
+    tables: [
+      ...many,
+      table("SALES", "ORDERS", {
+        clustering: "LINEAR(REGION, TO_DATE(AT))",
+        columns: [
+          { name: "ID", type: "NUMBER", precision: 38, scale: 0, nullable: false },
+          { name: "REGION", type: "TEXT", characters: 16, collation: "en-ci", comment: "Where" },
+          { name: "TOTAL", type: "NUMBER", precision: 12, scale: 2 },
+          { name: "AT", type: "TIMESTAMP_TZ", fraction: 9 },
+          { name: "DOC", type: "VARIANT" },
+        ],
+        primaryKey: ["ID"],
+        references: [["ID", "BIG", "T0001", "ID"]],
+      }),
+      table("SALES", "LIVE", { hybrid: true, primaryKey: ["ID"] }),
+      table("SALES", "SEEN", { type: "VIEW" }),
+      table("SALES", "KEPT", { type: "MATERIALIZED VIEW" }),
+      table("SALES", "OUTSIDE", { type: "EXTERNAL TABLE" }),
+      table("it's \"odd\"", "x"),
+    ],
+  };
+  const service = (more: Partial<StandInOptions> = {}, catalog = CATALOG) =>
+    standIn({ script: (submitted) => catalogAnswer(catalog, submitted), ...more });
+  const listed = async (
+    connection: Connection,
+    options: Parameters<Connection["introspect"]>[0] = {},
+  ) => {
+    const pages: IntrospectedTable[][] = [];
+    for await (const page of connection.introspect(options)) pages.push(page);
+    return pages;
+  };
+  const names = (pages: IntrospectedTable[][]) =>
+    pages.flat().map((each) => `${each.schema}.${each.name}`);
+
+  it("reads a page of a schema at a time, in order", async () => {
+    const started = await service();
+    const pages = await listed(await connect(started));
+    expect(pages.map((page) => page.length)).toEqual([100, 100, 50, 5, 1]);
+    const all = names(pages);
+    expect(all.slice(0, 2)).toEqual(["BIG.T0000", "BIG.T0001"]);
+    expect(all.slice(250)).toEqual([
+      "SALES.KEPT",
+      "SALES.LIVE",
+      "SALES.ORDERS",
+      "SALES.OUTSIDE",
+      "SALES.SEEN",
+      "it's \"odd\".x",
+    ]);
+    // Keys are asked for once a schema that holds tables, and never of one that holds none.
+    const shown = started.statements
+      .map((each) => each.submitted.statement)
+      .filter((text) => text.startsWith("SHOW"));
+    expect(shown).toEqual(
+      ['"BIG"', '"SALES"', '"it\'s ""odd"""'].flatMap((schema) => [
+        `SHOW PRIMARY KEYS IN SCHEMA ${schema}`,
+        `SHOW IMPORTED KEYS IN SCHEMA ${schema}`,
+      ]),
+    );
+    // Every name that is a value is bound.
+    for (const { submitted } of started.statements) {
+      if (submitted.statement.startsWith("SHOW")) continue;
+      expect(submitted.statement).not.toMatch(/SALES|BIG|odd/);
+    }
+  });
+
+  it("goes on after a table, and lists only the schemas asked for", async () => {
+    const connection = await connect(await service());
+    const after = await listed(connection, { after: { schema: "BIG", name: "T0247x" } });
+    expect(names(after).slice(0, 3)).toEqual(["BIG.T0248", "BIG.T0249", "SALES.KEPT"]);
+    // A table that is gone since still marks the place.
+    const past = await listed(connection, { after: { schema: "SALES", name: "SEEN" } });
+    expect(names(past)).toEqual(["it's \"odd\".x"]);
+    const chosen = await listed(connection, { schemas: ["SALES", "EMPTY", "NOWHERE"] });
+    expect(names(chosen)).toHaveLength(5);
+  });
+
+  it("says what each table and column is", async () => {
+    const pages = await listed(await connect(await service()), { schemas: ["SALES"] });
+    const byName = new Map(pages.flat().map((each) => [each.name, each]));
+    const orders = byName.get("ORDERS");
+    expect(orders?.columns.map(({ name, databaseType, baseType }) => [name, databaseType, baseType])).toEqual([
+      ["ID", "NUMBER(38,0)", "integer"],
+      ["REGION", "VARCHAR(16) COLLATE 'en-ci'", "string"],
+      ["TOTAL", "NUMBER(12,2)", "decimal"],
+      ["AT", "TIMESTAMP_TZ(9)", "datetime"],
+      ["DOC", "VARIANT", "json"],
+    ]);
+    expect(orders).toMatchObject({
+      kind: "table",
+      rowEstimate: 1,
+      sortKey: ["REGION"],
+      partitionKey: [],
+      foreignKeys: [
+        {
+          column: "ID",
+          references: { schema: "BIG", table: "T0001", column: "ID" },
+          enforced: false,
+        },
+      ],
+    });
+    // Declared, and not enforced: never trusted to match one row.
+    expect(orders?.columns[0]).toMatchObject({ primaryKey: false, declaredPrimaryKey: true });
+    expect(orders?.columns[1]).toMatchObject({ description: "Where", nullable: true });
+    // A hybrid table's is enforced.
+    expect(byName.get("LIVE")?.columns[0]).toMatchObject({
+      primaryKey: true,
+      declaredPrimaryKey: false,
+    });
+    expect(
+      ["SEEN", "KEPT", "OUTSIDE"].map((name) => byName.get(name)?.kind),
+    ).toEqual(["view", "materialized-view", "external"]);
+  });
+
+  it("leaves out the keys of a schema with more than Snowflake shows, or that it may not ask for", async () => {
+    const wide = table("SALES", "WIDE", {
+      primaryKey: Array.from({ length: SHOWN_ROWS }, (_, index) => (index === 0 ? "ID" : `K${index}`)),
+    });
+    const cut = await listed(
+      await connect(await service({}, { ...CATALOG, schemas: ["SALES"], tables: [wide] })),
+    );
+    expect(cut[0]?.[0]?.columns[0]?.declaredPrimaryKey).toBe(false);
+    const refused = await service({
+      script: (submitted) =>
+        submitted.statement.startsWith("SHOW")
+          ? { refusal: { code: "003001", sqlState: "42501", message: "Insufficient privileges" } }
+          : catalogAnswer(CATALOG, submitted),
+    });
+    const pages = await listed(await connect(refused), { schemas: ["SALES"] });
+    expect(names(pages)).toHaveLength(5);
+  });
+
+  it("stops at Snowflake when it is stopped", async () => {
+    const started = await service({ script: () => NUMBERS(1, { runsFor: 60_000 }) });
+    const connection = await connect(started);
+    const controller = new AbortController();
+    const work = failure(listed(connection, { signal: controller.signal }));
+    await until(() => started.statements.length === 1);
+    controller.abort();
+    expect((await work).code).toBe("query-cancelled");
+    await until(() => started.statements[0]?.state === "cancelled");
+  });
+
+  it("offers the names a form asks for, without a warehouse", async () => {
+    const asked: string[] = [];
+    const started = await standIn({
+      script: ({ statement }) => {
+        asked.push(statement);
+        const rows: Cell[][] = ["INFORMATION_SCHEMA", "RAW", "SALES", "SALES_EU"].map((name) => [
+          "2026-01-01",
+          name,
+        ]);
+        return { columns: ["created_on", "name"].map((name) => ({ name, type: "TEXT" })), rows };
+      },
+    });
+    const { listChoices } = snowflakeDriver({ origin: started.origin });
+    const list = async (name: string, search: string, limit = 10) =>
+      listChoices?.({ ...SETTINGS, warehouse: "", role: "" }, context(), {
+        list: name,
+        search,
+        limit,
+        signal: new AbortController().signal,
+        heldSecret: () => undefined,
+      });
+    expect(await list("schemas", "sales")).toEqual({ choices: ["SALES", "SALES_EU"], more: 0 });
+    expect(await list("warehouses", "", 2)).toEqual({
+      choices: ["INFORMATION_SCHEMA", "RAW"],
+      more: 2,
+    });
+    await list("databases", "");
+    expect(asked).toEqual([
+      'SHOW TERSE SCHEMAS IN DATABASE "SHOP"',
+      "SHOW WAREHOUSES",
+      "SHOW TERSE DATABASES",
+    ]);
+    // The user's own role, and no warehouse that is not there.
+    const body = JSON.parse(started.requests[0]?.body ?? "");
+    expect(Object.keys(body).sort()).toEqual(["database", "parameters", "statement", "timeout"]);
+    await until(() => started.connections() === 0);
+  });
+});
