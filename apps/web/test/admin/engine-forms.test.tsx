@@ -8,7 +8,9 @@ import { FakeNovi, openApp } from "./harness.tsx";
 /**
  * Every engine's connection form, rendered by the one generic renderer and
  * filled in as a person would: each control found by its label, given a
- * value of its kind, and sent to the server's test exactly as typed.
+ * value of its kind, and sent to the server's test exactly as given. The
+ * renderer is the same for all, so only the made-up engine's form, which
+ * has every kind of control, is typed key by key; the others are pasted.
  */
 
 afterEach(() => {
@@ -87,25 +89,34 @@ function wantedValue(control: FormControl, all: FormControl[]): Json | undefined
   return dependent?.visibleWhen?.in[0];
 }
 
+type User = ReturnType<typeof userEvent.setup>;
+/** Puts `text` in a box: key by key, or pasted. */
+type Write = (user: User, box: HTMLElement, text: string) => Promise<void>;
+const typed: Write = (user, box, text) => user.type(box, text);
+const pasted: Write = async (user, box, text) => {
+  await user.click(box);
+  await user.paste(text);
+};
+
 /**
  * Fills one control as a person would and returns the value the form
  * should send for it.
  */
 async function fill(
-  user: ReturnType<typeof userEvent.setup>,
+  user: User,
   control: FormControl,
   all: FormControl[],
+  write: Write,
 ): Promise<Json> {
   switch (control.kind) {
     case "listed": {
       await user.click(screen.getByRole("combobox", { name: labelled(control.label) }));
       const name = `value-${control.key}`;
-      await user.type(
-        screen.getByRole("combobox", { name: "Search or type a name" }),
-        `${name}{Enter}`,
-      );
+      await write(user, screen.getByRole("combobox", { name: "Search or type a name" }), name);
+      await user.keyboard("{Enter}");
       if (!control.detailLabel) return name;
-      await user.type(
+      await write(
+        user,
         screen.getByRole("textbox", { name: `${control.detailLabel} · ${name}` }),
         "type",
       );
@@ -116,14 +127,14 @@ async function fill(
       const box = screen.getByLabelText(labelled(control.label));
       const text = control.multiline ? `line one ${control.key}\nline two` : `value-${control.key}`;
       await user.clear(box);
-      await user.type(box, text);
+      await write(user, box, text);
       return text;
     }
     case "number": {
       const box = screen.getByRole("spinbutton", { name: labelled(control.label) });
       const value = control.min ?? 3;
       await user.clear(box);
-      await user.type(box, String(value));
+      await write(user, box, String(value));
       return value;
     }
     case "toggle": {
@@ -159,7 +170,7 @@ const connectable = [...ENGINES, NEWCOMER].filter((each) => !each.synced?.manage
 describe.each(connectable.map((each) => [each.displayName, each] as const))(
   "the %s form",
   (_, engine) => {
-    it("is filled in by label, control by control, and tested as typed", async () => {
+    it("labels every control, its help under it, and is filled in by label and tested as given", async () => {
       const user = userEvent.setup();
       const api = new FakeNovi();
       api.engines = [...ENGINES, NEWCOMER];
@@ -175,6 +186,15 @@ describe.each(connectable.map((each) => [each.displayName, each] as const))(
       }
       for (const toggle of screen.queryAllByRole("button", { name: "Advanced options" })) {
         await user.click(toggle);
+      }
+      for (const section of engine.form.sections) {
+        if (section.title)
+          expect(screen.getByRole("heading", { name: section.title })).toBeTruthy();
+        if (section.description) expect(screen.getByText(section.description)).toBeTruthy();
+        for (const control of section.controls) {
+          if (control.visibleWhen || !control.help) continue;
+          expect(screen.getByText(control.help)).toBeTruthy();
+        }
       }
 
       const all = engine.form.sections.flatMap((section) => section.controls);
@@ -192,7 +212,12 @@ describe.each(connectable.map((each) => [each.displayName, each] as const))(
           expect(screen.queryByLabelText(labelled(control.label))).toBeNull();
           continue;
         }
-        expected[control.key] = await fill(user, control, all);
+        expected[control.key] = await fill(
+          user,
+          control,
+          all,
+          engine === NEWCOMER ? typed : pasted,
+        );
       }
 
       await user.click(screen.getByRole("button", { name: "Test connection" }));
@@ -202,26 +227,6 @@ describe.each(connectable.map((each) => [each.displayName, each] as const))(
         settings: expected,
       });
       expect(await screen.findByText("Engine 1.0")).toBeTruthy();
-    });
-
-    it("labels every control and puts its help under it", async () => {
-      const user = userEvent.setup();
-      const api = new FakeNovi();
-      api.engines = [...ENGINES, NEWCOMER];
-      openApp(`/admin/datasources/new?engine=${engine.id}`, api);
-      await screen.findByRole("textbox", { name: "Name" });
-      for (const toggle of screen.queryAllByRole("button", { name: "Advanced options" })) {
-        await user.click(toggle);
-      }
-      for (const section of engine.form.sections) {
-        if (section.title)
-          expect(screen.getByRole("heading", { name: section.title })).toBeTruthy();
-        if (section.description) expect(screen.getByText(section.description)).toBeTruthy();
-      }
-      for (const control of engine.form.sections.flatMap((section) => section.controls)) {
-        if (control.visibleWhen || !control.help) continue;
-        expect(screen.getByText(control.help)).toBeTruthy();
-      }
     });
   },
 );
