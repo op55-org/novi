@@ -115,6 +115,11 @@ describe("a tree's groups", () => {
       { column: "region", value: "North" },
       { column: "city", value: "Oslo" },
     ]);
+    // Around one group alone, a group still shows what those inside it add up to.
+    expect(clicked(drawing, SHOPS, at(drawing, "South / Rome"))).toEqual([
+      { column: "region", value: "South" },
+      { column: "city", value: "Rome" },
+    ]);
     expect(clicked(drawing, SHOPS, at(drawing, "(empty) / Rome / (empty)"))).toEqual([
       { column: "region", value: null },
       { column: "city", value: "Rome" },

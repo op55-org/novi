@@ -21,7 +21,7 @@ import {
 } from "../src/index.ts";
 import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
-import { isBranching } from "./branches.ts";
+import { isBranching, isInnermost } from "./branches.ts";
 import type { Rect } from "./drawn.ts";
 import { isEdged } from "./edges.ts";
 import type { ItemList } from "./omissions.ts";
@@ -1135,7 +1135,10 @@ function clickFault(
     return groupings.length === 0 ? "nothing" : `it selects ${others.length} rows more`;
   // A measure named is its one row's value; one shown alone is named.
   // Rows alike in every field it reads hold one value of each.
-  const single = item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
+  // A group around others shows what they add up to, however few they are.
+  const adds = isBranching(spec, info) && !item.positions.every((at) => isInnermost(info, at));
+  const single =
+    !adds && item.positions.length === 1 && (info.members ? rows.size === 1 : rows.size > 0);
   for (const value of clicked.filter(measured)) {
     if (!single || ![...rows].every((row) => selects(value, row, result))) {
       return `${written([value])} is no one row's value of it`;

@@ -355,7 +355,9 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
           dimensions: levels.map(({ name }) => name),
           measures: value ? [value.name] : [],
           // A group stands for the values that lead to it; the one that
-          // holds all of them, for nothing a filter could say.
+          // holds all of them, for nothing a filter could say. An innermost
+          // one of one row names its amount too; a group around others adds
+          // them up, and one row left of several is not what it holds.
           click: (target) => {
             const branch = branches[target.rows?.().positions[0] ?? target.row ?? -1];
             if (branch === undefined) return [];
@@ -368,7 +370,8 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
             const [only] = branch.rows;
             const own =
               value && result.data[result.columns.findIndex((one) => one.name === value.name)];
-            return value && own && only !== undefined && branch.rows.length === 1
+            const alone = branch.rows.length === 1 && branch.keys.length === levels.length;
+            return value && own && only !== undefined && alone
               ? [...values, fromValue(value, valueAt(own, only), result.timeZone)]
               : values;
           },

@@ -22,6 +22,10 @@ import { NONE, resultKey, tableKey } from "./prepared.ts";
 export const isBranching = (spec: Spec, info: MarkInfo): boolean =>
   spec.type === "point" && info.members !== undefined;
 
+/** Whether a group is of the innermost level: its row holds a value of every grouping. */
+export const isInnermost = ({ table, dimensions }: MarkInfo, row: number): boolean =>
+  dimensions.every((name) => (table.categories(name).codes[row] ?? -1) >= 0);
+
 interface Marked {
   spec: Spec;
   table: HercegTable;
