@@ -102,7 +102,10 @@ forEachEngine(
         for (const join of [false, true]) {
           const request = lookup(engine, "integer", "INTEGER", join);
           expect(request.text).toContain("COLLATE BINARY");
-          expect(request.text).toContain("NOVI_READ_NUMBER");
+          // The plain integer on the reference proves readability for
+          // both equal values. Keep the target free for an index lookup.
+          expect(request.text.match(/NOVI_READ_NUMBER/g)).toHaveLength(1);
+          expect(request.text).toContain('NOVI_READ_NUMBER(t0."ref")');
           expect(await labels(engine, request)).toEqual([[1, null]]);
         }
         await engine.raw("DROP TABLE refs", []);

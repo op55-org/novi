@@ -547,6 +547,8 @@ export interface Dialect extends RenderTarget {
     column: JoinColumn,
     settings: TimeSettings,
     side: "reference" | "target",
+    /** On the target only, the reference whose reading is also checked. */
+    reference?: JoinColumn,
   ) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;

@@ -39,11 +39,12 @@ export function storedPresence(
   value: Sql,
   field: JoinColumn,
   side: "reference" | "target",
+  reference?: JoinColumn,
 ): Sql | undefined {
   const storage = field.temporalStorage;
   const configured =
     storage === "iso-text" || storage === "epoch-ms" || storage === "epoch-seconds";
-  const check = dialect.keyPresent?.(value, field, settings, side);
+  const check = dialect.keyPresent?.(value, field, settings, side, reference);
   if (check || !configured) return check;
   const read = dialect.time.read(value, storage, {
     type: field.baseType === "date" ? "date" : "datetime",
@@ -86,7 +87,7 @@ export class Statement {
     let equal = this.equality(field, key, left, right, path);
     for (const check of [
       storedPresence(this.dialect, this.settings, left, field, "reference"),
-      storedPresence(this.dialect, this.settings, right, key, "target"),
+      storedPresence(this.dialect, this.settings, right, key, "target", field),
     ]) {
       if (check) equal = sql`((${equal}) AND ${check})`;
     }

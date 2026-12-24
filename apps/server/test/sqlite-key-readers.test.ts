@@ -124,16 +124,18 @@ it("matches only values the SQLite result reader shows, including a generated ke
  CREATE TABLE targets(id INTEGER PRIMARY KEY,n INTEGER COLLATE RTRIM, flag BOOLEAN,r REAL,t TEXT,stamp DATETIME,d DATE,g INTEGER);
  CREATE INDEX nbin ON targets(n COLLATE BINARY);
  INSERT INTO refs VALUES (1,'A','bad','A','not-a-date','bad','bad'),(2,x'41',2,x'41','2025-01-01','2025-01-01','2025-01-01'),(3,9e999,1,9e999,'2025-01-02','2025-01-02','2025-01-02'),(4,4,0,4,'2025-01-03','2025-01-03','2025-01-03'),(5,9007199254740993,7,42,'2025-01-04','2025-01-04','2025-01-04');
+ -- A no-break space keeps SQLite from storing only the numeric prefix.
+ INSERT INTO refs VALUES (6,CHAR(160)||'4'||CHAR(0)||'bad','Y'||CHAR(0)||'bad',CHAR(160)||'2'||CHAR(0)||'bad',NULL,NULL,NULL);
  INSERT INTO targets SELECT * FROM refs;
  CREATE VIEW v AS SELECT id,n,g FROM refs;`),
     );
-    const days = [null, ...[1, 2, 3, 4].map((day) => Date.UTC(2025, 0, day))];
-    const whole = [null, null, null, "4", "9007199254740993"];
+    const days = [null, ...[1, 2, 3, 4].map((day) => Date.UTC(2025, 0, day)), null];
+    const whole = [null, null, null, "4", "9007199254740993", null];
     const expected = {
       n: whole,
       g: whole,
-      r: [null, null, null, 4, 42],
-      flag: [null, true, true, false, true],
+      r: [null, null, null, 4, 42, null],
+      flag: [null, true, true, false, true, null],
       t: days,
       d: days,
       stamp: days,

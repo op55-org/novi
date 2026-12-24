@@ -1426,7 +1426,11 @@ between loads and compare the byte cap and the number of checks with
 and without a key.
 
 The compiler tests configured ISO and epoch readings with `time.read`
-and the result clock's limits. Use `keyPresent` when the engine needs
+and the result clock's limits. The target's `keyPresent` also receives
+the checked reference. A dialect can omit a redundant check only when
+its equality and the two readings prove the target is present. SQLite
+does this for plain integers, since numeric equality preserves finiteness
+and equal text has identical bytes. Use `keyPresent` when the engine needs
 a different test or can do it directly on the stored column. Reuse
 the limits and parsers in `RESULT_READERS`. For times, `readableCalendar` gives the first and
 last millisecond a zone can read. Check both columns unless stored equality alone

@@ -460,17 +460,24 @@ export const sqlite: Dialect = {
     },
   ],
   keyText: storedEquality,
-  keyPresent: (value, field, { sourceTimeZone: sourceZone, reportTimeZone: reportZone }) => {
+  keyPresent: (
+    value,
+    field,
+    { sourceTimeZone: sourceZone, reportTimeZone: reportZone },
+    side,
+    reference,
+  ) => {
     const base = field.baseType;
+    // SQLite passes a text to a JS function only up to its first NUL.
+    // A valid prefix is not evidence about the rest of the value.
+    const zero = param(0, "integer");
+    const whole = sql`INSTR(${value}, CHAR(${zero})) = ${zero}`;
     // Native outputs have no field storage. The driver hands them and
     // unconverted calendar days directly to the result reader.
     const day =
       field.temporalStorage === "date" || (base === "date" && field.temporalStorage == null);
     if (day || (base === "datetime" && field.temporalStorage === undefined)) {
-      // SQLite passes a text to a JS function only up to its first NUL.
-      // A valid prefix is not evidence about the rest of the value.
-      const zero = param(0, "integer");
-      const read = sql`(INSTR(${value}, CHAR(${zero})) = ${zero} AND NOVI_READ_TIME(${value}, ${param(day ? "date" : "source-local", "text")}, ${param(day ? reportZone : sourceZone, "zone")}) IS NOT NULL)`;
+      const read = sql`(${whole} AND NOVI_READ_TIME(${value}, ${param(day ? "date" : "source-local", "text")}, ${param(day ? reportZone : sourceZone, "zone")}) IS NOT NULL)`;
       // DATE emits a four-digit calendar day. A byte-identical day is
       // always readable. Leave the other spellings to the result reader.
       return day ? sql`(DATE(${value}) = +${value} COLLATE BINARY OR ${read})` : read;
@@ -488,11 +495,21 @@ export const sqlite: Dialect = {
       }
       return sql`${read.sql} IS NOT NULL`;
     }
-    if (base === "boolean") return sql`NOVI_READ_FLAG(${value}) IS NOT NULL`;
+    if (base === "boolean") return sql`(${whole} AND NOVI_READ_FLAG(${value}) IS NOT NULL)`;
+    // With affinity removed, equal numbers are either both finite or
+    // both non-finite. Equal texts have identical bytes. One plain integer
+    // reader therefore proves both values and keeps the target index bare.
+    if (
+      side === "target" &&
+      base === "integer" &&
+      reference?.baseType === base &&
+      !reference.temporalStorage
+    )
+      return;
     // Keep the common integer path inside SQLite. A declared type says
     // nothing about a particular row's storage class.
     if (base === "integer" || base === "float")
-      return sql`(TYPEOF(${value}) = ${param("integer", "text")} OR NOVI_READ_NUMBER(${value}) IS NOT NULL)`;
+      return sql`(TYPEOF(${value}) = ${param("integer", "text")} OR (${whole} AND NOVI_READ_NUMBER(${value}) IS NOT NULL))`;
   },
   keyEquality: (field, key, base) => {
     const equal = storedEquality(field, key);
