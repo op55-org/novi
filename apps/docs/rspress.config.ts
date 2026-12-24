@@ -24,7 +24,9 @@ export default defineConfig({
   sitemap: false,
   mediumZoom: false,
   // The generator writes this one in capitals.
-  i18nSource: { outlineTitle: { en: "On this page" } },
+  i18nSource: (words) => ({ ...words, outlineTitle: { en: "On this page" } }),
+  // Its cache does not know the base: a site built for one path would come out for the last one.
+  builderConfig: { performance: { buildCache: false } },
   themeConfig: {
     darkMode: "auto",
     lastUpdated: false,
