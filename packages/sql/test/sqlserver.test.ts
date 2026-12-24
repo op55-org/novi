@@ -164,6 +164,56 @@ describe("SQL Server's statements", () => {
     for (const table of tables) expect(table).toMatch(/^(?:[0-9a-f]{2}){1,8000}$/);
   });
 
+  it.each([
+    "it's",
+    "a]b",
+    "x -- the rest",
+    "/* x",
+    "'; DROP TABLE orders; --",
+    "a\u0000b",
+    "@p1",
+    "a\nGO\nb",
+  ])("hold no text of a value, whatever it holds: %j", (value) => {
+    const filters = [
+      call("=", [col("status"), lit(value)]),
+      call("in", [col("status"), lit(value), lit("other")]),
+      call("contains", [col("status"), lit(value)]),
+      call("=", [call("concat", [col("status"), lit(value)]), lit("x")]),
+    ];
+    const { text, params } = compiled("orders", [
+      {
+        filters,
+        custom: [{ name: "c", expr: call("replace", [col("status"), lit(value), lit("y")]) }],
+        fields: [{ type: "custom", name: "c" }],
+      },
+    ]);
+    // The value reaches the server as it is, and its characters nowhere else.
+    expect(params).toContain(value);
+    const plain = compiled("orders", [
+      {
+        filters: [
+          call("=", [col("status"), lit("v")]),
+          call("in", [col("status"), lit("v"), lit("other")]),
+          call("contains", [col("status"), lit("v")]),
+          call("=", [call("concat", [col("status"), lit("v")]), lit("x")]),
+        ],
+        custom: [{ name: "c", expr: call("replace", [col("status"), lit("v"), lit("y")]) }],
+        fields: [{ type: "custom", name: "c" }],
+      },
+    ]);
+    expect(text).toBe(plain.text);
+  });
+
+  it("quote every name, one of the most characters and one with a line break too", () => {
+    const names = ["a]b", "]", "x".repeat(128), "two\nlines", "SELECT", "it's", "[a]", "-- a", " "];
+    for (const name of names) {
+      const quoted = sqlserver.quoteIdentifier(name);
+      expect(quoted).toBe(`[${name.replaceAll("]", "]]")}]`);
+      // Read as T-SQL reads one: up to the first ] that is not doubled.
+      expect(/^\[((?:[^\]]|\]\])*)\]$/.exec(quoted)?.[1]?.replaceAll("]]", "]")).toBe(name);
+    }
+  });
+
   it("quote a name by doubling what would close it", () => {
     expect(sqlserver.quoteIdentifier("a]; DROP TABLE t; --")).toBe("[a]]; DROP TABLE t; --]");
     expect(() => sqlserver.quoteIdentifier("a\u0000b")).toThrow(/cannot be written/);
