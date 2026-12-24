@@ -612,10 +612,11 @@ statement is run to find out.
   it share a statement and its answer.
 - **A column's own range is known** only from a profile that read the whole
   table ([Sync](#sync)); someone given no profile takes the default.
-- A run holds all of this. A page may not: it reads the questions under the
-  one shown, but not the profile of a table only they read, nor what unit an
-  automatic grouping of theirs takes now. There the unit is a guess
-  (`isCertain`), and the page says none until the answer does.
+- A run holds all of this. A page may not: it reads the questions and the
+  tables under the one shown, but not a table the person may not see, nor
+  the unit an automatic grouping of a saved question takes now. There the
+  unit is a guess (`isCertain`), and the page says none until the answer
+  does.
 - Points are counted on the report's clock and week, as buckets are (R3). A
   date is never cut finer than a day, nor a column already in months finer
   than months. A period too long for a hundred years' points is by year.

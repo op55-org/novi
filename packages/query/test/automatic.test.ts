@@ -542,6 +542,18 @@ describe("a saved question's column", () => {
     ).toEqual(day);
   });
 
+  it("is cut no finer than the unit its question put it in", () => {
+    const months = call("time-bucket", [col("created_at")], { unit: "month" });
+    const byMonth = ordersQuery({ breakouts: [{ name: "at", expr: months }] });
+    const oneDay = between("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z", col("at"));
+    const again: StructuredQuery = {
+      ...byAutomatic({ filters: [oneDay] }, col("at")),
+      source: { type: "question", questionId: QUESTION },
+    };
+    const info = { query: byMonth, columns: columnsOf(byMonth, metadata) };
+    expect(known(again, { [QUESTION]: info })[0]).toBe("month");
+  });
+
   it("has no unit said where a question under it is not at hand, whose filters may hold it closer", () => {
     expect(known(on(QUESTION), { [QUESTION]: {} })).toEqual(unknown);
     const onDeeper = { [QUESTION]: { query: { ...ordersQuery(), source: on(DEEPER).source } } };

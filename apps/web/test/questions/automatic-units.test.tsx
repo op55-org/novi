@@ -144,12 +144,17 @@ describe("a question built on others", () => {
     stages: stages.length > 0 ? stages : [{}],
   });
   const count = { name: "count", expr: call("count", []) };
-  const resultColumns = outputColumns(resolve(ordersQuery(), metadata.provider));
+  const inMarch: StructuredQuery = { ...ordersQuery(), stages: [{ filters: [MARCH] }] };
 
-  /** An API of the questions named, whose runs know them and `known`, the table as the server has it. */
-  const saved = (questions: Record<string, StructuredQuery>, known: TableMetadata) => {
+  /** An API of these questions, whose columns are those of `ofQuery`, over `table`, the orders. */
+  const saved = (
+    questions: Record<string, StructuredQuery>,
+    ofQuery = ordersQuery(),
+    table = orders,
+  ) => {
     const api = new FakeQuestionApi();
-    api.tables = [known, customers];
+    api.tables = [table, customers];
+    const resultColumns = outputColumns(resolve(ofQuery, metadata.provider));
     for (const [id, query] of Object.entries(questions)) {
       api.questions.set(id, { ...savedQuestion(id, "Theirs", query), resultColumns });
     }
@@ -166,42 +171,37 @@ describe("a question built on others", () => {
     await user.click(within(adding).getByRole("option", { name: /^Created at/ }));
     return within(adding).getByRole("option", { name: /^Automatic/ });
   };
+  /** The orders, whose profile read them all and says they are March's. */
+  const marchOnly: TableMetadata = {
+    ...orders,
+    fields: orders.fields.map((field) => {
+      if (field.name !== "created_at" || !field.fingerprint) return field;
+      const [min, max] = [day("2026-03-01"), day("2026-03-31")];
+      return { ...field, fingerprint: { ...field.fingerprint, min, max, complete: true } };
+    }),
+  };
 
-  it("says the unit that fits what the questions under it hold, however far down", async () => {
-    const inMarch: StructuredQuery = { ...ordersQuery(), stages: [{ filters: [MARCH] }] };
-    const api = saved({ [MARCH_ORDERS]: inMarch, [THEIRS]: on(MARCH_ORDERS) }, orders);
-    open(api, on(THEIRS, { aggregations: [count] }));
+  it.each([
+    ["the questions under it hold", inMarch, orders],
+    ["the table under them holds", ordersQuery(), marchOnly],
+  ])("says the unit that fits what %s", async (_, deepest, table) => {
+    const questions = { [MARCH_ORDERS]: deepest, [THEIRS]: on(MARCH_ORDERS) };
+    open(saved(questions, ordersQuery(), table), on(THEIRS, { aggregations: [count] }));
     expect((await automaticRow(userEvent.setup())).textContent).toBe("AutomaticSuggestedDay");
   });
 
   it("says no unit in the editor until the answer does, where the page lacks what decides it", async () => {
-    // The table was read whole and goes on for March: its profile alone decides, and it is the
-    // saved question that reads the table.
-    const wholeMarch: TableMetadata = {
-      ...orders,
-      fields: orders.fields.map((field) =>
-        field.name === "created_at" && field.fingerprint
-          ? {
-              ...field,
-              fingerprint: {
-                ...field.fingerprint,
-                min: day("2026-03-01"),
-                max: day("2026-03-31"),
-                complete: true,
-              },
-            }
-          : field,
-      ),
-    };
-    const api = saved({ [THEIRS]: ordersQuery() }, wholeMarch);
+    // The saved question leaves its own unit to Novi: the page knows the one it last took, not
+    // the one it takes now, and nothing is cut finer than that.
+    const byAutomatic = over(MARCH);
+    const api = saved({ [THEIRS]: byAutomatic }, byAutomatic);
     open(api, on(THEIRS, { aggregations: [count] }));
     const user = userEvent.setup();
     const offered = await automaticRow(user);
-    // Not "Month", which it would guess.
     expect(offered.textContent).toBe("AutomaticSuggested");
     await user.click(offered);
     await user.click(
-      await screen.findByRole("button", { name: "Grouping: Created at: Automatic (Day)" }),
+      await screen.findByRole("button", { name: /^Grouping: .*Automatic \(Day\)$/ }),
     );
     const changing = await screen.findByRole("dialog", { name: "Grouping" });
     expect(within(changing).getByRole("option", { name: /^Automatic/ }).textContent).toBe(

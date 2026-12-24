@@ -85,9 +85,9 @@ export function fittingUnit(held: Held, known: KnownTimes, calendar: Calendar): 
 
 /**
  * Whether `fittingUnit` had at hand all that decides the unit. The server
- * always does. A page may not hold a question under the one it shows, or
- * the profile of a table only that one reads; the unit is then a guess,
- * which it never says.
+ * always does. A page may lack a table the person may not see, or the unit
+ * a saved question's own automatic grouping takes now; the unit is then a
+ * guess, which it never says.
  */
 export function isCertain(held: Held, known: KnownTimes): boolean {
   if (held.unread) return false;
