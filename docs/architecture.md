@@ -5272,7 +5272,10 @@ too, for scheduled reports, and titles a chart's items the same way.
 - **The first save from an agent's draft.** Opening the editor, choosing
   a name and collection, and leaving write nothing to the collection.
   The start dialog checks the name, description and collection with
-  the create contract, so the person can correct each field in place.
+  the create contract, so the person can correct each field in place. It
+  opens again from **Add**, **Name and collection**, until the first save,
+  and from a refusal of either; the previews then run against the
+  collection chosen there.
   Escape restores the name the editor showed when the field took focus.
   Save sends the whole document and its draft id to `POST /api/v1/dashboards`.
   The route checks the fields of a blank dashboard or a whole document
@@ -5304,10 +5307,17 @@ too, for scheduled reports, and titles a chart's items the same way.
   items, a collection's items, and the trash never list it; it is opened,
   run, and downloaded by id by whoever may see the dashboard, with their
   own data access. The document read lists those the person may see.
-  A question confirmed in the builder belongs to the draft immediately.
-  It returns to the tab where the person started it. Save waits for the
-  question to be placed. If its fields cannot be read, the editor keeps
-  the question for Retry, including across a reload.
+  A question belongs to the draft from the moment the person confirms it:
+  one built for the dashboard, saved questions chosen in **Add**, and one
+  chosen in place of a card's (`features/dashboards/placing.ts`). Each is
+  read with its fields first, so Save waits until it is on its card or the
+  person takes it back; one that cannot be read is kept with **Retry** and
+  **Leave it out**. Discard and leaving let go of it. What is placed is
+  checked against the tabs, cards, and filters as they are after the last
+  wait. A question built for the dashboard is the draft's own: it goes to
+  the tab the person started from, waits in the tab's store until its card
+  is drawn, and the address only marks the way back (`~built`), so it is
+  never read as a saved question.
   Discarding the dashboard's draft discards its changes to them. A
   dashboard in the trash says of each card that it cannot be edited.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
@@ -5409,16 +5419,37 @@ too, for scheduled reports, and titles a chart's items the same way.
   Every step of undo and redo is carried over the same way, so
   undo takes back only the person's own steps. Changes made while a save
   is on its way are carried onto what was saved and stay unsaved; "Saved"
-  is said when nothing is left to save. Building a new question from the
+  is said when nothing is left to save. A refused save is said at the
+  part it names: a filter's setting, the name, a card or a question of the
+  dashboard's own by its name with the way to it, or where a first save
+  puts it (`features/dashboards/refusals.ts` reads the answer's
+  `details`). What is on screen can always be saved again once it is
+  mended: an unfinished field is kept as it was typed and checked when it
+  is sent. Building a new question from the
   editor keeps the draft in the app's memory and in the browser's session
   storage (so a reload finds it), and the page is left only once it is
   kept; held in memory alone, the question page says so, and asks before
-  the tab unloads. "Add to dashboard" on the question page saves nothing: the
+  the tab unloads. What is kept is read under the contract a dashboard is
+  read under, not the one a save is held to, so a dashboard that a save
+  would refuse as it is stored can be taken along and mended. "Add to
+  dashboard" on the question page saves nothing: the
   question goes into the draft on a new card, as the dashboard's own, and
   "Edit question" on such a card brings it back the same way with "Apply
   to dashboard", its cards keeping the wires that still fit it. Coming back after someone else saved puts the draft on their
   save by the same merge, which says the same of what it replaced. What
   is kept belongs to the session, and is forgotten when it ends.
+
+  | Kept in the tab | Until |
+  | --- | --- |
+  | The draft, while a question is built for it | An hour after the question page was left |
+  | A question built for it | Its card is on the dashboard, or the person leaves it out, discards, or leaves |
+  | The draft as a save sent it | Its page has the answer: made, or refused for certain. An end that does not say which (a lost connection) keeps it |
+  | The draft of a save someone else got ahead of | The person chooses |
+  | The draft of a session that ended unasked | The person signs in again |
+
+  After a reload, a save can be tried again with what the browser kept,
+  and for as long as it kept it: with session storage full or refused, the
+  draft is in memory alone and a reload loses it.
 - **What is not saved yet.** While editing, every card runs as the draft
   holds it: the dashboard's run route takes the draft (its filters, and
   each card's question, or the draft's query of a question of the
@@ -5450,17 +5481,34 @@ too, for scheduled reports, and titles a chart's items the same way.
   its question, so no answer tells how a card someone may not see is
   wired. A card the draft holds as saved keeps its saved answer when
   editing begins.
-- **Choosing filter values.** The filter bar, the default picker and
+- **What a filter can ask.** One table says which comparisons each kind of
+  filter makes and how many values each takes
+  (`PARAMETER_COMPARISONS` in `packages/core/src/parameter-input.ts`,
+  below the query library because a save's contract reads it). The query
+  library answers from it for everything above (`parameterValuesFor`):
+  the settings offer those comparisons, the control takes that many
+  values, the words on the filter and in a subscription's message say the
+  comparison ("Not Yes", "At least 10"), and the condition asks for it. A save refuses anything else at the setting to
+  change, a run at the filter. A value is read one way too
+  (`readParameterValue`), from a control, the address, a default, or a
+  run's request, for the builder's condition and a SQL variable alike. A
+  number is its digits, up to 38 of them, and never passes through a
+  JavaScript number, so `9.007199254740993e15` asks for
+  `9007199254740993`. A default that is not edited stays as it was given.
+- **Choosing filter values.** The filter bar, the default picker, and
   subscription settings use the same choices. A fixed list offers only
-  its options, with their labels, without a request. It restricts the
-  choices and keeps the filter's kind. Each end of a between filter is
-  chosen separately. A date range names a whole period, a yes or no
-  choice is a boolean, and numbers compare by their exact digits, so
-  `1.00` and `1` are the same choice. Typed and listed values follow
-  the same rules in the query library, including in the address and the
-  words on the filter. A choice the filter cannot read is refused on
-  save. A default outside the list stays visible for the editor to clear
-  or replace before saving.
+  its options, with their labels, without a request, and keeps the
+  filter's kind. Each end of a between filter is chosen separately. A date
+  range names a whole period, a yes or no choice is a boolean, and
+  numbers compare by their exact digits, so `1.00` and `1` are the same
+  choice; two options that are the same choice are refused on save, as is
+  one the filter cannot read. The list restricts what the page offers and
+  what a click or a brush on a chart sets: a value it does not hold opens
+  the click's other choices, with no filter among them. It does not
+  restrict the address or a request to the server, which take any value of
+  the filter's kind: a list is a convenience, never a rule on who may see
+  what (that is a row policy). A default outside the list stays visible
+  for the editor to clear or replace before saving.
   A free-form filter requests no list. A filter with `targets` uses the
   dashboard's values route with the other filters' values. For a filter
   added or changed in the editor, including changes to its wiring or a
@@ -6326,12 +6374,15 @@ may hold rows and the person may write SQL) under `data`.
   `publish_draft`, or its person's save from its link
   (`agents/drafts.ts`, `finishDraft`). It is saved once. A done draft is
   listed no more, opens no more, and counts toward no bound.
-  - For a request the contract accepts that names a draft still known
-    to Novi, the page save and `publish_draft` both lock the draft in the
-    save's transaction before locking or writing content. The second waits for
-    the first. A refusal in preparation, such as a stale revision or an
-    id already in use, is returned only after the same draft decision.
-    A failed transaction leaves the draft open.
+  - A page save and a `publish_draft` that reach the decision to write
+    lock the draft in the save's transaction, before locking or writing
+    content, so of two at once the second waits for the first. Some end
+    before that: a request its contract refuses, a document the shared
+    check refuses, and a publish of a draft already done, which is
+    answered from what was saved. A refusal found while preparing a save
+    that names a draft Novi knows, such as a stale revision or an id
+    already in use, is returned only after the same draft decision. A
+    failed transaction leaves the draft open.
   - Publishing a done draft again answers with what was saved where the
     token may see that now (its collection limits included), and
     otherwise says only who saved it, the token or its person
@@ -6840,11 +6891,27 @@ Every response carries one (`apps/server/src/http/security.ts`).
   a time as the list scrolls or is searched, and every membership through
   one module (`features/admin/people/memberships.ts`), which tells an
   administrator's from a sign-in provider's.
-- Saves use one module (`app/saving.tsx`). They run one at a time for
-  each thing they change, each with its own answer. A save checks that
-  its screen is still open before sending, including on reconnect and
-  when its turn comes. Leaving drops unsent changes. A write already
-  sent may still finish. When someone else saved first, the person
+- Saves go through the hooks of one module (`app/saving.tsx`), or, for
+  the data model's, a store of their own (below). They run one at a time
+  for each thing they change, each with its own answer.
+  - What a save acts on, ids and fields alike, is held from when the person
+    acted. A save paused offline (`useSaveMutation`, over TanStack Query)
+    sends that when the connection is back, whatever the screen holds by
+    then.
+  - A save belongs to the thing it changes, which its caller names
+    (`target`), and ends when that leaves the screen, whether the screen
+    goes or shows another thing in its place. Not sent by then, it never
+    is, on reconnecting or when its turn comes. Sent, it may still finish:
+    its answer does nothing where the person went but have what the app
+    holds read again. The pages of one data source, person, group, and
+    sign-in provider start anew for another (`remountDeps` in
+    `app/router.tsx`).
+  - Leaving a page with changes asks first, in one dialog
+    (`LeaveDialog`): what will be lost, or, with a save on its way, that it
+    may still finish.
+  - A toast's action that needs the screen it was offered on, such as Undo
+    of a change to the data model, goes when that screen does (`until`).
+  When someone else saved first, the person
   chooses whose changes stay: in a dialog over the page, or, for what is
   saved from a dialog, in that dialog's place (`SavingDialog`), so one
   frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed
@@ -6870,13 +6937,14 @@ Every response carries one (`apps/server/src/http/security.ts`).
   the table shown: a table's or field's changes go one at a time in
   order, each answer sets only the properties its change set, and a
   change that failed keeps its value and Retry until it is saved or given
-  up; leaving the source's data model with one asks first.
+  up; leaving the source's data model with one asks first, and ends the
+  undo offered for what was saved.
 - The dashboard editor's grid (`react-grid-layout`, behind
   `features/dashboards/grid`) loads when Edit is pointed at or focused.
 - A dashboard's filters are in its address, under each filter's slug:
   absent is the default, empty is cleared, and a date range is written
   `last-30-day` or `2026-01-01~2026-01-31`. The page's own keys (`~tab`,
-  `~refresh`, `~add`, `~expand`) begin with `~`, which a slug
+  `~refresh`, `~add`, `~built`, `~expand`) begin with `~`, which a slug
   (`[a-z0-9_-]`) never holds, so they never meet a filter whatever it is
   called; an older address's `tab` and `refresh` are read where no filter
   has that slug, and no new filter is given one. An expanded card that

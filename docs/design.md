@@ -188,7 +188,8 @@ stairs, and Novi turns a cell of a table into a point.
   toasts sit under a dialog's overlay, and never cover a control: at the
   bottom of the window where that is clear, otherwise in the lowest band
   that holds no control (nor a bar marked `data-toast-clear`), at any size
-  and zoom. A toast never says what the page itself shows (no welcome on
+  and zoom. An action that needs the screen it was offered on goes when
+  the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
@@ -331,7 +332,12 @@ A question is shown, and edited, as a sentence of parts:
   the list (a click, or Enter on the one the keyboard is on), what is
   checked stays checked across searches, and one "Add 3" places them in
   the order they were checked, as one step of Undo. Replacing a card's
-  question takes the one clicked.
+  question takes the one clicked. Until they are on the dashboard, Save
+  waits and a line above the cards says so; one that could not be added
+  is named there, with Retry and "Leave it out".
+- **A refused save** is said where it is mended: at the filter's setting
+  or the name, and otherwise in a line above the cards that names the card
+  or question, says why, and leads there.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
