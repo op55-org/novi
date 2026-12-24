@@ -1,7 +1,12 @@
+import { execFile } from "node:child_process";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { createServer } from "node:https";
 import { type AddressInfo, createServer as createSocketServer, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { TLSSocket } from "node:tls";
+import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -273,6 +278,36 @@ describe("an answer read as it arrives", () => {
     expect(await problem(open({ ca: undefined }))).toBe("unreachable");
     expect((await open()).status).toBe(200);
   });
+
+  it("trusts what the server's operator added to Node's authorities, whatever is given beside", async () => {
+    answer = (_request, response) => response.end();
+    const other = testCertificate(["IP:127.0.0.1"]);
+    const folder = await mkdtemp(join(tmpdir(), "novi-authorities-"));
+    /** What a process of its own gets of the storage, given `ca`, where `extra` is in the operator's file. */
+    const opened = async (ca: string, extra?: string) => {
+      const file = join(folder, "extra.pem");
+      if (extra !== undefined) await writeFile(file, extra);
+      const { NODE_EXTRA_CA_CERTS: _, ...env } = process.env;
+      return new Promise<string>((resolve, reject) => {
+        const child = execFile(
+          process.execPath,
+          [fileURLToPath(new URL("./support/outbound-child.ts", import.meta.url))],
+          { env: { ...env, ...(extra === undefined ? {} : { NODE_EXTRA_CA_CERTS: file }) } },
+          (error, said) => (error === null ? resolve(said.trim()) : reject(error)),
+        );
+        child.stdin?.end(JSON.stringify({ url: `https://127.0.0.1:${port}/`, ca }));
+      });
+    };
+    try {
+      expect(await opened(other.cert, certificate.cert)).toBe("200");
+      // The authority given is trusted beside the file's.
+      expect(await opened(certificate.cert, other.cert)).toBe("200");
+      // Neither knows this one.
+      expect(await opened(other.cert)).toBe("unreachable");
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  }, 30_000);
 });
 
 it("shows nothing of a link in an error, however it fails", async () => {

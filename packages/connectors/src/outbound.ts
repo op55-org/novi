@@ -2,10 +2,10 @@ import { type ClientRequest, request as httpRequest, type IncomingMessage } from
 import { request as httpsRequest } from "node:https";
 import { createConnection, type LookupFunction, type Socket } from "node:net";
 import { type Readable, Transform } from "node:stream";
-import { rootCertificates } from "node:tls";
 import { createGunzip } from "node:zlib";
 import { isNoviError } from "@novi/core";
 import { formatAddress, parseAddress, unwrapAddress } from "./addresses.ts";
+import { trustedBeside } from "./authorities.ts";
 import type { ConnectContext } from "./types.ts";
 
 /**
@@ -378,7 +378,7 @@ export interface OutboundOpen extends Pick<OutboundSend, "method" | "headers" | 
   signal: AbortSignal;
   /** The most bytes of the answer that are handed over. */
   maxBytes: number;
-  /** An authority to trust beside those Node trusts (PEM), for a proxy that inspects encrypted traffic. */
+  /** An authority to trust beside the usual ones (PEM, `trustedBeside`), for a proxy that inspects encrypted traffic. */
   ca?: string | undefined;
 }
 
@@ -497,7 +497,7 @@ function headOf(incoming: IncomingMessage): Omit<OutboundAnswer, "body"> {
  * Sends a request to the address that was checked for it. `answered` is
  * given the answer once it begins; `fail` says why there is none: a
  * redirect, which is not followed, or a connection that failed, which may
- * be after the answer began. `ca`: an authority to trust beside Node's own.
+ * be after the answer began. `ca`: an authority to trust beside the usual ones.
  */
 function launch(
   target: OutboundTarget,
@@ -529,7 +529,7 @@ function launch(
       lookup,
       // No agent: each request connects anew to the address checked for it.
       agent: false,
-      ...(ca === undefined ? {} : { ca: [...rootCertificates, ca] }),
+      ...(ca === undefined ? {} : { ca: trustedBeside(ca) }),
     },
     (incoming: IncomingMessage) => {
       const status = incoming.statusCode ?? 0;
