@@ -958,6 +958,14 @@ describe("the queries of a pivot", () => {
       expect(resolved.diagnostics).toEqual([]);
       const types = new Map(outputColumns(resolved).map((c) => [c.name, c.baseType]));
       expect([types.get("__c0_0"), types.get("__c0_1")]).toEqual(["string", "boolean"]);
+      // Several texts are told apart by their bytes: a collation can find them equal.
+      const least = built.query.stages
+        .flatMap((stage) => stage.aggregations ?? [])
+        .find(({ name }) => name === "__lo0");
+      const word = col("__v0");
+      expect(least?.expr).toEqual(
+        call("min", [textBytes === "own" ? word : call(PLACE_BYTES, [word])]),
+      );
       // Only text a collation may order otherwise is put in the order of its bytes.
       const bytes = textBytes === "own" ? {} : { bytes: true };
       expect(built.keys).toEqual([

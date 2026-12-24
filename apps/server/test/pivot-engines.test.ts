@@ -446,11 +446,13 @@ for (const engine of Object.keys(STORES)) {
       const before: Cell[][] = [
         ["A", "East", 1],
         ["B", "West", 2],
+        ["C", "West", 4],
       ];
       await store.write("changing", before);
       const { page } = await reading(engine, "changing", totalled);
       const first = await page(null, 0, 1);
-      expect(first.grandTotal).toEqual([3]);
+      expect(first.grandTotal).toEqual([7]);
+      // West has room for two records, and the answer none for B's second beside C's.
       await store.write("changing", [...before, ["B", "West", 2]]);
       await expect(page(first.snapshot, 1, 1)).rejects.toMatchObject({ code: "snapshot-expired" });
       await store.write("changing", before);
@@ -458,6 +460,7 @@ for (const engine of Object.keys(STORES)) {
       await store.write("changing", [
         ["A", "East", 1],
         ["B", "West", 50],
+        ["C", "West", 4],
       ]);
       const next = await page(again.snapshot, 1, 1);
       expect(next.rows).toMatchObject([{ key: ["B"], cells: [null, [50]] }]);

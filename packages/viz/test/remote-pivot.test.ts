@@ -770,9 +770,10 @@ describe("the records a pivot's opening counted", () => {
 
   it.each([
     [
+      // Under East there is room for it: C's record is counted there too.
       "more records than the other groups leave room for",
-      [record("A", "East"), record("B", "West", 2)],
-      [record("A", "East"), record("B", "West", 2), record("B", "West", 2)],
+      [record("A", "East"), record("B", "East", 2), record("C", "East")],
+      [record("A", "East"), record("B", "East", 2), record("B", "East", 2), record("C", "East")],
     ],
     [
       "more records under a heading than it had in all",
