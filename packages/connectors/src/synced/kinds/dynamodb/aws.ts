@@ -163,7 +163,7 @@ function queryOf(query: SdkRequest["query"]): string {
  * allowance, and its internal error (a `500`) is its being busy. Both are
  * sent again after a wait, as documented.
  */
-export function dynamoWaitFor(answer: ServiceResponse): "allowance" | "busy" | null {
+function dynamoWaitFor(answer: ServiceResponse): "allowance" | "busy" | null {
   if (answer.status !== 400 && answer.status !== 500) return null;
   const type = errorType(answer);
   if (
@@ -195,7 +195,7 @@ function errorType(answer: ServiceResponse): string {
  * signed it, sent to the address it names, and the answer handed back as
  * bytes. `fallback` stops a request whose call gave no signal.
  */
-export function serviceHandler(
+function serviceHandler(
   context: SyncedContext,
   fallback: AbortSignal,
   options: { maxBytes: number; waitFor?: (answer: ServiceResponse) => "allowance" | "busy" | null },

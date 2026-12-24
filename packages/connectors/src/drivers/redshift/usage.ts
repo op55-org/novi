@@ -16,7 +16,7 @@ import type { RunRead } from "../../types.ts";
 const ENDED = new Set(["success", "failed", "canceled"]);
 
 /** The statement labelled `$1`: its status, and the rows its table scans read. */
-export const RECORDED_READ = `
+const RECORDED_READ = `
 SELECT TRIM(h.status) AS status,
        SUM(CASE WHEN TRIM(d.step_name) = 'scan' AND COALESCE(d.table_id, 0) > 0
                 THEN d.input_rows ELSE 0 END) AS rows_read

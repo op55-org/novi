@@ -148,7 +148,7 @@ function typeOf(edm: string): SyncedType {
 }
 
 /** A name for the copy from words people read: `Risk Opportunity` is `risk_opportunity`. */
-export function columnName(words: string): string {
+function columnName(words: string): string {
   const name = words
     .normalize("NFKD")
     .replace(/[̀-ͯ]/g, "")
@@ -176,11 +176,11 @@ export interface TableSource {
 }
 
 /** A day (`YYYY-MM-DD`) from an instant as Analytics writes it, in the organization's time zone. */
-export const dayOf = (value: unknown): SyncedValue =>
+const dayOf = (value: unknown): SyncedValue =>
   typeof value === "string" && /^\d{4}-\d{2}-\d{2}/.test(value) ? value.slice(0, 10) : null;
 
 /** A day (`YYYY-MM-DD`) from a date key (`20261210`). */
-export const dayOfKey = (value: unknown): SyncedValue => {
+const dayOfKey = (value: unknown): SyncedValue => {
   const text = String(value ?? "");
   return /^\d{8}$/.test(text)
     ? `${text.slice(0, 4)}-${text.slice(4, 6)}-${text.slice(6, 8)}`

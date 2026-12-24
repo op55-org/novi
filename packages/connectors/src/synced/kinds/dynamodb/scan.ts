@@ -38,9 +38,9 @@ interface ScanPlace {
 }
 
 /** The most segments a table is read in at once. */
-export const MAX_SEGMENTS = 8;
+const MAX_SEGMENTS = 8;
 /** The most items Novi asks for in one page. */
-export const MAX_PAGE_ITEMS = 5_000;
+const MAX_PAGE_ITEMS = 5_000;
 /** The fewest items Novi asks for in one page. */
 const MIN_PAGE_ITEMS = 10;
 /** Bytes an eventually consistent read unit reads in a scan. */

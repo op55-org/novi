@@ -63,7 +63,7 @@ export function redshiftTypeParser(oid: number): (value: string) => unknown {
  * read one row a round trip, and what the client holds is bounded by the
  * run's budget whatever a size says.
  */
-export function redshiftValueBytes(oid: number, modifier: number): number {
+function redshiftValueBytes(oid: number, modifier: number): number {
   const own = OWN[oid];
   if (own !== undefined) return own.bytes;
   switch (oid) {

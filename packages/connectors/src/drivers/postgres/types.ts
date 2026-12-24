@@ -90,7 +90,7 @@ function bytes(value: string): { byteLength: number } {
  * double is a different number, so a filter by the value shown would find
  * nothing.
  */
-export const float32 = (value: string): number => Math.fround(Number(value));
+const float32 = (value: string): number => Math.fround(Number(value));
 
 export function postgresTypeParser(oid: number): (value: string) => unknown {
   switch (oid) {
