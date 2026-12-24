@@ -15,6 +15,7 @@ import {
   lit,
   questionRoutes,
   ROOT_COLLECTION_ID,
+  resultRows,
   runRoutes,
   type StructuredQuery,
   signInProviderRoutes,
@@ -36,9 +37,10 @@ import { listedTables } from "./support/tables.ts";
  * A build of Novi with one part of each kind of its own
  * (`support/own-build/`), written with nothing but what Novi's packages
  * export, started as whoever runs it would (`node main.ts`) and used over
- * HTTP: its engine answers a question that calls its functions, its chart
- * is drawn in a report its channel delivers, its tools are listed and
- * called over `/mcp`, and its provider signs someone in.
+ * HTTP: its engine answers a question that calls its functions, its synced
+ * source is copied and read, its chart is drawn in a report its channel
+ * delivers, its tools are listed and called over `/mcp`, and its provider
+ * signs someone in.
  */
 
 const BUILD = fileURLToPath(new URL("./support/own-build/", import.meta.url));
@@ -200,6 +202,7 @@ describe("a build of Novi with parts of its own", () => {
     expect(engines.map((engine) => engine.id)).toEqual([
       ...builtinEngines().map((engine) => engine.driver.id),
       "till",
+      "ledger",
     ]);
     const { functions } = await admin.ok(datasourceRoutes.get, { params: { id: source } });
     expect(functions).toEqual(expect.arrayContaining(["cube", "position", "sum"]));
@@ -211,6 +214,32 @@ describe("a build of Novi with parts of its own", () => {
     expect(rows).toEqual([
       ["North", 9],
       ["South", 27],
+    ]);
+  });
+
+  it("copies its synced source, and answers from the copy", async () => {
+    const { id } = await admin.ok(datasourceRoutes.create, {
+      body: {
+        name: "Ledger",
+        engine: "ledger",
+        settings: { book: "2026", key: "the ledger's own key" },
+        access: "none",
+      },
+    });
+    const synced = async () => (await admin.ok(datasourceRoutes.get, { params: { id } })).copy;
+    await vi.waitFor(async () => expect((await synced())?.lastRun?.outcome).toBe("published"), {
+      timeout: 60_000,
+      interval: 250,
+    });
+    const text = "SELECT account, amount FROM entries ORDER BY id";
+    const result = await runResult(admin, runRoutes.adHoc, {
+      body: {
+        query: { type: "native", version: 1, language: "sql", datasourceId: id, text, tags: [] },
+      },
+    });
+    expect(resultRows(result)).toEqual([
+      { account: "Rent", amount: 1200 },
+      { account: "Coffee", amount: 4.5 },
     ]);
   });
 
@@ -352,13 +381,25 @@ describe("a module of visualizations", () => {
   });
 });
 
-describe("the guide to a build of one's own", () => {
-  it("shows code the build holds, as it is written there", async () => {
+/**
+ * The guide's code is code the tests run, word for word, or its examples
+ * would drift from what they show. (Two sections are held by tests of their
+ * own: "Adding a data source engine" by `packages/connectors`' `guide.test.ts`,
+ * and "Adding a chart type" by the web app's.)
+ */
+describe("the guide to extending Novi", () => {
+  it("takes its code from the files named over it", async () => {
     const root = fileURLToPath(new URL("../../../", import.meta.url));
     const guide = await readFile(`${root}docs/extending.md`, "utf8");
-    const held = [...guide.matchAll(/<!-- held by (\S*own-build\S*) -->\n```ts\n([\s\S]*?)```/g)];
-    expect(held.length).toBeGreaterThan(1);
-    for (const [, path, code = ""] of held) {
+    const blocks = guide
+      .split(/\n(?=## )/)
+      .filter((section) => !/^## Adding a (chart type|data source engine)\n/.test(section))
+      .flatMap((section) => [
+        ...section.matchAll(/(?:<!-- held by (\S+) -->\n)?```tsx?\n([\s\S]*?)```/g),
+      ]);
+    expect(blocks.length).toBeGreaterThan(5);
+    for (const [, path, code = ""] of blocks) {
+      if (path === undefined) throw new Error(`No file is named over:\n${code}`);
       expect(await readFile(`${root}${path}`, "utf8"), path).toContain(code);
     }
   });
