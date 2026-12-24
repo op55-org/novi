@@ -125,20 +125,27 @@ it("prints notices outside the picture and aligns numeric cells", async () => {
   ).toContain("text-align:right");
 });
 
-it("keeps XML controls and apparent markup in a category out of the drawing", async () => {
+/** The bar chart's example with every category replaced by `label` and its row's number. */
+const barLabelled = async (label: string): Promise<ResultSet> => {
   const example = await registry
     .list()
     .find((d) => d.id === "bar")
     ?.example?.();
   if (!example) throw new Error();
-  const title = 'control \u0000\u0008 </text><image href="/tmp/report.png"/> online = 1';
-  const changed = {
+  return {
     ...example.result,
     data: [
-      Array.from({ length: example.result.rowCount }, (_, i) => `${title} ${i}`),
+      Array.from({ length: example.result.rowCount }, (_, i) => `${label} ${i}`),
       ...example.result.data.slice(1),
     ],
   };
+};
+
+it("keeps XML controls and apparent markup in a category out of the drawing", async () => {
+  const markup = '</text><image href="/tmp/report.png"/> online = 1';
+  const title = `control \u0000\u0008 ${markup}`;
+  // No NUL in the categories: a NUL is shown as a symbol the drawing's fonts lack.
+  const changed = await barLabelled(`control \u0008 ${markup}`);
   const part = await answerPart(title, changed, { type: "bar", settings: {} });
   expect(part.file?.content.length).toBeGreaterThan(1000);
   expect(part.html).not.toContain("<image");
@@ -155,6 +162,16 @@ it("keeps XML controls and apparent markup in a category out of the drawing", as
   } finally {
     await other.close();
   }
+});
+
+it("sends a chart whose categories hold a NUL as rows that show it", async () => {
+  const changed = await barLabelled('nul \u0000 </text><image href="/tmp/report.png"/> online');
+  const part = await answerPart("Categories with a NUL", changed, { type: "bar", settings: {} });
+  expect(part.file).toBeUndefined();
+  expect(part.html).toContain("<table");
+  expect(part.html).toContain("nul \u2400 ");
+  expect(part.html).not.toContain("<image");
+  expect(part.html).not.toContain("\u0000");
 });
 
 it("keeps controls out of message fields, alternative text and cells", () => {
