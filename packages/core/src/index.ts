@@ -2,6 +2,7 @@ export * from "./access.ts";
 export * from "./agent-tools.ts";
 export * from "./agents.ts";
 export * from "./api/index.ts";
+export * from "./app-addresses.ts";
 export * from "./bins.ts";
 export * from "./combined.ts";
 export * from "./duckdb-keys.ts";
