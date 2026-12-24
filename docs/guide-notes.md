@@ -470,15 +470,9 @@ sampled yet is sampled after the next sync, if sampling is on.
 
 - A **provider** is a service people already sign in with at work (Okta,
   Microsoft Entra ID, Google, Keycloak, Auth0) that Novi lets them use.
-  Novi speaks **OpenID Connect** and **SAML** with it. Setting one up
-  starts at the provider: register Novi there with what the page shows
-  first (the **callback address**; for SAML the **assertion consumer
-  service address** and the **entity ID**), and enter what it gives back
+  Setting one up starts at the provider: register Novi there with the
+  **callback address** the page shows first, and enter what it gives back
   ([Running Novi](running.md#single-sign-on) has each provider's steps).
-- A SAML provider's settings are read from its **metadata**, at an address
-  or pasted, or entered by hand. What was read is then in the form. Novi
-  does not read it again by itself: when the provider's certificate
-  changes, add the new one beside the old.
 - **Check** reads what the provider publishes about itself and says what
   is wrong; it does not sign anyone in.
 - The **client secret** is never shown again once saved. Leave it alone to
@@ -495,8 +489,8 @@ sampled yet is sampled after the next sync, if sampling is on.
   yet. Without it, such a sign-in is refused, so that an address alone
   never opens someone's account. Use it to move people who were invited
   or began with passwords.
-- **Require a claim**: only people whose token, or whose SAML attributes,
-  hold that value sign in through the provider, at every sign-in.
+- **Require a claim**: only people whose token holds that value sign in
+  through the provider, at every sign-in.
 - **Groups from claims** put people in a group when a claim holds a value
   (a `groups` claim listing `sales`). Groups a provider gives are set again
   at every sign-in through it and cannot be removed on the person's page;
