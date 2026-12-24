@@ -125,18 +125,37 @@ export function numberOptions(
   return format as Intl.NumberFormatOptions;
 }
 
+/** What `make` made for each key, made once: an `Intl` format costs far more to make than to use. */
+function kept<T>(make: (key: string) => T): (key: string) => T {
+  const made = new Map<string, T>();
+  return (key) => {
+    let one = made.get(key);
+    if (one === undefined) {
+      one = make(key);
+      made.set(key, one);
+    }
+    return one;
+  };
+}
+
+/** The number format of a locale and its options, as JSON. */
+const numbers = kept((key) => {
+  const [locale, options] = JSON.parse(key) as [string, Intl.NumberFormatOptions];
+  return new Intl.NumberFormat(locale, options);
+});
+
 /** A number in a declared format, as `Intl` writes it. */
 export function writeNumber(
   value: number,
   format: Record<string, Json> | undefined,
   locale = "en-US",
 ) {
-  return new Intl.NumberFormat(locale, numberOptions(format, value)).format(value);
+  return numbers(JSON.stringify([locale, numberOptions(format, value)])).format(value);
 }
 
-/** The parts of an instant on a clock: its year, month, day, hour, minute, and short month name. */
-function clockParts(epochMs: number, timeZone: string) {
-  const parts = new Intl.DateTimeFormat("en-US", {
+/** A time zone's clock: every part of an instant but the month's name, and that name. */
+const clocks = kept((timeZone) => ({
+  parts: new Intl.DateTimeFormat("en-US", {
     timeZone,
     year: "numeric",
     month: "numeric",
@@ -144,13 +163,18 @@ function clockParts(epochMs: number, timeZone: string) {
     hour: "numeric",
     minute: "numeric",
     hourCycle: "h23",
-  }).formatToParts(new Date(epochMs));
+  }),
+  month: new Intl.DateTimeFormat("en-US", { timeZone, month: "short" }),
+}));
+
+/** The parts of an instant on a clock: its year, month, day, hour, minute, and short month name. */
+function clockParts(epochMs: number, timeZone: string) {
+  const clock = clocks(timeZone);
+  const parts = clock.parts.formatToParts(new Date(epochMs));
   const part = (type: string) =>
     Number(parts.find((one) => one.type === type)?.value ?? Number.NaN);
   const month = part("month");
-  const name = new Intl.DateTimeFormat("en-US", { timeZone, month: "short" }).format(
-    new Date(epochMs),
-  );
+  const name = clock.month.format(new Date(epochMs));
   return {
     year: part("year"),
     month,
