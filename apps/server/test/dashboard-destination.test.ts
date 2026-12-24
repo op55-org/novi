@@ -154,10 +154,19 @@ for (const engine of hasPostgres ? ["pglite", "postgres"] : ["pglite"]) {
         expect(changed).toBe(true);
         expect(result).toMatchObject(
           change === "move"
-            ? { status: 403, body: { error: { code: "forbidden" } } }
+            ? {
+                status: 403,
+                body: { error: { code: "forbidden", details: { collectionId: folder.id } } },
+              }
             : {
                 status: 409,
-                body: { error: { code: "conflict", message: expect.stringContaining("trash") } },
+                body: {
+                  error: {
+                    code: "conflict",
+                    message: expect.stringContaining("trash"),
+                    details: { collectionId: folder.id },
+                  },
+                },
               },
         );
         expect(await snapshot()).toEqual(before);

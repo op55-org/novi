@@ -25,11 +25,25 @@ export interface NewDashboardDialogProps {
   /** The name and description it starts with; none when absent. */
   initial?: { name: string; description: string | null };
   onCreated?: (dashboard: Dashboard) => void;
-  /** For an agent's draft, choose the name and place locally and open the editor. */
-  onStart?: (choice: { name: string; description: string | null; collectionId: string }) => void;
+  /**
+   * For an agent's draft: what was chosen goes to its editor, which makes
+   * the dashboard with its first save. Nothing is made here.
+   */
+  onStart?: (choice: StartChoice) => void;
+  /** What the dialog and its button say; opening an editor on a new dashboard when absent. */
+  words?: { title: string; confirm: string };
+  /** What a save refused of the choice given, said at its field until it is changed. */
+  refused?: Partial<Record<keyof StartChoice, string>>;
 }
 
-/** Chooses where a dashboard goes. Only a blank one is created here. */
+/** What a dashboard starts with: its name, what it is about, and the collection it goes in. */
+export interface StartChoice {
+  name: string;
+  description: string | null;
+  collectionId: string;
+}
+
+/** Chooses what a dashboard starts with, and where it goes. Only a blank one is created here. */
 export function NewDashboardDialog({
   open,
   onOpenChange,
@@ -37,6 +51,8 @@ export function NewDashboardDialog({
   initial,
   onCreated,
   onStart,
+  words,
+  refused,
 }: NewDashboardDialogProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -63,10 +79,16 @@ export function NewDashboardDialog({
   };
 
   const choice = dashboardStartSchema.safeParse({ name, description, collectionId: collection });
-  const fieldError = (field: "name" | "description" | "collectionId") =>
-    tried && !choice.success
-      ? choice.error.issues.find((issue) => issue.path[0] === field)?.message
-      : undefined;
+  const fieldError = (field: keyof StartChoice) => {
+    const wrong =
+      tried && !choice.success
+        ? choice.error.issues.find((issue) => issue.path[0] === field)?.message
+        : undefined;
+    if (wrong !== undefined) return wrong;
+    const given = { name: initial?.name ?? "", description: initial?.description ?? "", collectionId };
+    const now = { name, description, collectionId: collection };
+    return now[field] === given[field] ? refused?.[field] : undefined;
+  };
   const collectionError =
     tried && collection === null
       ? t("Choose where the dashboard goes.")
@@ -105,7 +127,7 @@ export function NewDashboardDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
-      title={t("New dashboard")}
+      title={words?.title ?? t("New dashboard")}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={fieldError("name")} required>
@@ -125,7 +147,7 @@ export function NewDashboardDialog({
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
           <Button type="submit" variant="primary" loading={create.busy}>
-            {onStart ? t("Open editor") : t("Create dashboard")}
+            {words?.confirm ?? (onStart ? t("Open editor") : t("Create dashboard"))}
           </Button>
         </DialogFooter>
       </form>

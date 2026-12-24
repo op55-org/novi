@@ -1,6 +1,7 @@
 import {
   type ChangedQuestion,
   isNoviError,
+  ownedQuestionInputSchema,
   type QueryColumn,
   type Question,
   questionRoutes,
@@ -186,10 +187,14 @@ export function SaveDialog({
   );
 }
 
+/** What the dialog below asks, held to what the dashboard's save takes. */
+const namedQuestionSchema = ownedQuestionInputSchema.pick({ name: true, description: true });
+
 /**
  * Names a question that belongs to a dashboard, for the dashboard's draft:
  * nothing is saved here, so the dialog closes at once and the dashboard's
- * Save saves it. `confirm` is what the button says.
+ * Save saves it. What that save would refuse is said here, at its field.
+ * `confirm` is what the button says.
  */
 export function DashboardQuestionDialog({
   open,
@@ -215,28 +220,23 @@ export function DashboardQuestionDialog({
     setDescription(initial.description ?? "");
     setTried(false);
   }, [open, initial.name, initial.description]);
+  const named = namedQuestionSchema.safeParse({ name, description });
+  const errorAt = (field: "name" | "description") =>
+    tried && !named.success
+      ? named.error.issues.find((issue) => issue.path[0] === field)?.message
+      : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "") return;
-    onConfirm({ name: name.trim(), description: description.trim() || null });
+    if (named.success) onConfirm(named.data);
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange} title={title}>
       <form className="app-dialog-form" onSubmit={submit} noValidate>
-        <Field
-          label={t("Name")}
-          error={tried && name.trim() === "" ? t("A name is needed.") : undefined}
-          required
-        >
-          <TextField
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            autoFocus
-            maxLength={255}
-          />
+        <Field label={t("Name")} error={errorAt("name")} required>
+          <TextField value={name} onChange={(event) => setName(event.target.value)} autoFocus />
         </Field>
-        <Field label={t("Description")} optional>
+        <Field label={t("Description")} error={errorAt("description")} optional>
           <TextArea
             value={description}
             onChange={(event) => setDescription(event.target.value)}

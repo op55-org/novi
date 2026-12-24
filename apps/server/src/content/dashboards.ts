@@ -12,6 +12,7 @@ import {
   type DashboardDocument,
   type DashboardDraftRun,
   type DraftRunCard,
+  isNoviError,
   NoviError,
   nameSortKey,
   newId,
@@ -550,6 +551,21 @@ export async function createDashboard(
 }
 
 /**
+ * Refuses unless a dashboard may be made in the collection its first save
+ * names. The refusal says it is the place that was refused
+ * (`details.collectionId`, the id as sent), so the page asks for another.
+ */
+async function requireDestination(checker: AccessChecker, collectionId: string): Promise<void> {
+  try {
+    await requireWritableCollection(checker, collectionId);
+  } catch (error) {
+    if (!isNoviError(error)) throw error;
+    const { code, message, details } = error;
+    throw new NoviError(code, message, { details: { ...details, collectionId }, cause: error });
+  }
+}
+
+/**
  * Makes a dashboard with its whole document in one transaction: made with
  * its filters, tabs, cards, and own questions, or not at all, whatever
  * refuses or fails. Decided as a save of a dashboard not made yet is
@@ -571,13 +587,13 @@ export async function createDashboardWith(
     id,
     options.draft,
     async () => {
-      await requireWritableCollection(checker, collectionId);
+      await requireDestination(checker, collectionId);
       return prepareSave(services, checker, id, null, document);
     },
     async (tx, prepared) => {
       const { now } = prepared;
       const userId = actor.subject.userId;
-      await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
+      await requireDestination(accessFor({ db: tx }, checker.subject), collectionId);
       const [inserted] = await tx
         .insert(dashboards)
         .values({

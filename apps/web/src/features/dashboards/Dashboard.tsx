@@ -32,6 +32,7 @@ import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-r
 import {
   ChartColumnBig,
   Ellipsis,
+  FolderInput,
   Heading,
   History as HistoryIcon,
   Link2,
@@ -62,7 +63,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, apiQuery, call, failedTableRun } from "../../api/index.ts";
+import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { ConflictDialog, useLeaveSignal, useSaveMutation } from "../../app/saving.tsx";
@@ -155,6 +156,7 @@ import type { EditGridItem } from "./grid/EditGrid.tsx";
 import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
 import type { ReplacedThing } from "./merge.ts";
+import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 import { PastDashboard } from "./PastDashboard.tsx";
 import {
   arrives,
@@ -175,6 +177,7 @@ import {
   useCardQuestions,
   withMetadata,
 } from "./questions.ts";
+import { asRefused, type Refusal, refusalsOf } from "./refusals.ts";
 import {
   type CardRoute,
   type CardRunState,
@@ -256,8 +259,17 @@ interface SentDashboard {
   draft: DashboardDraft;
   revision: number;
   fromDraft: string | null;
+  /** Where the first save makes the dashboard; undefined for one there is. */
+  creatingIn: string | undefined;
   signal: AbortSignal;
 }
+
+/** Why the page saves no more: what it holds is only there to copy. */
+type Finished =
+  /** The draft was saved as another dashboard, whose id is given to those who may see it. */
+  | { why: "saved-elsewhere"; id: string | null }
+  /** Its own first save was made; what was changed since could not be taken along. */
+  | { why: "left-behind"; id: string };
 
 interface DashboardViewProps {
   dashboard: DashboardRead &
@@ -270,7 +282,8 @@ interface DashboardViewProps {
 
 /** A dashboard and its editor, including the first save from a draft. */
 export function DashboardView({ dashboard, creating }: DashboardViewProps) {
-  const creatingIn = creating ? dashboard.collectionId : undefined;
+  /** The collection the first save makes the dashboard in; undefined for one there is. */
+  const [creatingIn, setCreatingIn] = useState(creating ? dashboard.collectionId : undefined);
   const leaving = useLeaveSignal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -478,6 +491,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     },
     [runner, tracker],
   );
+  // A preview is read as the dashboard will be made: in the collection chosen for it now.
+  useEffect(() => {
+    if (creatingIn) runner.retarget({ collectionId: creatingIn });
+  }, [runner, creatingIn]);
   useEffect(() => {
     void preloadDrawing();
   }, []);
@@ -607,12 +624,27 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const nameAtFocus = useRef(draft.name);
   const nameErrorId = useId();
   const nameCheck = dashboardStartSchema.shape.name.safeParse(draft.name);
-  const nameError = editing && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
+  const nameProblem =
+    editing && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
+  // What the last save was refused for, until the person changes that part of the dashboard.
+  const [refused, setRefused] = useState<{ sent: SentDashboard; refusals: Refusal[] } | null>(null);
+  const refusals =
+    refused?.refusals.filter((each) =>
+      asRefused(
+        each,
+        { draft: refused.sent.draft, collectionId: refused.sent.creatingIn },
+        { draft, collectionId: creatingIn },
+      ),
+    ) ?? [];
+  const nameError =
+    nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
+  // The dialog that asks what a new dashboard starts with, open again on the one being edited.
+  const [starting, setStarting] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
   const [conflict, setConflict] = useState(asking);
-  const [finished, setFinished] = useState<{ id: string | null } | null>(null);
+  const [finished, setFinished] = useState<Finished | null>(null);
   const [saveErrors, setSaveErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
@@ -1176,7 +1208,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
   const keepSaving = (saving: "sent" | "asked", sent: SentDashboard) =>
     stashEdit(keep, dashboard.id, {
-      creatingIn,
+      creatingIn: sent.creatingIn,
       revision: sent.revision,
       base: latestState.current.saved,
       draft: saving === "sent" ? sent.draft : latestState.current.present,
@@ -1195,9 +1227,13 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     mutationFn: (sent: SentDashboard) => {
       // A write sent before leaving can still commit. Disown its answer on this screen.
       keepSaving("sent", sent);
-      if (creatingIn) {
+      if (sent.creatingIn) {
         return call(dashboardRoutes.create, {
-          body: { ...newDocument(sent.draft), collectionId: creatingIn, draftId: dashboard.id },
+          body: {
+            ...newDocument(sent.draft),
+            collectionId: sent.creatingIn,
+            draftId: dashboard.id,
+          },
         });
       }
       return call(dashboardRoutes.save, {
@@ -1228,10 +1264,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
             tabId: latestTab.current,
             confirmed: keptChoices(waits),
           });
-          // If an unfinished edit cannot be read back, keep it on screen to copy.
+          // What cannot be read back there stays on screen, to copy.
           if (!kept || !peekStashedEdit(keep, saved.id)) {
             clearStashedEdit(keep, saved.id);
-            setFinished({ id: saved.id });
+            setFinished({ why: "left-behind", id: saved.id });
             return;
           }
         } else toast({ title: t("Saved"), tone: "success" });
@@ -1264,7 +1300,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           typeof savedAs === "object" && savedAs !== null && !Array.isArray(savedAs)
             ? savedAs.id
             : undefined;
-        setFinished({ id: typeof id === "string" ? id : null });
+        setFinished({ why: "saved-elsewhere", id: typeof id === "string" ? id : null });
         toast({
           title: t("Novi could not save the dashboard"),
           description: messageOf(error),
@@ -1286,16 +1322,27 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         setConflict(true);
         return;
       }
-      const parameterId = isNoviError(error) ? error.details?.parameterId : undefined;
-      // A filter the draft no longer has (one taken off) has no settings to say it in.
-      if (
-        typeof parameterId === "string" &&
-        latestState.current.present.parameters.some((each) => each.id === parameterId)
-      ) {
-        setSaveErrors(new Map([[parameterId, messageOf(error)]]));
-        setPanel({ kind: "filter", id: parameterId });
-        return;
+      // Refused for certain, it is on its way no more: a reload has nothing to wait for. One that
+      // may have been made is still marked, and a session that ended keeps it for the sign-in.
+      if (isRefusal(error) && !(isNoviError(error) && error.code === "unauthenticated")) {
+        clearStashedEdit(keep, dashboard.id);
       }
+      const now = latestState.current.present;
+      const said = refusalsOf(error, sent.draft).filter(({ part }) => {
+        // A filter the draft no longer has (one taken off) has no settings to say it in.
+        if (part.kind === "filter") return now.parameters.some((each) => each.id === part.id);
+        // Only a dashboard being made is asked what it starts with.
+        return part.kind === "name" || sent.creatingIn !== undefined || "id" in part;
+      });
+      const filters = said.flatMap(({ part, message }) =>
+        part.kind === "filter" ? [[part.id, message] as const] : [],
+      );
+      setSaveErrors(new Map(filters));
+      if (filters[0]) setPanel({ kind: "filter", id: filters[0][0] });
+      setRefused({ sent, refusals: said });
+      // Its place may have changed for everyone: the collections offered are read again.
+      if (said.some(({ part }) => part.kind === "place")) void invalidateContent(queryClient);
+      if (said.length > 0) return;
       toast({
         title: t("Novi could not save the dashboard"),
         description: messageOf(error),
@@ -1323,6 +1370,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       return;
     }
     setFinished(null);
+    setRefused(null);
     dispatch({ type: "discard" });
     setEditing(false);
     setPanel(null);
@@ -1882,6 +1930,16 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           },
         ]
       : []),
+    { kind: "separator" },
+    // What a dashboard not made yet starts with can be chosen again; one there is has a history.
+    creatingIn
+      ? {
+          label: t("Name and collection"),
+          icon: <FolderInput aria-hidden />,
+          onSelect: () => setStarting(true),
+          disabled: save.isPending,
+        }
+      : showHistory,
   ];
 
   const actionsBar = editing ? (
@@ -1903,7 +1961,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       <Menu
         align="end"
         trigger={<Button icon={<Plus aria-hidden />}>{t("Add")}</Button>}
-        entries={creating ? addEntries : [...addEntries, { kind: "separator" }, showHistory]}
+        entries={addEntries}
       />
       <Button variant="quiet" disabled={save.isPending} onClick={discard}>
         {t("Discard")}
@@ -1913,20 +1971,22 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         loading={save.isPending}
         disabled={
           !dirty ||
-          !!nameError ||
+          !!nameProblem ||
           waiting.length > 0 ||
           !!invalidFilter ||
           !!invalidDefault ||
           !!finished
         }
-        onClick={() =>
+        onClick={() => {
+          setRefused(null);
           save.mutate({
             draft: state.present,
             revision: state.revision,
             fromDraft: state.fromDraft,
+            creatingIn,
             signal: leaving(),
-          })
-        }
+          });
+        }}
       >
         {t("Save")}
       </Button>
@@ -2162,9 +2222,26 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                     ) : null
                   }
                 >
-                  {t("This draft was saved already. Copy your changes before leaving this page.")}
+                  {finished.why === "left-behind"
+                    ? t(
+                        "The dashboard was saved, without what you changed since. Copy those changes before leaving this page.",
+                      )
+                    : t(
+                        "This draft was saved already. Copy your changes before leaving this page.",
+                      )}
                 </Notice>
               ) : null}
+              <RefusedNotice
+                refusals={refusals}
+                draft={draft}
+                onStart={() => setStarting(true)}
+                onEditQuestion={editOwned}
+                onShowTab={selectTab}
+                onShowCard={(card) => {
+                  if (card.tabId) selectTab(card.tabId);
+                  setFocusCard(card.id);
+                }}
+              />
               {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
                 <Notice role="alert" tone="danger">
                   {parameterIssue(invalidFilter)?.message}
@@ -2331,6 +2408,25 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
               }
         }
       />
+      {creatingIn ? (
+        <NewDashboardDialog
+          open={starting}
+          onOpenChange={setStarting}
+          words={{ title: t("Name and collection"), confirm: t("Apply") }}
+          collectionId={creatingIn}
+          initial={{ name: draft.name, description: draft.description }}
+          refused={{
+            name: nameError,
+            description: refusals.find((each) => each.part.kind === "description")?.message,
+            collectionId: refusals.find((each) => each.part.kind === "place")?.message,
+          }}
+          onStart={({ name, description, collectionId }) => {
+            setStarting(false);
+            dispatch({ type: "describe", name, description });
+            setCreatingIn(collectionId);
+          }}
+        />
+      ) : null}
       {linking ? (
         <LinkDialog
           open
@@ -2465,6 +2561,78 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         }}
       />
     </Page>
+  );
+}
+
+/**
+ * What a save was refused for, where it is not a field on screen: what was
+ * refused, named, why, and the way to it.
+ */
+function RefusedNotice({
+  refusals,
+  draft,
+  onStart,
+  onEditQuestion,
+  onShowTab,
+  onShowCard,
+}: {
+  refusals: readonly Refusal[];
+  draft: DashboardDraft;
+  onStart: () => void;
+  onEditQuestion: (cardId: string) => void;
+  onShowTab: (id: string) => void;
+  onShowCard: (card: DraftCard) => void;
+}) {
+  // A name and a filter's setting are said at their own fields.
+  const refusal = refusals.find(({ part }) => part.kind !== "name" && part.kind !== "filter");
+  if (!refusal) return null;
+  const { part, message } = refusal;
+  const found = (): { name: string | null; label: string; go: () => void } | null => {
+    switch (part.kind) {
+      case "tab": {
+        const tab = draft.tabs.find((each) => each.id === part.id);
+        return tab ? { name: tab.name, label: t("Show it"), go: () => onShowTab(tab.id) } : null;
+      }
+      case "card": {
+        const card = draft.cards.find((each) => each.id === part.id);
+        if (!card) return null;
+        const name = card.kind === "question" ? cardTitle(card) : null;
+        return { name, label: t("Show it"), go: () => onShowCard(card) };
+      }
+      case "question": {
+        const question = draft.questions.find((each) => each.id === part.id);
+        const card = draft.cards.find(
+          (each) => each.kind === "question" && each.questionId === part.id,
+        );
+        if (!question || !card) return null;
+        // One written in SQL has no page of its own to change it on.
+        return question.query.type === "structured"
+          ? { name: question.name, label: t("Edit question"), go: () => onEditQuestion(card.id) }
+          : { name: question.name, label: t("Show it"), go: () => onShowCard(card) };
+      }
+      default:
+        return { name: null, label: t("Name and collection"), go: onStart };
+    }
+  };
+  const to = found();
+  if (!to) return null;
+  return (
+    <Notice
+      role="alert"
+      tone="danger"
+      title={
+        to.name === null
+          ? t("Novi could not save the dashboard")
+          : t("Novi could not save “{name}”", { name: to.name })
+      }
+      action={
+        <Button size="compact" onClick={to.go}>
+          {to.label}
+        </Button>
+      }
+    >
+      {message}
+    </Notice>
   );
 }
 

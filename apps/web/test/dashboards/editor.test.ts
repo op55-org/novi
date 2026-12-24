@@ -632,6 +632,17 @@ describe("the dashboard's own questions", () => {
   });
 });
 
+describe("what a new dashboard starts with", () => {
+  it("changes the name and description in one step, and nothing when they are the same", () => {
+    const state = initialEditor(dashboard({ name: "Shop", description: "Ours" }));
+    const same = run(state, { type: "describe", name: "Shop", description: "Ours" });
+    expect(same).toBe(state);
+    const next = run(state, { type: "describe", name: "Shop, weekly", description: null });
+    expect(next.present).toMatchObject({ name: "Shop, weekly", description: null });
+    expect(run(next, { type: "undo" }).present).toMatchObject({ name: "Shop", description: "Ours" });
+  });
+});
+
 describe("the agent's draft changes were opened from", () => {
   const DRAFT = "0193b000-0000-7000-8000-0000000a9004";
   const opened = () => {

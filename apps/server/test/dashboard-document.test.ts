@@ -59,3 +59,21 @@ it("server rejects overlong description on first save", async () => {
   const response = await w.clients.analyst.call(dashboardRoutes.create, { body });
   expect(response.status).toBe(400);
 });
+it("names the place a first save was refused for, and nothing else of it", async () => {
+  const body = {
+    name: "Shop",
+    description: null,
+    parameters: [],
+    tabs: [],
+    cards: [],
+    draftId: newId(),
+  };
+  const missing = newId();
+  const refused = await w.clients.analyst.call(dashboardRoutes.create, {
+    body: { ...body, collectionId: missing },
+  });
+  expect(refused.status).toBe(404);
+  expect(refused.body).toMatchObject({
+    error: { code: "not-found", details: { collectionId: missing } },
+  });
+});

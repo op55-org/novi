@@ -1,0 +1,263 @@
+import { type CardWiring, dashboardRoutes } from "./api/dashboards.ts";
+import { AUTO_VISUALIZATION } from "./api/questions.ts";
+import { runRoutes } from "./api/runs.ts";
+import type { ErrorBody } from "./errors.ts";
+import { newId } from "./ids.ts";
+import type { Parameter, Query } from "./query.ts";
+import type { RouteContract } from "./route.ts";
+
+/**
+ * Requests about a dashboard that Novi refuses, each with its answer. The
+ * server's tests send them to its routes, and the web app's tests to the
+ * API in memory its screens are tested on, so that one refuses what the
+ * other does, in the same words and at the same places. For tests only
+ * (`@novi/core/fixtures`).
+ */
+
+/** What the requests are about, as the test that sends them made it. */
+export interface RefusalPlace {
+  /** A collection the editor may add to. */
+  collectionId: string;
+  /** Another, put in the trash. */
+  trashedId: string;
+  /**
+   * A dashboard at revision 1 with the filter `filter` and one card, of the
+   * saved question `question`, wired to it by `wire`. The editor may do
+   * everything; the viewer may change the dashboard, and see its question,
+   * but not query what it reads.
+   */
+  dashboard: { id: string; name: string; cardId: string };
+  question: { id: string; query: Query };
+  filter: Parameter & { type: "text" };
+  wire: CardWiring;
+  /** A question that belongs to another dashboard. */
+  elsewhereId: string;
+}
+
+export interface RefusedRequest {
+  /** What is wrong with it. */
+  name: string;
+  who: "editor" | "viewer";
+  route: RouteContract;
+  params: Record<string, string>;
+  body: unknown;
+  /** The answer's status: 200 for a run, whose stream says what was refused. */
+  status: number;
+  /** The card a run refuses, where it refuses that card alone. */
+  cardId?: string;
+  error: ErrorBody["error"];
+}
+
+const STALE =
+  "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
+const NO_QUESTION = "There is no such question, or you do not have access to it.";
+
+/** The first of a refused body's issues, as every route gives it. */
+const issue = (path: string, message: string): ErrorBody["error"] => ({
+  code: "invalid-request",
+  message: `The request is not valid: ${message} (${path}).`,
+  details: { issues: [{ path, message }] },
+});
+
+/** The requests, for a dashboard and a person's rights as `at` has them. */
+export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
+  const box = { tabId: null, x: 0, y: 0, w: 8, h: 4 };
+  const document = {
+    name: "Shop",
+    description: null,
+    parameters: [] as Parameter[],
+    tabs: [],
+    cards: [] as unknown[],
+  };
+  const stored = {
+    ...document,
+    name: at.dashboard.name,
+    parameters: [at.filter],
+    cards: [
+      {
+        ...box,
+        id: at.dashboard.cardId,
+        kind: "question",
+        questionId: at.question.id,
+        wiring: [at.wire],
+      },
+    ],
+  };
+  const { create, save } = dashboardRoutes;
+  const params = { id: at.dashboard.id };
+
+  /** The same document, refused alike as a first save and as a save of the dashboard. */
+  const either = (
+    name: string,
+    change: Partial<typeof document> & { questions?: unknown[] },
+    status: number,
+    error: ErrorBody["error"],
+  ): RefusedRequest[] => [
+    {
+      name: `${name}, on a first save`,
+      who: "editor",
+      route: create,
+      params: {},
+      body: { ...document, ...change, collectionId: at.collectionId },
+      status,
+      error,
+    },
+    {
+      name: `${name}, on a save`,
+      who: "editor",
+      route: save,
+      params,
+      body: { ...document, ...change, revision: 1 },
+      status,
+      error,
+    },
+  ];
+  const owned = (change: object) => {
+    const id = newId();
+    const question = {
+      id,
+      name: "Every order",
+      description: null,
+      query: at.question.query,
+      visualization: AUTO_VISUALIZATION,
+      ...change,
+    };
+    return {
+      questions: [question],
+      cards: [{ ...box, id: newId(), kind: "question", questionId: question.id }],
+    };
+  };
+  /** A preview of the stored card with its filter changed, by someone who may not wire it anew. */
+  const preview = (name: string, filter: Parameter): RefusedRequest => ({
+    name,
+    who: "viewer",
+    route: runRoutes.dashboard,
+    params,
+    body: {
+      cardIds: [at.dashboard.cardId],
+      draft: {
+        parameters: [filter],
+        cards: [{ id: at.dashboard.cardId, questionId: at.question.id, wiring: [at.wire] }],
+      },
+    },
+    status: 200,
+    cardId: at.dashboard.cardId,
+    error: {
+      code: "forbidden",
+      message: `You may not filter this card by “${filter.name}”: that needs permission to query what its question reads. Ask an administrator for it.`,
+      details: { parameterId: filter.id },
+    },
+  });
+  const otherwise = { ...at.filter, operator: "not-equals" as const };
+  const mistyped = {
+    cardIds: [at.dashboard.cardId],
+    draft: { parameters: [], cards: "all of them" },
+  };
+  const notAList = issue("body.draft.cards", "Invalid input: expected array, received string");
+
+  return [
+    {
+      name: "a dashboard without a name",
+      who: "editor",
+      route: create,
+      params: {},
+      body: { collectionId: at.collectionId },
+      status: 400,
+      error: issue("body.name", "Invalid input: expected string, received undefined"),
+    },
+    ...either("a blank name", { name: " " }, 400, issue("body.name", "A name is needed.")),
+    ...either(
+      "a question's description too long",
+      owned({ description: "d".repeat(10_001) }),
+      400,
+      issue("body.questions.0.description", "A description can be at most 10,000 characters."),
+    ),
+    ...either(
+      "a list of numbers with a word in it",
+      {
+        parameters: [
+          {
+            id: "amount",
+            name: "Amount",
+            slug: "amount",
+            type: "number",
+            values: { source: "list", options: [{ value: "10" }, { value: "ten" }] },
+          },
+        ],
+      },
+      400,
+      issue(
+        "body.parameters.0.values.options.1.value",
+        "“ten” is not a valid choice for Amount. Change the list or remove this filter.",
+      ),
+    ),
+    ...either("a question read before and not there", owned({ revision: 1 }), 404, {
+      code: "not-found",
+      message: NO_QUESTION,
+    }),
+    ...either("a question of another dashboard", owned({ id: at.elsewhereId }), 409, {
+      code: "conflict",
+      message:
+        "The dashboard's question “Every order” has an id another question has. Give it a new id, then save again.",
+    }),
+    ...either(
+      "a card of a question that is not there",
+      { cards: [{ ...box, id: newId(), kind: "question", questionId: newId() }] },
+      403,
+      {
+        code: "forbidden",
+        message: "A card shows a question you do not have access to, or one in the trash.",
+      },
+    ),
+    {
+      name: "a first save into a collection in the trash",
+      who: "editor",
+      route: create,
+      params: {},
+      body: { ...document, collectionId: at.trashedId },
+      status: 409,
+      error: {
+        code: "conflict",
+        message: "That collection is in the trash. Restore it, or choose another collection.",
+        details: { collectionId: at.trashedId },
+      },
+    },
+    {
+      name: "a save over a revision that is not the latest",
+      who: "editor",
+      route: save,
+      params,
+      body: { ...stored, revision: 2 },
+      status: 409,
+      error: { code: "conflict", message: STALE },
+    },
+    {
+      name: "a preview of a new dashboard whose cards are not a list",
+      who: "editor",
+      route: runRoutes.newDashboard,
+      params: { id: at.collectionId },
+      body: mistyped,
+      status: 400,
+      error: notAList,
+    },
+    {
+      name: "a preview whose cards are not a list",
+      who: "editor",
+      route: runRoutes.dashboard,
+      params,
+      body: mistyped,
+      status: 400,
+      error: notAList,
+    },
+    preview("a preview whose filter compares otherwise than the one stored", otherwise),
+    {
+      name: "a save whose filter compares otherwise than the one stored",
+      who: "viewer",
+      route: save,
+      params,
+      body: { ...stored, parameters: [otherwise], revision: 1 },
+      status: 403,
+      error: preview("", otherwise).error,
+    },
+  ];
+}
