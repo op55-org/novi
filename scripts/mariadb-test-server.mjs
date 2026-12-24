@@ -3,7 +3,7 @@
 // this file as a global setup. It starts `mariadbd` from the installation in
 // NOVI_TEST_MARIADB (or tmp/engines/mariadb of this checkout, or of the main
 // checkout when this one is a worktree of it) on a port of its own, with a
-// new data directory under this checkout's `tmp/` and the time zone tables
+// new data directory in the system's temporary folder and the time zone tables
 // loaded, hands the tests an administrator's address, and stops it by its
 // process id and deletes the directory when they end.
 //
@@ -15,6 +15,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -184,8 +185,9 @@ async function certificates(dir) {
 
 /** Starts a server; resolves to its address and a function that stops it. */
 async function start(base, found) {
-  await mkdir(join(ROOT, "tmp"), { recursive: true });
-  const dir = await mkdtemp(join(ROOT, "tmp/mariadb-test-"));
+  // Its socket lies in it, whose path the system bounds at about 100 characters: a checkout's
+  // own folder may be longer than that.
+  const dir = await mkdtemp(join(tmpdir(), "novi-mariadb-"));
   const data = join(dir, "data");
   const port = await freePort();
   const tls = await certificates(dir);
