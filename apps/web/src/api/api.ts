@@ -1,5 +1,23 @@
-import type { NoviError, RouteContract, RouteInput } from "@novi/core";
+import { authRoutes, type NoviError, type RouteContract, type RouteInput } from "@novi/core";
 import { createApiClient } from "./client.ts";
+
+declare global {
+  interface Window {
+    /**
+     * The first request for who is signed in, sent by `public/first.js`
+     * while the app's code was on its way, until the app takes it.
+     */
+    noviStatus?: Promise<Response> | undefined;
+  }
+}
+
+/** Sends a request, or takes the one the page's first script sent for the same. */
+const send: typeof fetch = (input, init) => {
+  const asked = window.noviStatus;
+  if (asked === undefined || input !== authRoutes.status.path) return fetch(input, init);
+  window.noviStatus = undefined;
+  return asked;
+};
 
 const sessionEndedListeners = new Set<(error: NoviError) => void>();
 
@@ -8,6 +26,7 @@ const sessionEndedListeners = new Set<(error: NoviError) => void>();
  * page. Every request it sends belongs to the session it was sent in.
  */
 export const api = createApiClient({
+  fetch: send,
   onUnauthenticated: (error) => {
     for (const listener of [...sessionEndedListeners]) listener(error);
   },

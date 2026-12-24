@@ -6561,7 +6561,7 @@ Every response carries one (`apps/server/src/http/security.ts`).
 
 | Directive | Allows | Why |
 | --- | --- | --- |
-| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The theme script that runs before the first paint is a file. |
+| `script-src 'self'`, `script-src-attr 'none'` | Scripts from the site; no inline scripts, event attributes, or `eval` | The script that runs before the first paint (the theme, and asking who is signed in) is a file. |
 | `style-src 'self' 'nonce-…'` | Stylesheets from the site, and `<style>` elements carrying the page's nonce | Libraries add `<style>` elements as the app runs (below). |
 | `style-src-attr 'none'` | No `style` attribute | The app and Herceg size and place elements through the CSSOM (`element.style`), which no policy governs; nothing writes a `style` attribute as markup. |
 | `img-src 'self' blob:` | Images from the site, `blob:` addresses the page's own scripts made, and on a signed-in person's pages with a base map, its tile origins alone | A chart is saved as PNG by drawing its SVG picture, as an image from such an address, on a canvas ([A chart as a picture](#visualizations)). Nothing loads a `data:` URL. |
@@ -6670,6 +6670,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   at every end. What this leaves: the text of an unsaved question stays in
   that tab's session storage while nobody is signed in, until the tab
   closes or someone else signs in there. Nothing shows it.
+- A page opens on one answer: the sign-in state, which names the person to
+  their own session. The page's first script (`public/first.js`) asks for
+  it while the app's code is on its way, and the app takes that answer.
 - The code of most pages is loaded when the page is first opened. The
   routes of a dashboard and a question start reading it at the same moment
   (`app/readAhead.ts`), under the entry the page reads, so the two trips
