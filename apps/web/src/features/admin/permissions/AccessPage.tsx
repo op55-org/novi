@@ -181,11 +181,6 @@ function Explanation({ userId, source }: { userId: string; source: { id: string;
 }
 
 /**
- * The person's access to the whole source, then to each table, with the
- * groups behind its level and its rows. A deactivated person is said to be
- * first: what follows is what their groups give, out of their reach.
- */
-/**
  * What a person's access to a whole data source comes to. The tables below
  * say what they may do with each table; the whole source is what questions
  * written in SQL need, so that is what the sentence says.
@@ -197,6 +192,11 @@ function sqlWords(access: EffectiveAccess["source"], place: string): string {
     : t("Can see questions written in SQL on {place}.", { place });
 }
 
+/**
+ * The person's access to the whole source, then to each table, with the
+ * groups behind its level and its rows. A deactivated person is said to be
+ * first: what follows is what their groups give, out of their reach.
+ */
 function AccessView({ access, source }: { access: EffectiveAccess; source: { name: string } }) {
   const [search, setSearch] = useState("");
   const found = useMemo(

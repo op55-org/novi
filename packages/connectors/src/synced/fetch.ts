@@ -187,7 +187,6 @@ function serviceError(error: unknown, signal: AbortSignal): unknown {
   );
 }
 
-/** Sends one request to the checked address and reads its answer within the limits. */
 /**
  * An answer's body as text. A refusal's is a message, kept as an engine's
  * is (`engineText`): its head, and how long it was.
@@ -199,6 +198,7 @@ function answerText(status: number, body: Buffer): string {
   return engineText(head.text(), [], head.bytes);
 }
 
+/** Sends one request to the checked address and reads its answer within the limits. */
 async function sendOnce(
   prepared: Awaited<ReturnType<typeof prepareOutbound>>,
   init: ServiceRequest,

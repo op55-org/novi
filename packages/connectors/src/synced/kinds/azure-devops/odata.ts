@@ -131,7 +131,6 @@ export interface ODataPage {
   nextLink: string | null;
 }
 
-/** Text for an OData literal in a filter: a string in single quotes. */
 /** The most of a project's name an error shows, in characters. */
 const NAME_SHOWN = 100;
 
@@ -141,6 +140,7 @@ export function shownName(name: string): string {
   return chars.length <= NAME_SHOWN ? name : `${chars.slice(0, NAME_SHOWN - 1).join("")}…`;
 }
 
+/** Text for an OData literal in a filter: a string in single quotes. */
 export function literal(text: string): string {
   return `'${text.replaceAll("'", "''")}'`;
 }

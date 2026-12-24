@@ -1206,12 +1206,6 @@ function sortColumns(sorting: string, names: ReadonlySet<string>): string[] {
   return columns;
 }
 
-/**
- * An HTTP agent whose sockets connect only to addresses the context has
- * checked (every new socket resolves and checks the host again), with the
- * TLS the form asks for, and whose idle sockets close before the server's
- * do.
- */
 /** ClickHouse's error when no statement by an id is running. */
 const NOTHING_TO_KILL = "785";
 
