@@ -147,6 +147,12 @@ function TagEntry({
   );
 }
 
+/** `from` without the property `key`, the rest in their order. */
+function without<T extends object, K extends keyof T>(from: T, key: K): Omit<T, K> {
+  const { [key]: _, ...rest } = from;
+  return rest;
+}
+
 function TagForm({
   datasourceId,
   tag,
@@ -177,14 +183,8 @@ function TagForm({
   const parameter = tagParameter(tag);
   const defaultWords = valueWords(parameter, tag.default ?? null, timeZone);
   // A default made for another kind, type, or condition may not fit: it goes with the change.
-  const reset = (next: TemplateTag): TemplateTag => {
-    const { default: _default, ...rest } = next;
-    return rest;
-  };
-  const withoutOperator = (next: TemplateTag): TemplateTag => {
-    const { operator: _operator, ...rest } = next;
-    return rest;
-  };
+  const reset = without(tag, "default");
+  const compared = without(reset, "operator");
 
   return (
     <div className="sql-tags__form">
@@ -197,7 +197,7 @@ function TagForm({
           disabled={!editable}
           onChange={(event) => {
             const label = event.target.value;
-            const { displayName: _displayName, ...rest } = tag;
+            const rest = without(tag, "displayName");
             onChange(label.trim() === "" ? rest : { ...rest, displayName: label });
           }}
         />
@@ -210,12 +210,10 @@ function TagForm({
           onValueChange={(value) => {
             if (!editable) return;
             if (value === "field-filter" && tag.kind !== "field-filter") {
-              const { multiple: _multiple, ...rest } = reset(tag);
-              onChange({ ...rest, kind: "field-filter" });
+              onChange({ ...without(reset, "multiple"), kind: "field-filter" });
             } else if (value === "value" && tag.kind !== "value") {
-              const { field: _field, ...rest } = withoutOperator(reset(tag));
               onChange({
-                ...rest,
+                ...without(compared, "field"),
                 kind: "value",
                 type: VALUE_TYPES.includes(tag.type) ? tag.type : "text",
               });
@@ -253,7 +251,7 @@ function TagForm({
                   const type = typesFor(chosen.baseType)[0] ?? "text";
                   const alias = tag.field?.alias;
                   onChange({
-                    ...withoutOperator(reset(tag)),
+                    ...compared,
                     type,
                     field: {
                       schema: table.schema,
@@ -278,7 +276,7 @@ function TagForm({
             disabled={!editable}
             onChange={(event) => {
               const alias = event.target.value.trim();
-              const { alias: _alias, ...rest } = field;
+              const rest = without(field, "alias");
               onChange({ ...tag, field: alias === "" ? rest : { ...rest, alias } });
             }}
           />
@@ -291,7 +289,7 @@ function TagForm({
           disabled={!editable}
           onValueChange={(value) => {
             const type = types.find((each) => each === value);
-            if (type && type !== tag.type) onChange({ ...withoutOperator(reset(tag)), type });
+            if (type && type !== tag.type) onChange({ ...compared, type });
           }}
           options={types.map((type) => ({ value: type, label: typeLabel(type) }))}
         />
@@ -305,8 +303,7 @@ function TagForm({
             onValueChange={(next) => {
               const chosen = operators.find((each) => each.value === next)?.value;
               if (!chosen) return;
-              const rest = withoutOperator(reset(tag));
-              onChange(chosen === "equals" ? rest : { ...rest, operator: chosen });
+              onChange(chosen === "equals" ? compared : { ...compared, operator: chosen });
             }}
             options={operators}
           />
@@ -317,7 +314,7 @@ function TagForm({
           checked={tag.multiple === true}
           disabled={!editable}
           onCheckedChange={(multiple) => {
-            const { multiple: _multiple, ...rest } = reset(tag);
+            const rest = without(reset, "multiple");
             onChange(multiple ? { ...rest, multiple } : rest);
           }}
         >
@@ -328,7 +325,7 @@ function TagForm({
         checked={tag.required === true}
         disabled={!editable}
         onCheckedChange={(required) => {
-          const { required: _required, ...rest } = tag;
+          const rest = without(tag, "required");
           onChange(required ? { ...rest, required } : rest);
         }}
       >
@@ -355,8 +352,7 @@ function TagForm({
               applyLabel={t("Use as default")}
               onApply={(value) => {
                 setDefaultOpen(false);
-                const rest = reset(tag);
-                onChange(hasValue(value) ? { ...rest, default: value } : rest);
+                onChange(hasValue(value) ? { ...reset, default: value } : reset);
               }}
             />
           </PopoverContent>
