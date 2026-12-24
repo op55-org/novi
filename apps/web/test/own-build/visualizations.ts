@@ -1,4 +1,5 @@
 import { builtinVisualizations } from "@novi/viz";
-import { tally } from "./tally.ts";
+import { dotPlot } from "./dot-plot.ts";
 
-export default [...builtinVisualizations(), tally];
+/** Every chart this build draws: the server reads this module for reports, the web app for pages. */
+export default [...builtinVisualizations(), dotPlot];

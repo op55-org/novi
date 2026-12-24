@@ -11,7 +11,7 @@ import {
   visitorRoutes as visit,
 } from "@novi/core";
 import { BUILTIN_FUNCTIONS, createFunctionRegistry } from "@novi/query";
-import { act, cleanup, screen, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { draftOf } from "../src/features/questions/draft.ts";
@@ -58,6 +58,25 @@ function shop() {
   api.datasource = { ...datasource, functions: functions.list().map((def) => def.name) };
   api.answer = answer;
   return api;
+}
+
+/** What the chart drawn in `place` reads out for its first dot, reached by the keyboard. */
+async function firstDot(place: HTMLElement): Promise<string> {
+  const figure = await waitFor(() => {
+    const found = place.querySelector<HTMLElement>(".viz-chart [role=figure]");
+    if (found === null) throw new Error("No chart was drawn.");
+    return found;
+  });
+  figure.focus();
+  await userEvent.setup().keyboard("{ArrowRight}");
+  return waitFor(() => {
+    const said = [...place.querySelectorAll(".viz-chart [aria-live]")]
+      .map((live) => live.textContent)
+      .join(" ")
+      .trim();
+    if (said === "") throw new Error("The chart said nothing.");
+    return said;
+  });
 }
 
 beforeEach(() => {
@@ -110,14 +129,15 @@ describe("a build's web app", () => {
     const id = newId();
     api.questions.set(id, {
       ...savedQuestion(id, "Cubed", cubedByStatus),
-      visualization: { type: "tally", settings: {} },
+      visualization: { type: "dot-plot", settings: {} },
     });
     vi.stubGlobal("fetch", api.fetch);
     window.history.replaceState(null, "", `/question/${id}`);
     await act(async () => {
       await import("./own-build/main.tsx");
     });
-    expect(await screen.findByText("Paid |||")).toBeDefined();
+    expect(await firstDot(document.body)).toMatch(/Paid.*3/);
+    expect(screen.getByRole("button", { name: "Chart type: Dot plot" })).toBeDefined();
     expect(screen.queryByText(/There is no function/)).toBeNull();
   });
 
@@ -135,7 +155,7 @@ describe("a build's web app", () => {
           id: cardId,
           kind: "question",
           title: "Cubed",
-          visualization: { type: "tally", settings: {} },
+          visualization: { type: "dot-plot", settings: {} },
           x: 0,
           y: 0,
           w: 6,
@@ -158,7 +178,6 @@ describe("a build's web app", () => {
       await import("./own-build/public.tsx");
     });
     const card = await screen.findByRole("region", { name: "Cubed" });
-    expect(await within(card).findByText("Paid |||")).toBeDefined();
-    expect(within(card).getByText("Held |")).toBeDefined();
+    expect(await firstDot(card)).toMatch(/Paid.*3/);
   });
 });

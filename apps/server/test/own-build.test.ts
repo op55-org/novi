@@ -148,9 +148,13 @@ describe("a build of Novi with parts of its own", () => {
     expect(novi).toContain("@novi/server");
   });
 
-  it("gives its web app the functions its server has", async () => {
-    const web = fileURLToPath(new URL("../../web/test/own-build/functions.ts", import.meta.url));
-    expect(await readFile(web, "utf8")).toBe(await readFile(join(BUILD, "functions.ts"), "utf8"));
+  it("gives its web app the chart and the functions its server has", async () => {
+    const web = fileURLToPath(new URL("../../web/test/own-build/", import.meta.url));
+    for (const file of ["dot-plot.ts", "functions.ts", "visualizations.ts"]) {
+      expect(await readFile(join(web, file), "utf8"), file).toBe(
+        await readFile(join(BUILD, file), "utf8"),
+      );
+    }
   });
 
   it("answers a question on its engine, with its functions", async () => {

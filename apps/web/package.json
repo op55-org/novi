@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./app": "./src/app/start.tsx",
+    "./assets/*": "./public/*",
     "./no-eval": "./src/noEval.ts",
     "./public": "./src/features/public/start.tsx"
   },

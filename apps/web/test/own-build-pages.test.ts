@@ -67,7 +67,7 @@ describe("the pages of a build's web app", () => {
     const texts = await Promise.all(
       scripts.map((name) => readFile(join(dist, "assets", name), "utf8")),
     );
-    expect(texts.some((text) => text.includes("Tally"))).toBe(true);
+    expect(texts.some((text) => text.includes("Dot plot"))).toBe(true);
     for (const page of ["index.html", "public.html"]) {
       expect(await readFile(join(dist, page), "utf8")).toContain('nonce="NOVI_STYLE_NONCE"');
       expect(scripts).toContain(await entryOf(page));
