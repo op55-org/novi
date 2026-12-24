@@ -98,7 +98,7 @@ describe("removing a person for good", () => {
         .checked,
     ).toBe(true);
     expect(confirmIn(dialog).disabled).toBe(true);
-    await user.click(within(dialog).getByRole("button", { name: "Move to" }));
+    await user.click(within(dialog).getByRole("button", { name: /^Move to/ }));
     await pickCollection(user, ["Our analytics"]);
     await ready(dialog);
     await user.click(confirmIn(dialog));
@@ -154,7 +154,7 @@ describe("removing a person for good", () => {
     expect(confirmIn(dialog).disabled).toBe(true);
     await user.click(within(dialog).getByRole("radio", { name: "Move them to a collection" }));
     expect(within(dialog).queryByText("It cannot be deleted yet")).toBeNull();
-    await user.click(within(dialog).getByRole("button", { name: "Move to" }));
+    await user.click(within(dialog).getByRole("button", { name: /^Move to/ }));
     await pickCollection(user, ["Our analytics"]);
     await ready(dialog);
   });
