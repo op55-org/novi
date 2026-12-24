@@ -127,6 +127,10 @@
 /admin/settings|expect=role=textbox[name="Site name"]|shot=form
   |fill=role=textbox[name="Site name"]::Adriatic BI|click=role=button[name="Save changes"]|expect=text=Saved|wait=300|shot=saved
   |fill=role=textbox[name="Site name"]::Novi|click=role=button[name="Save changes"]|expect=role=button[name="Save changes"][disabled]
+  # Off, the button does not answer the pointer that is still over it.
+  |hover=role=button[name="Save changes"]|wait=300
+  |eval=(() => { const button = [...document.querySelectorAll("button")].find((each) => each.textContent === "Save changes"); const probe = document.body.appendChild(document.createElement("i")); probe.style.background = "var(--stone-2)"; const off = getComputedStyle(probe).backgroundColor; probe.remove(); if (!button.matches(":hover")) throw new Error("The pointer is not over the button."); if (getComputedStyle(button).backgroundColor !== off) throw new Error("A button that is off lights up under the pointer."); })()
+  |shot=off-under-the-pointer
 
 # Loading and failing.
 /admin/people|api-hold=**/api/v1/users*|goto=/admin/people|wait=600|shot=loading

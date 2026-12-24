@@ -1,7 +1,20 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { Button } from "../../src/ui/Button.tsx";
+
+/**
+ * The selectors of the button's styles that answer the pointer or a press,
+ * as written. Each takes `data-force` too, which stands for both here.
+ */
+const answers = [
+  ...readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/Button.css"), "utf8")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .matchAll(/([^{}]+)\{/g),
+].flatMap(([, selector = ""]) => (/:hover|:active/.test(selector) ? [selector.trim()] : []));
 
 /** A form with one field and a submit button, counting what it sends. */
 function form(loading: boolean) {
@@ -52,5 +65,33 @@ describe("Button", () => {
     expect(button.hasAttribute("disabled")).toBe(false);
     button.focus();
     expect(document.activeElement).toBe(button);
+  });
+
+  it.each([
+    "primary",
+    "secondary",
+    "quiet",
+    "danger",
+  ] as const)("looks no different under the pointer or pressed while a %s one is off or working", (variant) => {
+    for (const force of ["hover", "active"] as const) {
+      const { container } = render(
+        <>
+          <Button variant={variant} data-force={force}>
+            On
+          </Button>
+          <Button variant={variant} data-force={force} disabled>
+            Off
+          </Button>
+          <Button variant={variant} data-force={force} loading>
+            Working
+          </Button>
+        </>,
+      );
+      const [on, off, working] = container.querySelectorAll("button");
+      const lit = (button: Element | undefined) => answers.filter((rule) => button?.matches(rule));
+      expect(lit(on)).toHaveLength(1);
+      expect(lit(off)).toEqual([]);
+      expect(lit(working)).toEqual([]);
+    }
   });
 });
