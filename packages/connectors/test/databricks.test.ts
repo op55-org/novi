@@ -1,5 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
-import { type FormValue, isNoviError, type NoviError, type ParamKind, valueAt } from "@novi/core";
+import {
+  type FormValue,
+  identifierSchema,
+  isNoviError,
+  type NoviError,
+  type ParamKind,
+  valueAt,
+} from "@novi/core";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { READ_SLACK } from "../src/batch-bytes.ts";
 import {
@@ -1212,6 +1219,19 @@ describe("Databricks' tables", () => {
     ]);
     const some = await connect({ catalogs: "Samples\n dev \n" });
     expect(names(await listed(some))).toEqual(["dev.a.one", "samples.tpch.orders"]);
+  });
+
+  it("are left out where the catalog's and the schema's names are too long to be one", async () => {
+    const [fits, longer] = ["x".repeat(250), "y".repeat(251)] as const;
+    const schema = new InformationSchema()
+      .add("schemata", ["main", fits], ["main", longer])
+      .addTable("main", fits, "one")
+      .addTable("main", longer, "two");
+    standin.answer = schema.answer;
+    const found = await listed(await connect());
+    expect(names(found)).toEqual([`main.${fits}.one`]);
+    // What is listed is a schema a question can name.
+    expect(identifierSchema.safeParse(found[0]?.schema).success).toBe(true);
   });
 
   it("are asked for again in smaller parts where an answer was cut", async () => {

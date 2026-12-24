@@ -1,4 +1,4 @@
-import { NoviError } from "@novi/core";
+import { identifierSchema, NoviError } from "@novi/core";
 import { unavailable } from "../../errors.ts";
 import type { IntrospectedTable, IntrospectOptions, SqlParam } from "../../types.ts";
 import { databricksBaseType, databricksTemporalStorage, databricksType } from "./types.ts";
@@ -57,6 +57,9 @@ const bySchema = (a: SchemaName, b: SchemaName): number =>
 
 /** A schema as Novi names it: its catalog and itself (`NativeSyntax.catalogs`). No name of the two holds a dot ("Names"). */
 const joined = ({ catalog, schema }: SchemaName): string => `${catalog}.${schema}`;
+
+/** Whether the two names together are one Novi's queries can hold, which hold a schema's as one. */
+const nameable = (name: SchemaName): boolean => identifierSchema.safeParse(joined(name)).success;
 
 /** The catalog and schema of a name Novi was given; undefined where it does not have both. */
 function apart(name: string): SchemaName | undefined {
@@ -151,7 +154,7 @@ WHERE ${within} AND schema_name <> 'information_schema'`,
   }
   return rows
     .map(([catalog, schema]) => ({ catalog: catalog ?? "", schema: schema ?? "" }))
-    .filter(({ catalog, schema }) => catalog !== "" && schema !== "")
+    .filter((each) => each.catalog !== "" && each.schema !== "" && nameable(each))
     .sort(bySchema);
 }
 

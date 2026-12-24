@@ -1019,7 +1019,9 @@ views, streaming and foreign tables). A schema is named by its catalog
 and itself (`main.sales`). `hive_metastore` is not in it and is not
 listed. Primary and foreign keys are declared, never enforced, and shown
 so; a table's partition columns are recorded, and the columns it is
-clustered by are not there to read, nor is a count of rows. Sync asks for
+clustered by are not there to read, nor is a count of rows. A schema
+whose name and catalog's name are longer than 254 characters together is
+left out: Novi holds the two as one name. Sync asks for
 the schemas, for their tables' names forty schemas at a time, and for the
 columns and keys of 500 tables at a time: about 400 statements for
 100,000 tables. One that stopped goes on from where it was.

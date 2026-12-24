@@ -10,7 +10,6 @@ import {
   type NamedExpr,
   namedExprSchema,
   nameSchema,
-  schemaNameSchema,
 } from "./expr.ts";
 import { idSchema } from "./ids.ts";
 import { sortDirectionSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "./types.ts";
@@ -25,7 +24,7 @@ export const QUERY_VERSION = 1;
 /** A table of the query's data source. `schema` is null where the engine has none. */
 export const tableSourceSchema = z.strictObject({
   type: z.literal("table"),
-  schema: schemaNameSchema.nullable(),
+  schema: identifierSchema.nullable(),
   table: identifierSchema,
 });
 export type TableSource = z.infer<typeof tableSourceSchema>;
@@ -299,7 +298,7 @@ export const templateTagSchema = z.strictObject({
   /** A field filter's field, and the alias its table has in the statement, if any. */
   field: z
     .strictObject({
-      schema: schemaNameSchema.nullable(),
+      schema: identifierSchema.nullable(),
       table: identifierSchema,
       column: identifierSchema,
       alias: identifierSchema.optional(),

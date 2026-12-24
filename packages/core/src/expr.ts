@@ -76,12 +76,6 @@ export type Expr = ColumnExpr | CustomExpr | LiteralExpr | AttributeExpr | CallE
 export const identifierSchema = z.string().min(1).max(255);
 
 /**
- * A schema's name: one name as databases hold them, or, where the engine
- * keeps schemas in catalogs (`NativeSyntax.catalogs`), two and a dot.
- */
-export const schemaNameSchema = z.string().min(1).max(511);
-
-/**
  * Names Novi makes: of joins, custom columns, groupings, and aggregations.
  * `@novi/query` assigns one when the part is added and it never changes, so
  * later stages, chart settings, and dashboard wiring can refer to it; what
