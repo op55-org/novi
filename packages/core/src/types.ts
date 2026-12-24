@@ -122,9 +122,6 @@ export type TimeUnit = z.infer<typeof timeUnitSchema>;
  * question; every query written before reads as it did.
  */
 export const AUTOMATIC_UNIT = "auto";
-/** A time grouping's unit as a query says it: one of `TIME_UNITS`, or the one that fits. */
-export const groupingUnitSchema = z.enum([AUTOMATIC_UNIT, ...TIME_UNITS]);
-export type GroupingUnit = z.infer<typeof groupingUnitSchema>;
 
 /** Parts of a time that can be extracted as a number ("hour of day"). */
 export const TIME_PARTS = [

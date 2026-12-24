@@ -19,6 +19,7 @@ export {
   relativeText,
   UNIT_WORDS,
 } from "./functions/time.ts";
+export * from "./held.ts";
 export * from "./history.ts";
 export * from "./inputs.ts";
 export * from "./joins.ts";
