@@ -88,7 +88,7 @@ function bare(type: string): string {
 }
 
 /** The digits of a ClickHouse type, where it is an exact number. */
-export function typeDigits(type: string): Digits | null {
+function typeDigits(type: string): Digits | null {
   const name = bare(type);
   const whole = WHOLE[name];
   if (whole !== undefined) return { precision: whole, scale: 0 };

@@ -37,7 +37,7 @@ const UNDER_ONE = raw("0.99999999999999");
  */
 
 /** `a + b` or `a - b` of doubles: a sum past the range is missing. */
-export function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
+function guardedSum(a: Sql, b: Sql, operator: "+" | "-"): Sql {
   const op = raw(` ${operator} `);
   // Below 4e307 each, the sum is in range; with one below 1e288 (under
   // half a unit of the largest double's last place), it rounds into it.
@@ -63,7 +63,7 @@ function split(value: Sql): [Sql, Sql] {
  * which IEEE 754 rounds to zero). Written as `a × (b, missing, or zero)`, so
  * each operand's own value is multiplied in one place.
  */
-export function guardedProduct(a: Sql, b: Sql): Sql {
+function guardedProduct(a: Sql, b: Sql): Sql {
   const ordinary = (value: Sql) => sql`ABS(${value}) BETWEEN ${two(-537)} AND ${two(511)}`;
   // Both above one: past the range for certain, or decided from the halved product.
   const large = sql`(CASE WHEN ABS(${a}) * ${UNDER_ONE} > ${raw(DOUBLE_MAX)} / ABS(${b}) THEN NULL WHEN ABS((${a} * 0.5) * ${b}) >= ${two(1023)} THEN NULL ELSE ${b} END)`;
