@@ -109,14 +109,6 @@ the screen they belong to.
 | Gauge: Bands | Colored ranges of the dial, each up to its end. |
 | Pie: Smallest slice | A share of the whole (0.02 is 2%). Smaller slices join "Other". |
 | Histogram: Height | Empty counts rows. |
-| Color scale: Logarithmic | On a heat map, a calendar, or a map of countries, for values that span many powers of ten. All must be above zero. |
-| Calendar: Layout | A column for each week shows weekdays side by side; a row for each month compares the same dates. A year or less starts out in weeks. |
-| Timeline: Starts, Ends | Two times of each row. A row with no end is drawn to the edge with an arrow, as still open. |
-| Timeline: Lanes | Bars that overlap in a lane take a line each. |
-| Timeline: Names on bars | Written on the bars they fit. Point at a bar for the others. |
-| Before and after: Before, After | Two numbers of each name, such as last year's and this year's. Each arrow goes from the first to the second. |
-| Before and after: Order | The largest rise or the largest fall first. A small card shows as many names as fit, so the order decides which. |
-| Map of countries: Country | Names in English, or two- or three-letter codes, mixed as they come. A row whose text is no country is counted under the map. |
 | Map of points · Street map | On by default. Turn it off for country outlines. It says when the points are too near a pole or an administrator needs to [set up street maps](#street-maps). |
 
 On a street map, drag to pan. Hold Control or Command and scroll to
