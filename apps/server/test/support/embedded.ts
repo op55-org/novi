@@ -18,6 +18,12 @@ let template: Promise<Blob> | null = null;
 
 /** A PGlite of its own in memory, migrated and otherwise empty. */
 export async function migratedPglite(): Promise<PGlite> {
+  // `pnpm fixtures` asks a test server from Node itself, where no run made a template.
+  if (process.env.VITEST === undefined) {
+    const client = await PGlite.create();
+    await embeddedDatabase(client).migrate();
+    return client;
+  }
   template ??= readFile(inject("template").file).then((files) => new Blob([files]));
   return PGlite.create({ loadDataDir: await template });
 }
