@@ -46,7 +46,7 @@ export function useReportZone(answered: string | undefined, named?: string | und
  */
 export function useWeekStart(named?: WeekStart | undefined): WeekStart {
   const settings = useQuery({ ...apiQuery(settingsRoutes.get), enabled: named === undefined });
-  return named ?? settings.data?.weekStart ?? 1;
+  return named ?? (settings.data?.weekStart as WeekStart | undefined) ?? 1;
 }
 
 /**
