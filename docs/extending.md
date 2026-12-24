@@ -291,6 +291,10 @@ the input:
   between two periods, a value against a goal.
 - No mark covers another: rows that would share a place are refused
   with the reason `covering` gives, or stacked where they add up.
+- A column, a series, or an axis can have any name, one every object
+  answers to (`constructor`, `__proto__`) included. Make a record of what
+  each is given with `recordByName()`, and read one from elsewhere with
+  `ownValue(record, name)`.
 - Words the drawing writes itself go through `wordsOf(input.context)`,
   keyed by their English text; one that counts takes `count` and needs
   its English plural forms in the app's catalog (`VIZ_MESSAGES` are the

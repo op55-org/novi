@@ -48,6 +48,7 @@ import { labelOf } from "../fields.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../issues.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
+import { recordByName } from "../records.ts";
 import {
   type AxesSettings,
   axesSection,
@@ -656,16 +657,15 @@ function filledTable(
       }
     }
   }
-  const columns: Record<string, ColumnInput> = {
-    [x]: named
-      ? encodedCategory(
-          Int32Array.from(places, (at) => positions.indexOf(at)),
-          positions.map(String),
-        )
-      : source.kind(x) === "time"
-        ? time(Float64Array.from(places as number[]))
-        : Float64Array.from(places as number[]),
-  };
+  const columns = recordByName<ColumnInput>();
+  columns[x] = named
+    ? encodedCategory(
+        Int32Array.from(places, (at) => positions.indexOf(at)),
+        positions.map(String),
+      )
+    : source.kind(x) === "time"
+      ? time(Float64Array.from(places as number[]))
+      : Float64Array.from(places as number[]);
   if (series !== null) columns[series] = category(seriesValues);
   measures.forEach((measure, index) => {
     columns[measure] = new Float64Array(values[index] ?? []);
@@ -898,12 +898,12 @@ export function buildCartesian(
         : measureNames;
   const own = (key: string) => settings.seriesSettings[key];
   // A pair is named by its measure and its value, each as set for it.
-  const valueTitles: Record<string, string> = {};
+  const valueTitles = recordByName<string>();
   for (const value of values) {
     const title = own(value)?.title ?? named.titles[value];
     if (title !== undefined) valueTitles[value] = title;
   }
-  const measureTitles: Record<string, string> = {};
+  const measureTitles = recordByName<string>();
   if (!seriesColumn || paired) {
     for (const measure of measureNames) {
       const title = own(measure)?.title;
@@ -915,7 +915,7 @@ export function buildCartesian(
     measureTitles,
   );
   const single = !seriesColumn && measures.length === 1;
-  const overrides: Record<string, string | undefined> = {};
+  const overrides = recordByName<string | undefined>();
   let scale: { type: "ordinal"; domain: string[]; map: Record<string, string> };
   // Pairs are colored and named by their parts (`seriesPair`), never by
   // their written names, which two pairs may share ("a" with "b, c").
@@ -1683,7 +1683,7 @@ export function withAxes(
 ): Record<string, SeriesSettings> {
   const chosen = !choose || measures.some((name) => own[name]?.axis !== undefined);
   const automatic = chosen ? undefined : automaticAxes(measures, stats);
-  const sided: Record<string, SeriesSettings> = { ...settings };
+  const sided = recordByName<SeriesSettings>(Object.entries(settings));
   for (const name of measures) {
     sided[name] = { ...settings[name], axis: own[name]?.axis ?? automatic?.get(name) ?? "left" };
   }

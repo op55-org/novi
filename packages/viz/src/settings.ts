@@ -16,6 +16,7 @@ import {
   type SettingsPanel,
   storedColumns,
 } from "./panel.ts";
+import { ownValue, recordByName } from "./records.ts";
 
 /**
  * Reading stored settings. Settings are stored sparse: only what a person
@@ -284,7 +285,7 @@ export class SettingsReader {
     read: (entry: Readonly<Record<string, Json>>, name: string) => T,
   ): Record<string, T> {
     const value = this.stored[key];
-    const out: Record<string, T> = {};
+    const out = recordByName<T>();
     if (value === undefined || value === null) return out;
     if (typeof value !== "object" || Array.isArray(value)) {
       this.wrong(key, null);
@@ -318,7 +319,7 @@ export class SettingsReader {
       }
       return settings;
     });
-    const kept: Record<string, ColumnSettings> = {};
+    const kept = recordByName<ColumnSettings>();
     for (const [name, settings] of Object.entries(all)) {
       if (columnNamed(this.columns, name) === undefined) this.gone(key, name, "dropped");
       else kept[name] = settings;
@@ -371,7 +372,7 @@ export function columnTitle(
   name: string | null,
 ): string {
   if (name === null) return "";
-  const title = settings[name]?.title;
+  const title = ownValue(settings, name)?.title;
   if (title !== undefined && title.trim() !== "") return title;
   return columnNamed(columns, name)?.displayName ?? name;
 }

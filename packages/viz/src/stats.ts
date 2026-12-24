@@ -1,5 +1,6 @@
 import { type ColumnData, type ResultSet, valueAt } from "@novi/core";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
+import { ownValue, recordByName } from "./records.ts";
 
 /** Distinct values are counted up to this many; past it a column is "many-valued". */
 export const DISTINCT_CAP = 1000;
@@ -40,7 +41,7 @@ export interface ResultStats {
 
 /** The statistics of a result: one pass over each column. */
 export function resultStats(result: ResultSet): ResultStats {
-  const columns: Record<string, ColumnStats> = {};
+  const columns = recordByName<ColumnStats>();
   result.columns.forEach((column, index) => {
     const data = result.data[index];
     columns[column.name] =
@@ -143,5 +144,5 @@ function columnStats(data: ColumnData, rowCount: number): ColumnStats {
 
 /** A column's statistics, or those of a column with no values when the result lacks it. */
 export function statsOf(stats: ResultStats, name: string): ColumnStats {
-  return stats.columns[name] ?? emptyStats(stats.rowCount);
+  return ownValue(stats.columns, name) ?? emptyStats(stats.rowCount);
 }

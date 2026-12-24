@@ -3,6 +3,7 @@ import type { FieldRule } from "herceg/fields";
 import { columnNamed, type VizColumn } from "./columns.ts";
 import type { BuildInput, DrawingIssue, DrawingIssueReason } from "./contracts.ts";
 import { labelOf } from "./fields.ts";
+import { recordByName } from "./records.ts";
 import type { HercegTable } from "./table.ts";
 import { type Translate, wordsOf } from "./words.ts";
 
@@ -279,7 +280,7 @@ export function columnsOf(
   rows: readonly number[],
   fields: readonly string[],
 ): Record<string, ColumnInput> {
-  const columns: Record<string, ColumnInput> = {};
+  const columns = recordByName<ColumnInput>();
   for (const name of new Set(fields)) {
     const kind = source.kind(name);
     if (kind === "category") {

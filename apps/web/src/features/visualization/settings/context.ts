@@ -1,11 +1,12 @@
 import type { Json, ResultSet } from "@novi/core";
-import type {
-  PanelState,
-  ResultStats,
-  SeriesInfo,
-  SettingsPanel,
-  StoredSettings,
-  VizResources,
+import {
+  ownValue,
+  type PanelState,
+  type ResultStats,
+  type SeriesInfo,
+  type SettingsPanel,
+  type StoredSettings,
+  type VizResources,
 } from "@novi/viz";
 import type { SettingPath } from "../sparse.ts";
 
@@ -33,7 +34,7 @@ export function resolvedAt(resolved: unknown, path: SettingPath): unknown {
   let value = resolved;
   for (const key of path) {
     if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
-    value = (value as Record<string, unknown>)[key];
+    value = ownValue(value as Record<string, unknown>, key);
   }
   return value;
 }

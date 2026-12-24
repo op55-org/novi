@@ -1,5 +1,5 @@
 import type { Json, ResultColumn } from "@novi/core";
-import { family } from "@novi/viz";
+import { family, ownValue } from "@novi/viz";
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -58,7 +58,7 @@ function timeExample(pattern: string): string {
     "%Y-%m-%d %H:%M:%S": "2026-01-05 14:30:00",
     "%H:%M": "14:30",
   };
-  return examples[pattern] ?? pattern;
+  return ownValue(examples, pattern) ?? pattern;
 }
 
 const isObject = (value: Json | undefined): value is { [key: string]: Json } =>

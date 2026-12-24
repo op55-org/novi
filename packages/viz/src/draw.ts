@@ -24,6 +24,7 @@ import {
   writeSettingIssues,
 } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
+import { ownValue } from "./records.ts";
 import type { VisualizationRegistry } from "./registry.ts";
 import { type ResultStats, resultStats } from "./stats.ts";
 import { chartTable, keyRules } from "./table.ts";
@@ -121,7 +122,7 @@ export function drawWith(
   const eras = new Set<string>();
   for (const column of result.columns) {
     if (column.encoding !== "epoch-ms" || column.unit) continue;
-    const first = stats.columns[column.name]?.min;
+    const first = ownValue(stats.columns, column.name)?.min;
     if (typeof first === "number" && first < 0 && zonedParts(first, result.timeZone).year < 1)
       eras.add(column.name);
   }

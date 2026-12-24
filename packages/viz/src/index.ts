@@ -184,6 +184,7 @@ export {
   type Picture,
   type PictureOptions,
 } from "./picture.ts";
+export { ownValue, recordByName } from "./records.ts";
 export {
   createVisualizationRegistry,
   type RankedVisualization,

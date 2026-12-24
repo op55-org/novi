@@ -10,6 +10,7 @@ import type { Drawing, DrawingIssue, Notice, SettingIssue, StoredSettings } from
 import { DRAWN_OTHERWISE } from "./issues.ts";
 import { pairName, pairOf } from "./pairs.ts";
 import type { ColumnControl, PanelControl, SettingsPanel } from "./panel.ts";
+import { ownValue } from "./records.ts";
 import { EMPTY, keyText } from "./table.ts";
 import type { MessageValues, Translate } from "./words.ts";
 
@@ -217,7 +218,7 @@ export function savedName(
   const entry = (key: string): Record<string, Json> | undefined => {
     const settings = stored[key];
     if (settings === null || typeof settings !== "object" || Array.isArray(settings)) return;
-    const own = settings[column];
+    const own = ownValue(settings, column);
     return own !== null && typeof own === "object" && !Array.isArray(own) ? own : undefined;
   };
   const own = text(entry(COLUMN_SETTINGS_KEY)?.title) ?? text(entry(SERIES_SETTINGS_KEY)?.title);
