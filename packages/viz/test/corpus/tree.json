@@ -130,7 +130,6 @@
             "marks": [
               {
                 "mark": {
-                  "color": "top",
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -172,10 +171,10 @@
               },
               {
                 "mark": {
-                  "color": "top",
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
+                  "series": "top",
                   "size": "sum_total",
                   "tooltip": {
                     "content": [{ "field": "amount text" }],
@@ -498,7 +497,6 @@
             "marks": [
               {
                 "mark": {
-                  "color": "top",
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -540,10 +538,10 @@
               },
               {
                 "mark": {
-                  "color": "top",
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
+                  "series": "top",
                   "size": "sum_total",
                   "tooltip": {
                     "content": [{ "field": "amount text" }],
@@ -866,7 +864,6 @@
             "marks": [
               {
                 "mark": {
-                  "color": "top",
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -908,10 +905,10 @@
               },
               {
                 "mark": {
-                  "color": "top",
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
+                  "series": "top",
                   "size": "sum_total",
                   "tooltip": {
                     "content": [{ "field": "amount text" }],
@@ -1151,7 +1148,6 @@
             "marks": [
               {
                 "mark": {
-                  "color": "top",
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -1193,10 +1189,10 @@
               },
               {
                 "mark": {
-                  "color": "top",
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
+                  "series": "top",
                   "size": "sum_total",
                   "tooltip": {
                     "content": [{ "field": "amount text" }],
@@ -1519,7 +1515,6 @@
             "marks": [
               {
                 "mark": {
-                  "color": "top",
                   "id": "branches",
                   "inspect": false,
                   "pick": false,
@@ -1561,10 +1556,10 @@
               },
               {
                 "mark": {
-                  "color": "top",
                   "id": "groups",
                   "legend": false,
                   "radiusRange": [2, 12],
+                  "series": "top",
                   "size": "sum_total",
                   "tooltip": {
                     "content": [{ "field": "amount text" }],
