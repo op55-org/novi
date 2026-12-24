@@ -15,6 +15,23 @@ export const jsonSchema: z.ZodType<Json> = z.lazy(() =>
 );
 
 /**
+ * JSON text with every object's keys in order, so that two values which say
+ * the same give the same text whatever order they were written or read back
+ * in (`jsonb` keeps an order of its own). A property that is undefined is
+ * left out.
+ */
+export function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value as Record<string, unknown>)
+      .filter(([, each]) => each !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonicalJson(each)}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+/**
  * What a column holds, as Novi sees it. Drivers map each database type to one
  * of these. How its values travel in a result is the column's `encoding`
  * (see `ResultColumn`).

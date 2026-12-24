@@ -2,7 +2,14 @@ import { createHash } from "node:crypto";
 import { constants, copyFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import type { DuckDBConnection, DuckDBInstance, DuckDBValue } from "@duckdb/node-api";
-import { DUCKDB_KEY_TYPES, isNoviError, type Json, keyMatch, NoviError } from "@novi/core/engine";
+import {
+  canonicalJson,
+  DUCKDB_KEY_TYPES,
+  isNoviError,
+  type Json,
+  keyMatch,
+  NoviError,
+} from "@novi/core/engine";
 import { duckdbColumnType } from "../drivers/duckdb/types.ts";
 import { messageOf } from "../errors.ts";
 import { loadFile } from "./delimited.ts";
@@ -487,18 +494,6 @@ function jsonText(value: SyncedValue): string {
   return `{${Object.entries(value as Record<string, SyncedValue>)
     .map(([key, item]) => `${JSON.stringify(key)}:${jsonText(item)}`)
     .join(",")}}`;
-}
-
-/** JSON text with every object's keys in order: the same place always gives the same text. */
-function canonicalText(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonicalText).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, each]) => each !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonicalText(each)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
 }
 
 /**
@@ -1576,7 +1571,7 @@ export class WorkingCopy {
       );
     }
     const place = createHash("sha256")
-      .update(canonicalText(batch.resume ?? null))
+      .update(canonicalJson(batch.resume ?? null))
       .digest("hex")
       .slice(0, 32);
     // Its new columns first, in transactions of their own (`#addColumns`).

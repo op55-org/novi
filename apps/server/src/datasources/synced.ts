@@ -16,6 +16,7 @@ import {
 } from "@novi/connectors";
 import {
   type CopyState,
+  canonicalJson,
   DEFAULT_COPY_LIMIT_GB,
   type FormValue,
   isNoviError,
@@ -177,24 +178,8 @@ const token = () => randomBytes(9).toString("hex");
 /** A working copy's file, named for the claim that owns it. */
 const workingFile = (claim: string) => `work-${claim}.duckdb`;
 
-/**
- * JSON text with every object's keys in order. A scope is read back from a
- * `jsonb` column, which keeps an object's keys in an order of its own, so
- * two scopes are compared by this, never by their text as written.
- */
-function canonical(value: unknown): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
-  if (typeof value === "object" && value !== null) {
-    const entries = Object.entries(value as Record<string, unknown>)
-      .filter(([, each]) => each !== undefined)
-      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-    return `{${entries.map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`;
-  }
-  return JSON.stringify(value) ?? "null";
-}
-
-/** Whether two scopes are the same, whatever order their keys are in. */
-const same = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+/** Whether two scopes are the same, whatever order their keys are in: `jsonb` keeps its own. */
+const same = (a: unknown, b: unknown) => canonicalJson(a) === canonicalJson(b);
 
 async function exists(path: string): Promise<boolean> {
   return stat(path).then(
