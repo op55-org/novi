@@ -527,7 +527,7 @@ export const NOTICES: readonly NoticeCase[] = [
     source: "{count} rows are not shown: their links are not among the {limit} widest.",
     where: "beside",
     type: "network",
-    // Every pair of 24 places, 552 links, of which 500 are drawn.
+    // Every pair of 24 places, 552 links, of which 250 are drawn.
     result: () =>
       fixtures.makeResult(
         [TEAM, REGION, COUNT],

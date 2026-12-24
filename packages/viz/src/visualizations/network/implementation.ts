@@ -47,10 +47,11 @@ export interface NetworkSettings extends CommonSettings {
 }
 
 /**
- * The most links drawn. A page's width of them is still a shape to follow;
- * past it they cover one another and the things they join.
+ * The most links drawn. On a page (960 by 480 pixels) one of 250 among a
+ * hundred things can still be followed from end to end; of 500, they cover
+ * one another and the names between them.
  */
-export const MOST_LINKS = 500;
+export const MOST_LINKS = 250;
 
 const LAYOUTS = { links: "force", circle: "circular", layers: "layered" } as const;
 

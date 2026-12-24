@@ -5222,7 +5222,7 @@ thing.
   nothing.
 - A link from a thing to itself is not drawn, and is counted; the thing is
   drawn. A row that names one thing alone draws it with no link.
-- The 500 widest links are drawn, and a notice counts the rows of the
+- The 250 widest links are drawn, and a notice counts the rows of the
   others. For a larger network, filter the question, or group its things
   into fewer.
 - A click on a link stands for its two ends, and on a thing for the rows
