@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { dataLevelSchema } from "../access.ts";
-import { identifierSchema } from "../expr.ts";
+import { identifierSchema, schemaNameSchema } from "../expr.ts";
 import { idSchema } from "../ids.ts";
 import {
   fieldEditSchema,
@@ -94,7 +94,7 @@ export function toRelationInfo(
 
 /** A table as a question names it: by its schema (null where the engine has none) and name. */
 export const tableNameSchema = z.strictObject({
-  schema: identifierSchema.nullable(),
+  schema: schemaNameSchema.nullable(),
   name: identifierSchema,
 });
 export type TableName = z.infer<typeof tableNameSchema>;
@@ -131,7 +131,7 @@ export const metadataRoutes = {
     params: idParamsSchema,
     query: z.strictObject({
       /** A SQL name lookup, scoped before taking a part. Both names keep their blanks. */
-      schema: identifierSchema.optional(),
+      schema: schemaNameSchema.optional(),
       name: identifierSchema.optional(),
       ignoreCase: z.literal("true").optional(),
       /** Words to find in a table's name or display name, ignoring case. */

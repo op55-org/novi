@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { NoviError } from "./errors.ts";
-import { type Expr, exprSchema, walkExpr } from "./expr.ts";
+import { type Expr, exprSchema, schemaNameSchema, walkExpr } from "./expr.ts";
 import { idSchema } from "./ids.ts";
 
 /**
@@ -142,7 +142,7 @@ export function groupsThatCanSee(
 
 export const dataScopeSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("source") }),
-  z.strictObject({ kind: z.literal("schema"), schema: z.string().min(1).max(255) }),
+  z.strictObject({ kind: z.literal("schema"), schema: schemaNameSchema }),
   z.strictObject({ kind: z.literal("table"), tableId: idSchema }),
 ]);
 export type DataScope = z.infer<typeof dataScopeSchema>;

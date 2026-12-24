@@ -20,6 +20,7 @@ import {
   type ResolvedStage,
   resolveTableExpression,
   type ScopeColumn,
+  schemaPath,
   underlyingColumn,
 } from "@novi/query";
 import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
@@ -453,10 +454,9 @@ export class QueryCompiler {
       );
     }
     const alias = this.statement.alias();
-    const name =
-      table.schema === null
-        ? ident(table.table)
-        : sql`${ident(table.schema)}.${ident(table.table)}`;
+    const path =
+      table.schema === null ? [] : schemaPath(table.schema, this.statement.dialect.syntax);
+    const name = join([...path, table.table].map(ident), ".");
     const policy = this.options.rowPolicy?.({ schema: table.schema, table: table.table });
     if (policy === undefined) return { sql: sql`${name} AS ${raw(alias)}`, alias };
 

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   extraStatement,
   lex,
+  schemaPath,
   sqlName,
   sqlTableName,
   sqlTableUse,
@@ -254,6 +255,13 @@ describe("sqlName", () => {
   it("names a table in its schema", () => {
     expect(sqlTableName({ schema: "Sales", name: "orders" }, plain)).toBe('"Sales".orders');
     expect(sqlTableName({ schema: null, name: "orders" }, plain)).toBe("orders");
+  });
+
+  it("names a schema by its catalog too, each apart, where schemas are kept in catalogs", () => {
+    const table = { schema: "Main.sales", name: "orders" };
+    expect(sqlTableName(table, { ...plain, catalogs: true })).toBe('"Main".sales.orders');
+    expect(sqlTableName(table, plain)).toBe('"Main.sales".orders');
+    expect(schemaPath("sales", { catalogs: true })).toEqual(["sales"]);
   });
 });
 

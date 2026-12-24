@@ -519,13 +519,23 @@ export function sqlName(name: string, syntax: NativeSyntax): string {
   return `${quote}${escaped}${quote}`;
 }
 
+/**
+ * The names SQL of this syntax writes for a schema, outermost first, each
+ * quoted apart: its catalog and itself where schemas are kept in catalogs
+ * (`NativeSyntax.catalogs`), else its one name whatever it holds.
+ */
+export function schemaPath(schema: string, syntax: Pick<NativeSyntax, "catalogs">): string[] {
+  const dot = syntax.catalogs === true ? schema.indexOf(".") : -1;
+  return dot < 0 ? [schema] : [schema.slice(0, dot), schema.slice(dot + 1)];
+}
+
 /** A table as SQL of this syntax names it: in its schema, when it has one. */
 export function sqlTableName(
   table: { schema: string | null; name: string },
   syntax: NativeSyntax,
 ): string {
-  const name = sqlName(table.name, syntax);
-  return table.schema === null ? name : `${sqlName(table.schema, syntax)}.${name}`;
+  const path = table.schema === null ? [] : schemaPath(table.schema, syntax);
+  return [...path, table.name].map((name) => sqlName(name, syntax)).join(".");
 }
 
 /** A value bound to a compiled statement's placeholder. */

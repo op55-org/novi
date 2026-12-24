@@ -10,6 +10,7 @@ import {
   type NamedExpr,
   namedExprSchema,
   nameSchema,
+  schemaNameSchema,
 } from "./expr.ts";
 import { idSchema } from "./ids.ts";
 import { sortDirectionSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "./types.ts";
@@ -24,7 +25,7 @@ export const QUERY_VERSION = 1;
 /** A table of the query's data source. `schema` is null where the engine has none. */
 export const tableSourceSchema = z.strictObject({
   type: z.literal("table"),
-  schema: identifierSchema.nullable(),
+  schema: schemaNameSchema.nullable(),
   table: identifierSchema,
 });
 export type TableSource = z.infer<typeof tableSourceSchema>;
@@ -298,7 +299,7 @@ export const templateTagSchema = z.strictObject({
   /** A field filter's field, and the alias its table has in the statement, if any. */
   field: z
     .strictObject({
-      schema: identifierSchema.nullable(),
+      schema: schemaNameSchema.nullable(),
       table: identifierSchema,
       column: identifierSchema,
       alias: identifierSchema.optional(),
@@ -385,6 +386,12 @@ export const nativeSyntaxSchema = z.strictObject({
     .max(3),
   /** Catalog names are exact unless bare names fold to lower case or all names ignore ASCII case. */
   identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
+  /**
+   * A schema's name is its catalog's and its own joined by a dot
+   * (`main.sales`), which neither may hold, and each is a name of its own in
+   * the text (`main.sales.orders`). Absent where a schema has one name.
+   */
+  catalogs: z.boolean().optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
   /** `--` starts a comment only before a space. */
