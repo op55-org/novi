@@ -10,10 +10,18 @@ import {
   publicLinkRoutes,
   runRoutes,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { asc, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
-import { auditEvents, questions, revisions, subscriptions } from "../src/db/schema.ts";
+import {
+  auditEvents,
+  dashboardCards,
+  dashboards,
+  dashboardTabs,
+  questions,
+  revisions,
+  subscriptions,
+} from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { runEvents } from "./support/sample-world.ts";
@@ -22,28 +30,32 @@ import { buildWorld, type World } from "./support/world.ts";
 
 /**
  * Copying a dashboard: the server makes the copy in one step, of the
- * dashboard as saved, whole whatever the person copying it may see of it,
- * and each of its cards is decided when it runs.
+ * dashboard as saved, with those of its own questions that the person may
+ * see (`dashboard-copy-left-out.test.ts`), and each of its cards is decided
+ * when it runs.
  */
 
 let world: World;
 /**
- * In Shared: two tabs, two filters, a card of a saved question, one of each
- * other kind, and three questions of its own: on orders, built on that one,
- * and on salaries, which the viewer may not read.
+ * In Shared: two tabs, two filters, cards of a saved question on orders and
+ * of one on salaries, which the viewer may not read, one of each other kind,
+ * and three questions of its own: on orders, built on that one, and on
+ * salaries.
  */
 let original: Dashboard;
 
 const read = (client: TestClient, id: string) => client.ok(dashboardRoutes.get, { params: { id } });
-const copyOf = (
+const copyOf = async (
   client: TestClient,
   dashboard: Pick<Dashboard, "id" | "revision">,
   body: { name: string; collectionId: string; description?: string | null },
 ) =>
-  client.ok(dashboardRoutes.copy, {
-    params: { id: dashboard.id },
-    body: { revision: dashboard.revision, ...body },
-  });
+  (
+    await client.ok(dashboardRoutes.copy, {
+      params: { id: dashboard.id },
+      body: { revision: dashboard.revision, ...body },
+    })
+  ).dashboard;
 
 beforeAll(async () => {
   world = await buildWorld({ rows: true });
@@ -97,6 +109,15 @@ beforeAll(async () => {
           kind: "link",
           url: "https://example.org/pay",
           title: "Bands",
+        },
+        {
+          ...box,
+          id: newId(),
+          tabId: people,
+          y: 16,
+          kind: "question",
+          questionId: ids.salariesQuestion,
+          overrides: { title: "Every salary" },
         },
       ],
     },
@@ -245,21 +266,31 @@ describe("a copy of a dashboard", () => {
     const { admin, viewer, ids } = world;
     const seen = await read(viewer, original.id);
     const copy = await copyOf(viewer, seen, { name: "Mine", collectionId: ids.viewerPersonal });
-    // The viewer may not read salaries: that card is there, and tells nothing of its question.
+    // The viewer may not read salaries: the dashboard's own question on them is left out.
     expect(copy.questions.map((question) => question.name).sort()).toEqual([
       "Orders by region",
       "Orders here",
     ]);
-    expect(copy.cards.map(shape)).toEqual(seen.cards.map(shape));
+    // The card of the saved one is there, and tells nothing of its question.
+    const pay = original.questions.find((question) => question.name === "Pay")?.id;
+    const without = (dashboard: Dashboard): Dashboard => ({
+      ...dashboard,
+      cards: dashboard.cards.filter((card) => card.kind !== "question" || card.questionId !== pay),
+    });
+    expect(copy.cards.map(shape)).toEqual(without(seen).cards.map(shape));
+    const hidden = copy.cards.filter((card) => card.kind === "question" && !card.question.available);
+    expect(hidden).toMatchObject([
+      { questionId: ids.salariesQuestion, question: { available: false }, overrides: {} },
+    ]);
     const theirs = await answers(viewer, copy);
-    expect(theirs).toEqual(await answers(viewer, seen));
+    expect(theirs).toEqual(await answers(viewer, without(seen)));
     expect(theirs).toContainEqual(expect.objectContaining({ code: "forbidden" }));
     expect(theirs.filter(Array.isArray)).toHaveLength(3);
 
-    // It was copied whole: someone who may read salaries sees them on the copy.
+    // Someone who may read salaries sees that card on the copy as they see it on the first.
     const whole = await read(admin, copy.id);
-    expect(whole.questions.map((question) => question.name)).toContain("Pay");
-    expect(await answers(admin, whole)).toEqual(await answers(admin, original));
+    expect(whole.cards.map(shape)).toEqual(without(original).cards.map(shape));
+    expect(await answers(admin, whole)).toEqual(await answers(admin, without(original)));
 
     // The copy is theirs to change, and the card they may not see is kept through their save.
     const saved = await viewer.ok(dashboardRoutes.save, {
@@ -326,6 +357,113 @@ describe("a copy of a dashboard", () => {
         details: expect.objectContaining({ copyOf: original.id, collectionId: ids.shared }),
       },
     ]);
+  });
+});
+
+/**
+ * What a copy does with each column of the rows it is made of: carries what
+ * the first one has, or has its own. A column added to one of these tables is
+ * in neither list until it is decided here and in `content/copies.ts`.
+ */
+const STAMPS = [
+  "revision",
+  "createdBy",
+  "updatedBy",
+  "createdAt",
+  "updatedAt",
+  "archivedAt",
+  "archivedBy",
+];
+const COLUMNS = [
+  {
+    name: "dashboards",
+    table: dashboards,
+    carried: ["description", "parameters"],
+    own: ["id", "collectionId", "name", "sortKey", ...STAMPS],
+  },
+  {
+    name: "dashboardTabs",
+    table: dashboardTabs,
+    carried: ["name", "position"],
+    own: ["id", "dashboardId"],
+  },
+  {
+    name: "dashboardCards",
+    table: dashboardCards,
+    carried: ["kind", "x", "y", "w", "h", "content", "overrides", "wiring"],
+    own: ["id", "dashboardId", "tabId", "questionId"],
+  },
+  {
+    name: "questions",
+    table: questions,
+    carried: [
+      "collectionId",
+      "name",
+      "sortKey",
+      "description",
+      "datasourceId",
+      "queryType",
+      "readTables",
+      "visualization",
+      "resultColumns",
+    ],
+    // What names the questions copied with it names their copies.
+    own: ["id", "dashboardId", "query", "readsBasis", "builtOn", "depth", ...STAMPS],
+  },
+] as const;
+
+describe("the rows of a copy", () => {
+  it.each(COLUMNS)("have each column decided ($name)", ({ table, carried, own }) => {
+    expect(
+      Object.keys(getTableColumns(table)).sort(),
+      "Decide whether a copy of a dashboard carries the new column.",
+    ).toEqual([...carried, ...own].sort());
+  });
+
+  it("carry those, and start their own story", async () => {
+    const { admin, ids, server } = world;
+    const { db } = server.services;
+    const analyst = (await world.analyst.me()).user.id;
+    // The first one's story: made and changed by someone else, some revisions ago.
+    const stamps = { createdBy: analyst, updatedBy: analyst };
+    await db.update(questions).set(stamps).where(eq(questions.dashboardId, original.id));
+    const copy = await copyOf(admin, original, { name: "Story", collectionId: ids.shared });
+    const rowsOf = async (id: string) => ({
+      dashboards: await db.select().from(dashboards).where(eq(dashboards.id, id)),
+      dashboardTabs: await db
+        .select()
+        .from(dashboardTabs)
+        .where(eq(dashboardTabs.dashboardId, id))
+        .orderBy(asc(dashboardTabs.position)),
+      dashboardCards: await db
+        .select()
+        .from(dashboardCards)
+        .where(eq(dashboardCards.dashboardId, id))
+        .orderBy(asc(dashboardCards.y)),
+      questions: await db
+        .select()
+        .from(questions)
+        .where(eq(questions.dashboardId, id))
+        .orderBy(asc(questions.name)),
+    });
+    const [first, second] = [await rowsOf(original.id), await rowsOf(copy.id)];
+    const me = (await admin.me()).user.id;
+    for (const { name, carried, own } of COLUMNS) {
+      const of = (rows: readonly Record<string, unknown>[], columns: readonly string[]) =>
+        rows.map((row) => Object.fromEntries(columns.map((column) => [column, row[column]])));
+      expect(first[name].length, name).toBeGreaterThan(0);
+      expect(of(second[name], carried), name).toEqual(of(first[name], carried));
+      if (!own.some((column) => column === "revision")) continue;
+      for (const row of second[name]) {
+        expect(row, name).toMatchObject({
+          revision: 1,
+          createdBy: me,
+          updatedBy: me,
+          archivedAt: null,
+          archivedBy: null,
+        });
+      }
+    }
   });
 });
 

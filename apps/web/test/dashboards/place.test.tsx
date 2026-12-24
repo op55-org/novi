@@ -137,6 +137,8 @@ describe("Make a copy", () => {
     const before = structuredClone(api.board);
     await choose(user, "Make a copy");
     const dialog = await dialogOf();
+    // Nothing is left out, and nothing is said of it.
+    expect(dialog.queryByText(/not be copied/)).toBeNull();
     const name = dialog.getByRole("textbox", { name: "Name" });
     expect(name).toHaveProperty("value", "Shop overview (copy)");
     expect(dialog.getByRole("textbox", { name: /Description/ })).toHaveProperty(
@@ -213,8 +215,64 @@ describe("Make a copy", () => {
     expect([...api.copies.values()]).toMatchObject([{ name: "Mine", cards: [] }]);
   });
 
+  /** A card of a question the person may not see: the dashboard's own, or one in a collection. */
+  const unseen = (y: number, own: boolean) =>
+    questionCard(
+      { available: false, ...(own ? { ownedByDashboard: true as const } : {}) },
+      { x: 0, y, w: 8, h: 4 },
+    );
+  const withUnseen = () => {
+    const { question } = QUESTIONS.orders;
+    const seen = questionCard(
+      shownOf(question),
+      { x: 0, y: 0, w: 8, h: 4 },
+      { questionId: question.id },
+    );
+    return shop({ cards: [seen, unseen(4, true), unseen(8, true), unseen(12, false)] });
+  };
+
+  it("says how many cards it leaves out, before it is made and after", async () => {
+    const { api, user } = withUnseen();
+    await choose(user, "Make a copy");
+    // The dialog is described by it, so it is read out with its title.
+    const dialog = await screen.findByRole("dialog", {
+      name: "Copy “Shop overview”",
+      description: "2 cards you can't see will not be copied.",
+    });
+    await user.click(within(dialog).getByRole("button", { name: "Make a copy" }));
+    await screen.findByRole("heading", { level: 1, name: "Shop overview (copy)" });
+    expect(await screen.findByText("2 cards you can't see were not copied.")).toBeDefined();
+    // The card of a question in a collection is there, and still not theirs to see.
+    const [copy] = api.copies.values();
+    expect(copy?.cards).toMatchObject([
+      { question: { available: true } },
+      { question: { available: false } },
+    ]);
+  });
+
+  it("says what the server left out where that changed since the page was read", async () => {
+    const { api, user } = withUnseen();
+    await choose(user, "Make a copy");
+    const dialog = await dialogOf();
+    expect(dialog.getByText("2 cards you can't see will not be copied.")).toBeDefined();
+    // Someone gave them access to one of the two.
+    api.board = { ...api.board, cards: api.board.cards.filter((card) => card.y !== 8) };
+    await user.click(dialog.getByRole("button", { name: "Make a copy" }));
+    expect(await screen.findByText("1 card you can't see was not copied.")).toBeDefined();
+  });
+
+  it("counts them again when someone else saved it first", async () => {
+    const { api, user } = withUnseen();
+    await choose(user, "Make a copy");
+    const dialog = await dialogOf();
+    api.theirs = { ...api.board, cards: [unseen(0, true)], revision: 2 };
+    await user.click(dialog.getByRole("button", { name: "Make a copy" }));
+    expect(await dialog.findByText(STALE)).toBeDefined();
+    expect(await dialog.findByText("1 card you can't see will not be copied.")).toBeDefined();
+  });
+
   it("says the copy was made to someone who left the page, and moves nothing", async () => {
-    const { api, app, user } = shop();
+    const { api, app, user } = withUnseen();
     await choose(user, "Make a copy");
     const dialog = await dialogOf();
     api.savesGate.close();
@@ -223,6 +281,7 @@ describe("Make a copy", () => {
     await act(() => app.router.navigate({ to: "/collection/$id", params: { id: TEAM } }));
     api.savesGate.release();
     expect(await screen.findByText("Created “Shop overview (copy)”")).toBeDefined();
+    expect(screen.getByText("2 cards you can't see were not copied.")).toBeDefined();
     await settle();
     expect(app.router.state.location.pathname).toBe(`/collection/${TEAM}`);
   });
