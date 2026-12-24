@@ -24,7 +24,7 @@ import {
   Form,
   formValueToSubmit,
   Notice,
-  serverFieldErrors,
+  refusedFields,
   TextField,
   validateForm,
 } from "../../../ui/index.ts";
@@ -145,10 +145,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   }
 
   const secrets = base?.secrets ?? {};
-  const server =
-    isNoviError(saveError) && saveError.code === "invalid-request"
-      ? serverFieldErrors(saveError.details, "body.settings")
-      : {};
+  const server = refusedFields(saveError, "body.settings");
   const settingErrors = {
     ...server,
     ...(tried ? validateForm(spec, draft.settings, secrets) : {}),

@@ -21,8 +21,8 @@ import {
   LoadMore,
   NoAccess,
   PageHeader,
+  refusedFields,
   Skeleton,
-  serverFieldErrors,
   Table,
   type TableColumn,
   TextField,
@@ -317,10 +317,7 @@ function InviteDialog({
     return () => setMade(null);
   }, [open]);
 
-  const server =
-    isNoviError(error) && error.code === "invalid-request"
-      ? serverFieldErrors(error.details, "body")
-      : {};
+  const server = refusedFields(error);
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : server.name;
   const emailError =
     tried && email.trim() === ""

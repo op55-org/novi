@@ -31,10 +31,10 @@ import {
   Menu,
   type MenuEntry,
   PageHeader,
+  refusedFields,
   Skeleton,
   SkeletonText,
   Switch,
-  serverFieldErrors,
   TextField,
   useToast,
 } from "../../../ui/index.ts";
@@ -281,10 +281,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
 
-  const server =
-    isNoviError(error) && error.code === "invalid-request"
-      ? serverFieldErrors(error.details, "body")
-      : {};
+  const server = refusedFields(error);
   const emailTaken =
     isNoviError(error) && error.code === "conflict" && changes.email !== undefined
       ? error.message

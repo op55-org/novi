@@ -28,6 +28,7 @@ import {
   NoAccess,
   NumberField,
   PageHeader,
+  refusedFields,
   Select,
   SkeletonText,
   serverFieldErrors,
@@ -202,10 +203,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
   const tried = attempts > 0;
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
-  const server =
-    isNoviError(error) && error.code === "invalid-request"
-      ? serverFieldErrors(error.details, "body")
-      : {};
+  const server = refusedFields(error);
   const nameError =
     tried && draft.siteName.trim() === "" ? t("A name is needed.") : server.siteName;
   const runsProblem = keptProblem(draft.runsKept, 1);

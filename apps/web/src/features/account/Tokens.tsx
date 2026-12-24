@@ -29,9 +29,9 @@ import {
   FieldSet,
   Loading,
   PasswordField,
+  refusedFields,
   Select,
   SkeletonText,
-  serverFieldErrors,
   TextField,
   useToast,
 } from "../../ui/index.ts";
@@ -326,10 +326,7 @@ function NewTokenDialog({
       return next;
     });
 
-  const server =
-    isNoviError(make.error) && make.error.code === "invalid-request"
-      ? serverFieldErrors(make.error.details, "body")
-      : {};
+  const server = refusedFields(make.error);
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : server.name;
   const refusal = isNoviError(make.error) && make.error.code === "forbidden" ? make.error : null;
   const wrongPassword = refusal !== null && detail(refusal.details, "field") === "password";

@@ -6,7 +6,6 @@ import {
   type AgentSettings,
   type AgentSettingsRead,
   agentAdminRoutes,
-  isNoviError,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
@@ -29,9 +28,9 @@ import {
   NumberField,
   PageHeader,
   RadioGroup,
+  refusedFields,
   SkeletonText,
   Switch,
-  serverFieldErrors,
   useToast,
 } from "../../../ui/index.ts";
 import { abilitiesOf, lastUseOf, limitsOf } from "../../account/Tokens.tsx";
@@ -123,10 +122,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   const { draft, setDraft, dirty, error } = form;
   const [tried, setTried] = useState(false);
 
-  const server =
-    isNoviError(error) && error.code === "invalid-request"
-      ? serverFieldErrors(error.details, "body.settings")
-      : {};
+  const server = refusedFields(error, "body.settings");
   const missing = (value: number | null) =>
     tried && value === null ? t("A number is needed.") : undefined;
   const longest =

@@ -1,6 +1,6 @@
 import { Subscriptions } from "../subscriptions/List.tsx";
 import "./account.css";
-import { isNoviError, type Me, meRoutes, tokenRoutes } from "@novi/core";
+import { type Me, meRoutes, tokenRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { LogOut } from "lucide-react";
 import { type FormEvent, useState } from "react";
@@ -19,8 +19,8 @@ import {
   Field,
   PageHeader,
   PasswordField,
+  refusedFields,
   SegmentedControl,
-  serverFieldErrors,
   TextField,
   useToast,
 } from "../../ui/index.ts";
@@ -119,10 +119,7 @@ function NameForm() {
   const name = held.name;
 
   const empty = name.trim() === "";
-  const server =
-    isNoviError(save.error) && save.error.code === "invalid-request"
-      ? serverFieldErrors(save.error.details, "body")
-      : {};
+  const server = refusedFields(save.error);
 
   return (
     <form
@@ -188,10 +185,7 @@ function PasswordForm() {
   const [tried, setTried] = useState(false);
 
   const wrongCurrent = isForbidden(change.error);
-  const server =
-    isNoviError(change.error) && change.error.code === "invalid-request"
-      ? serverFieldErrors(change.error.details, "body")
-      : {};
+  const server = refusedFields(change.error);
   const currentError =
     tried && current === ""
       ? t("Enter your current password.")

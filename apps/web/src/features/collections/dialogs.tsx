@@ -21,7 +21,7 @@ import {
   DialogError,
   DialogFooter,
   Field,
-  serverFieldErrors,
+  refusedFields,
   TextArea,
   TextField,
   useToast,
@@ -80,12 +80,6 @@ export function withWhoCanChange(error: unknown): unknown {
   );
 }
 
-/** A field's error from the server's answer, if it was about that field. */
-function bodyError(error: unknown, key: string): string | undefined {
-  if (!isNoviError(error) || error.code !== "invalid-request") return undefined;
-  return serverFieldErrors(error.details, "body")[key];
-}
-
 /** Says in a line what was done once the dialog that asked for it has gone, with a way to `collection`. */
 function useTold(): (done: string, collection: string) => void {
   const navigate = useNavigate();
@@ -141,11 +135,11 @@ export function NewCollectionDialog({
   };
 
   const nameError =
-    tried && name.trim() === "" ? t("A name is needed.") : bodyError(create.error, "name");
+    tried && name.trim() === "" ? t("A name is needed.") : refusedFields(create.error).name;
   const parentError =
     tried && parent === null
       ? t("Choose where the collection goes.")
-      : bodyError(create.error, "parentId");
+      : refusedFields(create.error).parentId;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -273,7 +267,7 @@ export function RenameCollectionDialog({
   };
 
   const nameError =
-    tried && name.trim() === "" ? t("A name is needed.") : bodyError(save.error, "name");
+    tried && name.trim() === "" ? t("A name is needed.") : refusedFields(save.error).name;
   const conflict = isNoviError(save.error) && save.error.code === "conflict";
 
   const submit = (event: FormEvent) => {
