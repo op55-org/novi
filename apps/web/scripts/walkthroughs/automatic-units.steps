@@ -53,11 +53,13 @@
   expect=css=.viz-chart
   wait=600
   shot=04-by-day
-  # A longer period: twelve months, by week.
+  # A longer period: twelve months and this one, by week. With this month in it, the dashboard's
+  # thirty days below are all of its days, whatever day of the month this runs on.
   click=role=button[name=/^Filter: Created at/]
+  click=role=dialog >> role=checkbox[name="Include the current one"]
   fill=role=dialog >> role=spinbutton[name="How many"]::12
   press=Enter
-  expect=role=button[name="Filter: Created at is in the previous 12 months"]
+  expect=role=button[name="Filter: Created at is in the previous 12 months and this month"]
   expect=role=button[name="Grouping: Created at: Automatic (Week)"]
   expect=css=.viz-chart
   wait=600
@@ -70,7 +72,7 @@
   expect=css=.viz-chart
   wait=600
   shot=06-by-hour
-  # Back to the twelve months, and to their weeks.
+  # Back to the longer period, and to its weeks.
   click=role=button[name="Undo"]
   expect=role=button[name="Grouping: Created at: Automatic (Week)"]
   # Kept.
