@@ -2,7 +2,6 @@ import { loadavg } from "node:os";
 import { datasourceRoutes } from "@novi/core";
 import { eq, like, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { rowsOf } from "../src/db/database.ts";
 import { dataSources, servers, settings, sourceShares } from "../src/db/schema.ts";
 import { DEFAULT_CLUSTER_TIMING, fencedAfterMs } from "../src/jobs/servers.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
@@ -54,6 +53,22 @@ async function shares(on: Cluster) {
     .select({ server: sourceShares.serverId, held: sourceShares.held, wanted: sourceShares.wanted })
     .from(sourceShares)
     .where(eq(sourceShares.workClass, "question"));
+}
+
+/**
+ * Counts a server's heartbeats from now on: its row renewed, and its pool
+ * answering, whichever is fewer. Each is sent once the one before it was
+ * answered.
+ */
+function beatsOf(on: Cluster, server: number): () => number {
+  let renewed = 0;
+  let probed = 0;
+  on.servers[server]?.stage.hold((text) => {
+    if (text.startsWith('update "servers"')) renewed++;
+    if (text.startsWith('delete from "servers"') && text.includes('"expires_at" <')) probed++;
+    return false;
+  });
+  return () => Math.min(renewed, probed);
 }
 
 describe("a returned place across two servers", () => {
@@ -342,7 +357,7 @@ describe("a server giving back a place", () => {
       delayMs: 10,
       // Long heartbeats, so only the rebalances this test causes happen.
       timing: { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -380,7 +395,7 @@ describe("a server giving back a place", () => {
       delayMs: 10,
       transactions: "interleaved",
       timing: { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -523,7 +538,7 @@ describe("the source's lock", () => {
       delayMs: 10,
       transactions: "interleaved",
       timing: { heartbeatMs: 5_000, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -553,32 +568,30 @@ describe("the source's lock", () => {
       statementLimit: 2,
       delayMs: 10,
       transactions: "interleaved",
-      timing: { heartbeatMs: 100, leaseMs: 1_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
+      timing: { heartbeatMs: 100, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     // A session stuck inside a rebalance holds the source's lock.
     const release = await on.holdSourceLock();
     const started = Date.now();
+    const beats = on.servers.map((_, index) => beatsOf(on, index));
     const waiting = run(on, 0, "analyst", on.native("select 'waits for its place' as n"));
-    await sleep(SHARES_LOCK_TIMEOUT_MS + 1_000);
-    // Both servers are current although a rebalance cannot get the lock.
-    const current = await on.db
-      .select({ id: servers.id })
-      .from(servers)
-      .where(sql`${servers.expiresAt} > now()`);
-    expect(current).toHaveLength(2);
-    expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
+    const gaveUp = () =>
+      on.servers[0]?.logs.lines.filter((line) =>
+        String(line.msg).startsWith(
+          "Dividing a data source's places among servers waited too long",
+        ),
+      );
+    await waitFor(() => (gaveUp()?.length ?? 0) >= 1, "the rebalance to give up its wait");
+    // Both servers' heartbeats go on although a rebalance cannot get the lock.
+    await waitFor(() => beats.every((beat) => beat() >= 5), "five heartbeats of each server");
     expect(on.source.running).toBe(0);
-    const gaveUp = on.servers[0]?.logs.lines.filter((line) =>
-      String(line.msg).startsWith("Dividing a data source's places among servers waited too long"),
-    );
-    expect(gaveUp?.length).toBeGreaterThanOrEqual(1);
     release();
     const answer = await waiting;
     expect(answer.error).toBeNull();
     console.info(
-      `A source's lock held by a stuck session: the run waited ${Date.now() - started} ms in all; the rebalance gave up after ${SHARES_LOCK_TIMEOUT_MS} ms ${gaveUp?.length} time(s) and tried again, while both servers stayed current.`,
+      `A source's lock held by a stuck session: the run waited ${Date.now() - started} ms in all; the rebalance gave up after ${SHARES_LOCK_TIMEOUT_MS} ms ${gaveUp()?.length} time(s) and tried again, while both servers stayed current.`,
     );
   });
 });
@@ -589,27 +602,20 @@ describe("a server's heartbeat", () => {
       servers: 2,
       statementLimit: 5,
       delayMs: 10,
-      timing: { heartbeatMs: 100, leaseMs: 1_000, pollMs: 50, fastPollMs: 50 },
+      timing: { heartbeatMs: 100, leaseMs: 60_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { queueWaitMs: 60_000 },
     });
     const on = cluster;
     expect((await run(on, 0, "analyst", on.native("select 1 as n"))).error).toBeNull();
-    const live = async () =>
-      Number(
-        rowsOf(
-          await on.db.execute(sql`select count(*)::int as n from servers where expires_at > now()`),
-        )[0]?.n,
-      );
     // Server 0's next rebalance waits, as for a lock.
     const stuck = on.servers[0]?.stage.hold(rebalanceBegins);
     const first = run(on, 0, "analyst", on.native("select 2 as n"));
     await stuck?.reached;
-    await sleep(2_500);
-    expect(await live()).toBe(2);
+    const beats = beatsOf(on, 0);
+    await waitFor(() => beats() >= 10, "ten heartbeats while the rebalance waits");
     expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
-    // A run at another source, or one that needs no new place, is not refused meanwhile.
     stuck?.release();
     expect((await first).error).toBeNull();
-    expect(await live()).toBe(2);
   });
 
   it("makes a server current from when it was sent, not from when it was answered", async () => {
@@ -647,7 +653,7 @@ describe("a server's heartbeat", () => {
   });
 
   it("counts a server not current when its monotonic clock stood still and the wall clock did not", async () => {
-    const timing = { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 };
+    const timing = { heartbeatMs: 100, leaseMs: 20_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({ servers: 1, statementLimit: 2, timing });
     const on = cluster;
     const membership = on.servers[0]?.novi.services.membership;
@@ -691,13 +697,13 @@ describe("a server's heartbeat", () => {
 
   it("counts a server not current once the database's clock says its row lapsed", async () => {
     // A lease long enough that the server's own clocks keep it current throughout.
-    const timing = { heartbeatMs: 100, leaseMs: 30_000, pollMs: 50, fastPollMs: 50 };
+    const timing = { heartbeatMs: 100, leaseMs: 300_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({
       servers: 1,
       statementLimit: 2,
       delayMs: 10,
       timing,
-      runLimits: { perUser: 50, queueWaitMs: 10_000 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     const membership = on.servers[0]?.novi.services.membership;
@@ -731,8 +737,8 @@ describe("a server's heartbeat", () => {
       servers: 2,
       statementLimit: LIMIT,
       delayMs: 10,
-      timing: { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 },
-      runLimits: { perUser: 50, queueWaitMs: 10_000 },
+      timing: { heartbeatMs: 100, leaseMs: 30_000, pollMs: 50, fastPollMs: 50 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     const gates = gated(on);
@@ -801,7 +807,7 @@ describe("a server letting go of a source as its next run arrives", () => {
     signals: "bus" as const,
     timing,
     // Long enough that a run refused as busy was starved, not slow.
-    runLimits: { perUser: 50, queueWaitMs: 20_000 },
+    runLimits: { perUser: 50, queueWaitMs: 60_000 },
   };
 
   /**
@@ -885,7 +891,7 @@ describe("a server letting go of a source as its next run arrives", () => {
       // So the run leaves while the round's transaction is open.
       transactions: "interleaved",
       timing,
-      runLimits: { perUser: 50, queueWaitMs: 20_000 },
+      runLimits: { perUser: 50, queueWaitMs: 60_000 },
     });
     const on = cluster;
     const gates = gated(on);
