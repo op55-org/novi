@@ -230,6 +230,12 @@ const entries: Entry[] = [
 const out = resolve(process.argv[2] ?? join(import.meta.dirname, "../../../tmp/viz-gallery"));
 mkdirSync(out, { recursive: true });
 const registry = createVisualizationRegistry(builtinVisualizations());
+// Every other visualization by its own example.
+for (const definition of registry.list()) {
+  if (entries.some(({ type }) => type === definition.id)) continue;
+  const { title, result, settings } = await definition.example();
+  entries.push({ type: definition.id, title, result, ...(settings ? { settings } : {}) });
+}
 
 const escapeHTML = (text: string) =>
   text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
