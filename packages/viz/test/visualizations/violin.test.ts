@@ -11,6 +11,7 @@ import {
   type StoredSettings,
 } from "../../src/index.ts";
 import { violin } from "../../src/visualizations/violin/definition.ts";
+import { MOST_VIOLINS } from "../../src/visualizations/violin/implementation.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
 import { axisMap, readDrawing } from "../drawn.ts";
 import { draw, itemClick, registry } from "../helpers.ts";
@@ -205,6 +206,26 @@ describe("a violin's groups", () => {
     expect(drawing.options.x).toMatchObject({ domain: ["C", "A", "B", EMPTY] });
     expect([...outlines(drawing).keys()].sort()).toEqual(["(empty)", "B", "C"]);
     expect(noticeTexts(drawn.notices)).toEqual(["1 row has no Amount and is not shown."]);
+  });
+
+  it("past the most drawn are those with the fewest rows, their rows counted", async () => {
+    // Team 1 has one row, and each after it one more; Team 1 has two with no number besides.
+    const rows = Array.from({ length: MOST_VIOLINS + 2 }, (_, index) =>
+      Array.from({ length: index + 1 }, (_, at): [string, number] => [`Team ${index + 1}`, at]),
+    ).flat();
+    const result = amounts([...rows, ["Team 1", null], ["Team 1", null]]);
+    const { drawn, drawing } = await chart(result);
+    const shown = [...outlines(drawing).keys()];
+    expect(shown).toHaveLength(MOST_VIOLINS);
+    expect(shown).not.toContain("Team 1");
+    expect(shown).not.toContain("Team 2");
+    expect(noticeTexts(drawn.notices)).toEqual([
+      "2 rows have no Amount and are not shown.",
+      `3 rows are not shown: their Team is not among the ${MOST_VIOLINS} with the most rows.`,
+    ]);
+    // As many as there is room for are all drawn.
+    const most = Array.from({ length: MOST_VIOLINS }, (_, at): [string, number] => [`T ${at}`, at]);
+    expect((await chart(amounts(most))).drawn.notices).toEqual([]);
   });
 
   it("stand for their rows when clicked, the empty one for rows with none", async () => {

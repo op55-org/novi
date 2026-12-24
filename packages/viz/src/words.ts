@@ -100,6 +100,11 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
     one: "{count} smaller slice is gathered as “{other}”.",
     other: "{count} smaller slices are gathered as “{other}”.",
   },
+  "{count} rows are not shown: their {column} is not among the {limit} with the most rows.": {
+    one: "{count} row is not shown: its {column} is not among the {limit} with the most rows.",
+    other:
+      "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
+  },
   "Showing the first {count} rows.": {
     one: "Showing the first row.",
     other: "Showing the first {count} rows.",

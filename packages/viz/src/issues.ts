@@ -65,6 +65,8 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   "cut-off": "{count} rows go past the ends set for the axis and are cut off.",
   shared: "{count} rows share a cell, and values of {column} cannot be combined.",
   gathered: "{count} smaller slices are gathered as “{other}”.",
+  "small-group":
+    "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
   "rounded-shares": "Shares of {column} in the chart are approximate.",
   approximate:
     "Some {column} labels and totals are approximate. From the original values: {examples}.",
@@ -106,7 +108,10 @@ export interface IssueDetail {
   ends?: "axis" | "dial";
   /** What is counted, where it is not rows: a pie's slices gathered (`gathered`), series unnamed (`unnamed`). */
   count?: number;
-  /** Values the words name, written as their columns write them: a balance and the sum before it (`unbalanced`). */
+  /**
+   * Values the words name, written: a balance and the sum before it
+   * (`unbalanced`), the most a drawing has room for (`small-group`'s `limit`).
+   */
   words?: Readonly<Record<string, string>>;
 }
 

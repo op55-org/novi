@@ -355,6 +355,28 @@ export const NOTICES: readonly NoticeCase[] = [
   },
   {
     source:
+      "{count} rows are not shown: their {column} is not among the {limit} with the most rows.",
+    where: "beside",
+    type: "violin",
+    // Forty-one teams, one more than there is room for, the last of one row.
+    result: () =>
+      fixtures.makeResult(
+        [
+          { ...TEAM, kind: "raw" },
+          {
+            name: "amount",
+            displayName: "Amount",
+            baseType: "float",
+            kind: "raw",
+            role: "measure",
+          },
+        ],
+        Array.from({ length: 81 }, (_, index) => [`Team ${(index % 41) + 1}`, index]),
+      ),
+    settings: {},
+  },
+  {
+    source:
       "{count} series are drawn with no legend, for want of room to name them; point at one to see its name.",
     where: "beside",
     type: "bar",

@@ -9,7 +9,7 @@ import {
 } from "../../charts/common.ts";
 import { isSpreadGroup, isSpreadValue, spreadGroup, spreadValue } from "../../charts/spread.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -18,6 +18,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
+import type { HercegTable } from "../../table.ts";
 import { paletteColor } from "../../theme.ts";
 
 export interface ViolinSettings extends CommonSettings {
@@ -35,6 +36,13 @@ export interface ViolinSettings extends CommonSettings {
   xTitle: string;
   yTitle: string;
 }
+
+/**
+ * The most violins drawn. On a page (960 pixels) each of 40 is 23 pixels
+ * wide, enough to tell two shapes apart; past it they read as strokes, at
+ * any size a dashboard gives them.
+ */
+export const MOST_VIOLINS = 40;
 
 export const implementation: VisualizationImplementation<ViolinSettings> = {
   panel: {
@@ -113,17 +121,21 @@ export const implementation: VisualizationImplementation<ViolinSettings> = {
     const x = requireColumn(result.columns, settings.x, "a grouping of names for the violins");
     const y = requireColumn(result.columns, settings.y, "a number whose spread to show");
     // A row with no number has no place in its group's spread: counted. A
-    // row with no group is in the "(empty)" violin. The rows stay, so a
-    // group with no number keeps its place along the axis.
+    // row with no group is in the "(empty)" violin.
     const issues = new IssueList(input);
-    rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
+    const kept = rowsMeeting(input.table, [{ column: y.name, need: "value" }], issues);
+    const small = leaveOutSmallGroups(input.table, x.name, kept);
+    issues.add("small-group", x.name, small, { words: { limit: String(MOST_VIOLINS) } });
+    // Rows with no number stay where nothing else is left out, so a group
+    // with none keeps its place along the axis.
+    const rows = small > 0 ? keptRows(input.table, kept, [x.name, y.name]) : input.table;
     const yFormat = valueAxisFormat([y], settings.columns, stats);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields: input.fields,
       marks: [
         // One violin a category, in the accent: the axis names each.
-        violin(input.table, {
+        violin(rows, {
           id: "violins",
           x: x.name,
           y: y.name,
@@ -137,7 +149,7 @@ export const implementation: VisualizationImplementation<ViolinSettings> = {
       ],
       legend: false,
       // In the order rows first hold their groups, the empty one last.
-      x: { ...axisTitle(settings.xTitle, context), domain: categoryValues(input.table, x.name) },
+      x: { ...axisTitle(settings.xTitle, context), domain: categoryValues(rows, x.name) },
       y: {
         ...axisTitle(settings.yTitle, context),
         ...(yFormat ? { format: yFormat } : {}),
@@ -148,9 +160,37 @@ export const implementation: VisualizationImplementation<ViolinSettings> = {
       kind: "chart",
       options,
       series: [],
-      marks: { violins: { table: input.table, dimensions: [x.name], measures: [] } },
+      marks: { violins: { table: rows, dimensions: [x.name], measures: [] } },
       truncated: result.truncated,
       issues: issues.issues,
     };
   },
 };
+
+/**
+ * Past `MOST_VIOLINS` groups, leaves out the rows of all but those with
+ * the most rows to draw (of groups alike, those that come first), and
+ * returns how many it left out.
+ */
+function leaveOutSmallGroups(source: HercegTable, group: string, kept: Uint8Array): number {
+  const { codes, dictionary } = source.categories(group);
+  const sizes = new Int32Array(dictionary.length);
+  const order: number[] = [];
+  for (let row = 0; row < source.length; row++) {
+    const code = codes[row] ?? -1;
+    if (!kept[row] || code < 0) continue;
+    if (sizes[code] === 0) order.push(code);
+    sizes[code] = (sizes[code] ?? 0) + 1;
+  }
+  if (order.length <= MOST_VIOLINS) return 0;
+  const largest = new Set(
+    order.sort((a, b) => (sizes[b] ?? 0) - (sizes[a] ?? 0)).slice(0, MOST_VIOLINS),
+  );
+  let left = 0;
+  for (let row = 0; row < source.length; row++) {
+    if (!kept[row] || largest.has(codes[row] ?? -1)) continue;
+    kept[row] = 0;
+    left++;
+  }
+  return left;
+}

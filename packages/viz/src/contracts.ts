@@ -217,6 +217,7 @@ export interface BuildInput<S> {
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
  * | `gathered` | Are drawn as one part with others: a pie's smaller slices, as "Other". |
+ * | `small-group` | Are of a group past the most a drawing has room for: the groups with the most rows are drawn. |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -232,6 +233,7 @@ export type DrawingIssueReason =
   | "cut-off"
   | "shared"
   | "gathered"
+  | "small-group"
   | "approximate"
   | "rounded-shares"
   | "lossy"

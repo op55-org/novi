@@ -5185,8 +5185,9 @@ least and greatest value, so it never shows amounts no row has. It is
 offered wherever a box plot is, ranked under it, and lower still where no
 grouping gives its values twenty rows each on average; it is never chosen
 of itself. Settings: the median and quartiles drawn inside, and whether
-each is as wide as the others or by its number of rows. A click stands
-for the group.
+each is as wide as the others or by its number of rows. The 40 groups
+with the most rows are drawn, in the result's order, and a notice counts
+the rows of the others. A click stands for the group.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'
