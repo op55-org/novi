@@ -2203,6 +2203,8 @@ async function keep(
   const source = need(context.datasource, "load");
   const meta = {
     datasourceId: source.id,
+    // An input's is its question's: what it kept goes with it.
+    questionId: (context.input?.parent ?? context).question?.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
   };

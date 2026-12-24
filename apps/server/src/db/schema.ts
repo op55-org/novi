@@ -977,6 +977,8 @@ export const revisions = pgTable(
     note: text("note"),
     /** The token of the agent that published it; null for a person's own save. */
     agentTokenId: uuid("agent_token_id"),
+    /** Novi made it itself, for nobody: a card went with its question when the trash emptied. */
+    automatic: boolean("automatic").notNull().default(false),
     /**
      * A newer snapshot of the same thing follows it, so the history's age
      * bound may remove it; a thing's last snapshot never is. Set when the
@@ -1211,6 +1213,14 @@ export const queryExecutions = pgTable(
   (t) => [
     index("query_executions_started_idx").on(t.startedAt),
     index("query_executions_user_idx").on(t.userId),
+    // The runs that let go of a question, dashboard, or public link when it is deleted for good.
+    index("query_executions_question_idx").on(t.questionId).where(sql`${t.questionId} is not null`),
+    index("query_executions_dashboard_idx")
+      .on(t.dashboardId)
+      .where(sql`${t.dashboardId} is not null`),
+    index("query_executions_link_idx")
+      .on(t.publicLinkId)
+      .where(sql`${t.publicLinkId} is not null`),
   ],
 );
 
@@ -1542,6 +1552,11 @@ export const storedResults = pgTable(
     datasourceId: uuid("datasource_id")
       .notNull()
       .references(() => dataSources.id, { onDelete: "cascade" }),
+    /**
+     * The saved question whose run it was kept for, whose results go with it
+     * when it is deleted for good; null for a run of no saved question.
+     */
+    questionId: uuid("question_id").references(() => questions.id, { onDelete: "cascade" }),
     settingsVersion: integer("settings_version").notNull(),
     metadataGeneration: integer("metadata_generation").notNull(),
     /** Bytes of its result as sent (what holding it in memory is counted as). */
@@ -1557,6 +1572,7 @@ export const storedResults = pgTable(
     uniqueIndex("stored_results_cache_key").on(t.key).where(sql`${t.kind} = 'cache'`),
     index("stored_results_key_idx").on(t.key),
     index("stored_results_datasource_idx").on(t.datasourceId),
+    index("stored_results_question_idx").on(t.questionId).where(sql`${t.questionId} is not null`),
     index("stored_results_expires_idx").on(t.expiresAt),
     index("stored_results_used_idx").on(t.usedAt),
     check("stored_results_kind_check", sql`${t.kind} in (${oneOf(STORED_RESULT_KINDS)})`),

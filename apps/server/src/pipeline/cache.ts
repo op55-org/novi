@@ -106,6 +106,8 @@ export interface EntryMeta {
   /** A public page has its own cache lifetime, independent of a source. */
   publicLifetime?: number | undefined;
   datasourceId: string;
+  /** The saved question whose run it is kept for: it goes when that question is deleted for good. */
+  questionId?: string | undefined;
   settingsVersion: number;
   metadataGeneration: number;
   /** Epoch milliseconds: when it expires, for a store in this server's memory. */
@@ -169,6 +171,12 @@ export interface ResultStore {
   handed(id: string, key: string): Promise<StoredEntry | null>;
   /** Removes every entry of a data source. */
   forget(datasourceId: string): Promise<void>;
+  /**
+   * Drops from this server's memory what was kept for these questions, once
+   * they were deleted for good. What the application database keeps goes
+   * with the question itself, and no copy in memory is served without it.
+   */
+  forgetQuestions(ids: readonly string[]): void;
   /** Ends its background work; waits for what is under way. */
   stop(): Promise<void>;
   /** Bytes it holds in this server's memory, about. */
@@ -179,6 +187,7 @@ interface MemoryEntry {
   entry: StoredEntry;
   result: CachedResult;
   bytes: number;
+  questionId: string | undefined;
 }
 
 /**
@@ -234,7 +243,7 @@ export class MemoryResultStore implements ResultStore {
   keep(
     key: string,
     result: CachedResult,
-    meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt">,
+    meta: Pick<StoredEntry, "id" | "datasourceId" | "expiresAt"> & Pick<EntryMeta, "questionId">,
   ): StoredEntry | null {
     const bytes = resultBytes(result) + key.length + 256;
     if (bytes > this.#largestBytes || this.#maxBytes <= 0) return null;
@@ -249,7 +258,7 @@ export class MemoryResultStore implements ResultStore {
       kind: "cache",
       inMemory: true,
     };
-    this.#entries.set(key, { entry, result, bytes });
+    this.#entries.set(key, { entry, result, bytes, questionId: meta.questionId });
     this.#bytes += bytes;
     for (const [oldest, held] of this.#entries) {
       if (this.#bytes <= this.#maxBytes) break;
@@ -274,6 +283,13 @@ export class MemoryResultStore implements ResultStore {
   async forget(datasourceId: string): Promise<void> {
     for (const [key, held] of this.#entries) {
       if (held.entry.datasourceId === datasourceId) this.delete(key);
+    }
+  }
+
+  forgetQuestions(ids: readonly string[]): void {
+    const gone = new Set(ids);
+    for (const [key, held] of this.#entries) {
+      if (held.questionId !== undefined && gone.has(held.questionId)) this.delete(key);
     }
   }
 
