@@ -13,25 +13,17 @@ export interface SentenceProps {
   children: ReactNode;
   /** `display` for a question's own page; `title` where there is less room. */
   size?: "display" | "title";
-  /** The element; a heading when the sentence names the page. */
-  as?: "p" | "h1" | "h2" | "div";
-  className?: string;
 }
 
 /**
  * A question written as a sentence: "Sum of Total from Orders by Created at:
  * Month". Connecting words are plain text; the parts are `Phrase`s.
  */
-export function Sentence({
-  children,
-  size = "display",
-  as: Element = "p",
-  className,
-}: SentenceProps) {
+export function Sentence({ children, size = "display" }: SentenceProps) {
   return (
-    <Element className={cx("ui-sentence", className)} data-size={size}>
+    <p className="ui-sentence" data-size={size}>
       {children}
-    </Element>
+    </p>
   );
 }
 
@@ -56,12 +48,8 @@ export interface PhraseProps {
   editor: ReactNode | ((api: PhraseEditorApi) => ReactNode);
   /** Removes this part. Offered in the editor, and on Delete or Backspace. */
   onRemove?: () => void;
-  /** A part not chosen yet: shown as a quieter slot. */
-  placeholder?: boolean;
   /** The id of text that describes the part besides its hint, such as what is wrong with it. */
   describedBy?: string | undefined;
-  open?: boolean;
-  onOpenChange?: (open: boolean) => void;
   className?: string;
   /** Shows a state without the pointer or the keyboard, for the component gallery. */
   "data-force"?: "hover" | "focus";
@@ -80,19 +68,11 @@ export function Phrase({
   done = true,
   editor,
   onRemove,
-  placeholder = false,
   describedBy,
-  open: controlled,
-  onOpenChange,
   className,
   "data-force": force,
 }: PhraseProps) {
-  const [uncontrolled, setUncontrolled] = useState(false);
-  const open = controlled ?? uncontrolled;
-  const setOpen = (next: boolean) => {
-    if (controlled === undefined) setUncontrolled(next);
-    onOpenChange?.(next);
-  };
+  const [open, setOpen] = useState(false);
   const hintId = useId();
 
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
@@ -115,7 +95,6 @@ export function Phrase({
           role="button"
           tabIndex={0}
           className={cx("ui-phrase", className)}
-          data-placeholder={placeholder ? "" : undefined}
           data-force={force}
           aria-label={
             label ??

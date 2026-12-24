@@ -57,8 +57,6 @@ export interface QuestionSentenceProps {
   metadata: QuestionMetadata;
   /** Applies one of the query library's edits; absent when the person may not change the question. */
   onEdit?: ((edit: (query: StructuredQuery) => EditResult) => void) | undefined;
-  /** The sentence names the page: a heading. */
-  as?: "h1" | "p";
   className?: string;
   /** The report's zone, the one its answers are in: dates and times are edited in it. */
   timeZone: string;
@@ -142,7 +140,6 @@ export function QuestionSentence({
   query,
   metadata,
   onEdit,
-  as = "p",
   className,
   timeZone,
   problemId,
@@ -243,7 +240,7 @@ export function QuestionSentence({
     return (
       <div className={cx("question-sentence", className)} ref={root}>
         <Folded compact={compact} parts={parts.length}>
-          <Sentence as={as} size={compact ? "title" : "display"}>
+          <Sentence size={compact ? "title" : "display"}>
             {parts.map((part, index) =>
               part.kind === "text" ? (
                 <span key={index}>{words(part.text)}</span>
@@ -274,7 +271,7 @@ export function QuestionSentence({
     <SentenceEnvironmentProvider value={environment}>
       <div className={cx("question-sentence", className)} ref={root}>
         <Folded compact={compact} parts={parts.length} after={compact ? add : null}>
-          <Sentence as={as} size={compact ? "title" : "display"}>
+          <Sentence size={compact ? "title" : "display"}>
             {(prompts.get(-1) ?? []).map((prompt) => (
               <PromptButton key={prompt.key} prompt={prompt} onApply={focusKind} />
             ))}

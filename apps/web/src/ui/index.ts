@@ -8,7 +8,6 @@ export { Badge, Count } from "./Badge.tsx";
 export { Breadcrumbs } from "./Breadcrumbs.tsx";
 export { Button, type ButtonProps, type ButtonVariant } from "./Button.tsx";
 export { ButtonLink } from "./ButtonLink.tsx";
-export { Card } from "./Card.tsx";
 export { Checkbox } from "./Checkbox.tsx";
 export { Combobox, type ComboboxOption } from "./Combobox.tsx";
 export { type Command, CommandPalette, useCommandPaletteShortcut } from "./CommandPalette.tsx";
@@ -60,7 +59,6 @@ export { Spinner } from "./Spinner.tsx";
 export { EmptyState, ErrorState, errorMessage, ListFailure, NoAccess } from "./States.tsx";
 export { Switch } from "./Switch.tsx";
 export { Table, type TableColumn, type TableSort } from "./Table.tsx";
-export { Tab, TabList, TabPanel, Tabs } from "./Tabs.tsx";
 export { TextArea, TextField } from "./TextField.tsx";
 export {
   createToaster,

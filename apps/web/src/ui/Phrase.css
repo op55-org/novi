@@ -59,13 +59,6 @@
   outline: none;
 }
 
-/* A part not chosen yet ("pick a table"): the slot shows, the words are quieter. */
-.ui-phrase[data-placeholder] {
-  color: var(--ink-2);
-  font-weight: 400;
-  text-decoration-style: dashed;
-}
-
 .ui-phrase-add {
   position: relative;
   top: -0.12em;

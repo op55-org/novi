@@ -54,11 +54,6 @@ export interface ChoiceListProps {
   onSearch?: ((search: string) => void) | undefined;
   /** What follows the choices: the state of a part of them still on its way. */
   footer?: ReactNode;
-  /**
-   * The end of the choices, scrolled with them, for a list read in parts:
-   * a `LoadMore`, which asks for the next part as it comes into view.
-   */
-  more?: ReactNode;
   className?: string | undefined;
 }
 
@@ -78,7 +73,6 @@ export function ChoiceList({
   initialId,
   onSearch,
   footer,
-  more,
   className,
 }: ChoiceListProps) {
   const listId = useId();
@@ -139,10 +133,7 @@ export function ChoiceList({
           onKeyDown={nav.onKeyDown}
         />
       </div>
-      {visible.length === 0 &&
-      footer === undefined &&
-      more === undefined &&
-      !ordered?.some((group) => group.end) ? (
+      {visible.length === 0 && footer === undefined && !ordered?.some((group) => group.end) ? (
         <p className="ui-listbox__empty" role="status">
           {emptyText ?? t("Nothing matches “{search}”.", { search })}
         </p>
@@ -219,7 +210,6 @@ export function ChoiceList({
             );
           })}
         </div>
-        {more}
       </div>
       {footer}
     </div>

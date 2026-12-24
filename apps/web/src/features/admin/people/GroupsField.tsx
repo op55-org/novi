@@ -13,14 +13,11 @@ export interface GroupsFieldProps {
   /** Memberships a sign-in provider gives, shown with where they come from and not removable. */
   given?: readonly Membership[];
   onChange: (chosen: string[]) => void;
-  /** Says why a group could not be added or removed. */
-  error?: string | undefined;
 }
 
 /** A person's groups: each one removable where an administrator added it, and a way to add another. */
-export function GroupsField({ groups, chosen, given = [], onChange, error }: GroupsFieldProps) {
+export function GroupsField({ groups, chosen, given = [], onChange }: GroupsFieldProps) {
   const labelId = useId();
-  const errorId = useId();
   const byId = new Map(groups.map((group) => [group.id, group]));
   const custom = groups.filter(
     (group) => group.id !== EVERYONE_GROUP_ID && group.id !== ADMIN_GROUP_ID,
@@ -77,13 +74,7 @@ export function GroupsField({ groups, chosen, given = [], onChange, error }: Gro
           placeholder={t("Add to a group")}
           aria-label={t("Add to a group")}
           searchLabel={t("Search groups")}
-          invalid={error !== undefined}
         />
-      ) : null}
-      {error ? (
-        <p className="ui-field__error" id={errorId}>
-          {error}
-        </p>
       ) : null}
     </div>
   );

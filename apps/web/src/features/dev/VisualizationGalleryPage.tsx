@@ -12,7 +12,7 @@ import { useDocumentTitle } from "../../app/shell/Page.tsx";
 import { themeOptions } from "../../app/shell/UserMenu.tsx";
 import { type ThemePreference, useThemePreference } from "../../app/theme.ts";
 import { t } from "../../i18n/index.ts";
-import { Button, Logo, SegmentedControl, Select } from "../../ui/index.ts";
+import { Button, LogoMark, SegmentedControl, Select } from "../../ui/index.ts";
 import {
   preloadDrawing,
   useVisualizationRegistry,
@@ -80,7 +80,7 @@ export function VisualizationGalleryPage() {
     <main className="gallery vgallery">
       <div className="gallery__top">
         <span className="gallery__title">
-          <Logo showName={false} />
+          <LogoMark />
           Visualization gallery
         </span>
         <SegmentedControl

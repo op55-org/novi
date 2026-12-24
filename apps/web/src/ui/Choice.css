@@ -106,8 +106,7 @@
 }
 
 /* Checked */
-.ui-choice input:checked + .ui-checkbox__box,
-.ui-choice input:indeterminate + .ui-checkbox__box {
+.ui-choice input:checked + .ui-checkbox__box {
   background: var(--bay);
   border-color: var(--bay);
 }
@@ -124,14 +123,8 @@
   transform: translateX(12px);
 }
 
-.ui-choice input:checked + .ui-checkbox__box .ui-checkbox__check,
-.ui-choice input:indeterminate + .ui-checkbox__box .ui-checkbox__dash {
+.ui-choice input:checked + .ui-checkbox__box .ui-checkbox__check {
   opacity: 1;
-}
-
-.ui-choice input:indeterminate + .ui-checkbox__box .ui-checkbox__check,
-.ui-choice input:not(:indeterminate) + .ui-checkbox__box .ui-checkbox__dash {
-  display: none;
 }
 
 /* Invalid */
@@ -148,9 +141,7 @@
 }
 
 /* Hovered: only boxes that are empty and can be pressed. */
-.ui-choice:hover
-  input:not(:checked, :indeterminate, :disabled, [aria-invalid="true"])
-  + .ui-checkbox__box,
+.ui-choice:hover input:not(:checked, :disabled, [aria-invalid="true"]) + .ui-checkbox__box,
 .ui-choice:hover input:not(:checked, :disabled, [aria-invalid="true"]) + .ui-radio__dot {
   border-color: var(--ink-2);
 }
@@ -183,10 +174,4 @@
 .ui-radio-group {
   display: grid;
   gap: var(--space-2);
-}
-
-.ui-radio-group[data-orientation="horizontal"] {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-5);
 }

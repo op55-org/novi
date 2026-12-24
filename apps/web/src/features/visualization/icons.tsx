@@ -45,7 +45,7 @@ const PLAIN: IconData = [
 ];
 
 /** A visualization's icon (`VisualizationDefinition.icon`), decorative. */
-export function VisualizationIcon({ icon, className }: { icon: IconData; className?: string }) {
+export function VisualizationIcon({ icon }: { icon: IconData }) {
   const shapes = icon.length > 0 ? icon : PLAIN;
   return (
     <svg
@@ -60,7 +60,6 @@ export function VisualizationIcon({ icon, className }: { icon: IconData; classNa
       strokeLinejoin="round"
       aria-hidden
       focusable="false"
-      className={className}
     >
       {shapes.map(([shape, attributes], index) => {
         if (!SHAPES.has(shape)) return null;

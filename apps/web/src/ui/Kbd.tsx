@@ -1,5 +1,4 @@
 import "./Kbd.css";
-import { cx } from "./cx.ts";
 
 /** Whether this is a Mac, whose shortcuts use ⌘ where others use Ctrl. */
 export function isMac(): boolean {
@@ -15,6 +14,6 @@ export function shortcut(key: string): string {
 }
 
 /** A key or a shortcut, as printed on the keyboard. */
-export function Kbd({ children, className }: { children: string; className?: string }) {
-  return <kbd className={cx("ui-kbd", className)}>{children}</kbd>;
+export function Kbd({ children }: { children: string }) {
+  return <kbd className="ui-kbd">{children}</kbd>;
 }

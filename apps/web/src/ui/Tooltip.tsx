@@ -60,8 +60,6 @@ export interface TooltipProps
   side?: "top" | "right" | "bottom" | "left";
   /** One focusable element; it keeps its own accessible name. */
   children: ReactElement;
-  /** Holds it open (the component gallery). */
-  open?: boolean;
 }
 
 /**
@@ -79,7 +77,6 @@ export function Tooltip({
   shortcut,
   side = "top",
   children,
-  open: held,
   ref,
   onFocus,
   ...rest
@@ -97,7 +94,7 @@ export function Tooltip({
     return () => document.removeEventListener("focusin", close, true);
   }, [open]);
   return (
-    <Primitive.Root open={held ?? open} onOpenChange={setOpen}>
+    <Primitive.Root open={open} onOpenChange={setOpen}>
       <Primitive.Trigger
         asChild
         {...rest}

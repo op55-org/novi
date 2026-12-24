@@ -42,7 +42,6 @@ export interface FieldDisplayEditorProps {
   display: FieldDisplay | null;
   /** Saves a new display; null for none. */
   onChange: (display: FieldDisplay | null) => void;
-  disabled?: boolean;
 }
 
 /** Whether a field's values have a way of being written to choose: numbers and times. */
@@ -51,12 +50,7 @@ export function hasDisplayChoices(field: Field): boolean {
   return family === "number" || family === "temporal" || field.temporalStorage !== null;
 }
 
-export function FieldDisplayEditor({
-  field,
-  display,
-  onChange,
-  disabled,
-}: FieldDisplayEditorProps) {
+export function FieldDisplayEditor({ field, display, onChange }: FieldDisplayEditorProps) {
   const id = useId();
   const current: Display = display ?? {};
   const format = current.format;
@@ -85,7 +79,6 @@ export function FieldDisplayEditor({
           id={id}
           size="compact"
           value={pattern}
-          disabled={disabled}
           onValueChange={(value) => setFormat(value === "auto" ? undefined : { time: value })}
           options={options}
         />
@@ -126,7 +119,6 @@ export function FieldDisplayEditor({
         id={id}
         size="compact"
         value={style}
-        disabled={disabled}
         onValueChange={(value) => write(value as NumberStyle)}
         options={[
           { value: "auto", label: t("Automatic") },
@@ -148,7 +140,6 @@ export function FieldDisplayEditor({
             min={0}
             max={10}
             value={decimals}
-            disabled={disabled}
             placeholder={t("Automatic")}
             onValueChange={(value) => {
               const next: Display = { ...options };
@@ -172,7 +163,6 @@ export function FieldDisplayEditor({
           <CurrencyCode
             id={`${id}-currency`}
             code={typeof options.currency === "string" ? options.currency : "USD"}
-            disabled={disabled}
             onSave={(code) => setFormat({ ...options, currency: code })}
           />
         </>
@@ -188,12 +178,10 @@ export function FieldDisplayEditor({
 function CurrencyCode({
   id,
   code,
-  disabled,
   onSave,
 }: {
   id: string;
   code: string;
-  disabled: boolean | undefined;
   onSave: (code: string) => void;
 }) {
   const [draft, setDraft] = useState<{ text: string; save: typeof onSave; start: string } | null>(
@@ -205,7 +193,6 @@ function CurrencyCode({
       size="compact"
       maxLength={3}
       value={draft?.text ?? code}
-      {...(disabled === undefined ? {} : { disabled })}
       spellCheck={false}
       placeholder="USD"
       onChange={(text) =>

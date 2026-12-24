@@ -31,7 +31,6 @@ import {
   Badge,
   Breadcrumbs,
   Button,
-  Card,
   Checkbox,
   Combobox,
   type Command,
@@ -55,6 +54,7 @@ import {
   LinkButton,
   LoadMore,
   Logo,
+  LogoMark,
   Menu,
   NoAccess,
   Notice,
@@ -71,12 +71,8 @@ import {
   SkeletonText,
   Spinner,
   Switch,
-  Tab,
-  TabList,
   Table,
   type TableSort,
-  TabPanel,
-  Tabs,
   TextArea,
   TextField,
   useCommandPaletteShortcut,
@@ -95,7 +91,7 @@ const SECTIONS = [
   ["form", "Form"],
   ["overlays", "Dialogs, popovers, menus"],
   ["toasts", "Toasts"],
-  ["display", "Badges, avatars, cards"],
+  ["display", "Badges, avatars"],
   ["table", "Table"],
   ["loading", "Loading"],
   ["states", "States"],
@@ -131,6 +127,16 @@ function Row({ label, children }: { label?: string; children: ReactNode }) {
   );
 }
 
+/** A bordered place for one sample. */
+function Frame({ title, children }: { title?: string; children: ReactNode }) {
+  return (
+    <div className="gallery__sample">
+      {title ? <h3>{title}</h3> : null}
+      {children}
+    </div>
+  );
+}
+
 /** Every component in every state, in light and dark. Development builds only. */
 export function GalleryPage() {
   useDocumentTitle("Component gallery");
@@ -139,7 +145,7 @@ export function GalleryPage() {
     <main className="gallery">
       <div className="gallery__top">
         <span className="gallery__title">
-          <Logo showName={false} />
+          <LogoMark />
           Component gallery
         </span>
         <SegmentedControl
@@ -448,7 +454,6 @@ function ChoiceSection() {
   const [on, setOn] = useState(true);
   const [radio, setRadio] = useState<string | null>("view");
   const [segment, setSegment] = useState("chart");
-  const [tab, setTab] = useState("results");
   return (
     <Section id="choices" title="Choices" intro="Native inputs underneath, drawn in the tokens.">
       <div className="gallery__grid">
@@ -458,12 +463,6 @@ function ChoiceSection() {
           </Checkbox>
           <Checkbox checked={false} onCheckedChange={() => undefined}>
             Unchecked
-          </Checkbox>
-          <Checkbox checked={false} indeterminate onCheckedChange={() => undefined}>
-            Some selected
-          </Checkbox>
-          <Checkbox checked={false} invalid onCheckedChange={() => undefined}>
-            Invalid
           </Checkbox>
           <Checkbox
             checked
@@ -508,7 +507,6 @@ function ChoiceSection() {
             { value: "a", label: "First" },
             { value: "b", label: "Second", disabled: true },
           ]}
-          orientation="horizontal"
         />
         <div style={{ display: "grid", gap: 8 }}>
           <SegmentedControl
@@ -534,19 +532,6 @@ function ChoiceSection() {
           />
         </div>
       </div>
-      <Tabs value={tab} onValueChange={setTab}>
-        <TabList label="Question">
-          <Tab value="results">Results</Tab>
-          <Tab value="settings">Settings</Tab>
-          <Tab value="history">History</Tab>
-          <Tab value="disabled" disabled>
-            Disabled
-          </Tab>
-        </TabList>
-        <TabPanel value="results">The result is drawn here.</TabPanel>
-        <TabPanel value="settings">Settings refine the chart.</TabPanel>
-        <TabPanel value="history">Every save, with who saved it.</TabPanel>
-      </Tabs>
     </Section>
   );
 }
@@ -638,8 +623,8 @@ function SentenceSection() {
             Count of rows
           </Phrase>{" "}
           from{" "}
-          <Phrase kind="Table" placeholder editor={PHRASE_PLACEHOLDER("the table")}>
-            pick a table
+          <Phrase kind="Table" editor={PHRASE_PLACEHOLDER("the table")}>
+            Orders
           </Phrase>
         </Sentence>
       </div>
@@ -939,7 +924,7 @@ function ToastSection() {
 
 function DisplaySection() {
   return (
-    <Section id="display" title="Badges, avatars, cards">
+    <Section id="display" title="Badges, avatars">
       <Row label="Badges">
         <Badge>Native</Badge>
         <Badge tone="bay">Admin</Badge>
@@ -949,13 +934,11 @@ function DisplaySection() {
       </Row>
       <Row label="Counts">
         <Count value={3} />
-        <Count value={12} tone="bay" label="12 filters" />
-        <Count value={2400} max={999} tone="mimosa" />
+        <Count value={2400} />
       </Row>
       <Row label="Avatars">
-        <Avatar name="Ana Kovač" size="small" />
         <Avatar name="Ana Kovač" />
-        <Avatar name="marko@example.com" size="large" />
+        <Avatar name="marko@example.com" />
       </Row>
       <Row label="Breadcrumbs">
         <Breadcrumbs>
@@ -964,17 +947,6 @@ function DisplaySection() {
           Revenue by region
         </Breadcrumbs>
       </Row>
-      <div className="gallery__grid">
-        <Card
-          title="Revenue"
-          actions={<IconButton label="More actions" icon={<Ellipsis />} size="compact" />}
-        >
-          <Skeleton height={120} radius="control" />
-        </Card>
-        <Card>
-          <p>A card without a title: a flat panel with a hairline.</p>
-        </Card>
-      </div>
       <PageHeader
         title="Sales"
         description="Questions and dashboards about what we sell."
@@ -1006,7 +978,6 @@ function TableSection() {
     { id: "4", name: "Invoices", owner: "Ana Kovač", rows: 9_880 },
   ];
   const [sort, setSort] = useState<TableSort>({ key: "name", direction: "ascending" });
-  const [selection, setSelection] = useState<Set<string>>(new Set(["2"]));
   const rows = [...data].sort((a, b) => {
     const sign = sort.direction === "ascending" ? 1 : -1;
     if (sort.key === "rows") return sign * (a.rows - b.rows);
@@ -1019,7 +990,7 @@ function TableSection() {
     <Section
       id="table"
       title="Table"
-      intro="For lists of things: sortable headers, selected rows, and each row's actions at its end and on right-click."
+      intro="For lists of things: sortable headers, and each row's actions at its end and on right-click."
     >
       <Table
         caption="Tables"
@@ -1045,8 +1016,6 @@ function TableSection() {
         rowLabel={(row) => row.name}
         sort={sort}
         onSortChange={setSort}
-        selection={selection}
-        onSelectionChange={setSelection}
         rowActions={() => [
           { label: "Rename", icon: <Pencil aria-hidden />, onSelect: () => undefined },
           {
@@ -1073,19 +1042,19 @@ function LoadingSection() {
       intro="A skeleton of the final shape after 200 ms; a spinner only inside what is busy."
     >
       <div className="gallery__grid">
-        <Card title="Skeleton">
+        <Frame title="Skeleton">
           <div style={{ display: "grid", gap: 12 }}>
             <Skeleton width="50%" height={20} />
             <SkeletonText lines={3} />
           </div>
-        </Card>
-        <Card title="Spinner">
+        </Frame>
+        <Frame title="Spinner">
           <Row>
             <Spinner label="Loading" />
             <Spinner size={24} label="Loading" />
             <Button loading>Saving</Button>
           </Row>
-        </Card>
+        </Frame>
       </div>
     </Section>
   );
@@ -1106,7 +1075,7 @@ function StateSection() {
       intro="Every view that shows data has these, designed rather than improvised."
     >
       <div className="gallery__grid gallery__grid--wide">
-        <Card>
+        <Frame>
           <EmptyState
             title="No dashboards yet"
             action={
@@ -1116,16 +1085,16 @@ function StateSection() {
             }
             size="compact"
           />
-        </Card>
-        <Card>
+        </Frame>
+        <Frame>
           <ErrorState
             title="This card could not load"
             error={failure}
             onRetry={() => undefined}
             size="compact"
           />
-        </Card>
-        <Card>
+        </Frame>
+        <Frame>
           <ErrorState
             title="Could not run"
             error={failure}
@@ -1133,17 +1102,17 @@ function StateSection() {
             size="small"
             align="center"
           />
-        </Card>
-        <Card>
+        </Frame>
+        <Frame>
           <NoAccess what="this collection" size="compact" />
-        </Card>
-        <Card>
+        </Frame>
+        <Frame>
           <EmptyState
             title="No rows match"
             description="Status is Paid, and Created at is in the last 7 days."
             size="compact"
           />
-        </Card>
+        </Frame>
       </div>
       <Row label="Notices">
         <Notice

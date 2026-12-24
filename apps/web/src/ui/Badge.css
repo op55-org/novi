@@ -49,13 +49,3 @@
   font-variant-numeric: tabular-nums;
   line-height: 18px;
 }
-
-.ui-count[data-tone="bay"] {
-  background: var(--bay);
-  color: var(--on-bay);
-}
-
-.ui-count[data-tone="mimosa"] {
-  background: var(--mimosa);
-  color: #10262b;
-}

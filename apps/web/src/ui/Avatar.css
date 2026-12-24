@@ -12,15 +12,3 @@
   font-weight: 650;
   user-select: none;
 }
-
-.ui-avatar[data-size="small"] {
-  width: 24px;
-  height: 24px;
-  font-size: 11px;
-}
-
-.ui-avatar[data-size="large"] {
-  width: 48px;
-  height: 48px;
-  font: var(--text-heading);
-}

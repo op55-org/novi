@@ -125,17 +125,16 @@ export interface FieldSetProps {
   help?: ReactNode;
   error?: ReactNode;
   optional?: boolean;
-  className?: string;
   children: ReactNode;
 }
 
 /** A labelled group of controls (radio buttons, a segmented control), as a fieldset. */
-export function FieldSet({ legend, help, error, optional, className, children }: FieldSetProps) {
+export function FieldSet({ legend, help, error, optional, children }: FieldSetProps) {
   const id = useId();
   const hasError = error !== undefined && error !== null && error !== false && error !== "";
   return (
     <fieldset
-      className={["ui-fieldset", className].filter(Boolean).join(" ")}
+      className="ui-fieldset"
       aria-describedby={
         [hasError ? `${id}-error` : null, help ? `${id}-help` : null].filter(Boolean).join(" ") ||
         undefined

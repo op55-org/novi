@@ -51,8 +51,6 @@ export const en: Catalog = {
       "{who} can open this dashboard, but only {groups} can see the data of {count} of its cards.",
   },
   "{count} days": { one: "{count} day", other: "{count} days" },
-  "{count} items": { one: "{count} item", other: "{count} items" },
-  "{count} selected": { one: "{count} selected", other: "{count} selected" },
   "Showing the first {count} rows": {
     one: "Showing the first row",
     other: "Showing the first {count} rows",
@@ -139,10 +137,6 @@ export const en: Catalog = {
     other: "{count} changes not saved",
   },
   "Save {count} changes?": { one: "Save {count} change?", other: "Save {count} changes?" },
-  "Limits no rows for people also in {groups}, which sees every row of {place}.": {
-    one: "Limits no rows for people also in {groups}, which sees every row of {place}.",
-    other: "Limits no rows for people also in {groups}, which see every row of {place}.",
-  },
   "{count} rows selected": { one: "{count} row selected", other: "{count} rows selected" },
   "Copied {count} rows": { one: "Copied {count} row", other: "Copied {count} rows" },
   "{count} values, all {value}": {

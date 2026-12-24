@@ -3,14 +3,13 @@ import { t } from "../../../i18n/index.ts";
 import { ErrorState } from "../../../ui/index.ts";
 
 /** What a drawing that failed shows: the result is fine, the picture is not. */
-export function DrawFailure({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function DrawFailure({ error }: { error: unknown }) {
   return (
     <div className="viz-state">
       <ErrorState
         size="compact"
         title={t("Novi could not draw this visualization")}
         error={error}
-        onRetry={onRetry}
       />
     </div>
   );

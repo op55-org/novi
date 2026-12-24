@@ -4,7 +4,7 @@ import type { Suitability, VisualizationDefinition, VisualizationGroup } from "@
 import { Sparkles } from "lucide-react";
 import { type KeyboardEvent, useId, useMemo, useRef } from "react";
 import { t } from "../../i18n/index.ts";
-import { cx, Tooltip } from "../../ui/index.ts";
+import { Tooltip } from "../../ui/index.ts";
 import { VisualizationIcon } from "./icons.tsx";
 import { statsOf } from "./loading.ts";
 import { useVisualizationRegistry } from "./registry.tsx";
@@ -17,7 +17,6 @@ export interface VisualizationPickerProps {
   value: string;
   /** Called with the type chosen; settings are the page's to keep. */
   onValueChange: (type: string) => void;
-  className?: string;
 }
 
 interface Entry {
@@ -32,12 +31,7 @@ interface Entry {
  * why on hover and focus. Arrow keys move within a group, Tab between
  * groups, and typing a name's first letters finds it.
  */
-export function VisualizationPicker({
-  result,
-  value,
-  onValueChange,
-  className,
-}: VisualizationPickerProps) {
+export function VisualizationPicker({ result, value, onValueChange }: VisualizationPickerProps) {
   const registry = useVisualizationRegistry();
   const root = useRef<HTMLDivElement>(null);
   const typed = useRef({ text: "", at: 0 });
@@ -125,7 +119,7 @@ export function VisualizationPicker({
 
   const chosen = value;
   return (
-    <div className={cx("viz-picker", className)} ref={root}>
+    <div className="viz-picker" ref={root}>
       <fieldset className="viz-picker__group" data-group aria-label={t("Automatic")}>
         <div className="viz-picker__items viz-picker__items--single">
           <button

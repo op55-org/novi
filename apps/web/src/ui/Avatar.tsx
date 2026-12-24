@@ -1,5 +1,4 @@
 import "./Avatar.css";
-import { cx } from "./cx.ts";
 
 /** Up to two initials from a name: "Ana Kovač" is "AK", "ana@example.com" is "A". */
 export function initials(name: string): string {
@@ -14,17 +13,15 @@ export function initials(name: string): string {
 
 export interface AvatarProps {
   name: string;
-  size?: "small" | "default" | "large";
-  className?: string;
 }
 
 /**
  * A person, as their initials. It is decoration beside their name, so it is
  * hidden from assistive technology; never show it without the name nearby.
  */
-export function Avatar({ name, size = "default", className }: AvatarProps) {
+export function Avatar({ name }: AvatarProps) {
   return (
-    <span className={cx("ui-avatar", className)} data-size={size} aria-hidden>
+    <span className="ui-avatar" aria-hidden>
       {initials(name)}
     </span>
   );

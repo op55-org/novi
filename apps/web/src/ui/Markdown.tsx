@@ -1,6 +1,5 @@
 import "./Markdown.css";
 import { Fragment, type ReactNode } from "react";
-import { cx } from "./cx.ts";
 import { ExternalLink, isSafeUrl } from "./Link.tsx";
 
 /**
@@ -14,8 +13,8 @@ import { ExternalLink, isSafeUrl } from "./Link.tsx";
  * lists, `>` quotes, fenced code, `---` rules, `**bold**`, `*italic*` or
  * `_italic_`, `` `code` ``, and `[links](https://...)`.
  */
-export function Markdown({ text, className }: { text: string; className?: string }) {
-  return <div className={cx("ui-markdown", className)}>{blocks(text)}</div>;
+export function Markdown({ text }: { text: string }) {
+  return <div className="ui-markdown">{blocks(text)}</div>;
 }
 
 type Block =

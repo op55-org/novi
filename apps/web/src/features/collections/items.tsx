@@ -86,7 +86,7 @@ export function collectionIdFromParam(param: string): string {
 }
 
 /** A link to an item's page, with its icon. */
-export function ItemLink({ item, quiet = true }: { item: Item; quiet?: boolean }) {
+export function ItemLink({ item }: { item: Item }) {
   const content = (
     <>
       {itemIcon(item.type)}
@@ -99,7 +99,7 @@ export function ItemLink({ item, quiet = true }: { item: Item; quiet?: boolean }
         <Link
           to="/collection/$id"
           params={{ id: collectionParam(item.id) }}
-          quiet={quiet}
+          quiet
           className="app-item-link"
         >
           {content}
@@ -107,13 +107,13 @@ export function ItemLink({ item, quiet = true }: { item: Item; quiet?: boolean }
       );
     case "dashboard":
       return (
-        <Link to="/dashboard/$id" params={{ id: item.id }} quiet={quiet} className="app-item-link">
+        <Link to="/dashboard/$id" params={{ id: item.id }} quiet className="app-item-link">
           {content}
         </Link>
       );
     default:
       return (
-        <Link to="/question/$id" params={{ id: item.id }} quiet={quiet} className="app-item-link">
+        <Link to="/question/$id" params={{ id: item.id }} quiet className="app-item-link">
           {content}
         </Link>
       );

@@ -123,6 +123,16 @@
   width: auto;
 }
 
+.gallery__sample {
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding: var(--space-4);
+  background: var(--stone-1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+}
+
 .gallery__frame {
   overflow: hidden;
   background: var(--stone-0);

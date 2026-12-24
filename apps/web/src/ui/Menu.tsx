@@ -118,7 +118,6 @@ export interface MenuProps {
   side?: "top" | "right" | "bottom" | "left";
   /** Content above the entries (who is signed in, in the user menu). */
   header?: ReactNode;
-  open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }
 
@@ -132,12 +131,11 @@ export function Menu({
   align = "start",
   side = "bottom",
   header,
-  open,
   onOpenChange,
 }: MenuProps) {
   const container = useFloatingContainer();
   return (
-    <Primitive.Root open={open} onOpenChange={onOpenChange}>
+    <Primitive.Root onOpenChange={onOpenChange}>
       <Primitive.Trigger
         asChild
         onPointerDown={(event) => {
@@ -174,17 +172,14 @@ export interface ContextMenuProps {
   entries: readonly MenuEntry[];
   /** The area that opens the menu on right-click or the context-menu key. */
   children: ReactElement;
-  disabled?: boolean;
 }
 
 /** A menu opened on an area by right-click, a long press, or the context-menu key. */
-export function ContextMenu({ entries, children, disabled }: ContextMenuProps) {
+export function ContextMenu({ entries, children }: ContextMenuProps) {
   const container = useFloatingContainer();
   return (
     <ContextPrimitive.Root>
-      <ContextPrimitive.Trigger asChild disabled={disabled}>
-        {children}
-      </ContextPrimitive.Trigger>
+      <ContextPrimitive.Trigger asChild>{children}</ContextPrimitive.Trigger>
       <ContextPrimitive.Portal container={container}>
         <ContextPrimitive.Content className="ui-floating" collisionPadding={8} loop>
           {renderEntries(entries, ContextPrimitive as unknown as Parts)}

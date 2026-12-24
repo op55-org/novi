@@ -30,9 +30,9 @@ export function Skeleton({
 }
 
 /** Lines of text loading; the last is shorter, as paragraphs end. */
-export function SkeletonText({ lines = 3, className }: { lines?: number; className?: string }) {
+export function SkeletonText({ lines = 3 }: { lines?: number }) {
   return (
-    <span className={cx("ui-skeleton-text", className)} aria-hidden>
+    <span className="ui-skeleton-text" aria-hidden>
       {Array.from({ length: lines }, (_, index) => (
         <Skeleton key={index} width={index === lines - 1 && lines > 1 ? "60%" : "100%"} />
       ))}
@@ -56,16 +56,17 @@ export interface LoadingProps {
   children: ReactNode;
   /** What is loading, announced to assistive technology. */
   label?: string;
-  /** Milliseconds before the skeleton shows, so fast answers never flash one. */
-  delay?: number;
 }
+
+/** Milliseconds before a skeleton shows, so fast answers never flash one. */
+const SKELETON_AFTER_MS = 200;
 
 /**
  * A loading state: nothing for the first 200 ms, then the skeleton of the
  * final shape. Never a spinner over nothing.
  */
-export function Loading({ children, label, delay = 200 }: LoadingProps) {
-  const shown = useDelay(delay);
+export function Loading({ children, label }: LoadingProps) {
+  const shown = useDelay(SKELETON_AFTER_MS);
   return (
     <div role="status" aria-busy="true" aria-live="polite">
       <span className="visually-hidden">{label ?? t("Loading")}</span>
