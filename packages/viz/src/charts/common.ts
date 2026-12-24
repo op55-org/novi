@@ -423,7 +423,8 @@ function entryWidth(name: string): number {
   return LEGEND_SWATCH + LEGEND_LABEL_GAP + textWidth(name);
 }
 
-function legendWidth(names: readonly string[]): number {
+/** The width a legend of `names` takes beside the plot, its gap among it. */
+export function legendWidth(names: readonly string[]): number {
   return Math.max(...names.map(entryWidth)) + LEGEND_GAP;
 }
 
