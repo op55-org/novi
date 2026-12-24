@@ -1,9 +1,9 @@
 import type { KeyTypes, TableEdit, TableMetadata } from "@novi/core";
-import { databaseName } from "@novi/query";
+import { databaseName, holdsTimes } from "@novi/query";
 import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
-import { ButtonLink, Link, Switch } from "../../../ui/index.ts";
+import { ButtonLink, Link, Select, Switch } from "../../../ui/index.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { TableChange } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
@@ -32,9 +32,39 @@ function kindLabel(kind: TableMetadata["kind"]): string {
   }
 }
 
+/** The value the choice of a main time holds for none; a field's holds its name after `field:`. */
+const NO_TIME = "none";
+const timeValue = (name: string | null) => (name === null ? NO_TIME : `field:${name}`);
+
 /**
- * One table: its name and description edited in place, whether people see
- * it, and its fields in the database's order.
+ * The fields a table's main time may be: those holding dates or times that
+ * people are shown, and the one it is now, whatever became of it.
+ */
+function timeChoices(table: TableMetadata, current: string | null) {
+  const fields = table.fields.filter(
+    (field) => field.active && holdsTimes(field) && field.visibility !== "hidden",
+  );
+  const choices = fields.map((field) => ({
+    value: timeValue(field.name),
+    label: field.displayName,
+  }));
+  if (current !== null && !fields.some((field) => field.name === current)) {
+    const field = table.fields.find((each) => each.name === current && each.active);
+    choices.push({
+      value: timeValue(current),
+      label: !field
+        ? t("{field} (missing)", { field: current })
+        : field.visibility === "hidden"
+          ? t("{field} (hidden)", { field: field.displayName })
+          : t("{field} (not a time)", { field: field.displayName }),
+    });
+  }
+  return choices;
+}
+
+/**
+ * One table: its name and description edited in place, its main time,
+ * whether people see it, and its fields in the database's order.
  */
 export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDetailProps) {
   const saves = useModelSaves();
@@ -42,6 +72,7 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
   const name = usePendingSave(thing, "displayName");
   const description = usePendingSave(thing, "description");
   const visible = usePendingSave(thing, "visible");
+  const mainTime = usePendingSave(thing, "mainTime");
   const id = useId();
   const edited = (key: TableEdit) => table.edited?.includes(key) === true;
   const of = (what: string) => t("{what} of {table}", { what, table: table.displayName });
@@ -59,6 +90,8 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
     visible?.value && typeof visible.value.shown === "boolean"
       ? visible.value.shown
       : table.visible;
+  const shownTime = mainTime?.value ? (mainTime.value.shown as string | null) : table.mainTime;
+  const times = timeChoices(table, shownTime);
   const estimate = rowEstimateText(table.rowEstimate);
   const fields = [...table.fields].sort((a, b) => a.position - b.position);
 
@@ -136,6 +169,32 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
           }
         />
       </div>
+
+      {times.length > 0 || edited("mainTime") ? (
+        <div className="dm-property">
+          <div className="dm-property__head">
+            <span className="dm-label">{t("Main time")}</span>
+            <EditedMark
+              edited={edited("mainTime")}
+              what={of(t("Main time"))}
+              busy={mainTime !== undefined && mainTime.status !== "failed"}
+              onPutBack={putBack("mainTime", of(t("Main time")))}
+            />
+          </div>
+          <Select
+            size="compact"
+            className="dm-time"
+            aria-label={of(t("Main time"))}
+            value={timeValue(shownTime)}
+            onValueChange={(value) => {
+              const next = value === NO_TIME ? null : value.slice("field:".length);
+              save("mainTime", { mainTime: next }, of(t("Main time")), { shown: next });
+            }}
+            options={[{ value: NO_TIME, label: t("None") }, ...times]}
+          />
+          <SaveError save={mainTime} />
+        </div>
+      ) : null}
 
       <div className="dm-property">
         <Switch
