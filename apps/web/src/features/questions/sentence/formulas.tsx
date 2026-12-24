@@ -335,17 +335,22 @@ function TypeLine({ reading }: { reading: FormulaReading | undefined }) {
   return words ? <p className="question-formula__type">{words}</p> : null;
 }
 
-// -- A column of one's own ------------------------------------------------------------
-
-/** A column of one's own: a name, and a formula over the columns before it. */
-export function CustomColumnEditor({ stage, at, close }: EditorProps) {
+/**
+ * A part written as a formula, changed or added: its name and formula as
+ * they are typed, why they cannot be applied, and applying them. A column
+ * needs a name; a summary without one reads as its formula does.
+ */
+function useFormulaPart({ stage, at, close }: EditorProps, clause: "custom" | "aggregations") {
   const env = useSentenceEnvironment();
   const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
   const target = useMemo<FormulaTarget>(
-    () => ({ stage, clause: "custom", index: current ? at?.index : undefined }),
-    [stage, at, current],
+    () => ({ stage, clause, index: current ? at?.index : undefined }),
+    [stage, clause, at, current],
   );
-  const [name, setName] = useState(current ? (current.displayName ?? humanize(current.name)) : "");
+  const own = clause === "custom";
+  const [name, setName] = useState(
+    current?.displayName ?? (own && current ? humanize(current.name) : ""),
+  );
   const formula = useFormula(
     target,
     current ? formulaOf(env.query, target, current.expr, env.context) : "",
@@ -355,8 +360,8 @@ export function CustomColumnEditor({ stage, at, close }: EditorProps) {
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
     const reading = formula.now();
-    const trimmed = name.trim();
-    if (trimmed === "") {
+    const displayName = name.trim();
+    if (own && displayName === "") {
       setProblem(t("Name the column."));
       return;
     }
@@ -365,98 +370,29 @@ export function CustomColumnEditor({ stage, at, close }: EditorProps) {
       return;
     }
     const expr = reading.expr;
-    const refused = applied(env, (query) =>
-      at && current
-        ? replacePart(query, at, { name: current.name, expr, displayName: trimmed }, env.context)
-        : addCustomColumn(query, stage, expr, trimmed, env.context),
-    );
+    const part = { expr, displayName: displayName || undefined };
+    const refused = applied(env, (query) => {
+      if (at && current) {
+        return replacePart(query, at, { name: current.name, ...part }, env.context);
+      }
+      return own
+        ? addCustomColumn(query, stage, expr, displayName, env.context)
+        : addAggregation(query, stage, expr, env.context, part.displayName);
+    });
     if (refused) setProblem(refused);
     else close();
   };
 
-  return (
-    <form className="question-formula-form" onSubmit={submit} noValidate>
-      <Field label={t("Name")}>
-        <TextField
-          size="compact"
-          value={name}
-          onChange={(event) => {
-            setName(event.target.value);
-            setProblem(undefined);
-          }}
-          autoFocus={!current}
-        />
-      </Field>
-      <FormulaField
-        target={target}
-        label={t("Formula")}
-        text={formula.text}
-        onText={(text) => {
-          formula.setText(text);
-          setProblem(undefined);
-        }}
-        reading={formula.shown}
-        onEnter={submit}
-        autoFocus={current !== undefined}
-      />
-      <TypeLine reading={formula.shown} />
-      <Refusal>{problem}</Refusal>
-      <div className="question-filter__actions">
-        <Button type="submit" variant="primary" size="compact">
-          {current ? t("Update column") : t("Add column")}
-        </Button>
-      </div>
-    </form>
-  );
-}
-
-// -- A summary by formula -----------------------------------------------------------------
-
-/**
- * A summary by formula: "Sum of Total / Count of rows". Its name is
- * optional; without one it reads as its formula does in words.
- */
-export function MeasureFormula({
-  stage,
-  at,
-  close,
-  onBack,
-}: EditorProps & { onBack?: (() => void) | undefined }) {
-  const env = useSentenceEnvironment();
-  const current = at ? (partAt(env.query, at) as NamedExpr | undefined) : undefined;
-  const target = useMemo<FormulaTarget>(
-    () => ({ stage, clause: "aggregations", index: current ? at?.index : undefined }),
-    [stage, at, current],
-  );
-  const [name, setName] = useState(current?.displayName ?? "");
-  const formula = useFormula(
-    target,
-    current ? formulaOf(env.query, target, current.expr, env.context) : "",
-  );
-  const [problem, setProblem] = useState<string | undefined>();
-
-  const submit = (event?: FormEvent) => {
-    event?.preventDefault();
-    const reading = formula.now();
-    if (!reading?.expr || hasErrorsIn(reading.problems)) {
-      setProblem(reading === undefined ? unwritten(env, target) : undefined);
-      return;
-    }
-    const expr = reading.expr;
-    const displayName = name.trim() === "" ? undefined : name.trim();
-    const refused = applied(env, (query) =>
-      at && current
-        ? replacePart(query, at, { name: current.name, expr, displayName }, env.context)
-        : addAggregation(query, stage, expr, env.context, displayName),
-    );
-    if (refused) setProblem(refused);
-    else close();
-  };
-
-  return (
-    <>
-      {onBack ? <StepHeader title={t("Formula")} onBack={onBack} /> : null}
-      <form className="question-formula-form" onSubmit={submit} noValidate>
+  return {
+    changing: current !== undefined,
+    name,
+    setName,
+    problem,
+    setProblem,
+    submit,
+    /** The formula's field, and what the formula gives. */
+    field: (autoFocus: boolean) => (
+      <>
         <FormulaField
           target={target}
           label={t("Formula")}
@@ -467,21 +403,64 @@ export function MeasureFormula({
           }}
           reading={formula.shown}
           onEnter={submit}
-          autoFocus
+          autoFocus={autoFocus}
         />
         <TypeLine reading={formula.shown} />
+      </>
+    ),
+  };
+}
+
+/** A column of one's own: a name, and a formula over the columns before it. */
+export function CustomColumnEditor(props: EditorProps) {
+  const part = useFormulaPart(props, "custom");
+  return (
+    <form className="question-formula-form" onSubmit={part.submit} noValidate>
+      <Field label={t("Name")}>
+        <TextField
+          size="compact"
+          value={part.name}
+          onChange={(event) => {
+            part.setName(event.target.value);
+            part.setProblem(undefined);
+          }}
+          autoFocus={!part.changing}
+        />
+      </Field>
+      {part.field(part.changing)}
+      <Refusal>{part.problem}</Refusal>
+      <div className="question-filter__actions">
+        <Button type="submit" variant="primary" size="compact">
+          {part.changing ? t("Update column") : t("Add column")}
+        </Button>
+      </div>
+    </form>
+  );
+}
+
+/** A summary by formula: "Sum of Total / Count of rows". Its name is optional. */
+export function MeasureFormula({
+  onBack,
+  ...props
+}: EditorProps & { onBack?: (() => void) | undefined }) {
+  const part = useFormulaPart(props, "aggregations");
+  return (
+    <>
+      {onBack ? <StepHeader title={t("Formula")} onBack={onBack} /> : null}
+      <form className="question-formula-form" onSubmit={part.submit} noValidate>
+        {part.field(true)}
         <Field label={t("Name")} optional>
           <TextField
             size="compact"
             placeholder={t("As the formula reads")}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
+            value={part.name}
+            onChange={(event) => part.setName(event.target.value)}
           />
         </Field>
-        <Refusal>{problem}</Refusal>
+        <Refusal>{part.problem}</Refusal>
         <div className="question-filter__actions">
           <Button type="submit" variant="primary" size="compact">
-            {current ? t("Update summary") : t("Add summary")}
+            {part.changing ? t("Update summary") : t("Add summary")}
           </Button>
         </div>
       </form>
