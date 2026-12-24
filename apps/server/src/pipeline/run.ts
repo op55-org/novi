@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   type Collected,
   type CollectedColumn,
@@ -3204,7 +3205,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
     result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
     context.retiredNames ?? reservations(question.resultColumns),
   );
-  if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
+  if (sameJson(columns, question.resultColumns)) return;
   await context.env.services.db
     .update(questions)
     .set({ resultColumns: columns })
@@ -3217,6 +3218,14 @@ async function rememberColumns(context: RunContext): Promise<void> {
       ),
     );
 }
+
+/**
+ * Whether a value written as JSON would say what a stored document says.
+ * The database keeps a document's keys in an order of its own, so their
+ * texts differ where nothing else does.
+ */
+const sameJson = (value: unknown, stored: unknown): boolean =>
+  isDeepStrictEqual(JSON.parse(JSON.stringify(value)), stored);
 
 /** Detail keys anyone may receive; the rest (the database's own words) only people who may write SQL. */
 const PUBLIC_DETAILS = new Set([
