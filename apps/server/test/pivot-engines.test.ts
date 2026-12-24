@@ -48,14 +48,14 @@ const CUT = 3;
 const NAME = `novi_pivot_${process.pid}`;
 
 type Cell = string | number | bigint | boolean | null;
-type Kind = "text" | "padded" | "int" | "big" | "decimal" | "flag";
+type Kind = "text" | "loose" | "padded" | "int" | "big" | "decimal" | "flag";
 
 const TABLES: Record<string, Record<string, Kind>> = {
   changing: { d: "text", a: "text", n: "int" },
   texts: { d: "text", a: "text", n: "int" },
   padded: { d: "padded", a: "padded", n: "int" },
   numbers: { k: "big", j: "big", m: "decimal", n: "int" },
-  cells: { d: "text", a: "text", word: "text", flag: "flag" },
+  cells: { d: "text", a: "text", word: "loose", flag: "flag" },
 };
 
 /** Whole numbers a double tells apart, and two it does not. */
@@ -85,7 +85,11 @@ const ROWS: Record<string, Cell[][]> = {
   ],
 };
 
-/** An engine's tables: each made once, and written whole as often as a test changes it. */
+/**
+ * An engine's tables, each made once and written whole as often as a test
+ * changes it. Its `loose` texts are in a collation that finds different
+ * texts equal, where it has one.
+ */
 interface Store {
   settings: Record<string, unknown>;
   schema: string | null;
@@ -115,6 +119,7 @@ const STORES: Record<string, () => Promise<Store>> = {
       db.exec(
         `CREATE TABLE ${table} (${columnsOf(table, {
           text: "TEXT COLLATE NOCASE",
+          loose: "TEXT COLLATE NOCASE",
           padded: "CHAR(6)",
           int: "INTEGER",
           big: "BIGINT",
@@ -155,10 +160,15 @@ const STORES: Record<string, () => Promise<Store>> = {
     const database: FreshDatabase = await freshDatabase();
     const client = new pg.Client({ connectionString: database.url });
     await client.connect();
+    // Finds texts equal that differ in case or accents alone, as its other collations never do.
+    await client.query(
+      "CREATE COLLATION loose (provider = icu, locale = 'und-u-ks-level1', deterministic = false)",
+    );
     for (const table of Object.keys(TABLES))
       await client.query(
         `CREATE TABLE ${table} (${columnsOf(table, {
           text: 'text COLLATE "en-US-x-icu"',
+          loose: "text COLLATE loose",
           padded: "char(6)",
           int: "integer",
           big: "bigint",
@@ -206,6 +216,7 @@ const STORES: Record<string, () => Promise<Store>> = {
       await connection.query(
         `CREATE TABLE ${table} (${columnsOf(table, {
           text: "VARCHAR(40) COLLATE utf8mb4_unicode_ci",
+          loose: "VARCHAR(40) COLLATE utf8mb4_unicode_ci",
           padded: "CHAR(6)",
           int: "INT",
           big: "BIGINT",
@@ -248,6 +259,7 @@ const STORES: Record<string, () => Promise<Store>> = {
       await query(
         `CREATE TABLE ${NAME}.${table} (${columnsOf(table, {
           text: "Nullable(String)",
+          loose: "Nullable(String)",
           padded: "Nullable(FixedString(6))",
           int: "Nullable(Int32)",
           big: "Nullable(Int64)",

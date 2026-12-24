@@ -40,8 +40,7 @@ const column = (name: string, baseType: QueryColumn["baseType"], databaseType: s
 });
 function example(d: EngineDescriptor, wide = false, table?: string, words = false) {
   const measures = words
-    ? // Text in the collation a table gets by itself, which can set case and blanks aside.
-      [column("v0", "string", d.types.shortText), column("v1", "boolean", d.types.boolean)]
+    ? [column("v0", "string", d.types.text), column("v1", "boolean", d.types.boolean)]
     : Array.from({ length: wide ? 6 : 1 }, (_, i) => column(`v${i}`, "float", d.types.double));
   const relation: RelationInfo = {
     schema: schemaOf(d.id),
@@ -260,7 +259,7 @@ forEachEngine(({ engines, it: test }) => {
         true,
       );
       await create(engine, [
-        // Alike to a collation that sets accents, case, or a blank at the end aside.
+        // Alike but for an accent, a blank at the end, or case.
         ["accent", "East", "e", true],
         ["accent", "East", "é", true],
         ["blank", "East", "red", false],
