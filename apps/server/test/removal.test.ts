@@ -33,6 +33,7 @@ import {
   uploads,
   users,
 } from "../src/db/schema.ts";
+import { administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
 import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import { DATABASES, draft, previewOf, showOn, subscribe, trash } from "./support/deletions.ts";
@@ -147,6 +148,77 @@ describe("who may remove whom", () => {
     await remove(world.admin, id, to);
     // Twice is refused as for nobody.
     expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(404);
+  });
+});
+
+/**
+ * Removing takes only someone deactivated, and deactivating is what the one
+ * rule of the last way in refuses (`identity/administrators.ts`; every door
+ * it guards is in `last-administrator.test.ts`): so whoever a removal takes
+ * counted for nothing in it already.
+ */
+describe("the last administrator who can sign in", () => {
+  let world: World;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world?.server.stop());
+
+  /** Who the rule counts: active, in Administrators, with a way in. */
+  const canSignIn = () => administratorsWhoCanSignIn(world.server.services.db, null);
+  const idOf = async (client: TestClient) => (await client.me()).user.id;
+  const deactivate = async (id: string) => {
+    const { revision } = await world.admin.ok(userRoutes.get, { params: { id } });
+    return world.admin.call(userRoutes.update, {
+      params: { id },
+      body: { revision, active: false },
+    });
+  };
+
+  it("is never removed, by whichever administrator is still signed in", async () => {
+    const { db } = world.server.services;
+    const ada = await idOf(world.admin);
+    const cai = await idOf(
+      await world.server.addUser(world.admin, {
+        email: "cai@example.com",
+        name: "Cai",
+        groupIds: [ADMIN_GROUP_ID],
+      }),
+    );
+    // Ada is signed in, and has no way to sign in again: Cai is the last who has one.
+    const [before] = await db.select().from(users).where(eq(users.id, ada));
+    await db.update(users).set({ passwordHash: null }).where(eq(users.id, ada));
+    expect(await canSignIn()).toEqual([cai]);
+    expect(await deactivate(cai)).toMatchObject({
+      status: 409,
+      body: { error: { message: expect.stringMatching(/no administrator who can sign in/) } },
+    });
+    await world.admin.fails(userRoutes.removePreview, { params: { id: cai } }, "conflict");
+    const to: RemovedItems = { do: "delete" };
+    expect(
+      (await confirmRemoval(world.admin, cai, { revision: 1, seal: "guessed" }, to)).status,
+    ).toBe(409);
+    expect(await canSignIn()).toEqual([cai]);
+
+    // With a way in of her own, Ada is counted, and Cai may go.
+    await db
+      .update(users)
+      .set({ passwordHash: before?.passwordHash ?? null })
+      .where(eq(users.id, ada));
+    expect((await deactivate(cai)).status).toBe(200);
+    await remove(world.admin, cai, to);
+    expect(await canSignIn()).toEqual([ada]);
+  });
+
+  it("is not lost with one who never came: they counted for nothing", async () => {
+    const ada = await idOf(world.admin);
+    const { user } = await world.admin.ok(userRoutes.create, {
+      body: { email: "ivy@example.com", name: "Ivy Invited", groupIds: [ADMIN_GROUP_ID] },
+    });
+    expect(await canSignIn()).toEqual([ada]);
+    expect((await deactivate(user.id)).status).toBe(200);
+    await remove(world.admin, user.id, { do: "delete" });
+    expect(await canSignIn()).toEqual([ada]);
   });
 });
 
