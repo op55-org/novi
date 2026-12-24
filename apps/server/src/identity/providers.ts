@@ -243,8 +243,9 @@ export interface CredentialsProvider extends ProviderKind {
   /** What the sign-in page calls the name: "User name". */
   nameLabel: string;
   /**
-   * The least time a refused name or password takes to answer, in
-   * milliseconds, so that one that had less to do does not answer sooner.
+   * A refused name or password is answered after a whole number of these,
+   * in milliseconds, so that one that had less to do does not answer
+   * sooner. Longer than a refusal usually takes.
    */
   refusalTakesMs: number;
   /**

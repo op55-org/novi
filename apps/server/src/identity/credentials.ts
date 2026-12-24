@@ -42,8 +42,9 @@ import {
  * 4. The provider's rules decide who gets in (`through.ts`).
  *
  * No such person, a name of more than one, a wrong password, and a person
- * whose guesses are used up have one answer, given no sooner than the
- * kind's `refusalTakesMs`. What the password was is held by this request
+ * whose guesses are used up have one answer, given only at each whole
+ * `refusalTakesMs` of the kind's: not every one has the same work to do,
+ * and how long it took would tell them apart. What the password was is held by this request
  * alone: it is in no log, error, or row.
  */
 
@@ -159,8 +160,9 @@ async function check(
     return { identity, giveBack };
   } catch (error) {
     if (error instanceof SignInError && error.failure === "refused") {
-      const left = kind.refusalTakesMs - (performance.now() - started);
-      if (left > 0) await wait(left);
+      const took = performance.now() - started;
+      const rounds = Math.max(1, Math.ceil(took / kind.refusalTakesMs));
+      await wait(rounds * kind.refusalTakesMs - took);
     } else {
       // Nothing was learned of the password, so nothing was guessed. What was counted against the
       // person stays: it may have been sent before the connection broke.
@@ -207,6 +209,8 @@ export async function signInWithCredentials(
       providerId: row.id,
       failure: error.failure,
       problem: error.problem,
+      // What is wrong with the provider, for its operator; which part of a person's was, for no one.
+      ...(error.failure === "refused" ? {} : { said: error.said }),
     });
     if (error.failure === "refused") {
       throw new NoviError(
