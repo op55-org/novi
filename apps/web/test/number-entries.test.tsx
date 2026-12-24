@@ -49,11 +49,13 @@ const ENTRIES: Entry[] = [
   { typed: "$600", pasted: true, stands: "before", says: ANY },
 ];
 
-const WHOLE = ENTRIES.map(({ whole, ...entry }): Entry => ({
-  ...entry,
-  ...(entry.says === ANY ? { says: WHOLE_ONLY } : {}),
-  ...whole,
-}));
+const WHOLE = ENTRIES.map(
+  ({ whole, ...entry }): Entry => ({
+    ...entry,
+    ...(entry.says === ANY ? { says: WHOLE_ONLY } : {}),
+    ...whole,
+  }),
+);
 
 /** Types over what a field holds, as a person does: emptied first, then a key at a time. */
 async function enter(
