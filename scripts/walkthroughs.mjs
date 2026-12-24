@@ -295,6 +295,14 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  // It adds sign-in providers too, which the sign-in walkthrough expects none of.
+  ...["desktop", "phone"].map((size) => ({
+    name: size === "desktop" ? "leaving" : "leaving-phone",
+    script: "leaving.steps",
+    sizes: size,
+    viewportOnly: true,
+    prepare: { script: "leaving-prepare.mjs", dataDir: true },
+  })),
 ];
 
 function parseArgs(argv) {
