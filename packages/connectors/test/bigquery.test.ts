@@ -1450,7 +1450,7 @@ describe("listing tables", () => {
     ]) {
       const from = listed.filter(
         ({ schema, name }) =>
-          String(schema) > after.schema || (schema === after.schema && name > after.name),
+          String(schema) > String(after.schema) || (schema === after.schema && name > after.name),
       );
       expect(names(await all(connection, { after }))).toEqual(names(from));
     }
@@ -1726,7 +1726,7 @@ describe("sizes", () => {
 
 /** Rows as `collect` gives them, for the types the suite's fixture has on every engine. */
 describe("a result as people see it", () => {
-  it("keeps every digit, and says what a number could not hold", async () => {
+  it("keeps a whole number's digits, and says what a double could not hold", async () => {
     const connection = await connect();
     service.answers("SELECT mixed", {
       schema: [
@@ -1755,8 +1755,16 @@ describe("a result as people see it", () => {
       return data === undefined ? undefined : valueAt(data, row);
     };
     expect(cell(0, 0)).toBe("9007199254740993");
-    expect(cell(1, 0)).toBe("12345678901234567890.123");
+    // A result holds a decimal as a double, and says that it lost digits.
+    expect(cell(1, 0)).toBe(Number("12345678901234567890.123"));
     expect(cell(3, 0)).toBe(1_710_073_800_000);
     expect([0, 1, 2, 3].map((column) => cell(column, 1))).toEqual([null, null, null, null]);
+    expect(cell(2, 0)).toBeNull();
+    expect(result.columns.map(({ lossy, nonFinite }) => [lossy, nonFinite])).toEqual([
+      [undefined, undefined],
+      [true, undefined],
+      [undefined, true],
+      [undefined, undefined],
+    ]);
   });
 });
