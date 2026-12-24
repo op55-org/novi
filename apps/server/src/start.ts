@@ -18,6 +18,7 @@ import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
 import { openRuntime, type Runtime } from "./runtime.ts";
+import { unreadableSecrets } from "./services/stored-secrets.ts";
 import { fileFailure, listenFailure, StartError, saysEnough, startStep } from "./starting.ts";
 
 /**
@@ -218,6 +219,16 @@ async function runServer(
       },
       () => app.start(),
     );
+    // Said at every start while it is so: until someone needs a password, nothing else shows it.
+    const unreadable = await startStep(
+      {
+        doing: `checking the stored secrets in ${runtime.where}`,
+        cause: databaseFailure,
+        left: nothingServed,
+      },
+      () => unreadableSecrets(app.services),
+    );
+    if (unreadable !== null) logger.warn(unreadable);
     try {
       await ensureSampleDatasource(app.services);
     } catch (error) {

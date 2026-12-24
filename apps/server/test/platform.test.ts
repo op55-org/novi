@@ -245,6 +245,13 @@ describe("secret box", () => {
     expect(rotated.seal("pw", binding).split(".")[1]).toBe(keyId(KEY_B));
   });
 
+  it("says whether it has the key a value was sealed with", () => {
+    const sealed = createSecretBox([KEY_A]).seal("pw", binding);
+    expect(createSecretBox([KEY_B, KEY_A]).hasKeyFor(sealed)).toBe(true);
+    expect(createSecretBox([KEY_B]).hasKeyFor(sealed)).toBe(false);
+    expect(createSecretBox([KEY_A]).hasKeyFor("pw")).toBe(false);
+  });
+
   it("refuses values in an unknown form", () => {
     expect(() => createSecretBox([KEY_A]).open("nv9.x.y.z", binding)).toThrow(/form/);
   });
