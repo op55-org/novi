@@ -21,12 +21,7 @@ import { and, eq } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
 import { dataSources, storedResults } from "../src/db/schema.ts";
 import { type EngineDefinition, syncedEngine } from "../src/engines.ts";
-import {
-  type Cluster,
-  type ClusterDatabaseKind,
-  SERVERS_ON,
-  startCluster,
-} from "./support/cluster.ts";
+import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
 import { run } from "./support/cluster-runs.ts";
 import { opening, waitFor } from "./support/waiting.ts";
 
@@ -133,7 +128,7 @@ afterEach(async () => {
 
 /** Two servers sharing a folder of copies, and a ledger source on them, synced once by server 0. */
 async function withLedger(options: {
-  database: ClusterDatabaseKind;
+  database: (typeof CLUSTER_DATABASES)[number];
   statementLimit: number;
   cacheTtlSeconds?: number;
 }) {
@@ -195,7 +190,7 @@ async function withLedger(options: {
   return { on, id: source.id, sync, syncAgain, copy, ask, native };
 }
 
-for (const database of SERVERS_ON) {
+for (const database of CLUSTER_DATABASES) {
   describe(`a synced source on two servers sharing its copies, on ${database}`, () => {
     it("holds its statement limit on each server, which reads the copy on its own disk", async () => {
       const LIMIT = 2;

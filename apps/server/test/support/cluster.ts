@@ -108,18 +108,6 @@ export const ON_POSTGRES =
 export const CLUSTER_DATABASES: readonly ClusterDatabaseKind[] =
   POSTGRES_URL === null ? ["pglite"] : ["pglite", "postgres"];
 
-/**
- * The one database for a test of several servers that stages nothing on
- * PGlite: PostgreSQL, as several servers run in earnest, or PGlite where
- * there is no server, so that the test still says something there. The same
- * code sends both the same statements, and what goes wrong between two
- * servers on PGlite, which runs one transaction at a time, goes wrong on
- * PostgreSQL, which interleaves them.
- */
-export const SERVERS_ON: readonly ClusterDatabaseKind[] = [
-  POSTGRES_URL === null ? "pglite" : "postgres",
-];
-
 export type ClusterDatabaseKind = "pglite" | "postgres";
 
 export interface ClusterServer {

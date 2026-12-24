@@ -14,7 +14,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { syncDatasource } from "../src/datasources/sync.ts";
 import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
 import { syncedCopies } from "../src/db/schema.ts";
-import { type ClusterDatabaseKind, SERVERS_ON } from "./support/cluster.ts";
+import { CLUSTER_DATABASES, type ClusterDatabaseKind } from "./support/cluster.ts";
 import {
   gateLedger,
   holdAfterFinish,
@@ -138,7 +138,7 @@ function age(folder: string, stem: string, hours: number, only?: string[]): void
 
 const listing = (folder: string) => readdirSync(folder).sort();
 
-for (const database of SERVERS_ON) {
+for (const database of CLUSTER_DATABASES) {
   describe(`who writes a synced source's copy, on ${database}`, () => {
     it("tidying leaves a working copy a sync adopted while tidying listed its folder", async () => {
       const w = await startWorld(database);

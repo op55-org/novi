@@ -5,7 +5,14 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { dataSources, servers, settings, sourceShares } from "../src/db/schema.ts";
 import { DEFAULT_CLUSTER_TIMING, fencedAfterMs } from "../src/jobs/servers.ts";
 import { SHARES_LOCK_TIMEOUT_MS } from "../src/pipeline/shares.ts";
-import { type Cluster, type ClusterOptions, SERVERS_ON, startCluster } from "./support/cluster.ts";
+import {
+  CLUSTER_DATABASES,
+  type Cluster,
+  type ClusterOptions,
+  ON_POSTGRES,
+  POSTGRES_URL,
+  startCluster,
+} from "./support/cluster.ts";
 import { type Answer, open, rebalanceBegins, run, writesShares } from "./support/cluster-runs.ts";
 import type { Stage } from "./support/stage.ts";
 import { opening, sleep, waitFor } from "./support/waiting.ts";
@@ -73,7 +80,9 @@ function beatsOf(on: Cluster, server: number): () => number {
 
 describe("a returned place across two servers", () => {
   it.each(
-    SERVERS_ON.flatMap((database) => [false, true].map((perServer) => ({ database, perServer }))),
+    CLUSTER_DATABASES.flatMap((database) =>
+      [false, true].map((perServer) => ({ database, perServer })),
+    ),
   )(
     "uses the saved limit even for two immediate returns ($database, per server $perServer)",
     async ({ database, perServer }) => {
@@ -118,7 +127,7 @@ describe("a returned place across two servers", () => {
     },
   );
 
-  it.each(SERVERS_ON)(
+  it.each(CLUSTER_DATABASES)(
     "checks a division made between a raise and a return to the original limit (%s)",
     async (database) => {
       cluster = await startCluster({ database, servers: 1, statementLimit: 1 });
@@ -159,7 +168,7 @@ describe("a returned place across two servers", () => {
     },
   );
 
-  it.each(SERVERS_ON)(
+  it.each(CLUSTER_DATABASES)(
     "lets running statements finish across a decrease without reusing a place on either server (%s)",
     async (database) => {
       cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
@@ -294,7 +303,7 @@ describe("a returned place across two servers", () => {
     expect((await admin.ok(datasourceRoutes.get, { params })).statementLimit).toBe(2);
   });
 
-  it.each(SERVERS_ON)(
+  it.each(CLUSTER_DATABASES)(
     "takes the first release ahead of later arrivals, even on the busier server (%s)",
     async (database) => {
       cluster = await startCluster({
@@ -917,11 +926,20 @@ describe("a server letting go of a source as its next run arrives", () => {
   });
 });
 
-for (const kind of SERVERS_ON) {
+const ON = [
+  { kind: "pglite" as const, title: "on PGlite", skip: false },
+  {
+    kind: "postgres" as const,
+    title: ON_POSTGRES,
+    skip: POSTGRES_URL === null,
+  },
+];
+
+for (const { kind, title, skip } of ON) {
   /** A cluster on this block's database. */
   const start = (options: ClusterOptions) => startCluster({ ...options, database: kind });
 
-  describe(`the limit under light, bursty load, on ${kind}`, () => {
+  describe.skipIf(skip)(`the limit under light, bursty load, ${title}`, () => {
     it.each([
       { signals: "none" as const, latencyMs: 0 },
       { signals: "bus" as const, latencyMs: 0 },
@@ -1017,7 +1035,7 @@ for (const kind of SERVERS_ON) {
    *   people asking on one server alone, measured in the same test: places
    *   that sat idle while runs waited would fall far below it.
    */
-  describe(`places moving between servers at the shipped timings, on ${kind}`, () => {
+  describe.skipIf(skip)(`places moving between servers at the shipped timings, ${title}`, () => {
     const RUNS = 10;
     const BEATS = 3;
     const SHARE = 0.2;
