@@ -12,7 +12,7 @@ import {
   type SignInProvider,
   signInProviderRoutes,
 } from "@novi/core";
-import { desc, eq, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { auditEvents } from "../src/db/schema.ts";
@@ -231,13 +231,11 @@ describe("a header from anywhere but the listed proxy", () => {
     const browser = world.behind("ivy", { "x-forwarded-for": ELSEWHERE });
     expect((await arrive(browser)).signedIn).toBe(true);
     const { user } = await browser.ok(meRoutes.get, {});
-    const [event] = await world.server.services.db
-      .select()
+    const events = await world.server.services.db
+      .select({ ipAddress: auditEvents.ipAddress })
       .from(auditEvents)
-      .where(eq(auditEvents.entityId, user.id))
-      .orderBy(desc(auditEvents.at))
-      .limit(1);
-    expect(event).toMatchObject({ action: "session.sign-in", ipAddress: PROXY });
+      .where(and(eq(auditEvents.entityId, user.id), eq(auditEvents.action, "session.sign-in")));
+    expect(events).toEqual([{ ipAddress: PROXY }]);
   });
 
   it("believes no one where no such proxy is listed, and cannot be turned on there", async () => {

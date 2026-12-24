@@ -140,7 +140,7 @@ const unbelievable = (said: string) => new SignInError("invalid-response", null,
  * Node reads a header's bytes one character each; a name outside ASCII is
  * UTF-8, and bytes that are not are no name.
  */
-function valueOf(arrival: Arrival, header: string | null): string | null {
+function textOf(arrival: Arrival, header: string | null): string | null {
   if (header === null) return null;
   const values = arrival.header(header);
   if (values.length > 1) {
@@ -167,7 +167,7 @@ const MAX_GROUPS = 1000;
 
 function groupsIn(arrival: Arrival, settings: ProxySettings): string[] {
   const { groupsHeader } = settings;
-  const value = valueOf(arrival, groupsHeader);
+  const value = textOf(arrival, groupsHeader);
   if (value === null) return [];
   const groups = value
     .split(SEPARATORS[settings.groupsSeparator])
@@ -221,7 +221,7 @@ export function createProxyProvider(): PerRequestProvider {
     read(value, arrival): ExternalIdentity | null {
       if (!arrival.fromSignInProxy) return null;
       const settings = readSettings(value);
-      const user = valueOf(arrival, settings.userHeader);
+      const user = textOf(arrival, settings.userHeader);
       if (user === null) return null;
       if (!ONE_NAME.test(user)) {
         throw unbelievable(`What ${settings.userHeader} holds is not one name or address.`);
@@ -230,8 +230,8 @@ export function createProxyProvider(): PerRequestProvider {
       const address = addressIn(user);
       const subject = address ?? user;
       const email =
-        settings.emailHeader === null ? address : addressIn(valueOf(arrival, settings.emailHeader));
-      const name = valueOf(arrival, settings.nameHeader);
+        settings.emailHeader === null ? address : addressIn(textOf(arrival, settings.emailHeader));
+      const name = textOf(arrival, settings.nameHeader);
       const claims: Record<string, Json> = { user: subject };
       if (email !== null) claims.email = email;
       if (name !== null) claims.name = name;

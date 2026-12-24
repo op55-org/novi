@@ -510,7 +510,15 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
       if (!encrypted) directory.clear.push(Buffer.from(bytes));
       held = Buffer.concat([held, bytes]);
       for (;;) {
-        const next = element(held);
+        let next: ReturnType<typeof element>;
+        try {
+          next = element(held);
+        } catch {
+          // What is no message of the protocol (a TLS greeting, on a port without it) ends the
+          // connection, as RFC 4511, 5.3 has a server do.
+          stream.destroy();
+          return;
+        }
         if (!next) return;
         held = next.rest;
         // One after another, as they came.
