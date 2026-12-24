@@ -1,0 +1,82 @@
+# Build a question
+
+A question is a sentence. Each part of it opens where it stands: choose a
+part to change it, or focus it and press Delete to remove it. The answer
+follows every change. **Undo** and **Redo** go back and forth.
+
+![The sentence of a question, one of its parts open to be changed](../pictures/sentence.png)
+
+## Start from data
+
+**New**, then **Question** lists what you may ask about: the tables you
+used lately, saved questions, then every table by data source. Type to
+search. **Browse data**, in the sidebar, lists the tables too, and one
+click there starts a question.
+
+## Add to it
+
+The words at the end of a phrase, such as **group by**, add the most common
+parts. **add**, at the end of the sentence, lists them all.
+
+| Part | What it does | Example |
+| --- | --- | --- |
+| **Filter** | Keeps the rows that match. | Status is one of Completed, Shipped |
+| **Summary** | Turns rows into numbers. | Sum of Total |
+| **Grouping** | One number for each value. | By Channel, by month |
+| **Sort** | Orders the answer. | Total, **Descending** |
+| **Row limit** | Keeps the first rows only. | The first 10 |
+| **Data from another table** | [Joins](more-data.md) another table or saved question. | Orders with Customers |
+| **Column of your own** | Adds a column [by formula](formulas.md). | `[Total] - [Discount]` |
+| **Which columns to show** | Picks and orders a table's columns, while nothing is summarized. | Created at, Total |
+| **Filter on the result** | Keeps the groups that match, after summarizing. | Months where the sum is over 10,000 |
+
+**Which columns** a summary or a filter offers includes those of tables
+your table points to: on Orders, **Customer → Country** is there without a
+join, because each order names its customer.
+
+## Summaries
+
+| Summary | Gives |
+| --- | --- |
+| **Count of rows** | How many rows. |
+| **Sum of…**, **Average of…**, **Minimum of…**, **Maximum of…** | Of one column. |
+| **Distinct values of…** | How many different values. |
+| **Median of…**, **Variance of…**, **Standard deviation of…** | Where the database has them ([which do](../reference/engines.md)). |
+| **Formula** | Anything else: a ratio, a percentile, a count of some rows ([how](formulas.md)). |
+
+A question may have several summaries. Without a grouping, each is one
+number.
+
+## Groupings
+
+- **A date or time** is grouped by hour, day, week, month, quarter, or
+  year. **Suggested** marks the one that suits the column's span.
+- **A number** is grouped into 10, 50, or 100 bins, or **Not binned**, by
+  each value.
+- **Anything else** is grouped by its values.
+
+Two groupings make a series for each value of the second in a chart, and a
+[pivot table](charts.md) as a table.
+
+## Filters
+
+What a filter offers follows the column:
+
+| Column | Offers first | Then |
+| --- | --- | --- |
+| Text | Its values, to check | Is none of, contains, starts with, ends with, is empty |
+| Number | **From** and **To** | Equal to, more than, less than, is empty |
+| Date or time | **Quick periods**, such as **Previous 30 days** | **Between days**, and **Relative to today**, such as the previous 6 weeks |
+| Yes or no | **True**, **False** | |
+
+- Several filters must all match. For "this or that", add a
+  [column by formula](formulas.md) and filter on it.
+- A relative period moves with the calendar: a question saved with
+  **This month** shows the current month whenever it is opened.
+- Text matches ignore case unless you check **Match case**.
+
+## Save it
+
+**Save** asks for a name and a collection. After that, **Save changes**
+saves over it, and **Save as new** keeps both. Until you save, a question
+lives in its browser tab, for you alone. Signing out forgets it.

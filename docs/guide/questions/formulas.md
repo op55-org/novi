@@ -1,0 +1,46 @@
+# Columns and summaries by formula
+
+A formula makes what the lists do not offer. There are two places for one:
+
+- **Column of your own**, from **add** in the sentence: a value for each
+  row.
+- **Formula**, in the list of summaries: a number over many rows.
+
+Both complete names as you type and mark a mistake where it is. Under the
+formula, Novi says what it gives, such as **Gives a number**.
+
+## Write one
+
+| Write | For |
+| --- | --- |
+| `[Total]` | A column. |
+| `[Customer → Country]` or `[Customer -> Country]` | A column of a table this one points to. |
+| `12.5`, `"text"`, `true`, `false`, `null` | A value. Text takes double quotes. |
+| `date("2026-01-15")`, `datetime("2026-01-15 09:30")` | A day, or a moment. |
+| `+ - * /`, `= != < <= > >=`, `and`, `or`, `not` | Arithmetic and conditions. Parentheses group. |
+| `name(value, option: value)` | A function. Options are written by name, last. |
+
+[Every function](../reference/functions.md), with what it takes and gives.
+
+## Examples
+
+A column of your own:
+
+| To get | Write |
+| --- | --- |
+| What was paid | `[Total] - coalesce([Discount], 0)` |
+| Large and small orders | `case([Total] >= 100, "Large", "Small")` |
+| This or that | `[Status] = "Returned" or [Total] = 0` |
+| Days from signing up to the order | `timeDiff([Customer → Signup date], [Created at], unit: "day")` |
+
+A summary by formula:
+
+| To get | Write |
+| --- | --- |
+| Average order | `sum([Total]) / count()` |
+| Share of orders returned | `share([Status] = "Returned")` |
+| Revenue from the website | `sumIf([Total], [Channel] = "Website")` |
+| The value 9 orders in 10 stay under | `percentile([Total], p: 0.9)` |
+
+A missing value stays missing: `[Total] - [Discount]` is missing where the
+discount is. `coalesce([Discount], 0)` gives 0 instead.
