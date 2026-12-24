@@ -1,10 +1,11 @@
-import type { Parameter, ParameterValues, StructuredQuery } from "@novi/core";
+import type { Parameter, ParameterValue, ParameterValues, StructuredQuery } from "@novi/core";
 import { call, col, custom, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   applyParameters,
   buildFilter,
   filterTargets,
+  parameterComparisons,
   parameterFilter,
   parameterValuesFor,
   resolve,
@@ -265,6 +266,36 @@ describe("exact numbers", () => {
     for (const text of ["12abc", "0x10", "1e400", "Infinity", "1,5"]) {
       expect(parameterFilter(number, col("id"), text)).toEqual({ error: "Expected a number." });
     }
+  });
+});
+
+describe("comparisons a kind of filter does not make", () => {
+  it.each([
+    ["text", "between", ["a", "b"]],
+    ["text", "less-than", "a"],
+    ["number", "contains", 1],
+    ["boolean", "greater-than", "true"],
+    ["date", "starts-with", "2026-01-15"],
+  ] as const)("a %s filter with %s refuses its value, in words", (type, operator, value) => {
+    expect(
+      parameterFilter(parameter({ type, operator }), col("c"), value as ParameterValue),
+    ).toEqual({ error: expect.stringContaining("Choose another condition") });
+  });
+  it("offers what a filter makes, and nothing to choose for a period", () => {
+    expect(parameterComparisons("number")).toEqual([
+      "equals",
+      "not-equals",
+      "between",
+      "greater-than",
+      "less-than",
+    ]);
+    expect(parameterComparisons("date-range")).toEqual(["between"]);
+  });
+  it("does not offer a stored choice the filter cannot apply", () => {
+    const options = [{ value: "abc" }, { value: " ", label: "Any" }, { value: "1.0" }];
+    const listed = parameter({ type: "number", values: { source: "list", options } });
+    expect(parameterValuesFor(listed).options).toEqual([{ value: "1.0" }]);
+    expect(parameterValuesFor(parameter({ type: "number" })).options).toBeUndefined();
   });
 });
 

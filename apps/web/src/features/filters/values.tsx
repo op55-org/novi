@@ -87,6 +87,8 @@ export interface ValuesProps {
   single?: boolean | undefined;
   /** The filter's comparison key, shared by typed and listed choices. */
   valueKey?: (value: ChosenValue) => string;
+  /** What to type, where it is neither plain text nor a number: "Type a day, such as …". */
+  placeholder?: string | undefined;
 }
 
 /** The values chosen or typed for a list ("is one of", "is none of"), or the one value of a filter that takes one. */
@@ -237,6 +239,7 @@ function TypedValues({
   why,
   retry,
   valueKey = String,
+  placeholder = numeric ? t("Type a number, then Enter") : t("Type a value, then Enter"),
 }: RequestedProps & {
   why: string | undefined;
   retry?: { run: () => void; busy: boolean } | undefined;
@@ -291,7 +294,6 @@ function TypedValues({
     }
   };
 
-  const placeholder = numeric ? t("Type a number, then Enter") : t("Type a value, then Enter");
   return (
     <div className="filter-values">
       {why && retry ? (

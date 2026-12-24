@@ -1,4 +1,12 @@
-import { type DateRange, dateRangeSchema, type Parameter, type ParameterType } from "./query.ts";
+import {
+  type DateRange,
+  dateRangeSchema,
+  type PARAMETER_OPERATORS,
+  type Parameter,
+  type ParameterType,
+  type ParameterValue,
+  parameterOperator,
+} from "./query.ts";
 import { isDateOnly, parseTime } from "./time.ts";
 
 /**
@@ -33,6 +41,75 @@ export function numberValue(item: unknown): string | number | undefined {
   return /e/i.test(text) ? digits : text;
 }
 
+type ParameterOperator = (typeof PARAMETER_OPERATORS)[number];
+
+/**
+ * How many values a comparison takes: `one`; `several`, where the filter
+ * allows it (`multiple`), and one otherwise; or `ends`, the two ends of a
+ * range, of which the last may be left out.
+ */
+export type ParameterCount = "one" | "several" | "ends";
+
+/**
+ * The comparisons each kind of filter makes, and how many values each
+ * takes. What is not here no filter can ask: a save refuses it, a run
+ * refuses it, and no screen offers it. A period (`date-range`) is one
+ * value, and its two comparisons are one, "is within", under two names.
+ *
+ * It is here, below the query library that builds the conditions, because
+ * the contract of a save reads it too; everything above asks the library
+ * (`parameterValuesFor`).
+ */
+export const PARAMETER_COMPARISONS: Readonly<
+  Record<ParameterType, Readonly<Partial<Record<ParameterOperator, ParameterCount>>>>
+> = {
+  text: {
+    equals: "several",
+    "not-equals": "several",
+    contains: "several",
+    "starts-with": "several",
+  },
+  number: {
+    equals: "several",
+    "not-equals": "several",
+    between: "ends",
+    "greater-than": "one",
+    "less-than": "one",
+  },
+  boolean: { equals: "one", "not-equals": "one" },
+  date: {
+    equals: "several",
+    "not-equals": "several",
+    between: "ends",
+    "greater-than": "one",
+    "less-than": "one",
+  },
+  "date-range": { between: "one", equals: "one" },
+};
+
+/** What decides how a filter's value is read: its kind, its comparison, and whether it takes several. */
+export type ParameterKind = Pick<Parameter, "type" | "operator" | "multiple">;
+
+/** How many values a filter's comparison takes; undefined for one its kind does not make. */
+export function parameterCount(parameter: ParameterKind): ParameterCount | undefined {
+  return PARAMETER_COMPARISONS[parameter.type][parameterOperator(parameter)];
+}
+
+/** The most values a filter takes at once. */
+export function parameterLimit(parameter: ParameterKind): number {
+  const count = parameterCount(parameter);
+  if (count === "ends") return 2;
+  return count === "several" && parameter.multiple === true ? Number.POSITIVE_INFINITY : 1;
+}
+
+/** A period as the address and a fixed list spell it, which `readRange` reads back. */
+export function rangeText(range: DateRange): string {
+  if (range.type === "relative") {
+    return `${range.direction}-${range.amount}-${range.unit}${range.includeCurrent ? "-incl" : ""}`;
+  }
+  return `${range.from ?? ""}~${range.to ?? ""}`;
+}
+
 /** A range as the address or a fixed choice spells it, or as a calendar gives it. */
 function readRange(raw: unknown): DateRange | undefined {
   if (typeof raw === "string") {
@@ -54,15 +131,11 @@ function readRange(raw: unknown): DateRange | undefined {
   const parsed = dateRangeSchema.safeParse(raw);
   if (!parsed.success) return undefined;
   const range = parsed.data;
-  if (range.type === "absolute") {
-    const ends = [range.from, range.to];
-    if (
-      ends.every((end) => end === null) ||
-      ends.some((end) => end !== null && parseTime(end, "UTC") === null)
-    )
-      return undefined;
-  }
-  return range;
+  if (range.type === "relative") return range;
+  const [from, to] = [range.from, range.to].map((end) => (end?.trim() ? end : null));
+  const ends = [from, to].filter((end) => typeof end === "string");
+  if (ends.length === 0 || ends.some((end) => parseTime(end, "UTC") === null)) return undefined;
+  return { type: "absolute", from: from ?? null, to: to ?? null };
 }
 
 /** One item of a filter input, including one end of a pair or a whole date range. */
@@ -80,26 +153,105 @@ export function parameterItem(
       if (raw === true || raw === "true") return true;
       if (raw === false || raw === "false") return false;
       return undefined;
-    case "date":
-      return typeof raw === "string" && isDateOnly(raw) && parseTime(raw, "UTC") !== null
-        ? raw
-        : undefined;
+    case "date": {
+      const day = typeof raw === "string" ? raw.trim() : "";
+      return isDateOnly(day) && parseTime(day, "UTC") !== null ? day : undefined;
+    }
     case "date-range":
       return readRange(raw);
   }
 }
 
-/** The first fixed choice a person cannot apply, at its place in the document. */
-export function parameterListIssue(parameter: Parameter) {
-  if (parameter.values?.source !== "list") return undefined;
-  for (const [index, option] of parameter.values.options.entries()) {
-    const value = parameterItem(parameter.type, option.value);
-    if (value === undefined || (typeof value === "string" && !value.trim())) {
-      return {
-        path: ["values", "options", index, "value"],
-        message: `“${option.value}” is not a valid choice for ${parameter.name}. Change the list or remove this filter.`,
-      };
+/** Whether an item of a list stands for no value: blank text, as in `hasValue`. */
+const isBlank = (item: unknown) => item === null || (typeof item === "string" && !item.trim());
+
+/**
+ * A filter's value as its kind and comparison read it, whatever gave it: a
+ * control, the address, a default as it was saved, a run's request. Null
+ * is no value, and undefined one the filter cannot take: text where a
+ * number goes, or more values than its comparison takes. Everything that
+ * shows, compares, or asks for a filter's value reads it here, so what the
+ * screen says is what the database is asked.
+ */
+export function readParameterValue(
+  parameter: ParameterKind,
+  raw: unknown,
+): ParameterValue | undefined {
+  const { type } = parameter;
+  if (raw === "" || raw === null) return null;
+  if (!Array.isArray(raw)) return parameterItem(type, raw);
+  const given = raw.filter((item) => !isBlank(item));
+  if (given.length > parameterLimit(parameter)) return undefined;
+  const values: (string | number)[] = [];
+  for (const each of given) {
+    const item = parameterItem(type, each);
+    // Yes or no, and a period, are one value: a list of one is that one.
+    if (typeof item !== "string" && typeof item !== "number") return item;
+    values.push(item);
+  }
+  return values;
+}
+
+/** What makes two choices of one kind the same choice, however each is spelled. */
+export function parameterItemKey(type: ParameterType, item: string | number | boolean): string {
+  if (type === "number") return decimalDigits(String(item)) ?? String(item);
+  const value = parameterItem(type, item);
+  return typeof value === "object" ? rangeText(value) : String(value ?? item);
+}
+
+/**
+ * The first thing a filter's settings ask that no filter of its kind can
+ * do, at its place in the document: a comparison its kind does not make,
+ * several values where it takes one, a fixed choice that cannot be
+ * applied or is another one spelled differently, a default it cannot use.
+ * `multiple` on a comparison that takes one value says nothing where
+ * another comparison of the kind takes several.
+ */
+export function parameterIssue(
+  parameter: Parameter,
+): { path: (string | number)[]; message: string } | undefined {
+  const { type, name } = parameter;
+  if (parameterCount(parameter) === undefined) {
+    return {
+      path: ["operator"],
+      message: `${name} cannot compare values this way. Choose another condition or remove this filter.`,
+    };
+  }
+  if (parameter.multiple && !Object.values(PARAMETER_COMPARISONS[type]).includes("several")) {
+    return {
+      path: ["multiple"],
+      message: `${name} takes one value. Turn off several values or remove this filter.`,
+    };
+  }
+  if (parameter.values?.source === "list") {
+    const seen = new Map<string, string | number>();
+    for (const [index, { value }] of parameter.values.options.entries()) {
+      const path = ["values", "options", index, "value"];
+      if (isBlank(value) || parameterItem(type, value) === undefined) {
+        return {
+          path,
+          message: `“${value}” is not a valid choice for ${name}. Change the list or remove this filter.`,
+        };
+      }
+      const key = parameterItemKey(type, value);
+      const same = seen.get(key);
+      if (same !== undefined) {
+        return {
+          path,
+          message: `“${value}” and “${same}” are the same choice for ${name}. Keep one of them in the list, or remove this filter.`,
+        };
+      }
+      seen.set(key, value);
     }
+  }
+  if (parameter.default !== undefined && !readable(parameter, parameter.default)) {
+    return {
+      path: ["default"],
+      message: `${name} cannot use its default. Choose another value or clear it.`,
+    };
   }
   return undefined;
 }
+
+const readable = (parameter: ParameterKind, value: ParameterValue) =>
+  isBlank(value) || readParameterValue(parameter, value) !== undefined;

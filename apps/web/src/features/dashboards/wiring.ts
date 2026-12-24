@@ -9,7 +9,7 @@ import type {
   Question,
   ResultColumn,
 } from "@novi/core";
-import { filterTargets, sameColumnAcross, sameExpr, sameField } from "@novi/query";
+import { filterTargets, outsideList, sameColumnAcross, sameExpr, sameField } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
@@ -274,7 +274,8 @@ export interface ClickFilter {
  * The filters a click sets: for each value clicked, the filters wired on
  * this card to a column of the same field, whose type takes the value. A
  * time bucket or a brushed range sets a date range filter; a value sets a
- * text, number, or yes-or-no filter.
+ * text, number, or yes-or-no filter. A filter with a fixed list is set only
+ * to what its list holds.
  */
 export function clickFilters(
   clicked: readonly ClickedValue[],
@@ -295,9 +296,11 @@ export function clickFilters(
         const from = instant(entry.from);
         const to = instant(entry.to);
         if (from === null || to === null) continue;
+        const range: ParameterValue = { type: "absolute", from, to };
+        if (outsideList(parameter, range)) continue;
         found.push({
           parameter,
-          value: { type: "absolute", from, to },
+          value: range,
           label: t("{filter}: {range}", { filter: parameter.name, range: formatRange(from, to) }),
         });
         continue;
@@ -313,6 +316,7 @@ export function clickFilters(
       const operator = parameter.operator ?? "equals";
       if (!fits || operator !== "equals") continue;
       const typed = number ?? value;
+      if (outsideList(parameter, typed)) continue;
       found.push({
         parameter,
         value: parameter.multiple && typeof typed !== "boolean" ? [typed] : typed,

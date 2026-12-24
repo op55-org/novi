@@ -441,7 +441,7 @@ export const parameterSchema = z.strictObject({
     .regex(/^[a-z0-9_-]+$/)
     .max(64),
   type: parameterTypeSchema,
-  /** `equals` (or `between` for a date range) when absent. */
+  /** `equals` (or `between` for a date range) when absent; which its type takes: `PARAMETER_COMPARISONS`. */
   operator: parameterOperatorSchema.optional(),
   multiple: z.boolean().optional(),
   required: z.boolean().optional(),

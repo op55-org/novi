@@ -5,7 +5,7 @@ import {
   type ParameterValues,
   parameterValuesSchema,
 } from "@novi/core";
-import { hasValue, parameterValuesFor } from "@novi/query";
+import { hasValue, parameterValue, parameterValuesFor } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 
 /**
@@ -157,15 +157,11 @@ export function resetValues(
 }
 
 /** The value a filter has now: the one set, or its default. */
-export function currentValue(parameter: Parameter, values: ParameterValues): ParameterValue {
-  return Object.hasOwn(values, parameter.id)
-    ? (values[parameter.id] ?? null)
-    : (parameter.default ?? null);
-}
+export { parameterValue as currentValue } from "@novi/query";
 
 /** Whether a required filter is waiting for a value. */
 export function needsValue(parameter: Parameter, values: ParameterValues): boolean {
-  return parameter.required === true && !hasValue(currentValue(parameter, values));
+  return parameter.required === true && !hasValue(parameterValue(parameter, values));
 }
 
 /** The kinds of filter "Add a filter" offers, in its order. */

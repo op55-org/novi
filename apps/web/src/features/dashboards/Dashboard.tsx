@@ -11,7 +11,7 @@ import {
   type OwnedQuestion,
   type Parameter,
   type ParameterValue,
-  parameterListIssue,
+  parameterIssue,
   type Question,
   questionRoutes,
   type ResultSet,
@@ -1615,10 +1615,10 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           }
         : undefined,
     );
-  const invalidList = useMemo(
+  const invalidFilter = useMemo(
     () =>
       editing
-        ? draft.parameters.find((parameter) => parameterListIssue(parameter) !== undefined)
+        ? draft.parameters.find((parameter) => parameterIssue(parameter) !== undefined)
         : undefined,
     [draft.parameters, editing],
   );
@@ -1784,7 +1784,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         variant="primary"
         loading={save.isPending}
         disabled={
-          !dirty || !!nameError || !!added || !!invalidList || !!invalidDefault || !!finished
+          !dirty || !!nameError || !!added || !!invalidFilter || !!invalidDefault || !!finished
         }
         onClick={() =>
           save.mutate({
@@ -2047,9 +2047,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                   {t("This draft was saved already. Copy your changes before leaving this page.")}
                 </Notice>
               ) : null}
-              {invalidList && panelFilter?.id !== invalidList.id ? (
+              {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
                 <Notice role="alert" tone="danger">
-                  {parameterListIssue(invalidList)?.message}
+                  {parameterIssue(invalidFilter)?.message}
                 </Notice>
               ) : null}
               {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
@@ -2158,7 +2158,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 targets={targetsByCard(panelFilter.type)}
                 failures={cardFailures}
                 onRetry={() => cardQuestions.retry()}
-                error={parameterListIssue(panelFilter)?.message ?? saveErrors.get(panelFilter.id)}
+                error={saveErrors.get(panelFilter.id)}
                 source={sourceFor(panelFilter)}
                 dispatch={dispatch}
                 onClose={() => setPanel(null)}

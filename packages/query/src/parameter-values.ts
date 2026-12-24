@@ -1,10 +1,15 @@
 import {
-  type DateRange,
-  decimalDigits,
+  PARAMETER_COMPARISONS,
+  type PARAMETER_OPERATORS,
   type Parameter,
+  type ParameterType,
   type ParameterValue,
+  parameterCount,
   parameterItem,
-  parameterOperator,
+  parameterItemKey,
+  parameterLimit,
+  rangeText,
+  readParameterValue,
 } from "@novi/core";
 import { valueWords } from "./parameter-words.ts";
 import { hasValue } from "./parameters.ts";
@@ -13,12 +18,15 @@ import { numberLiteral } from "./types.ts";
 /** A value a person can type or choose as a single item. */
 type Choice = string | number | boolean;
 
-/** A whole range occupies one place in the address and in a fixed list. */
-function encodeRange(range: DateRange): string {
-  if (range.type === "relative") {
-    return `${range.direction}-${range.amount}-${range.unit}${range.includeCurrent ? "-incl" : ""}`;
-  }
-  return `${range.from ?? ""}~${range.to ?? ""}`;
+type Comparison = (typeof PARAMETER_OPERATORS)[number];
+
+/**
+ * The comparisons a kind of filter offers, in the order of a menu. A kind
+ * with one has nothing to choose: a period's two names are one comparison.
+ */
+export function parameterComparisons(type: ParameterType): Comparison[] {
+  if (type === "date-range") return ["between"];
+  return Object.keys(PARAMETER_COMPARISONS[type]) as Comparison[];
 }
 
 /**
@@ -29,47 +37,25 @@ function encodeRange(range: DateRange): string {
  */
 export function parameterValuesFor(parameter: Parameter) {
   const { type } = parameter;
-  const operator = parameterOperator(parameter);
-  const pair = operator === "between" && type !== "date-range";
-  const many =
-    parameter.multiple === true &&
-    (type === "text" || type === "number" || type === "date") &&
-    (operator === "equals" ||
-      operator === "not-equals" ||
-      operator === "contains" ||
-      operator === "starts-with");
+  const count = parameterCount(parameter);
+  const limit = parameterLimit(parameter);
+  const pair = count === "ends";
+  const many = limit > 2;
+  const listed = parameter.values?.source === "list" ? parameter.values.options : undefined;
   const control =
-    parameter.values?.source === "list" ||
-    many ||
-    type === "text" ||
-    (type === "number" && (operator === "equals" || operator === "not-equals"))
+    listed || many || type === "text" || (type === "number" && count === "several")
       ? "values"
       : type;
 
-  function read(raw: unknown): ParameterValue | undefined {
-    if (raw === "" || raw === null) return null;
-    if (!Array.isArray(raw)) return parameterItem(type, raw);
-    const values: (string | number)[] = [];
-    for (const item of raw) {
-      const value = parameterItem(type, item);
-      if (typeof value !== "string" && typeof value !== "number") return undefined;
-      values.push(value);
-    }
-    return values;
-  }
+  const read = (raw: unknown) => readParameterValue(parameter, raw);
 
   function choices(value: ParameterValue | undefined): Choice[] {
     if (value === null || value === undefined) return [];
     if (Array.isArray(value)) return value;
-    return [typeof value === "object" ? encodeRange(value) : value];
+    return [typeof value === "object" ? rangeText(value) : value];
   }
 
-  const key = (item: Choice) => {
-    if (type === "number") return decimalDigits(String(item)) ?? String(item);
-    const value = parameterItem(type, item);
-    if (typeof value === "object") return encodeRange(value);
-    return String(value ?? item);
-  };
+  const key = (item: Choice) => parameterItemKey(type, item);
 
   function same(left: ParameterValue | undefined, right: ParameterValue | undefined) {
     const a = choices(left);
@@ -79,14 +65,14 @@ export function parameterValuesFor(parameter: Parameter) {
   }
 
   function outside(items: readonly Choice[]) {
-    if (parameter.values?.source !== "list" || !items.length) return false;
-    const allowed = new Set(parameter.values.options.map(({ value }) => key(value)));
+    if (!listed || !items.length) return false;
+    const allowed = new Set(listed.map(({ value }) => key(value)));
     return items.some((item) => !allowed.has(key(item)));
   }
 
   function selected(items: readonly Choice[]) {
     if (items.length === 0) return null;
-    if (!many && items.length > (pair ? 2 : 1)) return undefined;
+    if (items.length > limit) return undefined;
     return read(many || items.length > 1 ? items : items[0]);
   }
 
@@ -95,7 +81,7 @@ export function parameterValuesFor(parameter: Parameter) {
     const typed = read(value);
     if (typed == null) return "";
     if (Array.isArray(typed)) return typed.map(plain);
-    if (typeof typed === "object") return encodeRange(typed);
+    if (typeof typed === "object") return rangeText(typed);
     return plain(typed);
   }
 
@@ -108,6 +94,16 @@ export function parameterValuesFor(parameter: Parameter) {
   return {
     pair,
     many,
+    /** Whether its comparison takes several values, where the filter allows them. */
+    several: count === "several",
+    /**
+     * The fixed choices it can apply, for a control to offer. One stored
+     * that it cannot (blank text, a word where a number goes) is left out:
+     * chosen, it would clear the filter or do nothing.
+     */
+    options: listed?.filter(
+      ({ value }) => hasValue(value) && parameterItem(type, value) !== undefined,
+    ),
     control,
     read,
     write,
@@ -121,7 +117,7 @@ export function parameterValuesFor(parameter: Parameter) {
       zone: string,
       locale?: string,
       t?: Parameters<typeof valueWords>[4],
-    ) => valueWords(parameter, read(value) ?? value, zone, locale, t),
+    ) => valueWords(parameter, value, zone, locale, t),
   };
 }
 

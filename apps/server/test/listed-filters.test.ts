@@ -10,7 +10,7 @@ import {
   runRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { runResult } from "./support/sample-world.ts";
+import { runEvents, runResult } from "./support/sample-world.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 let w: World;
@@ -22,7 +22,7 @@ beforeAll(async () => {
 afterAll(async () => {
   await w?.server.stop();
 });
-async function read(
+async function boardWith(
   p: Parameter,
   questionId: string,
   column: ReturnType<typeof col> | ReturnType<typeof custom>,
@@ -50,8 +50,12 @@ async function read(
       ],
     },
   });
+  return { params: { id: board.id }, cardId };
+}
+async function read(...of: Parameters<typeof boardWith>) {
+  const { params, cardId } = await boardWith(...of);
   const result = await runResult(w.analyst, runRoutes.dashboard, {
-    params: { id: board.id },
+    params,
     body: { cardIds: [cardId] },
   });
   return result.rowCount;
@@ -101,6 +105,56 @@ it("the string true from a fixed list applies the true predicate", async () => {
   const yes = await read({ ...p, default: "true" }, q.id, custom("eligible"));
   const no = await read({ ...p, default: false }, q.id, custom("eligible"));
   expect([yes, no]).toEqual([1, 3]);
+});
+
+it("a required filter cleared in a run is refused, not dropped for having a default", async () => {
+  const p: Parameter = {
+    name: "Amount",
+    id: "amount",
+    slug: "amount",
+    type: "number",
+    operator: "between",
+    default: 80,
+  };
+  const run = async (filter: Parameter) => {
+    const { params, cardId } = await boardWith(filter, w.ids.ordersQuestion, col("total"));
+    const events = await runEvents(w.analyst, runRoutes.dashboard, {
+      params,
+      body: { cardIds: [cardId], parameters: { amount: null } },
+    });
+    return events.find((event) => event.type === "result" || event.type === "error");
+  };
+  expect(await run({ ...p, required: true })).toMatchObject({
+    type: "error",
+    error: { code: "invalid-request", message: "Amount needs a value." },
+  });
+  // Cleared, a filter that may go without a value filters nothing.
+  expect(await run(p)).toMatchObject({ type: "result", result: { rowCount: 4 } });
+});
+
+it.each<[string, Partial<Parameter>, string]>([
+  ["a condition its kind does not make", { type: "text", operator: "between" }, "operator"],
+  ["several answers to yes or no", { type: "boolean", multiple: true }, "multiple"],
+  ["a default it cannot use", { type: "number", default: "abc" }, "default"],
+  [
+    "two labels for one number",
+    { type: "number", values: { source: "list", options: [{ value: "1.0" }, { value: 1 }] } },
+    "values.options.1.value",
+  ],
+])("refuses %s at its field, on a first save and a later one", async (_, settings, at) => {
+  const filter = { name: "Filter", id: "filter", slug: "filter", type: "text", ...settings };
+  const document = { name: "Invalid", description: null, tabs: [], cards: [] };
+  const body = { ...document, parameters: [filter as Parameter] };
+  const create = await w.analyst.call(dashboardRoutes.create, { body: { ...body, collectionId } });
+  const save = await w.analyst.call(dashboardRoutes.save, {
+    params: { id: newId() },
+    body: { ...body, revision: 1 },
+  });
+  for (const answer of [create, save])
+    expect(answer).toMatchObject({
+      status: 400,
+      body: { error: { details: { issues: [{ path: `body.parameters.0.${at}` }] } } },
+    });
 });
 
 it.each([

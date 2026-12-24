@@ -1,5 +1,5 @@
 import type { BaseType, ColumnInfo, LiteralExpr, TypeFamily } from "@novi/core";
-import { isDateOnly, parseTime, typeFamily } from "@novi/core";
+import { decimalDigits, isDateOnly, parseTime, typeFamily } from "@novi/core";
 
 /**
  * Types of expressions: the base type a column has once how it stores times
@@ -136,18 +136,24 @@ function canonicalDecimal(whole: string, fraction: string): string {
 /**
  * Text of a number as the value of a literal: a number when a double holds
  * it as written (`12`, `-0.5`, `1.50`, `1e3`), else its exact decimal digits
- * (`9007199254740993`, `0.12345678901234567890`) with `as: "number"`, so no
- * digit is lost on the way to the database. Whole numbers past 2^53 are
- * always exact digits, even those a double happens to hold, so they compare
- * with a database's integers as integers. Undefined when it is not a number,
- * or is exact digits past what databases hold (38).
+ * (`9007199254740993`, `9.007199254740993e15`, `0.12345678901234567890`)
+ * with `as: "number"`, so no digit is lost on the way to the database.
+ * Whole numbers past 2^53 written out are always exact digits, even those a
+ * double happens to hold, so they compare with a database's integers as
+ * integers. Undefined when it is not a number, or is exact digits past what
+ * databases hold (38); a power of ten past them (`1e300`) is the double its
+ * notation names.
  */
 export function numberLiteral(
   text: string,
 ): { value: number; as?: undefined } | { value: string; as: "number" } | undefined {
   if (SCIENTIFIC.test(text)) {
     const value = Number(text.trim());
-    return Number.isFinite(value) ? { value } : undefined;
+    if (!Number.isFinite(value)) return undefined;
+    const digits = decimalDigits(text);
+    return digits === undefined || digits === decimalDigits(value)
+      ? { value }
+      : { value: digits, as: "number" };
   }
   const match = DECIMAL.exec(text);
   if (!match) return undefined;

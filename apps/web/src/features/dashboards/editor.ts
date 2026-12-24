@@ -533,17 +533,14 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       return step(state, { ...draft, parameters: [...draft.parameters, action.parameter], cards });
     }
     case "change-parameter": {
-      const next = {
-        ...draft,
-        parameters: draft.parameters.map((parameter) =>
-          parameter.id === action.id
-            ? cleanParameter({ ...parameter, ...action.change })
-            : parameter,
-        ),
-      };
+      const parameters = draft.parameters.map((parameter) =>
+        parameter.id === action.id ? cleanParameter({ ...parameter, ...action.change }) : parameter,
+      );
+      // Accepting a default as it is changes nothing, and is no step of undo.
+      if (sameExpr(parameters, draft.parameters)) return state;
       return step(
         state,
-        next,
+        { ...draft, parameters },
         action.merge === undefined ? undefined : `parameter:${action.id}:${action.merge}`,
       );
     }

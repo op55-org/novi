@@ -9,7 +9,7 @@ import type {
   TemplateTag,
   WeekStart,
 } from "@novi/core";
-import { col, isDateOnly, NoviError, parseTime } from "@novi/core";
+import { col, isDateOnly, NoviError, numberValue, parseTime } from "@novi/core";
 import {
   builtinFunctions,
   type Diagnostic,
@@ -274,11 +274,10 @@ function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
         return param(String(value), "text");
       break;
     case "number": {
-      if (typeof value === "string") {
-        const exact = exactNumber(value);
-        if (exact !== undefined) return exact;
-      }
-      if (typeof value === "number" && Number.isFinite(value)) return numberParam(value);
+      const number = numberValue(value);
+      if (typeof number === "number") return numberParam(number);
+      const exact = number === undefined ? undefined : exactNumber(number);
+      if (exact !== undefined) return exact;
       break;
     }
     case "boolean":

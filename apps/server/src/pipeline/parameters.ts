@@ -12,6 +12,7 @@ import {
   hasValue,
   type ParameterWiring,
   parameterFilter,
+  parameterValue,
 } from "@novi/query";
 
 /**
@@ -46,10 +47,6 @@ export interface Bound {
    */
   missing: NoviError | null;
 }
-
-/** The value a wired filter applies: the one given, else its default. */
-const appliedValue = (parameter: Parameter, values: ParameterValues) =>
-  values[parameter.id] ?? parameter.default ?? null;
 
 /** A refusal about one dashboard filter. */
 function aboutFilter(
@@ -108,7 +105,7 @@ function bindWiring(
 ): Bound {
   let missing: NoviError | null = null;
   for (const { parameter, target } of wiring) {
-    if (!hasValue(appliedValue(parameter, values))) {
+    if (!hasValue(parameterValue(parameter, values))) {
       if (parameter.required && missing === null) {
         missing = aboutFilter("invalid-request", `${parameter.name} needs a value.`, parameter);
       }
@@ -145,7 +142,7 @@ function bindWiring(
       if (target.type !== "column") continue;
       const count = counts[target.stage];
       if (count === undefined) continue;
-      const filter = parameterFilter(parameter, target.column, appliedValue(parameter, values));
+      const filter = parameterFilter(parameter, target.column, parameterValue(parameter, values));
       if (filter === null || "error" in filter) continue;
       filters.set(`stages[${target.stage}].filters[${count}]`, parameter);
       counts[target.stage] = count + 1;

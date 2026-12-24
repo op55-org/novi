@@ -1,5 +1,10 @@
-import type { Parameter, ParameterTarget } from "@novi/core";
-import { hasValue, outsideList } from "@novi/query";
+import {
+  type Parameter,
+  type ParameterTarget,
+  parameterIssue,
+  parameterOperator,
+} from "@novi/core";
+import { hasValue, outsideList, parameterValuesFor } from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
@@ -82,8 +87,17 @@ export function FilterSettings({
       ...(merge ? { merge } : {}),
     });
   const operators = operatorsOf(parameter.type);
-  const operator = parameter.operator ?? (parameter.type === "date-range" ? "between" : "equals");
-  const listed = operator === "equals" || operator === "not-equals";
+  const operator = parameterOperator(parameter);
+  // What a save would refuse of it is said at the setting to change, or above them all.
+  const issue = parameterIssue(parameter);
+  const issueAt = (field: string) => (issue?.path[0] === field ? issue.message : undefined);
+  const wrong = operators.some((each) => each.value === operator) ? undefined : issueAt("operator");
+  const defaultError =
+    issueAt("default") ??
+    (outsideList(parameter, parameter.default)
+      ? t("This default is not in the list. Choose another value or clear it.")
+      : undefined);
+  const above = error ?? (wrong || issueAt("default") ? undefined : issue?.message);
   const defaultWords = valueWords(parameter, parameter.default ?? null, timeZone);
 
   return (
@@ -124,9 +138,9 @@ export function FilterSettings({
         </>
       }
     >
-      {error ? (
+      {above ? (
         <Notice tone="danger" role="alert">
-          {error}
+          {above}
         </Notice>
       ) : null}
       <Field label={t("Name")}>
@@ -144,7 +158,7 @@ export function FilterSettings({
         />
       </Field>
       {operators.length > 0 ? (
-        <Field label={t("Condition")}>
+        <Field label={t("Condition")} error={wrong}>
           <Select
             value={operator}
             onValueChange={(next) => {
@@ -157,7 +171,7 @@ export function FilterSettings({
           />
         </Field>
       ) : null}
-      {(parameter.type === "text" || parameter.type === "number") && listed ? (
+      {parameterValuesFor(parameter).several || issueAt("multiple") ? (
         <Switch
           checked={parameter.multiple === true}
           onCheckedChange={(multiple) => change({ multiple, default: undefined })}
@@ -171,14 +185,7 @@ export function FilterSettings({
       >
         {t("Required")}
       </Switch>
-      <Field
-        label={t("Default")}
-        error={
-          outsideList(parameter, parameter.default)
-            ? t("This default is not in the list. Choose another value or clear it.")
-            : undefined
-        }
-      >
+      <Field label={t("Default")} error={defaultError}>
         <Popover open={defaultOpen} onOpenChange={setDefaultOpen}>
           <PopoverTrigger asChild>
             <button

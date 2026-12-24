@@ -1,10 +1,13 @@
 import {
   formatDay,
   isDateOnly,
+  numberValue,
   type Parameter,
   type ParameterValue,
-  parameterItem,
+  parameterCount,
+  parameterOperator,
   parseTime,
+  readParameterValue,
   startOf,
 } from "@novi/core";
 import { finestTimeParts, markBlanks } from "./display.ts";
@@ -152,12 +155,11 @@ export function rangeWords(
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
-const valueText = (value: unknown) =>
-  typeof value === "string" ? markBlanks(value) : String(value);
-
 /**
  * A filter's value in a few words, for its place in the bar; empty when it
- * has none. Times are written in `timeZone`, the report's.
+ * has none. The words say the comparison too, wherever it is not plain
+ * equality: "Not Yes", "At least 10". Times are written in `timeZone`, the
+ * report's.
  */
 export function valueWords(
   parameter: Parameter,
@@ -167,31 +169,34 @@ export function valueWords(
   t: Translate = english,
 ): string {
   if (!hasValue(value)) return "";
-  if (parameter.type === "date-range") {
-    const range = parameterItem(parameter.type, value);
-    if (typeof range !== "object") return "";
-    if (range.type === "absolute") {
-      return rangeWords(range.from, range.to, timeZone, locale, t);
-    }
-    const { direction, amount, unit, includeCurrent } = range;
+  // A stored value the filter cannot read is still shown, as it is.
+  const read = readParameterValue(parameter, value) ?? value;
+  if (typeof read === "object" && !Array.isArray(read)) {
+    if (read === null || parameter.type !== "date-range") return "";
+    if (read.type === "absolute") return rangeWords(read.from, read.to, timeZone, locale, t);
+    const { direction, amount, unit, includeCurrent } = read;
     const period = { direction, amount, unit, includeCurrent };
     const quick = pickPeriods(QUICK_RANGES, t).find((entry) => samePeriod(entry.period, period));
     return quick ? quick.label : capital(relativeText(period));
   }
-  if (parameter.type === "boolean") {
-    const answer = parameterItem(parameter.type, value);
-    return answer === true ? t("Yes") : answer === false ? t("No") : "";
-  }
-  const words = (item: unknown) =>
-    parameter.type === "date" && typeof item === "string"
-      ? dayWords(item, locale)
-      : valueText(item);
-  const list = Array.isArray(value) ? value : [value];
-  // Text shows its blanks at either end, so one typed by accident is seen.
+  if (parameter.type === "date-range") return "";
+  const words = (item: string | number | boolean): string => {
+    if (parameter.type === "boolean")
+      return item === true ? t("Yes") : item === false ? t("No") : "";
+    if (parameter.type === "date" && typeof item === "string") return dayWords(item, locale);
+    // Text shows its blanks at either end, so one typed by accident is seen.
+    return typeof item === "string" ? markBlanks(item) : String(numberValue(String(item)) ?? item);
+  };
+  const list = Array.isArray(read) ? read : [read];
   const first = words(list[0] ?? "");
-  const operator = parameter.operator ?? "equals";
-  if (operator === "between" && list.length === 2) {
-    return t("{from} – {to}", { from: first, to: words(list[1] ?? "") });
+  if (first === "") return "";
+  const operator = parameterOperator(parameter);
+  if (operator === "between" && parameterCount(parameter) === "ends") {
+    const last = list[1];
+    if (last !== undefined) return t("{from} – {to}", { from: first, to: words(last) });
+    return parameter.type === "date"
+      ? t("From {day}", { day: first })
+      : t("At least {value}", { value: first });
   }
   const shown =
     operator === "greater-than"
@@ -205,7 +210,7 @@ export function valueWords(
             : operator === "not-equals"
               ? t("Not {value}", { value: first })
               : first;
-  return list.length > 1 && operator !== "between"
+  return list.length > 1
     ? t("{value} and {count} more", { value: shown, count: list.length - 1 })
     : shown;
 }

@@ -44,14 +44,15 @@ export function FilterControl(props: FilterControlProps) {
   const { parameter } = props;
   const input = parameterValuesFor(parameter);
   const value = input.read(props.value) ?? props.value;
-  const source = parameter.values?.source === "list" ? parameter.values : props.source;
+  // A fixed list offers only the choices the filter can apply.
+  const source = input.options ? { source: "list" as const, options: input.options } : props.source;
   const control = {
     ...props,
     source,
     value,
     onApply: (next: ParameterValue) => {
-      // Accepting an unchanged number keeps its saved representation, too.
-      props.onApply(input.same(value, next) ? value : next);
+      // Accepting what is there changes nothing: a value stays as it was given.
+      props.onApply(input.same(value, next) ? props.value : next);
     },
   };
   switch (input.control) {
@@ -129,6 +130,9 @@ function ListControl({
       label={label}
       single={!input.many}
       valueKey={input.key}
+      placeholder={
+        parameter.type === "date" ? t("Type a day, such as 2026-01-15, then Enter") : undefined
+      }
     />
   );
   return (

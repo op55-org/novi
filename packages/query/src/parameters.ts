@@ -13,7 +13,17 @@ import type {
   Query,
   StructuredQuery,
 } from "@novi/core";
-import { call, dateRangeSchema, parameterOperator, typeFamily } from "@novi/core";
+import {
+  call,
+  dateRangeSchema,
+  type ParameterKind,
+  parameterCount,
+  parameterItem,
+  parameterLimit,
+  parameterOperator,
+  readParameterValue,
+  typeFamily,
+} from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
 import { buildFilter } from "./filters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -140,7 +150,7 @@ export function applyParameters(
   for (const { parameter, target } of wiring) {
     const path = `parameters.${parameter.id}`;
     const given = Object.hasOwn(values, parameter.id);
-    const value = given ? (values[parameter.id] ?? null) : (parameter.default ?? null);
+    const value = parameterValue(parameter, values);
     if (parameter.required && !hasValue(value) && !required.has(parameter.id)) {
       required.add(parameter.id);
       diagnostics.push({
@@ -201,6 +211,19 @@ export function applyParameters(
   return { query: next, tagValues, diagnostics };
 }
 
+/**
+ * The value a parameter applies: the one given, `null` where it was
+ * cleared, and its default only where nothing was given for it.
+ */
+export function parameterValue(
+  parameter: Pick<Parameter, "id" | "default">,
+  values: ParameterValues,
+): ParameterValue {
+  return Object.hasOwn(values, parameter.id)
+    ? (values[parameter.id] ?? null)
+    : (parameter.default ?? null);
+}
+
 const problem = (path: string, message: string): Diagnostic => ({
   path,
   code: "invalid-parameter",
@@ -215,9 +238,6 @@ export function hasValue(value: ParameterValue | undefined): boolean {
   if (Array.isArray(value)) return value.length > 0;
   return true;
 }
-
-/** What a parameter needs to make a filter. */
-export type ParameterSpec = Pick<Parameter, "type" | "operator" | "multiple">;
 
 /** The type of column `buildFilter` reads a parameter's values as. */
 const VALUE_TYPES: Record<Exclude<ParameterType, "date-range">, BaseType> = {
@@ -235,7 +255,13 @@ const EXPECTED: Record<ParameterType, string> = {
   "date-range": "Expected a range of dates.",
 };
 
-const ONE_VALUE = "Expected one value, not several.";
+/** What a kind of filter compares, in words for a comparison it does not make. */
+const KIND_WORDS: Record<Exclude<ParameterType, "date-range">, string> = {
+  text: "text",
+  number: "numbers",
+  boolean: "yes or no",
+  date: "dates",
+};
 
 /**
  * The filter a parameter's value makes on a column: null when it has no
@@ -243,47 +269,62 @@ const ONE_VALUE = "Expected one value, not several.";
  * It is `buildFilter`'s filter for the parameter's operator, so a dashboard
  * filter and the same filter made in the builder are the same expression.
  *
- * - A `date` takes a day (`YYYY-MM-DD`) only; a `date-range` takes a
- *   `DateRange`, whose ends may be days or instants.
- * - Several values need `multiple`, except the two ends of `between`.
+ * - The value is read as every screen reads it (`readParameterValue`), so
+ *   a default saved as text asks for what its button says.
+ * - Which comparisons a kind makes, and how many values each takes, is
+ *   `PARAMETER_COMPARISONS`.
  * - Several values are "is one of" for `equals`, "is none of" for
  *   `not-equals`, and any of them for `contains` and `starts-with`.
  */
 export function parameterFilter(
-  parameter: ParameterSpec,
+  parameter: ParameterKind,
   column: Expr,
   value: ParameterValue | undefined,
 ): Expr | { error: string } | null {
-  if (!hasValue(value)) return null;
-  const present = value as Exclude<ParameterValue, null>;
-  if (parameter.type === "date-range") return rangeFilter(parameter, column, present);
-  const type = parameter.type;
-  if (typeof present === "object" && !Array.isArray(present)) return { error: EXPECTED[type] };
-  const values = (Array.isArray(present) ? present : [present]).filter((item) =>
-    hasValue(item as ParameterValue),
-  );
-  if (values.length === 0) return null;
+  if (value === undefined || value === null || !hasValue(value)) return null;
+  const { type } = parameter;
+  if (type === "date-range") return rangeFilter(parameter, column, value);
   const operator = parameterOperator(parameter);
-  if (values.length > 1 && !parameter.multiple && operator !== "between") {
-    return { error: ONE_VALUE };
+  const count = parameterCount(parameter);
+  if (count === undefined) {
+    return { error: `Choose another condition: this one does not compare ${KIND_WORDS[type]}.` };
   }
+  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)) : [value];
+  if (given.length === 0) return null;
+  if (given.length > parameterLimit(parameter)) {
+    return {
+      error:
+        count === "ends"
+          ? "Expected two values: where the range starts and ends."
+          : "Expected one value, not several.",
+    };
+  }
+  const read = readParameterValue(parameter, value);
+  const values = Array.isArray(read) ? read : [read];
+  const first = values[0];
+  if (first === undefined || first === null || typeof first === "object")
+    return { error: EXPECTED[type] };
   const target = { ref: column, baseType: VALUE_TYPES[type] };
   const one = (fn: string, item: string | number | boolean) =>
-    buildFilter(target, fn, type === "date" ? dateInput(item) : { editor: "one", value: item });
-  const first = values[0] as string | number;
+    buildFilter(
+      target,
+      fn,
+      type === "date" ? { editor: "date", value: String(item) } : { editor: "one", value: item },
+    );
+  const list = values.filter((item) => typeof item === "string" || typeof item === "number");
   switch (operator) {
     case "equals":
     case "not-equals": {
       if (values.length === 1) return one(operator === "equals" ? "=" : "!=", first);
       return buildFilter(target, operator === "equals" ? "in" : "not-in", {
         editor: "list",
-        values,
+        values: list,
       });
     }
     case "contains":
     case "starts-with": {
       const filters: Expr[] = [];
-      for (const item of values) {
+      for (const item of list) {
         const filter = one(operator, item);
         if ("error" in filter) return filter;
         filters.push(filter);
@@ -292,12 +333,9 @@ export function parameterFilter(
     }
     case "greater-than":
     case "less-than":
-      if (values.length > 1) return { error: ONE_VALUE };
       return one(operator === "greater-than" ? ">" : "<", first);
     case "between": {
-      if (values.length > 2)
-        return { error: "Expected two values: where the range starts and ends." };
-      const last = values[1];
+      const last = list[1];
       if (last === undefined) return one(">=", first);
       return buildFilter(
         target,
@@ -310,22 +348,18 @@ export function parameterFilter(
   }
 }
 
-/** A date parameter's value as the date editor's input; a number is never a date. */
-const dateInput = (value: string | number | boolean) =>
-  ({ editor: "date", value: typeof value === "string" ? value : "" }) as const;
-
 /** A date range parameter's filter: "is within" the absolute range, or "is in" the relative period. */
 function rangeFilter(
-  parameter: ParameterSpec,
+  parameter: ParameterKind,
   column: Expr,
   value: Exclude<ParameterValue, null>,
 ): Expr | { error: string } {
-  const range = dateRangeSchema.safeParse(value);
-  if (!range.success) return { error: EXPECTED["date-range"] };
-  const operator = parameterOperator(parameter);
-  if (operator !== "between" && operator !== "equals") {
+  if (parameterCount(parameter) === undefined) {
     return { error: "A range of dates can only filter with between." };
   }
+  // An object that names no period goes on, for the builder's words of what it lacks.
+  const range = dateRangeSchema.safeParse(parameterItem("date-range", value) ?? value);
+  if (!range.success) return { error: EXPECTED["date-range"] };
   const target = { ref: column, baseType: "datetime" as const };
   if (range.data.type === "relative") {
     const { direction, amount, unit, includeCurrent } = range.data;
