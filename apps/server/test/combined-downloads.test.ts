@@ -82,7 +82,7 @@ describe("one person's combined downloads", () => {
         perUser: 1,
       },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("keep at most their share, another person is served at once, and their own next question and download are refused in words of their own", async () => {
@@ -153,7 +153,7 @@ describe("a combined download's file", () => {
   let world: CombinedWorld;
   beforeAll(async () => {
     world = await buildCombinedWorld({ numbers: 5_000 });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("is queued a piece at a time, and its answer is held until the client has taken its last piece", async () => {
@@ -187,7 +187,7 @@ describe("one person's statements, on the default limits", () => {
   beforeAll(async () => {
     holds = createHolds();
     world = await buildCombinedWorld({ holds });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("run as many at once as their places let, each holding its first grant as theirs once it has a connection", async () => {
@@ -231,7 +231,7 @@ describe("a download's time limit", () => {
       numbers: 5_000,
       runLimits: { downloadTimeoutMs: LIMIT_MS },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   /** Reads the file's first piece, waits past its time limit, and reads on: how that ends. */
@@ -300,7 +300,7 @@ describe("what a held answer costs", () => {
       numbers: 2_700,
       shopSql: "CREATE TABLE few AS SELECT * FROM numbers WHERE id <= 1000",
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   setFlagsFromString("--expose-gc");

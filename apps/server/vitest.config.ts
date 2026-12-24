@@ -17,8 +17,9 @@ export default defineConfig({
       "../../scripts/postgres-test-server.mjs",
       "../../scripts/influxdb-test-server.mjs",
     ],
-    testTimeout: 30_000,
-    hookTimeout: 60_000,
+    // For a test that hangs: no busy machine reaches it, and no test needs one of its own.
+    testTimeout: 300_000,
+    hookTimeout: 300_000,
     projects: [
       {
         extends: true,

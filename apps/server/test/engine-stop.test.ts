@@ -54,7 +54,6 @@ const endings = [
 
 it.each(endings.flatMap((ending) => [false, true].map((exit) => ({ ending, exit }))))(
   "keeps the starter through a DuckDB stop ($ending, exit $exit)",
-  { timeout: 60_000 },
   async ({ ending, exit }) => {
     const folder = mkdtempSync(join(tmpdir(), "novi-stop-"));
     const settings = { dataFiles: join(folder, "numbers.csv"), memoryLimitMb: 128 };

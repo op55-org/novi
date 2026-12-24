@@ -91,7 +91,7 @@ beforeAll(async () => {
   });
   ids.dashboard = dashboard.id;
   ids.dashboardRevision = saved.revision;
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 type Route = "question" | "card" | "query";

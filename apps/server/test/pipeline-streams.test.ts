@@ -94,12 +94,10 @@ describe("identical statements, with one place per person", () => {
     world = await buildSampleWorld({
       runLimits: { perUser: 1, queueWaitMs: 300, heartbeatMs: 50, maxWaiters: 25 },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
-  it("run once for twenty runs sent at once, none waiting for a place", {
-    timeout: 60_000,
-  }, async () => {
+  it("run once for twenty runs sent at once, none waiting for a place", async () => {
     let executions = 0;
     let counting = true;
     world.server.services.pipeline.hooks.add("afterExecute", (view) => {
@@ -200,7 +198,7 @@ describe("a client that does not read", () => {
   let world: SampleWorld;
   beforeAll(async () => {
     world = await buildSampleWorld({ runLimits: { stallMs: 500, heartbeatMs: 50 } });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("has its runs cancelled, and every result it held given back", async () => {
@@ -309,7 +307,7 @@ describe("the bound on results the server holds", () => {
         stallMs: 10_000,
       },
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("refuses a run while the results held leave no room for its first grant", async () => {
@@ -729,7 +727,7 @@ describe("a fresh run", () => {
       .update(dataSources)
       .set({ cacheTtlSeconds: 600 })
       .where(eq(dataSources.id, world.ids.source));
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("skips the cache, replaces its entry, and is authorized as any run", async () => {

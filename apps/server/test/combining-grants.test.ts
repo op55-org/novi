@@ -174,7 +174,7 @@ beforeAll(async () => {
     }
     people[key] = { client, id };
   }
-}, 120_000);
+});
 
 afterAll(async () => {
   sample?.close();

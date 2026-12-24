@@ -99,4 +99,4 @@ it("takes a file at the default limit one chunk at a time and answers from its p
   expect(peak).toBe(chunk.length);
   expect(review.reading.rows).toBe(size / 64 - 1);
   expect(resultRows(result)).toHaveLength(10);
-}, 300000);
+});

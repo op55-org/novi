@@ -71,9 +71,7 @@ async function live(on: Cluster): Promise<number> {
 }
 
 describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
-  it("outlives the database ending a server's idle and listening connections", {
-    timeout: 60_000,
-  }, async () => {
+  it("outlives the database ending a server's idle and listening connections", async () => {
     cluster = await startCluster({
       database: "postgres",
       servers: 2,
@@ -108,9 +106,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     for (const answer of shared) expect(answer.error).toBeNull();
   });
 
-  it("outlives the database ending a connection in the middle of a transaction", {
-    timeout: 60_000,
-  }, async () => {
+  it("outlives the database ending a connection in the middle of a transaction", async () => {
     cluster = await startCluster({
       database: "postgres",
       servers: 1,
@@ -158,9 +154,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     ).toBe(true);
   });
 
-  it("changes a source's cache lifetime while a write replaces one of its entries", {
-    timeout: 60_000,
-  }, async () => {
+  it("changes a source's cache lifetime while a write replaces one of its entries", async () => {
     const { on, server, query, held, change, cachedEntries } =
       await lifetimeAgainstAWrite("before its insert");
     // The entry is there first, so the write replaces it.
@@ -189,9 +183,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(await cachedEntries()).toBe(0);
   });
 
-  it("keeps no result a write made under the old lifetime, though it commits after the change began", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps no result a write made under the old lifetime, though it commits after the change began", async () => {
     const { on, server, held, change, cachedEntries } =
       await lifetimeAgainstAWrite("after its insert");
     // The first entry of its statement: written under the lifetime of 600 seconds, not committed.
@@ -218,9 +210,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(await cachedEntries()).toBe(0);
   });
 
-  it("waits out a server frozen inside a rebalance until the database ends its session", {
-    timeout: 60_000,
-  }, async () => {
+  it("waits out a server frozen inside a rebalance until the database ends its session", async () => {
     // A lease shorter than the freeze: the claim of a statement running meanwhile is renewed
     // only because a round waiting for the frozen lock gives up after a while.
     const timing = { heartbeatMs: 200, leaseMs: 4_000, pollMs: 200, fastPollMs: 50 };
@@ -292,9 +282,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     }
   });
 
-  it("divides places by what is committed, on a database whose default isolation is repeatable read", {
-    timeout: 60_000,
-  }, async () => {
+  it("divides places by what is committed, on a database whose default isolation is repeatable read", async () => {
     cluster = await startCluster({
       database: "postgres",
       defaultIsolation: "repeatable read",
@@ -368,9 +356,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     expect(on.source.peak).toBe(1);
   });
 
-  it("gives up what a server holds while its pool cannot serve, and takes it again after", {
-    timeout: 90_000,
-  }, async () => {
+  it("gives up what a server holds while its pool cannot serve, and takes it again after", async () => {
     const timing = { heartbeatMs: 200, leaseMs: 2_000, pollMs: 100, fastPollMs: 50 };
     cluster = await startCluster({
       database: "postgres",
@@ -437,9 +423,7 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
     }
   });
 
-  it("keeps a server current while its pool is busy, by a heartbeat on a connection of its own", {
-    timeout: 60_000,
-  }, async () => {
+  it("keeps a server current while its pool is busy, by a heartbeat on a connection of its own", async () => {
     cluster = await startCluster({
       database: "postgres",
       servers: 2,

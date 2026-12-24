@@ -28,7 +28,7 @@ if (server.url === null) {
     it("is skipped", () => undefined);
   });
 } else {
-  describe("ClickHouse specifics", { timeout: 60_000 }, () => {
+  describe("ClickHouse specifics", () => {
     let database: string;
     let user: string;
     let drop: () => Promise<void>;
@@ -55,7 +55,7 @@ if (server.url === null) {
           session: { settings: { join_use_nulls: 1, session_timezone: "UTC" } },
         }),
       );
-    }, 60_000);
+    });
     afterAll(async () => {
       await connection?.close();
       await drop?.();
@@ -550,7 +550,7 @@ describe("ClickHouse's error framing", () => {
   });
 });
 
-describe("ClickHouse's account of a stop it did not confirm", { timeout: 20_000 }, () => {
+describe("ClickHouse's account of a stop it did not confirm", () => {
   it("still asks what the statement read, once its own time limit has passed", async () => {
     // A server that sends progress and holds the statement open, will not say the
     // statement stopped when asked to kill it, and keeps a log of what it read.

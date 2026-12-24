@@ -57,7 +57,7 @@ beforeAll(async () => {
   world = await buildSampleWorld({ runLimits: { defaultRows: 50_000, maxRows: 50_000 } });
   const tables = await tablesWithFields(world.clients.admin, world.ids.source);
   metadata = metadataFrom(tables.map(toRelationInfo));
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 type Row = Record<string, string | number | null>;

@@ -53,7 +53,7 @@ beforeAll(async () => {
     }
     return undefined;
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Orders of Shop with their customers of Shop copy, a step grouping them by country after. */

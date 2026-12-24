@@ -31,7 +31,7 @@ import type { TestClient } from "./support/server.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** `ok`, or the code of the run's error; for a dashboard, of one card's (or the whole dashboard's). */

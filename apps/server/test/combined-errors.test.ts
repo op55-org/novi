@@ -21,7 +21,7 @@ INSERT INTO visits VALUES
 let world: CombinedWorld;
 beforeAll(async () => {
   world = await buildCombinedWorld({ shopSql: VISITS });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Everything the server logged and recorded, as text. */

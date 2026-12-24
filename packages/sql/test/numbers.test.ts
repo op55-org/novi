@@ -95,7 +95,7 @@ forEachEngine(({ engines, it }) => {
         [COLUMNS.map(([, , value]) => value)],
       );
     }
-  }, 60_000);
+  });
 
   type Outcome = { rows: Value[][] } | { refused: string } | { failed: unknown };
 

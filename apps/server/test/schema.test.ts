@@ -195,7 +195,7 @@ describe("a database a newer release upgraded", () => {
     expect(output).toMatch(/upgraded by Novi 9\.9\.9/);
     expect(output).not.toMatch(/is listening/);
     expect(output).not.toMatch(/sample data source/);
-  }, 60_000);
+  });
 });
 
 describe("what a server sees of its database's schema", () => {

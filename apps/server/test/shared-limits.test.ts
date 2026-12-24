@@ -78,7 +78,6 @@ describe("a returned place across two servers", () => {
     ),
   )(
     "uses the saved limit even for two immediate returns ($database, per server $perServer)",
-    { timeout: 60_000 },
     async ({ database, perServer }) => {
       cluster = await startCluster({
         database,
@@ -123,7 +122,6 @@ describe("a returned place across two servers", () => {
 
   it.each(CLUSTER_DATABASES)(
     "checks a division made between a raise and a return to the original limit (%s)",
-    { timeout: 60_000 },
     async (database) => {
       cluster = await startCluster({ database, servers: 1, statementLimit: 1 });
       const on = cluster;
@@ -165,7 +163,6 @@ describe("a returned place across two servers", () => {
 
   it.each(CLUSTER_DATABASES)(
     "lets running statements finish across a decrease without reusing a place on either server (%s)",
-    { timeout: 60000 },
     async (database) => {
       cluster = await startCluster({ database, servers: 2, statementLimit: 2 });
       const on = cluster;
@@ -204,7 +201,6 @@ describe("a returned place across two servers", () => {
 
   it.each([false, true])(
     "checks a copy's limit when its server is current again (row lapsed %s)",
-    { timeout: 60_000 },
     async (lapsed) => {
       cluster = await startCluster({
         servers: 2,
@@ -258,9 +254,7 @@ describe("a returned place across two servers", () => {
     },
   );
 
-  it("a server joining during a save waits too, and a lost writer cannot commit after its pause expires", {
-    timeout: 60000,
-  }, async () => {
+  it("a server joining during a save waits too, and a lost writer cannot commit after its pause expires", async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 2, timing: { leaseMs: 30_000 } });
     const on = cluster;
     const admin = on.client(0, "admin");
@@ -304,7 +298,6 @@ describe("a returned place across two servers", () => {
 
   it.each(CLUSTER_DATABASES)(
     "takes the first release ahead of later arrivals, even on the busier server (%s)",
-    { timeout: 60000 },
     async (database) => {
       cluster = await startCluster({
         database,
@@ -358,9 +351,7 @@ describe("a returned place across two servers", () => {
 });
 
 describe("a server giving back a place", () => {
-  it("starts nothing on it while the return is on its way", {
-    timeout: 60_000,
-  }, async () => {
+  it("starts nothing on it while the return is on its way", async () => {
     const LIMIT = 2;
     cluster = await startCluster({
       servers: 2,
@@ -398,9 +389,7 @@ describe("a server giving back a place", () => {
     expect(rows.reduce((sum, row) => sum + row.held, 0)).toBeGreaterThanOrEqual(running);
   });
 
-  it("starts nothing beyond what ran at its snapshot until the row is committed", {
-    timeout: 60_000,
-  }, async () => {
+  it("starts nothing beyond what ran at its snapshot until the row is committed", async () => {
     const LIMIT = 2;
     cluster = await startCluster({
       servers: 2,
@@ -442,9 +431,7 @@ describe("a server giving back a place", () => {
 });
 
 describe("a statement ending where another server waits", () => {
-  it("starts nothing on its place until the source is divided again", {
-    timeout: 60_000,
-  }, async () => {
+  it("starts nothing on its place until the source is divided again", async () => {
     const LIMIT = 3;
     cluster = await startCluster({
       servers: 2,
@@ -503,9 +490,7 @@ describe("a statement ending where another server waits", () => {
 });
 
 describe("a place no server holds, owed to two servers", () => {
-  it("goes to the one the division serves first, rather than sitting idle for both", {
-    timeout: 60_000,
-  }, async () => {
+  it("goes to the one the division serves first, rather than sitting idle for both", async () => {
     const LIMIT = 5;
     cluster = await startCluster({
       servers: 3,
@@ -548,9 +533,7 @@ describe("a place no server holds, owed to two servers", () => {
 });
 
 describe("the source's lock", () => {
-  it("keeps two servers' rebalances from both taking the last place", {
-    timeout: 30_000,
-  }, async () => {
+  it("keeps two servers' rebalances from both taking the last place", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 1,
@@ -581,9 +564,7 @@ describe("the source's lock", () => {
     expect(on.source.peak).toBe(1);
   });
 
-  it("is waited for a limited time; the server tries again, and its heartbeat goes on", {
-    timeout: 30_000,
-  }, async () => {
+  it("is waited for a limited time; the server tries again, and its heartbeat goes on", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 2,
@@ -620,7 +601,7 @@ describe("the source's lock", () => {
 });
 
 describe("a server's heartbeat", () => {
-  it("goes on while a rebalance waits", { timeout: 60_000 }, async () => {
+  it("goes on while a rebalance waits", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 5,
@@ -648,9 +629,7 @@ describe("a server's heartbeat", () => {
     expect(await live()).toBe(2);
   });
 
-  it("makes a server current from when it was sent, not from when it was answered", {
-    timeout: 30_000,
-  }, async () => {
+  it("makes a server current from when it was sent, not from when it was answered", async () => {
     const timing = { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({ servers: 1, statementLimit: 2, timing });
     const on = cluster;
@@ -674,9 +653,7 @@ describe("a server's heartbeat", () => {
     expect(lapsedAt - answered).toBeLessThan(fencedAfterMs(timing) - 800);
   });
 
-  it("counts a server not current when its monotonic clock stood still and the wall clock did not", {
-    timeout: 30_000,
-  }, async () => {
+  it("counts a server not current when its monotonic clock stood still and the wall clock did not", async () => {
     const timing = { heartbeatMs: 100, leaseMs: 2_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({ servers: 1, statementLimit: 2, timing });
     const on = cluster;
@@ -694,9 +671,7 @@ describe("a server's heartbeat", () => {
     held?.release();
   });
 
-  it("says it did not run, when its process stood still for longer than its lease", {
-    timeout: 30_000,
-  }, async () => {
+  it("says it did not run, when its process stood still for longer than its lease", async () => {
     const timing = { heartbeatMs: 100, leaseMs: 1_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({ servers: 1, statementLimit: 2, timing });
     const on = cluster;
@@ -721,9 +696,7 @@ describe("a server's heartbeat", () => {
     expect(said.some((msg) => msg.includes("connections to the application database"))).toBe(false);
   });
 
-  it("counts a server not current once the database's clock says its row lapsed", {
-    timeout: 30_000,
-  }, async () => {
+  it("counts a server not current once the database's clock says its row lapsed", async () => {
     // A lease long enough that the server's own clocks keep it current throughout.
     const timing = { heartbeatMs: 100, leaseMs: 30_000, pollMs: 50, fastPollMs: 50 };
     cluster = await startCluster({
@@ -759,9 +732,7 @@ describe("a server's heartbeat", () => {
     expect((await waiting).error).toBeNull();
   });
 
-  it("gives up what its server held before it counts as current again", {
-    timeout: 30_000,
-  }, async () => {
+  it("gives up what its server held before it counts as current again", async () => {
     const LIMIT = 2;
     cluster = await startCluster({
       servers: 2,
@@ -864,9 +835,7 @@ describe("a server letting go of a source as its next run arrives", () => {
     return after;
   }
 
-  it("divides the source for that run, so neither server waits out its time", {
-    timeout: 60_000,
-  }, async () => {
+  it("divides the source for that run, so neither server waits out its time", async () => {
     cluster = await startCluster(staged);
     const on = cluster;
     const gates = gated(on);
@@ -890,7 +859,7 @@ describe("a server letting go of a source as its next run arrives", () => {
     expect(on.source.peak).toBe(1);
   });
 
-  it("never runs that run beside another server's statement", { timeout: 60_000 }, async () => {
+  it("never runs that run beside another server's statement", async () => {
     cluster = await startCluster(staged);
     const on = cluster;
     const gates = gated(on);
@@ -914,9 +883,7 @@ describe("a server letting go of a source as its next run arrives", () => {
     expect(on.source.peak).toBe(1);
   });
 
-  it("takes back the want of a run that left while its round was on its way", {
-    timeout: 60_000,
-  }, async () => {
+  it("takes back the want of a run that left while its round was on its way", async () => {
     cluster = await startCluster({
       servers: 2,
       statementLimit: 1,
@@ -972,7 +939,6 @@ for (const { kind, title, skip } of ON) {
       { signals: "bus" as const, latencyMs: 5 },
     ])(
       "keeps the limit at every sample under light, bursty load ($signals, a rebalance committing $latencyMs ms late)",
-      { timeout: 60_000 },
       async ({ signals, latencyMs }) => {
         const LIMIT = 3;
         cluster = await start({
@@ -1117,42 +1083,38 @@ for (const { kind, title, skip } of ON) {
       { limit: 1, people: 3 },
       { limit: 2, people: 1 },
       { limit: 2, people: 3 },
-    ])(
-      "limit $limit, three servers, $people asking on each",
-      { timeout: 120_000 },
-      async ({ limit, people }) => {
-        const options = {
-          statementLimit: limit,
-          delayMs: 20,
-          signals: "bus" as const,
-          timing: DEFAULT_CLUSTER_TIMING,
-          runLimits: { perUser: 50 },
-        };
-        const askers = Array.from({ length: 3 * people }, (_, index) => index % 3);
-        // The same people on one server alone, for comparison.
-        cluster = await start({ ...options, servers: 1 });
-        const alone = await ask(
-          cluster,
-          askers.map(() => 0),
-        );
-        await cluster.stop();
-        cluster = await start({ ...options, servers: 3 });
-        const on = cluster;
-        const shared = await ask(on, askers);
-        const most = (key: "rounds" | "beats") =>
-          Math.max(0, ...shared.waited.map((each) => each[key]));
-        console.info(
-          `Limit ${limit}, three servers, ${people} asking on each, shipped timings: ${shared.answers.length} runs at ${shared.perSecond.toFixed(1)} a second, against ${alone.perSecond.toFixed(1)} on one server alone (${Math.round((100 * shared.perSecond) / alone.perSecond)}%); while a run waited, the other servers started at most ${most("rounds")} statements and its server's heartbeat came at most ${most("beats")} times; load average ${loadavg()[0]?.toFixed(1)}.`,
-        );
-        for (const { answers } of [alone, shared]) {
-          expect(answers.filter((answer) => answer.error !== null)).toEqual([]);
-        }
-        expect(shared.waited).toHaveLength(askers.length * RUNS);
-        expect(on.source.peak).toBeLessThanOrEqual(limit);
-        expect(most("rounds")).toBeLessThanOrEqual(rounds(limit, people));
-        expect(most("beats")).toBeLessThanOrEqual(BEATS);
-        expect(shared.perSecond).toBeGreaterThan(SHARE * alone.perSecond);
-      },
-    );
+    ])("limit $limit, three servers, $people asking on each", async ({ limit, people }) => {
+      const options = {
+        statementLimit: limit,
+        delayMs: 20,
+        signals: "bus" as const,
+        timing: DEFAULT_CLUSTER_TIMING,
+        runLimits: { perUser: 50 },
+      };
+      const askers = Array.from({ length: 3 * people }, (_, index) => index % 3);
+      // The same people on one server alone, for comparison.
+      cluster = await start({ ...options, servers: 1 });
+      const alone = await ask(
+        cluster,
+        askers.map(() => 0),
+      );
+      await cluster.stop();
+      cluster = await start({ ...options, servers: 3 });
+      const on = cluster;
+      const shared = await ask(on, askers);
+      const most = (key: "rounds" | "beats") =>
+        Math.max(0, ...shared.waited.map((each) => each[key]));
+      console.info(
+        `Limit ${limit}, three servers, ${people} asking on each, shipped timings: ${shared.answers.length} runs at ${shared.perSecond.toFixed(1)} a second, against ${alone.perSecond.toFixed(1)} on one server alone (${Math.round((100 * shared.perSecond) / alone.perSecond)}%); while a run waited, the other servers started at most ${most("rounds")} statements and its server's heartbeat came at most ${most("beats")} times; load average ${loadavg()[0]?.toFixed(1)}.`,
+      );
+      for (const { answers } of [alone, shared]) {
+        expect(answers.filter((answer) => answer.error !== null)).toEqual([]);
+      }
+      expect(shared.waited).toHaveLength(askers.length * RUNS);
+      expect(on.source.peak).toBeLessThanOrEqual(limit);
+      expect(most("rounds")).toBeLessThanOrEqual(rounds(limit, people));
+      expect(most("beats")).toBeLessThanOrEqual(BEATS);
+      expect(shared.perSecond).toBeGreaterThan(SHARE * alone.perSecond);
+    });
   });
 }

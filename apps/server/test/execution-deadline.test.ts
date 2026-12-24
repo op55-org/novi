@@ -21,9 +21,7 @@ afterEach(async () => {
 const LIMIT = 3_000;
 
 describe("a run that joins another's execution while it waits for a place", () => {
-  it("has its deadline moved by that wait, as the run it joined has", {
-    timeout: 60_000,
-  }, async () => {
+  it("has its deadline moved by that wait, as the run it joined has", async () => {
     cluster = await startCluster({
       servers: 1,
       statementLimit: 1,

@@ -157,6 +157,11 @@ These hold on every screen; each was a real defect found in review.
 - Access tests are tables of who, what, and the expected answer, including
   the cases that must be refused.
 - A bug fix comes with the test that would have caught it.
+- A suite fails for a fault, never for a busy machine. How long a test may
+  take is said once, in its package's Vitest configuration: a limit only a
+  test that hangs reaches. A test gives itself none, waits for what it
+  expects and not for a time it takes to be enough, and asserts how often
+  something was done, not how long it took.
 - This machine has no Docker and no database servers. Tests use embedded
   engines (SQLite, DuckDB, PGlite), and a server engine's own binaries
   where it has them, started by the tests on a port of their own:

@@ -90,10 +90,10 @@ describe("adding a data source from nothing", () => {
     // The new source's page follows its sync until it ends.
     expect(await screen.findByRole("heading", { name: "Shop", level: 1 })).toBeTruthy();
     expect(await screen.findByText("Waiting for its first sync")).toBeTruthy();
-    expect(await screen.findByText("Syncing", {}, { timeout: 5000 })).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 5000 })).toBeTruthy();
+    expect(await screen.findByText("Syncing")).toBeTruthy();
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
     expect(screen.getByText("2 tables")).toBeTruthy();
-  }, 20_000);
+  });
 
   it("shows the trail back to Admin above an admin page", async () => {
     openApp("/admin/datasources", new FakeNovi());
@@ -302,9 +302,9 @@ describe("one data source", () => {
     openApp(`/admin/datasources/${source.id}`, api);
     await user.click(await screen.findByRole("button", { name: "Sync now" }));
     expect(await screen.findByText("Waiting to sync")).toBeTruthy();
-    expect(await screen.findByText("Syncing", {}, { timeout: 5000 })).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 5000 })).toBeTruthy();
-  }, 15_000);
+    expect(await screen.findByText("Syncing")).toBeTruthy();
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
+  });
 
   it("says what a failed sync said, and what to do", async () => {
     const api = new FakeNovi();

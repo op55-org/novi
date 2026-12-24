@@ -87,7 +87,7 @@ it("reads the same rows and CSV as opening a question, including saved and SQL i
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("binds a saved dashboard value to its SQL variable for the recipient", async () => {
   const w = await buildSampleWorld();
@@ -138,7 +138,7 @@ it("binds a saved dashboard value to its SQL variable for the recipient", async 
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("keeps the same per-person totals and CSV across two data sources", async () => {
   const w = await buildCombinedWorld();
@@ -174,7 +174,7 @@ it("keeps the same per-person totals and CSV across two data sources", async () 
   } finally {
     await w.stop();
   }
-}, 60000);
+});
 
 it("finishes a matching run for every reader before looking up a shared picture", async () => {
   const w = await buildSampleWorld();
@@ -240,4 +240,4 @@ it("finishes a matching run for every reader before looking up a shared picture"
     await pictures.close();
     await w.stop();
   }
-}, 60000);
+});

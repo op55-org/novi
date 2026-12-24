@@ -39,7 +39,7 @@ for (const kind of CLUSTER_DATABASES) {
         requestsPerMinute: LIMIT,
         tokenBudget: BUDGET,
       });
-    }, 120_000);
+    });
 
     afterAll(() => cluster?.stop());
 
@@ -140,6 +140,6 @@ for (const kind of CLUSTER_DATABASES) {
       // Another person's request: within a small multiple of its quiet time. Held loosely, as a
       // busy machine slows both: without the limit, batches alone held it for seconds.
       expect(median(meanwhile)).toBeLessThan(Math.max(20 * median(quiet), median(quiet) + 150));
-    }, 120_000);
+    });
   });
 }

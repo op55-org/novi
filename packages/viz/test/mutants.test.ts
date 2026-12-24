@@ -919,8 +919,6 @@ describe("controls made to change nothing", () => {
         true,
       );
     },
-    // Each draws every choice its picker offers, twice: seconds of work on a busy machine.
-    30_000,
   );
 
   it("a combined chart whose line writes its values over its bars' fails: the words meet", async () => {

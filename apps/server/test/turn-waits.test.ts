@@ -44,7 +44,7 @@ beforeAll(async () => {
   });
   builder = (await world.clients.builder.me()).user.id;
   people = [builder, (await second.me()).user.id, (await third.me()).user.id];
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const count = { name: "n", expr: call("count", []) };

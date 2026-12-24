@@ -444,7 +444,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 120_000);
+    });
 
     it("order, and take the least and greatest of, readings by their instants", async () => {
       // In New York 02:30 on March 8th is skipped and stands for 03:30 EDT, after 03:15.
@@ -583,7 +583,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 120_000);
+    });
   });
 
   describe("time buckets in zones whose changes are not an hour", () => {
@@ -664,7 +664,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 300_000);
+    });
   });
 
   describe("times outside the range a server converts", () => {
@@ -1185,7 +1185,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 300_000);
+    });
   });
 
   describe("time buckets a change of the clock splits, or whose first reading it skips (R3)", () => {
@@ -1272,7 +1272,7 @@ forEachEngine(({ engines, it }) => {
             }
           }
         }
-      }, 300_000);
+      });
     }
   });
 
@@ -1350,7 +1350,7 @@ forEachEngine(({ engines, it }) => {
         }
         const around = AROUND[zone];
         if (around !== undefined) await holds(zone, around[0], around[1]);
-      }, 300_000);
+      });
     }
   });
 
@@ -1500,7 +1500,7 @@ forEachEngine(({ engines, it }) => {
             });
           }
         }
-      }, 300_000);
+      });
     }
   });
 });

@@ -107,7 +107,7 @@ function test(name: string, run: (w: Awaited<ReturnType<typeof setup>>) => Promi
     } finally {
       await w.close();
     }
-  }, 60000);
+  });
 }
 
 test("an invitation and a replacement address wait for sign-in", async ({

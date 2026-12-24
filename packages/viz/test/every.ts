@@ -1093,7 +1093,7 @@ export function describeEveryVisualization(
             "named as drawing itself, yet it draws marks",
           ).toBeUndefined();
         }
-      }, 300_000);
+      });
     }
 
     if (only === undefined) {

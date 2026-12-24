@@ -59,7 +59,7 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
       name: "Eve",
       groupIds: [movers],
     });
-  }, 120_000);
+  });
   afterAll(async () => {
     await session?.end();
     await world?.server.stop();
@@ -235,7 +235,7 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
         expect((moved.body as { error: { message: string } }).error.message).toBe(account.refusal);
       }
     }
-  }, 60_000);
+  });
 
   it("answers changes held up by the tree's lock with try again, and leaves the pool to reads", async () => {
     await session.query("begin");
@@ -275,5 +275,5 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
         })
       ).status,
     ).toBe(200);
-  }, 60_000);
+  });
 });

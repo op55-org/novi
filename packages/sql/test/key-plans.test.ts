@@ -98,7 +98,7 @@ forEachEngine(
           await engine.raw(`DROP TABLE ${targets}`, []);
         }
       }
-    }, 60000);
+    });
   },
   { of: DESCRIPTORS.filter((d) => d.keys.index) },
 );

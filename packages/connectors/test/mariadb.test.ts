@@ -63,7 +63,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
   }
   const context = () => contextFor(target.id, { session: target.session });
 
-  describe(`${target.name}: the server's own behaviour`, { timeout: 60_000 }, () => {
+  describe(`${target.name}: the server's own behaviour`, () => {
     let base: Awaited<ReturnType<typeof fixture>>;
     let connection: Connection;
 
@@ -104,7 +104,7 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       connection = await target
         .driver()
         .connect(settings(target, base.database, base.user, { maxConnections: 3 }), context());
-    }, 60_000);
+    });
 
     afterAll(async () => {
       await connection?.close();

@@ -57,9 +57,6 @@ for (const { kind, title } of ON) {
         { signals: "bus" as const, how: "signalled" },
       ])(
         "runs 30 distinct statements once for 200 runs, never more than its limit at a time, $how",
-        {
-          timeout: 300_000,
-        },
         async ({ signals }) => {
           const LIMIT = 5;
           cluster = await start({
@@ -154,7 +151,7 @@ for (const { kind, title } of ON) {
         },
       );
 
-      it("keeps the limit while servers join and leave", { timeout: 300_000 }, async () => {
+      it("keeps the limit while servers join and leave", async () => {
         const LIMIT = 4;
         cluster = await start({
           servers: 2,
@@ -210,9 +207,7 @@ for (const { kind, title } of ON) {
         );
       });
 
-      it("answers the waiters of a server that died with a second execution after its lease", {
-        timeout: 30_000,
-      }, async () => {
+      it("answers the waiters of a server that died with a second execution after its lease", async () => {
         cluster = await start({ servers: 3, statementLimit: 5, delayMs: 50 });
         const on = cluster;
         const query = on.native("select 'slow' as n");
@@ -247,9 +242,7 @@ for (const { kind, title } of ON) {
     });
 
     describe("a server that stops with a run in flight", () => {
-      it("cancels it, gives back its claim, places, and row, and another server runs the statement", {
-        timeout: 30_000,
-      }, async () => {
+      it("cancels it, gives back its claim, places, and row, and another server runs the statement", async () => {
         cluster = await start({ servers: 2, statementLimit: 2, delayMs: 20, signals: "bus" });
         const on = cluster;
         const query = on.native("select 'in flight' as n");
@@ -293,9 +286,6 @@ for (const { kind, title } of ON) {
         { signals: "bus" as const, how: "signalled" },
       ])(
         "goes on while anyone waits anywhere, and stops when the last one leaves, $how",
-        {
-          timeout: 30_000,
-        },
         async ({ signals }) => {
           cluster = await start({ servers: 2, statementLimit: 5, delayMs: 50, signals });
           const on = cluster;
@@ -326,7 +316,7 @@ for (const { kind, title } of ON) {
     });
 
     describe("kept results across servers", () => {
-      it("are never served to someone whose row policy differs", { timeout: 30_000 }, async () => {
+      it("are never served to someone whose row policy differs", async () => {
         cluster = await start({
           servers: 3,
           statementLimit: 5,
@@ -358,7 +348,7 @@ for (const { kind, title } of ON) {
         expect(on.source.received).toHaveLength(3);
       });
 
-      it("are replaced for every server by a refresh", { timeout: 30_000 }, async () => {
+      it("are replaced for every server by a refresh", async () => {
         cluster = await start({
           servers: 3,
           statementLimit: 5,
@@ -384,9 +374,7 @@ for (const { kind, title } of ON) {
         expect(on.source.received).toHaveLength(2);
       });
 
-      it("are computed again once, by one server, while still served when about to expire", {
-        timeout: 30_000,
-      }, async () => {
+      it("are computed again once, by one server, while still served when about to expire", async () => {
         // A lifetime of 2 seconds is recomputed in its last second.
         cluster = await start({
           servers: 3,

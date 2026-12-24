@@ -10,7 +10,6 @@ it.each([
   ["duckdb", duckdb, "SELECT repeat('x', 16777216) UNION ALL SELECT 'last'"],
 ] as const)(
   "lets go of %s's first batch while the cursor stays open",
-  { timeout: 30_000 },
   async (engine, fixture, text) => {
     const driver = hostedDriver(sqliteDriver(), {
       entry: new URL("./support/host-memory.ts", import.meta.url),

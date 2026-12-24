@@ -342,7 +342,7 @@ describe("the sessions one person holds", () => {
     expect(said).toEqual([{ details: { ended: 1 } }]);
     // Another person's are their own.
     await other.client.ok(meRoutes.get, {});
-  }, 120_000);
+  });
 });
 
 describe.skipIf(!hasPostgres)(ON_REAL_SESSIONS, () => {
@@ -376,5 +376,5 @@ describe.skipIf(!hasPostgres)(ON_REAL_SESSIONS, () => {
     } finally {
       await database.drop();
     }
-  }, 300_000);
+  });
 });

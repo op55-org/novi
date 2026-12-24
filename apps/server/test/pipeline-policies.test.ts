@@ -12,7 +12,7 @@ import { buildSampleWorld, runError, runResult, type SampleWorld } from "./suppo
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 type Row = Record<string, string | number | null>;

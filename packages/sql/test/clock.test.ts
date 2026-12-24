@@ -347,7 +347,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 60_000);
+    });
 
     it("add units on the report zone's clock as core does", async () => {
       for (const zone of ZONES) {
@@ -429,7 +429,7 @@ forEachEngine(({ engines, it }) => {
           }
         }
       }
-    }, 60_000);
+    });
   });
 
   describe("relative periods near clock changes", () => {

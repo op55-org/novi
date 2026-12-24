@@ -123,7 +123,7 @@ describe("the data directory's lock", () => {
     expect(outcomes.filter((outcome) => outcome === "HELD")).toHaveLength(1);
     expect(outcomes.filter((outcome) => outcome === "REFUSED")).toHaveLength(3);
     for (const holder of holders) await stop(holder);
-  }, 30_000);
+  });
 
   it("gives a first lock to one of two processes placing it at the same moment", async () => {
     const dir = await temp();
@@ -140,7 +140,7 @@ describe("the data directory's lock", () => {
     expect(refused?.status === "rejected" && refused.reason).toBeInstanceOf(DataDirectoryError);
     expect(await locks(dir)).toEqual(["novi.lock.1"]);
     for (const directory of held) await directory.release();
-  }, 30_000);
+  });
 
   it("gives an abandoned lock to one of two processes taking it over at the same moment", async () => {
     const dir = await temp();
@@ -156,7 +156,7 @@ describe("the data directory's lock", () => {
     expect(held).toHaveLength(1);
     expect(await locks(dir)).toEqual(["novi.lock.5"]);
     for (const directory of held) await directory.release();
-  }, 30_000);
+  });
 
   it("lets exactly one of several processes take over an abandoned lock", async () => {
     const dir = await temp();
@@ -166,7 +166,7 @@ describe("the data directory's lock", () => {
     expect(outcomes.filter((outcome) => outcome === "HELD")).toHaveLength(1);
     expect(await locks(dir)).toEqual(["novi.lock.8"]);
     for (const holder of holders) await stop(holder);
-  }, 30_000);
+  });
 
   it("refuses a lock that changes, though it names this process's id on this host", async () => {
     // Two containers on one volume with one host name, each node as process 1.
@@ -188,7 +188,7 @@ describe("the data directory's lock", () => {
     expect(performance.now() - started).toBeLessThan(FAST.watchMs * 5);
     expect(holder.child.exitCode).toBeNull();
     await stop(holder);
-  }, 30_000);
+  });
 
   it("takes over a lock that does not change, though it names a running process on this host", async () => {
     // After a power loss, the id in the lock belongs to another program.
@@ -206,7 +206,7 @@ describe("the data directory's lock", () => {
     );
     await directory.release();
     other.kill("SIGKILL");
-  }, 30_000);
+  });
 
   it("watches on the monotonic clock: a wall clock stepped forward takes no live lock", async () => {
     const dir = await temp();
@@ -223,7 +223,7 @@ describe("the data directory's lock", () => {
       Date.now = realNow;
     }
     await stop(holder);
-  }, 30_000);
+  });
 
   it("watches on the monotonic clock: a wall clock stepped back does not delay taking a stale lock", async () => {
     const dir = await temp();
@@ -243,7 +243,7 @@ describe("the data directory's lock", () => {
     expect(took).toBeGreaterThanOrEqual(FAST.watchMs);
     expect(took).toBeLessThan(FAST.watchMs * 5);
     await directory.release();
-  }, 30_000);
+  });
 
   it("takes over from a holder stopped past the watch, which writes nothing more and exits", async () => {
     const dir = await temp();
@@ -278,7 +278,7 @@ describe("the data directory's lock", () => {
     await directory.held();
     await directory.release();
     expect(await locks(dir)).toEqual([]);
-  }, 30_000);
+  });
 
   it("is taken at once after a clean release", async () => {
     const dir = await temp();
@@ -289,7 +289,7 @@ describe("the data directory's lock", () => {
     // The shipped watch is four seconds; a clean release does not wait for it.
     expect(performance.now() - started).toBeLessThan(1_000);
     await second.release();
-  }, 30_000);
+  });
 
   it("holds a lock it cannot read until it has stayed unreadable and unchanged for the watch", async () => {
     const dir = await temp();
@@ -299,7 +299,7 @@ describe("the data directory's lock", () => {
     expect(performance.now() - started).toBeGreaterThanOrEqual(FAST.watchMs);
     expect(await locks(dir)).toEqual(["novi.lock.2"]);
     await directory.release();
-  }, 30_000);
+  });
 
   it("refuses a lock it cannot read that keeps changing", async () => {
     const dir = await temp();
@@ -315,7 +315,7 @@ describe("the data directory's lock", () => {
     } finally {
       clearInterval(scribble);
     }
-  }, 30_000);
+  });
 
   it("takes over the lock file of an earlier release that stopped changing", async () => {
     const dir = await temp();
@@ -326,7 +326,7 @@ describe("the data directory's lock", () => {
     const directory = await openDataDirectory(dir, KEY, memoryLogger(), FAST);
     expect(await locks(dir)).toEqual(["novi.lock.1"]);
     await directory.release();
-  }, 30_000);
+  });
 
   it("leaves no temporary file behind when a heartbeat cannot be written whole", async () => {
     const dir = await temp();
@@ -346,5 +346,5 @@ describe("the data directory's lock", () => {
     await sleep(FAST.watchMs);
     await expect(directory.held()).rejects.toThrow(/could not renew its lock/);
     await directory.release();
-  }, 30_000);
+  });
 });

@@ -253,7 +253,7 @@ describe.each(DATABASES)("a list's statement, on %s", (database) => {
       await writeDepths(db, id);
       made.push({ id, depth: below === null ? 0 : below.depth + 1, follows });
     }
-  }, 300_000);
+  });
 
   afterAll(async () => {
     await world.server.stop();

@@ -37,7 +37,7 @@ describe("value lists", () => {
       }
       return undefined;
     });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const sql = (text: string, ...params: (string | number)[]) =>
@@ -439,7 +439,7 @@ describe("a value list out of time", () => {
   let world: SampleWorld;
   beforeAll(async () => {
     world = await buildSampleWorld({ runLimits: { valuesTimeoutMs: 1 } });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("is incomplete, not an error, and the widget becomes a search", async () => {

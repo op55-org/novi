@@ -554,7 +554,7 @@ forEachEngine(({ engines, descriptor, it: each_ }) => {
       ]);
       await engine.create(TABLE, columns, rows as SqlParam[][]);
     }
-  }, 120_000);
+  });
 
   /** Whether the engine's dialect refuses a calculation on a type, as past what it computes exactly. */
   const refuses = (engine: Engine, name: string, type: NumberType): boolean =>

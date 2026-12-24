@@ -20,7 +20,7 @@ import type { TestClient } from "./support/server.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 type Row = Record<string, string | number | null>;

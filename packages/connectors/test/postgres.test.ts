@@ -54,7 +54,7 @@ async function until(check: () => Promise<boolean>, ms = 20_000): Promise<void> 
 
 /** What the driver does on PostgreSQL that the conformance suite does not ask of every engine. */
 function describeSpecifics(name: string, open: () => Promise<Fixture>, server: boolean): void {
-  describe(`${name} specifics`, { timeout: 30_000 }, () => {
+  describe(`${name} specifics`, () => {
     let fixture: Fixture;
     let connection: Connection;
     const limits = { maxRows: 100, maxBytes: 1_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
@@ -70,7 +70,7 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
     beforeAll(async () => {
       fixture = await open();
       connection = await postgresDriver().connect(fixture.settings(), contextFor("postgres"));
-    }, 30_000);
+    });
     afterAll(async () => {
       await connection?.close();
       await fixture?.stop();
@@ -163,7 +163,7 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         } finally {
           release();
         }
-      }, 5000);
+      });
 
       it.each([
         ["signing in", "user", 0],
@@ -171,32 +171,28 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         ["asking for names", "pg_catalog.pg_namespace", 0],
         ["reading the reply", "pg_catalog.pg_namespace", 8],
         ["ending the transaction", "ROLLBACK", 0],
-      ] as const)(
-        "disconnects a schema read while %s",
-        async (_, trigger, prefix) => {
-          const list = postgresDriver().listChoices;
-          if (!list) throw new Error("No schema list");
-          const relay = await holdingRelay(Number(fixture.settings().port), trigger, prefix);
-          try {
-            relay.arm();
-            const controller = new AbortController();
-            const answer = list(fixture.settings({ port: relay.port }), contextFor("postgres"), {
-              list: "schemas",
-              search: "",
-              limit: 1,
-              signal: controller.signal,
-              heldSecret: () => {},
-            });
-            await relay.holding;
-            controller.abort();
-            await expect(answer).rejects.toThrow();
-            await relay.disconnected;
-          } finally {
-            await relay.close();
-          }
-        },
-        5000,
-      );
+      ] as const)("disconnects a schema read while %s", async (_, trigger, prefix) => {
+        const list = postgresDriver().listChoices;
+        if (!list) throw new Error("No schema list");
+        const relay = await holdingRelay(Number(fixture.settings().port), trigger, prefix);
+        try {
+          relay.arm();
+          const controller = new AbortController();
+          const answer = list(fixture.settings({ port: relay.port }), contextFor("postgres"), {
+            list: "schemas",
+            search: "",
+            limit: 1,
+            signal: controller.signal,
+            heldSecret: () => {},
+          });
+          await relay.holding;
+          controller.abort();
+          await expect(answer).rejects.toThrow();
+          await relay.disconnected;
+        } finally {
+          await relay.close();
+        }
+      });
     }
 
     it("replaces a connection whose row parser threw and keeps the next run usable", async () => {
@@ -526,7 +522,7 @@ if (provided.url !== null) {
   const url = provided.url;
   describeSpecifics("PostgreSQL server", () => serverFixture(url), true);
 
-  describe("PostgreSQL server, a statement past what it gives one", { timeout: 60_000 }, () => {
+  describe("PostgreSQL server, a statement past what it gives one", () => {
     it("is declared a statement past its resources, with the server's own words in its details", async () => {
       const admin = new pg.Client({ connectionString: url });
       await admin.connect();

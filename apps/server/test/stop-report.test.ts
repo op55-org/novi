@@ -4,9 +4,7 @@ import { opening } from "./support/cluster-runs.ts";
 import { buildSampleWorld } from "./support/sample-world.ts";
 import { createTestServer } from "./support/server.ts";
 
-it("names a slow job once during application close without its payload", {
-  timeout: 60_000,
-}, async () => {
+it("names a slow job once during application close without its payload", async () => {
   const server = await createTestServer();
   const { db, jobs } = server.services;
   const started = opening();
@@ -33,7 +31,7 @@ it("names a slow job once during application close without its payload", {
   }
 });
 
-it("names the data source pool still draining", { timeout: 60_000 }, async () => {
+it("names the data source pool still draining", async () => {
   const world = await buildSampleWorld();
   const { server, ids } = world;
   const here = opening();
@@ -65,7 +63,6 @@ it("names the data source pool still draining", { timeout: 60_000 }, async () =>
 describe.skipIf(POSTGRES_URL === null)("a slow PostgreSQL stop", () => {
   it.each(["notification listener", "application pool", "heartbeat pool"] as const)(
     "names the %s until it closes",
-    { timeout: 60_000 },
     async (part) => {
       const cluster = await startCluster({
         database: "postgres",

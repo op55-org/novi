@@ -12,7 +12,7 @@ describe("the revision a run answers for", () => {
   let world: SampleWorld;
   beforeAll(async () => {
     world = await buildSampleWorld();
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const revisionOf = async (id: string) =>

@@ -61,7 +61,7 @@ forEachEngine(({ engines, it }) => {
         ),
       );
     }
-  }, 300_000);
+  });
 
   function relation(engine: Engine): RelationInfo {
     const { whole, decimal, double } = typesOf(engine);

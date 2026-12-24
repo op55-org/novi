@@ -124,7 +124,7 @@ beforeAll(async () => {
       ],
     },
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** A filter as the question's own, a dashboard's, or a drill's alike: one value of a column. */

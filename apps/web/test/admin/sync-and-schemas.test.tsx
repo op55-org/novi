@@ -53,15 +53,11 @@ describe("a sync the server will continue", () => {
       within(facts as HTMLElement).getByText("1,200 tables and 2 schemas read so far"),
     ).toBeTruthy();
     expect(
-      await within(facts as HTMLElement).findByText(
-        "2,400 tables and 3 schemas read so far",
-        {},
-        { timeout: 8000 },
-      ),
+      await within(facts as HTMLElement).findByText("2,400 tables and 3 schemas read so far"),
     ).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 8000 })).toBeTruthy();
+    expect(await screen.findByText(/^Synced/)).toBeTruthy();
     expect(screen.queryByText("Sync incomplete")).toBeNull();
-  }, 20_000);
+  });
 
   it("says why one that will not continue stopped, and what to do", async () => {
     const api = new FakeNovi();
@@ -83,7 +79,7 @@ describe("a sync the server will continue", () => {
     const reads = api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length;
     await new Promise((resolve) => setTimeout(resolve, 2500));
     expect(api.callsTo("GET", new RegExp(`datasources/${source.id}$`)).length).toBe(reads);
-  }, 10_000);
+  });
 });
 
 describe("the schemas a source syncs", () => {
@@ -130,8 +126,8 @@ describe("the schemas a source syncs", () => {
       schemas: ["sales", "finance"],
       revision: source.revision,
     });
-    expect(await screen.findByText(/from 2 chosen schemas/, {}, { timeout: 8000 })).toBeTruthy();
-  }, 15_000);
+    expect(await screen.findByText(/from 2 chosen schemas/)).toBeTruthy();
+  });
 
   it("keep their names exactly, and are not sent when they were not changed", async () => {
     const user = userEvent.setup();

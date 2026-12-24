@@ -32,7 +32,7 @@ function digest(path: string): string {
   return hash.digest("hex");
 }
 
-describe("createSampleDatabase", { timeout: 30_000 }, () => {
+describe("createSampleDatabase", () => {
   const path = join(base, "sample.db");
   let summary: Awaited<ReturnType<typeof createSampleDatabase>>;
   let elapsed = 0;

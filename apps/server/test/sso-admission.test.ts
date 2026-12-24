@@ -420,7 +420,7 @@ describe("attributes a provider gives", () => {
         ],
       },
     });
-  }, 60_000);
+  });
   afterAll(async () => {
     await attributes.stop();
     rmSync(dir, { recursive: true, force: true });

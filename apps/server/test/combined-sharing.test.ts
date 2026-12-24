@@ -26,7 +26,7 @@ beforeAll(async () => {
     name: "Second builder",
     groupIds: [world.groups.builder],
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const count = { name: "n", expr: call("count", []) };

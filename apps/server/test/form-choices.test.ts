@@ -254,7 +254,7 @@ describe("names a form offers", () => {
       { body: { ...draft(), settings: { address: `${address}/stall` } } },
       "datasource-unavailable",
     );
-  }, 20_000);
+  });
   it.skipIf(!hasPostgres)(
     "lists a live database's schemas before the source is saved",
     async () => {

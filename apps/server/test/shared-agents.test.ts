@@ -75,9 +75,7 @@ async function withAgents(options: {
 
 for (const database of CLUSTER_DATABASES) {
   describe(`agents on two servers on ${database}`, () => {
-    it("take a place and a turn like any run: the limit holds for runs through tokens", {
-      timeout: 120_000,
-    }, async () => {
+    it("take a place and a turn like any run: the limit holds for runs through tokens", async () => {
       const LIMIT = 2;
       const { on, clients, runQuery } = await withAgents({ database, statementLimit: LIMIT });
       // Statements wait at the source until every call is waiting for one or for a place.
@@ -96,9 +94,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(on.source.peak).toBeLessThanOrEqual(LIMIT);
     });
 
-    it("pass a budget of calls on neither server: two servers count one budget", {
-      timeout: 120_000,
-    }, async () => {
+    it("pass a budget of calls on neither server: two servers count one budget", async () => {
       const BUDGET_CALLS = 6;
       const { clients, runQuery } = await withAgents({
         database,
@@ -117,9 +113,7 @@ for (const database of CLUSTER_DATABASES) {
       }
     });
 
-    it("hear from a run cut by its server stopping that it is restarting, and to run it again", {
-      timeout: 60_000,
-    }, async () => {
+    it("hear from a run cut by its server stopping that it is restarting, and to run it again", async () => {
       const { on, clients, runQuery } = await withAgents({ database, statementLimit: 2 });
       const gate = opening();
       on.source.hold = () => gate.promise;

@@ -26,7 +26,7 @@ let holds: Holds;
 beforeAll(async () => {
   holds = createHolds();
   world = await buildCombinedWorld({ holds, runLimits: { queueWaitMs: 2_000 } });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Orders of Shop with their customers of Shop copy, counted: two inputs, run at once. */

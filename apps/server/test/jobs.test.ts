@@ -349,7 +349,7 @@ describe.skipIf(!hasPostgres)(`claims ${ON_REAL_SESSIONS}`, () => {
     } finally {
       await database.drop();
     }
-  }, 120_000);
+  });
 });
 
 describe("deadlines", () => {

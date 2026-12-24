@@ -290,7 +290,6 @@ describe("two changes at once that would each be allowed alone", () => {
         expect([what, answers, await canSignIn(on.db)]).toEqual([what, "200+409", 1]);
       }
     },
-    120_000,
   );
 
   it.skipIf(!hasPostgres)(
@@ -338,6 +337,5 @@ describe("two changes at once that would each be allowed alone", () => {
         await database.drop();
       }
     },
-    120_000,
   );
 });

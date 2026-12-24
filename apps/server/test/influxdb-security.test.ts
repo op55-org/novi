@@ -159,7 +159,7 @@ describe.skipIf(influxdb.url === null)(
       expect(names).toContain("cpu");
       expect(names).not.toContain("secret");
       expect(await readings()).toBe(3);
-    }, 120_000);
+    });
 
     it("binds every value apart from the text, in SQL and InfluxQL", async () => {
       const tag: TemplateTag = { name: "x", kind: "value", type: "text" };
@@ -191,6 +191,6 @@ describe.skipIf(influxdb.url === null)(
         }
       }
       expect(await readings()).toBe(3);
-    }, 120_000);
+    });
   },
 );

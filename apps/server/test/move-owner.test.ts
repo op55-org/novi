@@ -33,7 +33,7 @@ beforeAll(async () => {
       },
     })
   ).id;
-}, 120_000);
+});
 afterAll(() => world.server.stop());
 
 const preview = (client: TestClient, id: string, to: string): Promise<MovePreview> =>

@@ -412,7 +412,7 @@ if (server.url === null || server.token === null) {
         reason: expect.stringMatching(/cannot say whether a statement stopped/),
       });
       expect((await rows("SELECT 7 AS seven"))[0]).toEqual([7]);
-    }, 30_000);
+    });
 
     it("holds no place for a statement the server refused in its answer, which ended", async () => {
       const stopped: Promise<StopOutcome>[] = [];

@@ -92,7 +92,7 @@ beforeAll(async () => {
   b = await server.addUser(a, { name: "Bert", email: "bert@example.com" });
   c = await server.addUser(a, { name: "Cara", email: "cara@example.com" });
   d = await server.addUser(a, { name: "Dan", email: "dan@example.com" });
-}, 60_000);
+});
 beforeEach(async () => {
   source = await addSource();
 });
@@ -146,7 +146,7 @@ async function beside(people: TestClient[], work: () => Promise<void>) {
   return Promise.all(answers);
 }
 
-describe("a shared engine that ends", { timeout: 30_000 }, () => {
+describe("a shared engine that ends", () => {
   it("keeps the pin after the first of two cursors closes across a settings change", async () => {
     const one = held(a, "first_cursor");
     const two = held(a, "second_cursor");
@@ -510,7 +510,6 @@ describe("a shared engine that ends", { timeout: 30_000 }, () => {
 
   it.each(["signed in", "visitor"])(
     "sends waiting while another statement's stop is unanswered (%s)",
-    { timeout: 60_000 },
     async (reader) => {
       const q = query("behind_stop");
       const { id } = await a.ok(questionRoutes.create, {
@@ -755,7 +754,7 @@ async function limit(statementLimit: number) {
   await a.ok(datasourceRoutes.update, { params, body: { statementLimit, revision } });
 }
 
-describe("a run’s wait budget", { timeout: 60_000 }, () => {
+describe("a run’s wait budget", () => {
   it.each(["question", "download", "card", "field-values", "parameter-values", "public"] as const)(
     "keeps only unspent waiting time for a %s",
     async (kind) => {
@@ -922,7 +921,7 @@ function held(client: TestClient, marker: string) {
   return { ...hold, result: ask(client, marker) };
 }
 
-describe("taking a source place again", { timeout: 60_000 }, () => {
+describe("taking a source place again", () => {
   it("rechecks an outstanding grant before dispatch when a lower limit is saved", async () => {
     await limit(3);
     const { gate } = server.services.pipeline;

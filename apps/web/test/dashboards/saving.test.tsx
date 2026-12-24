@@ -121,7 +121,7 @@ describe("building a new question from the editor", () => {
     await user.click(await screen.findByRole("menuitem", { name: "New question" }));
     await waitFor(() => expect(router.state.location.pathname).toBe("/question/new"));
     // The dashboard's page is gone: the question page is drawn in its place.
-    await screen.findByRole("heading", { level: 1, name: "New question" }, { timeout: 5000 });
+    await screen.findByRole("heading", { level: 1, name: "New question" });
     expect(screen.queryByRole("region", { name: "Orders" })).toBeNull();
     // Held in memory alone, the dashboard's draft is lost by a reload: the page says so, and asks.
     expect(storage.refused).toBeGreaterThan(0);
@@ -178,7 +178,7 @@ describe("coming back from building a question after someone else saved", () => 
     await user.type(nameField(), "Mine");
     await user.click(screen.getByRole("button", { name: "Add" }));
     await user.click(await screen.findByRole("menuitem", { name: "New question" }));
-    await screen.findByRole("heading", { level: 1, name: "New question" }, { timeout: 5000 });
+    await screen.findByRole("heading", { level: 1, name: "New question" });
 
     // Someone renames the dashboard and adds a note while the question is built.
     api.board = {

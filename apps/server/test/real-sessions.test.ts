@@ -487,7 +487,7 @@ describe.skipIf(!hasPostgres)(`migrations ${ON_REAL_SESSIONS}`, () => {
     } finally {
       await database.drop();
     }
-  }, 120_000);
+  });
 
   it("refuses an older server's transactions from the moment a newer release's migration commits", async () => {
     const database = await freshDatabase();

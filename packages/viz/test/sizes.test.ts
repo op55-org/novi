@@ -52,7 +52,7 @@ describe("every visualization that takes series, drawn small", () => {
         own.filter((entry) => !shown.has(entry)).map((entry) => entry.name),
         "known faults no drawing shows",
       ).toEqual([]);
-    }, 300_000);
+    });
   }
 
   // Each known fault, under its name and why it is left.

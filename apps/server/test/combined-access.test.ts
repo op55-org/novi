@@ -102,7 +102,7 @@ beforeAll(async () => {
       ],
     },
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** A route's answer as a word: `ok`, or the error code it refused with. */

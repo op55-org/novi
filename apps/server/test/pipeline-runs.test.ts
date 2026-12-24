@@ -60,7 +60,7 @@ describe("with the server's own limits", () => {
   let world: SampleWorld;
   beforeAll(async () => {
     world = await buildSampleWorld();
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
   const sql = (text: string, ...params: (string | number)[]) =>
     world.sample.prepare(text).all(...params) as Row[];
@@ -326,7 +326,7 @@ describe("with the server's own limits", () => {
       expect(stops.open).toBe(0);
       expect(stops.sent).toBeGreaterThan(0);
       expect(stops.unconfirmed).toBe(0);
-    }, 90_000);
+    });
   });
 
   describe("time zones", () => {
@@ -774,7 +774,7 @@ describe("the cache", () => {
       .update(dataSources)
       .set({ cacheTtlSeconds: 60 })
       .where(eq(dataSources.id, world.ids.source));
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   const run = (who: keyof SampleWorld["clients"], id = world.ids.questions.byStatus) =>
@@ -879,7 +879,7 @@ describe("with low limits", () => {
       },
     });
     await changeSource(world.clients.admin, world.ids.source, { statementLimit: 2 });
-  }, 120_000);
+  });
   afterAll(() => world?.stop());
 
   it("cuts a result at the byte limit and says so", async () => {

@@ -64,9 +64,7 @@ function exists(pid: number): boolean {
 }
 
 describe("a server that stops with a run and a download in flight", () => {
-  it("answers not ready first, cuts them as restarting, logs only through its logger, and ends within the time it states", {
-    timeout: 60_000,
-  }, async () => {
+  it("answers not ready first, cuts them as restarting, logs only through its logger, and ends within the time it states", async () => {
     dataDir = await mkdtemp(join(tmpdir(), "novi-stopping-"));
     const port = await freePort();
     const base = `http://127.0.0.1:${port}`;

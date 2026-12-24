@@ -98,7 +98,7 @@ describe("starting on PostgreSQL", () => {
     );
     expect(output).not.toContain("not-for-logs");
     expect(output).not.toContain("postgres://");
-  }, 60_000);
+  });
 
   it("is not ready while the database does not answer, and says so", async () => {
     const database = await openPostgresDatabase(
@@ -130,7 +130,7 @@ describe.skipIf(!hasPostgres)(`starting ${ON_REAL_SESSIONS}`, () => {
     expect(failure(output)).toBe(
       `Novi could not start: connecting to the database at ${url.host}/novi_no_such_database failed: there is no such database. Create it, or check its name in NOVI_DATABASE_URL. Nothing was changed.`,
     );
-  }, 60_000);
+  });
 });
 
 describe("what a database's refusal says", () => {
@@ -172,7 +172,7 @@ describe("starting embedded", () => {
     expect(failure(output)).toBe(
       `Novi could not start: opening its data directory ${dir} failed: the user Novi runs as may not write there. Give that user the directory, or set NOVI_DATA_DIR to one it may write. Novi stopped before opening its database.`,
     );
-  }, 60_000);
+  });
 
   it("says the port is taken, and gives up the data directory", async () => {
     const dir = join(await scratch(), "data");
@@ -190,7 +190,7 @@ describe("starting embedded", () => {
     } finally {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
-  }, 60_000);
+  });
 
   it("names the migration that failed, and leaves the database as it was", async () => {
     const dir = join(await scratch(), "data");
@@ -249,5 +249,5 @@ describe("starting embedded", () => {
       await client.close();
       await again.release();
     }
-  }, 60_000);
+  });
 });

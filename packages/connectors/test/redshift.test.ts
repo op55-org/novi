@@ -611,7 +611,7 @@ INSERT INTO sys_query_detail VALUES
   let port = 0;
   beforeAll(async () => {
     ({ child, port } = await startPglite(VIEWS));
-  }, 30_000);
+  });
   afterAll(() => {
     child?.kill("SIGTERM");
   });

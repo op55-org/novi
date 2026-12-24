@@ -198,7 +198,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     const sources = listed.body.datasources as { id: string }[];
     sourceId = sources[0]?.id ?? "";
     expect(sourceId).not.toBe("");
-  }, 120_000);
+  });
 
   afterAll(async () => {
     if (server && server.child.exitCode === null) {
@@ -249,7 +249,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     expect(server.output()).toMatch(/A request could not finish/);
     expect(server.output()).not.toMatch(/Renamed while lost/);
     expect(server.output()).not.toMatch(/"params"/);
-  }, 60_000);
+  });
 
   it("says it cannot tell when the connection was lost as the change committed", async () => {
     await quiet(session);
@@ -285,7 +285,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     } finally {
       await session.query("drop trigger hold_commit on data_sources; drop function hold_commit();");
     }
-  }, 60_000);
+  });
 
   it("drops connections lost while idle in the pool, and answers the next request", async () => {
     await answers();
@@ -296,7 +296,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     expect(idle.length).toBeGreaterThan(0);
     await new Promise((resolve) => setTimeout(resolve, 200));
     for (let round = 0; round < 3; round++) await answers();
-  }, 60_000);
+  });
 
   it("goes on when its heartbeat's and its listener's connections are ended", async () => {
     await session.query("select pg_stat_clear_snapshot()");
@@ -309,7 +309,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     // Its heartbeat runs every few seconds: let one pass on a new connection.
     await new Promise((resolve) => setTimeout(resolve, 6_000));
     await answers();
-  }, 60_000);
+  });
 
   it("goes on while every connection it has is ended again and again under requests and syncs", async () => {
     await call("POST", `/api/v1/datasources/${sourceId}/sync`);
@@ -334,7 +334,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
       .filter((line) => line.startsWith("{"))
       .map((line) => JSON.parse(line) as { level: string; msg: string });
     expect(levels.filter((line) => line.level === "error").map((line) => line.msg)).toEqual([]);
-  }, 60_000);
+  });
 
   it("goes on when a sync's page loses its connection", async () => {
     await session.query("begin");
@@ -345,7 +345,7 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     await session.query("rollback");
     await new Promise((resolve) => setTimeout(resolve, 500));
     await answers();
-  }, 60_000);
+  });
 });
 
 describe.skipIf(!hasPostgres)(
@@ -374,6 +374,6 @@ describe.skipIf(!hasPostgres)(
         await session.end();
         await database.drop();
       }
-    }, 60_000);
+    });
   },
 );

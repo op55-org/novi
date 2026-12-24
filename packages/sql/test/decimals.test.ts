@@ -125,7 +125,7 @@ forEachEngine(({ engines, descriptor, it: each }) => {
         rows,
       );
     }
-  }, 300_000);
+  });
 
   function relation(engine: Engine): RelationInfo {
     const spec = decimalsOf(engine) as Decimals;

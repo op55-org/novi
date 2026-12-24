@@ -795,6 +795,5 @@ group("every function on generated queries", () => {
       expect(clean).toBeGreaterThan(seeds.length * 0.15);
       expect(seeds.length - clean).toBeGreaterThan(seeds.length * 0.5);
     }
-    // Hundreds of cases, each running every function: a busy machine takes several seconds.
-  }, 120_000);
+  });
 });

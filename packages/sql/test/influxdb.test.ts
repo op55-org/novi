@@ -1179,7 +1179,7 @@ describe("InfluxDB's files and a filter on a bucket at a clock change", {
       if (Number(rows?.[0]?.[0]) >= TIMES.length) break;
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
-  }, 120_000);
+  });
   afterAll(async () => {
     await engine?.close();
   });

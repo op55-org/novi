@@ -36,7 +36,7 @@ beforeAll(async () => {
     statements.push({ kind: view.kind, text: view.statement.text });
     return undefined;
   });
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 /** Its row estimate, as sync found it in the engine's statistics. */

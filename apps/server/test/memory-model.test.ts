@@ -396,9 +396,7 @@ async function trial(setup: Trial, seen: Seen): Promise<void> {
 }
 
 describe("the server's result memory, its rooms, and a source's connections together", () => {
-  it("hold their rules at every step of every seeded trial, and no trial stands still", {
-    timeout: 300_000,
-  }, async () => {
+  it("hold their rules at every step of every seeded trial, and no trial stands still", async () => {
     const seen: Seen = {
       steps: 0,
       checks: 0,

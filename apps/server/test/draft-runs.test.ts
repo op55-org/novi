@@ -40,7 +40,7 @@ import { readField } from "./support/tables.ts";
 let world: SampleWorld;
 beforeAll(async () => {
   world = await buildSampleWorld();
-}, 120_000);
+});
 afterAll(() => world?.stop());
 
 const text = (id: string, name: string): Parameter => ({ id, name, slug: id, type: "text" });
