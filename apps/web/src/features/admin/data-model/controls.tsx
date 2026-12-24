@@ -4,7 +4,7 @@ import { RotateCcw } from "lucide-react";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, InlineTextField, LinkButton, Spinner } from "../../../ui/index.ts";
-import { type PendingSave, useModelSaves } from "./saves.tsx";
+import { type PendingSave, type Property, shownOf, useModelSaves } from "./saves.tsx";
 import { meaningLabel, storageChoices, visibilityChoices } from "./words.ts";
 
 /**
@@ -34,13 +34,6 @@ export interface InlineTextProps {
   maxLength?: number;
 }
 
-/** The text a change not saved yet shows, or the saved text. */
-function textOf(value: string, pending: PendingSave | undefined): string {
-  if (!pending?.value) return value;
-  const shown = pending.value.shown;
-  return typeof shown === "string" ? shown : "";
-}
-
 /**
  * Text that reads as text and is edited where it is: Enter or leaving it
  * saves, Escape puts back what it showed and saves nothing. A save that
@@ -63,7 +56,7 @@ export function InlineText({
   );
   const [refused, setRefused] = useState<string | null>(null);
   const errorId = useId();
-  const shown = textOf(value, pending);
+  const shown = shownOf(value, pending);
   const failed = pending?.status === "failed";
   const busy = pending !== undefined && !failed;
 
@@ -122,21 +115,13 @@ export function InlineText({
   );
 }
 
-export interface EditedMarkProps {
-  edited: boolean;
-  /** What was edited, for the button's label: "Display name of Created at". */
-  what: string;
-  /** Whether a change of this property is on its way. */
-  busy?: boolean;
-  onPutBack: () => void;
-}
-
 /**
  * Says that an administrator changed this value, which sync then leaves
  * alone, and puts it back to what sync found. A putting back that fails
  * says so where the property's other failures do.
  */
-export function EditedMark({ edited, what, busy = false, onPutBack }: EditedMarkProps) {
+export function EditedMark({ property }: { property: Omit<Property<never>, "save"> }) {
+  const { what, edited, busy, putBack } = property;
   if (!edited) return null;
   return (
     <span className="dm-edited">
@@ -146,7 +131,7 @@ export function EditedMark({ edited, what, busy = false, onPutBack }: EditedMark
       </span>
       <LinkButton
         className="dm-edited__back"
-        onClick={onPutBack}
+        onClick={putBack}
         disabled={busy}
         aria-label={t("Put back what sync found for {what}", { what })}
       >

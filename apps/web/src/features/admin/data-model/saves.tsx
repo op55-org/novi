@@ -1,12 +1,14 @@
 import {
   FIELD_EDITS,
   type Field,
+  type FieldEdit,
   type FieldState,
   fieldStateSchema,
   isNoviError,
   metadataRoutes,
   sameFieldState,
   TABLE_EDITS,
+  type TableEdit,
   type TableMetadata,
 } from "@novi/core";
 import { notifyManager, type QueryClient, useQueryClient } from "@tanstack/react-query";
@@ -24,7 +26,13 @@ import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import { isAbort } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { useToast } from "../../../ui/index.ts";
-import { type FieldChange, type TableChange, undoFieldChange, undoTableChange } from "./edits.ts";
+import {
+  type FieldChange,
+  keysOf,
+  type TableChange,
+  undoFieldChange,
+  undoTableChange,
+} from "./edits.ts";
 
 /**
  * The data model's saves, for one data source. They live above the rows
@@ -69,17 +77,6 @@ export interface PendingSave {
   current?: FieldState | undefined;
 }
 
-/** What a change sets: its properties, and those it puts back. */
-function keysOf(change: TableChange | FieldChange): string[] {
-  const { reset, ...rest } = change;
-  return [
-    ...Object.entries(rest)
-      .filter(([, value]) => value !== undefined)
-      .map(([key]) => key),
-    ...(reset ?? []),
-  ];
-}
-
 /** `current` with `keys` as `answer` has them, and their edit marks. */
 function merge<T extends { edited?: readonly string[] | undefined }>(
   current: T,
@@ -98,6 +95,9 @@ function merge<T extends { edited?: readonly string[] | undefined }>(
   next.edited = edits.filter((key) => marked.has(key));
   return next as T;
 }
+
+/** Names a table or a field among the saves. */
+const thingOf = ({ kind, id }: Pick<PendingSave["target"], "kind" | "id">) => `${kind}:${id}`;
 
 /** What a save says when it is done. */
 export interface SaveNotices {
@@ -159,52 +159,9 @@ class ModelSaves {
   /** Every change not saved yet; the same array until one changes. */
   readonly saves = (): readonly PendingSave[] => this.#saves;
 
-  /** The latest change of a property not saved yet. */
-  of(thing: string, property: string): PendingSave | undefined {
-    return this.#saves.findLast((save) => save.thing === thing && save.property === property);
-  }
-
-  /** Saves a change to a table's `property`. */
-  saveTable(
-    table: TableMetadata,
-    property: string,
-    change: TableChange,
-    what: string,
-    options: { value?: { shown: unknown } | null; note?: string | undefined } = {},
-  ): void {
-    this.#add({
-      thing: `table:${table.id}`,
-      property,
-      tableId: table.id,
-      target: { kind: "table", id: table.id },
-      change,
-      value: options.value === undefined ? null : options.value,
-      what,
-      note: options.note,
-      undoing: false,
-    });
-  }
-
-  /** Saves a change to a field's `property`. */
-  saveField(
-    field: Field,
-    tableId: string,
-    property: string,
-    change: FieldChange,
-    what: string,
-    options: { value?: { shown: unknown } | null; note?: string | undefined } = {},
-  ): void {
-    this.#add({
-      thing: `field:${field.id}`,
-      property,
-      tableId,
-      target: { kind: "field", id: field.id, expected: fieldStateSchema.parse(field) },
-      change,
-      value: options.value === undefined ? null : options.value,
-      what,
-      note: options.note,
-      undoing: false,
-    });
+  /** Saves a change of one property. */
+  save(change: Omit<PendingSave, "thing" | "undoing" | "order" | "status" | "error">): void {
+    this.#add({ ...change, thing: thingOf(change.target), undoing: false });
   }
 
   /** Sends a failed change again. */
@@ -414,17 +371,77 @@ export function useModelSaves(): ModelSaves {
   return saves;
 }
 
-/** The change of a property not saved yet, kept current. */
-export function usePendingSave(thing: string, property: string): PendingSave | undefined {
-  const saves = useModelSaves();
-  return useSyncExternalStore(saves.subscribe, () => saves.of(thing, property));
-}
-
 /** Every change of the source not saved yet, kept current. */
 export function usePendingSaves(): readonly PendingSave[] {
   const saves = useModelSaves();
   return useSyncExternalStore(saves.subscribe, saves.saves);
 }
+
+/** The value a control shows: a change not saved yet, or what is saved. */
+export function shownOf<T>(saved: T, pending: PendingSave | undefined): T {
+  return pending?.value ? (pending.value.shown as T) : saved;
+}
+
+/** One property of a table or a field, as its controls show and save it. */
+export interface Property<Change> {
+  /** Names it in labels and messages: "Display name of Created at". */
+  what: string;
+  /** Whether an administrator changed it: sync leaves it alone until it is put back. */
+  edited: boolean;
+  /** Its change not saved yet. */
+  pending: PendingSave | undefined;
+  /** Whether that change is on its way, not failed. */
+  busy: boolean;
+  /** Saves a change, its control showing `shown` until then; a `note` is said in place of `what`. */
+  save: (change: Change, shown: unknown, note?: string) => void;
+  /** Puts it back to what sync found. */
+  putBack: () => void;
+}
+
+/**
+ * The properties of a table or a field, kept current. A change is made of
+ * the thing as it was given here, so a draft that holds on to `save` is
+ * refused when the field has changed since it was started.
+ */
+function useProperties<Key extends string, Change extends TableChange | FieldChange>(
+  { id, edited }: { id: string; edited?: readonly string[] | undefined },
+  tableId: string,
+  target: () => PendingSave["target"],
+): (property: Key, what: string) => Property<Change> {
+  const saves = useModelSaves();
+  const pending = usePendingSaves();
+  return (property, what) => {
+    const change = pending.findLast((each) => each.target.id === id && each.property === property);
+    const save = (saved: Pick<PendingSave, "change" | "value" | "what" | "note">) =>
+      saves.save({ ...saved, property, tableId, target: target() });
+    return {
+      what,
+      edited: edited?.includes(property) === true,
+      pending: change,
+      busy: change !== undefined && change.status !== "failed",
+      save: (change, shown, note) => save({ change, value: { shown }, what, note }),
+      putBack: () =>
+        save({
+          change: { reset: [property] } as TableChange | FieldChange,
+          value: null,
+          what: t("{what} put back to what sync found", { what }),
+          note: undefined,
+        }),
+    };
+  };
+}
+
+/** The properties of `table`, each by its key and its name in messages. */
+export const useTableProperties = (table: TableMetadata) =>
+  useProperties<TableEdit, TableChange>(table, table.id, () => ({ kind: "table", id: table.id }));
+
+/** The same for a field of the table `tableId`. */
+export const useFieldProperties = (field: Field, tableId: string) =>
+  useProperties<FieldEdit, FieldChange>(field, tableId, () => ({
+    kind: "field",
+    id: field.id,
+    expected: fieldStateSchema.parse(field),
+  }));
 
 /**
  * Holds one data source's saves for everything inside it, and asks before

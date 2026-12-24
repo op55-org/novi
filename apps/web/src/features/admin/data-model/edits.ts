@@ -1,11 +1,11 @@
 import {
   FIELD_EDITS,
-  type FieldEdit,
+  type FieldRef,
   type FieldState,
+  fieldRefSchema,
   type metadataRoutes,
   type RouteInput,
   TABLE_EDITS,
-  type TableEdit,
   type TableMetadata,
 } from "@novi/core";
 
@@ -21,68 +21,44 @@ export type FieldChange = Omit<
   "expected"
 >;
 
-const touches = <K extends string>(change: { reset?: K[] | undefined }, key: K, value: unknown) =>
-  value !== undefined || change.reset?.includes(key) === true;
+/** What a change sets: its properties, and those it puts back. */
+export function keysOf(change: TableChange | FieldChange): string[] {
+  const { reset, ...rest } = change;
+  return [
+    ...Object.entries(rest)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key),
+    ...(reset ?? []),
+  ];
+}
+
+/** The change that undoes `change`, of a table or a field with `before`'s values. */
+function undoOf(
+  before: Readonly<Record<string, unknown>> & { edited?: readonly string[] | undefined },
+  keys: readonly string[],
+  change: TableChange | FieldChange,
+) {
+  const changed = keysOf(change);
+  const touched = keys.filter((key) => changed.includes(key));
+  const reset = touched.filter((key) => !before.edited?.includes(key));
+  const kept = touched.filter((key) => !reset.includes(key));
+  return {
+    ...Object.fromEntries(kept.map((key) => [key, before[key]])),
+    ...(reset.length > 0 ? { reset } : {}),
+  };
+}
 
 /** The change that undoes `change` on `table` as it was before it. */
 export function undoTableChange(table: TableMetadata, change: TableChange): TableChange {
-  const edited = table.edited ?? [];
-  const undo: TableChange = {};
-  const reset: TableEdit[] = [];
-  for (const key of TABLE_EDITS) {
-    if (!touches(change, key, change[key])) continue;
-    if (!edited.includes(key)) {
-      reset.push(key);
-      continue;
-    }
-    if (key === "displayName") undo.displayName = table.displayName;
-    else if (key === "description") undo.description = table.description;
-    else undo.visible = table.visible;
-  }
-  return reset.length > 0 ? { ...undo, reset } : undo;
+  return undoOf(table, TABLE_EDITS, change) as TableChange;
 }
 
 /** The change that undoes `change` on `field` as it was before it. */
 export function undoFieldChange(field: FieldState, change: FieldChange): FieldChange {
-  const edited = field.edited ?? [];
-  const undo: FieldChange = {};
-  const reset: FieldEdit[] = [];
-  for (const key of FIELD_EDITS) {
-    if (!touches(change, key, change[key])) continue;
-    if (!edited.includes(key)) {
-      reset.push(key);
-      continue;
-    }
-    switch (key) {
-      case "displayName":
-        undo.displayName = field.displayName;
-        break;
-      case "description":
-        undo.description = field.description;
-        break;
-      case "semanticType":
-        undo.semanticType = field.semanticType;
-        break;
-      case "visibility":
-        undo.visibility = field.visibility;
-        break;
-      case "display":
-        undo.display = field.display;
-        break;
-      case "temporalStorage":
-        undo.temporalStorage = field.temporalStorage;
-        break;
-      case "foreignKey":
-        undo.foreignKey =
-          field.foreignKey === null
-            ? null
-            : {
-                schema: field.foreignKey.schema,
-                table: field.foreignKey.table,
-                column: field.foreignKey.column,
-              };
-        break;
-    }
-  }
-  return reset.length > 0 ? { ...undo, reset } : undo;
+  return undoOf({ ...field, foreignKey: keyOf(field) }, FIELD_EDITS, change) as FieldChange;
+}
+
+/** The column a field points to, without who declared it: what a change of it sends. */
+export function keyOf({ foreignKey }: Pick<FieldState, "foreignKey">): FieldRef | null {
+  return foreignKey && fieldRefSchema.parse(foreignKey);
 }

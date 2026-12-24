@@ -1,13 +1,12 @@
-import type { KeyTypes, TableEdit, TableMetadata } from "@novi/core";
+import type { KeyTypes, TableMetadata } from "@novi/core";
 import { databaseName } from "@novi/query";
 import { ArrowLeft } from "lucide-react";
 import { useId } from "react";
 import { t } from "../../../i18n/index.ts";
 import { ButtonLink, Link, Switch } from "../../../ui/index.ts";
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
-import type { TableChange } from "./edits.ts";
 import { FieldItem } from "./FieldItem.tsx";
-import { useModelSaves, usePendingSave } from "./saves.tsx";
+import { shownOf, useTableProperties } from "./saves.tsx";
 import { hidingNote, rowEstimateText } from "./words.ts";
 
 export interface TableDetailProps {
@@ -37,28 +36,15 @@ function kindLabel(kind: TableMetadata["kind"]): string {
  * it, and its fields in the database's order.
  */
 export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDetailProps) {
-  const saves = useModelSaves();
-  const thing = `table:${table.id}`;
-  const name = usePendingSave(thing, "displayName");
-  const description = usePendingSave(thing, "description");
-  const visible = usePendingSave(thing, "visible");
-  const id = useId();
-  const edited = (key: TableEdit) => table.edited?.includes(key) === true;
+  const property = useTableProperties(table);
   const of = (what: string) => t("{what} of {table}", { what, table: table.displayName });
-  const save = (
-    property: TableEdit,
-    change: TableChange,
-    what: string,
-    value: { shown: unknown } | null,
-    note?: string,
-  ) => saves.saveTable(table, property, change, what, { value, note });
-  const putBack = (key: TableEdit, what: string) => () =>
-    save(key, { reset: [key] }, t("{what} put back to what sync found", { what }), null);
-  const whetherSeen = t("Whether people see {table}", { table: table.displayName });
-  const shownVisible =
-    visible?.value && typeof visible.value.shown === "boolean"
-      ? visible.value.shown
-      : table.visible;
+  const name = property("displayName", of(t("Display name")));
+  const description = property("description", of(t("Description")));
+  const visible = property(
+    "visible",
+    t("Whether people see {table}", { table: table.displayName }),
+  );
+  const id = useId();
   const estimate = rowEstimateText(table.rowEstimate);
   const fields = [...table.fields].sort((a, b) => a.position - b.position);
 
@@ -87,15 +73,13 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
         ) : (
           <InlineText
             value={table.displayName}
-            pending={name}
+            pending={name.pending}
             label={t("Display name of the table {name}", { name: databaseName(table) })}
             look="title"
             requiredMessage={t("A table needs a name people read.")}
             maxLength={255}
             describedBy={`${id}-db`}
-            onSave={(text) =>
-              save("displayName", { displayName: text }, of(t("Display name")), { shown: text })
-            }
+            onSave={(text) => name.save({ displayName: text }, text)}
           />
         )}
         <p className="dm-table__db" id={`${id}-db`}>
@@ -103,12 +87,7 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
           <code>{databaseName(table)}</code>
           {estimate ? <span>{estimate}</span> : null}
         </p>
-        <EditedMark
-          edited={edited("displayName")}
-          what={of(t("Display name"))}
-          busy={name !== undefined && name.status !== "failed"}
-          onPutBack={putBack("displayName", of(t("Display name")))}
-        />
+        <EditedMark property={name} />
       </header>
 
       <div className="dm-property">
@@ -116,49 +95,29 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
           <span className="dm-label" id={`${id}-description`}>
             {t("Description")}
           </span>
-          <EditedMark
-            edited={edited("description")}
-            what={of(t("Description"))}
-            busy={description !== undefined && description.status !== "failed"}
-            onPutBack={putBack("description", of(t("Description")))}
-          />
+          <EditedMark property={description} />
         </div>
         <InlineText
           value={table.description ?? ""}
-          pending={description}
-          label={of(t("Description"))}
+          pending={description.pending}
+          label={description.what}
           multiline
           placeholder={t("What one row of this table is, and what it is for")}
-          onSave={(text) =>
-            save("description", { description: text === "" ? null : text }, of(t("Description")), {
-              shown: text,
-            })
-          }
+          onSave={(text) => description.save({ description: text === "" ? null : text }, text)}
         />
       </div>
 
       <div className="dm-property">
         <Switch
-          checked={shownVisible}
+          checked={shownOf(table.visible, visible.pending)}
           onCheckedChange={(next) =>
-            save(
-              "visible",
-              { visible: next },
-              whetherSeen,
-              { shown: next },
-              next ? undefined : hidingNote(),
-            )
+            visible.save({ visible: next }, next, next ? undefined : hidingNote())
           }
         >
           {t("People see this table")}
         </Switch>
-        <EditedMark
-          edited={edited("visible")}
-          what={whetherSeen}
-          busy={visible !== undefined && visible.status !== "failed"}
-          onPutBack={putBack("visible", whetherSeen)}
-        />
-        <SaveError save={visible} />
+        <EditedMark property={visible} />
+        <SaveError save={visible.pending} />
       </div>
 
       <section className="dm-fields" aria-labelledby={`${id}-fields`}>
