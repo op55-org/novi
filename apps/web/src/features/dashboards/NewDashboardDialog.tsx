@@ -97,11 +97,10 @@ export function NewDashboardDialog({
     const now = { name, description, collectionId: collection };
     return now[field] === given[field] ? refused?.[field] : undefined;
   };
-  // A refusal that names the collection chosen is said there, until another is chosen.
+  // A refusal that names the collection sent is said there and nowhere else, until another is chosen.
+  const placeRefused = isNoviError(create.error) ? create.error.details?.collectionId : undefined;
   const refusedPlace =
-    isNoviError(create.error) &&
-    collection !== null &&
-    create.error.details?.collectionId === collection
+    placeRefused !== undefined && placeRefused === collection
       ? errorMessage(withWhoCanChange(create.error))
       : undefined;
   const collectionError =
@@ -162,7 +161,7 @@ export function NewDashboardDialog({
           <CollectionPicker value={collection} onValueChange={setCollection} />
         </Field>
         <DialogError
-          error={create.error && !refusedPlace ? withWhoCanChange(create.error) : null}
+          error={create.error && placeRefused === undefined ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
