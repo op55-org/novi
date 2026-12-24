@@ -1400,13 +1400,14 @@ hash join instead of a lookup by an ordinary index.
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
+| BigQuery | Whole numbers and both decimal types with one another, exactly. Text without a collation of its own, booleans, dates, times, binary values, and timestamps of the same zone kind. No floating keys. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
 let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
 qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL and Redshift declarations need verification against those servers.
+MySQL, Redshift, and BigQuery declarations need verification against those services.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1723,6 +1724,11 @@ Without one of these, its tests are skipped with a message saying so. MySQL runs
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
+BigQuery's suites run in the project of the service account whose key
+`NOVI_TEST_BIGQUERY_KEY` names
+([Connecting BigQuery](running.md#google-bigquery)); without it they are
+skipped, its SQL is tested as text, and its driver runs on a stand-in for its
+REST API that the tests write (`packages/connectors/test/support/bigquery-standin.ts`).
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
@@ -1749,6 +1755,8 @@ export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from a
 export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
+export NOVI_TEST_BIGQUERY_KEY=/path/to/key.json    # optional: BigQuery's, in the key's project
+export NOVI_TEST_BIGQUERY_LOCATION=EU              # optional: where, US unless it says
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
 pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
@@ -1757,7 +1765,8 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift), and says so in its status until it runs against a server.
+(Redshift, BigQuery's driver), and says so in its status until it runs
+against a server.
 
 ### The engines' example
 

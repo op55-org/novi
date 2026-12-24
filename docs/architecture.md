@@ -537,7 +537,7 @@ written with no order, and which rows come is the engine's choice:
 | SQLite, PostgreSQL | The primary key, where it is one column (SQLite's rowid, or the key's index read in order, which stops at the limit) |
 | MariaDB, MySQL | The primary key, where it is one column (InnoDB keeps rows in its order) |
 | ClickHouse | The table's sort key (`ORDER BY`), read in order |
-| DuckDB, Redshift, InfluxDB | None: every order is a sort of every row read |
+| DuckDB, Redshift, InfluxDB, BigQuery | None: every order is a sort of every row read |
 
 Groupings alone with no sort under a limit, as a value list asks, are
 written `SELECT DISTINCT`, which MariaDB, MySQL, DuckDB, and
@@ -558,7 +558,7 @@ nothing is sorted by every column, which an engine does by reading all of
 the table. Rows that differ only in a column that cannot be sorted, or in
 text a case-insensitive collation calls equal, still tie. It does not
 promise the order of text: text is ordered by the engine's collation for
-the column (byte order on SQLite, DuckDB, and ClickHouse by default; the
+the column (byte order on SQLite, DuckDB, ClickHouse, and BigQuery by default; the
 database's or column's collation on PostgreSQL, Redshift, and MySQL),
 which Novi does not override. So where text decides the order, two
 engines may show rows in a different order, and a limit may keep
@@ -646,6 +646,11 @@ large. Which, depends on where it is computed:
 | For each row: `to-number`, `power`, `exp`, `log`, `sqrt` | Missing past the range, zero below it | The same, never failing |
 | Once for each group: arithmetic on aggregates (a ratio, a margin, growth) | Missing past the range, zero below it | The same, never failing: guarded exactly (`guardedSum`, `guardedProduct`, `exactDivide` in `dialects/doubles.ts`) |
 | `sum`, `avg` of doubles | The engine's own; missing where a running total leaves the range | The engine's own; where a running total leaves the range, the question fails on PostgreSQL and Redshift, and the answer is missing on MySQL and MariaDB |
+
+BigQuery holds infinity and still fails a statement whose doubles pass the
+range, so its dialect writes each step with the function that answers
+missing there (`SAFE_ADD`, `SAFE_MULTIPLY`, `SAFE_DIVIDE`): it answers as the
+first column says.
 
 Dividing by zero, or by a divisor that is not finite, is missing. The
 edge of the per-group guards is where IEEE 754 rounding puts it: a result
@@ -842,7 +847,7 @@ pass, 1.3 times the plain statement's time on 200,000 rows); a double
 with an index of its own that is not the table's key, which the metadata
 does not report (one pass: PostgreSQL 17 59 ms on three million rows,
 MariaDB 2.8 s and ClickHouse 21 million rows read on twenty million);
-and DuckDB, Redshift, and InfluxDB, which keep no order to read. The cost
+and DuckDB, Redshift, InfluxDB, and BigQuery, which keep no order to read. The cost
 test holds both plans on every engine. Aggregates read the column as stored, so they cost what the
 plain aggregate does: each is missing over such a value, or the answer
 over the finite values, as the table above says. A hand-written question run on its own returns what the database
@@ -874,6 +879,7 @@ the widest type the dialect computes it in holds:
 | DuckDB | `HUGEINT` (128 bits), which every sum, difference, and bin of 64-bit numbers fits | Fails with `NUMBER_OVERFLOW`; `UHUGEINT` columns are not offered |
 | ClickHouse | `Int64` to `Int256` and `Decimal64` to `Decimal256`, chosen by the operands' digits | Refused before it runs, past 76 digits |
 | InfluxDB | `DECIMAL(38, 0)`, and sums `DECIMAL(76, 0)`, since DataFusion's whole numbers and sums wrap | Fails with `NUMBER_OVERFLOW` past 38 digits |
+| BigQuery | `INT64`; products of decimals `BIGNUMERIC`, of at most 38 places | Fails with `NUMBER_OVERFLOW`; a product of decimals that may need more places is refused before it runs |
 | MySQL, MariaDB | As their row in [Data sources](#data-sources) says | |
 
 **Limits (R7).**
@@ -1365,6 +1371,7 @@ Engine requirements the dialects rely on:
 | ClickHouse | 24.3 or later, with the analyzer; `test()` checks the version. Each statement is sent with the settings the meaning of the dialect's SQL depends on (its `session.settings`: missing join sides are `NULL`, `ALL` join strictness, `NULL` never matches in `IN`, an empty aggregate is `NULL`, positional `ORDER BY`, the session zone UTC, and an error rather than a partial answer when reading, grouping, sorting, or joining outgrows a limit, and text read as the nearest double), and with `readonly = 2`; the user's settings profile must allow changing them ([Connecting ClickHouse](running.md#clickhouse)). Values are typed query parameters (`{p1:String}`), sent apart from the text, each as a field of the request's form beside the statement's; ClickHouse's HTTP interface takes 1,000 values and fields of 128 KiB (its server settings `http_max_fields` and `http_max_field_value_size`, which a request cannot raise), so the dialect states those limits (`maxParams`, `maxStatementBytes`) and the driver refuses past them before sending; the choices of a list (`in`, `not-in`) are one `Array` value (`x IN {p1:Array(Int64)}`), so a list of any length is one of the 1,000, and one longer than 128 KiB of text is refused in the person's words; numbers compared with a column of a known number type are written in the column's own type (`Array(UInt64)`, `Array(Decimal(19, 4))`; `Float64` for doubles), so the index serves them and a large identifier is compared exactly, and a choice that is no value of the type (a fraction against whole numbers, a number past the type's range, more places than its scale) is left out, since it matches nothing and ClickHouse would read it as another value (300 as an `Int8` is 44; 1.00005 as a `Decimal(19, 4)` is 1.0000); days and times are lists of `Date32` and `DateTime64(3, 'UTC')` against the stored column, which ClickHouse converts to the column's type exactly or leaves out; a whole number compared with a double column is bound as a `Float64`, since ClickHouse uses a `Float64` sort key only against one. Aggregates use the `-OrNull` forms; whole-number and decimal arithmetic, sums, rounding, and bins are computed in a type that holds every result they can have (from `Int64` to `Int256`, `Decimal64` to `Decimal256`, by the operands' digits), and refused past 76 digits, since ClickHouse's own wraps; floats are rounded half away from zero through `Decimal128`, where ClickHouse rounds half to even; text matching is `position`, `startsWith`, and `endsWith`, so no pattern escaping is involved; variance is the stable form, median and percentiles `quantileExactInclusive`, an exact distinct count `uniqExact`, an approximate one `uniq`. `DateTime` and `DateTime64` are instants whatever their zone; there is no type for a local date and time, so a column marked as one is read as its wall clock in UTC. Converting to a zone corrects ClickHouse's reading of wall-clock times a clock change skips. |
 | Redshift | Provisioned clusters and serverless workgroups alike, over the PostgreSQL protocol; `test()` checks that the server is Redshift. Every run's transaction sets the session zone to UTC, `extra_float_digits` to 2 (a double arrives as it is stored; rounding and text work on its 15 significant digits, as Redshift shows it, apart from that setting), `enable_numeric_rounding` (a decimal cast to a whole number rounds rather than truncates), and `enable_case_sensitive_identifier` (a quoted name keeps its case). Functions that run only on the leader node (`SUBSTR`, `LOG`, `NOW`, `GENERATE_SERIES`) are not used, nor `IS TRUE`, which Redshift takes only in a `WHERE` clause. A wall-clock time is read as an instant with `CONVERT_TIMEZONE` from UTC only (the offset a day before and a day after, checked), since Redshift does not document what a conversion from a zone gives at a clock change. Case is mapped, and text matched ignoring case, with Unicode tables written into the statement (`TRANSLATE`), and text matched with case under the `case_sensitive` collation, so neither depends on the database's collation. Equality, grouping, and ordering of text follow Redshift's rules, which Novi does not override: trailing spaces are not significant, and a database or column created `CASE_INSENSITIVE` ignores case. Whole-number sums, differences, products, and bins are computed as `BIGINT`s; a result past that fails. Variance and standard deviation are not offered (Redshift promises no stable computation, and its results vary between clusters); medians and percentiles are `PERCENTILE_CONT` of doubles, and Redshift computes only those of one value in a statement, and none beside a distinct count, which is refused before it runs. Text is matched under one collation on both sides, with no length cast that could cut a pattern; a `CHAR` column is read as text without its padding. A `REAL` is sent as the double that is exactly its value, since its eight digits do not always identify it. An exact number is bound as a `DECIMAL` that holds it (20 digits where 19 exceed 64 bits). An approximate distinct count is `APPROXIMATE COUNT(DISTINCT …)`. The dialect is tested on PostgreSQL with stand-ins for Redshift's functions (`packages/sql/test/redshift-stand-ins.ts`) and has not run against a cluster. |
 | InfluxDB | InfluxDB 3 Core or Enterprise, whose SQL is Apache DataFusion's, over the HTTP query API; `test()` checks the product and version (`/ping`) and that the token reads the database. Values are `$n` parameters in the request's JSON body, each cast to its type in the statement. Rows arrive as JSON lines named by column, so a statement is first described (`DESCRIBE`) for its columns' types, and one with two columns of a name is refused. A table's `time` holds nanoseconds, from 1677-09-21 to 2262-04-11, and DataFusion's arithmetic on nanoseconds wraps past them without an error (`date_trunc`, `date_bin`, `AT TIME ZONE`, and a cast from milliseconds all go through them), so every time Novi computes is a `Timestamp(ms)`, which holds every instant stored and every bucket, move, and constant around them. `time` is read cut to its millisecond by dividing its nanoseconds toward the past, and compared as stored with a constant written in its own nanoseconds (`TimeDialect.storedInstant`), a constant past what it holds deciding the comparison outright; equality with a shown time is the range to the next millisecond (`TimeDialect.finerThanMilliseconds`), so a click on a shown time selects every row it stands for ([InfluxDB](running.md#influxdb)). A timestamp without a zone is an instant on UTC. A reading on a zone's clock is `to_local_time` of a millisecond timestamp marked with the zone; buckets are built from a time's parts and its date (`make_date`, `floor` of its seconds since 1970); a bound time is read from its text, years 1 to 9999 (one outside is refused), and so is text marked as a time, at the instant it names for every text of the grammar, an offset carrying it past year 1 or 9999 included. A zone's name is written into the statement as a literal, since no conversion takes one as a parameter (`AT TIME ZONE`, `from_unixtime`, and the type `arrow_cast` takes are literals; `tz()` is InfluxQL's): the name from Node's own list that the zone resolves to, never the text supplied, checked again against a grammar with no quote ([Security](#security)). InfluxDB's zone data (chrono-tz) holds each zone's rules through 2099 and reads a zone that changes its clocks as on standard time from 2100 on, where Node's reads its rules on (every one of Node's 418 zones agrees with Node from 1678 through 2099 but `America/Tijuana`'s history in 1965, a difference of zone data versions), so from 2100-01-01 a time is read on no zone's clock but UTC's: there its reading is missing, and so is its bucket and a move of it, as on MariaDB past its range (`TimeDialect.zoneRange`, `exact`, since every server has the same data); a filter on a bucket or a day that reaches past it keeps the range as bounds on `time`, and one wholly past it is false. InfluxDB refuses a statement whose conditions on `time` leave no time (from one day to an earlier one) rather than answer it with no rows, and Novi says so in the person's words. A wall-clock reading is read as an instant with conversions from UTC only (the offset a day before and a day after), since DataFusion's conversion from a zone fails on a reading a clock change skips or shows twice; an interval is read from text, since DataFusion multiplies none by a number. Whole-number arithmetic, rounding, and bins are computed as `DECIMAL(38, 0)` and sums of exact numbers as `DECIMAL(76, s)`, since DataFusion's whole numbers and sums wrap without an error. DataFusion compares, groups, and sorts doubles by IEEE 754's total order (`-0` below `0`, not a number equal to itself and above infinity): a double is made finite with zero's sign dropped where it is used (`finite`), a stored double is compared with a constant by its value and never compared as a key or with a list as stored, and a double beside a decimal in a comparison, `COALESCE`, or `CASE` is compared as a double (DataFusion makes both decimals there, and fails on a large double). Case is mapped one character to one around `UPPER` and `LOWER`, which apply Unicode's full mappings: `İ` and `Σ` are replaced by code point before `LOWER`, and the letters whose full uppercase is several are set aside before `UPPER` with `TRANSLATE`, which replaces grapheme clusters, so each is first fenced off as a cluster of its own, and the noncharacter its stand-ins begin with is escaped where the text holds it, so no stored text stands for anything. Matching that ignores case is one `regexp_like` of the needle's text, escaped in the statement and bound: Rust's `regex` matches without case by simple case folding one character at a time, as the shared tables do for every character with a case but the 56 whose case arrived in Unicode 17. Matching with case is `strpos`, `starts_with`, and `ends_with`, which take no pattern. A double is rounded through its shortest text, taken apart where DataFusion writes it with an exponent. Medians and percentiles are `median` and `percentile_cont` of doubles; an approximate distinct count is `approx_distinct`. Variance and standard deviation are not offered: DataFusion's `var_samp` loses digits far from zero (1e14 + 1, 2, and 4 give 2.3398 for 2.3333). `ORDER BY` keys that are not outputs are computed in a select of their own (`orderByInputs`), since DataFusion finds an output's name ambiguous beside an input column of that name. A statement is parsed at most 50 levels deep, so the time writers name a time once where they can and nest as little as they can. The query API plans reads only. InfluxDB has no time limit for a statement and cannot confirm a stop, so a stopped statement's place is held until the run's own time limit has passed (`capabilities.cancellation` is `disconnect`). Hand-written questions may also be InfluxQL (`influxql`, sent to `/api/v3/query_influxql`): `SELECT` and `SHOW` only, values as `$n` parameters (text, numbers, true or false, and times as ISO text; whole numbers from -2^63 to 2^64 - 1, the range its endpoint takes, those past 2^53 sent as JSON numbers, which InfluxDB reads as 64-bit integers, signed or not), and its columns' types from the plan's schema (`EXPLAIN VERBOSE`), since InfluxQL has no `DESCRIBE`; a column name that makes that list readable two ways is refused. A `SHOW` statement's columns are its answer's, which the driver holds for each class InfluxDB 3 answers (`SHOW MEASUREMENTS`, `FIELD KEYS`, `TAG KEYS`, `TAG VALUES`, and `RETENTION POLICIES`, whose plan names columns its answer does not have); `SHOW DATABASES` is refused, since it lists the server's other databases, and every other `SHOW` of InfluxQL's reference is refused before it is sent, naming the five. Regular expressions (`/…/`) are text no tag is found in. |
+| BigQuery | GoogleSQL, over the REST API's `jobs.query`; written from Google's reference and not yet run against the service. Every statement is sent with the session zone UTC (`connectionProperties`), so a project's own default zone changes nothing, and with a token that only reads, so BigQuery refuses one that writes whatever the account may do. Values are typed named parameters (`@p1`), at most 10,000 of them; an exact number is an `INT64`, a `NUMERIC`, or a `BIGNUMERIC`, the narrowest that holds every digit, and is refused past 38 digits on either side of the point. A `TIMESTAMP` is an instant and a `DATETIME` a wall clock, both of microseconds, so equality with a shown time is the range to the next millisecond (`TimeDialect.finerThanMilliseconds`); conversions name their zone, and a week that begins before year 1 is missing. Doubles are added, subtracted, multiplied, and divided by the `SAFE_` functions, which answer missing where the operators fail. Whole numbers are `INT64`, which fails past 64 bits. Decimals are multiplied as `BIGNUMERIC`s, and a product whose operands declare more than 38 places together is refused before it runs, since BigQuery would round it. A double is rounded through its shortest text. Text compares by code point; a column with a collation of its own (`und:ci`) is read without it (`COLLATE(x, '')`), so it compares with case, as on the other engines. Case is mapped with Unicode tables written into the statement (`TRANSLATE`). Medians and percentiles are read from each group's values in order (`ARRAY_AGG`), since `PERCENTILE_CONT` is a window function only and `APPROX_QUANTILES` is approximate; a group past 100 MB of values fails, saying it ran out of memory. Variance and standard deviation are BigQuery's over `BIGNUMERIC`s, which its reference calls stable, and over doubles unstable. A place, a span, and a range (`GEOGRAPHY`, `INTERVAL`, `RANGE`) are read as their text. A record's fields are columns named by their path (`device.category`); a list is JSON. The columns of a question in SQL come from a dry run, which reads nothing, since a `LIMIT 0` would be billed for the whole read; the second of two outputs of one name has the name BigQuery gives it (`a_1`). |
 
 Engines map the case of letters by the Unicode tables they were built
 with. They agree on every letter that has another case except letters
@@ -1453,7 +1460,7 @@ to comparisons of the column as it is stored with bound constants, with no
 function or cast around the column, for every way of storing time whose
 stored order is time order:
 
-| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift |
+| Storage | PostgreSQL | DuckDB | MySQL, MariaDB | SQLite | ClickHouse | Redshift, BigQuery |
 | --- | --- | --- | --- | --- | --- | --- |
 | instant | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
 | local date and time | range on the column | range on the column | range on the column | converted (text) | range on the column | range on the column |
@@ -1566,15 +1573,17 @@ written in, registered with the server as one entry
   engine that records totals only after the statement ended reports them
   then: ClickHouse from `system.query_log` when the rows did not reach
   their end, Redshift from `SYS_QUERY_HISTORY` and `SYS_QUERY_DETAIL`
-  after every run. The pipeline records the last report on the run's
+  after every run, BigQuery from the job itself where the answer with its
+  rows did not say. BigQuery counts bytes and not rows, and says what it
+  bills for. The pipeline records the last report on the run's
   `query_executions` row, with whether it is the totals (`read_final`),
   and updates the row when totals arrive after it was written.
 - Keys are reported as the engine keeps them. A primary key the engine
   enforces is `primaryKey`, and only it is trusted to be unique (the
   warning that a join repeats rows relies on it). A key a table declares
   without the engine enforcing it is `declaredPrimaryKey`, shown as
-  declared only (Redshift's primary keys, and its foreign keys, which are
-  reported as not enforced). A sort key that is not unique (ClickHouse's
+  declared only (Redshift's and BigQuery's primary keys, and their foreign
+  keys, which are reported as not enforced). A sort key that is not unique (ClickHouse's
   primary key, Redshift's sort key) is a sort key, not a primary key. Sync stores each table's partition and
   sort columns.
 - One shared normalizer turns driver values into result columns (below), so
@@ -1606,7 +1615,8 @@ written in, registered with the server as one entry
   dropped unheld, so the connection stays usable. MySQL's and MariaDB's
   watch packets the same way (`packet-gate.ts`), and count a row exactly
   once their library has parsed it. ClickHouse's and InfluxDB's read the response's lines
-  on only with room for another piece. SQLite and DuckDB read in their
+  on only with room for another piece, and BigQuery's the rows of a page of
+  JSON the same way (`bigquery/rows.ts`). SQLite and DuckDB read in their
   [engine hosts](#engine-hosts), outside the server's memory: with each
   batch it asks for, the server says what room the run has left, the host
   hands over the rows that fit and keeps the rest, and the server counts
@@ -1629,7 +1639,10 @@ written in, registered with the server as one entry
   off while it writes a row nobody reads can fail itself (MariaDB 10.6
   ends with signal 11). DuckDB interrupts the query in its own process.
   InfluxDB closes the run's request, which it notices and stops the
-  statement on, but cannot say that it did.
+  statement on, but cannot say that it did. BigQuery is sent `jobs.cancel`
+  with the job's name, and asked for the job until it says it is done; the
+  answer to the request that began the job is waited for where it is
+  stopped before that, since it is what names the job.
   A stop not confirmed within 5 seconds, or whose connection was cut,
   keeps the places until the engine's own time limit for the statement
   has passed; where the engine has none (InfluxDB), until the run's own
@@ -1671,7 +1684,8 @@ says how to add one.
 | `redshift` | Amazon Redshift, provisioned and serverless, over its PostgreSQL protocol | First release, experimental until tested against a cluster |
 | `influxdb` | InfluxDB 3 Core and Enterprise over HTTP, with SQL, and InfluxQL for hand-written questions | First release, tested against InfluxDB 3 Core 3.12 |
 | | InfluxDB 1 and 2 with InfluxQL; InfluxDB Cloud (Arrow Flight) | Planned |
-| `bigquery`, `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
+| `bigquery` | Google BigQuery over its REST API, with a service account's key | Written, not yet run against the service |
+| `snowflake`, `athena`, `trino`, `databricks`, `mssql` | | [Roadmap](roadmap.md) |
 
 #### Engine hosts
 
@@ -3120,7 +3134,8 @@ own error text is shown only to people who may write native queries on
 that source, and with it, where the engine names one, the place in the
 question's text it failed at (`details.position`, an index into the text
 as written, found from the engine's place in the statement it ran:
-PostgreSQL's and Redshift's character, ClickHouse's byte; SQLite, DuckDB,
+PostgreSQL's and Redshift's character, ClickHouse's byte, BigQuery's line
+and column; SQLite, DuckDB,
 and MySQL name none). A problem Novi finds in a template is placed the
 same way (`text[N]`). Why a source could not be reached (its host, port, database,
 or file) is shown only to administrators; everyone else reads that Novi
@@ -3466,7 +3481,7 @@ match ignoring case) where either declares `case`:
 | Redshift | `text-order`, `text-equality`, `case` | Its collation: trailing spaces, `CASE_INSENSITIVE` databases |
 | MySQL, MariaDB | `case` | Unicode 9.0 and 5.2 case tables |
 | InfluxDB | `case` | The 56 letters whose case arrived in Unicode 17 |
-| SQLite, DuckDB, ClickHouse | None | |
+| SQLite, DuckDB, ClickHouse, BigQuery | None | |
 
 So a filter of equal text, the most common, moves on every engine but
 Redshift. The tests of `plan.test.ts` hold every join kind with a filter
@@ -4075,7 +4090,8 @@ always one that was asked for (`readingOrder`):
   sorted, and a place compares it, by its bytes (`Dialect.textBytes`,
   `PLACE_BYTES`): after the column where the person sorts by it, which
   still sorts as the database sorts it, and alone where it only breaks
-  ties. ClickHouse's and InfluxDB's text is its bytes already. Redshift's
+  ties. ClickHouse's and InfluxDB's text is its bytes already, and
+  BigQuery's is cast to them. Redshift's
   dialect writes no comparison by bytes, so there a table without a key
   and with text does not read on. So a join and a question in SQL read on
   everywhere else.
@@ -7185,4 +7201,7 @@ packages named in configuration is on the [roadmap](roadmap.md).
   (`NOVI_TEST_MARIADB`), which the tests start on a port of their own
   ([Adding a data source engine](extending.md#the-suites-and-how-to-run-them));
   without one, its tests are skipped with a message saying so. Redshift's
-  conformance suite needs a cluster ([Connecting Redshift](running.md#amazon-redshift)).
+  conformance suite needs a cluster ([Connecting Redshift](running.md#amazon-redshift)),
+  and every suite of BigQuery's that runs SQL an account
+  ([Connecting BigQuery](running.md#google-bigquery)): its dialect is
+  otherwise tested as text, and its driver on a stand-in for its API.

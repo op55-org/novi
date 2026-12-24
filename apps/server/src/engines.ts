@@ -1,6 +1,7 @@
 import {
   amazonDynamoDb,
   azureDevOpsBoards,
+  bigqueryDriver,
   type Combiner,
   clickhouseDriver,
   type Driver,
@@ -18,6 +19,7 @@ import {
 } from "@novi/connectors";
 import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
+  bigquery,
   clickhouse,
   type Dialect,
   duckdb,
@@ -254,6 +256,7 @@ export function builtinEngines(): EngineDefinition[] {
     { driver: duckdbDriver(), dialect: duckdb, combines: duckdbCombiner() },
     { driver: clickhouseDriver(), dialect: clickhouse },
     { driver: redshiftDriver(), dialect: redshift },
+    { driver: bigqueryDriver(), dialect: bigquery },
     {
       driver: influxdbDriver(),
       dialect: influxdb,

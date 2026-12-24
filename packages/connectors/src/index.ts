@@ -12,6 +12,7 @@ export {
   splitList,
 } from "./context.ts";
 export * from "./driver-kit.ts";
+export { type BigqueryDriverOptions, bigqueryDriver } from "./drivers/bigquery/driver.ts";
 export { clickhouseDriver } from "./drivers/clickhouse/driver.ts";
 export { duckdbCombiner } from "./drivers/duckdb/combine.ts";
 export {

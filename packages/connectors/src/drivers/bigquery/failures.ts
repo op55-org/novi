@@ -1,0 +1,261 @@
+import { NoviError } from "@novi/core";
+import {
+  type DatabasePosition,
+  databaseDetails,
+  EngineInterrupted,
+  queryFailed,
+  resourcesExhausted,
+  unavailable,
+} from "../../errors.ts";
+import { stoppedError } from "../../run-control.ts";
+import { listOf, objectOf, textOf } from "./json.ts";
+
+/**
+ * What BigQuery refuses, in words for the person who asked: by the reason it
+ * names (docs/error-messages, "Error table"), never by its words alone where
+ * a reason decides. Its own words go apart, in the error's details, with
+ * every secret removed.
+ */
+
+/** A request BigQuery refused, or a job it says failed. */
+export class ServiceError extends Error {
+  /** The HTTP status; 0 for a job's own error, which arrives in an answer of 200. */
+  readonly status: number;
+  /** The reason BigQuery names (`accessDenied`), or empty. */
+  readonly reason: string;
+  /** Bytes of the whole answer, where the message is only its head. */
+  readonly bytes: number | undefined;
+  /** How long BigQuery asks to be left alone, in milliseconds, where it says. */
+  readonly retryAfterMs: number | undefined;
+  constructor(
+    status: number,
+    reason: string,
+    message: string,
+    more: { bytes?: number | undefined; retryAfterMs?: number | undefined } = {},
+  ) {
+    super(message);
+    this.status = status;
+    this.reason = reason;
+    this.bytes = more.bytes;
+    this.retryAfterMs = more.retryAfterMs;
+  }
+}
+
+/**
+ * A refusal's body: `{"error": {"message", "errors": [{"reason"}]}}`. One cut
+ * short, or that is not JSON, keeps its text and the reason it names.
+ */
+export function readRefusal(text: string): { reason: string; message: string } {
+  try {
+    const error = objectOf(objectOf(JSON.parse(text)).error);
+    const message = textOf(error.message);
+    if (message !== undefined) {
+      const reason = textOf(objectOf(listOf(error.errors)[0]).reason);
+      return { reason: reason ?? "", message };
+    }
+  } catch {
+    // Not JSON, or not all of it.
+  }
+  return { reason: /"reason":\s*"(\w+)"/.exec(text)?.[1] ?? "", message: text };
+}
+
+/** Whether BigQuery refused a request it took no part of: asked for too much at once, or not ready for it. */
+export const isBusy = (error: ServiceError): boolean =>
+  error.status === 429 ||
+  error.status === 503 ||
+  error.reason === "rateLimitExceeded" ||
+  error.reason === "jobRateLimitExceeded";
+
+/** What the words of a refusal name. */
+export interface FailureContext {
+  /** The project statements run in and are billed to. */
+  project: string;
+  /** The most a statement may be billed for, in bytes. */
+  mostBilled: number;
+  /** The statement, for the place in it an error names. */
+  text?: string | undefined;
+  secrets: readonly string[];
+}
+
+const GIGABYTE = 2 ** 30;
+
+/** Bytes as a person reads them, rounded up: `10 MB`, `1.5 GB`, `420 GB`, `12 TB`. */
+export function readableBytes(bytes: number): string {
+  const [size, unit] =
+    bytes >= 1024 * GIGABYTE
+      ? [bytes / (1024 * GIGABYTE), "TB"]
+      : bytes >= GIGABYTE
+        ? [bytes / GIGABYTE, "GB"]
+        : [bytes / 2 ** 20, "MB"];
+  const shown = size >= 10 ? Math.ceil(size).toString() : (Math.ceil(size * 10) / 10).toString();
+  return `${shown} ${unit}`;
+}
+
+const NUMBER_OVERFLOW =
+  "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
+
+/**
+ * The place an error names, `[line:column]` counted from 1, as a place in
+ * the statement: the column counts characters, a tab as far as the next
+ * multiple of eight.
+ */
+export function placeIn(text: string, message: string): DatabasePosition | undefined {
+  const named = /\bat \[(\d+):(\d+)\]/.exec(message);
+  if (named === null) return undefined;
+  const [line, column] = [Number(named[1]), Number(named[2])];
+  const lines = text.split("\n");
+  const target = lines[line - 1];
+  if (target === undefined) return undefined;
+  let at = 1;
+  for (const before of lines.slice(0, line - 1)) at += [...before].length + 1;
+  let shown = 1;
+  for (const char of target) {
+    if (shown >= column) break;
+    shown = char === "\t" ? (Math.floor((shown - 1) / 8) + 1) * 8 + 1 : shown + 1;
+    at += 1;
+  }
+  return { at, unit: "character" };
+}
+
+/** The last part of a table's name as BigQuery writes it (`shop.sales.orders`, `shop:sales.orders`). */
+const shortName = (name: string): string => name.split(/[.:]/).slice(-2).join(".");
+
+/** A table that is read only with a filter on what it is kept in parts by. */
+function partitionFilter(message: string): string | undefined {
+  const named =
+    /Cannot query over table '([^']+)' without a filter(?: over column\(s\) (.+?))? that can be used for partition elimination/.exec(
+      message,
+    );
+  if (named === null) return undefined;
+  const columns = [...(named[2] ?? "").matchAll(/'([^']+)'/g)].map((match) => `“${match[1]}”`);
+  const which = columns.length === 0 ? "the column it is kept in parts by" : columns.join(" or ");
+  return `The table “${shortName(named[1] ?? "")}” is read only with a filter on ${which}, so that BigQuery does not read all of it. Add a filter on ${which}, such as the last 30 days.`;
+}
+
+/** What every error made of a refusal says of it apart: its text without secrets, and its reason. */
+const optionsOf = (error: ServiceError, context: FailureContext) => ({
+  secrets: context.secrets,
+  code: error.reason || error.status || undefined,
+  bytes: error.bytes,
+});
+
+/** A statement BigQuery refused or failed. */
+export const statementFailure = (error: ServiceError, context: FailureContext): NoviError =>
+  knownFailure(error, context) ??
+  queryFailed(error.message, {
+    ...optionsOf(error, context),
+    position: context.text === undefined ? undefined : placeIn(context.text, error.message),
+  });
+
+/** A request of Novi's own that BigQuery refused: testing the connection, or listing its tables. */
+export function sourceFailure(error: ServiceError, context: FailureContext): NoviError {
+  const known = knownFailure(error, context);
+  if (known === undefined) {
+    return unavailable(`BigQuery refused this: ${error.message}`, context.secrets, error.bytes);
+  }
+  return new NoviError("datasource-unavailable", known.message, { details: known.details });
+}
+
+/** A refusal whose reason Novi knows, in words that say what to do. */
+function knownFailure(error: ServiceError, context: FailureContext): NoviError | undefined {
+  const { message, reason } = error;
+  const options = optionsOf(error, context);
+  const details = databaseDetails(message, options);
+  const failed = (code: "query-failed" | "forbidden", words: string) =>
+    new NoviError(code, words, { details });
+  if (isBusy(error)) {
+    return unavailable(
+      "BigQuery is taking no more requests from this service account at the moment. Try again shortly.",
+    );
+  }
+  // The job's own time limit, whichever reason it is given.
+  if (/\bJob timed out\b/i.test(message)) return stoppedError("timeout");
+  switch (reason) {
+    case "accessDenied":
+      if (/bigquery\.jobs\.create/.test(message)) {
+        return failed(
+          "forbidden",
+          `The service account may not run queries in the project “${context.project}”. Grant it the role BigQuery Job User on that project.`,
+        );
+      }
+      return failed(
+        "forbidden",
+        "The service account may not read this. Grant it the role BigQuery Data Viewer on the dataset, and access to any column or row BigQuery protects.",
+      );
+    case "bytesBilledLimitExceeded": {
+      const needed = /(\d{6,}) or higher required/.exec(message)?.[1];
+      const reads = needed === undefined ? "" : ` It would read ${readableBytes(Number(needed))}.`;
+      return resourcesExhausted(
+        `This question reads more data than the ${readableBytes(context.mostBilled)} one statement may read here.${reads} BigQuery did not run it, and bills nothing for it. Filter it on a column its tables are kept in parts by, read fewer columns, or ask an administrator to raise the limit.`,
+        message,
+        options,
+      );
+    }
+    case "resourcesExceeded":
+    case "billingTierLimitExceeded":
+      return resourcesExhausted(
+        "BigQuery ran out of the memory or work it gives one statement. Narrow the question with filters, or group it into fewer rows. Medians and percentiles hold every value of a group at once.",
+        message,
+        options,
+      );
+    case "responseTooLarge":
+      return resourcesExhausted(
+        "A row of this result is larger than BigQuery sends. Leave out its largest columns.",
+        message,
+        options,
+      );
+    case "quotaExceeded":
+    case "apiLimitExceeded":
+      return failed(
+        "query-failed",
+        `The project “${context.project}” has used up a quota of BigQuery's, perhaps the data it may read in a day. Try again later, or ask an administrator to look at the project's quotas.`,
+      );
+    case "billingNotEnabled":
+      return unavailable(
+        `Billing is not set up on the project “${context.project}”, which BigQuery needs to run this. Turn it on in Google Cloud, or choose another project to bill.`,
+      );
+    case "termsOfServiceNotAccepted":
+      return unavailable(
+        `Nobody has accepted Google Cloud's terms for the project “${context.project}”. Open the project in Google Cloud once, and accept them.`,
+      );
+    case "policyViolation":
+      return failed(
+        "forbidden",
+        "A rule of the organization that owns this data keeps it from being read from here. Ask its administrator to allow this server or the service account.",
+      );
+    case "notFound":
+      if (
+        /Not found: Project|\bproject\b/i.test(message) &&
+        !/\b(?:Dataset|Table)\b/.test(message)
+      ) {
+        return unavailable(
+          `BigQuery finds no project “${context.project}”, or the service account may not see it. Check the project's id.`,
+        );
+      }
+      return failed(
+        "query-failed",
+        "BigQuery does not find a table or a dataset this question reads. It may have been renamed or removed, or its dataset may be kept in another location than the others this question reads.",
+      );
+    case "stopped":
+      // By someone at BigQuery: a run Novi stops ends with Novi's own words.
+      return new EngineInterrupted();
+    case "timeout":
+      return stoppedError("timeout");
+    default:
+      break;
+  }
+  if (error.status === 401) {
+    return unavailable(
+      "BigQuery no longer takes the service account's sign-in. Check that the account and its key are still there, or make a new key.",
+    );
+  }
+  if (error.status >= 500 || reason === "backendError" || reason === "internalError") {
+    return unavailable("BigQuery could not answer just now. Try again in a moment.");
+  }
+  const filter = partitionFilter(message);
+  if (filter !== undefined) return failed("query-failed", filter);
+  if (/\boverflow\b|\bout of range\b|bad int64 value/i.test(message)) {
+    return failed("query-failed", NUMBER_OVERFLOW);
+  }
+  return undefined;
+}

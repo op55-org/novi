@@ -1,4 +1,5 @@
 import type { ConformanceDescriptor } from "../support/conformance.ts";
+import { BIGQUERY } from "./bigquery.ts";
 import { CLICKHOUSE } from "./clickhouse.ts";
 import { DUCKDB } from "./duckdb.ts";
 import { EXAMPLE } from "./example.ts";
@@ -22,6 +23,7 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
   MYSQL,
   REDSHIFT,
   INFLUXDB,
+  BIGQUERY,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

@@ -227,7 +227,7 @@ What each engine's driver holds uncounted, for each statement running:
 | PostgreSQL, Redshift | Waits at the server: the driver reads a row's header and stops reading until it has room | A socket's read, 64 kB |
 | MySQL, MariaDB | Waits at the server, the same way, by its packet's header | A socket's read, 64 kB; a row whose size once parsed passes its packet's (text with many characters to escape) is given room at once or dropped |
 | SQLite, DuckDB, synced sources, the combining step | Stays in the engine's own process while its room is asked for | The message a batch arrives in, while it is read: a batch (4 MB), or one row larger than that, held about twice more beside its rows for that moment (a row of 32 MB took 100 MB of the server's resident memory as it arrived, measured on macOS). What the engine itself holds is in [its own process](#engine-hosts) |
-| ClickHouse, InfluxDB 3 | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
+| ClickHouse, InfluxDB 3, BigQuery | Waits at the server: the response is read on only with room for another piece | A socket's read and the stream's buffer, about 128 kB |
 
 Of a message that is not a row (an error, a notice), every engine's
 driver keeps the first 16 kB, however long the engine made it.
@@ -480,6 +480,9 @@ or choose "Encrypted, certificate not checked". When the server accepts
 no encryption at all, the ways on are to turn TLS on at the server, or
 to choose "Off".
 
+BigQuery has no such setting: its connections are always encrypted, and
+Google's certificate is always verified.
+
 ### Stopping queries
 
 A question that is cancelled, or reaches its time limit, ends at once for
@@ -492,6 +495,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
+| BigQuery | `jobs.cancel` with the job's name, then the job until it says it is done, on connections kept for stopping, besides "Connections at most". |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
@@ -529,6 +533,7 @@ used for matching.
 | SQLite | A BINARY index, for example `CREATE INDEX accounts_code ON accounts(code COLLATE BINARY)`. |
 | ClickHouse and InfluxDB | These joins have no equivalent single-row B-tree lookup. Limit the input where possible. |
 | Redshift | Text links are unavailable. Use an exact whole-number key. |
+| BigQuery | There are no indexes for this. Cluster the target table by the key, so that a lookup reads, and is billed for, less of it. |
 
 ### SQLite
 
@@ -934,6 +939,162 @@ a cluster shows:
 - a median refused beside an approximate distinct count, as beside an
   exact one;
 - external tables of the current database only.
+
+### Google BigQuery
+
+Written from Google's documentation and not yet tested against BigQuery.
+Novi speaks its REST API as a service account, by the account's key.
+
+| Setting | Default | Means |
+| --- | --- | --- |
+| Service account key (JSON) | | The whole JSON file Google gives when a key is made (below), pasted. Novi keeps it encrypted and never shows it again. It is read from this form only, never from a file or the environment. |
+| Project to run and bill in | The key's own project | The project Novi's queries run in, and that pays for them. |
+| Most one statement may read (GB) | 100 | A statement that would be billed for more is refused by BigQuery before it runs, and costs nothing. A gigabyte is 2^30 bytes. |
+| Other projects to read (advanced) | | Projects whose datasets are listed beside the first one's, one a line (`bigquery-public-data`). Their datasets are shown as `project.dataset`. |
+| Dataset of tables named without one (advanced) | | Where a question in SQL finds `orders` when it does not say `sales.orders`. A dataset, or `project.dataset`. |
+| Location (advanced) | Chosen by BigQuery | Where statements run: `EU`, `US`, or a region such as `europe-west3`. BigQuery otherwise runs each where its tables are kept. With one set, only the datasets kept there are listed. |
+| API host (advanced) | `bigquery.googleapis.com` | Another of Google's: a region's (`bigquery.europe-west3.rep.googleapis.com`), so that queries are answered within it, or a private endpoint's. Only hosts under `googleapis.com` are taken, since the account's token goes there. |
+| Connections at most (advanced) | 5 | How many statements each Novi server runs on BigQuery at once. |
+
+**An account that can only read.** In the project that pays, with the
+[Google Cloud CLI](https://cloud.google.com/sdk/gcloud), for a project
+`my-project` and a dataset `sales`:
+
+```sh
+gcloud services enable bigquery.googleapis.com --project my-project
+gcloud iam service-accounts create novi-reader --project my-project
+
+# May run queries in the project, which bills it.
+gcloud projects add-iam-policy-binding my-project \
+  --member serviceAccount:novi-reader@my-project.iam.gserviceaccount.com \
+  --role roles/bigquery.jobUser --condition None
+
+# The file to paste into the form. Delete it afterwards.
+gcloud iam service-accounts keys create novi-key.json \
+  --iam-account novi-reader@my-project.iam.gserviceaccount.com
+```
+
+Then let it read each dataset, in BigQuery's own SQL:
+
+```sql
+GRANT `roles/bigquery.dataViewer`
+ON SCHEMA `my-project`.sales
+TO 'serviceAccount:novi-reader@my-project.iam.gserviceaccount.com';
+```
+
+- BigQuery Data Viewer on a dataset covers its tables and views, and those
+  made later. A view reads its tables with its reader's rights, unless it is
+  an [authorized view](https://cloud.google.com/bigquery/docs/authorized-views).
+- A table with a column protected by a policy tag the account may not read
+  fails whenever a question reads that column.
+- Whatever the account may do, Novi runs its statements with a token of the
+  reading scope (`bigquery.readonly`), so BigQuery refuses one that writes. A
+  wider one (`bigquery`), which the API asks for, is used only to stop a
+  statement, to ask how far it is, and to plan one without running it.
+- An organization may forbid making keys
+  (`iam.disableServiceAccountKeyCreation`). Signing in without a key, by
+  workload identity, is not supported yet.
+
+**What Novi's server must reach**, on port 443, and what an operator who
+limits hosts adds to `NOVI_ALLOWED_HOSTS`
+([What data sources may reach](#what-data-sources-may-reach)):
+
+| Host | For |
+| --- | --- |
+| `oauth2.googleapis.com` | Signing in: exchanging the key for a token that lasts an hour. |
+| `bigquery.googleapis.com`, or the API host set above | Everything else. |
+
+Certificates are always verified. A proxy that opens encrypted connections
+has to let these two through unopened.
+
+**What a question costs.** With on-demand pricing BigQuery bills the bytes
+of the columns a statement reads, whether it returns one row or all, and at
+least 10 MB for each table. A row limit does not make a question cheaper;
+a filter on the column a table is partitioned by does, and one on its
+clustered columns may. To keep a bill small:
+
+- Lower "Most one statement may read". BigQuery judges a statement by its
+  estimate, which for a clustered table can be more than the statement would
+  read in the end, so one near the limit may be refused.
+- Set a [custom quota](https://cloud.google.com/bigquery/docs/custom-quotas)
+  on what the account may read in a day, which holds for everything it runs.
+- Profiling is off for a new BigQuery data source, since it reads every
+  column it describes ([Large data](architecture.md#large-data)).
+- Novi asks each question anew only when its own cache is out of date, and
+  BigQuery answers a text it answered in the last 24 hours from what it kept,
+  for nothing, where the tables have not changed.
+
+Testing a connection, listing tables, and finding a question's columns read
+no data and are not billed. What each run read, and what it was billed for,
+is kept with the run.
+
+**Tables that need a filter.** A table made with "Require partition filter"
+is read only with a filter on its partitioning column. Its description says
+so in Novi, with the column, and a question without the filter is told which
+to add. BigQuery applies the same to a view over such a table. A table
+partitioned by when its rows arrived has that time as the column
+`_PARTITIONTIME`, on which to filter.
+
+**What is listed.** Every table, view, materialized view, snapshot, and
+external table the account may read. A field of a record is a column named by
+its path (`device.category`); a list is one column of JSON. Left out are
+views written in legacy SQL, which GoogleSQL cannot read, and tables with no
+columns. Each table is a request of its own, eight at a time, so a project of
+many thousands of tables takes minutes to list the first time; choose the
+datasets to sync in the data source's settings. A table a day
+(`events_20240101`, `events_20240102`) is listed as that many tables: make a
+view over them (``SELECT * FROM `sales.events_*` ``) and ask that.
+
+**Times.** `TIMESTAMP` columns hold instants. `DATETIME` columns hold
+wall-clock times, read in the data source's zone; where they hold UTC, set the
+data source's zone to UTC. Both keep microseconds, and a result shows
+milliseconds.
+
+**Numbers.** `INT64`, `NUMERIC`, and `BIGNUMERIC` keep every digit. A product
+of decimals whose columns declare more than 38 places together is refused,
+since BigQuery would round it: round a factor first.
+
+**Finding Novi's statements.** Each job carries the label `novi-run` with the
+run's id: `SELECT * FROM region-us.INFORMATION_SCHEMA.JOBS WHERE EXISTS
+(SELECT 1 FROM UNNEST(labels) WHERE key = 'novi-run')`. A question that is
+cancelled has its job cancelled; the job also has a time limit of its own, a
+little above the question's ([Stopping queries](#stopping-queries)). BigQuery
+says it tries to end a job at that limit and may not always.
+
+**Checking Novi against an account.** With a key whose account may also make
+datasets (BigQuery Data Editor on the project, not `novi-reader`):
+
+```sh
+export NOVI_TEST_BIGQUERY_KEY=/path/to/key.json
+export NOVI_TEST_BIGQUERY_LOCATION=EU   # optional: US unless it says
+pnpm --filter @novi/sql test            # the compiler's suites
+pnpm --filter @novi/connectors test     # the driver's conformance suite
+```
+
+Each run works in a dataset of its own (`novi_test_<process id>`,
+`novi_conformance_<process id>`) and drops it at the end. Every statement
+reads tables of a few rows, billed at 10 MB for each table, and each is
+allowed a gigabyte at most.
+
+Google's documentation confirms what the connection relies on for signing in,
+typed parameters, paging, the limits of a statement, stopping one, and the
+errors each refusal names. Only a run on an account shows:
+
+- that a token of the reading scope runs a query (`jobs.query` lists it), and
+  is refused one that writes;
+- that `getQueryResults` answers at once with a `timeoutMs` of 0, and that
+  every timestamp arrives as whole microseconds, those within a record or a
+  list too;
+- the words of errors Novi reads: a required partition filter, a number past
+  its range, and a place in the statement;
+- what a job that failed says it read;
+- how long a cancelled job takes to be done;
+- whether the planner reads only the partitions a filter names when the filter
+  is a bound parameter, through the subqueries of custom columns, and when the
+  table is within a row policy's select;
+- weeks and moves of a time at the ends of the years BigQuery holds;
+- medians of large groups, against the 100 MB an array may hold;
+- how a `GEOGRAPHY`, an `INTERVAL`, and a `RANGE` are written.
 
 ### InfluxDB
 
