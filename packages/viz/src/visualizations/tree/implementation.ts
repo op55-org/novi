@@ -28,7 +28,7 @@ import { fromValue } from "../../click.ts";
 import { colorScale, emptyColor } from "../../colors.ts";
 import { columnNamed } from "../../columns.ts";
 import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../../contracts.ts";
-import { amountsOf, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
+import { amountsOf, compareDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf, labelOf } from "../../fields.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
 import {
@@ -246,6 +246,7 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     ).values;
     const format = value ? formatOf(fields, value.name) : undefined;
     const amountName = value ? labelOf(fields, value) : say("Rows");
+    const written = (branch: Branch) => writeDigits(branch.total, format, context.locale);
     const size = value?.name ?? ROWS;
     const data: Record<string, ColumnInput> = {
       [DEPTH]: Float64Array.from(branches, (branch) => branch.depth),
@@ -263,22 +264,20 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
             : branch.keys.map((_, level) => nameOf(branch, level)).join(" / "),
         ),
       ),
-      [AMOUNT_TEXT]: category(
-        branches.map(({ total }) => `${amountName}: ${writeDigits(total, format, context.locale)}`),
-      ),
+      [AMOUNT_TEXT]: category(branches.map((branch) => `${amountName}: ${written(branch)}`)),
     };
     levels.forEach(({ name }, level) => {
       data[name] = keyColumn(branches.map((branch) => branch.keys[level]));
     });
     const drawn = table(data, { origin: input.table });
-    const written = branches.map((branch) =>
+    const labels = branches.map((branch) =>
       small && isAll(branch) ? "" : cut(nameOf(branch), roomOf(branch)),
     );
     const some = (keep: (branch: Branch, row: number) => boolean) => {
       const rows = branches.flatMap((branch, row) => (keep(branch, row) ? [row] : []));
       const columns: Record<string, ColumnInput> = {
         [TOP]: category(rows.map((row) => branches[row]?.keys[0] ?? ALL)),
-        [NAME]: category(rows.map((row) => written[row] ?? "")),
+        [NAME]: category(rows.map((row) => labels[row] ?? "")),
       };
       for (const field of [DEPTH, PLACE, FROM_DEPTH, FROM_PLACE]) {
         const all = drawn.numbers(field);
@@ -288,7 +287,7 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     };
     const names = (leaf: boolean) =>
       text(
-        some((branch, row) => isLeaf(branch) === leaf && written[row] !== ""),
+        some((branch, row) => isLeaf(branch) === leaf && labels[row] !== ""),
         {
           id: leaf ? "names" : "group-names",
           x: { field: DEPTH, offset: leaf ? largest + 4 : -largest - 4 },
@@ -305,8 +304,29 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
           inspect: false,
         },
       );
+    // To the library a tree is points and segments at places, which say
+    // nothing to someone who cannot see it: the groups and amounts do.
+    const outer = branches.filter((branch) => branch.keys.length === 1);
+    const largestOuter = [...outer]
+      .sort((a, b) => compareDigits(b.total, a.total))
+      .slice(0, MOST_DESCRIBED);
+    const groupsSaid = say(
+      outer.length > MOST_DESCRIBED
+        ? "{measure} by {grouping}, the {limit} largest: {groups}."
+        : "{measure} by {grouping}: {groups}.",
+      {
+        measure: amountName,
+        grouping: outermost === undefined ? "" : labelOf(fields, outermost),
+        limit: MOST_DESCRIBED,
+        groups: largestOuter.map((branch) => `${nameOf(branch)} ${written(branch)}`).join(", "),
+      },
+    );
+    const base = baseOptions(input, settings);
     const options: ChartConfig = {
-      ...baseOptions(input, settings),
+      ...base,
+      ...(outer.length > 0
+        ? { description: [base.description, groupsSaid].filter(Boolean).join(" ") }
+        : {}),
       fields: [
         ...fields,
         {
@@ -405,6 +425,9 @@ const AMOUNT_TEXT = `${MARK}amount text`;
 
 /** The key of the group that holds every outermost one, among their colors. */
 const ALL = `${MARK}all`;
+
+/** The most outermost groups the description says, with their amounts: a sentence's worth. */
+const MOST_DESCRIBED = 10;
 
 const NAME_SIZE = 11;
 /** Pixels between a name and the edge of its room, a point's radius among them. */

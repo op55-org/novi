@@ -129,6 +129,23 @@ describe("a tree's groups", () => {
     expect(clicked(drawing, SHOPS, at(drawing, "Total"))).toEqual([]);
   });
 
+  it("are said with their amounts to someone who cannot see them, the outermost ones", async () => {
+    const { drawing } = await chart(SHOPS, { description: "Sales so far." });
+    expect(drawing.options.description).toBe(
+      "Sales so far. Sales by Region: North 15.5, South 4, (empty) 1.",
+    );
+    const many = await chart(
+      sales(Array.from({ length: 12 }, (_, row) => [`Region ${row}`, "Oslo", "Harbor", row + 1])),
+      { path: ["region", "city"] },
+    );
+    expect(many.drawing.options.description).toBe(
+      `Sales by Region, the 10 largest: ${Array.from(
+        { length: 10 },
+        (_, at) => `Region ${11 - at} ${12 - at}`,
+      ).join(", ")}.`,
+    );
+  });
+
   it("have no group of all around a single outermost one", async () => {
     const { drawing } = await chart(
       sales([

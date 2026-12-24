@@ -5254,6 +5254,9 @@ fifty things at most.
   letters would be left; the tooltip writes each whole, with the names that
   lead to it. In a small card the outermost groups' names come first, and
   the point of all has none.
+- Its description, for someone who cannot see it, says the ten largest
+  outermost groups with their amounts, before Herceg's words on points and
+  segments.
 - A click on a group stands for the values that lead to it; on the point
   of all, for nothing.
 - It is offered under a treemap for groupings one inside the other, and

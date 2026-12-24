@@ -91,6 +91,7 @@
           },
           "options": {
             "animation": false,
+            "description": "Sum of Total by Product → Category: Outdoor 257,522.79, Toys 196,004.19, Garden 186,912.87, Kitchen 168,032.93, Books 107,371.88.",
             "fields": [
               { "label": "Product → Category", "match": "product__category" },
               {
@@ -458,6 +459,7 @@
           },
           "options": {
             "animation": false,
+            "description": "Sum of Total by Product → Category: Outdoor 257,522.79, Toys 196,004.19, Garden 186,912.87, Kitchen 168,032.93, Books 107,371.88.",
             "fields": [
               { "label": "Product → Category", "match": "product__category" },
               {
@@ -825,6 +827,7 @@
           },
           "options": {
             "animation": false,
+            "description": "Sum of Total by Product → Category: Outdoor 257,522.79, Toys 196,004.19, Garden 186,912.87, Kitchen 168,032.93, Books 107,371.88.",
             "fields": [
               { "label": "Product → Category", "match": "product__category" },
               {
@@ -1109,6 +1112,7 @@
           },
           "options": {
             "animation": false,
+            "description": "Sum of Total by Product → Category: Outdoor 257,522.79, Toys 196,004.19, Garden 186,912.87, Kitchen 168,032.93, Books 107,371.88.",
             "fields": [
               { "label": "Product → Category", "match": "product__category" },
               {
@@ -1476,6 +1480,7 @@
           },
           "options": {
             "animation": false,
+            "description": "Sum of Total by Product → Category: Outdoor 257,522.79, Toys 196,004.19, Garden 186,912.87, Kitchen 168,032.93, Books 107,371.88.",
             "fields": [
               { "label": "Product → Category", "match": "product__category" },
               {
