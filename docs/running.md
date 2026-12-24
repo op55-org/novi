@@ -797,6 +797,9 @@ GRANT SELECT ON SCHEMA::sales TO novi_reader;
   anything but a `SELECT`, and rolls back every statement it runs.
 - Novi lists the tables and views the account may read. A synonym, and a
   table of another database, are not listed; a view over one is.
+- A hand-written question reads whatever the login may read: tables of
+  another database (`archive.dbo.orders`) and of a linked server too. Give
+  Novi a login of its own, with a user in this database alone.
 - A column encrypted with Always Encrypted is shown as binary: Novi holds
   no keys.
 
