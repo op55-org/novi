@@ -1,0 +1,218 @@
+import { snowflake, type SqlParam } from "../../src/index.ts";
+import { OWN_SCHEMA, qualified, quote, UUIDS } from "./common.ts";
+import {
+  decimal,
+  type Engine,
+  type EngineDescriptor,
+  FLOAT64,
+  float,
+  isLacking,
+  type NumberType,
+} from "./descriptor.ts";
+import { DUCKDB } from "./duckdb.ts";
+import { snowflakeAccount } from "./snowflake-account.ts";
+import { onDuckdb, STAND_INS, typeOnDuckdb } from "./snowflake-stand-ins.ts";
+
+/** What tables are made with: a statement, its values, and its rows as the driver hands them over. */
+interface Session {
+  query(text: string, params: readonly SqlParam[]): Promise<unknown[][]>;
+  names(text: string, params?: readonly SqlParam[]): Promise<string[]>;
+  /** A type as `CREATE TABLE` and a cast write it here. */
+  type(name: string): string;
+  close(): Promise<void>;
+}
+
+/** Why Snowflake's cases run on DuckDB, where no account is named. */
+const STAND_IN =
+  "Snowflake runs on DuckDB with stand-ins for its functions: its results check the dialect's logic, not Snowflake. Set NOVI_TEST_SNOWFLAKE_URL to run on an account.";
+
+/** Snowflake on DuckDB: the stand-ins created, and each statement rewritten where DuckDB cannot parse it. */
+async function standIn(): Promise<Session> {
+  const [instance] = DUCKDB.instances;
+  const engine = await instance?.open();
+  if (engine === undefined || isLacking(engine)) throw new Error("DuckDB is embedded.");
+  for (const macro of STAND_INS) await engine.raw(macro, []);
+  return {
+    query: (text, params) => engine.raw(onDuckdb(text), params),
+    names: (text, params) => engine.names(onDuckdb(text), params),
+    type: typeOnDuckdb,
+    close: () => engine.close(),
+  };
+}
+
+/** A value of the API as the driver reads it: times by their seconds since 1970, a day by its count. */
+function read(cell: string | null, type: string): unknown {
+  if (cell === null) return null;
+  switch (type) {
+    case "DATE":
+      return new Date(Number(cell) * 86_400_000).toISOString().slice(0, 10);
+    case "TIMESTAMP_LTZ":
+    case "TIMESTAMP_TZ":
+      return Math.floor(Number((cell.split(" ")[0] as string).slice(0, -6)) * 1000);
+    case "TIMESTAMP_NTZ":
+      return new Date(Math.floor(Number(cell.slice(0, -6)) * 1000)).toISOString().slice(0, 23);
+    default:
+      return cell;
+  }
+}
+
+/** A real account, with every parameter of the dialect, as the driver runs it. */
+function account(address: string): Session {
+  const real = snowflakeAccount(address, snowflake.session.settings ?? {});
+  return {
+    async query(text, params) {
+      const { types, rows } = await real.run(text, params);
+      return rows.map((row) => row.map((cell, index) => read(cell, types[index]?.type ?? "")));
+    },
+    names: async (text, params = []) => (await real.run(text, params)).names,
+    type: (name) => name,
+    async close() {},
+  };
+}
+
+/** The types each table was made with, which the driver reports as the catalog names them. */
+const declared = new Map<string, [string, string][]>();
+
+/**
+ * Snowflake, in a schema of this process's own that is dropped when it
+ * closes: an account when `NOVI_TEST_SNOWFLAKE_URL` names one
+ * (`snowflake-account.ts`), DuckDB with stand-ins otherwise.
+ */
+async function open(): Promise<Engine> {
+  const address = process.env.NOVI_TEST_SNOWFLAKE_URL ?? "";
+  const session = address === "" ? await standIn() : account(address);
+  const schema = quote(OWN_SCHEMA);
+  const clear = () => session.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`, []);
+  await clear();
+  await session.query(`CREATE SCHEMA ${schema}`, []);
+  return {
+    id: "snowflake",
+    name: "snowflake",
+    dialect: snowflake,
+    descriptor: SNOWFLAKE,
+    standIn: address === "" ? STAND_IN : undefined,
+    inProcess: address === "",
+    async create(table, columns, rows) {
+      const name = qualified(OWN_SCHEMA, table);
+      declared.set(table, [...columns]);
+      await session.query(
+        `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${session.type(t)}`).join(", ")})`,
+        [],
+      );
+      const values = columns
+        .map(([, type]) => `CAST(? AS ${session.type(type.split(" COLLATE ")[0] as string)})`)
+        .join(", ");
+      for (const row of rows) {
+        // A SELECT, since VALUES takes no function of a bound value.
+        await session.query(`INSERT INTO ${name} SELECT ${values}`, row);
+      }
+    },
+    names: session.names,
+    raw: (text, params) => session.query(text, params),
+    async close() {
+      await clear();
+      await session.close();
+    },
+  };
+}
+
+/** Whole numbers of `digits` digits. */
+const whole = (digits: number): NumberType => ({
+  sql: `NUMBER(${digits},0)`,
+  kind: "int",
+  min: `-${"9".repeat(digits)}`,
+  max: "9".repeat(digits),
+  wide: digits > 18,
+});
+
+/** Why Snowflake's dialect offers no variance or standard deviation. */
+const SNOWFLAKE_SPREAD =
+  "Snowflake's VAR_SAMP and STDDEV_SAMP promise no numerically stable computation, and a stable one cannot be written in one aggregate";
+
+const NO_KEYS =
+  "Snowflake keeps no index of a standard table and enforces no key: it skips micro-partitions by the ranges they hold";
+
+export const SNOWFLAKE: EngineDescriptor = {
+  id: "snowflake",
+  dialect: snowflake,
+  languages: [snowflake],
+  schema: OWN_SCHEMA,
+  instances: [{ name: "snowflake", open }],
+  keys: {
+    catalog: async (_engine, table) => declared.get(table) ?? [],
+    spellings: [
+      ["integer", "integer", "NUMBER(10,0)", "NUMBER(38, 0)"],
+      ["decimal", null, "DECFLOAT(38)"],
+      ["string", "text", "VARCHAR(16777216)", "VARCHAR(20)"],
+      ["string", null, "VARCHAR COLLATE 'en-ci'", "VARCHAR(20) COLLATE 'de'", "INTERVAL DAY TO SECOND"],
+      ["datetime", "TIMESTAMP_NTZ(9)", "TIMESTAMP_NTZ(3)", "TIMESTAMP_NTZ"],
+      ["datetime", "TIMESTAMP_LTZ(9)", "TIMESTAMP_TZ(9)", "TIMESTAMP_LTZ(3)"],
+      ["json", null, "VARIANT", "OBJECT", "ARRAY"],
+      ["binary", null, "BINARY(8388608)"],
+      ["time", null, "TIME(9)"],
+    ],
+    numbers: "whole",
+    text: (a, b) => `${a} = ${b}`,
+  },
+  types: {
+    integer: "NUMBER(38,0)",
+    bigint: "NUMBER(38,0)",
+    double: "FLOAT",
+    text: "VARCHAR",
+    shortText: "VARCHAR",
+    tag: "VARCHAR",
+    boolean: "BOOLEAN",
+    date: "DATE",
+    wideDate: "DATE",
+    instant: "TIMESTAMP_LTZ(9)",
+    commonInstant: "TIMESTAMP_LTZ(9)",
+    local: "TIMESTAMP_NTZ(9)",
+    wideInstant: "TIMESTAMP_LTZ(9)",
+  },
+  asDouble: (v) => `CAST(${v} AS FLOAT)`,
+  nullable: (type) => type,
+  asText: (c) => `CAST(${c} AS VARCHAR)`,
+  decimals: { type: (p, s) => `NUMBER(${p},${s})`, most: 38, places: 37 },
+  numberTypes: [
+    whole(4),
+    whole(38),
+    decimal("NUMBER(4,1)", 4, 1),
+    decimal("NUMBER(38,10)", 38, 10),
+    float("FLOAT", FLOAT64),
+  ],
+  nonFinite: {
+    infinity: "CAST('inf' AS FLOAT)",
+    negativeInfinity: "CAST('-inf' AS FLOAT)",
+    nan: "CAST('NaN' AS FLOAT)",
+  },
+  sequence: (from, to) => ({
+    from: `(SELECT ${from} - 1 + ROW_NUMBER() OVER (ORDER BY SEQ8()) AS n FROM TABLE(GENERATOR(ROWCOUNT => ${to - from + 1}))) AS seq`,
+    n: "n",
+  }),
+  textTypes: [{ name: "uid", type: "UUID", values: UUIDS, foreign: ["nope"], stored: false }],
+  flagTypes: { lacking: "Snowflake keeps true and false in BOOLEAN, which holds nothing else" },
+  fineInstant: { type: "TIMESTAMP_LTZ(9)", storage: "instant", value: (iso) => iso },
+  fineLocal: { type: "TIMESTAMP_NTZ(9)", storage: "local", value: (iso) => iso },
+  times: {
+    instant: (s) => `TO_TIMESTAMP_LTZ(CAST(${s} AS NUMBER(38, 0)), 0)`,
+    local: (s) => `TO_TIMESTAMP_NTZ(CAST(${s} AS NUMBER(38, 0)), 0)`,
+    date: (d) => `DATEADD('day', ${d}, TO_DATE('1970-01-01', 'YYYY-MM-DD'))`,
+    read: (c) => c,
+    add: (c, days, hours) => `DATEADD('hour', ${hours}, DATEADD('day', ${days}, ${c}))`,
+  },
+  rangeIndex: { lacking: NO_KEYS },
+  orderedTable: { lacking: NO_KEYS },
+  plan: { lacking: "Snowflake's plan is read on an account; the stand-in's is DuckDB's own" },
+  differences: {
+    roundsShown: {
+      significant: 15,
+      why: "Snowflake says a double may not round as expected, so the dialect rounds its 15 significant digits",
+    },
+    quantileStep: {
+      rule: "weighted",
+      why: "DuckDB, which stands in, steps between two values as a · (1 - f) + b · f; Snowflake does not document its step",
+    },
+    widerWhole: "Snowflake computes whole numbers in 38 digits",
+    lacks: { variance: SNOWFLAKE_SPREAD, stddev: SNOWFLAKE_SPREAD },
+  },
+};

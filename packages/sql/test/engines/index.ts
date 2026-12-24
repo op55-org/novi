@@ -7,6 +7,7 @@ import { MARIADB } from "./mariadb.ts";
 import { MYSQL } from "./mysql.ts";
 import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
+import { SNOWFLAKE } from "./snowflake.ts";
 import { SQLITE } from "./sqlite.ts";
 
 /**
@@ -23,6 +24,7 @@ export const REGISTERED: readonly EngineDescriptor[] = [
   MARIADB,
   MYSQL,
   INFLUXDB,
+  SNOWFLAKE,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */

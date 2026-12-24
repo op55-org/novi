@@ -9,4 +9,5 @@ export { mariadb } from "./mariadb.ts";
 export { mysql } from "./mysql.ts";
 export { postgres } from "./postgres.ts";
 export { redshift } from "./redshift.ts";
+export { snowflake } from "./snowflake.ts";
 export { sqlite } from "./sqlite.ts";

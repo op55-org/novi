@@ -1,0 +1,472 @@
+import type { ColumnInfo, Expr, Stage } from "@novi/core";
+import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
+import { lex, resolve } from "@novi/query";
+import { describe, expect, it } from "vitest";
+import { compile, snowflake, tryCompile } from "../src/index.ts";
+import { SNOWFLAKE } from "./engines/snowflake.ts";
+import { forEachEngine } from "./engines.ts";
+import { DATASOURCE, relations, schemaOf, tableQuery } from "./fixtures.ts";
+import { expectBinding } from "./harness.ts";
+
+/**
+ * What must hold in Snowflake statements themselves, beyond what the suites
+ * every engine runs check on DuckDB with stand-ins: Snowflake's types for
+ * bound values, ranges on stored times, exact products, and nothing whose
+ * meaning a parameter of the session decides.
+ */
+
+const NY = "America/New_York";
+
+const compiled = (table: string, stage: Stage, zone = NY, tables = relations("snowflake")) =>
+  compile(resolve(tableQuery("snowflake", table, stage), metadataFrom(tables)), snowflake, {
+    reportTimeZone: zone,
+    sourceTimeZone: zone,
+    weekStart: 1,
+  }).request;
+
+const whereOf = (table: string, filter: Expr, tables = relations("snowflake")) => {
+  const request = compiled(table, { filters: [filter], fields: [col("id")] }, NY, tables);
+  const where = request.text.split("\n").find((line) => line.startsWith("WHERE ")) ?? "";
+  return { where, params: request.params };
+};
+
+/** The fixture tables with some columns of `table` as given. */
+const altered = (table: string, columns: Record<string, Partial<ColumnInfo>>) =>
+  relations("snowflake").map((each) =>
+    each.name !== table
+      ? each
+      : {
+          ...each,
+          columns: each.columns.map((column) => ({ ...column, ...columns[column.name] })),
+        },
+  );
+
+const range = (column: string, bound: string) =>
+  `WHERE ((t0."${column}" >= ${bound}) AND (t0."${column}" < ${bound}))`;
+
+describe("Snowflake statements", () => {
+  it("bind every value as a Snowflake type that holds it, in order", () => {
+    const request = compiled("orders", {
+      filters: [
+        call("=", [col("status"), lit("paid'); DROP TABLE orders; --")]),
+        call(">", [col("total"), lit(10.5)]),
+        call(">", [col("total"), lit(1e300)]),
+        call(">=", [col("created_at"), lit("2026-01-15T10:00:00Z", "datetime")]),
+        call("in", [col("quantity"), lit(1), lit(2)]),
+      ],
+      fields: [col("id")],
+    });
+    expect(request.text).not.toContain("DROP TABLE");
+    expect(request.text).toContain("CAST(? AS VARCHAR)");
+    expect(request.text).toContain("CAST(? AS NUMBER(3, 1))");
+    expect(request.text).toContain("CAST(? AS FLOAT)");
+    expect(request.text).toContain("TO_TIMESTAMP_LTZ(?, 'YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM')");
+    expect(request.text).toContain("CAST(? AS NUMBER(38, 0)), CAST(? AS NUMBER(38, 0))");
+    expect(request.params).toEqual([
+      "paid'); DROP TABLE orders; --",
+      "10.5",
+      1e300,
+      "2026-01-15 10:00:00.000 +00:00",
+      1,
+      2,
+    ]);
+  });
+
+  it("keep filters ranges of the stored column: a period, a day, and a clicked month bar", () => {
+    const period = (at: Expr) =>
+      call("time-range", [at, lit("2026-01-01", "date"), lit("2026-01-31", "date")]);
+    const day = (at: Expr) => call("=", [at, lit("2026-01-15", "date")]);
+    const bar = (at: Expr) =>
+      call("=", [
+        call("time-bucket", [at], { unit: "month" }),
+        lit("2026-01-01T05:00:00Z", "datetime"),
+      ]);
+    const cases: { table: string; column: string; bound: string; bounds: unknown[][] }[] = [
+      {
+        table: "orders",
+        column: "created_at",
+        bound: "TO_TIMESTAMP_LTZ(?, 'YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM')",
+        bounds: [
+          ["2026-01-01 05:00:00.000 +00:00", "2026-01-31 05:00:00.000 +00:00"],
+          ["2026-01-15 05:00:00.000 +00:00", "2026-01-16 05:00:00.000 +00:00"],
+          ["2026-01-01 05:00:00.000 +00:00", "2026-02-01 05:00:00.000 +00:00"],
+        ],
+      },
+      {
+        table: "events",
+        column: "at_local",
+        bound: "TO_TIMESTAMP_NTZ(?, 'YYYY-MM-DD HH24:MI:SS.FF3')",
+        bounds: [
+          ["2026-01-01 00:00:00.000", "2026-01-31 00:00:00.000"],
+          ["2026-01-15 00:00:00.000", "2026-01-16 00:00:00.000"],
+          ["2026-01-01 00:00:00.000", "2026-02-01 00:00:00.000"],
+        ],
+      },
+      {
+        table: "events",
+        column: "at_ms",
+        bound: "CAST(? AS NUMBER(38, 0))",
+        bounds: [
+          [1767243600000, 1769835600000],
+          [1768453200000, 1768539600000],
+          [1767243600000, 1769922000000],
+        ],
+      },
+      {
+        table: "events",
+        column: "day",
+        bound: "TO_DATE(?, 'YYYY-MM-DD')",
+        bounds: [["2026-01-01", "2026-01-31"], ["2026-01-15"], ["2026-01-01", "2026-02-01"]],
+      },
+    ];
+    for (const { table, column, bound, bounds } of cases) {
+      [period, day, bar].forEach((filter, index) => {
+        const expected = bounds[index] as unknown[];
+        const where =
+          expected.length === 1 ? `WHERE (t0."${column}" = ${bound})` : range(column, bound);
+        expect({ column, index, ...whereOf(table, filter(col(column))) }).toEqual({
+          column,
+          index,
+          where,
+          params: expected,
+        });
+      });
+    }
+  });
+
+  it("compare a TIMESTAMP_NTZ holding UTC readings with readings, so it is compared as stored", () => {
+    const { where, params } = whereOf(
+      "events",
+      call("time-range", [col("at_local"), lit("2026-01-01", "date"), lit("2026-01-31", "date")]),
+      altered("events", { at_local: { temporalStorage: "instant" } }),
+    );
+    expect(where).toBe(range("at_local", "TO_TIMESTAMP_NTZ(?, 'YYYY-MM-DD HH24:MI:SS.FF3')"));
+    expect(params).toEqual(["2026-01-01 05:00:00.000", "2026-01-31 05:00:00.000"]);
+  });
+
+  it("compare a time kept to the millisecond with one bound value, and a finer one with a range", () => {
+    const at = call("=", [col("at_local"), lit("2026-01-15T10:00:00.250", "datetime")]);
+    const as = (databaseType: string) =>
+      whereOf("events", at, altered("events", { at_local: { databaseType } })).params;
+    expect(as("TIMESTAMP_NTZ(3)")).toHaveLength(1);
+    expect(as("TIMESTAMP_NTZ(9)")).toEqual(["2026-01-15 10:00:00.250", "2026-01-15 10:00:00.251"]);
+  });
+
+  it("read a stored instant as one type, whichever Snowflake keeps it in", () => {
+    const { text } = compiled("orders", { fields: [col("created_at")] });
+    expect(text).toContain('CAST(t0."created_at" AS TIMESTAMP_LTZ) AS c0');
+  });
+
+  it("read ISO text without a conversion that could fail, converting from UTC only", () => {
+    const { where } = whereOf("events", call("=", [col("at_text"), lit("2026-01-15", "date")]));
+    expect(where).toContain("CONVERT_TIMEZONE('UTC', CAST(?");
+    expect(where).not.toMatch(/CONVERT_TIMEZONE\(CAST/);
+    expect(where).toContain("TRY_TO_TIMESTAMP_NTZ(");
+    expect(where).not.toMatch(/[^_]TO_TIMESTAMP_NTZ\(LEFT/);
+  });
+
+  it("use nothing a parameter of the session gives a meaning, and nothing Snowflake lacks", () => {
+    const text = (fn: string, args: Expr[], options?: Record<string, unknown>) =>
+      call(fn, args, options as never);
+    const request = compiled("events", {
+      custom: [
+        { name: "a", expr: text("substring", [col("label"), lit(2), lit(3)]) },
+        { name: "b", expr: text("log", [col("amount")]) },
+        { name: "c", expr: text("concat", [col("label"), col("at_local"), col("day")]) },
+        { name: "d", expr: text("round", [col("amount"), lit(1)]) },
+        { name: "e", expr: text("to-number", [col("label")]) },
+        { name: "g", expr: text("upper", [col("label")]) },
+        { name: "h", expr: text("to-text", [col("at_text")]) },
+        { name: "i", expr: text("not", [text("=", [col("label"), lit("x")])]) },
+      ],
+      breakouts: [
+        { name: "week", expr: text("time-bucket", [col("at_local")], { unit: "week" }) },
+        { name: "part", expr: text("time-part", [col("at_text")], { part: "day-of-week" }) },
+        { name: "weeks", expr: text("time-part", [col("day")], { part: "week-of-year" }) },
+        { name: "shown", expr: { type: "custom", name: "c" } },
+        { name: "written", expr: { type: "custom", name: "h" } },
+        { name: "negated", expr: { type: "custom", name: "i" } },
+      ],
+      aggregations: [
+        { name: "approx", expr: text("approx-distinct", [col("label")]) },
+        { name: "avg", expr: text("avg", [col("count")]) },
+        { name: "median", expr: text("median", [col("amount")]) },
+        { name: "lengths", expr: text("max", [text("length", [{ type: "custom", name: "a" }])]) },
+      ],
+    });
+    for (const banned of [
+      // Decided by WEEK_START and WEEK_OF_YEAR_POLICY.
+      /'week'/i,
+      /'(?:dayofweek|dow|weekday|weekofyear)'/i,
+      // Decided by TIMESTAMP_TYPE_MAPPING, and by the input and output formats.
+      /\bTO_TIMESTAMP\(/i,
+      /AS TIMESTAMP\)/i,
+      /CAST\([^()]*"(?:at_local|day)" AS VARCHAR\)/i,
+      // Not in Snowflake.
+      /IS (NOT )?TRUE/i,
+      /\bLOG10\(/i,
+      /AS TEXT\)/i,
+      /\\/,
+    ]) {
+      expect({ banned: String(banned), found: banned.test(request.text) }).toEqual({
+        banned: String(banned),
+        found: false,
+      });
+    }
+    expect(request.text).toContain("DATE_PART('dayofweekiso', ");
+    expect(request.text).toContain("AVG(CAST(");
+    expect(request.text).toContain("PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ");
+    expect(request.text).toContain(`TO_CHAR(t0."at_local", 'YYYY-MM-DD HH24:MI:SS.FF3')`);
+    expect(request.text).toContain(`TO_CHAR(t0."day", 'YYYY-MM-DD')`);
+  });
+
+  it("read a column with a collation without it, wherever it is used", () => {
+    const tables = altered("products", {
+      title: { databaseType: "VARCHAR(200) COLLATE 'en-ci'" },
+      category: { databaseType: "VARCHAR(200)" },
+    });
+    const { where } = whereOf(
+      "products",
+      call("and", [
+        call("=", [col("title"), lit("Widget")]),
+        call("in", [col("title"), lit("a"), lit("b")]),
+        call("contains", [col("title"), lit("W")], { caseSensitive: true }),
+        call("=", [col("category"), lit("Gadgets")]),
+      ]),
+      tables,
+    );
+    expect(where.match(/COLLATE\(t0\."title", ''\)/g)).toHaveLength(4);
+    expect(where.match(/"title"/g)).toHaveLength(4);
+    expect(where).toContain('(t0."category" = CAST(? AS VARCHAR))');
+  });
+
+  it("read a UUID as its text", () => {
+    const { where } = whereOf(
+      "products",
+      call("=", [col("title"), lit("F353CA91-4fc5-49f2-9b9e-304f83d11914")]),
+      altered("products", { title: { databaseType: "UUID" } }),
+    );
+    expect(where).toBe('WHERE (CAST(t0."title" AS VARCHAR) = CAST(? AS VARCHAR))');
+  });
+
+  it("quote names as Snowflake reads them", () => {
+    expect(snowflake.quoteIdentifier("plain")).toBe('"plain"');
+    expect(snowflake.quoteIdentifier('a"b')).toBe('"a""b"');
+    expect(() => snowflake.quoteIdentifier("a\u0000b")).toThrow(/cannot be written/);
+  });
+
+  it("find Snowflake's strings, names, and placeholders in native text", () => {
+    const { tokens } = lex(
+      `select 'it\\'s {{x}}', $$ {{y}} ' $$, payload:city, ? from "T {{w}}" /* {{v}} */ where z = {{z}}`,
+      snowflake.syntax,
+    );
+    expect(tokens.filter((token) => token.kind === "tag")).toEqual([
+      expect.objectContaining({ name: "z" }),
+    ]);
+    expect(tokens.filter((token) => token.kind === "placeholder")).toEqual([
+      expect.objectContaining({ text: "?" }),
+    ]);
+  });
+});
+
+describe("Snowflake's exact numbers", () => {
+  const PRICE = "NUMBER(38,10)";
+  const priced = (price: string | null, total = "NUMBER(10,2)") =>
+    altered("products", {
+      price: { baseType: "decimal", databaseType: price },
+      vendor_id: { baseType: "decimal", databaseType: total, foreignKey: null },
+    });
+  const product = (expr: Expr, tables: ReturnType<typeof relations>) =>
+    tryCompile(
+      resolve(
+        tableQuery("snowflake", "products", {
+          custom: [{ name: "v", expr }],
+          fields: [{ type: "custom", name: "v" } as never],
+        }),
+        metadataFrom(tables),
+      ),
+      snowflake,
+      { reportTimeZone: "UTC", weekStart: 1 },
+    );
+  const written = (expr: Expr, tables: ReturnType<typeof relations>) => {
+    const attempt = product(expr, tables);
+    if (!attempt.ok) throw new Error(attempt.diagnostics.map((each) => each.message).join(" "));
+    return attempt.compiled.request.text;
+  };
+  const refusal = (expr: Expr, tables: ReturnType<typeof relations>) => {
+    const attempt = product(expr, tables);
+    return attempt.ok ? undefined : attempt.diagnostics.map((each) => each.message).join(" ");
+  };
+  const times = (...args: Expr[]) => call("*", args);
+
+  it("multiply as they are where Snowflake keeps every place", () => {
+    // 2 and 10 places are the 12 a product keeps; a whole number adds none.
+    expect(written(times(col("price"), col("vendor_id")), priced(PRICE))).toContain(
+      '(t0."price" * t0."vendor_id")',
+    );
+    expect(written(times(col("id"), col("price")), priced("NUMBER(38,30)"))).toContain(
+      '(t0."id" * t0."price")',
+    );
+  });
+
+  it("multiply in DECFLOAT where Snowflake would drop places, and cast to every one of them", () => {
+    expect(written(times(col("price"), col("price")), priced(PRICE))).toContain(
+      'CAST((CAST(t0."price" AS DECFLOAT) * CAST(t0."price" AS DECFLOAT)) AS NUMBER(38, 20))',
+    );
+    // Places of what the dialect computed are counted too.
+    const text = written(times(call("+", [col("price"), col("vendor_id")]), col("price")), priced(PRICE));
+    expect(text).toContain("AS NUMBER(38, 20))");
+  });
+
+  it("refuse a product with more places than a NUMBER has, or of numbers of unknown places", () => {
+    expect(refusal(times(col("price"), col("price")), priced("NUMBER(38,19)"))).toMatch(
+      /more digits after the point than Snowflake computes exactly/,
+    );
+    expect(refusal(times(col("price"), col("vendor_id")), priced(null))).toMatch(
+      /did not say how many digits follow the point/,
+    );
+    // Sums need no such knowledge: they keep every place, or fail.
+    expect(refusal(call("+", [col("price"), col("vendor_id")]), priced(null))).toBeUndefined();
+  });
+
+  it("compute in DECFLOAT what is kept in it", () => {
+    expect(written(times(col("price"), col("price")), priced("DECFLOAT(38)"))).toContain(
+      '(t0."price" * t0."price")',
+    );
+  });
+
+  it("compute with a double in doubles, constants included, so no place is dropped", () => {
+    const text = compiled("events", {
+      custom: [{ name: "v", expr: times(col("amount"), lit(0.1)) }],
+      fields: [{ type: "custom", name: "v" } as never],
+    }).text;
+    expect(text).toContain('(t0."amount" * CAST(CAST(? AS NUMBER(1, 1)) AS FLOAT))');
+  });
+
+  it("bind exact numbers as written, and refuse what no NUMBER holds", () => {
+    const bound = (digits: string) => snowflake.bind(1, digits, "exact").text;
+    expect(bound("12.50")).toBe("CAST(? AS NUMBER(4, 2))");
+    expect(bound("-0.001")).toBe("CAST(? AS NUMBER(3, 3))");
+    expect(bound("9223372036854775808")).toBe("CAST(? AS NUMBER(19, 0))");
+    expectBinding(snowflake, [
+      ["9".repeat(38), "bound"],
+      [`0.${"1".repeat(37)}`, "bound"],
+      ["9".repeat(39), "at most 38 digits"],
+      [`0.${"1".repeat(38)}`, "at most 38 digits"],
+    ]);
+  });
+
+  it("bind a double as a NUMBER only where the NUMBER reads back as the same double", () => {
+    const bound = (value: number) => snowflake.bind(1, value, "number");
+    expect(bound(0.1)).toEqual({ text: "CAST(? AS NUMBER(1, 1))", value: "0.1" });
+    expect(bound(0.30000000000000004)).toEqual({
+      text: "CAST(? AS FLOAT)",
+      value: 0.30000000000000004,
+    });
+    expect(bound(1e-7)).toEqual({ text: "CAST(? AS FLOAT)", value: 1e-7 });
+    // Beside a column of doubles a constant is read from its digits.
+    const { where, params } = whereOf("events", call(">", [col("amount"), lit(0.5)]));
+    expect(where).toContain('t0."amount" > TO_DOUBLE(CAST(? AS VARCHAR))');
+    expect(params).toEqual(["0.5"]);
+  });
+});
+
+describe("Snowflake errors", () => {
+  const mapped = (fields: Record<string, unknown>) => {
+    const error = snowflake.mapError(Object.assign(new Error(String(fields.message)), fields));
+    if (!isNoviError(error)) throw new Error("Not mapped to a NoviError.");
+    return error.code;
+  };
+
+  it("say what stopped a run, by the SQLSTATE the service sends", () => {
+    expect(
+      mapped({ code: "000604", sqlState: "57014", message: "SQL execution canceled" }),
+    ).toBe("query-cancelled");
+    expect(
+      mapped({
+        code: "000630",
+        sqlState: "57014",
+        message: "Statement reached its statement or warehouse timeout of 10 second(s)",
+      }),
+    ).toBe("query-timeout");
+    expect(
+      mapped({ code: "000606", sqlState: "57P03", message: "No active warehouse selected" }),
+    ).toBe("datasource-unavailable");
+    expect(mapped({ code: "000904", sqlState: "42000", message: "invalid identifier 'X'" })).toBe(
+      "query-failed",
+    );
+  });
+});
+
+forEachEngine(
+  ({ engines, it }) => {
+    it("Snowflake's exact products are exact, on the engine", async () => {
+      const [engine] = engines;
+      if (engine === undefined) return;
+      await engine.create(
+        "prices",
+        [
+          ["id", "NUMBER(38,0)"],
+          ["a", "NUMBER(20,10)"],
+          ["b", "NUMBER(20,8)"],
+        ],
+        [
+          [1, "0.0000000001", "0.00000001"],
+          [2, "1.0000000001", "-3.00000001"],
+        ],
+      );
+      const column = (name: string, databaseType: string): ColumnInfo => ({
+        name,
+        displayName: name,
+        baseType: name === "id" ? "integer" : "decimal",
+        databaseType,
+        semanticType: null,
+        temporalStorage: null,
+        primaryKey: name === "id",
+        foreignKey: null,
+        visibility: "visible",
+        display: null,
+        fingerprint: null,
+      });
+      const query = {
+        type: "structured" as const,
+        version: 1 as const,
+        datasourceId: DATASOURCE,
+        source: { type: "table" as const, schema: schemaOf("snowflake"), table: "prices" },
+        stages: [
+          {
+            custom: [{ name: "v", expr: call("*", [col("a"), col("b")]) }],
+            fields: [{ type: "custom", name: "v" } as never],
+            orderBy: [{ by: col("id"), direction: "asc" as const }],
+          },
+        ],
+      };
+      const { request } = compile(
+        resolve(
+          query,
+          metadataFrom([
+            {
+              schema: schemaOf("snowflake"),
+              name: "prices",
+              displayName: "Prices",
+              columns: [
+                column("id", "NUMBER(38,0)"),
+                column("a", "NUMBER(20,10)"),
+                column("b", "NUMBER(20,8)"),
+              ],
+            },
+          ]),
+        ),
+        snowflake,
+        { reportTimeZone: "UTC", weekStart: 1 },
+      );
+      // As text: a double would not hold every digit.
+      const rows = await engine.raw(
+        `SELECT CAST(v AS VARCHAR) FROM (${request.text}) AS answers (v)`,
+        request.params,
+      );
+      expect(rows).toEqual([["0.000000000000000001"], ["-3.000000010300000001"]]);
+    });
+  },
+  { of: [SNOWFLAKE] },
+);
