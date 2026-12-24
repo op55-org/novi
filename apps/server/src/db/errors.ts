@@ -58,7 +58,7 @@ export const isTransientConflict = (error: unknown): boolean => {
  * statement limit or a cancel ended (`57014`): the statement was rolled
  * back, and the same request may succeed in a moment.
  */
-const isWaitEnded = (error: unknown): boolean => {
+export const isWaitEnded = (error: unknown): boolean => {
   const state = sqlState(error);
   return state === "55P03" || state === "57014";
 };

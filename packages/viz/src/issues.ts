@@ -218,7 +218,7 @@ export function rowsMeeting(
 }
 
 /** How many rows are flagged as drawn. */
-function countKept(kept: Uint8Array): number {
+export function countKept(kept: Uint8Array): number {
   let count = 0;
   for (const flag of kept) count += flag;
   return count;

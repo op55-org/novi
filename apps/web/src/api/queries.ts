@@ -35,7 +35,7 @@ export function apiQuery<R extends RouteContract>(contract: R, ...args: CallArgs
 }
 
 /** The prefix of query result keys; their defaults differ from the API's (see below). */
-const RUN_KEY = "run";
+export const RUN_KEY = "run";
 
 /** Whether an error is the server's refusal, which asking again will not change. */
 function isRefusal(error: unknown): boolean {

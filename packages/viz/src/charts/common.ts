@@ -333,7 +333,7 @@ const LEGEND_SHARE = 1 / 3;
 const LEGEND_SHARE_TALL = 1 / 2;
 
 /** A drawing at least this tall is a closer look (an expanded card, a page): its legend may take more. */
-const ALWAYS_A_LEGEND = 400;
+export const ALWAYS_A_LEGEND = 400;
 
 /**
  * Where a legend left out for room is said: in the drawing's issues, by

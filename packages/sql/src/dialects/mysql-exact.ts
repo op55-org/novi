@@ -82,7 +82,7 @@ function literalDigits(value: string | number): Digits | null {
 }
 
 /** What is known of an exact operand's digits; null where it is not exact or not known. */
-function digitsOf(value: Compiled): Digits | null {
+export function digitsOf(value: Compiled): Digits | null {
   if (value.type !== "integer" && value.type !== "decimal") return null;
   if (value.digits !== undefined) return value.digits;
   const literal = value.literal?.value;
