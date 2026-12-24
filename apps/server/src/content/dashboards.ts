@@ -80,7 +80,8 @@ import { NEWER_QUESTION, newerVersion } from "./unreadable.ts";
 const PART_TAKEN =
   "Another dashboard has a card or tab with an id this save uses. Reload the dashboard, then make your change again.";
 
-const STALE =
+/** What a change, or a copy, of a dashboard at another revision than its latest is refused with. */
+export const STALE =
   "Someone saved this dashboard since you opened it. Reload it to see their changes, then make yours again.";
 
 /**
@@ -551,11 +552,11 @@ export async function createDashboard(
 }
 
 /**
- * Refuses unless a dashboard may be made in the collection its first save
- * names. The refusal says it is the place that was refused
+ * Refuses unless a dashboard may be made in the collection its first save,
+ * or the copy of another, names. The refusal says it is the place that was refused
  * (`details.collectionId`, the id as sent), so the page asks for another.
  */
-async function requireDestination(checker: AccessChecker, collectionId: string): Promise<void> {
+export async function requireDestination(checker: AccessChecker, collectionId: string): Promise<void> {
   try {
     await requireWritableCollection(checker, collectionId);
   } catch (error) {

@@ -26,6 +26,7 @@ import {
   trashCollection,
   updateCollection,
 } from "./collections.ts";
+import { copyDashboard } from "./copies.ts";
 import {
   createDashboard,
   createDashboardWith,
@@ -159,6 +160,9 @@ export function registerContentRoutes(router: Router, services: Services): void 
       saveDashboard(services, accessFor(services, subject), actor, params.id, document, {
         draft: finishedByPage(services, subject, "dashboard", draftId),
       }),
+  );
+  router.route(dashboardRoutes.copy, async ({ subject, actor, params, body }) =>
+    copyDashboard(services, accessFor(services, subject), actor, params.id, body),
   );
   for (const [kind, routes] of [
     ["collection", collectionRoutes],

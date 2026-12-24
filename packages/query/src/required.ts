@@ -94,6 +94,31 @@ export function requiredMetadata(query: Query, metadata?: MetadataProvider): Req
 }
 
 /**
+ * A query reading other questions in place of those it names, by the ids
+ * `questions` gives for them: everywhere `requiredMetadata` finds a
+ * question (its source and its joins). One it has no id for stays.
+ */
+export function withQuestions(query: Query, questions: ReadonlyMap<string, string>): Query {
+  if (query.type === "native") return query;
+  const named = <S extends Source | JoinSource>(source: S): S => {
+    const id = source.type === "question" ? questions.get(source.questionId) : undefined;
+    return id === undefined ? source : { ...source, questionId: id };
+  };
+  return {
+    ...query,
+    source: named(query.source),
+    stages: query.stages.map((stage) =>
+      stage.joins === undefined
+        ? stage
+        : {
+            ...stage,
+            joins: stage.joins.map((join) => ({ ...join, source: named(join.source) })),
+          },
+    ),
+  };
+}
+
+/**
  * The tables a question's editor reads that `known` does not cover yet:
  * those the question reads (`requiredMetadata`, `via` included), and those
  * one foreign key away that its scope offers (`followedKeys`, the scope's

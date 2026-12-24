@@ -14,6 +14,7 @@ import {
   suggestName,
   uniqueName,
   wholeTable,
+  withQuestions,
 } from "../src/index.ts";
 import {
   column,
@@ -503,6 +504,38 @@ group("names", () => {
     expect(slugify("Ünïcode Größe")).toBe("unicode_gro_e");
     expect(slugify("")).toBe("column");
     expect(uniqueName("count", new Set(["count", "count_2"]))).toBe("count_3");
+  });
+});
+
+group("withQuestions", () => {
+  it("names other questions in a query's source and joins, and leaves the rest", () => {
+    const join = {
+      alias: "q",
+      source: { type: "question" as const, questionId: QUESTION },
+      strategy: "left" as const,
+      on: call("=", [col("id"), col("category", { join: "q" })]),
+    };
+    const table = {
+      ...join,
+      alias: "p",
+      source: { type: "table" as const, schema: "public", table: "products" },
+    };
+    const other = "0197a000-0000-7000-8000-00000000c0f1";
+    const query = {
+      ...ordersQuery({ joins: [join, table], filters: [call(">", [col("id"), lit(1)])] }),
+      source: { type: "question" as const, questionId: QUESTION },
+    };
+    expect(withQuestions(query, new Map([[QUESTION, other]]))).toEqual({
+      ...query,
+      source: { type: "question", questionId: other },
+      stages: [
+        {
+          ...query.stages[0],
+          joins: [{ ...join, source: { type: "question", questionId: other } }, table],
+        },
+      ],
+    });
+    expect(withQuestions(query, new Map([[other, QUESTION]]))).toEqual(query);
   });
 });
 

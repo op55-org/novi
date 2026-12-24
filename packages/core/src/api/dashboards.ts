@@ -403,6 +403,16 @@ export const dashboardRoutes = {
     summary:
       "Saves the whole document and writes a revision. Refused with `conflict` when someone saved since `revision`. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another dashboard refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing.",
   }),
+  copy: defineRoute({
+    method: "POST",
+    path: "/api/v1/dashboards/:id/copy",
+    params: idParamsSchema,
+    /** The copy's name and collection. Without a description it keeps the dashboard's; null is none. */
+    body: dashboardStartSchema.extend({ revision: z.number().int().min(1) }),
+    response: dashboardSchema,
+    summary:
+      "Makes a copy of a dashboard as saved at `revision`, in a collection the person may edit: its layout, tabs, filters with their wiring, and copies of the questions that belong to it. A card of a question in a collection shows that same question. Needs `view` on the dashboard; a card whose question the person may not see is copied as it is and stays unavailable to them.",
+  }),
   restoreVersion: defineRoute({
     method: "POST",
     path: "/api/v1/dashboards/:id/restore-version",

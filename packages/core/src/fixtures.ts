@@ -16,7 +16,7 @@ import type { RouteContract } from "./route.ts";
 
 /** What the requests are about, as the test that sends them made it. */
 export interface RefusalPlace {
-  /** A collection the editor may add to. */
+  /** A collection the editor may add to, and the viewer may not see. */
   collectionId: string;
   /** Another, put in the trash. */
   trashedId: string;
@@ -83,7 +83,7 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       },
     ],
   };
-  const { create, save } = dashboardRoutes;
+  const { create, save, copy, move, trash, restore } = dashboardRoutes;
   const params = { id: at.dashboard.id };
 
   /** The same document, refused alike as a first save and as a save of the dashboard. */
@@ -231,6 +231,78 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       status: 409,
       error: { code: "conflict", message: STALE },
     },
+    {
+      name: "a copy with a blank name",
+      who: "editor",
+      route: copy,
+      params,
+      body: { revision: 1, name: " ", collectionId: at.collectionId },
+      status: 400,
+      error: issue("body.name", "A name is needed."),
+    },
+    {
+      name: "a copy into a collection in the trash",
+      who: "editor",
+      route: copy,
+      params,
+      body: { revision: 1, name: "Shop", collectionId: at.trashedId },
+      status: 409,
+      error: {
+        code: "conflict",
+        message: "That collection is in the trash. Restore it, or choose another collection.",
+        details: { collectionId: at.trashedId },
+      },
+    },
+    {
+      name: "a copy into a collection the person may not see",
+      who: "viewer",
+      route: copy,
+      params,
+      body: { revision: 1, name: "Shop", collectionId: at.collectionId },
+      status: 404,
+      error: {
+        code: "not-found",
+        message: "There is no such collection, or you do not have access to it.",
+        details: { collectionId: at.collectionId },
+      },
+    },
+    {
+      name: "a move into a collection in the trash",
+      who: "editor",
+      route: move,
+      params,
+      body: { revision: 1, collectionId: at.trashedId },
+      status: 409,
+      error: {
+        code: "conflict",
+        message: "That collection is in the trash. Restore it, or choose another collection.",
+      },
+    },
+    {
+      name: "a restore of a dashboard that is not in the trash",
+      who: "editor",
+      route: restore,
+      params,
+      body: { revision: 1 },
+      status: 409,
+      error: { code: "conflict", message: "This dashboard is not in the trash." },
+    },
+    ...[
+      { name: "a copy", route: copy, body: { name: "Shop", collectionId: at.collectionId } },
+      { name: "a move", route: move, body: { collectionId: at.collectionId } },
+      { name: "putting it in the trash", route: trash, body: {} },
+      { name: "a restore", route: restore, body: {} },
+    ].map(
+      ({ name, route, body }): RefusedRequest => ({
+        name: `${name}, over a revision that is not the latest`,
+        who: "editor",
+        route,
+        params,
+        body: { ...body, revision: 2 },
+        status: 409,
+        error: { code: "conflict", message: STALE },
+      }),
+    ),
     {
       name: "a preview of a new dashboard whose cards are not a list",
       who: "editor",

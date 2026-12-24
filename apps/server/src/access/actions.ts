@@ -95,6 +95,28 @@ export function decideDependents(facts: ContentFacts, changesQuery: boolean): No
   );
 }
 
+/**
+ * Refuses unless the person may copy a dashboard, with the reason: they
+ * may see it, and it is not in the trash. What its cards read is not asked
+ * here: the copy shows each person what they may see when its cards run.
+ * Where the copy goes is decided as making a dashboard there is.
+ */
+export function requireCopy(facts: ContentFacts & { kind: "dashboard" }): void {
+  if (!contentAllows(facts.level, "view")) throw refusal(facts.level, "view", facts.kind);
+  if (facts.trash.self) {
+    throw new NoviError(
+      "conflict",
+      "This dashboard is in the trash. Restore it before copying it.",
+    );
+  }
+  if (facts.trash.above) {
+    throw new NoviError(
+      "conflict",
+      "The collection this dashboard is in is in the trash. Restore that collection first.",
+    );
+  }
+}
+
 /** Refuses unless the person may take `action`, with the reason. */
 export function requireAction(facts: ContentFacts, action: ContentAction): void {
   const refused = decideAction(facts, action);

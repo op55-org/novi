@@ -5320,6 +5320,17 @@ too, for scheduled reports, and titles a chart's items the same way.
   never read as a saved question.
   Discarding the dashboard's draft discards its changes to them. A
   dashboard in the trash says of each card that it cannot be edited.
+- **A copy** is made by the server in one transaction, of the dashboard as
+  saved at the revision the person saw (`POST /api/v1/dashboards/:id/copy`,
+  `content/copies.ts`): its layout, tabs, filters and wiring, and copies of
+  the questions that belong to it, one built on another naming that one's
+  copy. A card of a saved question shows that same question. The person
+  gives it a name, a description and a collection, and is its maker. It
+  starts at revision one with a history of its own; no public link,
+  subscription or draft comes along. It is copied from what is stored,
+  not from what the person may see, so a card whose question they may not
+  see is there, unavailable to them, and nothing in it is a query they
+  composed: each card is decided when it runs, for whoever runs it.
 - **Filters.** Dashboard parameters appear as a filter bar. Adding one
   asks its kind (category or text, number, date range, single date, yes or
   no), names it after the column most of the questions have as their own,
@@ -5921,6 +5932,8 @@ and by the admin screens to explain):
 | --- | --- |
 | See a question or run it as saved | `view` on its collection, and `view` on every table it reads, including through questions it is built on. For a native question, or one built on one: `view` on the whole source, with no row policy. |
 | See a dashboard | `view` on its collection. Each card is then judged as its question; one the person may not see shows as unavailable, without its title or query. |
+| Copy a dashboard | Seeing it, outside the trash, and `edit` on the collection the copy goes in. What its cards read is not asked: the copy shows each person what the dashboard copied shows them. |
+| Copy a question | What saving a new one needs: `edit` on the collection chosen, and `query` on everything it reads (`native` for SQL). |
 | Turn on public links or change framing sites | An administrator using their own session, even when sharing is off. |
 | Make, review, publish, list, take over or stop public links | An administrator using their own session while sharing is on. Publication also needs the current item outside the trash and the checks under [Public links](#public-links). Stopping needs no access to the item. |
 | Open a public page, run a card or list filter choices | Sharing on, matching digest, link in date and unrevoked, active publisher still allowed to publish and see the item, item outside the trash. Each read also needs access to the data it uses. |
