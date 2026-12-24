@@ -7,23 +7,12 @@ an account that can only read.
 2. Choose the kind of database.
 3. Give it a **Name**: what people will see, such as Shop.
 4. Fill in how to reach it. What each field means, and the account to make,
-   is on the page of that kind (below).
+   is on the page of that kind:
+   [Connecting data sources](../../running.md#connecting-data-sources) lists
+   them.
 5. Choose who may use it.
 6. **Connect** tests the connection, saves it, and starts to read the list
    of tables.
-
-| Kind | Page |
-| --- | --- |
-| PostgreSQL | [PostgreSQL](../../running.md#postgresql) |
-| MySQL, MariaDB | [MySQL and MariaDB](../../running.md#mysql-and-mariadb) |
-| SQLite | [SQLite](../../running.md#sqlite) |
-| DuckDB, and Parquet, CSV, or JSON files on the server | [DuckDB](../../running.md#duckdb) |
-| ClickHouse | [ClickHouse](../../running.md#clickhouse) |
-| Amazon Redshift | [Amazon Redshift](../../running.md#amazon-redshift) |
-| InfluxDB 3 | [InfluxDB](../../running.md#influxdb) |
-| Azure DevOps Boards | [Azure DevOps Boards](../../running.md#azure-devops-boards) |
-| Amazon DynamoDB | [Amazon DynamoDB](../../running.md#amazon-dynamodb) |
-| Files people upload | [Uploaded files](../../running.md#uploaded-files) |
 
 If the test fails, the page says why. When the database cannot be reached
 yet, **Connect anyway** saves the settings all the same.
@@ -56,8 +45,8 @@ until it is back. The first sync ends before its tables appear.
 
 ## Synced sources
 
-Azure DevOps Boards and Amazon DynamoDB cannot answer questions as a
-database does, so Novi keeps a copy and asks that. An answer is as fresh as
+Some kinds, such as Azure DevOps Boards and Amazon DynamoDB, cannot answer
+questions as a database does, so Novi keeps a copy and asks that. An answer is as fresh as
 the last sync, and says so: "Data as of". **Start the copy over**, in the
 source's menu, reads everything again.
 

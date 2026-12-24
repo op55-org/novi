@@ -1,7 +1,6 @@
 import { join } from "node:path";
 import { defineConfig } from "@rspress/core";
-import { GROUPS, PAGES } from "./src/map.ts";
-import { STAGED, siteBase, sitePlugin } from "./src/site.ts";
+import { STAGED, siteBase, siteGroups, sitePlugin } from "./src/site.ts";
 
 /**
  * The documentation site. Its pages are made from `docs/` before every
@@ -28,7 +27,7 @@ export default defineConfig({
     darkMode: "auto",
     lastUpdated: false,
     sidebar: {
-      "/": GROUPS.map((group) => ({
+      "/": siteGroups().map((group) => ({
         text: group.title,
         collapsible: true,
         collapsed: group.closed === true,
@@ -39,5 +38,5 @@ export default defineConfig({
       })),
     },
   },
-  plugins: [sitePlugin(PAGES)],
+  plugins: [sitePlugin()],
 });

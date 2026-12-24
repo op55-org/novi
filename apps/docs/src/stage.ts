@@ -133,15 +133,31 @@ export function stage(options: StageOptions): StagedPage[] {
     if (piece !== null) pieces.push(piece);
   }
 
+  const addresses = new Set<string>();
+  for (const { path } of pages) {
+    if (addresses.has(path)) problems.push(`Two pages of the site would be "${path}".`);
+    addresses.add(path);
+  }
+
   // Every line of a file that is cut up is on exactly one page.
   for (const [file, text] of texts) {
     const of = pieces.filter((piece) => piece.source.file === file);
     const count = new Array<number>(text.split("\n").length).fill(0);
     for (const piece of of) for (let at = piece.from; at < piece.to; at++) count[at]!++;
+    // A section on no page is named once, not again for each heading inside it.
+    let left: number | null = null;
     for (const heading of headings(text)) {
+      if (left !== null && heading.level > left) continue;
+      left = null;
       const times = count[heading.line];
-      if (times === 0) problems.push(`docs/${file}: "${heading.text}" is on no page of the site.`);
-      else if (times !== 1) problems.push(`docs/${file}: "${heading.text}" is on ${times} pages.`);
+      if (times === 0) {
+        left = heading.level;
+        problems.push(
+          `docs/${file}: "${heading.text}" is on no page of the site. Give it a line in apps/docs/src/map.ts, in the group of the people who look for it.`,
+        );
+      } else if (times !== 1) {
+        problems.push(`docs/${file}: "${heading.text}" is on ${times} pages.`);
+      }
     }
   }
 

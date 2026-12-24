@@ -10,7 +10,7 @@ pnpm docs:build    # into apps/docs/dist/site
 
 | Path | Holds |
 | --- | --- |
-| `src/map.ts` | The site's pages, their order in the sidebar, and what each is made of: a file, or one section of a long one. |
+| `src/map.ts`, `src/pages.ts` | The site's pages, their order in the sidebar, and what each is made of: a file, or one section of a long one. |
 | `src/stage.ts` | Makes the pages: raises a section's headings and writes each link for where its target went. |
 | `src/built.ts` | Reads the built site for dead links and anchors, requests to other hosts, and pictures without words. |
 | `screens.json`, `src/help.ts` | The page of each screen of the app. The site answers `help/<name>.html` by sending the reader there. |
@@ -20,8 +20,18 @@ pnpm docs:build    # into apps/docs/dist/site
 **Sections, not files.** `running.md` and `extending.md` stay whole in the
 repository, where the code, the tests, and the other documents link to
 their headings. The site cuts them at each `##`, and "Connecting data
-sources" at each `###`, so every topic has an address. A build fails when a
-section is on no page, or on two.
+sources" at each `###`, so every topic has an address.
+
+| Added | On the site |
+| --- | --- |
+| A `###` under "Connecting data sources" | At once, beside the others, at the address its heading makes: `connect/clickhouse`. A line in the map only moves it or renames it. |
+| Any other `###` | At once, on the page of its section. |
+| A `##`, or a page of the guide | With a line in the map. Until then the build, or a test for the guide, fails and says so. |
+| A route of the app under one that `screens.json` names | Explained by that one's page. A line gives it a page or a heading of its own. |
+| Any other route | With a line in `screens.json`. Until then a test fails. |
+
+`pnpm docs:dev` reads the sidebar once: start it again to see a new page
+there.
 
 | Environment variable | Unset | Means |
 | --- | --- | --- |

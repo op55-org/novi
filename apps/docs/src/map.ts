@@ -1,3 +1,5 @@
+import { slugOf } from "./markdown.ts";
+
 /**
  * The site's pages, in the sidebar's order, grouped by who reads them.
  *
@@ -6,6 +8,11 @@
  * comments, the other documents, and the tests that hold their examples
  * point into them; the site gives each of their sections an address of its
  * own. The site's build fails when a section of either is on no page.
+ *
+ * Where a section's parts have pages of their own, one line stands for all
+ * of them (`PartsSource`): a new part is on the site once it is written. A
+ * part has a line of its own only to stand elsewhere or be called something
+ * else.
  */
 
 export interface PageSource {
@@ -23,11 +30,23 @@ export interface PageSource {
   label?: string;
 }
 
-export interface PageGroup {
+/**
+ * Every part of a section that no other line names, in the document's
+ * order, each a page whose address is `path` and the part's own heading:
+ * `connect/clickhouse`.
+ */
+export interface PartsSource {
+  path: string;
+  file: string;
+  section: string;
+  parts: true;
+}
+
+export interface PageGroup<Page = PageSource> {
   title: string;
   /** Closed in the sidebar until one of its pages is open. */
   closed?: boolean;
-  pages: PageSource[];
+  pages: Page[];
 }
 
 const guide = (path: string, label?: string): PageSource => ({
@@ -47,15 +66,16 @@ const section =
 const running = section("running.md");
 const extending = section("extending.md");
 
-/** A part of "Connecting data sources" with a page of its own. */
-const connecting = (path: string, part: string): PageSource => ({
-  path: `connect/${path}`,
-  file: "running.md",
-  section: "Connecting data sources",
+const CONNECTING = { file: "running.md", section: "Connecting data sources" };
+/** A part of "Connecting data sources" that stands after the engines. */
+const connecting = (part: string): PageSource => ({
+  path: `connect/${slugOf(part)}`,
+  ...CONNECTING,
   part,
 });
 
-export const GROUPS: PageGroup[] = [
+/** The map as it is written; `pagesOf` (`pages.ts`) makes the site's pages of it. */
+export const GROUPS: PageGroup<PageSource | PartsSource>[] = [
   {
     title: "Start",
     pages: [
@@ -136,22 +156,13 @@ export const GROUPS: PageGroup[] = [
     title: "Connect data",
     closed: true,
     pages: [
-      { ...running("connect", "Connecting data sources", "Overview"), opening: true },
-      connecting("postgresql", "PostgreSQL"),
-      connecting("mysql", "MySQL and MariaDB"),
-      connecting("sqlite", "SQLite"),
-      connecting("duckdb", "DuckDB"),
-      connecting("clickhouse", "ClickHouse"),
-      connecting("redshift", "Amazon Redshift"),
-      connecting("influxdb", "InfluxDB"),
-      connecting("azure-devops", "Azure DevOps Boards"),
-      connecting("dynamodb", "Amazon DynamoDB"),
-      connecting("uploaded-files", "Uploaded files"),
-      connecting("encryption", "Encryption"),
-      connecting("stopping-queries", "Stopping queries"),
-      connecting("links-and-indexes", "Type changes and indexes for links"),
-      connecting("engine-hosts", "Engine hosts"),
-      connecting("temporary-storage", "Temporary storage for downloads"),
+      { path: "connect", ...CONNECTING, opening: true, label: "Overview" },
+      { path: "connect", ...CONNECTING, parts: true },
+      connecting("Encryption"),
+      connecting("Stopping queries"),
+      connecting("Type changes and indexes for links"),
+      connecting("Engine hosts"),
+      connecting("Temporary storage for downloads"),
     ],
   },
   {
@@ -195,6 +206,3 @@ export const GROUPS: PageGroup[] = [
     ],
   },
 ];
-
-/** Every page, in the sidebar's order. */
-export const PAGES: PageSource[] = GROUPS.flatMap((group) => group.pages);

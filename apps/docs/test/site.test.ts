@@ -3,12 +3,13 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { faultsOf } from "../src/built.ts";
-import { helpPages, SCREENS } from "../src/help.ts";
-import { GROUPS, PAGES, type PageSource } from "../src/map.ts";
+import { helpPages, SCREENS, screenOf } from "../src/help.ts";
+import type { PageGroup, PageSource, PartsSource } from "../src/map.ts";
 import { headings } from "../src/markdown.ts";
-import { DOCS, siteBase } from "../src/site.ts";
+import { pagesOf } from "../src/pages.ts";
+import { DOCS, siteBase, sitePages } from "../src/site.ts";
 import { DocsError, fileOf, stage } from "../src/stage.ts";
-import { textOf } from "./support/repository.ts";
+import { FILES, textOf } from "./support/repository.ts";
 
 const made: string[] = [];
 afterEach(() => {
@@ -26,16 +27,20 @@ function folder(files: Record<string, string>): string {
   return at;
 }
 
-/** What is wrong with these documents, cut up so. */
-function problems(files: Record<string, string>, pages: PageSource[]): string[] {
+/** What the work finds wrong with the documents. */
+function faultsIn(work: () => unknown): string[] {
   try {
-    stage({ docs: join(folder(files), "docs"), pages });
+    work();
     return [];
   } catch (error) {
     if (error instanceof DocsError) return error.problems;
     throw error;
   }
 }
+
+/** What is wrong with these documents, cut up so. */
+const problems = (files: Record<string, string>, pages: PageSource[]) =>
+  faultsIn(() => stage({ docs: join(folder(files), "docs"), pages }));
 
 describe("the pages", () => {
   const LONG =
@@ -81,13 +86,16 @@ describe("the pages", () => {
         files,
         pages.filter((page) => page.path !== "long/two"),
       ),
-    ).toContainEqual('docs/long.md: "Two" is on no page of the site.');
+    ).toContainEqual(expect.stringMatching(/^docs\/long\.md: "Two" is on no page .*map\.ts/));
     expect(
       problems(files, [...pages, { path: "again", file: "long.md", section: "One" }]),
     ).toContainEqual('docs/long.md: "One" is on 2 pages.');
     expect(
       problems(files, [...pages, { path: "none", file: "long.md", section: "Three" }]),
     ).toEqual(['docs/long.md has no section "Three", which none is made of.']);
+    expect(problems(files, [...pages, { path: "long/one", file: "guide.md" }])).toContainEqual(
+      'Two pages of the site would be "long/one".',
+    );
   });
 
   it.each([
@@ -98,11 +106,80 @@ describe("the pages", () => {
     expect(problems(broken, pages)).toEqual([`docs/guide.md: there is no ${gone} to link to.`]);
   });
 
-  it("makes every page of the map, none twice", () => {
-    const staged = stage({ docs: DOCS, pages: PAGES });
-    expect(staged).toHaveLength(PAGES.length);
-    expect(new Set(PAGES.map((page) => fileOf(page.path, PAGES))).size).toBe(PAGES.length);
-    expect(GROUPS.every((group) => group.pages.length > 0)).toBe(true);
+  it("are every page of the map, none twice, and the whole guide", () => {
+    const pages = sitePages();
+    expect(stage({ docs: DOCS, pages })).toHaveLength(pages.length);
+    expect(new Set(pages.map((page) => fileOf(page.path, pages))).size).toBe(pages.length);
+    const published = new Set(pages.map((page) => `docs/${page.file}`));
+    const guide = FILES.filter((file) => /^docs\/guide\/.*\.md$/.test(file));
+    expect(guide.filter((file) => !published.has(file))).toEqual([]);
+  });
+});
+
+describe("a section whose parts have pages", () => {
+  const ENGINES = ["Kinds.", "### Alpha", "A.", "#### Its account", "B.", "### Notes", "N."];
+  const documents = (...lines: string[]) => ({
+    "docs/long.md": ["# Long", "## Kinds", ...lines, "## Last", "### Not a kind", ""].join("\n\n"),
+  });
+  const kinds = { file: "long.md", section: "Kinds" };
+  const map: PageGroup<PageSource | PartsSource>[] = [
+    {
+      title: "Connect",
+      pages: [
+        { path: "connect", ...kinds, opening: true },
+        { path: "connect", ...kinds, parts: true },
+        { path: "connect/notes", ...kinds, part: "Notes" },
+      ],
+    },
+    {
+      title: "Run",
+      pages: [
+        { path: "run", file: "long.md", opening: true },
+        { path: "run/last", file: "long.md", section: "Last" },
+      ],
+    },
+  ];
+  /** The staged pages of these documents by that map, by address. */
+  const made = (files: Record<string, string>) => {
+    const docs = join(folder(files), "docs");
+    const pages = pagesOf(map, docs).flatMap((group) => group.pages);
+    return new Map(stage({ docs, pages }).map((page) => [page.source.path, page.markdown]));
+  };
+
+  it("gives a new part its page beside the others, in the document's order, with no line of its own", () => {
+    const before = made(documents(...ENGINES));
+    expect([...before.keys()]).toEqual([
+      "connect",
+      "connect/alpha",
+      "connect/notes",
+      "run",
+      "run/last",
+    ]);
+    const after = made(
+      documents("Kinds.", "### `Beta` 3", "New.", ...ENGINES.slice(1), "### Gamma"),
+    );
+    expect([...after.keys()].slice(0, 5)).toEqual([
+      "connect",
+      "connect/beta-3",
+      "connect/alpha",
+      "connect/gamma",
+      "connect/notes",
+    ]);
+    expect(after.get("connect/beta-3")).toBe("# `Beta` 3\n\nNew.\n");
+    expect(after.get("connect")).toContain("- [`Beta` 3](beta-3.md)\n- [Alpha](alpha.md)\n");
+  });
+
+  it("still asks for a line for a new section, once for all that is in it", () => {
+    const more = documents(...ENGINES, "## Another", "### One", "### Two");
+    expect(faultsIn(() => made(more))).toEqual([
+      expect.stringMatching(/^docs\/long\.md: "Another" is on no page .*map\.ts/),
+    ]);
+  });
+
+  it("refuses a map whose section is gone", () => {
+    expect(faultsIn(() => made({ "docs/long.md": "# Long\n\n## Last\n" }))).toEqual([
+      'docs/long.md has no section "Kinds", whose parts have pages.',
+    ]);
   });
 });
 
@@ -188,17 +265,30 @@ describe("the screens of the app", () => {
     return found;
   };
 
-  it("each have a page that explains them", () => {
-    const named = new Set(SCREENS.map((screen) => screen.route));
-    const without = routes().filter((route) => !named.has(route) && route !== "/auth");
+  it("each have a page that explains them, of their own or of the screen above", () => {
+    // One that is listed here needs a line in apps/docs/screens.json.
+    const without = routes().filter((route) => !screenOf(route) && route !== "/auth");
     expect(without).toEqual([]);
-    expect([...named].filter((route) => !routes().includes(route))).toEqual([]);
+    const gone = SCREENS.filter((screen) => !routes().includes(screen.route));
+    expect(gone).toEqual([]);
+  });
+
+  it.each([
+    ["/admin/people/$id", "person"],
+    ["/admin/groups/$id", "groups"],
+    ["/admin/data-model/$datasourceId/$tableId", "data-model"],
+    ["/question/new", "new-question"],
+    ["/", "home"],
+    ["/nowhere", undefined],
+    ["/question", undefined],
+  ])("are explained at %s by the page of %s", (route, name) => {
+    expect(screenOf(route)?.name).toBe(name);
   });
 
   it("are named once, and their pages and headings are there", () => {
     expect(new Set(SCREENS.map((screen) => screen.name)).size).toBe(SCREENS.length);
     const pages = new Map(
-      stage({ docs: DOCS, pages: PAGES }).map((page) => [
+      stage({ docs: DOCS, pages: sitePages() }).map((page) => [
         page.source.path,
         headings(page.markdown).map((heading) => heading.slug),
       ]),
@@ -211,7 +301,7 @@ describe("the screens of the app", () => {
   });
 
   it("are answered at an address that sends to the page, under the site's path", () => {
-    const pages = helpPages(PAGES, "/novi/");
+    const pages = helpPages(sitePages(), "/novi/");
     expect(pages.size).toBe(SCREENS.length);
     expect(pages.get("help/limit-rows.html")).toContain(
       'content="0; url=/novi/admin/permissions.html#limit-the-rows"',

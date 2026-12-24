@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import type { RspressPlugin } from "@rspress/core";
 import { faultsOf } from "./built.ts";
 import { helpPages } from "./help.ts";
-import type { PageSource } from "./map.ts";
+import { GROUPS, type PageGroup, type PageSource } from "./map.ts";
+import { pagesOf } from "./pages.ts";
 import { DocsError, writeStage } from "./stage.ts";
 
 /** The repository's root. */
@@ -16,6 +17,11 @@ const HERE = resolve(import.meta.dirname, "..");
 export const STAGED = join(HERE, "dist/pages");
 /** The site as it is published. */
 export const SITE = join(HERE, "dist/site");
+
+/** The site's pages by who reads them, of the documents as they are now. */
+export const siteGroups = (): PageGroup[] => pagesOf(GROUPS, DOCS);
+/** Every page, in the sidebar's order. */
+export const sitePages = (): PageSource[] => siteGroups().flatMap((group) => group.pages);
 
 /**
  * The path the site is served under, from `NOVI_DOCS_BASE`: `/` for a host
@@ -43,10 +49,10 @@ function marks(): { light: string; dark: string; icon: string } {
 }
 
 /** Makes the pages, and the few files that are not pages, for the generator to read. */
-function prepare(pages: readonly PageSource[]): void {
+function prepare(): void {
   writeStage({
     docs: DOCS,
-    pages,
+    pages: sitePages(),
     out: STAGED,
     repository: process.env.NOVI_DOCS_REPOSITORY || undefined,
     branch: process.env.NOVI_DOCS_BRANCH || undefined,
@@ -65,12 +71,12 @@ function prepare(pages: readonly PageSource[]): void {
  * writes the addresses the app's Help links open, and fails a build whose
  * result has a dead link, a dead anchor, or a request to another host.
  */
-export function sitePlugin(pages: readonly PageSource[]): RspressPlugin {
+export function sitePlugin(): RspressPlugin {
   let watching = false;
   return {
     name: "novi-docs",
     config(config, _utils, isProd) {
-      prepare(pages);
+      prepare();
       if (!isProd && !watching) {
         watching = true;
         let pending: NodeJS.Timeout | undefined;
@@ -78,7 +84,7 @@ export function sitePlugin(pages: readonly PageSource[]): RspressPlugin {
           clearTimeout(pending);
           pending = setTimeout(() => {
             try {
-              prepare(pages);
+              prepare();
             } catch (error) {
               // Half-written documents have dead links: say so and wait for the next save.
               console.error(error instanceof Error ? error.message : error);
@@ -90,7 +96,7 @@ export function sitePlugin(pages: readonly PageSource[]): RspressPlugin {
     },
     afterBuild(_config, isProd) {
       if (!isProd) return;
-      for (const [path, html] of helpPages(pages, siteBase())) {
+      for (const [path, html] of helpPages(sitePages(), siteBase())) {
         const file = join(SITE, path);
         if (existsSync(file)) throw new Error(`Two pages of the site would be ${path}.`);
         mkdirSync(dirname(file), { recursive: true });

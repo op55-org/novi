@@ -15,7 +15,7 @@ sentence, or written in SQL.
 | Chart | [A chart for each kind of answer](questions/charts.md), chosen for you until you choose. A click on a value [opens the rows behind it](questions/look-into-a-value.md). |
 | Share | [Dashboards](dashboards/build.md) with tabs, text, and filters. [Collections](share/collections.md) say who may open what. [Email on a schedule](dashboards/subscriptions.md) and [links without sign-in](../running.md#public-links), when an administrator turns them on. |
 | Decide who sees what | [Access](admin/permissions.md) by collection and by table, down to [which rows a group sees](admin/access-examples.md). Sign-in with a password or [your organization's provider](../running.md#single-sign-on). |
-| Connect | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, Amazon Redshift, InfluxDB, Azure DevOps Boards, Amazon DynamoDB, and [files people upload](questions/upload-a-file.md). [What each supports](reference/engines.md). |
+| Connect | PostgreSQL, MySQL, ClickHouse, Amazon Redshift, SQLite, and [others](reference/engines.md), and [files people upload](questions/upload-a-file.md). |
 | Let an agent help | [An assistant](account/agents.md) can read, ask, and draft as you, never with more than you may see. |
 
 ## What it is not

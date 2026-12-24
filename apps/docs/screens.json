@@ -101,11 +101,6 @@
     "page": "admin/data-sources"
   },
   {
-    "name": "new-data-source",
-    "route": "/admin/datasources/new",
-    "page": "admin/data-sources"
-  },
-  {
     "name": "data-source",
     "route": "/admin/datasources/$id",
     "page": "admin/data-sources",
@@ -114,16 +109,6 @@
   {
     "name": "data-model",
     "route": "/admin/data-model",
-    "page": "admin/data-model"
-  },
-  {
-    "name": "data-model-source",
-    "route": "/admin/data-model/$datasourceId",
-    "page": "admin/data-model"
-  },
-  {
-    "name": "data-model-table",
-    "route": "/admin/data-model/$datasourceId/$tableId",
     "page": "admin/data-model"
   },
   {
@@ -140,11 +125,6 @@
   {
     "name": "groups",
     "route": "/admin/groups",
-    "page": "admin/groups"
-  },
-  {
-    "name": "group",
-    "route": "/admin/groups/$id",
     "page": "admin/groups"
   },
   {

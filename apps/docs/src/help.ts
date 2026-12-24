@@ -5,7 +5,8 @@ import { fileOf } from "./stage.ts";
 
 /**
  * The screens of the app and the page that explains each
- * (`apps/docs/screens.json`). The site answers `help/<name>.html` for each
+ * (`apps/docs/screens.json`), but for those the page of the screen above
+ * them explains too. The site answers `help/<name>.html` for each
  * by sending the reader to that page, so the app needs only the site's
  * address and a screen's name, and a page can move without the app being
  * built again.
@@ -27,6 +28,19 @@ export interface Screen {
 export const SCREENS: Screen[] = JSON.parse(
   readFileSync(join(import.meta.dirname, "../screens.json"), "utf8"),
 ) as Screen[];
+
+/**
+ * The screen whose page explains an address of the app: its own, or the
+ * nearest above it that has one, as a group's explains `/admin/groups/$id`.
+ * The first page stands above nothing.
+ */
+export function screenOf(route: string): Screen | undefined {
+  for (let at = route; at !== ""; at = at.slice(0, at.lastIndexOf("/"))) {
+    const screen = SCREENS.find((each) => each.route === at && each.at === undefined);
+    if (screen !== undefined) return screen;
+  }
+  return undefined;
+}
 
 /** The files that send a reader from a screen's name to its page, by their path in the site. */
 export function helpPages(pages: readonly PageSource[], base: string): Map<string, string> {
