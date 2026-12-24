@@ -16,6 +16,8 @@
  * | `TO_CHAR(time, format)` | `to_char`, for the three formats the dialect writes |
  * | `TO_DOUBLE`, `TRY_TO_DOUBLE`, `TRY_TO_NUMBER` | `to_double`, `try_to_double`, `try_to_decimal` |
  * | `REGEXP_LIKE`, `REGEXP_SUBSTR` | `regexp_like` (the whole text), `regexp_substr` (missing where nothing matches) |
+ * | `SUBSTR(text, first, count)`, as `novi_substr` | `substr` (DuckDB's takes no whole number of 38 digits) |
+ * | `x % n` of a bound whole number, as `novi_remainder` | `mod` (DuckDB's of a decimal of 38 digits is a double) |
  * | `COLLATE(text, '')`, as `novi_uncollated` | `collate` (DuckDB reserves the word; its text has no collation unless given one) |
  *
  * `DATEDIFF`, `DATE_PART`, `DATE_TRUNC`, `APPROX_COUNT_DISTINCT`,
@@ -59,25 +61,59 @@ export const STAND_INS = [
   "CREATE MACRO regexp_like(value, pattern) AS regexp_full_match(value, pattern)",
   "CREATE MACRO regexp_substr(value, pattern) AS (CASE WHEN regexp_matches(value, pattern) THEN regexp_extract(value, pattern) END)",
   "CREATE MACRO novi_uncollated(value, spec) AS value",
+  `CREATE MACRO novi_substr(value, first) AS substr(value, CAST(first AS BIGINT)),
+     (value, first, count) AS substr(value, CAST(first AS BIGINT), CAST(count AS BIGINT))`,
+  // The nearest whole number's remainder and what is left over, with the sign of the value.
+  `CREATE MACRO novi_near_remainder(value, width) AS
+     (CAST(value AS HUGEINT) % width) + (value - CAST(value AS HUGEINT))`,
+  `CREATE MACRO novi_remainder(value, width) AS (CASE
+     WHEN value < 0 AND novi_near_remainder(value, width) > 0 THEN novi_near_remainder(value, width) - width
+     WHEN value > 0 AND novi_near_remainder(value, width) < 0 THEN novi_near_remainder(value, width) + width
+     ELSE novi_near_remainder(value, width) END)`,
 ];
 
-/** `CAST(x AS DECFLOAT)` as `x`: DuckDB's decimals keep every place of a product. */
-function withoutDecfloat(text: string): string {
-  const mark = " AS DECFLOAT)";
+/** Where the parenthesis opens that encloses what stands before `end`. */
+function openedBefore(text: string, end: number): number {
+  let depth = 1;
+  let start = end;
+  while (depth > 0 && start > 0) {
+    start--;
+    if (text[start] === ")") depth++;
+    else if (text[start] === "(") depth--;
+  }
+  return start;
+}
+
+/** `text` with each part that ends with `mark` written by `write`, which is given it from its parenthesis to the mark. */
+function eachBefore(
+  text: string,
+  mark: string,
+  write: (before: string, inside: string) => string,
+): string {
   let written = text;
   for (let end = written.indexOf(mark); end >= 0; end = written.indexOf(mark)) {
-    let depth = 1;
-    let start = end;
-    while (depth > 0 && start > 0) {
-      start--;
-      if (written[start] === ")") depth++;
-      else if (written[start] === "(") depth--;
-    }
-    // `start` is the parenthesis of the `CAST(` the mark ends.
-    written = `${written.slice(0, start - "CAST".length)}(${written.slice(start + 1, end)})${written.slice(end + mark.length)}`;
+    const start = openedBefore(written, end);
+    const part = write(written.slice(0, start), written.slice(start + 1, end));
+    written = `${part}${written.slice(end + mark.length)}`;
   }
   return written;
 }
+
+/** `CAST(x AS DECFLOAT)` as `x`: DuckDB's decimals keep every place of a product. */
+const withoutDecfloat = (text: string): string =>
+  eachBefore(
+    text,
+    " AS DECFLOAT)",
+    (before, inside) => `${before.slice(0, -"CAST".length)}(${inside})`,
+  );
+
+/** The remainder by a bound whole number, as bins are found, by a stand-in that keeps a decimal exact. */
+const withExactRemainders = (text: string): string =>
+  eachBefore(
+    text,
+    " % CAST(? AS NUMBER(38, 0)))",
+    (before, inside) => `${before}novi_remainder(${inside}, CAST(? AS NUMBER(38, 0)))`,
+  );
 
 /** A Snowflake type as the DuckDB type that holds what it holds. */
 export function typeOnDuckdb(type: string): string {
@@ -93,8 +129,9 @@ export function typeOnDuckdb(type: string): string {
 
 /** A Snowflake statement as DuckDB parses it: its types, and the syntax stand-ins above. */
 export function onDuckdb(text: string): string {
-  return typeOnDuckdb(withoutDecfloat(text))
+  return typeOnDuckdb(withExactRemainders(withoutDecfloat(text)))
     .replaceAll("COLLATE(", "novi_uncollated(")
+    .replace(/\bSUBSTR\(/g, "novi_substr(")
     .replaceAll("CURRENT_TIMESTAMP()", "now()")
     .replaceAll("'dayofweekiso'", "'isodow'")
     .replace(/TABLE\(GENERATOR\(ROWCOUNT => (\d+)\)\)/g, "range($1)")
