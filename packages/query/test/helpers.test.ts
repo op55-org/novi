@@ -78,6 +78,23 @@ describe("words", () => {
     expect(formatTimeText("soon")).toBe("soon");
   });
 
+  it("writes an instant as the zone's clock reads it, and a day or a reading as it is", () => {
+    const newYork = (text: string, unit?: TimeUnit) =>
+      formatTimeText(text, unit, "America/New_York");
+    expect(newYork("2026-03-05T14:30:00Z")).toBe("March 5, 2026 at 09:30");
+    // An offset names an instant too, on whichever day the zone has then.
+    expect(newYork("2026-03-05T01:30:05.250+01:00")).toBe("March 4, 2026 at 19:30:05.250");
+    expect(newYork("2026-03-05T14:30")).toBe("March 5, 2026 at 14:30");
+    expect(newYork("2026-03-05")).toBe("March 5, 2026");
+    // São Paulo's clock went from 23:59 to 01:00 as November 4, 2018 began: it is a day all the same.
+    expect(formatTimeText("2018-11-04", undefined, "America/Sao_Paulo")).toBe("November 4, 2018");
+    // A bucket starts where its period does on the zone's clock, east of UTC the day before in UTC.
+    expect(formatTimeText("2026-02-28T23:00:00.000Z", "month", "Europe/Zagreb")).toBe("March 2026");
+    expect(newYork("2026-04-01T04:00:00.000Z", "quarter")).toBe("Q2 2026");
+    expect(newYork("2026-03-02T05:00:00.000Z", "week")).toBe("the week of March 2, 2026");
+    expect(newYork("2026-03-05T14:00:00.000Z", "hour")).toBe("March 5, 2026 at 09:00");
+  });
+
   it("says what a relative period covers, for every unit, in words that cannot be misread", () => {
     const words = (
       direction: "last" | "next" | "current",

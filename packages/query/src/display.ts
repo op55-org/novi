@@ -1,5 +1,5 @@
 import type { Json, TimeUnit, ZonedParts } from "@novi/core";
-import { parseTime, startOf, zonedParts } from "@novi/core";
+import { isDateOnly, parseTime, startOf, zonedParts } from "@novi/core";
 import { arity } from "./functions/registry.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
 
@@ -68,9 +68,17 @@ export function finestTimeParts(
 
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 
-/** A time on UTC's clock in words, to its finest part (`finestTimeParts`): "March 5, 2026 at 14:30". */
-function dateTimeWords(date: Date): string {
-  const parts = finestTimeParts(date.getTime());
+/** A clock's reading as the date whose UTC fields are it, which the formats here write. */
+function readingDate(parts: ZonedParts): Date {
+  const date = new Date(0);
+  date.setUTCFullYear(parts.year, parts.month - 1, parts.day);
+  date.setUTCHours(parts.hour, parts.minute, parts.second, parts.millisecond);
+  return date;
+}
+
+/** A clock's reading in words, to its finest part (`finestTimeParts`): "March 5, 2026 at 14:30". */
+function dateTimeWords(reading: Date): string {
+  const parts = finestTimeParts(reading.getTime());
   const key = `${parts.second ?? ""}${parts.fractionalSecondDigits ?? ""}`;
   let format = dateTimeFormats.get(key);
   if (format === undefined) {
@@ -86,19 +94,23 @@ function dateTimeWords(date: Date): string {
     });
     dateTimeFormats.set(key, format);
   }
-  return format.format(date);
+  return format.format(reading);
 }
 
 /**
- * A date or time as written in the query, in words: "March 5, 2026",
- * "March 5, 2026 at 14:30:05.250" (`finestTimeParts`). The reading is shown
- * as written (a time with an offset in UTC), not moved to another zone.
- * With a unit, the period it starts: "March 2026", "Q1 2026".
+ * A date or time of a query in words: "March 5, 2026", "March 5, 2026 at
+ * 14:30:05.250" (`finestTimeParts`). An instant (a time with `Z` or an
+ * offset) is what `timeZone`'s clock, the report's, reads then; a day, or a
+ * time without an offset, is that clock's reading already. With a unit, the
+ * period it starts there: "March 2026", "Q1 2026".
  */
-export function formatTimeText(text: string, unit?: TimeUnit): string {
-  const epoch = parseTime(text, "UTC");
+export function formatTimeText(text: string, unit?: TimeUnit, timeZone = "UTC"): string {
+  const day = isDateOnly(text.trim());
+  // A day is the same day on every clock, one whose midnight a zone skips included.
+  const zone = day ? "UTC" : timeZone;
+  const epoch = parseTime(text, zone);
   if (epoch === null) return text;
-  const date = new Date(epoch);
+  const date = readingDate(zonedParts(epoch, zone));
   switch (unit) {
     case "year":
       return String(date.getUTCFullYear());
@@ -111,9 +123,7 @@ export function formatTimeText(text: string, unit?: TimeUnit): string {
     case "day":
       return dayFormat.format(date);
     case undefined:
-      return /^\d{4,6}-\d{2}-\d{2}$/.test(text.trim())
-        ? dayFormat.format(date)
-        : dateTimeWords(date);
+      return day ? dayFormat.format(date) : dateTimeWords(date);
     default:
       return dateTimeWords(date);
   }
@@ -133,7 +143,7 @@ const monthWords = (parts: ZonedParts) =>
  * those days, or the whole months or years they make: "is in January
  * 2026", "is in 2026", "is on March 5, 2026", "is from March 5, 2026
  * through March 11, 2026", "is on or after March 5, 2026". Otherwise its
- * ends are written as they are (`formatTimeText`): "is from March 5, 2026
+ * ends are that clock's times (`formatTimeText`): "is from March 5, 2026
  * at 09:30 up to March 5, 2026 at 17:00".
  */
 export function timeRangeText(
@@ -146,10 +156,11 @@ export function timeRangeText(
     const epoch = parseTime(text, timeZone);
     return epoch !== null && startOf(epoch, "day", timeZone) === epoch ? epoch : undefined;
   };
+  const words = (text: string) => formatTimeText(text, undefined, timeZone);
   const start = dayStart(from);
   const end = dayStart(to);
   if (from !== undefined && to !== undefined && start !== undefined && end !== undefined) {
-    if (end <= start) return `is from ${formatTimeText(from)} up to ${formatTimeText(to)}`;
+    if (end <= start) return `is from ${words(from)} up to ${words(to)}`;
     const first = zonedParts(start, timeZone);
     const next = zonedParts(end, timeZone);
     // The day of the last moment it holds.
@@ -169,17 +180,17 @@ export function timeRangeText(
       : `is from ${dayWords(first)} through ${dayWords(last)}`;
   }
   if (from !== undefined && to !== undefined) {
-    return `is from ${formatTimeText(from)} up to ${formatTimeText(to)}`;
+    return `is from ${words(from)} up to ${words(to)}`;
   }
   if (from !== undefined) {
     return start !== undefined
       ? `is on or after ${dayWords(zonedParts(start, timeZone))}`
-      : `is on or after ${formatTimeText(from)}`;
+      : `is on or after ${words(from)}`;
   }
   if (to !== undefined) {
     return end !== undefined
       ? `is before ${dayWords(zonedParts(end, timeZone))}`
-      : `is before ${formatTimeText(to)}`;
+      : `is before ${words(to)}`;
   }
   return "is any time";
 }
@@ -189,6 +200,8 @@ export interface TextOptions {
   quote?: boolean | undefined;
   /** The unit a time constant stands for, when compared with a truncated time. */
   unit?: TimeUnit | undefined;
+  /** The zone whose clock says when an instant is, the report's; UTC when absent. */
+  timeZone?: string | undefined;
 }
 
 /** What stands for a blank at either end of a value shown, so one typed by accident is seen. */
@@ -217,7 +230,7 @@ export function literalText(
   if (typeof value === "number") return formatNumber(value);
   // An exact number is written with all its digits.
   if (as === "number") return value.trim();
-  if (as !== undefined) return formatTimeText(value, options.unit);
+  if (as !== undefined) return formatTimeText(value, options.unit, options.timeZone);
   return options.quote ? JSON.stringify(value) : markBlanks(value);
 }
 

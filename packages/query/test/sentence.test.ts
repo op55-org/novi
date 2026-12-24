@@ -1,4 +1,4 @@
-import type { Stage, StructuredQuery } from "@novi/core";
+import type { Expr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { drills, resolve, type SentencePart, sentence } from "../src/index.ts";
@@ -344,9 +344,59 @@ describe("the sentence of the rest of the builder", () => {
       "Created at is from March 5, 2026 at 09:30 up to March 5, 2026 at 17:00",
     );
   });
+
+  it("says a time inside a day as the report's clock reads it, however the filter compares it", () => {
+    const at = lit("2026-03-05T14:30:00.000Z", "datetime");
+    const later = lit("2026-03-06T02:00:00.000Z", "datetime");
+    const created = col("created_at");
+    const said = (filter: Expr, timeZone?: string) =>
+      sentence(ordersQuery({ filters: [filter] }), metadata, { timeZone }).find(
+        (part) => part.kind === "filter",
+      )?.text;
+    const zone = "America/New_York";
+    const range = call("time-range", [created, at, later]);
+    expect(said(range, zone)).toBe(
+      "Created at is from March 5, 2026 at 09:30 up to March 5, 2026 at 21:00",
+    );
+    expect(said(range)).toBe(
+      "Created at is from March 5, 2026 at 14:30 up to March 6, 2026 at 02:00",
+    );
+    expect(said(call("time-range", [created, at, lit(null, "datetime")]), zone)).toBe(
+      "Created at is on or after March 5, 2026 at 09:30",
+    );
+    expect(said(call("time-range", [created, lit(null, "datetime"), at]), zone)).toBe(
+      "Created at is before March 5, 2026 at 09:30",
+    );
+    expect(said(call("=", [created, at]), zone)).toBe("Created at is on March 5, 2026 at 09:30");
+    expect(said(call("in", [created, at, later]), zone)).toBe(
+      "Created at is March 5, 2026 at 09:30 or March 5, 2026 at 21:00",
+    );
+    // Inside others, and in a part of the day a bucket starts.
+    expect(said(call("not", [call("=", [created, at])]), zone)).toBe(
+      "not (Created at is on March 5, 2026 at 09:30)",
+    );
+    const month = call("time-bucket", [created], { unit: "month" });
+    expect(
+      said(call("=", [month, lit("2026-02-28T23:00:00.000Z", "datetime")]), "Europe/Zagreb"),
+    ).toBe("Created at: Month is March 2026");
+  });
 });
 
 describe("a time in a filter's words", () => {
+  it("is the same on the drill menu and in the sentence, on the report's clock", () => {
+    const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
+    const timeZone = "America/New_York";
+    const value = Date.parse("2026-03-05T02:15:00.000Z");
+    const filter = drills(rows, [{ column: "created_at", value }], metadata, { timeZone }).find(
+      (drill) => drill.kind === "filter" && drill.label.includes(" on "),
+    );
+    expect(filter?.label).toBe("Created at is on March 4, 2026 at 21:15");
+    const said =
+      filter?.query &&
+      sentence(filter.query, metadata, { timeZone }).find((part) => part.kind === "filter")?.text;
+    expect(said).toBe(filter?.label);
+  });
+
   it("is written to its finest part, so times a second and a millisecond apart read apart", () => {
     const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
     const times = [
