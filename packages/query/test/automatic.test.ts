@@ -1,6 +1,7 @@
 import type {
   Expr,
   Fingerprint,
+  QuestionInfo,
   Stage,
   StructuredQuery,
   TimeUnit,
@@ -10,8 +11,8 @@ import { AUTOMATIC_UNIT, call, col, custom, lit, metadataFrom, querySchema } fro
 import { describe, expect, it } from "vitest";
 import {
   CHART_POINTS,
-  DEFAULT_TIME_UNIT,
   describe as columnsOf,
+  DEFAULT_TIME_UNIT,
   exprText,
   fittingRange,
   fittingUnit,
@@ -23,6 +24,7 @@ import {
   type PeriodLength,
   type ResolveOptions,
   resolve,
+  unitNow,
   unitsTaken,
   withBinsTaken,
   withUnitsTaken,
@@ -269,9 +271,7 @@ describe("an automatic grouping in a question", () => {
     expect(unitOf(byAutomatic())).toBe("month");
     expect(unitOf(byAutomatic({ filters: [inMarch] }))).toBe("day");
     expect(
-      unitOf(
-        byAutomatic({ filters: [between("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z")] }),
-      ),
+      unitOf(byAutomatic({ filters: [between("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z")] })),
     ).toBe("hour");
   });
 
@@ -340,9 +340,9 @@ describe("an automatic grouping in a question", () => {
         breakouts: [{ name: "at", expr: call("time-bucket", [auto()], { unit: "month" }) }],
       }),
     ).toEqual([["stages[0].breakouts[0].expr.args[0].options", "invalid-option"]]);
-    expect(
-      refused({ aggregations: [{ name: "first", expr: call("min", [auto()]) }] }),
-    ).toEqual([["stages[0].aggregations[0].expr.args[0].options", "invalid-option"]]);
+    expect(refused({ aggregations: [{ name: "first", expr: call("min", [auto()]) }] })).toEqual([
+      ["stages[0].aggregations[0].expr.args[0].options", "invalid-option"],
+    ]);
     // And a unit that is none stays one: nothing is guessed for it.
     expect(
       refused({
@@ -482,20 +482,101 @@ describe("a question whose columns follow its filters", () => {
 });
 
 describe("a saved question's column", () => {
+  const DEEPER = "0193a000-0000-7000-8000-0000000000ac";
+  const march = ordersQuery({ filters: [inMarch] });
+  const columns = columnsOf(march, metadata);
+  const on = (questionId: string, stage: Stage = {}): StructuredQuery => ({
+    ...byAutomatic(stage),
+    source: { type: "question", questionId },
+  });
+  /** What is known where only these are: the unit a page may say, and the grouping's column. */
+  const known = (
+    query: StructuredQuery,
+    questions: Record<string, Partial<QuestionInfo>>,
+    tables = [orders],
+  ) => {
+    const md = metadataFrom(
+      tables,
+      Object.fromEntries(
+        Object.entries(questions).map(([id, info]) => [id, { name: "Saved", columns, ...info }]),
+      ),
+    );
+    const resolved = resolve(query, md);
+    expect(resolved.diagnostics).toEqual([]);
+    const grouping = query.stages[0]?.breakouts?.[0]?.expr as Expr;
+    return [
+      unitNow(query, { stage: 0, index: 0 }, grouping, md),
+      resolved.stages[0]?.outputs[0]?.column.unit,
+      resolved.stages[0]?.outputs[0]?.column.displayName,
+    ];
+  };
+  const day = ["day", "day", "Created at: Day"];
+  const month = ["month", "month", "Created at: Month"];
+  const unknown = [undefined, undefined, "Created at: Automatic"];
+
   it("is fitted to the period its own question holds it to", () => {
-    const inner = ordersQuery({ filters: [inMarch] });
-    const columns = columnsOf(inner, metadata);
-    const onQuestion = {
-      ...byAutomatic(),
-      source: { type: "question" as const, questionId: QUESTION },
+    expect(known(on(QUESTION), { [QUESTION]: { query: march } })).toEqual(day);
+    expect(
+      known(on(QUESTION), {
+        [QUESTION]: { query: { ...ordersQuery(), source: on(DEEPER).source } },
+        [DEEPER]: { query: march },
+      }),
+    ).toEqual(day);
+  });
+
+  it("has no unit said where a question under it is not at hand, whose filters may hold it closer", () => {
+    expect(known(on(QUESTION), { [QUESTION]: {} })).toEqual(unknown);
+    const onDeeper = { [QUESTION]: { query: { ...ordersQuery(), source: on(DEEPER).source } } };
+    expect(known(on(QUESTION), onDeeper)).toEqual(unknown);
+    // Nor does a filter of one's own make it certain: it says no more than the most it may be.
+    expect(known(on(QUESTION, { filters: [inMarch] }), onDeeper)).toEqual(unknown);
+  });
+
+  it("has no unit said where its table's profile would decide and is not at hand", () => {
+    const all = { [QUESTION]: { query: ordersQuery() } };
+    expect(known(on(QUESTION), all, [])).toEqual(unknown);
+    expect(known(on(QUESTION), all)).toEqual(month);
+    // A period with both its ends needs no profile.
+    expect(known(on(QUESTION, { filters: [inMarch] }), all, [])).toEqual(day);
+  });
+
+  it("has no unit said over a saved question's own automatic unit as it was last known", () => {
+    const own = byAutomatic();
+    const questions = (remembered?: boolean) => ({
+      [QUESTION]: { query: own, columns: columnsOf(own, metadata), remembered },
+    });
+    const query: StructuredQuery = {
+      ...ordersQuery({ breakouts: [{ name: "again", expr: auto(col("at")) }] }),
+      source: { type: "question", questionId: QUESTION },
     };
-    const unit = (query?: typeof inner) =>
-      columnsOf(
-        onQuestion,
-        metadataFrom([orders], { [QUESTION]: { name: "March's orders", columns, query } }),
-      )[0]?.unit;
-    expect(unit(inner)).toBe("day");
-    // Where the caller does not hold what it asks, nothing is known.
-    expect(unit()).toBe("month");
+    expect(known(query, questions(true))[0]).toBeUndefined();
+    expect(known(query, questions())[0]).toBe("month");
+  });
+
+  it("is still resolved, and run, in the unit it can hold at most", () => {
+    const md = metadataFrom([orders], { [QUESTION]: { name: "Saved", columns } });
+    const resolved = resolve(on(QUESTION, { filters: [inMarch] }), md);
+    expect(withUnitsTaken(resolved).stages[0]?.breakouts?.[0]?.expr).toEqual(
+      call("time-bucket", [col("created_at")], { unit: "day" }),
+    );
+  });
+
+  it("leaves its bins to be judged where the question runs, when its range is not at hand", () => {
+    const query: StructuredQuery = {
+      ...ordersQuery({
+        breakouts: [{ name: "b", expr: call("bin", [col("total")], { count: 10 }) }],
+      }),
+      source: { type: "question", questionId: QUESTION },
+    };
+    const judged = (tables: (typeof orders)[], asked?: StructuredQuery) => {
+      const md = metadataFrom(tables, { [QUESTION]: { name: "Saved", columns, query: asked } });
+      const resolved = resolve(query, md);
+      return [
+        resolved.diagnostics.map(({ code }) => code),
+        resolved.stages[0]?.outputs[0]?.column.binning,
+      ];
+    };
+    expect(judged([], ordersQuery())).toEqual([[], undefined]);
+    expect(judged([orders], ordersQuery())).toEqual([[], { width: 50, origin: 0 }]);
   });
 });

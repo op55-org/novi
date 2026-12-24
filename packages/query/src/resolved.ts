@@ -141,8 +141,10 @@ export interface ResolvedCall extends Typed {
    * For `time-bucket`: set where the query leaves the unit to Novi
    * (`AUTOMATIC_UNIT`). `options.unit` is then the unit it takes, as for
    * any other; only the words for it say it was not asked for (`exprText`).
+   * `certain` is false where the unit is a guess (`isCertain`): nothing
+   * says it to a person then.
    */
-  automatic?: true | undefined;
+  automatic?: { certain: boolean } | undefined;
 }
 
 /** In `orderBy` of a stage that groups: one of its outputs. */

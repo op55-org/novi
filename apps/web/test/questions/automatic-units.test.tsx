@@ -5,11 +5,12 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { draftOf } from "../../src/features/questions/draft.ts";
+import { type QuestionMetadata, questionMetadata } from "../../src/features/questions/metadata.ts";
 import { sentenceText } from "../../src/features/questions/naming.ts";
 import { resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { metadata, ordersQuery, renderSentence } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion, type QuestionRunCall, withDraft } from "./harness.tsx";
+import { datasource, metadata, orders, ordersQuery, renderSentence } from "./fixtures.tsx";
+import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
 
 /**
  * A grouping by time that leaves its unit to Novi, on the question page:
@@ -40,16 +41,16 @@ const over = (...filters: Expr[]): StructuredQuery => ({
 });
 
 /**
- * An API that runs a question as the server does: its automatic grouping
- * by the unit it takes, which the answer's columns say, with a row for each
- * of the first buckets of the period from March 1.
+ * Runs a question as the server does, which holds `known`: its automatic
+ * grouping by the unit it takes, which the answer's columns say, with a row
+ * for each of the first buckets of the period from March 1.
  */
-function answering() {
-  const api = new FakeQuestionApi();
-  api.answer = ({ query }: QuestionRunCall) => {
+const answers =
+  (known: QuestionMetadata): FakeQuestionApi["answer"] =>
+  ({ query }) => {
     if (query === null) return { code: "not-found", message: "No such question." };
-    const run = withUnitsTaken(resolve(query, metadata.provider));
-    const columns = outputColumns(resolve(run, metadata.provider)).map(
+    const run = withUnitsTaken(resolve(query, known.provider));
+    const columns = outputColumns(resolve(run, known.provider)).map(
       (column): ResultColumn => ({
         ...column,
         encoding: column.baseType === "datetime" ? "epoch-ms" : "f64",
@@ -63,6 +64,10 @@ function answering() {
       [0, 1, 2, 3].map((n) => [shiftBucket(start, n, unit, "UTC"), 10 * (n + 1)]),
     );
   };
+
+function answering() {
+  const api = new FakeQuestionApi();
+  api.answer = answers(metadata);
   return api;
 }
 
@@ -118,6 +123,52 @@ describe("choosing how a time is grouped", () => {
     await screen.findByRole("button", { name: "Grouping: Created at: Month" });
     expect(view.query().stages[0]?.breakouts?.[0]?.expr).toEqual(
       call("time-bucket", [col("created_at")], { unit: "month" }),
+    );
+  });
+});
+
+describe("a question built on others, not all of which the page reads", () => {
+  useBoxes(1200, 800);
+  const MARCH_ORDERS = "0193b000-0000-7000-8000-00000000c001";
+  const THEIRS = "0193b000-0000-7000-8000-00000000c002";
+  const on = (questionId: string, ...stages: StructuredQuery["stages"]): StructuredQuery => ({
+    ...ordersQuery(),
+    source: { type: "question", questionId },
+    stages: stages.length > 0 ? stages : [{}],
+  });
+  const count = { name: "count", expr: call("count", []) };
+
+  it("says no unit in the editor until the answer says the one the run took", async () => {
+    const api = new FakeQuestionApi();
+    const resultColumns = outputColumns(resolve(ordersQuery(), metadata.provider));
+    const save = (id: string, name: string, query: StructuredQuery) =>
+      api.questions.set(id, { ...savedQuestion(id, name, query), resultColumns });
+    const inMarch: StructuredQuery = { ...ordersQuery(), stages: [{ filters: [MARCH] }] };
+    save(MARCH_ORDERS, "March's orders", inMarch);
+    save(THEIRS, "Theirs", on(MARCH_ORDERS));
+    // The server reads every question: the one two steps down holds the time to March.
+    api.answer = answers(
+      questionMetadata(datasource, [orders], {
+        [MARCH_ORDERS]: { name: "March's orders", columns: resultColumns, query: inMarch },
+        [THEIRS]: { name: "Theirs", columns: resultColumns, query: on(MARCH_ORDERS) },
+      }),
+    );
+    open(api, on(THEIRS, { aggregations: [count] }));
+
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a grouping" }));
+    const adding = await screen.findByRole("dialog", { name: "Group by" });
+    await user.click(within(adding).getByRole("option", { name: /^Created at/ }));
+    // The page does not read that question, so it does not say "Month", which it would guess.
+    const offered = within(adding).getByRole("option", { name: /^Automatic/ });
+    expect(offered.textContent).toBe("AutomaticSuggested");
+    await user.click(offered);
+    await user.click(
+      await screen.findByRole("button", { name: "Grouping: Created at: Automatic (Day)" }),
+    );
+    const changing = await screen.findByRole("dialog", { name: "Grouping" });
+    expect(within(changing).getByRole("option", { name: /^Automatic/ }).textContent).toBe(
+      "AutomaticSuggestedDay",
     );
   });
 });

@@ -5,6 +5,7 @@ import {
   addOrderBy,
   type Diagnostic,
   groupingsFor,
+  isAutomatic,
   type MeasureChoice,
   measureExpr,
   measuresFor,
@@ -19,6 +20,7 @@ import {
   setSource,
   underlyingColumn,
   unitNow,
+  unitsTaken,
   unitWord,
 } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
@@ -262,6 +264,22 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
     currentColumn && choicesFor(currentColumn).length > 1 ? currentColumn : null,
   );
 
+  /**
+   * The unit leaving it to Novi comes to: the one the answer on screen
+   * took, else the one a run would take, where the page holds all that
+   * decides it, else none. Shown beside the choice, not in the words a
+   * search reads: typing "Month" finds the month.
+   */
+  const automaticUnitOf = (expr: Expr) => {
+    if (!isAutomatic(expr)) return undefined;
+    const { provider } = env.metadata;
+    const answered =
+      at && current && isAutomatic(current.expr)
+        ? unitsTaken(resolve(env.query, provider, env.context), env.answer)(at)
+        : undefined;
+    return answered ?? unitNow(env.query, { stage, index: at?.index }, expr, provider, env.context);
+  };
+
   const commit = (expr: Expr) => {
     env.apply((query) =>
       at && current
@@ -307,15 +325,7 @@ export function GroupingEditor({ stage, at, close }: EditorProps) {
   const options = choicesFor(column);
   const preferred = options.findIndex((option) => option.preferred);
   const choices: Choice[] = options.map((option, index) => {
-    // The unit Novi would take as the question stands. Beside the choice, not in the words a
-    // search reads: typing "Month" finds the month.
-    const unit = unitNow(
-      env.query,
-      { stage, index: at?.index },
-      option.expr,
-      env.metadata.provider,
-      env.context,
-    );
+    const unit = automaticUnitOf(option.expr);
     return {
       id: String(index),
       label: option.label,

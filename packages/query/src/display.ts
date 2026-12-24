@@ -191,7 +191,8 @@ export interface TextOptions {
   unit?: TimeUnit | undefined;
   /**
    * An automatic grouping by the unit it takes ("Created at: Month"), as a
-   * result's column is named, not as it was asked ("Created at: Automatic").
+   * result's column is named, not as it was asked ("Created at:
+   * Automatic"), unless that unit is a guess.
    */
   taken?: boolean | undefined;
 }
@@ -258,7 +259,7 @@ function callText(call: ResolvedCall, options: TextOptions): string {
   // A call missing arguments it needs reads with blanks where they go.
   const { min } = arity(call.fn);
   while (args.length < min) args.push(PLACEHOLDER);
-  const asked = call.automatic && !options.taken;
+  const asked = call.automatic && !(options.taken && call.automatic.certain);
   const given = asked ? { ...call.options, unit: AUTOMATIC_UNIT } : call.options;
   if (call.fn.format) return call.fn.format(args, given);
   return `${call.fn.displayName}(${args.join(", ")})`;

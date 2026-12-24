@@ -22,11 +22,12 @@ import {
   typeFamily,
   ZONED_EVERYWHERE,
 } from "@novi/core";
-import { automaticUnit, isAutomatic, unitsTaken, withUnitsTaken } from "./automatic.ts";
+import { unitsTaken, withUnitsTaken } from "./automatic.ts";
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
-import { humanize } from "./display.ts";
+import { bucketUnit, humanize } from "./display.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
+import { isAutomatic } from "./held.ts";
 import { outputNames, suggestName, uniqueName } from "./names.ts";
 import { type Origin, originOf } from "./origins.ts";
 import { narrowedFilters } from "./ranges.ts";
@@ -219,10 +220,13 @@ export function drills(
     );
 
     const underlying = underlyingRows(query, grouping, dimensions, measures, timeZone);
-    // The unit an automatic grouping of a drill's question takes.
-    const unitIn = (next: StructuredQuery, index: number) => {
+    // The unit an automatic grouping of a drill's question takes, as far as is known here.
+    const unitIn: UnitIn = (next, index) => {
       const expr = resolve(next, metadata, options).stages[grouping]?.breakouts[index]?.expr;
-      return expr && automaticUnit(expr);
+      const unit = expr && bucketUnit(expr);
+      return unit && expr.kind === "call"
+        ? { unit, certain: expr.automatic?.certain === true }
+        : undefined;
     };
     if (underlying && check(underlying))
       result.push({
@@ -606,11 +610,18 @@ function regrouped(
   return resolves(carried) ? carried : cut;
 }
 
+/** The unit the grouping at `index` of a question takes, and whether that is certain (`isCertain`). */
+type UnitIn = (
+  query: StructuredQuery,
+  index: number,
+) => { unit: TimeUnit; certain: boolean } | undefined;
+
 /**
  * A clicked time bucket or bin shown in finer pieces, the stage's other
  * groupings kept (`regrouped`). A grouping that leaves its unit to Novi
  * stays so: the clicked bucket is then the period shown, whose own unit
- * is finer (`unitIn` says which).
+ * is finer (`unitIn` says which; where it can only guess, the filters it
+ * does not know make it finer still, and the label names none).
  */
 function zoomDrill(
   query: StructuredQuery,
@@ -619,7 +630,7 @@ function zoomDrill(
   dimensions: readonly Click[],
   timeZone: string,
   resolves: (query: StructuredQuery) => boolean,
-  unitIn: (query: StructuredQuery, index: number) => TimeUnit | undefined,
+  unitIn: UnitIn,
 ): Drill | undefined {
   if (click.origin.kind !== "breakout") return undefined;
   const position = click.origin.index;
@@ -638,8 +649,11 @@ function zoomDrill(
     const unit = click.expr?.type === "call" ? click.expr.options?.unit : undefined;
     const next = unitIn(zoomed, position);
     if (unit === undefined || next === undefined) return undefined;
-    if (TIME_UNITS.indexOf(next) >= TIME_UNITS.indexOf(unit as TimeUnit)) return undefined;
-    return { kind: "zoom", label: zoomLabel(unit as TimeUnit, next), query: zoomed };
+    if (TIME_UNITS.indexOf(next.unit) >= TIME_UNITS.indexOf(unit as TimeUnit)) return undefined;
+    const label = next.certain
+      ? zoomLabel(unit as TimeUnit, next.unit)
+      : `See this ${UNIT_WORDS[unit as TimeUnit].one} in smaller parts`;
+    return { kind: "zoom", label, query: zoomed };
   }
   let finer: Expr;
   let label: string;

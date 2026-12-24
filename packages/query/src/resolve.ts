@@ -16,7 +16,7 @@ import type {
   WeekStart,
 } from "@novi/core";
 import { nameSchema } from "@novi/core";
-import { fittingRange, fittingUnit, isAutomatic, knownTimes, profileOf } from "./automatic.ts";
+import { fittingRange, fittingUnit, isCertain, knownTimes, profileOf } from "./automatic.ts";
 import {
   describeAggregation,
   describeBreakout,
@@ -41,7 +41,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { type Calendar, heldPeriod, heldRange } from "./held.ts";
+import { type Calendar, heldPeriod, heldRange, isAutomatic, NOT_HELD } from "./held.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
@@ -930,7 +930,7 @@ class Resolver {
     const taken = isAutomatic(expr) ? this.automaticUnit(expr, args[0], path) : undefined;
     const options = this.options(
       fn,
-      taken === undefined ? expr.options : { ...expr.options, unit: taken },
+      taken === undefined ? expr.options : { ...expr.options, unit: taken.unit },
       path,
     );
     // A join compares two stored columns in their original types. A conversion
@@ -981,12 +981,13 @@ class Resolver {
       aggregate: isAggregate || args.some((arg) => arg.kind === "call" && arg.aggregate),
     };
     if (binning) resolved.binning = binning;
-    if (taken !== undefined) resolved.automatic = true;
+    if (taken !== undefined) resolved.automatic = { certain: taken.certain };
     return resolved;
   }
 
   /**
-   * The unit a grouping set to `auto` takes (`fittingUnit`). Undefined for
+   * The unit a grouping set to `auto` takes (`fittingUnit`), and whether all
+   * that decides it was at hand (`isCertain`). Undefined for
    * a call that is not a step's grouping itself: a unit that follows the
    * period shown belongs to a chart's axis, never to a condition or to a
    * column computed from it, so `auto` is no unit there.
@@ -995,7 +996,7 @@ class Resolver {
     call: Extract<Expr, { type: "call" }>,
     time: ResolvedExpr | undefined,
     path: readonly PathSegment[],
-  ): TimeUnit | undefined {
+  ): { unit: TimeUnit; certain: boolean } | undefined {
     const query = this.asked;
     const [expr] = call.args;
     // A step's grouping itself is at `stages[s].breakouts[b].expr`.
@@ -1008,11 +1009,9 @@ class Resolver {
         this.calendar.weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
     };
     const name = query.stages[stage]?.breakouts?.[index]?.name;
-    return fittingUnit(
-      heldPeriod({ query, stage, expr }, name, this.metadata, calendar),
-      knownTimes(time, this.stages, this.metadata),
-      calendar,
-    );
+    const held = heldPeriod({ query, stage, expr }, name, this.metadata, calendar);
+    const known = knownTimes(time, this.stages, this.metadata);
+    return { unit: fittingUnit(held, known, calendar), certain: isCertain(held, known) };
   }
 
   options(
@@ -1105,10 +1104,12 @@ class Resolver {
     if (typeof count !== "number") return undefined;
     const query = this.asked;
     const [expr] = call.args;
-    const held =
-      query && expr ? heldRange({ query, stage, expr }, this.metadata) : { from: null, to: null };
+    const held = query && expr ? heldRange({ query, stage, expr }, this.metadata) : NOT_HELD;
     const profile = arg ? profileOf(arg, this.stages, this.metadata) : null;
     const range = fittingRange(held, profile);
+    // What says the range is not all at hand here; where the question runs it is, and is judged.
+    const unread = held.unread === true || profile === undefined;
+    if (range === null && unread) return undefined;
     if (range === null) {
       this.report(
         [...path, "options"],
@@ -1117,7 +1118,7 @@ class Resolver {
       );
       return undefined;
     }
-    if (!range.known && path[2] === "breakouts") {
+    if (!range.known && !unread && path[2] === "breakouts") {
       this.diagnostics.push({
         path: formatPath(path),
         code: "bins-may-not-fit",

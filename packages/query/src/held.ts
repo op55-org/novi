@@ -8,7 +8,14 @@ import type {
   TimeUnit,
   WeekStart,
 } from "@novi/core";
-import { isDateOnly, parseTime, shiftBucket, TIME_UNITS, timeUnitSchema } from "@novi/core";
+import {
+  AUTOMATIC_UNIT,
+  isDateOnly,
+  parseTime,
+  shiftBucket,
+  TIME_UNITS,
+  timeUnitSchema,
+} from "@novi/core";
 import { sameExpr } from "./equal.ts";
 import { relativeOptionsSchema } from "./functions/time.ts";
 
@@ -54,6 +61,11 @@ export interface Held {
    * depends on when the question runs, and how long they are does not.
    */
   lengths: readonly PeriodLength[];
+  /**
+   * Whether the column comes from a saved question whose filters were not
+   * at hand (`QuestionInfo.query`), which may hold it closer.
+   */
+  unread?: true | undefined;
 }
 
 /** A column nothing holds. */
@@ -69,6 +81,7 @@ const both = (a: Held, b: Held): Held => ({
   from: largest(a.from, b.from),
   to: smallest(a.to, b.to),
   lengths: [...a.lengths, ...b.lengths],
+  ...(a.unread || b.unread ? { unread: true } : {}),
 });
 
 /** Held to one or the other: from where the first begins to where the last ends. */
@@ -238,6 +251,10 @@ function outputExpr(stage: Stage, name: string): Expr | undefined {
     : { type: "column", name };
 }
 
+/** Whether a grouping of a query leaves its unit to Novi. */
+export const isAutomatic = (expr: Expr): boolean =>
+  expr.type === "call" && expr.fn === "time-bucket" && expr.options?.unit === AUTOMATIC_UNIT;
+
 /** A column's place in a question: the step that reads it, and how. */
 export interface ColumnPlace {
   query: StructuredQuery;
@@ -245,12 +262,16 @@ export interface ColumnPlace {
   expr: Expr;
 }
 
-/** Where a step's column comes from: the step before, or the saved question it is read from. */
+/**
+ * Where a step's column comes from: the step before, or the saved question
+ * it is read from; `unread` where what that question holds it to, or the
+ * unit it cut it in, is not at hand.
+ */
 function sourceOf(
   { query, stage, expr }: ColumnPlace,
   metadata: MetadataProvider,
   questions: readonly string[],
-): { place: ColumnPlace; questions: readonly string[] } | undefined {
+): { place: ColumnPlace; questions: readonly string[] } | "unread" | undefined {
   if (expr.type !== "column" || expr.via !== undefined) return undefined;
   const at = (of: StructuredQuery, index: number) => {
     const from = of.stages[index];
@@ -266,9 +287,12 @@ function sourceOf(
       ? query.source
       : query.stages[stage]?.joins?.find((join) => join.alias === expr.join)?.source;
   if (source?.type !== "question" || questions.includes(source.questionId)) return undefined;
-  const question = metadata.question(source.questionId)?.query;
-  if (question?.type !== "structured") return undefined;
+  const info = metadata.question(source.questionId);
+  const question = info?.query;
+  if (question === undefined) return "unread";
+  if (question.type !== "structured") return undefined;
   const place = at(question, question.stages.length - 1);
+  if (info?.remembered && place && isAutomatic(place.expr)) return "unread";
   return place && { place, questions: [...questions, source.questionId] };
 }
 
@@ -287,9 +311,8 @@ function heldAt(
     .map((filter) => heldByFilter(filter, bearsOn(stage, column, widen), reach))
     .reduce(both, NOT_HELD);
   const source = sourceOf({ ...place, expr: column }, metadata, questions);
-  return source
-    ? both(own, heldAt(source.place, metadata, reach, widen, source.questions))
-    : own;
+  if (source === "unread") return { ...own, unread: true };
+  return source ? both(own, heldAt(source.place, metadata, reach, widen, source.questions)) : own;
 }
 
 /** How a condition on an expression of `stage` bears on `column`, or on buckets of it. */

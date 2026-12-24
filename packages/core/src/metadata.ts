@@ -317,9 +317,15 @@ export interface QuestionInfo {
   /**
    * What it asks, where the caller holds it: its filters hold its columns to
    * a period, which an automatic grouping of one in a question built on it
-   * fits its unit to. Nothing else reads it here.
+   * fits its unit to. Nothing else reads it here. Absent where the caller
+   * does not hold it, and what it holds its columns to is not known.
    */
   query?: Query | undefined;
+  /**
+   * Whether `columns` are those it was last saved or run with, not worked
+   * out now: a grouping it leaves to Novi may have taken another unit since.
+   */
+  remembered?: boolean | undefined;
 }
 
 /** What the query library knows of another data source: its name, and its tables. */

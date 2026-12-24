@@ -574,14 +574,17 @@ function checkCase(seed: number): boolean {
   // With the units its automatic groupings take written in, a question is the same question.
   const taken = attempt(seed, label("withUnitsTaken"), () => withUnitsTaken(resolved));
   const written = resolve(taken, md);
+  // Where its unit is a guess (a table or a question gone), its columns say none.
+  const certain = resolved.stages.every((each) =>
+    each.breakouts.every(({ expr }) => expr.kind !== "call" || expr.automatic?.certain !== false),
+  );
   const shape = (of: ResolvedQuery) => ({
     problems: of.diagnostics.map(({ path, code }) => [path, code]),
     columns: of.stages.map((each) =>
       each.outputs.map(({ name, column }) => [
         name,
-        column.displayName,
         column.baseType,
-        column.unit,
+        ...(certain ? [column.displayName, column.unit] : []),
       ]),
     ),
   });

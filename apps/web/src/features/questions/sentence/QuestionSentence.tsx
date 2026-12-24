@@ -225,8 +225,9 @@ export function QuestionSentence({
         }
       },
       timeZone,
+      answer,
     };
-  }, [query, metadata, onEdit, timeZone, weekStart, queryClient]);
+  }, [query, metadata, onEdit, timeZone, weekStart, answer, queryClient]);
 
   // After an edit, a phrase that had focus may be gone (removed, or a prompt
   // that became a phrase): focus the phrase of the kind changed, so the

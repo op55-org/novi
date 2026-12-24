@@ -374,6 +374,7 @@ export function questionInfo(
     columns: question.resultColumns,
     datasourceId: question.datasourceId,
     query: question.query,
+    remembered: true,
   };
 }
 

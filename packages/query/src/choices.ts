@@ -141,7 +141,9 @@ export function groupingsFor(
 /**
  * The unit an automatic grouping by `expr` takes in a step of the question
  * as it stands: in the place of the grouping at `index`, or added to the
- * step's. Undefined where `expr` is not one, or there is no such step.
+ * step's. Undefined where `expr` is not one, there is no such step, or what
+ * decides it is not all at hand (`isCertain`): a page then says none, and
+ * the answer says the one taken.
  */
 export function unitNow(
   query: StructuredQuery,
@@ -160,5 +162,6 @@ export function unitNow(
   const grouping = resolve({ ...query, stages }, metadata, options).stages[at.stage]?.breakouts[
     index
   ];
-  return grouping && automaticUnit(grouping.expr);
+  if (grouping?.expr.kind !== "call" || !grouping.expr.automatic?.certain) return undefined;
+  return automaticUnit(grouping.expr);
 }

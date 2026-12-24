@@ -1,4 +1,12 @@
-import { call, col, lit, type Query, type StructuredQuery, type TimeUnit } from "@novi/core";
+import {
+  call,
+  col,
+  lit,
+  metadataFrom,
+  type Query,
+  type StructuredQuery,
+  type TimeUnit,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   canDrill,
@@ -8,7 +16,7 @@ import {
   readFilterExpr,
   resolve,
 } from "../src/index.ts";
-import { metadata, ordersQuery } from "./fixtures.ts";
+import { metadata, orders, ordersQuery, QUESTION } from "./fixtures.ts";
 
 const MARCH = Date.parse("2026-03-01T00:00:00Z");
 
@@ -605,6 +613,22 @@ describe("a click on a grouping that leaves its unit to Novi", () => {
     const kinds = drills(people, [day], metadata).map((drill) => drill.kind);
     expect(kinds).toContain("underlying");
     expect(kinds).not.toContain("zoom");
+  });
+
+  it("names no unit to zoom into where a question under it is not at hand", () => {
+    const columns = columnsOf(ordersQuery(), metadata);
+    const under: StructuredQuery = {
+      ...twoYears,
+      source: { type: "question", questionId: QUESTION },
+    };
+    const zoom = (query?: StructuredQuery) => {
+      const md = metadataFrom([orders], { [QUESTION]: { name: "Saved", columns, query } });
+      const answer = answered(twoYears, "month");
+      return drills(under, [march], md, { answer }).find((drill) => drill.kind === "zoom")?.label;
+    };
+    // Its filters may hold the month closer, and the zoom come to hours.
+    expect(zoom()).toBe("See this month in smaller parts");
+    expect(zoom(ordersQuery())).toBe("See this month by day");
   });
 
   it("splits a summary by a time in the unit that fits", () => {

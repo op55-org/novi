@@ -266,8 +266,9 @@ A question is shown, and edited, as a sentence of parts:
   unit that fits the period shown. Once the question is answered the
   phrase says which, "Created at: Automatic (Week)"; while a change is
   being answered it says "Automatic" alone. Its editor offers Automatic
-  first, with the unit it would take now at the end of its row, then each
-  unit by name. One a person names stays whatever period is shown.
+  first, with the unit it would take now at the end of its row (nothing
+  where the page cannot know it before the answer), then each unit by
+  name. One a person names stays whatever period is shown.
 - The result is drawn under the sentence and updates as the sentence
   changes. A visualization is suggested from the result; a picker beside
   it offers the others, best fit first.

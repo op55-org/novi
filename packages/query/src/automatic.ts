@@ -6,7 +6,7 @@ import type {
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { AUTOMATIC_UNIT, holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema } from "@novi/core";
+import { holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema } from "@novi/core";
 import type { Calendar, Held } from "./held.ts";
 import { originOf } from "./origins.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
@@ -59,6 +59,8 @@ export interface KnownTimes {
   /** The finest unit its values tell apart: a day for a date, the bucket for a time already put in some. */
   finest: TimeUnit;
   range: KnownRange | null;
+  /** Whether the table it comes from is not at hand, whose profile may say its range. */
+  unread?: true | undefined;
 }
 
 /**
@@ -79,6 +81,18 @@ export function fittingUnit(held: Held, known: KnownTimes, calendar: Calendar): 
     (period !== null &&
       holdsAtMost(period.from, period.to, CHART_POINTS, unit, timeZone, weekStart));
   return ladder.find(fits) ?? "year";
+}
+
+/**
+ * Whether `fittingUnit` had at hand all that decides the unit. The server
+ * always does. A page may not hold the filters of a question under the one
+ * it reads, or the profile of a table it does not show; the unit is then a
+ * guess, which it never says.
+ */
+export function isCertain(held: Held, known: KnownTimes): boolean {
+  if (held.unread) return false;
+  const closed = held.lengths.length > 0 || (held.from !== null && held.to !== null);
+  return closed || !known.unread;
 }
 
 /** The period a time is held to with both its ends, an open one closed by the column's own range where it is known. */
@@ -130,7 +144,12 @@ export function knownTimes(
   stages: readonly ResolvedStage[],
   metadata: MetadataProvider,
 ): KnownTimes {
-  return { finest: finestUnit(expr), range: knownRange(profileOf(expr, stages, metadata)) };
+  const profile = profileOf(expr, stages, metadata);
+  return {
+    finest: finestUnit(expr),
+    range: knownRange(profile),
+    ...(profile === undefined ? { unread: true } : {}),
+  };
 }
 
 /** The finest unit a time's values tell apart. */
@@ -150,13 +169,14 @@ function finestUnit(expr: ResolvedExpr): TimeUnit {
 
 /**
  * The profile of the table's column an expression is, unchanged or in
- * buckets, through the steps before and a saved question's columns.
+ * buckets, through the steps before and a saved question's columns: null
+ * where there is none, undefined where the table is not at hand.
  */
 export function profileOf(
   expr: ResolvedExpr,
   stages: readonly ResolvedStage[],
   metadata: MetadataProvider,
-): Fingerprint | null {
+): Fingerprint | null | undefined {
   if (expr.kind === "custom") return profileOf(expr.definition, stages, metadata);
   if (expr.kind === "call") {
     const [arg] = expr.args;
@@ -175,7 +195,8 @@ export function profileOf(
   const tables =
     field.datasourceId === undefined ? metadata : metadata.source?.(field.datasourceId);
   const table = tables?.table({ schema: field.schema, table: field.table });
-  return table?.columns.find((info) => info.name === field.column)?.fingerprint ?? null;
+  if (table === undefined) return undefined;
+  return table.columns.find((info) => info.name === field.column)?.fingerprint ?? null;
 }
 
 // ---------------------------------------------------------------------------
@@ -197,7 +218,8 @@ export function followsFilters(resolved: ResolvedQuery): boolean {
     expr.kind === "custom"
       ? follows(expr.definition)
       : expr.kind === "call" &&
-        (expr.automatic === true || (expr.fn.name === "bin" && expr.options.count !== undefined));
+        (expr.automatic !== undefined ||
+          (expr.fn.name === "bin" && expr.options.count !== undefined));
   return resolved.stages.some((stage) => stage.breakouts.some(({ expr }) => follows(expr)));
 }
 
@@ -206,10 +228,6 @@ export interface GroupingPlace {
   stage: number;
   index: number;
 }
-
-/** Whether a grouping of a query leaves its unit to Novi. */
-export const isAutomatic = (expr: Expr): boolean =>
-  expr.type === "call" && expr.fn === "time-bucket" && expr.options?.unit === AUTOMATIC_UNIT;
 
 /** A resolved question with its groupings changed as `change` says; itself where that changes none. */
 function withGroupings(

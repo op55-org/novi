@@ -1,4 +1,4 @@
-import type { Expr, Join, Stage, StructuredQuery } from "@novi/core";
+import type { Expr, Join, Query, Stage, StructuredQuery } from "@novi/core";
 import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,7 +9,7 @@ import {
   heldRange,
   NOT_HELD,
 } from "../src/index.ts";
-import { metadata, orders, ordersQuery, QUESTION } from "./fixtures.ts";
+import { DATASOURCE, metadata, orders, ordersQuery, QUESTION } from "./fixtures.ts";
 
 const UTC: Calendar = { timeZone: "UTC", weekStart: 1 };
 const created = col("created_at");
@@ -349,6 +349,24 @@ describe("through a saved question", () => {
         md,
       ),
     ).toEqual(["2026-01-20T00:00Z", "2026-02-01T00:00Z"]);
+  });
+
+  it("says where a question under it is not at hand", () => {
+    const held = (md: ReturnType<typeof questions>) =>
+      heldPeriod({ query: on(QUESTION, {}), stage: 0, expr: created }, undefined, md, UTC);
+    expect(held(questions({ [QUESTION]: on(other) })).unread).toBe(true);
+    expect(held(questions({ [QUESTION]: ordersQuery() })).unread).toBeUndefined();
+    // One in SQL holds its columns to nothing Novi reads.
+    const query: Query = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: DATASOURCE,
+      text: "select created_at from orders",
+      tags: [],
+    };
+    const inSql = metadataFrom([orders], { [QUESTION]: { name: "SQL", columns: [], query } });
+    expect(held(inSql).unread).toBeUndefined();
   });
 
   it("ends where questions read each other in a circle", () => {

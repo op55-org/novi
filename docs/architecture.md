@@ -612,6 +612,10 @@ statement is run to find out.
   it share a statement and its answer.
 - **A column's own range is known** only from a profile that read the whole
   table ([Sync](#sync)); someone given no profile takes the default.
+- A run holds all of this. A page may not: a question under the one it
+  reads, whose filters hold the column closer, or the profile of a table it
+  does not show. There the unit is a guess (`isCertain`), and the page says
+  none until the answer does.
 - Points are counted on the report's clock and week, as buckets are (R3). A
   date is never cut finer than a day, nor a column already in months finer
   than months. A period too long for a hundred years' points is by year.
@@ -1263,7 +1267,7 @@ every edit on generated queries broken in each of these ways.
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
 | `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (preferring to leave it to Novi), bins, or its values. |
-| `fittingUnit(held, known, calendar)`, `heldPeriod(place, output, metadata, calendar)`, `unitNow(query, at, expr, metadata)` | The unit an automatic grouping takes, what the filters hold its column to, and the unit a grouping would take in a question as it stands ([Automatic units and bins](#structured-queries)). `resolve` applies them: the server's run and the web app's sentence get one answer. |
+| `fittingUnit(held, known, calendar)`, `heldPeriod(place, output, metadata, calendar)`, `unitNow(query, at, expr, metadata)` | The unit an automatic grouping takes, what the filters hold its column to, and the unit a grouping would take in a question as it stands, or nothing where not all that decides it is at hand ([Automatic units and bins](#structured-queries)). `resolve` applies them: the server's run and the web app's sentence get one answer. |
 | `withUnitsTaken(resolved)`, `followsFilters(resolved)` | The question with the units its automatic groupings take written in, which is what a run compiles; and whether it leaves a unit or the width of its bins to Novi, so that what its columns are follows its filters. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
 | `editFilter(original, column, operator, input)` | `buildFilter` for a filter being changed: it starts from the filter it replaces, keeping each option the new operator takes that the input does not set (a "contains" that matches case still does). The builder changes filters only through it. |
