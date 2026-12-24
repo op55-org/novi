@@ -1,7 +1,7 @@
 import { renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
-import * as fixtures from "../src/fixtures.ts";
 import { inkOver } from "../src/colors.ts";
+import * as fixtures from "../src/fixtures.ts";
 import { type ChartDrawing, SERIES_PALETTE, type StoredSettings } from "../src/index.ts";
 import { readDrawing } from "./drawn.ts";
 import { draw, staticContext } from "./helpers.ts";

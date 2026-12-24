@@ -1789,7 +1789,7 @@ function arrowFaults(read: DrawingRead, plot: Rect, rows: readonly Spanned[]): s
     if (dot === undefined) lost++;
     else taken.add(dot);
     const head = near(
-      heads.filter((one) => one.right === (x1 > x0)),
+      heads.filter((one) => one.right === x1 > x0),
       x1,
     );
     if (head !== undefined) taken.add(head);

@@ -130,7 +130,9 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
       // A segment of two rows of the result: what it goes between is read from them.
       const compared = comparedOf(spec, own.table, info.members, result);
       if (own.table.length > 0 && compared === undefined) {
-        faults.push(`${id} are not drawn between two rows of one number, at the two values of one grouping`);
+        faults.push(
+          `${id} are not drawn between two rows of one number, at the two values of one grouping`,
+        );
       }
       continue;
     }
@@ -275,9 +277,7 @@ function reduceFaults(spec: Spec, table: HercegTable, result: ResultSet): string
   const seen = new Set<string>();
   let shared = 0;
   for (let row = 0; row < table.length; row++) {
-    const key = JSON.stringify(
-      fields.map((field) => placeOf(field, tableKey(table, field, row))),
-    );
+    const key = JSON.stringify(fields.map((field) => placeOf(field, tableKey(table, field, row))));
     if (seen.has(key)) shared++;
     seen.add(key);
   }

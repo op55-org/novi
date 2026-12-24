@@ -194,10 +194,7 @@ function cellsOfDays(
       down: range(down),
       nameAcross: (key) => key,
       nameDown: (key) =>
-        written(
-          { month: "short", year: "numeric" },
-          Date.UTC(1970, Number(key), 1) / 86_400_000,
-        ),
+        written({ month: "short", year: "numeric" }, Date.UTC(1970, Number(key), 1) / 86_400_000),
       uneven: 0,
     };
   }
@@ -338,10 +335,7 @@ export function cellFaults(
     const seen = new Set<string>();
     for (const box of boxes) {
       const middle = { x: (box.x0 + box.x1) / 2, y: (box.y0 + box.y1) / 2 };
-      const key = cellKey(
-        across[Math.floor((middle.x - plot.x0) / width)],
-        down[row(middle.y)],
-      );
+      const key = cellKey(across[Math.floor((middle.x - plot.x0) / width)], down[row(middle.y)]);
       const cell = cells.get(key);
       if (cell === undefined || seen.has(key)) {
         astray++;
@@ -372,7 +366,6 @@ export function cellFaults(
 /** Whether a box is a band wide and high, within Herceg's rounding and what bands may differ by. */
 function near(box: Rect, width: number, height: number, uneven = 0): boolean {
   return (
-    Math.abs(box.x1 - box.x0 - width) <= 0.6 + uneven &&
-    Math.abs(box.y1 - box.y0 - height) <= 0.6
+    Math.abs(box.x1 - box.x0 - width) <= 0.6 + uneven && Math.abs(box.y1 - box.y0 - height) <= 0.6
   );
 }

@@ -1,10 +1,4 @@
-import {
-  holdsWord,
-  isDimension,
-  isMeasure,
-  isTemporal,
-  type VizColumn,
-} from "../../columns.ts";
+import { holdsWord, isDimension, isMeasure, isTemporal, type VizColumn } from "../../columns.ts";
 import {
   GROUPS,
   type Suitability,
@@ -12,14 +6,7 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import { type ResultStats, statsOf } from "../../stats.ts";
-import {
-  comparedBy,
-  fit,
-  misfit,
-  NEEDS_NUMBER,
-  onePerPlace,
-  shapeOf,
-} from "../../suitability.ts";
+import { comparedBy, fit, misfit, NEEDS_NUMBER, onePerPlace, shapeOf } from "../../suitability.ts";
 
 /** Why arrows cannot be drawn of a result whose names repeat. */
 export const ONE_ROW_A_NAME =
@@ -114,8 +101,7 @@ function isPeriod(split: VizColumn, stats: ResultStats): boolean {
 export function inOrder<V>(given: readonly [V, V], textOf: (value: V) => string): [V, V] {
   const [first, second] = given;
   const [one, other] = [saysEnd([textOf(first)]), saysEnd([textOf(second)])];
-  const turned =
-    one !== other && (other === "before" || (one === "after" && other === undefined));
+  const turned = one !== other && (other === "before" || (one === "after" && other === undefined));
   return turned ? [second, first] : [first, second];
 }
 

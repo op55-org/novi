@@ -1,13 +1,7 @@
 import { type ChartConfig, heatmap } from "herceg";
 import { summedRows } from "../../charts/amounts.ts";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
-import {
-  cellSums,
-  type RampScale,
-  rampControl,
-  rampKey,
-  readRamp,
-} from "../../charts/ramp.ts";
+import { cellSums, type RampScale, rampControl, rampKey, readRamp } from "../../charts/ramp.ts";
 import {
   family,
   isAdditive,

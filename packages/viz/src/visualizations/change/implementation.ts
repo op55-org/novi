@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import { category, type ChartConfig, type ColumnInput, estimateText, segment } from "herceg";
+import { type ChartConfig, type ColumnInput, category, estimateText, segment } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import {
   axisTitle,
@@ -203,8 +203,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         sort: reader.choice("sort", ["data", "descending", "ascending"] as const, "data"),
         increase: reader.color("increase"),
         decrease: reader.color("decrease"),
-        xTitle:
-          paired && !reader.has("xTitle") ? null : reader.text("xTitle", between),
+        xTitle: paired && !reader.has("xTitle") ? null : reader.text("xTitle", between),
       },
       issues: reader.issues,
     };
@@ -246,9 +245,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     const write = valueWriter(named.fields, measure, context);
     const format = formatOf(named.fields, measure.name);
     const written = (digits: string) =>
-      compared.digits
-        ? writeDigits(digits, format, context.locale)
-        : write.amount(Number(digits));
+      compared.digits ? writeDigits(digits, format, context.locale) : write.amount(Number(digits));
     const rows = rowsOf(
       named.table,
       drawn.map((move) => move.rows[0]),
@@ -438,10 +435,10 @@ const moveOf = (rows: Move["rows"], key: string, before: string, after: string):
 };
 
 /** What each row needs to be drawn: a time or a number that names it, as on an axis of them, and its numbers. */
-const needsOf = (input: Input, named: readonly VizColumn[], numbers: readonly VizColumn[]) => [
-  ...named.filter(({ name }) => input.table.kind(name) !== "category"),
-  ...numbers,
-].map(({ name }) => ({ column: name, need: "value" as const }));
+const needsOf = (input: Input, named: readonly VizColumn[], numbers: readonly VizColumn[]) =>
+  [...named.filter(({ name }) => input.table.kind(name) !== "category"), ...numbers].map(
+    ({ name }) => ({ column: name, need: "value" as const }),
+  );
 
 /** Arrows between two numbers of each row. */
 function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named: Named): Compared {
@@ -478,7 +475,11 @@ function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named:
 /** Arrows between one number's rows of the two values of a grouping, for each name. */
 function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: Named): Compared {
   const { result, settings, table, fields, context } = input;
-  const split = requireColumn(result.columns, settings.split, "a grouping of two values to compare");
+  const split = requireColumn(
+    result.columns,
+    settings.split,
+    "a grouping of two values to compare",
+  );
   const value = requireColumn(result.columns, settings.value, "a number to compare");
   const kept = rowsMeeting(table, needsOf(input, [name, split], [value]), issues);
   const sides = valuesOf(table, split.name);

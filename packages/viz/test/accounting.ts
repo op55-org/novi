@@ -119,11 +119,7 @@ function amount(table: HercegTable, field: string, row: number, positive = false
 
 /** Rows a later row replaces at the same place (radar spokes, heatmap cells keep the last). */
 function replaced(table: HercegTable, fields: readonly string[], shown: boolean[]): void {
-  replacedAt(
-    table,
-    (row) => JSON.stringify(fields.map((field) => table.value(field, row))),
-    shown,
-  );
+  replacedAt(table, (row) => JSON.stringify(fields.map((field) => table.value(field, row))), shown);
 }
 
 /** Rows a later row replaces, by the key of each one's place. */

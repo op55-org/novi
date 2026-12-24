@@ -232,9 +232,7 @@ describe("a map of countries", () => {
         AVERAGE,
       ),
     );
-    expect(notices).toEqual([
-      "1 row has the same Country as a later row; the later one is shown.",
-    ]);
+    expect(notices).toEqual(["1 row has the same Country as a later row; the later one is shown."]);
     expect(description).toContain("from 2.5 (Spain) to 4 (Italy)");
   });
 

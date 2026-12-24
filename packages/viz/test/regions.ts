@@ -145,7 +145,9 @@ export function regionFaults(
           !seen.has(name) && names.some((one) => title === `${heading}\n${one}: ${value}`),
       );
       if (found === undefined) {
-        faults.push(`a region says what no country's rows are (“${title.replaceAll("\n", " / ")}”)`);
+        faults.push(
+          `a region says what no country's rows are (“${title.replaceAll("\n", " / ")}”)`,
+        );
         continue;
       }
       const [name, { number }] = found;

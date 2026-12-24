@@ -802,7 +802,8 @@ function segmentTitleFaults(
     const [from, to] = fieldsOf(spec, "x");
     const text = (field: string, row: number, precision: Precision) => {
       if (columnNamed(result.columns, field) === undefined) {
-        const own = from === undefined || to === undefined ? undefined : changeOf(result, row, from, to);
+        const own =
+          from === undefined || to === undefined ? undefined : changeOf(result, row, from, to);
         if (own === undefined || to === undefined) return "";
         return `${own > 0 ? "+" : ""}${naming.written(to, own)}`;
       }

@@ -85,7 +85,12 @@ async function seen(
     box,
   }));
   cells.sort((a, b) => a.column - b.column || a.row - b.row);
-  return { drawing: drawn.drawing, notices: noticeTexts(drawn.notices), description: read.description, cells };
+  return {
+    drawing: drawn.drawing,
+    notices: noticeTexts(drawn.notices),
+    description: read.description,
+    cells,
+  };
 }
 
 /** How a calendar was laid out. */
@@ -156,10 +161,7 @@ describe("a calendar's weeks", () => {
   it("run on across a year's end: its last days and the next year's first share a week", async () => {
     // Monday, December 29, 2025 to Sunday, January 4, 2026, and the Monday after.
     const { cells } = await seen(days({ year: 2025, month: 12, day: 29 }, 8));
-    expect(places(cells)).toEqual([
-      ...Array.from({ length: 7 }, (_, row) => [0, row]),
-      [1, 0],
-    ]);
+    expect(places(cells)).toEqual([...Array.from({ length: 7 }, (_, row) => [0, row]), [1, 0]]);
   });
 
   it("are the result's zone's days, through a clock change", async () => {
@@ -185,8 +187,13 @@ describe("a calendar's months", () => {
     // Weeks from Monday; February 1, 2026 is a Sunday, the last of its week.
     const { drawing } = await seen(days({ year: 2026, month: 1, day: 26 }, 14));
     expect(drawing.annotations).toEqual(["month edges down", "month edges across"]);
-    const tables = drawing.options.marks.slice(1).map((mark) => (mark as { table?: unknown }).table);
-    const [down, across] = tables as { length: number; value(field: string, row: number): unknown }[];
+    const tables = drawing.options.marks
+      .slice(1)
+      .map((mark) => (mark as { table?: unknown }).table);
+    const [down, across] = tables as {
+      length: number;
+      value(field: string, row: number): unknown;
+    }[];
     if (down === undefined || across === undefined) throw new Error("no edges");
     const row = (table: typeof down, fields: string[], at: number) =>
       fields.map((field) => table.value(field, at));

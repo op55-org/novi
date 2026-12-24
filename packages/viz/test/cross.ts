@@ -393,7 +393,11 @@ function byCountry(): { name: string; result: ResultSet }[] {
 function spans(): { name: string; result: ResultSet }[] {
   const team = GROUPINGS.name.spec;
   const at = (day: number, hour = 0) => Date.UTC(2026, 0, day, hour);
-  const column = (name: string, displayName: string, own: Partial<ColumnSpec> = {}): ColumnSpec => ({
+  const column = (
+    name: string,
+    displayName: string,
+    own: Partial<ColumnSpec> = {},
+  ): ColumnSpec => ({
     name,
     displayName,
     baseType: "datetime",

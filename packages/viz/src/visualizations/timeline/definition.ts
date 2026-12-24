@@ -51,7 +51,9 @@ export function endsOf(columns: readonly VizColumn[], stats: ResultStats): Ends 
     return one === other ? 0 : one < other ? -1 : 1;
   };
   const [from, to] = [...times].sort(byValue);
-  return from === undefined || to === undefined ? undefined : { start: from, end: to, named: false };
+  return from === undefined || to === undefined
+    ? undefined
+    : { start: from, end: to, named: false };
 }
 
 /**

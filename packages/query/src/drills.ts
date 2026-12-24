@@ -386,9 +386,7 @@ function condition(
       if (!start) return undefined;
       if (!several) return call("=", [bucket, start]);
       const end = valueConstant(to, "datetime");
-      return end
-        ? call("and", [call(">=", [bucket, start]), call("<", [bucket, end])])
-        : undefined;
+      return end ? call("and", [call(">=", [bucket, start]), call("<", [bucket, end])]) : undefined;
     }
   }
   const inner =

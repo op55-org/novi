@@ -297,12 +297,9 @@ describe("drills", () => {
     expect(back?.stages[0]?.filters).toEqual(between(sixth, seventh));
     // What it zooms into is named as several.
     expect(
-      drills(
-        hours,
-        [{ column: "hour", from: Date.parse(start), to: Date.parse(end) }],
-        metadata,
-        { timeZone: "Europe/Berlin" },
-      ).find((drill) => drill.kind === "zoom")?.label,
+      drills(hours, [{ column: "hour", from: Date.parse(start), to: Date.parse(end) }], metadata, {
+        timeZone: "Europe/Berlin",
+      }).find((drill) => drill.kind === "zoom")?.label,
     ).toBe("See these hours by minute");
     // A day of hours away from both is the instants of the day.
     expect(

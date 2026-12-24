@@ -615,12 +615,7 @@ function itemsOf({ spec, table }: DataMark, timeZone: string): Item[] | undefine
           row: positions.length === 1 ? positions[0] : undefined,
         }));
       }
-      return groupedItems(
-        table,
-        [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own),
-        {},
-        drawn,
-      );
+      return groupedItems(table, [fieldOf(spec, "x"), fieldOf(spec, "y")].filter(own), {}, drawn);
     }
     case "geoshape":
       // A region for each row, one with no number among them, drawn as the ground is.
@@ -821,9 +816,7 @@ function heldRows(
     info.filled?.[position] === 1
       ? []
       : (index.get(
-          JSON.stringify(
-            shared.map((field) => placeOf(field, tableKey(table, field, position))),
-          ),
+          JSON.stringify(shared.map((field) => placeOf(field, tableKey(table, field, position)))),
         ) ?? []);
   // The rows drawn of each value field a mark draws apart, or of all.
   const drawn = new Map<string | undefined, Set<number>>();

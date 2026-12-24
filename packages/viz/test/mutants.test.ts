@@ -1836,7 +1836,10 @@ describe("a timeline whose bars are not its rows' spans", () => {
     const mutant = await barsChanged((columns, options, rows) => {
       const line = String(options.y);
       const { codes, dictionary } = rows.categories(line);
-      const first = encodedCategory(Int32Array.from(codes, () => codes[0] ?? 0), [...dictionary]);
+      const first = encodedCategory(
+        Int32Array.from(codes, () => codes[0] ?? 0),
+        [...dictionary],
+      );
       return segment(table({ ...columns, [line]: first }), options);
     });
     expect(faultsOf(mutant, "timeline", result(), settings)).toEqual([

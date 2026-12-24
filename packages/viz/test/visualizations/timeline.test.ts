@@ -332,7 +332,11 @@ describe("the names of a timeline's lanes", () => {
 
   it("are numbers as their column writes them", async () => {
     const result = fixtures.makeResult(
-      [{ name: "shift", displayName: "Shift", baseType: "integer", kind: "breakout" }, STARTED, ENDED],
+      [
+        { name: "shift", displayName: "Shift", baseType: "integer", kind: "breakout" },
+        STARTED,
+        ENDED,
+      ],
       [
         [2000, noon(2), noon(6)],
         [1000, noon(1), noon(4)],

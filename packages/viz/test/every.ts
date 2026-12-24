@@ -810,8 +810,7 @@ function pictureFaults(
     noticeTexts(
       notices.filter(
         (notice) =>
-          !SAID_FOR_ROOM.has(notice.source) &&
-          !(roomless && notice.source === ISSUE_MESSAGES.open),
+          !SAID_FOR_ROOM.has(notice.source) && !(roomless && notice.source === ISSUE_MESSAGES.open),
       ),
     );
   const said = sized(drawn.notices);

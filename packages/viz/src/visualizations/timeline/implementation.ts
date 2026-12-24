@@ -192,7 +192,11 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     const { result, settings, context } = input;
     const start = requireColumn(result.columns, settings.start, "a time each bar starts at");
     const end = requireColumn(result.columns, settings.end, "a time each bar ends at");
-    const lane = requireColumn(result.columns, settings.lane, "a grouping to put the bars in lanes");
+    const lane = requireColumn(
+      result.columns,
+      settings.lane,
+      "a grouping to put the bars in lanes",
+    );
     const color = columnNamed(result.columns, settings.color);
     const label = columnNamed(result.columns, settings.label);
     const issues = new IssueList(input);
@@ -307,9 +311,7 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
       label: names[index] ?? key,
       color: colors.map[key] ?? "",
     }));
-    const painted = color
-      ? { series: color.name }
-      : { color: paletteColor(0, context.theme) };
+    const painted = color ? { series: color.name } : { color: paletteColor(0, context.theme) };
     const marks: ChartMark[] = [];
     const annotations: string[] = [];
     const annotate = (id: string, mark: ChartMark) => {
@@ -382,8 +384,7 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     }
     if (label && thickness >= NAMED_THICKNESS) {
       const write = writerOf(fields, label, context, result.timeZone);
-      const keyAt = (row: number) =>
-        color ? String(source.value(color.name, row)) : undefined;
+      const keyAt = (row: number) => (color ? String(source.value(color.name, row)) : undefined);
       // The names that fit their bars, by the ink that reads on them.
       const byInk = new Map<string, { row: number; name: string }[]>();
       drawn.forEach(({ bar }, row) => {
@@ -507,7 +508,9 @@ const HOUR = 3_600_000;
 /** Whether a grouping's values repeat over the rows, and there are at most `most`. */
 function repeats(stats: ResultStats, column: VizColumn, most = Number.POSITIVE_INFINITY): boolean {
   const { distinct, distinctCapped } = statsOf(stats, column.name);
-  return distinctCapped ? most === Number.POSITIVE_INFINITY : distinct <= most && distinct < stats.rowCount;
+  return distinctCapped
+    ? most === Number.POSITIVE_INFINITY
+    : distinct <= most && distinct < stats.rowCount;
 }
 
 /** Whether a grouping names nearly every row apart. */

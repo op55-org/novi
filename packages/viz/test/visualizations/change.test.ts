@@ -19,7 +19,14 @@ import { draw, itemClick, registry, staticContext } from "../helpers.ts";
 
 const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
 const number = (name: string, displayName: string, more: Partial<fixtures.ColumnSpec> = {}) =>
-  ({ name, displayName, baseType: "integer", kind: "aggregation", additive: true, ...more }) as const;
+  ({
+    name,
+    displayName,
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+    ...more,
+  }) as const;
 
 /** Two counts of teams: before and after. */
 const teams = (rows: readonly (readonly [string | null, number | null, number | null])[]) =>
@@ -437,9 +444,7 @@ describe("one number split by two values", () => {
       ]),
     );
     const { names, notices } = await seen(result, {}, { width: 240, height: 160 });
-    expect(notices).toEqual([
-      `${60 - 2 * names.length} rows are not shown, for want of room.`,
-    ]);
+    expect(notices).toEqual([`${60 - 2 * names.length} rows are not shown, for want of room.`]);
   });
 
   it("tells two numbers apart that no double does", async () => {
