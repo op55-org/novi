@@ -8,6 +8,14 @@ const PAGE_SIZE = 100;
 const SYSTEM_SCHEMAS = ["mysql", "information_schema", "performance_schema", "sys"];
 
 /**
+ * The storage engines whose row counts are read. Each keeps one of its own
+ * tables, so reading it reads no rows. Any other engine's table has no
+ * estimate: to give one, some ask another server (FEDERATED, Spider) or
+ * read a file (CONNECT), and one that holds its rows in memory has few.
+ */
+const COUNTED = new Set(["innodb", "myisam", "aria", "rocksdb"]);
+
+/**
  * Runs one statement of the catalog's with its values bound, and returns
  * its rows; cancelling the listing stops it.
  */
@@ -67,11 +75,10 @@ const NAME = "CONVERT(TABLE_NAME USING utf8mb4) COLLATE utf8mb4_bin";
  * named), a page at a time, each schema's together and in order of schema
  * and then name. Each page lists the next names after the last page's
  * (which opens no table), then reads only those tables' kinds, comments,
- * columns, keys, and partitions, so neither Novi nor the server holds every table at
- * once, and a listing that stops early has asked for nothing past its
- * page. Cancelling (`signal`) stops before the next statement (the
- * driver's `ask` stops the one under way). Row estimates are not read:
- * neither product keeps them where reading them is free.
+ * columns, keys, partitions, and row estimates, so neither Novi nor the
+ * server holds every table at once, and a listing that stops early has
+ * asked for nothing past its page. Cancelling (`signal`) stops before the
+ * next statement (the driver's `ask` stops the one under way).
  */
 export async function* readCatalog(
   ask: CatalogAsk,
@@ -126,14 +133,19 @@ async function readPage(
   names: readonly string[],
 ): Promise<IntrospectedTable[]> {
   const kinds = perTable(
-    "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT FROM information_schema.TABLES",
+    "SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT, ENGINE FROM information_schema.TABLES",
     schema,
     names,
   );
-  const described = new Map<string, { view: boolean; comment: string | null }>();
-  const foldedKinds = new Map<string, { view: boolean; comment: string | null }>();
-  for (const [name, type, comment] of await ask(kinds.sql, kinds.values)) {
-    const kind = { view: type === "VIEW" || type === "SYSTEM VIEW", comment: text(comment) };
+  type Kind = { view: boolean; comment: string | null; counted: boolean };
+  const described = new Map<string, Kind>();
+  const foldedKinds = new Map<string, Kind>();
+  for (const [name, type, comment, engine] of await ask(kinds.sql, kinds.values)) {
+    const kind = {
+      view: type === "VIEW" || type === "SYSTEM VIEW",
+      comment: text(comment),
+      counted: COUNTED.has((text(engine) ?? "").toLowerCase()),
+    };
     described.set(String(name), kind);
     foldedKinds.set(String(name).toLowerCase(), kind);
   }
@@ -246,6 +258,31 @@ async function readPage(
     const columns = table.columns.map((column) => column.name);
     table.partitionKey = partitionColumns(text(expression) ?? "", columns);
     table.mainTime = timeOfKeys(table.columns, table.partitionKey);
+  }
+
+  // How many rows each table's engine says it has, its partitions' together. The keys opened
+  // these tables too, so this opens no more, and it reads none of their rows: InnoDB answers from
+  // the statistics it holds. A server with `innodb_stats_on_metadata` on (it is off unless someone
+  // set it) samples a table whose statistics it does not keep on disk again first, a few pages of
+  // each index. MySQL 8 may answer from a copy a day old (`information_schema_stats_expiry`).
+  //
+  // MyISAM and Aria count exactly. InnoDB guesses from a few pages, often within half of the
+  // count, and far off for a table loaded, emptied, or grown since it was last sampled (ANALYZE
+  // TABLE samples it now), or whose rows are of very uneven lengths. A guess of none is no answer:
+  // the table was empty, or not sampled, at some time before.
+  const counted = relations.filter((relation) => relation.counted).map((relation) => relation.name);
+  if (counted.length === 0) return [...tables.values()];
+  const counts = perTable(
+    "SELECT TABLE_NAME, TABLE_ROWS FROM information_schema.TABLES",
+    schema,
+    counted,
+  );
+  for (const [name, rows] of await ask(counts.sql, counts.values)) {
+    const table = tableOf(name);
+    const estimate = Number(rows ?? 0);
+    if (table !== undefined && Number.isFinite(estimate) && estimate > 0) {
+      table.rowEstimate = estimate;
+    }
   }
   return [...tables.values()];
 }

@@ -1594,8 +1594,11 @@ written in, registered with the server as one entry
 
 - A row estimate is the engine's own statistic. PostgreSQL's of a
   partitioned table is its partitions' together (`reltuples`, at any
-  depth), since autovacuum counts them and not it. MySQL and MariaDB give
-  none: neither keeps one where reading it is free.
+  depth), since autovacuum counts them and not it. MySQL's and MariaDB's
+  is the catalog's `TABLE_ROWS`, for engines that keep a count of their
+  own (InnoDB, MyISAM, Aria, RocksDB): exact for some, and for InnoDB a
+  guess from a few pages, often within half of the count and far off for
+  a table changed much since it was sampled, which `ANALYZE TABLE` mends.
 - One shared normalizer turns driver values into result columns (below), so
   every engine's numbers, booleans, and times arrive alike.
 - Connections return to the pool with their session state reset.

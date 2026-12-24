@@ -247,6 +247,61 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
       );
     });
 
+    it("estimates a table's rows from what its engine keeps, its partitions' together, reading none", async () => {
+      const rows = 20_000;
+      const own = await fixture(target, "estimates", (q) => [
+        "CREATE TABLE digits (d INT PRIMARY KEY)",
+        "INSERT INTO digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)",
+        "CREATE TABLE guessed (id INT PRIMARY KEY, label VARCHAR(40)) ENGINE = InnoDB",
+        `INSERT INTO guessed ${target.rows(rows, null)}`,
+        "CREATE TABLE exact (id INT, label VARCHAR(40)) ENGINE = MyISAM",
+        `INSERT INTO exact ${target.rows(rows, null)}`,
+        `CREATE TABLE parted (id INT NOT NULL, at DATE NOT NULL, PRIMARY KEY (id, at))
+           ENGINE = InnoDB PARTITION BY RANGE (YEAR(at)) (
+             PARTITION p2023 VALUES LESS THAN (2024), PARTITION p2024 VALUES LESS THAN (2025),
+             PARTITION later VALUES LESS THAN MAXVALUE)`,
+        `INSERT INTO parted
+           SELECT x, DATE_ADD('2023-01-01', INTERVAL x % 1000 DAY) FROM (${target.rows(rows, 0)}) AS t`,
+        "CREATE TABLE none_yet (id INT PRIMARY KEY) ENGINE = InnoDB",
+        "CREATE TABLE in_memory (id INT) ENGINE = MEMORY",
+        "INSERT INTO in_memory VALUES (1), (2)",
+        `CREATE VIEW ${q("a_view")} AS SELECT * FROM guessed`,
+        "ANALYZE TABLE guessed, parted, none_yet",
+      ]);
+      const source = await target
+        .driver()
+        .connect(settings(target, own.database, own.user), context());
+      try {
+        const listed = new Map<string, number | null>();
+        for await (const page of source.introspect()) {
+          for (const table of page) listed.set(table.name, table.rowEstimate);
+        }
+        expect(listed.get("exact")).toBe(rows);
+        // InnoDB samples pages, and is held to no more than being of the right size.
+        for (const name of ["guessed", "parted"]) {
+          expect(listed.get(name)).toBeGreaterThan(rows / 2);
+          expect(listed.get(name)).toBeLessThan(rows * 2);
+        }
+        // No rows when last sampled, an engine whose counts are not read, and a view: none is said.
+        for (const name of ["none_yet", "in_memory", "a_view"]) {
+          expect([name, listed.get(name)]).toEqual([name, null]);
+        }
+
+        // The server's own account of the read: a few rows of its catalog, none of the tables'.
+        await own.admin.query("FLUSH STATUS");
+        await own.admin.query(
+          "SELECT TABLE_ROWS FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME IN ('guessed', 'exact', 'parted')",
+          [own.database],
+        );
+        const [status] = await own.admin.query("SHOW SESSION STATUS LIKE 'Handler\\_read%'");
+        const read = (status as { Value: string }[]).reduce((sum, row) => sum + Number(row.Value), 0);
+        expect(read).toBeLessThan(1000);
+      } finally {
+        await source.close();
+        await own.drop();
+      }
+    });
+
     it("reads a partitioned table", async () => {
       const { column } = await rowsOf(
         connection,
