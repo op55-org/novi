@@ -65,14 +65,26 @@ async function changing() {
 
 type Opened = Awaited<ReturnType<typeof changing>>;
 
+const searchOf = ({ app }: Opened) =>
+  app.router.state.location.search as { q?: string; dashboard?: string; owned?: string };
+
 /** The address says the question is the dashboard's own. */
-const staysIts = ({ app }: Opened) => {
-  expect(app.router.state.location.pathname).toBe("/question/new");
-  expect(app.router.state.location.search).toMatchObject({
-    dashboard: DASHBOARD_ID,
-    owned: OWNED,
-  });
+const staysIts = (opened: Opened) => {
+  expect(opened.app.router.state.location.pathname).toBe("/question/new");
+  expect(searchOf(opened)).toMatchObject({ dashboard: DASHBOARD_ID, owned: OWNED });
 };
+
+/** Starts over from the question's own sentence, and chooses Customers in its place. */
+async function startOver(opened: Opened) {
+  const { user } = opened;
+  await user.click(await screen.findByRole("button", { name: "Data: Orders" }));
+  await user.click(await screen.findByRole("button", { name: "Start over with other data" }));
+  // The question is gone from the address, and with it the list its sentence had open.
+  await waitFor(() => expect(searchOf(opened).q).toBeUndefined());
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+  await screen.findByRole("button", { name: "Data: Customers" });
+}
 
 /** Applies it: back on the dashboard, still being edited, on the card it had. */
 async function apply({ api, app, user }: Opened) {
@@ -97,32 +109,22 @@ async function apply({ api, app, user }: Opened) {
 describe("a question built for a dashboard stays the dashboard's", () => {
   it("through starting over with other data", async () => {
     const opened = await changing();
-    const { user } = opened;
-    await user.click(screen.getByRole("button", { name: "Data: Orders" }));
-    await user.click(await screen.findByRole("button", { name: "Start over with other data" }));
-    const customers = await screen.findByRole("option", { name: /^Customers/ });
-    staysIts(opened);
-    expect(opened.app.router.state.location.search).not.toHaveProperty("q");
-    await user.click(customers);
-    await screen.findByRole("button", { name: "Data: Customers" });
+    await startOver(opened);
     staysIts(opened);
     expect(await apply(opened)).toMatchObject({ source: { type: "table", table: "customers" } });
   });
 
   it("through a new one starting over", async () => {
     const opened = await changing();
-    const { api, app, user } = opened;
+    const { api, user } = opened;
     await user.click(screen.getByRole("button", { name: "Back to the dashboard" }));
     await user.click(await screen.findByRole("button", { name: "Add" }));
     await user.click(await screen.findByRole("menuitem", { name: "New question" }));
     await user.click(await screen.findByRole("option", { name: /^Orders/ }));
-    await user.click(await screen.findByRole("button", { name: "Data: Orders" }));
-    await user.click(await screen.findByRole("button", { name: "Start over with other data" }));
-    await user.click(await screen.findByRole("option", { name: /^Customers/ }));
-    await screen.findByRole("button", { name: "Data: Customers" });
-    expect(app.router.state.location.search).toMatchObject({ dashboard: DASHBOARD_ID });
+    await startOver(opened);
+    expect(searchOf(opened).dashboard).toBe(DASHBOARD_ID);
     // A new one, not a change of the one the dashboard has.
-    expect(app.router.state.location.search).not.toHaveProperty("owned");
+    expect(searchOf(opened).owned).toBeUndefined();
     await user.click(await screen.findByRole("button", { name: "Add to dashboard" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Add to dashboard" }));
     await user.clear(dialog.getByRole("textbox", { name: "Name" }));
@@ -172,7 +174,7 @@ describe("a question built for a dashboard stays the dashboard's", () => {
   it("when this tab no longer keeps the question being built", async () => {
     const opened = await changing();
     const { app, user } = opened;
-    const { q } = app.router.state.location.search as { q?: string };
+    const { q } = searchOf(opened);
     await user.click(screen.getByRole("button", { name: "Back to the dashboard" }));
     await screen.findByRole("region", { name: "By status" });
     // The same session's address, of a draft it does not keep.

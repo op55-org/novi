@@ -556,7 +556,10 @@ export async function createDashboard(
  * or the copy of another, names. The refusal says it is the place that was refused
  * (`details.collectionId`, the id as sent), so the page asks for another.
  */
-export async function requireDestination(checker: AccessChecker, collectionId: string): Promise<void> {
+export async function requireDestination(
+  checker: AccessChecker,
+  collectionId: string,
+): Promise<void> {
   try {
     await requireWritableCollection(checker, collectionId);
   } catch (error) {
