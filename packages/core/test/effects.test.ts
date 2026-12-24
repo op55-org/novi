@@ -320,16 +320,16 @@ describe("the tables that decide a change, without every table", () => {
   });
 
   it("goes over a source's grants once for each exception judged, not once for each table", () => {
-    /** Times a grant's place is read while each group's exception is judged, as a page of them is. */
-    function readsFor(groupCount: number): number {
-      let reads = 0;
+    /** Times a grant's group is looked at while each group's exception is judged, as a page of them is. */
+    function looksFor(groupCount: number): number {
+      let looks = 0;
       const counted = (groupId: string, scope: DataGrant["scope"], level: DataGrant["level"]) => ({
-        groupId,
         datasourceId: source,
+        scope,
         level,
-        get scope() {
-          reads += 1;
-          return scope;
+        get groupId() {
+          looks += 1;
+          return groupId;
         },
       });
       const each = Array.from({ length: groupCount }, (_, n) => n);
@@ -354,12 +354,14 @@ describe("the tables that decide a change, without every table", () => {
         );
         expect(effect).toEqual({ kind: "changes" });
       }
-      return reads / (groupCount * grants.length);
+      return looks / (groupCount * grants.length);
     }
-    // Reads of each grant for each exception: as many with four times the grants.
-    const few = readsFor(20);
-    expect(readsFor(80)).toBeLessThanOrEqual(few);
-    expect(few).toBeLessThan(15);
+    // Looks at each grant for each exception: as many with four times the grants. Two find the
+    // group's own, before and after; deciding among every group's, or on every table, adds more
+    // than the few its own take.
+    const few = looksFor(20);
+    expect(looksFor(80)).toBeLessThanOrEqual(few);
+    expect(few).toBeLessThan(4);
   });
 
   /** Changes each stand-in decides: what they do shows only on tables no grant names. */
