@@ -11,7 +11,7 @@ import {
 } from "@novi/core";
 import { databaseName, keyMatch } from "@novi/query";
 import { ChevronDown } from "lucide-react";
-import { type ReactNode, useEffect, useId, useState } from "react";
+import { memo, type ReactNode, useEffect, useId, useState } from "react";
 import { useListParts, useTables } from "../../../api/index.ts";
 import { formatDate, formatDateTime } from "../../../i18n/format.ts";
 import { locale, t } from "../../../i18n/index.ts";
@@ -28,7 +28,7 @@ import {
 import { EditedMark, InlineText, SaveError } from "./controls.tsx";
 import type { FieldChange } from "./edits.ts";
 import { FieldDisplayEditor, hasDisplayChoices } from "./FieldDisplayEditor.tsx";
-import { type PendingSave, useModelSaves, usePendingSave, usePendingSaves } from "./saves.tsx";
+import { type PendingSave, useModelSaves, usePendingSave, usePendingSavesOf } from "./saves.tsx";
 import {
   hidingNote,
   meaningChoices,
@@ -44,6 +44,10 @@ import {
  * and, opened, its description, the key it points to, how its values are
  * written, how it stores times, and what a sample of it showed. Each is
  * labelled and nothing more: what they mean is in the documentation.
+ *
+ * It is drawn again when the field changes or one of its own changes is
+ * made, saved, or fails, not when another field's is: a table can have
+ * hundreds, each with its own controls.
  */
 
 export interface FieldItemProps {
@@ -77,7 +81,13 @@ const busyWith = (pending: PendingSave | undefined) =>
 /** The properties shown only when the row is open. */
 const CLOSED: readonly FieldEdit[] = ["description", "foreignKey", "display", "temporalStorage"];
 
-export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: FieldItemProps) {
+export const FieldItem = memo(function FieldItem({
+  field,
+  tableId,
+  datasourceId,
+  keyTypes,
+  unusable,
+}: FieldItemProps) {
   const saves = useModelSaves();
   const [open, setOpen] = useState(false);
   const id = useId();
@@ -234,16 +244,12 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
       ) : null}
     </li>
   );
-}
+});
 
 /** The failed changes of a field's closed part, kept current. */
 function useSyncFailed(thing: string): PendingSave[] {
-  const pending = usePendingSaves();
-  return pending.filter(
-    (each) =>
-      each.thing === thing &&
-      each.status === "failed" &&
-      (CLOSED as readonly string[]).includes(each.property),
+  return usePendingSavesOf(thing).filter(
+    (each) => each.status === "failed" && (CLOSED as readonly string[]).includes(each.property),
   );
 }
 
