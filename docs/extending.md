@@ -623,8 +623,9 @@ For all that, a definition declares:
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
 funnels, treemaps, sunbursts, gauges, candles, waterfalls, level segments
-from one time to another, a map's countries, and heatmaps and calendars of
-up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
+from one time or number to another (bars, or arrows by their dots and
+heads), a map's countries, and heatmaps and calendars of up to 4,096
+cells, and tiles, tables, and pivots. What it knows of a
 kind of Herceg mark is registered once, in `MARK_KINDS`
 (`test/read.ts`): read, or why not (a box plot's quartiles need
 Herceg's method; a Sankey's flows, a radar's spokes, and where a map's

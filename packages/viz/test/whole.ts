@@ -41,6 +41,8 @@ function valueAxesOf(
           fields: ["open", "high", "low", "close"].flatMap((key) => fieldsOf(spec, key)),
         },
       ];
+    case "segment":
+      return [{ side: "x", fields: fieldsOf(spec, "x") }];
     default:
       return [];
   }

@@ -1604,12 +1604,25 @@ function candleFaults(read: DrawingRead, marks: readonly DataMark[], result: Res
 
 // Segments.
 
+/** A row of a segment mark, where its ends and its line stand, and the color its series is drawn in. */
+interface Spanned {
+  row: number;
+  /** Its value on the axis of lines. */
+  line: string;
+  /** Pixels: its ends along x, and the middle of its line. */
+  x0: number;
+  x1: number;
+  middle: number;
+  color: string | undefined;
+}
+
 /**
- * Faults of level segments (a timeline's bars), against the table Herceg
- * was handed: `prepared.ts` holds its columns of the result to the result,
- * and what a visualization works out itself (the line a bar stands on,
- * where an end not known is drawn) is its own tests'. Each row whose ends
- * are both finite has its box.
+ * Faults of level segments (a timeline's bars, arrows between two
+ * numbers), against the table Herceg was handed: `prepared.ts` holds its
+ * columns of the result to the result, and what a visualization works out
+ * itself (the line a bar stands on, where an end not known is drawn) is
+ * its own tests'. Each row whose ends are both finite has its box, or its
+ * dot and its head (`arrowFaults`).
  */
 function segmentFaults(
   read: DrawingRead,
@@ -1649,59 +1662,154 @@ function segmentFaults(
     const domain = y !== undefined && "domain" in y && Array.isArray(y.domain) ? y.domain : [];
     const lines = domain.map(String);
     const step = (plot.y1 - plot.y0) / (lines.length + 0.2);
-    const boxes = read.boxes.filter((box) => beyond(box, plot) < 1);
-    const taken = new Set<Box>();
-    const onLine = new Map<string, Rect[]>();
-    const thickness = typeof spec.width === "number" ? spec.width : undefined;
-    let lost = 0;
-    let recolored = 0;
-    for (const row of rows) {
+    const spanned = rows.map((row): Spanned => {
       const key = String(table.value(line, row));
-      const middle = plot.y0 + (lines.indexOf(key) + 0.6) * step;
-      const x0 = at.get(starts[row] ?? 0) ?? 0;
-      const x1 = at.get(ends[row] ?? 0) ?? 0;
-      const color =
-        typeof spec.color === "string"
-          ? spec.color.toLowerCase()
-          : series === undefined
-            ? undefined
-            : map.get(String(table.value(series, row)));
-      const own = boxes.filter(
-        (box) =>
-          !taken.has(box) &&
-          Math.abs(box.x0 - x0) <= ROUNDING &&
-          Math.abs(box.x1 - x1) <= ROUNDING &&
-          Math.abs((box.y0 + box.y1) / 2 - middle) <= 1 &&
-          (thickness === undefined || Math.abs(box.y1 - box.y0 - thickness) <= ROUNDING),
-      );
-      const box = own.find((one) => one.fill.toLowerCase() === color) ?? own[0];
-      if (box === undefined) {
-        lost++;
-        continue;
+      return {
+        row,
+        line: key,
+        x0: at.get(starts[row] ?? 0) ?? 0,
+        x1: at.get(ends[row] ?? 0) ?? 0,
+        middle: plot.y0 + (lines.indexOf(key) + 0.6) * step,
+        color:
+          typeof spec.color === "string"
+            ? spec.color.toLowerCase()
+            : series === undefined
+              ? undefined
+              : map.get(String(table.value(series, row))),
+      };
+    });
+    if (spec.caps === undefined) {
+      const thickness = typeof spec.width === "number" ? spec.width : undefined;
+      faults.push(...spanFaults(read, plot, spanned, thickness));
+    } else {
+      faults.push(...arrowFaults(read, plot, spanned));
+      // A series of the mark's own tells the ways the arrows point apart.
+      if (series !== undefined) {
+        const ways = new Map<string, Set<number>>();
+        for (const { row } of spanned) {
+          const key = String(table.value(series, row));
+          const way = Math.sign((ends[row] ?? 0) - (starts[row] ?? 0));
+          ways.set(key, (ways.get(key) ?? new Set()).add(way));
+        }
+        const all = [...ways.values()].flatMap((own) => [...own]);
+        if (all.length !== ways.size || new Set(all).size !== all.length) {
+          faults.push("arrows that point one way are not one series, apart from the others");
+        }
       }
-      taken.add(box);
-      if (color !== undefined && box.fill.toLowerCase() !== color) recolored++;
-      onLine.set(key, [...(onLine.get(key) ?? []), box]);
     }
-    if (lost > 0) faults.push(`${lost} rows have no bar from their start to their end`);
-    if (boxes.length > taken.size) {
-      faults.push(`${boxes.length - taken.size} bars are drawn that stand for no row`);
-    }
-    if (recolored > 0) {
-      faults.push(`${recolored} rows' bars are drawn in another color than their series'`);
-    }
-    let covering = 0;
-    for (const own of onLine.values()) {
-      own.sort((a, b) => a.x0 - b.x0);
-      covering += own.filter((box, index) => {
-        const next = own[index + 1];
-        return next !== undefined && next.x0 < box.x1 - ROUNDING;
-      }).length;
-    }
-    if (covering > 0) faults.push(`${covering} bars are drawn over another on their line`);
   }
   return faults;
 }
+
+/** Faults of segments drawn as bars: a box from each row's start to its end, on its line. */
+function spanFaults(
+  read: DrawingRead,
+  plot: Rect,
+  rows: readonly Spanned[],
+  thickness: number | undefined,
+): string[] {
+  const faults: string[] = [];
+  const boxes = read.boxes.filter((box) => beyond(box, plot) < 1);
+  const taken = new Set<Box>();
+  const onLine = new Map<string, Rect[]>();
+  let lost = 0;
+  let recolored = 0;
+  for (const { line, x0, x1, middle, color } of rows) {
+    const own = boxes.filter(
+      (box) =>
+        !taken.has(box) &&
+        Math.abs(box.x0 - x0) <= ROUNDING &&
+        Math.abs(box.x1 - x1) <= ROUNDING &&
+        Math.abs((box.y0 + box.y1) / 2 - middle) <= 1 &&
+        (thickness === undefined || Math.abs(box.y1 - box.y0 - thickness) <= ROUNDING),
+    );
+    const box = own.find((one) => one.fill.toLowerCase() === color) ?? own[0];
+    if (box === undefined) {
+      lost++;
+      continue;
+    }
+    taken.add(box);
+    if (color !== undefined && box.fill.toLowerCase() !== color) recolored++;
+    onLine.set(line, [...(onLine.get(line) ?? []), box]);
+  }
+  if (lost > 0) faults.push(`${lost} rows have no bar from their start to their end`);
+  if (boxes.length > taken.size) {
+    faults.push(`${boxes.length - taken.size} bars are drawn that stand for no row`);
+  }
+  if (recolored > 0) {
+    faults.push(`${recolored} rows' bars are drawn in another color than their series'`);
+  }
+  let covering = 0;
+  for (const own of onLine.values()) {
+    own.sort((a, b) => a.x0 - b.x0);
+    covering += own.filter((box, index) => {
+      const next = own[index + 1];
+      return next !== undefined && next.x0 < box.x1 - ROUNDING;
+    }).length;
+  }
+  if (covering > 0) faults.push(`${covering} bars are drawn over another on their line`);
+  return faults;
+}
+
+/**
+ * Faults of segments drawn as arrows: a dot where each row starts and a
+ * head whose tip is where it ends, on its line and in its color; a row that
+ * ends where it starts has its dot alone. Two a hair apart, whose head has
+ * no length to be read by, have their dot held alone.
+ */
+function arrowFaults(read: DrawingRead, plot: Rect, rows: readonly Spanned[]): string[] {
+  const faults: string[] = [];
+  const dots = read.glyphs.filter((glyph) => glyph.symbol === "circle" && within(glyph, plot));
+  // A head: a triangle whose tip stands alone, its two other corners one above the other.
+  const heads = read.polygons.flatMap(({ points, fill }) => {
+    const corners = points.filter(
+      ([x, y], index) => !points.slice(0, index).some(([a, b]) => a === x && b === y),
+    );
+    const tip = corners.find(([x]) => corners.filter(([other]) => other === x).length === 1);
+    const base = corners.find((corner) => corner !== tip);
+    if (corners.length !== 3 || tip === undefined || base === undefined) return [];
+    return [{ x: tip[0], y: tip[1], right: tip[0] > base[0], fill: fill.toLowerCase() }];
+  });
+  const taken = new Set<object>();
+  let lost = 0;
+  let unheaded = 0;
+  let recolored = 0;
+  for (const { x0, x1, middle, color } of rows) {
+    const near = <T extends { x: number; y: number; fill: string }>(
+      own: readonly T[],
+      x: number,
+    ): T | undefined => {
+      const close = own.filter(
+        (one) =>
+          !taken.has(one) && Math.abs(one.x - x) <= ROUNDING && Math.abs(one.y - middle) <= 1,
+      );
+      return close.find((one) => one.fill.toLowerCase() === color) ?? close[0];
+    };
+    const dot = near(dots, x0);
+    if (dot === undefined) lost++;
+    else taken.add(dot);
+    const head = near(
+      heads.filter((one) => one.right === x1 > x0),
+      x1,
+    );
+    if (head !== undefined) taken.add(head);
+    else if (Math.abs(x1 - x0) > ROUNDING) unheaded++;
+    const drawn = [dot, head].filter((one) => one !== undefined);
+    if (color !== undefined && drawn.some((one) => one.fill.toLowerCase() !== color)) recolored++;
+  }
+  if (lost > 0) faults.push(`${lost} rows have no dot where they start`);
+  if (unheaded > 0) faults.push(`${unheaded} rows have no arrowhead where they end`);
+  const strays = [...dots, ...heads].filter((one) => !taken.has(one)).length;
+  if (strays > 0) faults.push(`${strays} ends of arrows are drawn that stand for no row`);
+  if (recolored > 0) {
+    faults.push(`${recolored} rows' arrows are drawn in another color than their series'`);
+  }
+  return faults;
+}
+
+/** Whether a point stands in a plot, or a pixel past its edge. */
+const within = ({ x, y }: { x: number; y: number }, plot: Rect): boolean =>
+  beyond({ x0: x, y0: y, x1: x, y1: y }, plot) < 1;
 
 // Points.
 

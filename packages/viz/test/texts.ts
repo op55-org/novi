@@ -99,8 +99,21 @@ function names(text: string, name: string): boolean {
   return text.endsWith("…") ? name.startsWith(text.slice(0, -1)) : text === name;
 }
 
+/** The result's column a field of a mark's own holds the keys of, row for row: the names an axis writes shorter. */
+function standsFor(table: HercegTable, field: string, result: ResultSet): string | undefined {
+  if (columnNamed(result.columns, field) !== undefined) return field;
+  return table
+    .fields()
+    .filter((name) => columnNamed(result.columns, name) !== undefined)
+    .find((name) =>
+      Array.from({ length: table.length }, (_, row) => row).every(
+        (row) => String(table.value(name, row)) === String(table.value(field, row)),
+      ),
+    );
+}
+
 /** The category axes a mark stands on: each field, and whether its axis runs down the side. */
-function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
+function categoryAxes(mark: DataMark, result: ResultSet): { field: string; side: boolean }[] {
   const { spec, table } = mark;
   const categorical = (field: string | undefined) => {
     if (field === undefined) return false;
@@ -116,6 +129,11 @@ function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
     const side = spec.orient === "y";
     const field = fieldOf(spec, side ? "y" : "x");
     if (field !== undefined && categorical(field)) out.push({ field, side });
+  } else if (type === "segment") {
+    const field = fieldOf(spec, "y");
+    if (field !== undefined && categorical(field)) {
+      out.push({ field: standsFor(table, field, result) ?? field, side: true });
+    }
   } else if (type === "heatmap" || type === "boxplot") {
     const x = fieldOf(spec, "x");
     const y = fieldOf(spec, "y");
@@ -153,25 +171,56 @@ export function keysInOrder(result: ResultSet, field: string): string[] {
   return keys;
 }
 
+/** How far a row goes from one number to another, to the digits the difference of two doubles holds. */
+function changeOf(result: ResultSet, row: number, from: string, to: string): number | undefined {
+  const [start, end] = [rowValue(result, from, row), rowValue(result, to, row)];
+  if (typeof start !== "number" || typeof end !== "number") return undefined;
+  return Number.isFinite(end - start) ? Number((end - start).toPrecision(12)) : undefined;
+}
+
+/** What a category axis is sorted by: a row's value, and whether a category's rows add up. */
+interface SortedBy {
+  value: (row: number) => number | undefined;
+  adds: boolean;
+}
+
 /**
- * A category's keys sorted by a measure: by each one's total where it adds
+ * What sorts a mark's category axis: the first value it draws; for a
+ * segment, how far it goes from its first end to its second.
+ */
+function sortedBy({ spec }: DataMark, result: ResultSet): SortedBy | undefined {
+  const at = (field: string) => (row: number) => {
+    const value = rowValue(result, field, row);
+    return typeof value === "number" && !Number.isNaN(value) ? value : undefined;
+  };
+  if (spec.type === "segment") {
+    const [from, to] = fieldsOf(spec, "x");
+    if (from === undefined || to === undefined) return undefined;
+    return { value: (row) => changeOf(result, row, from, to), adds: false };
+  }
+  const measure = valueFields(spec)[0];
+  if (measure === undefined) return undefined;
+  const column = columnNamed(result.columns, measure);
+  return { value: at(measure), adds: column !== undefined && addsUp(column) };
+}
+
+/**
+ * A category's keys sorted by a value: by each one's total where it adds
  * up, else its largest value; those with no value last, ties in the
  * result's order.
  */
 function keysByValue(
   result: ResultSet,
   field: string,
-  measure: string,
+  { value: valueOf, adds }: SortedBy,
   falling: boolean,
 ): string[] {
-  const column = columnNamed(result.columns, measure);
-  const adds = column !== undefined && addsUp(column);
   const totals = new Map<string, number>();
   for (const key of keysInOrder(result, field)) totals.set(key, Number.NEGATIVE_INFINITY);
   for (let row = 0; row < result.rowCount; row++) {
     const key = keyOf(rowValue(result, field, row));
-    const value = rowValue(result, measure, row);
-    if (typeof value !== "number" || Number.isNaN(value)) continue;
+    const value = valueOf(row);
+    if (value === undefined) continue;
     const before = totals.get(key) ?? Number.NEGATIVE_INFINITY;
     totals.set(
       key,
@@ -206,7 +255,7 @@ export function categoryFaults(
   const faults: string[] = [];
   const seen = new Set<string>();
   for (const mark of marks) {
-    for (const { field, side } of categoryAxes(mark)) {
+    for (const { field, side } of categoryAxes(mark, result)) {
       if (seen.has(`${field}${side}`) || columnNamed(result.columns, field) === undefined) continue;
       seen.add(`${field}${side}`);
       const keys = keysInOrder(result, field);
@@ -230,12 +279,12 @@ export function categoryFaults(
       // The places named once, in the order the axis writes them.
       const drawn = ticks.flatMap(({ keys: own }) => (own.length === 1 ? own : []));
       if (new Set(drawn).size !== drawn.length || drawn.length < 2) continue;
-      const measure = valueFields(mark.spec)[0];
+      const by = sortedBy(mark, result);
       const orders: Order[] = order !== undefined ? [order] : ["data", "descending", "ascending"];
       const expected = orders.map((one) =>
-        (one === "data" || measure === undefined
+        (one === "data" || by === undefined
           ? keys
-          : keysByValue(result, field, measure, one === "descending")
+          : keysByValue(result, field, by, one === "descending")
         ).filter((key) => drawn.includes(key)),
       );
       if (!expected.some((list) => list.join("\u0000") === drawn.join("\u0000"))) {
@@ -695,7 +744,9 @@ function instantTo(precision: Precision, epochMs: number, timeZone: string): str
  * Faults of the titles of segments, whose tooltips name fields of their
  * rows: a line of one field's value, then each other field under its name
  * ("Checkout, Starts on: Mar 9, 2026, Ends on: –"), as their columns write
- * them. Each title is one row's.
+ * them; a field of the mark's own between two numbers is the change from
+ * one to the other, a rise with a plus sign ("Change: +1,200"). Each title
+ * is one row's.
  */
 function segmentTitleFaults(
   marks: readonly DataMark[],
@@ -708,7 +759,13 @@ function segmentTitleFaults(
   for (const { spec } of marks) {
     const [head, ...fields] = tooltipFields(spec);
     if (head === undefined) return [`${String(spec.id)} names none of its rows in its tooltips`];
+    const [from, to] = fieldsOf(spec, "x");
     const text = (field: string, row: number, precision: Precision) => {
+      if (columnNamed(result.columns, field) === undefined) {
+        const own = from === undefined || to === undefined ? undefined : changeOf(result, row, from, to);
+        if (own === undefined || to === undefined) return "";
+        return `${own > 0 ? "+" : ""}${naming.written(to, own)}`;
+      }
       const value = rowValue(result, field, row);
       const none = value === null || (typeof value === "number" && !Number.isFinite(value));
       const written = naming.value(field, keyOf(value), field === seriesField(spec));
@@ -725,7 +782,8 @@ function segmentTitleFaults(
         const words = [
           text(head, row, precision),
           ...fields.map(
-            (field) => `${naming.measure(field, false)}: ${text(field, row, precision)}`,
+            (field) =>
+              `${columnNamed(result.columns, field) === undefined ? "Change" : naming.measure(field, false)}: ${text(field, row, precision)}`,
           ),
         ].join(", ");
         const own = expected.get(words) ?? [];
