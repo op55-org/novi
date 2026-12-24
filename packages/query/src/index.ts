@@ -1,3 +1,4 @@
+export * from "./automatic.ts";
 export * from "./choices.ts";
 export * from "./columns.ts";
 export * from "./describe.ts";
@@ -18,6 +19,7 @@ export {
   relativeOptionsSchema,
   relativeText,
   UNIT_WORDS,
+  unitWord,
 } from "./functions/time.ts";
 export * from "./held.ts";
 export * from "./history.ts";

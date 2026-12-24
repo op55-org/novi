@@ -1,0 +1,462 @@
+import type { Expr, Fingerprint, Stage, TimeUnit, WeekStart } from "@novi/core";
+import { AUTOMATIC_UNIT, call, col, custom, lit, metadataFrom, querySchema } from "@novi/core";
+import { describe, expect, it } from "vitest";
+import {
+  CHART_POINTS,
+  DEFAULT_TIME_UNIT,
+  describe as columnsOf,
+  exprText,
+  fittingRange,
+  fittingUnit,
+  type Held,
+  type KnownTimes,
+  knownRange,
+  NOT_HELD,
+  type PeriodLength,
+  type ResolveOptions,
+  resolve,
+  unitsTaken,
+  withUnitsTaken,
+} from "../src/index.ts";
+import { metadata, orders, ordersQuery, people, products, QUESTION, vendors } from "./fixtures.ts";
+
+const at = (text: string) => Date.parse(text);
+const HOUR = 3_600_000;
+
+const profile = (min: number | null, max: number | null, complete?: boolean): Fingerprint => ({
+  distinctCount: null,
+  nullShare: null,
+  min,
+  max,
+  sampledAt: "2026-01-01T00:00:00Z",
+  ...(complete === undefined ? {} : { complete }),
+});
+
+describe("fittingUnit", () => {
+  const unit = (
+    held: Partial<Held>,
+    known: Partial<KnownTimes> = {},
+    timeZone = "UTC",
+    weekStart: WeekStart = 1,
+  ) =>
+    fittingUnit(
+      { ...NOT_HELD, ...held },
+      { finest: "minute", range: null, ...known },
+      { timeZone, weekStart },
+    );
+  const period = (from: string, to: string) => ({ from: at(from), to: at(to) });
+
+  it("gives a chart no more points than it has room for", () => {
+    expect(CHART_POINTS).toBe(100);
+  });
+
+  it.each<[string, Partial<Held>, TimeUnit]>([
+    ["an hour", period("2026-01-15T10:00Z", "2026-01-15T11:00Z"), "minute"],
+    ["one day", period("2026-01-15T00:00Z", "2026-01-16T00:00Z"), "hour"],
+    ["exactly 100 minutes", period("2026-01-15T10:00Z", "2026-01-15T11:40Z"), "minute"],
+    ["a minute more", period("2026-01-15T10:00Z", "2026-01-15T11:41Z"), "hour"],
+    ["exactly 100 days", period("2026-01-01T00:00Z", "2026-04-11T00:00Z"), "day"],
+    ["a day more", period("2026-01-01T00:00Z", "2026-04-12T00:00Z"), "week"],
+    ["100 days and a moment", period("2026-01-01T00:00Z", "2026-04-11T00:00:00.001Z"), "week"],
+    ["a year", period("2026-01-01T00:00Z", "2027-01-01T00:00Z"), "week"],
+    ["two years", period("2025-01-01T00:00Z", "2027-01-01T00:00Z"), "month"],
+    ["ten years", period("2017-01-01T00:00Z", "2027-01-01T00:00Z"), "quarter"],
+    ["thirty years", period("1997-01-01T00:00Z", "2027-01-01T00:00Z"), "year"],
+    ["longer than a chart has years for", period("1700-01-01T00:00Z", "2027-01-01T00:00Z"), "year"],
+    ["an empty period", period("2026-01-15T00:00Z", "2026-01-15T00:00Z"), "minute"],
+    ["one that ends before it starts", period("2026-01-15T00:00Z", "2026-01-14T00:00Z"), "minute"],
+  ])("takes, for %s, the finest unit that fits", (_, held, expected) => {
+    expect(unit(held)).toBe(expected);
+  });
+
+  it.each<[PeriodLength, TimeUnit]>([
+    [{ amount: 1, unit: "hour" }, "minute"],
+    [{ amount: 1, unit: "day" }, "hour"],
+    [{ amount: 7, unit: "day" }, "day"],
+    [{ amount: 30, unit: "day" }, "day"],
+    [{ amount: 1, unit: "quarter" }, "day"],
+    [{ amount: 100, unit: "day" }, "day"],
+    [{ amount: 101, unit: "day" }, "week"],
+    [{ amount: 12, unit: "month" }, "week"],
+    [{ amount: 22, unit: "month" }, "week"],
+    [{ amount: 24, unit: "month" }, "month"],
+    [{ amount: 100, unit: "month" }, "month"],
+    [{ amount: 101, unit: "month" }, "quarter"],
+    [{ amount: 26, unit: "year" }, "year"],
+  ])("measures a relative period by its length: %o", (length, expected) => {
+    expect(unit({ lengths: [length] })).toBe(expected);
+  });
+
+  it("counts on the report's clock, across its changes", () => {
+    // 101 hours from midnight in New York, the night its clocks go back among them: it shows 01:00
+    // twice, which is one hour of a chart.
+    const back = { from: at("2026-10-31T04:00Z"), to: at("2026-10-31T04:00Z") + 101 * HOUR };
+    expect(unit(back, {}, "America/New_York")).toBe("hour");
+    expect(unit(back)).toBe("day");
+    // The night they go forward leaves an hour out, and no point for it.
+    const forward = { from: at("2026-03-07T05:00Z"), to: at("2026-03-07T05:00Z") + 100 * HOUR };
+    expect(unit(forward, {}, "America/New_York")).toBe("hour");
+    expect(unit({ ...forward, to: forward.to + HOUR }, {}, "America/New_York")).toBe("day");
+    // A hundred of New York's days are a hundred and one of another zone's.
+    const days = period("2026-01-01T05:00Z", "2026-04-11T04:00Z");
+    expect(unit(days, {}, "America/New_York")).toBe("day");
+    expect(unit(days)).toBe("week");
+  });
+
+  it("counts weeks from the day the installation starts them on", () => {
+    // A hundred weeks from a Sunday.
+    const weeks = period("2026-03-01T00:00Z", "2028-01-30T00:00Z");
+    expect(unit(weeks, {}, "UTC", 0)).toBe("week");
+    expect(unit(weeks, {}, "UTC", 1)).toBe("month");
+  });
+
+  it("closes a period open at one end by the column's own range, where it is known", () => {
+    const range = { min: at("2026-01-01T00:00Z"), max: at("2026-03-31T00:00Z") };
+    expect(unit({ from: at("2026-03-01T00:00Z") }, { range })).toBe("day");
+    expect(unit({ to: at("2026-01-02T00:00Z") }, { range })).toBe("hour");
+    expect(unit({ from: at("2026-03-01T00:00Z") })).toBe(DEFAULT_TIME_UNIT);
+    expect(unit({ to: at("2026-03-01T00:00Z") })).toBe(DEFAULT_TIME_UNIT);
+    // An end past all that is known says nothing of how far the column goes on.
+    expect(unit({ from: at("2026-06-01T00:00Z") }, { range })).toBe(DEFAULT_TIME_UNIT);
+  });
+
+  it("fits the column's own range where nothing holds it, and takes the default where that is not known", () => {
+    const range = { min: at("2026-01-01T00:00Z"), max: at("2026-03-31T00:00Z") };
+    expect(unit({}, { range })).toBe("day");
+    expect(unit({}, { range: { min: range.min, max: range.min } })).toBe("minute");
+    expect(unit({})).toBe("month");
+    expect(DEFAULT_TIME_UNIT).toBe("month");
+  });
+
+  it("never goes finer than what the column tells apart", () => {
+    const day = period("2026-01-15T00:00Z", "2026-01-16T00:00Z");
+    expect(unit(day, { finest: "day" })).toBe("day");
+    expect(unit(day, { finest: "quarter" })).toBe("quarter");
+    expect(unit({}, { finest: "year" })).toBe("year");
+  });
+
+  it("fits a relative period and a fixed one together: the rows lie in both", () => {
+    const day = period("2026-01-15T00:00Z", "2026-01-16T00:00Z");
+    expect(unit({ ...day, lengths: [{ amount: 5, unit: "year" }] })).toBe("hour");
+    expect(
+      unit({
+        ...period("2020-01-01T00:00Z", "2027-01-01T00:00Z"),
+        lengths: [{ amount: 1, unit: "day" }],
+      }),
+    ).toBe("hour");
+    // How long a relative period is does not depend on what a profile read.
+    const range = { min: at("2026-01-01T00:00Z"), max: at("2026-01-02T00:00Z") };
+    expect(unit({ lengths: [{ amount: 12, unit: "month" }] }, { range })).toBe("week");
+  });
+});
+
+describe("what a profile says of a column's range", () => {
+  it("is known where the profile read the whole table, and not from a sample", () => {
+    expect(knownRange(profile(3, 487, true))).toEqual({ min: 3, max: 487 });
+    expect(knownRange(profile(3, 487))).toBeNull();
+    expect(knownRange(profile(3, 487, false))).toBeNull();
+    expect(knownRange(profile(null, null, true))).toBeNull();
+    expect(knownRange(null)).toBeNull();
+  });
+
+  it.each<
+    [string, Partial<Held>, Fingerprint | null, { min: number; max: number; known: boolean } | null]
+  >([
+    ["the column's own", {}, profile(3, 487, true), { min: 3, max: 487, known: true }],
+    ["the filter's", { from: 0, to: 50 }, null, { min: 0, max: 50, known: true }],
+    [
+      "the filter's, whatever a sample held",
+      { from: 0, to: 50 },
+      profile(3, 9),
+      { min: 0, max: 50, known: true },
+    ],
+    [
+      "the filter's within the column's own",
+      { from: 100, to: 9000 },
+      profile(3, 487, true),
+      { min: 100, max: 487, known: true },
+    ],
+    [
+      "from the filter's one end to the column's",
+      { from: 100 },
+      profile(3, 487, true),
+      { min: 100, max: 487, known: true },
+    ],
+    [
+      "the filter's where the column has nothing in it",
+      { from: 900, to: 950 },
+      profile(3, 487, true),
+      { min: 900, max: 950, known: true },
+    ],
+    ["a sample's, not known", {}, profile(3, 487), { min: 3, max: 487, known: false }],
+    [
+      "from the filter's one end to a sample's, not known",
+      { from: 100 },
+      profile(3, 487),
+      { min: 100, max: 487, known: false },
+    ],
+    ["none", {}, null, null],
+    ["none with one end alone", { from: 100 }, null, null],
+  ])("bins divide %s", (_, held, own, expected) => {
+    expect(fittingRange({ from: null, to: null, ...held }, own)).toEqual(expected);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// In a question
+// ---------------------------------------------------------------------------
+
+const auto = (time: Expr = col("created_at")) =>
+  call("time-bucket", [time], { unit: AUTOMATIC_UNIT });
+const count = { name: "count", expr: call("count", []) };
+const byAutomatic = (stage: Stage = {}, time?: Expr) =>
+  ordersQuery({ ...stage, breakouts: [{ name: "at", expr: auto(time) }], aggregations: [count] });
+const between = (from: string, to: string, time: Expr = col("created_at")) =>
+  call("time-range", [time, lit(from, "datetime"), lit(to, "datetime")]);
+const inMarch = between("2026-03-01T00:00:00Z", "2026-04-01T00:00:00Z");
+
+/** The metadata with `created_at` profiled as given. */
+const profiled = (own: Fingerprint) =>
+  metadataFrom(
+    [
+      {
+        ...orders,
+        columns: orders.columns.map((column) =>
+          column.name === "created_at" ? { ...column, fingerprint: own } : column,
+        ),
+      },
+      products,
+      vendors,
+      people,
+    ],
+    {},
+  );
+
+describe("an automatic grouping in a question", () => {
+  const unitOf = (query: ReturnType<typeof ordersQuery>, md = metadata, options?: ResolveOptions) => {
+    const resolved = resolve(query, md, options);
+    expect(resolved.diagnostics).toEqual([]);
+    const last = resolved.stages.at(-1);
+    return last?.outputs.find((output) => output.name === "at")?.column.unit;
+  };
+
+  it("is a query the contract accepts, whose column says the unit it takes", () => {
+    const query = byAutomatic({ filters: [inMarch] });
+    expect(querySchema.safeParse(query).success).toBe(true);
+    const [column] = columnsOf(query, metadata);
+    expect(column).toMatchObject({ name: "at", baseType: "datetime", unit: "day" });
+    const [grouping] = resolve(query, metadata).stages[0]?.breakouts ?? [];
+    // Its words are what was asked; the question keeps them too.
+    expect(grouping && exprText(grouping.expr)).toBe("Created at: Automatic");
+    expect(resolve(query, metadata).query).toBe(query);
+  });
+
+  it("fits the period its own filters hold, and the default without one", () => {
+    expect(unitOf(byAutomatic())).toBe("month");
+    expect(unitOf(byAutomatic({ filters: [inMarch] }))).toBe("day");
+    expect(
+      unitOf(
+        byAutomatic({ filters: [between("2026-03-01T00:00:00Z", "2026-03-02T00:00:00Z")] }),
+      ),
+    ).toBe("hour");
+  });
+
+  it("counts on the clock and week it is given, else those the question names", () => {
+    const days = byAutomatic({ filters: [between("2026-01-01T05:00:00Z", "2026-04-11T04:00:00Z")] });
+    expect(unitOf(days)).toBe("week");
+    expect(unitOf(days, metadata, { timeZone: "America/New_York" })).toBe("day");
+    expect(unitOf({ ...days, options: { timeZone: "America/New_York" } })).toBe("day");
+    const weeks = byAutomatic({
+      filters: [between("2026-03-01T00:00:00Z", "2028-01-30T00:00:00Z")],
+    });
+    expect(unitOf(weeks)).toBe("month");
+    expect(unitOf(weeks, metadata, { weekStart: 0 })).toBe("week");
+  });
+
+  it("gives a date no hours, and a time already in months nothing finer", () => {
+    const signedUp = (stage: Stage) => ({
+      ...ordersQuery({
+        ...stage,
+        breakouts: [{ name: "at", expr: auto(col("signed_up")) }],
+        aggregations: [count],
+      }),
+      source: { type: "table" as const, schema: "public", table: "people" },
+    });
+    const oneDay = call("time-range", [
+      col("signed_up"),
+      lit("2026-03-01", "date"),
+      lit("2026-03-02", "date"),
+    ]);
+    expect(unitOf(signedUp({ filters: [oneDay] }))).toBe("day");
+    const months = {
+      name: "month",
+      expr: call("time-bucket", [col("created_at")], { unit: "month" }),
+    };
+    expect(unitOf(byAutomatic({ custom: [months], filters: [inMarch] }, custom("month")))).toBe(
+      "month",
+    );
+  });
+
+  it("fits the column's own range where its profile read it all, never a sample's", () => {
+    const [from, to] = [at("2026-01-01T00:00Z"), at("2026-02-01T00:00Z")];
+    expect(unitOf(byAutomatic(), profiled(profile(from, to, true)))).toBe("day");
+    expect(unitOf(byAutomatic(), profiled(profile(from, to)))).toBe("month");
+    // Read through a step before it.
+    const later = ordersQuery(
+      { fields: [col("created_at")] },
+      { breakouts: [{ name: "at", expr: auto() }], aggregations: [count] },
+    );
+    expect(unitOf(later, profiled(profile(from, to, true)))).toBe("day");
+  });
+
+  it("is refused anywhere but as a step's grouping: a condition or a column has one unit", () => {
+    const refused = (stage: Stage) =>
+      resolve(ordersQuery(stage), metadata).diagnostics.map(({ path, code }) => [path, code]);
+    const start = lit("2026-03-01T00:00:00Z", "datetime");
+    expect(refused({ filters: [call("=", [auto(), start])] })).toEqual([
+      ["stages[0].filters[0].args[0].options", "invalid-option"],
+    ]);
+    expect(refused({ custom: [{ name: "c", expr: auto() }] })).toEqual([
+      ["stages[0].custom[0].expr.options", "invalid-option"],
+    ]);
+    expect(
+      refused({
+        breakouts: [{ name: "at", expr: call("time-bucket", [auto()], { unit: "month" }) }],
+      }),
+    ).toEqual([["stages[0].breakouts[0].expr.args[0].options", "invalid-option"]]);
+    expect(
+      refused({ aggregations: [{ name: "first", expr: call("min", [auto()]) }] }),
+    ).toEqual([["stages[0].aggregations[0].expr.args[0].options", "invalid-option"]]);
+    // And a unit that is none stays one: nothing is guessed for it.
+    expect(
+      refused({
+        breakouts: [
+          { name: "at", expr: call("time-bucket", [col("created_at")], { unit: "sometimes" }) },
+        ],
+      }),
+    ).toEqual([["stages[0].breakouts[0].expr.options", "invalid-option"]]);
+  });
+
+  it("is run with the unit it takes written in, and the question that asked is left as it was", () => {
+    const query = byAutomatic({ filters: [inMarch] });
+    const resolved = resolve(query, metadata);
+    const run = withUnitsTaken(resolved);
+    expect(run.stages[0]?.breakouts).toEqual([
+      { name: "at", expr: call("time-bucket", [col("created_at")], { unit: "day" }) },
+    ]);
+    expect(query.stages[0]?.breakouts).toEqual([{ name: "at", expr: auto() }]);
+    // Its column is then named for the unit it is in.
+    expect(columnsOf(run, metadata)[0]).toMatchObject({
+      name: "at",
+      displayName: "Created at: Day",
+      unit: "day",
+    });
+    const plain = ordersQuery({ aggregations: [count] });
+    expect(withUnitsTaken(resolve(plain, metadata))).toBe(plain);
+  });
+
+  it("is written with the units an answer's columns say, where there is one", () => {
+    const query = ordersQuery(
+      { breakouts: [{ name: "at", expr: auto() }], aggregations: [count] },
+      { filters: [call(">", [col("count"), lit(5)])] },
+    );
+    const resolved = resolve(query, metadata);
+    const answered = unitsTaken(resolved, [{ name: "at", unit: "week" }, { name: "count" }]);
+    expect(answered({ stage: 0, index: 0 })).toBe("week");
+    expect(withUnitsTaken(resolved, answered).stages[0]?.breakouts?.[0]?.expr).toEqual(
+      call("time-bucket", [col("created_at")], { unit: "week" }),
+    );
+    expect(unitsTaken(resolved, undefined)({ stage: 0, index: 0 })).toBeUndefined();
+  });
+
+  it("keeps two groupings of one time each to its own unit", () => {
+    const query = ordersQuery({
+      filters: [inMarch],
+      breakouts: [
+        { name: "at", expr: auto() },
+        { name: "month", expr: call("time-bucket", [col("created_at")], { unit: "month" }) },
+      ],
+      aggregations: [count],
+    });
+    expect(columnsOf(query, metadata).map((column) => column.unit)).toEqual([
+      "day",
+      "month",
+      undefined,
+    ]);
+  });
+});
+
+describe("a number of bins in a question", () => {
+  const bins = (stage: Stage, column: string, of = 10) =>
+    ordersQuery({
+      ...stage,
+      breakouts: [{ name: "b", expr: call("bin", [col(column)], { count: of }) }],
+      aggregations: [count],
+    });
+  const binning = (query: ReturnType<typeof ordersQuery>, md = metadata) => {
+    const resolved = resolve(query, md);
+    return {
+      codes: resolved.diagnostics.map(({ code, severity }) => [code, severity]),
+      binning: resolved.stages[0]?.outputs[0]?.column.binning,
+    };
+  };
+  const upTo = (column: string, from: number, to: number) => [
+    call("between", [col(column), lit(from), lit(to)]),
+  ];
+
+  it("divides the range the question's filters hold the column to", () => {
+    // Nothing is known of quantity but the filter.
+    expect(binning(bins({ filters: upTo("quantity", 0, 100) }, "quantity"))).toEqual({
+      codes: [],
+      binning: { width: 10, origin: 0 },
+    });
+    // A narrower part of a known range has narrower bins.
+    expect(binning(bins({}, "total")).binning).toEqual({ width: 50, origin: 0 });
+    expect(binning(bins({ filters: upTo("total", 0, 50) }, "total")).binning).toEqual({
+      width: 5,
+      origin: 0,
+    });
+  });
+
+  it("says so where only a sample is known, and refuses where nothing is", () => {
+    const sampled = metadataFrom([
+      {
+        ...orders,
+        columns: orders.columns.map((column) =>
+          column.name === "total" ? { ...column, fingerprint: profile(3, 487) } : column,
+        ),
+      },
+    ]);
+    expect(binning(bins({}, "total"), sampled)).toEqual({
+      codes: [["bins-may-not-fit", "warning"]],
+      binning: { width: 50, origin: 0 },
+    });
+    expect(binning(bins({ filters: upTo("total", 0, 100) }, "total"), sampled)).toEqual({
+      codes: [],
+      binning: { width: 10, origin: 0 },
+    });
+    expect(binning(bins({}, "quantity"))).toEqual({
+      codes: [["invalid-option", "error"]],
+      binning: undefined,
+    });
+  });
+});
+
+describe("a saved question's column", () => {
+  it("is fitted to the period its own question holds it to", () => {
+    const inner = ordersQuery({ filters: [inMarch] });
+    const columns = columnsOf(inner, metadata);
+    const onQuestion = {
+      ...byAutomatic(),
+      source: { type: "question" as const, questionId: QUESTION },
+    };
+    const unit = (query?: typeof inner) =>
+      columnsOf(
+        onQuestion,
+        metadataFrom([orders], { [QUESTION]: { name: "March's orders", columns, query } }),
+      )[0]?.unit;
+    expect(unit(inner)).toBe("day");
+    // Where the caller does not hold what it asks, nothing is known.
+    expect(unit()).toBe("month");
+  });
+});

@@ -53,6 +53,11 @@ export const DIAGNOSTIC_CODES = [
    * reads, so the summaries it names count some of them more than once.
    */
   "join-repeats-rows",
+  /**
+   * A warning, at a grouping in a number of bins: the column's range is not
+   * known, so its values may fall in more bins than asked.
+   */
+  "bins-may-not-fit",
 ] as const;
 export type DiagnosticCode = (typeof DIAGNOSTIC_CODES)[number];
 

@@ -135,8 +135,14 @@ export interface ResolvedCall extends Typed {
   options: Record<string, Json>;
   /** Whether an aggregate call is inside (or is) this expression. */
   aggregate: boolean;
-  /** For `bin`: the width and origin, worked out from the field's range when given a count. */
+  /** For `bin`: the width and origin, worked out from the range the bins divide when given a count. */
   binning?: Binning | undefined;
+  /**
+   * For `time-bucket`: set where the query leaves the unit to Novi
+   * (`AUTOMATIC_UNIT`). `options.unit` is then the unit it takes, as for
+   * any other; only the words for it say it was not asked for (`exprText`).
+   */
+  automatic?: true | undefined;
 }
 
 /** In `orderBy` of a stage that groups: one of its outputs. */

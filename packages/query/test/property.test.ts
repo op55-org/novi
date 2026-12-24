@@ -35,6 +35,7 @@ import {
   addStage,
   applyParameters,
   arity,
+  automaticUnit,
   builtinFunctions,
   type Clause,
   describe,
@@ -50,6 +51,7 @@ import {
   joinPairs,
   joinSides,
   type PartRef,
+  type ResolvedQuery,
   readFilter,
   readFormula,
   removeField,
@@ -69,6 +71,7 @@ import {
   setSource,
   sortByColumns,
   useDefaultFields,
+  withUnitsTaken,
 } from "../src/index.ts";
 import {
   DATASOURCE,
@@ -258,7 +261,7 @@ const customRef = (r: Random, ctx: Context): CustomExpr => ({
 function options(r: Random): Record<string, Json> {
   switch (r.int(0, 9)) {
     case 0:
-      return { unit: r.pick([...TIME_UNITS, "fortnight"]) };
+      return { unit: r.pick([...TIME_UNITS, "auto", "auto", "fortnight"]) };
     case 1:
       return { part: r.pick([...TIME_PARTS, "nope"]) };
     case 2:
@@ -568,6 +571,20 @@ function checkCase(seed: number): boolean {
   const resolved = attempt(seed, label("resolve"), () => resolve(q, md));
   const columns = attempt(seed, label("describe"), () => describe(q, md)).map((c) => c.name);
   attempt(seed, label("sentence"), () => sentence(q, md));
+  // With the units its automatic groupings take written in, a question is the same question.
+  const taken = attempt(seed, label("withUnitsTaken"), () => withUnitsTaken(resolved));
+  const written = resolve(taken, md);
+  const shape = (of: ResolvedQuery) => ({
+    problems: of.diagnostics.map(({ path, code }) => [path, code]),
+    columns: of.stages.map((each) =>
+      each.outputs.map(({ name, column }) => [name, column.baseType, column.unit]),
+    ),
+  });
+  expect(shape(written), `seed ${seed}: withUnitsTaken`).toEqual(shape(resolved));
+  expect(
+    written.stages.flatMap((each) => each.breakouts.map(({ expr }) => automaticUnit(expr))),
+    `seed ${seed}: withUnitsTaken`,
+  ).not.toContainEqual(expect.any(String));
   attempt(seed, "requiredMetadata", () => requiredMetadata(q));
   attempt(seed, label("requiredMetadata"), () => requiredMetadata(q, md));
   attempt(seed, label("resultSort"), () => resultSort(q, md));

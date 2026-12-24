@@ -12,8 +12,11 @@ import type {
   Source,
   Stage,
   StructuredQuery,
+  TimeUnit,
+  WeekStart,
 } from "@novi/core";
 import { nameSchema } from "@novi/core";
+import { fittingRange, fittingUnit, isAutomatic, knownTimes, profileOf } from "./automatic.ts";
 import {
   describeAggregation,
   describeBreakout,
@@ -38,6 +41,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
+import { type Calendar, heldPeriod, heldRange } from "./held.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
@@ -82,6 +86,13 @@ export interface ResolveOptions {
    * did not read before is refused. Resolving itself never depends on it.
    */
   buildableOnly?: boolean | undefined;
+  /**
+   * The report's time zone, whose clock an automatic grouping's points are
+   * counted on. Absent, the one the query names, else UTC.
+   */
+  timeZone?: string | undefined;
+  /** The day the report's weeks start on, for the same. Absent, the query's, else Monday. */
+  weekStart?: WeekStart | undefined;
 }
 
 /**
@@ -100,6 +111,7 @@ export function resolve(
     options.functions ?? builtinFunctions(),
     options.supports,
     options.combines,
+    options,
   );
   return resolver.query(query);
 }
@@ -156,18 +168,24 @@ class Resolver {
   checking: ReadonlySet<string> | undefined;
   /** The query's own data source; empty for an expression resolved alone. */
   own = "";
+  /** The query, and its steps resolved so far; none for an expression resolved alone. */
+  asked: StructuredQuery | undefined;
+  stages: ResolvedStage[] = [];
+  readonly calendar: Pick<ResolveOptions, "timeZone" | "weekStart">;
 
   constructor(
     metadata: MetadataProvider,
     functions: FunctionRegistry,
     supports: ReadonlySet<string> | undefined,
     combines?: ReadonlySet<string> | undefined,
+    calendar: Pick<ResolveOptions, "timeZone" | "weekStart"> = {},
   ) {
     this.metadata = metadata;
     this.functions = functions;
     this.supports = supports;
     this.combines = combines;
     this.checking = supports;
+    this.calendar = calendar;
   }
 
   report(path: readonly PathSegment[], code: DiagnosticCode, message: string): void {
@@ -176,6 +194,7 @@ class Resolver {
 
   query(query: StructuredQuery): ResolvedQuery {
     this.own = query.datasourceId;
+    this.asked = query;
     const source = this.relation(query.source, ["source"]);
     if (source.type === "question" && source.datasource !== undefined) {
       this.report(
@@ -185,7 +204,7 @@ class Resolver {
       );
     }
     const split = this.combinedFrom(query, source);
-    const stages: ResolvedStage[] = [];
+    const stages = this.stages;
     query.stages.forEach((stage, index) => {
       const previous = stages[index - 1];
       const input: ResolvedRelation = previous ? { type: "stage", index: index - 1 } : source;
@@ -908,7 +927,12 @@ class Resolver {
           : `This data source cannot compute ${fn.displayName}.`,
       );
     }
-    const options = this.options(fn, expr.options, path);
+    const taken = isAutomatic(expr) ? this.automaticUnit(expr, args[0], path) : undefined;
+    const options = this.options(
+      fn,
+      taken === undefined ? expr.options : { ...expr.options, unit: taken },
+      path,
+    );
     // A join compares two stored columns in their original types. A conversion
     // chosen in a formula is an expression, with the ordinary typing rules.
     const [a, b] = args;
@@ -940,7 +964,8 @@ class Resolver {
       }
     }
     if (!keyPair) this.checkArguments(fn, args, path, options);
-    const binning = fn.name === "bin" ? this.binning(args[0], options, path) : undefined;
+    const binning =
+      fn.name === "bin" ? this.binning(expr, args[0], options, path, scope.stage) : undefined;
     const info: CallInfo = {
       args,
       options: binning ? { ...options, width: binning.width, origin: binning.origin } : options,
@@ -956,7 +981,37 @@ class Resolver {
       aggregate: isAggregate || args.some((arg) => arg.kind === "call" && arg.aggregate),
     };
     if (binning) resolved.binning = binning;
+    if (taken !== undefined) resolved.automatic = true;
     return resolved;
+  }
+
+  /**
+   * The unit a grouping set to `auto` takes (`fittingUnit`). Undefined for
+   * a call that is not a step's grouping itself: a unit that follows the
+   * period shown belongs to a chart's axis, never to a condition or to a
+   * column computed from it, so `auto` is no unit there.
+   */
+  automaticUnit(
+    call: Extract<Expr, { type: "call" }>,
+    time: ResolvedExpr | undefined,
+    path: readonly PathSegment[],
+  ): TimeUnit | undefined {
+    const query = this.asked;
+    const [expr] = call.args;
+    // A step's grouping itself is at `stages[s].breakouts[b].expr`.
+    const [, stage, clause, index, ...within] = path;
+    if (clause !== "breakouts" || within.length !== 1 || !query || !expr || !time) return undefined;
+    if (typeof stage !== "number" || typeof index !== "number") return undefined;
+    const calendar: Calendar = {
+      timeZone: this.calendar.timeZone ?? query.options?.timeZone ?? "UTC",
+      weekStart: this.calendar.weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
+    };
+    const name = query.stages[stage]?.breakouts?.[index]?.name;
+    return fittingUnit(
+      heldPeriod({ query, stage, expr }, name, this.metadata, calendar),
+      knownTimes(time, this.stages, this.metadata),
+      calendar,
+    );
   }
 
   options(
@@ -1034,30 +1089,42 @@ class Resolver {
     if (problem) this.report(path, "wrong-arguments", problem);
   }
 
-  /** A `bin` call's width and origin, worked out from the field's range when it gives a count. */
+  /** A `bin` call's width and origin, worked out from the range the bins divide when it gives a count. */
   binning(
+    call: Extract<Expr, { type: "call" }>,
     arg: ResolvedExpr | undefined,
     options: Record<string, Json>,
     path: readonly PathSegment[],
+    stage: number,
   ): Binning | undefined {
     const width = options.width;
     const origin = typeof options.origin === "number" ? options.origin : 0;
     if (typeof width === "number" && width > 0) return { width, origin };
     const count = options.count;
     if (typeof count !== "number") return undefined;
-    const fingerprint =
-      arg?.kind === "column" && arg.column.read.type === "table"
-        ? arg.column.read.info.fingerprint
-        : null;
-    if (!fingerprint || fingerprint.min === null || fingerprint.max === null) {
+    const query = this.asked;
+    const [expr] = call.args;
+    const held =
+      query && expr ? heldRange({ query, stage, expr }, this.metadata) : { from: null, to: null };
+    const profile = arg ? profileOf(arg, this.stages, this.metadata) : null;
+    const range = fittingRange(held, profile);
+    if (range === null) {
       this.report(
         [...path, "options"],
         "invalid-option",
-        "The range of this column is not known yet: give a bin width.",
+        "The range of this column is not known: filter it to a range, or give a bin width.",
       );
       return undefined;
     }
-    return binsFor(fingerprint.min, fingerprint.max, count);
+    if (!range.known && path[2] === "breakouts") {
+      this.diagnostics.push({
+        path: formatPath(path),
+        code: "bins-may-not-fit",
+        message: `There may be more than ${count} bins: Novi has seen only some of this column's values, so it does not know its range. Filter it to a range for bins that fit.`,
+        severity: "warning",
+      });
+    }
+    return binsFor(range.min, range.max, count);
   }
 }
 
