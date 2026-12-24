@@ -8,6 +8,7 @@ import {
 } from "@novi/viz";
 import { useLayoutEffect, useRef, useState } from "react";
 import { locale } from "../../../i18n/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import type { TakesClick, VisualizationClickEvent } from "../contracts.ts";
 import { clickEvent } from "./clicks.ts";
 import { DrawFailure } from "./DrawFailure.tsx";
@@ -56,8 +57,7 @@ export function ElementView({
   const box = useRef<HTMLElement>(null);
   const mounted = useRef<{ renderer: ElementRenderer; view: MountedView } | null>(null);
   const [failure, setFailure] = useState<{ error: unknown; drawing: ElementDrawing } | null>(null);
-  const latestClick = useRef({ onClick, takesClick });
-  latestClick.current = { onClick, takesClick };
+  const latestClick = useLatest({ onClick, takesClick });
   const clickable = onClick !== undefined;
   const { width, height } = size;
   const failed = failure !== null && failure.drawing === drawing;

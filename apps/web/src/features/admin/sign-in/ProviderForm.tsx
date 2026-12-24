@@ -7,7 +7,7 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
 import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import {
@@ -28,6 +28,7 @@ import {
   TextField,
   validateForm,
 } from "../../../ui/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import { choicesFor } from "../choices.ts";
 import { CallbackAddress } from "./CallbackAddress.tsx";
 import { invalidateSignIn, providerQuery } from "./data.ts";
@@ -100,8 +101,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const adding = saved === undefined;
   const spec = kind.form;
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: draftOf(spec, saved) }));
-  const latest = useRef(held);
-  latest.current = held;
+  const latest = useLatest(held);
   const saves = useAttempts();
   const checks = useAttempts();
   const sending = useRef<Attempt | null>(null);
@@ -113,13 +113,6 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
     theirs: SignInProvider;
     changed: (string | ConflictChange)[];
   } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
   const formRef = useRef<HTMLFormElement>(null);
   const resultId = useId();
 
@@ -290,8 +283,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   };
 
   // Read when someone leaves, which can be before the screen draws again after a save.
-  const unsaved = useRef(false);
-  unsaved.current = dirty && !saving;
+  const unsaved = useLatest(dirty && !saving);
 
   const tools: TrialTools = {
     dirty,

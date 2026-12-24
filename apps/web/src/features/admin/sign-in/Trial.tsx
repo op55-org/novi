@@ -25,6 +25,7 @@ import {
   type TableColumn,
   TextField,
 } from "../../../ui/index.ts";
+import { useDrawn } from "../../../ui/refs.ts";
 import { goAway } from "../../auth/away.ts";
 import { failureWords, problemWords } from "../../auth/failures.ts";
 import type { TrialTools } from "./ProviderForm.tsx";
@@ -61,13 +62,7 @@ export function Trial({
   const handled = useRef<string | null>(null);
 
   // Whether the page is drawn, so an answer that comes after it went is disowned.
-  const drawn = useRef(true);
-  useEffect(() => {
-    drawn.current = true;
-    return () => {
-      drawn.current = false;
-    };
-  }, []);
+  const drawn = useDrawn();
 
   // The provider's answer, once: out of the address first, so neither a reload nor the history
   // sends it again, then to the server, which completes it for the administrator who began it.

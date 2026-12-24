@@ -6,6 +6,7 @@ import { t } from "../i18n/index.ts";
 import { Button } from "./Button.tsx";
 import { cx } from "./cx.ts";
 import { listScroller, movedByList } from "./listPlace.ts";
+import { useLatest } from "./refs.ts";
 import { Skeleton } from "./Skeleton.tsx";
 import { ListFailure } from "./States.tsx";
 
@@ -33,8 +34,7 @@ export function LoadMore(props: LoadMoreProps) {
   const failed = boundary?.state === "failed";
   const onMore = boundary?.ask;
   const sentinel = useRef<HTMLDivElement>(null);
-  const latest = useRef(boundary);
-  latest.current = boundary;
+  const latest = useLatest(boundary);
   const pressed = useRef(false);
   useEffect(() => {
     // Once the last part shows, the button goes; where it had focus, the end

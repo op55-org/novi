@@ -12,7 +12,7 @@ import {
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import {
@@ -44,6 +44,7 @@ import {
   validateForm,
 } from "../../../ui/index.ts";
 import { type AskForChoices, ListedChoices } from "../../../ui/ListedChoices.tsx";
+import { useDrawn, useLatest } from "../../../ui/refs.ts";
 import { choicesFor } from "../choices.ts";
 import { changedSettings, rebaseSettings, same } from "../declaredSettings.ts";
 import { enginesQuery, invalidateDatasources } from "./data.ts";
@@ -325,8 +326,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   // The folders file sources may read, which the engines' answer carries (cached by the page).
   const engines = useQuery(enginesQuery());
   const [held, setHeld] = useState<Held>(() => ({ base: saved, draft: startDraft(engine, saved) }));
-  const latest = useRef(held);
-  latest.current = held;
+  const latest = useLatest(held);
   const attempts = useAttempts();
   const pending = useRef<Pending | null>(null);
   const [busy, setBusy] = useState<"idle" | "saving">("idle");
@@ -338,13 +338,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
     theirs: DatasourceDetail;
     changed: (string | ConflictChange)[];
   } | null>(null);
-  const mounted = useRef(true);
-  useEffect(() => {
-    mounted.current = true;
-    return () => {
-      mounted.current = false;
-    };
-  }, []);
+  const mounted = useDrawn();
   const formRef = useRef<HTMLFormElement>(null);
   const nameId = useId();
   const resultId = useId();
@@ -613,8 +607,7 @@ export function DatasourceForm({ engine, saved, onSaved, cancel }: DatasourceFor
   };
 
   // Read when someone leaves, which can be before the screen draws again after a save.
-  const unsaved = useRef(false);
-  unsaved.current = dirty && busy !== "saving";
+  const unsaved = useLatest(dirty && busy !== "saving");
 
   const saving = busy !== "idle" || (check.state === "testing" && check.whileSaving);
 

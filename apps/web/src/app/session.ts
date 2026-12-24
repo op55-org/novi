@@ -1,9 +1,10 @@
 import type { Me } from "@novi/core";
 import { hashKey, type QueryClient } from "@tanstack/react-query";
 import { type RouterHistory, useRouter } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { meQuery } from "../api/queries.ts";
 import { safeNext } from "../features/auth/next.ts";
+import { useLatest } from "../ui/refs.ts";
 import type { Toaster, ToastOptions } from "../ui/Toast.tsx";
 import type { AppRouter } from "./router.tsx";
 import type { TabChannel, TabMessage } from "./tabs.ts";
@@ -349,7 +350,6 @@ export class Session {
  */
 export function useKeepOnEnd(keep: Keeper): void {
   const session = useRouter().options.context.session;
-  const latest = useRef(keep);
-  latest.current = keep;
+  const latest = useLatest(keep);
   useEffect(() => session.keepOnEnd(() => latest.current()), [session]);
 }

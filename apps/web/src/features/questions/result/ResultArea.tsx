@@ -19,7 +19,7 @@ import {
 } from "@novi/query";
 import type { StoredSettings } from "@novi/viz";
 import { ChartColumnBig, Download, RotateCw, SlidersHorizontal, Table2, X } from "lucide-react";
-import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useState } from "react";
 import { dataAsOf, formatRelative, someRowsText } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -31,6 +31,7 @@ import {
   NoAccess,
   SegmentedControl,
 } from "../../../ui/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import { DrillMenu, type MenuReturn, menuReturn } from "../../drills/index.ts";
 import {
   type DownloadSort,
@@ -140,7 +141,7 @@ export function ResultArea({
   const [tableView] = useState(keptView);
 
   // Callbacks read the latest values through refs, so the visualization keeps its props and does not draw again.
-  const latest = useRef({
+  const latest = useLatest({
     query,
     metadata,
     onEdit,
@@ -150,23 +151,12 @@ export function ResultArea({
     visualization,
     result,
   });
-  latest.current = {
-    query,
-    metadata,
-    onEdit,
-    onDrill,
-    onDownload,
-    onVisualizationChange,
-    visualization,
-    result,
-  };
 
   // An answer takes clicks only while it answers the question as it stands; its drills are its own.
   const current = answersRequest(snapshot, request);
   if (menu && !current) setMenu(null);
   const answered = snapshot.answers?.query;
-  const latestAnswer = useRef({ query: answered, timeZone: result?.timeZone });
-  latestAnswer.current = { query: answered, timeZone: result?.timeZone };
+  const latestAnswer = useLatest({ query: answered, timeZone: result?.timeZone });
   const onClick = useCallback((event: VisualizationClickEvent) => {
     const { metadata: known, onDrill: drill } = latest.current;
     const { query: asked, timeZone: zone } = latestAnswer.current;

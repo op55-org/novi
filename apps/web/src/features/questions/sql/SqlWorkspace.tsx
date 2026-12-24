@@ -37,6 +37,7 @@ import {
   Select,
   Skeleton,
 } from "../../../ui/index.ts";
+import { useLatest } from "../../../ui/refs.ts";
 import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
 import type { DownloadSort } from "../../runs/index.ts";
@@ -160,8 +161,7 @@ export function SqlWorkspace({
     () => (found ? followText(query.tags, found.names) : query.tags),
     [found, query.tags],
   );
-  const latest = useRef({ query, tags, onQuery });
-  latest.current = { query, tags, onQuery };
+  const latest = useLatest({ query, tags, onQuery });
   const step = useRef({ at: 0, count: 0 });
   /** Gives the draft the text as typed, with the tags it holds. */
   const flush = useCallback(() => {
@@ -257,8 +257,7 @@ export function SqlWorkspace({
     setRan({ key: pageKey(text, tags, withValues), request: next, from: chosen?.from ?? 0 });
     runner.run(next);
   };
-  const runLatest = useRef(run);
-  runLatest.current = run;
+  const runLatest = useLatest(run);
   const onRun = useCallback(() => runLatest.current(), []);
 
   // A tag's value applied runs the query with it; the saved question as saved runs by itself.

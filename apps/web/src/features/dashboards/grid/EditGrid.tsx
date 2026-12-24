@@ -9,6 +9,7 @@ import {
   useContainerWidth,
   verticalCompactor,
 } from "react-grid-layout";
+import { useLatest } from "../../../ui/refs.ts";
 import { type Box, COLUMNS, GAP, ROW_HEIGHT } from "../layout.ts";
 
 /**
@@ -66,8 +67,7 @@ export default function EditGrid({ items, renderItem, onLayout, packed }: EditGr
     [items],
   );
   const compactor = packed ? verticalCompactor : noCompactor;
-  const latest = useRef(onLayout);
-  latest.current = onLayout;
+  const latest = useLatest(onLayout);
 
   // While a card is resized, its content keeps its size, so its chart is not drawn at every step.
   const frozen = useRef<HTMLElement | null>(null);
