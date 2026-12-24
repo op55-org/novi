@@ -368,6 +368,3 @@ const paramKey = (
   type: ParamKind,
   element: string,
 ): string => `${type}:${element}:${typeof value}:${Object.is(value, -0) ? "-0" : String(value)}`;
-
-/** How many parameters a fragment binds. */
-export const paramCount = (fragment: Sql): number => fragment.params;
