@@ -141,8 +141,14 @@ const people: FormControl[] = [
     placeholder: "(objectClass=person)",
     advanced: true,
   },
-  { kind: "text", key: "nameAttribute", label: "Name", default: "cn", advanced: true },
-  { kind: "text", key: "emailAttribute", label: "Email", default: "mail", advanced: true },
+  { kind: "text", key: "nameAttribute", label: "Name attribute", default: "cn", advanced: true },
+  {
+    kind: "text",
+    key: "emailAttribute",
+    label: "Email attribute",
+    default: "mail",
+    advanced: true,
+  },
   {
     kind: "number",
     key: "wrongPasswords",
@@ -202,8 +208,8 @@ const groups: FormControl[] = [
 export const FORM: FormSpec = {
   sections: [
     { controls: connection },
-    { title: "People", controls: people },
-    { title: "Groups", controls: groups },
+    { controls: people },
+    { controls: groups },
   ],
 };
 

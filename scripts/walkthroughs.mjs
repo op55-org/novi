@@ -42,7 +42,7 @@ const START_TIMEOUT_MS = 60 * 1000;
  * those whose work one builds on; `prepare` is run first, signed in as the
  * administrator, and the variables it prints are given to the steps;
  * `serve` is a program started before that and kept running until the
- * walkthrough ends (the sign-in walkthrough's test provider), given the
+ * walkthrough ends (the sign-in walkthroughs' test provider and directory), given the
  * server's address, whose printed variables are given to the preparation
  * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
@@ -229,6 +229,13 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
+  },
+  {
+    name: "sign-in-directory",
+    script: "sign-in-directory.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/ldap-serve.ts" },
   },
   ...["laptop", "phone"].map((size) => ({
     name: size === "laptop" ? "history" : "history-phone",

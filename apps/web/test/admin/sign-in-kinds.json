@@ -106,7 +106,6 @@
           ]
         },
         {
-          "title": "People",
           "controls": [
             {
               "kind": "text",
@@ -144,14 +143,14 @@
             {
               "kind": "text",
               "key": "nameAttribute",
-              "label": "Name",
+              "label": "Name attribute",
               "default": "cn",
               "advanced": true
             },
             {
               "kind": "text",
               "key": "emailAttribute",
-              "label": "Email",
+              "label": "Email attribute",
               "default": "mail",
               "advanced": true
             },
@@ -169,7 +168,6 @@
           ]
         },
         {
-          "title": "Groups",
           "controls": [
             {
               "kind": "choice",
