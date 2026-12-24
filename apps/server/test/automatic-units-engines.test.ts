@@ -6,6 +6,7 @@ import {
   col,
   lit,
   metadataFrom,
+  parseTime,
   type QueryColumn,
   runRoutes,
   type StructuredQuery,
@@ -124,12 +125,14 @@ const onPglite = (): Engine => {
         compiled.request.params as unknown[],
         { rowMode: "array" },
       );
-      const plain = (value: unknown, index: number) =>
-        value instanceof Date
-          ? value.getTime()
-          : compiled.columns[index]?.baseType === "datetime"
-            ? Date.parse(String(value))
-            : Number(value);
+      // As the pipeline reads them back: a bucket is what the report's clock reads at its start.
+      const plain = (value: unknown, index: number) => {
+        if (compiled.columns[index]?.baseType !== "datetime") return Number(value);
+        const time = value instanceof Date ? value : new Date(String(value));
+        return compiled.decoding[index]?.time === "report-local"
+          ? parseTime(time.toISOString().slice(0, -1), NEW_YORK)
+          : time.getTime();
+      };
       return { columns: outputColumns(resolved), rows: rows.map((row) => row.map(plain)) };
     },
   };
