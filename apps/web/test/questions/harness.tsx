@@ -4,6 +4,7 @@ import type {
   DatasourceSummary,
   ErrorCode,
   FilterValues,
+  InstanceSettings,
   Item,
   Me,
   NativeQuery,
@@ -16,7 +17,14 @@ import type {
   StructuredQuery,
   TableMetadata,
 } from "@novi/core";
-import { idSchema, NoviError, querySchema, questionRoutes, viewSortSchema } from "@novi/core";
+import {
+  DEFAULT_INSTANCE_SETTINGS,
+  idSchema,
+  NoviError,
+  querySchema,
+  questionRoutes,
+  viewSortSchema,
+} from "@novi/core";
 import {
   compareVersions,
   extraStatement,
@@ -165,6 +173,8 @@ export class FakeQuestionApi {
   dependents = new Map<string, number>();
   /** The most rows a download writes, as the server's settings say. */
   downloadRows = 1_000_000;
+  /** The instance's settings. */
+  settings: InstanceSettings = DEFAULT_INSTANCE_SETTINGS;
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -739,12 +749,7 @@ export class FakeQuestionApi {
     }
     if (route === "GET /api/v1/settings") {
       return ok({
-        siteName: "Novi",
-        reportTimeZone: "UTC",
-        weekStart: 1,
-        runsKeptDays: 90,
-        auditKeptDays: 730,
-        baseMap: null,
+        ...this.settings,
         revision: 0,
         limits: { downloadRows: this.downloadRows, combineValues: 100_000 },
       });

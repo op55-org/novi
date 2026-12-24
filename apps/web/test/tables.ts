@@ -28,9 +28,13 @@ const byPlace = (a: TableMetadata, b: TableMetadata) => {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 };
 
+/** A table as the server tells the person of it: one under a row policy is not told how large it is. */
+const told = (table: TableMetadata): TableMetadata =>
+  table.access.rowsLimited ? { ...table, rowEstimate: null } : table;
+
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {
-  const { fields: _fields, accessKey: _accessKey, ...rest } = table;
+  const { fields: _fields, accessKey: _accessKey, ...rest } = told(table);
   return rest;
 }
 
@@ -96,7 +100,7 @@ export function tableFieldsAnswer(
     ...tables.filter((table) => ids.includes(table.id)),
     ...tables.filter((table) => !ids.includes(table.id) && named(table)),
   ];
-  return ok({ tables: found.filter(seen) });
+  return ok({ tables: found.filter(seen).map(told) });
 }
 
 /** The saved questions the picker can build on, by name and description. */

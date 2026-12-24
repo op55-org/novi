@@ -103,6 +103,7 @@ import {
   useSaveChanges,
 } from "./dialogs.tsx";
 import {
+  type DraftRead,
   draftAddress,
   draftOf,
   keepAsking,
@@ -115,7 +116,6 @@ import {
   keptRenameKey,
   keptSavedVersion,
   type QuestionDraft,
-  readDraftAddress,
   type SavedVersion,
   sameContent,
   sameDraft,
@@ -154,6 +154,11 @@ export interface QuestionEditorProps {
   forDashboard?: string | undefined;
   /** The question of the dashboard's own being changed, as the dashboard's draft has it. */
   owned?: OwnedQuestion | undefined;
+  /**
+   * What an address's `q` names, as the page that holds the editor reads
+   * it: a new question on a table reads as the question it opened as.
+   */
+  readAddress: (q: string) => DraftRead;
 }
 
 /**
@@ -188,7 +193,13 @@ const isTyping = (target: EventTarget | null) =>
  * reload, back, and forward bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard, owned }: QuestionEditorProps) {
+export function QuestionEditor({
+  initial,
+  question,
+  forDashboard,
+  owned,
+  readAddress,
+}: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -313,7 +324,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     if (!changed && question !== null) holds = q === undefined;
     else if (q === undefined) holds = false;
     else {
-      const read = readDraftAddress(keep, q);
+      const read = readAddress(q);
       holds = read.kind === "draft" && sameDraft(read.draft, present);
     }
     if (holds || q !== seen.current) return;
@@ -328,9 +339,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   }, [present, changed]);
   useEffect(() => {
     if (search.q === seen.current) return;
+    const read = search.q === undefined ? undefined : readAddress(search.q);
+    // A table still opening: the page shows that, and gives its question to an editor of its own.
+    if (read?.kind === "start") return;
     seen.current = search.q;
     if (search.q === undefined && latest === null) return;
-    const read = search.q === undefined ? undefined : readDraftAddress(keep, search.q);
     const next = read === undefined ? latest : read.kind === "draft" ? read.draft : null;
     if (next === null) {
       // An address naming nothing this page may open never takes the draft away: it is made to

@@ -4,6 +4,7 @@ import {
   type CollectionNode,
   call,
   col,
+  DEFAULT_INSTANCE_SETTINGS,
   type Dashboard,
   type DashboardDocument,
   type DashboardDraftRun,
@@ -785,12 +786,7 @@ export class FakeDashboardApi {
     }
     if (route === "GET /api/v1/settings") {
       return ok({
-        siteName: "Novi",
-        reportTimeZone: "UTC",
-        weekStart: 1,
-        runsKeptDays: 90,
-        auditKeptDays: 730,
-        baseMap: null,
+        ...DEFAULT_INSTANCE_SETTINGS,
         revision: 0,
         limits: { downloadRows: 1_000_000, combineValues: 100_000 },
       });

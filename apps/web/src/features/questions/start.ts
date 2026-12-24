@@ -14,7 +14,8 @@ export function buildsQuestions(
 
 /**
  * The address of a new question on a table or a saved question (its
- * search): its first rows, as a table.
+ * search): its first rows, as a table, or of a large table those of a
+ * recent period.
  */
 export function newQuestionSearch(
   datasourceId: string,

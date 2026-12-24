@@ -308,7 +308,8 @@ export function draftAddress(keep: KeptWork, draft: QuestionDraft): string {
 /**
  * The `q` of a new question on a table or a saved question: its first
  * rows, as a table. It holds nothing of anyone's work, so it opens in any
- * tab, for anyone who may see the data.
+ * tab, for anyone who may see the data. It names the table alone: whether
+ * the question opens on a recent period is decided when it opens.
  */
 export function startAddress(
   datasourceId: string,
@@ -325,9 +326,17 @@ export function startAddress(
   return START + btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+/** A table a new question starts from. */
+export interface TableStart {
+  datasourceId: string;
+  source: Extract<Source, { type: "table" }>;
+}
+
 /** What an address's `q` comes to. */
 export type DraftRead =
   | { kind: "draft"; draft: QuestionDraft }
+  /** A new question on a table, which opens once the table is read (`useOpening`). */
+  | { kind: "start"; start: TableStart }
   /** A draft of this session's that this tab does not keep (any more). */
   | { kind: "missing" }
   /** A draft that cannot be read, or an address that is not one. */
@@ -390,7 +399,10 @@ function readStart(text: string): DraftRead {
     source = { type: "table", schema, table };
   } else return broken;
   const query = structuredQuerySchema.safeParse(newQuery(datasourceId, source));
-  return query.success ? { kind: "draft", draft: draftOf(query.data) } : broken;
+  if (!query.success) return broken;
+  return source.type === "table"
+    ? { kind: "start", start: { datasourceId, source } }
+    : { kind: "draft", draft: draftOf(query.data) };
 }
 
 /** A short name for a text, from a 53-bit hash of it (cyrb53), in base 36. */

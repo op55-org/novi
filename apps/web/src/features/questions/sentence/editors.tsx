@@ -33,6 +33,7 @@ import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
+import { useReadOpeningSettings } from "../opening.ts";
 import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
@@ -456,6 +457,7 @@ export function SourceEditor({ close }: { close: () => void }) {
   const env = useSentenceEnvironment();
   const navigate = useNavigate();
   const readQuestion = useReadQuestion();
+  const readOpening = useReadOpeningSettings();
   const attempts = useAttempts();
   const source = env.query.source;
   const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
@@ -481,9 +483,11 @@ export function SourceEditor({ close }: { close: () => void }) {
         await readQuestion(option.question.id);
         next = { type: "question", questionId: option.question.id };
       }
+      // A question that holds nothing yet opens on the new table as a new one would.
+      const opening = option.kind === "table" ? await readOpening() : undefined;
       if (!attempt.current()) return;
       const result = await env.apply(
-        (query, context) => setSource(query, next, context),
+        (query, context) => setSource(query, next, { ...context, opening }),
         attempt.signal,
       );
       if (!attempt.current() || result === undefined) return;
