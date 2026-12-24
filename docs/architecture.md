@@ -5870,8 +5870,9 @@ block one subscriber is given.
 A directory counts wrong passwords itself, and locks the account past its
 own limit, everywhere the account is used. Kept below that limit, the
 count for one person means that nobody can have Novi's sign-in page lock
-someone out of the directory: at most, someone who keeps guessing keeps
-them out of Novi's page. While it is used up, the right password is
+someone out of the directory, as long as the directory forgets wrong
+passwords within the 30 minutes too: at most, someone who keeps guessing
+keeps them out of Novi's page. While it is used up, the right password is
 answered as a wrong one is, and not sent on.
 
 Ten guesses from another address never keep an account's owner out. The

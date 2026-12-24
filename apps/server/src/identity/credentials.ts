@@ -44,8 +44,8 @@ import {
  * No such person, a name of more than one, a wrong password, and a person
  * whose guesses are used up have one answer, given only at each whole
  * `refusalTakesMs` of the kind's: not every one has the same work to do,
- * and how long it took would tell them apart. What the password was is held by this request
- * alone: it is in no log, error, or row.
+ * and how long it took would tell them apart. What the password was is
+ * held by this request alone: it is in no log, error, or row.
  */
 
 /**

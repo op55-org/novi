@@ -61,10 +61,11 @@ export const SIGN_IN_PER_ACCOUNT: RateLimit = {
  * (a directory), from anywhere: as many in a row as the provider's
  * settings say, then none for half an hour after the last. A directory
  * counts wrong passwords itself and locks the account past its own limit,
- * everywhere; it forgets them once some time passes without one. Staying
+ * everywhere; most forget them once some time passes without one. Staying
  * below the one and waiting out the other, Novi's sign-in page locks
- * nobody out of the directory. The person is the provider's own id for
- * them, so the ways of typing one name share the count.
+ * nobody out of the directory (one that remembers for longer than this can
+ * still be filled, a few at a time). The person is the provider's own id
+ * for them, so the ways of typing one name share the count.
  */
 export const providerPasswordLimit = (max: number): RateLimit => ({
   name: "provider-password-person",

@@ -195,7 +195,7 @@ async function takes(client: Client, dn: string, password: string): Promise<bool
 }
 
 /** Whether text a person typed can be a name: every character is one, and none ends it early. */
-const canBeName = (name: string) => !/[\p{Cc}\p{Surrogate}�]/u.test(name);
+const canBeName = (name: string) => !/[\p{Cc}\p{Surrogate}\uFFFD]/u.test(name);
 
 const random = () => randomBytes(18).toString("base64url");
 

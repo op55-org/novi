@@ -1628,9 +1628,15 @@ everywhere the account is used. So that nobody can lock people out of it
 from Novi's sign-in page, Novi stops first: after **Wrong passwords in a
 row** for one person, however their name was typed, it sends none of
 theirs on until 30 minutes have gone by without one. Until then their right
-password is answered as a wrong one. Set it below the directory's own
-number, by one or two, since people also mistype elsewhere. It is on the
-activity log when it happens.
+password is answered as a wrong one. The activity log notes it, for
+someone who has an account here.
+
+- Set it below the directory's own number, by one or two, since people
+  also mistype elsewhere.
+- Have the directory forget wrong passwords within 30 minutes (Active
+  Directory's "Reset account lockout counter after"). One that keeps them
+  longer, or until a right one, can still be filled a few at a time by
+  someone who comes back every half hour.
 
 #### When it does not work
 
