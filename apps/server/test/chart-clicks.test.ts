@@ -1058,7 +1058,8 @@ describe("the clicks at the edges", () => {
     });
     for (const query of [byHour, rows]) {
       const days = await followed(query, "calendar", { color: "amount" });
-      const got = days.map((day) => day.got).sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+      const got = days.map((day) => day.got ?? []);
+      got.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
       expect(got).toEqual([[1, 2], [3], [4], [5], [6], [7, 8]]);
       for (const day of days) expect(day.got).toEqual(day.want);
     }
