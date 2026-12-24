@@ -26,14 +26,18 @@ const doubling = (steps: number) =>
     expr: step === 0 ? col("total") : call("+", [custom(`c${step - 1}`), custom(`c${step - 1}`)]),
   }));
 
-/** Milliseconds `work` takes, and the heap it leaves grown, in megabytes. */
+/**
+ * The processor time `work` takes, in milliseconds, which waiting for a busy
+ * machine adds nothing to, and the heap it leaves grown, in megabytes.
+ */
 function measure<T>(work: () => T): { result: T; ms: number; heapMb: number } {
   const heapBefore = process.memoryUsage().heapUsed;
-  const started = performance.now();
+  const before = process.cpuUsage();
   const result = work();
+  const used = process.cpuUsage(before);
   return {
     result,
-    ms: performance.now() - started,
+    ms: (used.user + used.system) / 1000,
     heapMb: (process.memoryUsage().heapUsed - heapBefore) / 1e6,
   };
 }
@@ -283,10 +287,15 @@ forEachEngine(({ engines, it }) => {
         return;
       }
       // Order 1's total is 10.5. The stage lists its other custom columns after its fields.
-      const started = performance.now();
-      const rows = await everywhere(engines, query);
-      expect(performance.now() - started).toBeLessThan(2000);
-      expect(rows.map((row) => row[0])).toEqual([10.5 * 2 ** 29]);
+      // Computed at each use, its 2^29 readings take far over 2 s every time.
+      let fastest = Number.POSITIVE_INFINITY;
+      for (let round = 0; round < 5 && fastest >= 2000; round++) {
+        const started = performance.now();
+        const rows = await everywhere(engines, query);
+        fastest = Math.min(fastest, performance.now() - started);
+        expect(rows.map((row) => row[0])).toEqual([10.5 * 2 ** 29]);
+      }
+      expect(fastest).toBeLessThan(2000);
     });
 
     it("compute filters, groupings, and summaries over a chain the same as inlined", async () => {

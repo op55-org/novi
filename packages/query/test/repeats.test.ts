@@ -235,10 +235,12 @@ describe("custom columns built on each other", () => {
         },
       ],
     });
-    const started = performance.now();
+    // Processor time: a busy machine makes it wait, which costs it nothing.
+    const before = process.cpuUsage();
     const resolved = resolve(query, metadata);
     const parts = sentence(query, metadata);
-    expect(performance.now() - started).toBeLessThan(500);
+    const used = process.cpuUsage(before);
+    expect((used.user + used.system) / 1000).toBeLessThan(500);
     expect(resolved.diagnostics.map((d) => d.code)).toEqual(["join-repeats-rows"]);
     expect(parts.length).toBeGreaterThan(0);
     // Totals are drawn for a sum of a chain, and for sums added together.
