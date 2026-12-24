@@ -233,10 +233,12 @@ describe("the last day of a range that ends with an instant", () => {
   const lastDay = (box: HTMLElement) =>
     (within(box).getByLabelText("Last day") as HTMLInputElement).value;
 
-  it.each([
+  const shows = [
     ["time-range", "2026-01-31"],
     ["between", "2026-02-01"],
-  ])("is, in a question's filter by %s, %s", async (fn, shown) => {
+  ] as const;
+
+  it.each(shows)("is, in a question's filter by %s, %s", async (fn, shown) => {
     stubFieldValues({});
     const user = userEvent.setup();
     renderSentence(addFilter(ordersQuery(), 0, january(fn), { metadata: metadata.provider }).query);
@@ -246,8 +248,8 @@ describe("the last day of a range that ends with an instant", () => {
     expect(lastDay(box)).toBe(shown);
   });
 
-  it.each(["time-range", "between"])("is the day before it in a row policy's %s", async (fn) => {
+  it.each(shows)("is, in a row policy's %s, %s", (fn, shown) => {
     stubFieldValues({});
-    expect(lastDay(renderCondition(() => undefined, january(fn)))).toBe("2026-01-31");
+    expect(lastDay(renderCondition(() => undefined, january(fn)))).toBe(shown);
   });
 });

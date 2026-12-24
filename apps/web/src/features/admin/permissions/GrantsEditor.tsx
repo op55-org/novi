@@ -24,7 +24,6 @@ export function GrantsEditor<G>({
   changes,
   said,
   source,
-  findsAdministrators = false,
   children,
 }: {
   draft: GrantDraft<G>;
@@ -40,8 +39,6 @@ export function GrantsEditor<G>({
   said: string;
   /** The choice of what the grants are on, before the search. */
   source?: ReactNode;
-  /** Whether searching for administrators shows them. */
-  findsAdministrators?: boolean;
   children: (group: GroupSummary) => ReactNode;
 }) {
   const toast = useToast();
@@ -65,7 +62,7 @@ export function GrantsEditor<G>({
       ) : null}
       <ul className="perm-list" aria-label={label}>
         {part.shown.map((group) => children(group))}
-        {search.trim() === "" || (findsAdministrators && matches(t("Administrators"), search)) ? (
+        {search.trim() === "" || matches(t("Administrators"), search) ? (
           <li className="perm-group">
             <p className="perm-sentence">
               {tRich("{group} can do everything", {

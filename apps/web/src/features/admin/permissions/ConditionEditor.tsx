@@ -228,6 +228,8 @@ function Comparison({
           label={info?.displayName ?? column}
           field={fields.find((field) => field.name === column)}
           timeZone={timeZone}
+          // "Is within" stops at an instant it names; "is between" includes it.
+          inclusiveEnd={operator !== "time-range"}
           errorId={invalid ? errorId : undefined}
         />
       ) : null}

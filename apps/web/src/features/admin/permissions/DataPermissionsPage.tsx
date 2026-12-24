@@ -266,7 +266,6 @@ function DataGrantsEditor({
           />
         ) : null
       }
-      findsAdministrators
     >
       {(group) => (
         <GroupGrants

@@ -299,7 +299,7 @@ describe("finding a group among many", () => {
     await waitFor(() => expect(shown(list)).toEqual(["Administrators"]));
   });
 
-  it("narrows the groups on collections by name", async () => {
+  it("narrows the groups on collections by name, administrators among them", async () => {
     const user = userEvent.setup();
     openApp("/admin/permissions/collections", many());
     const list = await screen.findByRole("list", { name: "Groups on collections" });
@@ -309,7 +309,7 @@ describe("finding a group among many", () => {
     await waitFor(() => expect(shown(list)).toEqual(["Legal", "Sales"]));
     await user.clear(search);
     await user.type(search, "admin");
-    await waitFor(() => expect(shown(list)).toEqual([]));
+    await waitFor(() => expect(shown(list)).toEqual(["Administrators"]));
   });
 
   it("offers no search where the groups are few, and the choice of a source only among several", async () => {

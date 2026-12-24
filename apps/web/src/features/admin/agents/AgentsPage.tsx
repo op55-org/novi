@@ -10,7 +10,7 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, useListParts } from "../../../api/index.ts";
-import { sameValue } from "../../../app/drafts.ts";
+import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ReadFailure } from "../../../app/ReadFailure.tsx";
 import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
 import { t } from "../../../i18n/index.ts";
@@ -95,6 +95,24 @@ function complete(held: HeldSettings): held is AgentSettings {
   return numbers.every((value) => value !== null);
 }
 
+/**
+ * `held`, changed since `from`, moved onto `to`: what was changed here
+ * stays as changed, a budget's numbers and the limits on requests each by
+ * itself, and everything else is as `to` has it.
+ */
+function movedOnto(from: HeldSettings, held: HeldSettings, to: HeldSettings): HeldSettings {
+  return {
+    ...keepFieldChangesSince(from, held, to),
+    tokenBudget: keepFieldChangesSince(from.tokenBudget, held.tokenBudget, to.tokenBudget),
+    personBudget: keepFieldChangesSince(from.personBudget, held.personBudget, to.personBudget),
+    requestsPerMinute: keepFieldChangesSince(
+      from.requestsPerMinute,
+      held.requestsPerMinute,
+      to.requestsPerMinute,
+    ),
+  };
+}
+
 /** The settings as a form (`useSavedForm`). */
 function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   const queryClient = useQueryClient();
@@ -104,8 +122,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
     queryKey: apiQuery(agentAdminRoutes.settings).queryKey,
     fields: (read) => read.settings,
     changed: (base, draft) => !sameValue(draft, base.settings),
-    // A draft with a change is kept whole: every setting is sent, those not changed here too.
-    rebase: (from, draft, next) => (sameValue(draft, from.settings) ? next.settings : draft),
+    rebase: (from, draft, next) => movedOnto(from.settings, draft, next.settings),
     // Only a draft with every number is saved (`submit`).
     send: (from, draft, signal) =>
       call(
