@@ -67,13 +67,13 @@ describe("stored secrets the server has no key for", () => {
       updatedAt: now,
     });
     await db.insert(channelConfigs).values({
-      id: "email",
+      id: "smtp",
       revision: 1,
       settings: {
         version: 1,
         value: {},
         secrets: {
-          password: secrets.seal("relay", { entity: "channel", id: "email", field: "password" }),
+          password: secrets.seal("relay", { entity: "channel", id: "smtp", field: "password" }),
         },
       },
     });
