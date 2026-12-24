@@ -10,8 +10,9 @@ import {
 } from "@novi/viz";
 import * as fixtures from "@novi/viz/fixtures";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { custom, line } from "herceg";
-import { createRoot, type Root } from "react-dom/client";
+import { createRoot, type Root as ReactRoot } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { rankedList } from "../../src/features/dev/rankedList.ts";
 import { publicRoot } from "../../src/features/public/root.ts";
@@ -19,25 +20,29 @@ import {
   DrawBoundary,
   type ReportFailure,
 } from "../../src/features/visualization/drawing/DrawBoundary.tsx";
+import { Failure } from "../../src/features/visualization/Failure.tsx";
 import {
+  SignedInProvider,
   Visualization,
   VisualizationRegistryProvider,
   type VisualizationRun,
 } from "../../src/features/visualization/index.ts";
 import { TooltipProvider } from "../../src/ui/index.ts";
-import { useBoxes, useConsoleRecorder } from "./harness.tsx";
+import { AppRoot, useBoxes, useConsoleRecorder } from "./harness.tsx";
 
 /**
  * Whatever way a drawing fails, whoever reads a published page is told
  * that it could not be drawn, in Novi's words, and nothing of what was
- * thrown; whoever is signed in can read why. The cards beside it draw, and
- * it draws again once what it draws changes.
+ * thrown; whoever is signed in can read why. A page that does not say who
+ * is looking is a visitor's. The cards beside a failed one draw, and it
+ * draws again once what it draws changes.
  */
 
 /** Something only the people who run Novi should read, as an error's message could hold. */
 const INTERNAL = "internal_margin at https://novi.internal/assets/chart.js";
 
 const builtins = builtinVisualizations();
+const builtin = createVisualizationRegistry(builtins);
 
 /** A visualization of Novi's with its implementation changed. */
 function changed(
@@ -113,22 +118,39 @@ const few = (): ResultSet =>
   ]);
 const many = (): ResultSet => fixtures.revenueByCategory();
 
-/** A card that fails beside one that does not, as a page draws them. */
-function cards(broken: VisualizationDefinition, visitor: boolean, result: ResultSet) {
-  const run: VisualizationRun = { status: "done", result };
+/** The roots a page is drawn in: the app's, a published page's, and one that does not say whose it is. */
+const ROOTS = {
+  app: AppRoot,
+  published: ({ visualizations, children }: Parameters<typeof AppRoot>[0]) => (
+    <SignedInProvider signedIn={false}>
+      <Unsaid visualizations={visualizations}>{children}</Unsaid>
+    </SignedInProvider>
+  ),
+  unsaid: Unsaid,
+};
+type Root = keyof typeof ROOTS;
+
+function Unsaid({ visualizations = builtin, children }: Parameters<typeof AppRoot>[0]) {
   return (
-    <VisualizationRegistryProvider
-      registry={createVisualizationRegistry([...builtins, rankedList, broken])}
-    >
-      <TooltipProvider>
-        <section aria-label="Failing">
-          <Visualization visitor={visitor} run={run} type="broken" settings={{}} label="Failing" />
-        </section>
-        <section aria-label="Beside">
-          <Visualization visitor={visitor} run={run} type="number" settings={{}} label="Beside" />
-        </section>
-      </TooltipProvider>
+    <VisualizationRegistryProvider registry={visualizations}>
+      <TooltipProvider>{children}</TooltipProvider>
     </VisualizationRegistryProvider>
+  );
+}
+
+/** A card that fails beside one that does not, as a page draws them. */
+function cards(broken: VisualizationDefinition, root: Root, result: ResultSet) {
+  const run: VisualizationRun = { status: "done", result };
+  const Page = ROOTS[root];
+  return (
+    <Page visualizations={createVisualizationRegistry([...builtins, rankedList, broken])}>
+      <section aria-label="Failing">
+        <Visualization run={run} type="broken" settings={{}} label="Failing" />
+      </section>
+      <section aria-label="Beside">
+        <Visualization run={run} type="number" settings={{}} label="Beside" />
+      </section>
+    </Page>
   );
 }
 
@@ -138,22 +160,27 @@ describe("a drawing that fails", () => {
   useConsoleRecorder();
 
   describe.each(Object.entries(WAYS))("%s", (way, { broken, holds }) => {
-    it("tells a visitor only that it could not be drawn", async () => {
-      const { container } = render(cards(broken, true, many()));
-      const failing = screen.getByRole("region", { name: "Failing" });
-      const alert = await within(failing).findByRole("alert");
-      expect(within(alert).getByRole("heading").textContent).toMatch(/^Novi could not (load|draw)/);
-      expect(alert.textContent).toMatch(/Try (refreshing the page|loading the chart again)\./);
-      expect(within(alert).queryByText("Show details")).toBeNull();
-      // Nowhere in the page, in no attribute, and in no text only a screen reader is given.
-      expect(container.ownerDocument.documentElement.outerHTML).not.toContain(holds);
-      const beside = screen.getByRole("region", { name: "Beside" });
-      expect(await within(beside).findByRole("figure")).toBeTruthy();
-      expect(within(beside).queryByRole("alert")).toBeNull();
-    });
+    it.each(["published", "unsaid"] as const)(
+      "tells a visitor only that it could not be drawn: %s",
+      async (root) => {
+        const { container } = render(cards(broken, root, many()));
+        const failing = screen.getByRole("region", { name: "Failing" });
+        const alert = await within(failing).findByRole("alert");
+        expect(within(alert).getByRole("heading").textContent).toMatch(
+          /^Novi could not (load|draw)/,
+        );
+        expect(alert.textContent).toMatch(/Try (refreshing the page|loading the chart again)\./);
+        expect(within(alert).queryByText("Show details")).toBeNull();
+        // Nowhere in the page, in no attribute, and in no text only a screen reader is given.
+        expect(container.ownerDocument.documentElement.outerHTML).not.toContain(holds);
+        const beside = screen.getByRole("region", { name: "Beside" });
+        expect(await within(beside).findByRole("figure")).toBeTruthy();
+        expect(within(beside).queryByRole("alert")).toBeNull();
+      },
+    );
 
     it("lets whoever is signed in read why", async () => {
-      render(cards(broken, false, many()));
+      render(cards(broken, "app", many()));
       const failing = screen.getByRole("region", { name: "Failing" });
       const alert = await within(failing).findByRole("alert");
       expect(within(alert).getByText("Show details")).toBeTruthy();
@@ -162,10 +189,10 @@ describe("a drawing that fails", () => {
 
     if (way !== "loading what draws it") {
       it("is drawn again once its result can be", async () => {
-        const { rerender } = render(cards(broken, true, many()));
+        const { rerender } = render(cards(broken, "published", many()));
         const failing = screen.getByRole("region", { name: "Failing" });
         await within(failing).findByRole("alert");
-        rerender(cards(broken, true, few()));
+        rerender(cards(broken, "published", few()));
         await waitFor(() => expect(within(failing).queryByRole("alert")).toBeNull());
         await waitFor(() =>
           expect(failing.querySelector("svg, canvas, [role=grid], ol")).not.toBeNull(),
@@ -180,13 +207,13 @@ describe("the browser's console", () => {
   const written = useConsoleRecorder();
 
   /** What is written there while a card fails in a page of its own, drawn in the root given. */
-  async function whileFailing(make: (element: Element) => Root, visitor: boolean, way: string) {
+  async function whileFailing(make: (element: Element) => ReactRoot, whose: Root, way: string) {
     const page = document.body.appendChild(document.createElement("div"));
     const root = make(page);
     try {
       const { broken } = WAYS[way] ?? {};
       if (broken === undefined) throw new Error(`No way ${way}`);
-      await act(async () => root.render(cards(broken, visitor, many())));
+      await act(async () => root.render(cards(broken, whose, many())));
       await within(page).findByRole("alert");
       return written.messages.join("\n");
     } finally {
@@ -198,14 +225,14 @@ describe("the browser's console", () => {
   it.each(Object.entries(WAYS))(
     "of a visitor holds nothing of what was thrown: %s",
     async (way, { holds }) => {
-      expect(await whileFailing(publicRoot, true, way)).not.toContain(holds);
+      expect(await whileFailing(publicRoot, "published", way)).not.toContain(holds);
     },
   );
 
   it.each(["a chart Herceg refuses", "drawing a table"])(
     "of whoever is signed in holds it: %s",
     async (way) => {
-      expect(await whileFailing(createRoot, false, way)).toContain("internal_margin");
+      expect(await whileFailing(createRoot, "app", way)).toContain("internal_margin");
     },
   );
 });
@@ -226,28 +253,29 @@ describe("a trend whose line fails", () => {
     };
   });
   const drawn = createVisualizationRegistry([...builtins, broken]);
-  const show = (visitor: boolean) =>
-    render(
-      <VisualizationRegistryProvider registry={drawn}>
+  const show = (root: Root) => {
+    const Page = ROOTS[root];
+    return render(
+      <Page visualizations={drawn}>
         <Visualization
-          visitor={visitor}
           run={{ status: "done", result: fixtures.revenueByMonth() }}
           type="broken"
           settings={{}}
           label="Takings"
         />
-      </VisualizationRegistryProvider>,
+      </Page>,
     );
+  };
 
   it("keeps its number, and says of the line only that it could not be drawn", async () => {
-    const { container } = show(true);
+    const { container } = show("published");
     expect(await screen.findByText("Could not draw")).toBeTruthy();
     expect(container.querySelector(".viz-tile__value")?.textContent).not.toBe("");
     expect(container.innerHTML).not.toContain("internal_margin");
   });
 
   it("says why to whoever is signed in", async () => {
-    const { container } = show(false);
+    const { container } = show("app");
     await waitFor(() =>
       expect(container.querySelector(".viz-state__line")?.textContent).toContain(INTERNAL),
     );
@@ -262,15 +290,15 @@ describe("what a drawing reports after it was drawn", () => {
     const first = { drawing: 1 };
     const second = { drawing: 2 };
     let report: ReportFailure = () => {};
-    const guard = (guarding: unknown, visitor: boolean) => (
-      <DrawBoundary guarding={guarding} visitor={visitor}>
+    const guard = (guarding: unknown) => (
+      <DrawBoundary guarding={guarding}>
         {(onFailure) => {
           report = onFailure;
           return <p>Drawn</p>;
         }}
       </DrawBoundary>
     );
-    const { rerender, container } = render(guard(first, true));
+    const { rerender, container } = render(guard(first));
     act(() => report(new Error(INTERNAL), second));
     expect(screen.getByText("Drawn")).toBeTruthy();
     act(() => report(new Error(INTERNAL), first));
@@ -279,9 +307,41 @@ describe("what a drawing reports after it was drawn", () => {
       "Novi could not draw this visualization",
     );
     expect(container.innerHTML).not.toContain(INTERNAL);
-    rerender(guard(second, true));
+    rerender(guard(second));
     expect(screen.getByText("Drawn")).toBeTruthy();
     act(() => report(new Error(INTERNAL), first));
     expect(screen.getByText("Drawn")).toBeTruthy();
   });
+});
+
+describe("a failure", () => {
+  const sizes = ["compact", "small", "line"] as const;
+  const failure = (size: (typeof sizes)[number]) => (
+    <Failure
+      title="Could not draw"
+      advice="Try refreshing the page."
+      error={new Error(INTERNAL)}
+      ownMessage
+      size={size}
+    />
+  );
+
+  it.each(sizes)("under no root tells nothing of what was thrown: %s", async (size) => {
+    const { container } = render(failure(size));
+    expect(container.textContent).toContain("Could not draw");
+    if (size === "small") {
+      await userEvent.setup().click(screen.getByRole("button", { name: "Why?" }));
+    }
+    if (size !== "line") expect(await screen.findByText("Try refreshing the page.")).toBeTruthy();
+    expect(document.body.innerHTML).not.toContain(INTERNAL);
+    expect(document.querySelector("details")).toBeNull();
+  });
+
+  it.each(["compact", "line"] as const)(
+    "under the app's root says why to whoever is signed in: %s",
+    (size) => {
+      const { container } = render(<AppRoot>{failure(size)}</AppRoot>);
+      expect(container.textContent).toContain(INTERNAL);
+    },
+  );
 });

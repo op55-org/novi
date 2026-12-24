@@ -85,8 +85,6 @@ export interface DrawingViewProps {
   /** The box's size, which the drawing was made for. */
   size: { width: number; height: number };
   label: string | undefined;
-  /** Someone reading a published page; see `Visualization`. */
-  visitor: boolean | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   /** Which clicks `onClick` hears; see `Visualization`. */
   takesClick?: TakesClick | undefined;
@@ -111,7 +109,6 @@ export function DrawingView({
   result,
   size,
   label,
-  visitor,
   onClick,
   takesClick,
   onRender,
@@ -126,7 +123,7 @@ export function DrawingView({
   const said = describedBy === undefined ? "" : noticeTexts(notices).join(" ");
   const description = said === "" ? undefined : said;
   return (
-    <DrawBoundary guarding={drawing} visitor={visitor}>
+    <DrawBoundary guarding={drawing}>
       {(onFailure) =>
         drawing.kind === "chart" ? (
           <ChartView
@@ -167,7 +164,7 @@ export function DrawingView({
         ) : drawing.kind === "pivot" ? (
           <PivotView drawing={drawing} description={description} {...common} />
         ) : drawing.kind === "tile" ? (
-          <TileView drawing={drawing} visitor={visitor} {...common} {...described} />
+          <TileView drawing={drawing} {...common} {...described} />
         ) : (
           <ElementView
             key={drawn.type}

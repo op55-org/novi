@@ -44,7 +44,9 @@ const registry = createVisualizationRegistry([...builtinVisualizations(), dotPlo
 ```
 
 The web app takes its registry from `VisualizationRegistryProvider` at its
-root (`apps/web/src/app/App.tsx`).
+root (`apps/web/src/app/create.tsx`). Beside it `SignedInProvider` says that
+whoever is looking is signed in: under a root that does not say so, a
+drawing that fails says nothing of what it threw.
 
 ### The definition
 

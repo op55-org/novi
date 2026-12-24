@@ -14,8 +14,6 @@ export interface TileViewProps {
   drawing: TileDrawing;
   result: ResultSet;
   label: string | undefined;
-  /** Someone reading a published page (`VisualizationProps.visitor`). */
-  visitor: boolean | undefined;
   onClick: ((event: VisualizationClickEvent) => void) | undefined;
   takesClick?: TakesClick | undefined;
   onRender: (() => void) | undefined;
@@ -37,7 +35,6 @@ export function TileView({
   drawing,
   result,
   label,
-  visitor,
   onClick,
   takesClick,
   onRender,
@@ -64,7 +61,7 @@ export function TileView({
         <span className="viz-tile__label">{tile.label}</span>
       </>
     ) : tile.type === "trend" ? (
-      <Trend tile={tile} visitor={visitor} />
+      <Trend tile={tile} />
     ) : (
       <Progress tile={tile} />
     );
@@ -135,7 +132,7 @@ function spoken({ tile }: TileDrawing): string {
   }
 }
 
-function Trend({ tile, visitor }: { tile: TrendTile; visitor: boolean | undefined }) {
+function Trend({ tile }: { tile: TrendTile }) {
   const Icon =
     tile.direction === "up" ? TrendingUp : tile.direction === "down" ? TrendingDown : Minus;
   const tone = tile.good === null ? "neutral" : tile.good ? "good" : "bad";
@@ -161,7 +158,7 @@ function Trend({ tile, visitor }: { tile: TrendTile; visitor: boolean | undefine
           ) : null}
         </span>
       ) : null}
-      {tile.sparkline !== null ? <Sparkline options={tile.sparkline} visitor={visitor} /> : null}
+      {tile.sparkline !== null ? <Sparkline options={tile.sparkline} /> : null}
     </>
   );
 }
@@ -171,17 +168,11 @@ function Trend({ tile, visitor }: { tile: TrendTile; visitor: boolean | undefine
  * kept from the keyboard and screen readers. One that cannot be drawn
  * leaves those numbers standing.
  */
-function Sparkline({
-  options,
-  visitor,
-}: {
-  options: NonNullable<TrendTile["sparkline"]>;
-  visitor: boolean | undefined;
-}) {
+function Sparkline({ options }: { options: NonNullable<TrendTile["sparkline"]> }) {
   const { marks, ...rest } = options;
   return (
     <div className="viz-tile__sparkline" inert aria-hidden>
-      <DrawBoundary guarding={options} visitor={visitor} part>
+      <DrawBoundary guarding={options} part>
         {() => (
           <Chart
             {...rest}

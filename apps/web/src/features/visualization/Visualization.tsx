@@ -54,11 +54,6 @@ import { VisualizationSkeleton } from "./Skeleton.tsx";
 import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
 export interface VisualizationProps {
-  /**
-   * Someone reading a published page: a failure says what failed and what
-   * to do, and nothing of what was thrown, even behind a disclosure.
-   */
-  visitor?: boolean;
   /** The state of the query's run, as the page knows it. The visualization never fetches. */
   run: VisualizationRun;
   /** The stored visualization: a registered id, or "auto" to choose from the result. */
@@ -148,7 +143,6 @@ export interface VisualizationProps {
  * does not draw again.
  */
 export const Visualization = memo(function Visualization({
-  visitor,
   run,
   type,
   settings,
@@ -458,7 +452,6 @@ export const Visualization = memo(function Visualization({
     case "error":
       content = (
         <Failure
-          visitor={visitor}
           size={errorSize}
           title={small ? t("Could not run") : t("This question could not run")}
           advice={t("Try refreshing the page.")}
@@ -496,7 +489,6 @@ export const Visualization = memo(function Visualization({
       if (failed !== null) {
         content = (
           <Failure
-            visitor={visitor}
             size={errorSize}
             title={small ? t("Could not load") : t("Novi could not load this visualization")}
             advice={t("Try loading the chart again.")}
@@ -549,7 +541,6 @@ export const Visualization = memo(function Visualization({
       } else if (outcome.status === "failed") {
         content = (
           <Failure
-            visitor={visitor}
             size={errorSize}
             title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
             advice={t("Try refreshing the page.")}
@@ -576,7 +567,6 @@ export const Visualization = memo(function Visualization({
             notices={notices}
             result={state.result}
             label={label}
-            visitor={visitor}
             size={size ?? { width: 0, height: 0 }}
             onClick={onClick}
             takesClick={takesClick}

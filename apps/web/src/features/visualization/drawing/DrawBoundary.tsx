@@ -12,7 +12,6 @@ export type ReportFailure = (error: unknown, drawing: unknown) => void;
 interface BoundaryProps {
   /** What the boundary guards: a new one clears an error caught for the last. */
   guarding: unknown;
-  visitor: boolean | undefined;
   /** Guards a part of a drawing, whose failure takes the part's own line (`Failure`). */
   part?: boolean;
   children: (onFailure: ReportFailure) => ReactNode;
@@ -48,11 +47,10 @@ export class DrawBoundary extends Component<BoundaryProps, BoundaryState> {
 
   override render() {
     const { failure } = this.state;
-    const { visitor, part = false, children } = this.props;
+    const { part = false, children } = this.props;
     if (failure === null) return children(this.report);
     return (
       <Failure
-        visitor={visitor}
         title={part ? t("Could not draw") : t("Novi could not draw this visualization")}
         advice={t("Try refreshing the page.")}
         error={failure.error}

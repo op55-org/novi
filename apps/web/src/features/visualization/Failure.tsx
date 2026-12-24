@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import { t } from "../../i18n/index.ts";
 import { ErrorState, errorMessage } from "../../ui/index.ts";
+import { useSignedIn } from "./signedIn.tsx";
 
 export interface FailureProps {
-  /** Someone reading a published page, who is told of nothing internal (`VisualizationProps.visitor`). */
-  visitor: boolean | undefined;
   /** What failed. */
   title: string;
   /** What to do about it. A visitor reads it whatever failed. */
@@ -26,10 +25,9 @@ export interface FailureProps {
  * A visualization that failed, in the drawing's place, whatever failed: its
  * run, loading what draws it, or the drawing. The one place under a
  * visualization that shows an error, so the one that keeps what was thrown
- * from a visitor of a published page.
+ * from whoever is not known to be signed in (`SignedInProvider`).
  */
 export function Failure({
-  visitor,
   title,
   advice,
   error,
@@ -37,7 +35,8 @@ export function Failure({
   size = "compact",
   onRetry,
 }: FailureProps): ReactNode {
-  const own = ownMessage && !visitor;
+  const signedIn = useSignedIn();
+  const own = ownMessage && signedIn;
   if (size === "line") {
     return (
       <p className="viz-state__line">
@@ -52,8 +51,8 @@ export function Failure({
         align={size === "small" ? "center" : undefined}
         title={title}
         description={own ? undefined : advice}
-        hideDetails={visitor}
-        error={visitor ? undefined : error}
+        hideDetails={!signedIn}
+        error={signedIn ? error : undefined}
         onRetry={onRetry}
       />
     </div>
