@@ -1,6 +1,6 @@
 import { NoviError } from "@novi/core";
 import { family, isAdditive, isDimension, isNumber, type VizColumn } from "../columns.ts";
-import { type IssueList, keptRows, type Need, rowsMeeting } from "../issues.ts";
+import { type IssueList, keptRows, rowsMeeting } from "../issues.ts";
 import { type ResultStats, statsOf } from "../stats.ts";
 import { NEEDS_ADDITIVE } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
@@ -63,8 +63,7 @@ export function partRows(
   groupings: readonly string[],
   measure: string,
   issues: IssueList,
-  need: Need = "zero-or-more",
 ): HercegTable {
-  const kept = rowsMeeting(source, [{ column: measure, need }], issues);
+  const kept = rowsMeeting(source, [{ column: measure, need: "zero-or-more" }], issues);
   return keptRows(source, kept, [...groupings, measure]);
 }

@@ -298,7 +298,8 @@ export class SettingsReader {
   }
 
   /** Per-column settings (titles and displays), dropping columns the result no longer has. */
-  columnSettings(key = COLUMN_SETTINGS_KEY): Record<string, ColumnSettings> {
+  columnSettings(): Record<string, ColumnSettings> {
+    const key = COLUMN_SETTINGS_KEY;
     const all = this.entries(key, (entry, name) => {
       const settings: ColumnSettings = {};
       if (typeof entry.title === "string") settings.title = entry.title;
@@ -340,10 +341,8 @@ export interface SeriesSettings {
 }
 
 /** Per-series settings by series key. Series come and go with the data, so none are dropped. */
-export function readSeriesSettings(
-  reader: SettingsReader,
-  key = SERIES_SETTINGS_KEY,
-): Record<string, SeriesSettings> {
+export function readSeriesSettings(reader: SettingsReader): Record<string, SeriesSettings> {
+  const key = SERIES_SETTINGS_KEY;
   return reader.entries(key, (entry, name) => {
     const settings: SeriesSettings = {};
     const set = (at: string) => entry[at] !== undefined && entry[at] !== null;
