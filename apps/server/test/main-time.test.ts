@@ -1,7 +1,9 @@
 import {
   DEFAULT_INSTANCE_SETTINGS,
   datasourceRoutes,
+  EVERYONE_GROUP_ID,
   metadataRoutes,
+  permissionRoutes,
   settingsRoutes,
   type TableMetadata,
   tableStateSchema,
@@ -13,7 +15,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { auditEvents, tables } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import type { FakeTable } from "./support/fake-driver.ts";
-import type { TestClient } from "./support/server.ts";
+import { changePerson, makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -304,6 +306,29 @@ describe("what an agent is told of a large table", () => {
  * time to open on: never how large.
  */
 describe("a table's size, by who asks", () => {
+  beforeAll(async () => {
+    // Everyone's view of the whole source lifts the seller's policy: Orders is taken from
+    // Everyone, and given whole to the viewer through a group.
+    const { admin, ids } = world;
+    const readers = await makeGroup(admin, "Readers");
+    await changePerson(admin, ids.viewer, { groupIds: [readers] });
+    const params = { id: ids.source };
+    const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
+    const given = (groupId: string, level: "none" | "view") => ({
+      groupId,
+      datasourceId: ids.source,
+      scope: { kind: "table" as const, tableId: ids.orders },
+      level,
+    });
+    await admin.ok(permissionRoutes.replaceData, {
+      params,
+      body: {
+        revision,
+        grants: [...grants, given(EVERYONE_GROUP_ID, "none"), given(readers, "view")],
+      },
+    });
+  });
+
   /** A number of rows that is nothing else in an answer, so finding it is finding the estimate. */
   const ROWS = 4_123_456_789;
   type Orders = { rowEstimate: number | null; mainTime: string | null; hidden?: boolean };
