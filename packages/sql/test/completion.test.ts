@@ -4,18 +4,25 @@ import { REGISTERED } from "./engines/index.ts";
 
 describe.each(REGISTERED)("catalog completion in $id", ({ dialect }) => {
   const syntax = dialect.syntax;
+  const folds = syntax.identifierCase;
+  /** The catalog's name a bare word of ASCII letters names. */
+  const bare = (word: string) =>
+    folds === "lower" ? word.toLowerCase() : folds === "upper" ? word.toUpperCase() : word;
   const at = (sql: string) => sqlCompletion(sql, sql.length, syntax);
   const quoted = (word: string) => sqlName(word, syntax);
   it("reads qualified table positions, aliases and consecutive joins independently", () => {
-    expect(at("select * from orders.")).toMatchObject({ relation: true, schema: "orders" });
+    expect(at("select * from orders.")).toMatchObject({
+      relation: true,
+      schema: bare("orders"),
+    });
     expect(at("select * from d001.orders join d111.orders o on o.")?.table).toEqual({
-      schema: "d111",
-      name: "orders",
+      schema: bare("d111"),
+      name: bare("orders"),
     });
     expect(at("select * from d001.orders join d111.orders on orders.")).toBeUndefined();
     expect(at("select * from d001.orders join d111.")).toMatchObject({
       relation: true,
-      schema: "d111",
+      schema: bare("d111"),
     });
   });
   it("keeps quoted parts and skips comments, literals and other statements", () => {
@@ -24,8 +31,8 @@ describe.each(REGISTERED)("catalog completion in $id", ({ dialect }) => {
     const alias = quoted("an alias");
     const table = quoted('two"quotes`here');
     expect(at(`select * from ${a}.c x join a.${b} y on y.`)?.reads).toEqual([
-      { schema: "a.b", name: "c" },
-      { schema: "a", name: "b.c" },
+      { schema: "a.b", name: bare("c") },
+      { schema: bare("a"), name: "b.c" },
     ]);
     expect(
       at(
@@ -34,11 +41,13 @@ describe.each(REGISTERED)("catalog completion in $id", ({ dialect }) => {
     ).toEqual({ schema: "a.b", name: 'two"quotes`here' });
   });
   it("keeps quoted spelling and follows the dialect's rules for bare names", () => {
-    const name = syntax.identifierCase === "lower" ? "orders" : "ORDERS";
-    expect(at("select * from d.ORDERS x where x.")?.table).toEqual({ schema: "d", name });
+    expect(at("select * from d.ORDERS x where x.")?.table).toEqual({
+      schema: bare("d"),
+      name: bare("ORDERS"),
+    });
     expect(at(`select * from d.${quoted("CaseName")} x where x.`)?.table?.name).toBe("CaseName");
     expect(at("select * from d.orders A where a.")?.table?.schema).toBe(
-      syntax.identifierCase === "exact" ? null : "d",
+      folds === "exact" ? null : bare("d"),
     );
   });
 });

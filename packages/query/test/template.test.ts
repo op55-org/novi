@@ -217,6 +217,14 @@ describe("sqlName", () => {
     expect(sqlName("Total", { ...plain, identifiers: ["["] })).toBe("[Total]");
   });
 
+  it("writes only a plain upper-case name bare where bare names fold to upper case", () => {
+    const upper = { ...plain, identifierCase: "upper" as const };
+    expect(sqlName("CREATED_AT", upper)).toBe("CREATED_AT");
+    expect(sqlName("created_at", upper)).toBe('"created_at"');
+    expect(sqlName("ORDER", upper)).toBe('"ORDER"');
+    expect(sqlTableName({ schema: "PUBLIC", name: "Orders" }, upper)).toBe('PUBLIC."Orders"');
+  });
+
   it("escapes the quote inside a name as the syntax does", () => {
     expect(sqlName('say "hi"', plain)).toBe('"say ""hi"""');
     expect(sqlName("a`b\\c", { ...plain, identifiers: ["`"], identifierBackslash: true })).toBe(

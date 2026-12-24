@@ -377,8 +377,11 @@ export const nativeSyntaxSchema = z.strictObject({
     .array(z.enum(['"', "`", "["]))
     .min(1)
     .max(3),
-  /** Catalog names are exact unless bare names fold to lower case or all names ignore ASCII case. */
-  identifierCase: z.enum(["exact", "lower", "insensitive"]).optional(),
+  /**
+   * Catalog names are exact unless bare names fold to lower case or to upper case, or all names
+   * ignore ASCII case.
+   */
+  identifierCase: z.enum(["exact", "lower", "upper", "insensitive"]).optional(),
   /** A backslash escapes the next character inside `"…"` and `` `…` `` names. */
   identifierBackslash: z.boolean().optional(),
   /** `--` starts a comment only before a space. */
