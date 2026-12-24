@@ -62,6 +62,7 @@ import {
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
+import { connectionsControl, TLS_CONTROLS, TLS_MODES, type TlsMode } from "../server-settings.ts";
 import {
   exactNumbers,
   influxdbBaseType,
@@ -96,9 +97,6 @@ const IDLE_SOCKET_MS = 2500;
 /** The time limit for reading the catalog and testing the connection. */
 const OWN_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 100;
-
-const TLS_MODES = ["verify", "require", "disable"] as const;
-type TlsMode = (typeof TLS_MODES)[number];
 
 /**
  * Statements a run may be: the ones `DESCRIBE` describes, which are the
@@ -249,42 +247,9 @@ const FORM: FormSpec = {
         { key: "token", kind: "secret", label: "Token", required: true },
       ],
     },
+    { controls: TLS_CONTROLS },
     {
-      controls: [
-        {
-          key: "tls",
-          kind: "choice",
-          label: "Encryption (TLS)",
-          options: [
-            { value: "verify", label: "Encrypted and verified" },
-            { value: "require", label: "Encrypted, certificate not checked" },
-            { value: "disable", label: "Off (trusted networks only)" },
-          ],
-          default: "verify",
-        },
-        {
-          key: "caCertificate",
-          kind: "secret",
-          multiline: true,
-          label: "CA certificate (PEM)",
-          visibleWhen: { key: "tls", in: ["verify"] },
-          advanced: true,
-        },
-      ],
-    },
-    {
-      controls: [
-        {
-          key: "maxConnections",
-          kind: "number",
-          label: "Connections at most",
-          min: 1,
-          max: 50,
-          integer: true,
-          default: 5,
-          advanced: true,
-        },
-      ],
+      controls: [connectionsControl()],
     },
   ],
 };

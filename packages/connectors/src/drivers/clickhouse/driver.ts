@@ -68,6 +68,7 @@ import {
   type SqlParam,
   type StopOutcome,
 } from "../../types.ts";
+import { connectionsControl, TLS_CONTROLS, TLS_MODES, type TlsMode } from "../server-settings.ts";
 import { clickhouseBaseType, clickhouseTemporalStorage, innerType, valueReader } from "./types.ts";
 
 /**
@@ -106,9 +107,6 @@ const INTROSPECT_TIMEOUT_MS = 60_000;
 const PAGE_SIZE = 100;
 /** The oldest ClickHouse whose SQL the dialect writes (the analyzer, `enable_analyzer`). */
 const OLDEST = [24, 3] as const;
-
-const TLS_MODES = ["verify", "require", "disable"] as const;
-type TlsMode = (typeof TLS_MODES)[number];
 
 const READS = new Set(["SELECT", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "EXISTS"]);
 
@@ -185,29 +183,7 @@ const FORM: FormSpec = {
         { key: "password", kind: "secret", label: "Password" },
       ],
     },
-    {
-      controls: [
-        {
-          key: "tls",
-          kind: "choice",
-          label: "Encryption (TLS)",
-          options: [
-            { value: "verify", label: "Encrypted and verified" },
-            { value: "require", label: "Encrypted, certificate not checked" },
-            { value: "disable", label: "Off (trusted networks only)" },
-          ],
-          default: "verify",
-        },
-        {
-          key: "caCertificate",
-          kind: "secret",
-          multiline: true,
-          label: "CA certificate (PEM)",
-          visibleWhen: { key: "tls", in: ["verify"] },
-          advanced: true,
-        },
-      ],
-    },
+    { controls: TLS_CONTROLS },
     {
       controls: [
         {
@@ -218,16 +194,7 @@ const FORM: FormSpec = {
           placeholder: "max_threads = 8",
           advanced: true,
         },
-        {
-          key: "maxConnections",
-          kind: "number",
-          label: "Connections at most",
-          min: 1,
-          max: 50,
-          integer: true,
-          default: 5,
-          advanced: true,
-        },
+        connectionsControl(),
       ],
     },
   ],

@@ -1,5 +1,5 @@
 import type { ConnectionOptions } from "node:tls";
-import type { FormSpec, FormValue } from "@novi/core";
+import type { FormControl, FormSpec, FormValue } from "@novi/core";
 import {
   choiceSetting,
   integerSetting,
@@ -15,8 +15,8 @@ import {
  * docs/running.md, not on the form.
  */
 
-const TLS_MODES = ["disable", "require", "verify"] as const;
-type TlsMode = (typeof TLS_MODES)[number];
+export const TLS_MODES = ["disable", "require", "verify"] as const;
+export type TlsMode = (typeof TLS_MODES)[number];
 
 /**
  * Every engine starts at encrypted and verified. A source saved without a
@@ -24,6 +24,42 @@ type TlsMode = (typeof TLS_MODES)[number];
  * application database was migrated, so it keeps what it was saved with.
  */
 const DEFAULT_TLS: TlsMode = "verify";
+
+/** The controls of a connection's encryption, read as `tls` and `caCertificate`. */
+export const TLS_CONTROLS: FormControl[] = [
+  {
+    key: "tls",
+    kind: "choice",
+    label: "Encryption (TLS)",
+    options: [
+      { value: "verify", label: "Encrypted and verified" },
+      { value: "require", label: "Encrypted, certificate not checked" },
+      { value: "disable", label: "Off (trusted networks only)" },
+    ],
+    default: DEFAULT_TLS,
+  },
+  {
+    key: "caCertificate",
+    kind: "secret",
+    multiline: true,
+    label: "CA certificate (PEM)",
+    visibleWhen: { key: "tls", in: ["verify"] },
+    // Needed only where the server's certificate is not signed by a public authority.
+    advanced: true,
+  },
+];
+
+/** The control of how many connections a source opens, read as `maxConnections`. */
+export const connectionsControl = (connections = 5): FormControl => ({
+  key: "maxConnections",
+  kind: "number",
+  label: "Connections at most",
+  min: 1,
+  max: 50,
+  integer: true,
+  default: connections,
+  advanced: true,
+});
 
 /** What differs between engines on the form: defaults and examples. */
 export interface ServerFormOptions {
@@ -75,44 +111,8 @@ export function serverForm(options: ServerFormOptions): FormSpec {
           { key: "password", kind: "secret", label: "Password" },
         ],
       },
-      {
-        controls: [
-          {
-            key: "tls",
-            kind: "choice",
-            label: "Encryption (TLS)",
-            options: [
-              { value: "verify", label: "Encrypted and verified" },
-              { value: "require", label: "Encrypted, certificate not checked" },
-              { value: "disable", label: "Off (trusted networks only)" },
-            ],
-            default: DEFAULT_TLS,
-          },
-          {
-            key: "caCertificate",
-            kind: "secret",
-            multiline: true,
-            label: "CA certificate (PEM)",
-            visibleWhen: { key: "tls", in: ["verify"] },
-            // Needed only where the server's certificate is not signed by a public authority.
-            advanced: true,
-          },
-        ],
-      },
-      {
-        controls: [
-          {
-            key: "maxConnections",
-            kind: "number",
-            label: "Connections at most",
-            min: 1,
-            max: 50,
-            integer: true,
-            default: options.connections ?? 5,
-            advanced: true,
-          },
-        ],
-      },
+      { controls: TLS_CONTROLS },
+      { controls: [connectionsControl(options.connections)] },
     ],
   };
 }
