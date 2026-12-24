@@ -55,7 +55,7 @@ pnpm typecheck           # type-check every package
 pnpm lint                # biome: lint and format check
 pnpm format              # biome: apply formatting and safe fixes
 pnpm test                # the fixtures check, then every package's tests
-pnpm boundaries          # check the import rules above
+pnpm boundaries          # check the import rules above, and that shared code names no function
 pnpm fixtures            # write the web app's engine fixtures from the server's engines
 pnpm fixtures:check      # fail when those fixtures are out of date
 pnpm walkthroughs        # build, serve on an empty data directory, and walk every screen with --strict
@@ -88,8 +88,9 @@ Keep this list in step with `package.json`.
   engine, a chart type, a function, a sign-in provider: each is added
   without editing shared code. No engine's or chart's id appears outside
   its own files; what it needs, it declares, and shared code reads that
-  generically. If adding one makes you edit a shared file beyond its
-  registration, fix the shared code so the next one does not.
+  generically (a function's is `FunctionDef`). If adding one makes you
+  edit a shared file beyond its registration, fix the shared code so the
+  next one does not.
 - **Comments say what a reader cannot see**: why, units, invariants, what a
   caller must do. Exported functions and types have a doc comment. No
   history ("was", "no longer", "new"), no references to tasks or reviews.
