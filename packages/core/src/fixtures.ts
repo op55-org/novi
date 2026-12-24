@@ -3,7 +3,7 @@ import { AUTO_VISUALIZATION } from "./api/questions.ts";
 import { runRoutes } from "./api/runs.ts";
 import type { ErrorBody } from "./errors.ts";
 import { newId } from "./ids.ts";
-import type { Parameter, Query } from "./query.ts";
+import { type Parameter, QUERY_VERSION, type Query, SQL_LANGUAGE } from "./query.ts";
 import type { RouteContract } from "./route.ts";
 
 /**
@@ -24,7 +24,8 @@ export interface RefusalPlace {
    * A dashboard at revision 1 with the filter `filter` and one card, of the
    * saved question `question`, wired to it by `wire`. The editor may do
    * everything; the viewer may change the dashboard, and see its question,
-   * but not query what it reads.
+   * but not query what it reads; the builder may query that, and not write
+   * SQL on its data source.
    */
   dashboard: { id: string; name: string; cardId: string };
   question: { id: string; query: Query };
@@ -37,7 +38,7 @@ export interface RefusalPlace {
 export interface RefusedRequest {
   /** What is wrong with it. */
   name: string;
-  who: "editor" | "viewer";
+  who: "editor" | "viewer" | "builder";
   route: RouteContract;
   params: Record<string, string>;
   body: unknown;
@@ -148,6 +149,20 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       details: { parameterId: filter.id },
     },
   });
+  const sql: Query = {
+    type: "native",
+    version: QUERY_VERSION,
+    language: SQL_LANGUAGE,
+    datasourceId: at.question.query.datasourceId,
+    text: "select 1 as n",
+    tags: [],
+  };
+  const added = { ...box, y: 4, id: newId(), kind: "question", questionId: newId() };
+  const noSql: ErrorBody["error"] = {
+    code: "forbidden",
+    message:
+      "SQL needs access to the whole data source, and permission to write SQL on it. Ask an administrator for access.",
+  };
   const otherwise = { ...at.filter, operator: "not-equals" as const };
   const mistyped = {
     cardIds: [at.dashboard.cardId],
@@ -330,6 +345,70 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       body: { ...stored, parameters: [otherwise], revision: 1 },
       status: 403,
       error: preview("", otherwise).error,
+    },
+    {
+      name: "a save with a question in SQL, by someone who may only see the data",
+      who: "viewer",
+      route: save,
+      params,
+      body: {
+        ...stored,
+        cards: [...stored.cards, added],
+        questions: [
+          {
+            id: added.questionId,
+            name: "Written",
+            description: null,
+            query: sql,
+            visualization: AUTO_VISUALIZATION,
+          },
+        ],
+        revision: 1,
+      },
+      status: 403,
+      error: noSql,
+    },
+    {
+      name: "a preview of a question in SQL, by someone who may only see the data",
+      who: "viewer",
+      route: runRoutes.dashboard,
+      params,
+      body: {
+        cardIds: [added.id],
+        draft: {
+          parameters: [at.filter],
+          cards: [{ id: added.id, questionId: added.questionId, query: sql, wiring: [] }],
+        },
+      },
+      status: 200,
+      cardId: added.id,
+      error: noSql,
+    },
+    {
+      name: "a run of SQL, by someone who may not write it",
+      who: "builder",
+      route: runRoutes.adHoc,
+      params: {},
+      body: { query: sql },
+      status: 200,
+      error: {
+        code: "forbidden",
+        message:
+          "You may build questions on this data source, but not write SQL on it or build on questions written in SQL.",
+      },
+    },
+    {
+      name: "the SQL of a question, for someone who may not write it",
+      who: "builder",
+      route: runRoutes.sql,
+      params: {},
+      body: { query: at.question.query },
+      status: 403,
+      error: {
+        code: "forbidden",
+        message:
+          "Seeing a question's SQL needs permission to write SQL on its data source. Ask an administrator for it.",
+      },
     },
   ];
 }

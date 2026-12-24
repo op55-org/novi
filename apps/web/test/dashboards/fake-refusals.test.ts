@@ -61,6 +61,11 @@ describe("the dashboard's API in memory refuses", () => {
         api.unwirable.add(filter.id);
         api.collections = api.collections.filter((each) => each.id !== place.collectionId);
       }
+      if (who !== "editor") {
+        const canQuery = who === "builder";
+        const access = { sourceLevel: canQuery ? "query" : "view", canQuery } as const;
+        api.datasource = { ...api.datasource, access: { ...access, canWriteNative: false } };
+      }
       const before = api.board;
       const answer = await api.fetch(routeUrl(route.path, params), {
         method: route.method,

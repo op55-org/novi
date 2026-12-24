@@ -548,9 +548,11 @@ export class FakeDashboardApi {
       const query = body?.query as Query;
       this.queryRuns.push(query);
       const refused = this.composedRefused(query);
-      if (refused) return responseOf(refused);
       return stream(
-        () => [{ type: "result", result: this.answerQuery(query) }, { type: "done" }],
+        () =>
+          refused
+            ? [{ type: "error", error: refused.toBody().error }]
+            : [{ type: "result", result: this.answerQuery(query) }, { type: "done" }],
         this.runsGate,
         signal,
       );
