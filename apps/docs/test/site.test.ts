@@ -80,6 +80,21 @@ describe("the pages", () => {
     );
   });
 
+  it("shows a picture from where its page stands", () => {
+    const picture = "# Shown\n\n![A sentence and its chart](pictures/a.png)\n";
+    const staged = stage({
+      docs: join(folder({ "docs/guide/a.md": picture, "docs/guide/b.md": picture }), "docs"),
+      pages: [
+        { path: "", file: "guide/a.md" },
+        { path: "ask/b", file: "guide/b.md" },
+      ],
+    });
+    expect(staged.map((page) => /\((.*)\)/.exec(page.markdown)?.[1])).toEqual([
+      "./pictures/a.png",
+      "../pictures/a.png",
+    ]);
+  });
+
   it("refuses a section on no page, one on two, and one that is not there", () => {
     expect(
       problems(

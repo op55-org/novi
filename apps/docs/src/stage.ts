@@ -201,7 +201,9 @@ export function stage(options: StageOptions): StagedPage[] {
           ? source.file
           : posix.normalize(posix.join(posix.dirname(source.file), target));
       if (link.image) {
-        return `![${link.words}](${posix.relative(here, `pictures/${posix.basename(file)}`)})`;
+        const picture = posix.relative(here, `pictures/${posix.basename(file)}`);
+        // The generator takes a path that begins with a name for a package's.
+        return `![${link.words}](${picture.startsWith(".") ? picture : `./${picture}`})`;
       }
       const page = firstPage.get(file);
       if (page !== undefined) {
