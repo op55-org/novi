@@ -18,16 +18,20 @@ export async function pickCollection(user: UserEvent, path: readonly string[]): 
 }
 
 /**
- * Presses Move in the dialog a collection was just chosen in, once it takes
- * a press. Share keeps it disabled until the server has said whether the
- * move may be made, and a dialog that is still working ignores it: a press
- * before then is lost, and nothing follows it.
+ * Presses a button of a dialog once it takes a press. Share keeps Move
+ * disabled until the server has said whether the move may be made, and
+ * every button while one is on its way: a press before then is lost, and
+ * nothing follows it.
  */
-export async function pressMove(user: UserEvent, dialog: HTMLElement): Promise<void> {
-  const move = () => within(dialog).getByRole("button", { name: "Move" });
+export async function pressReady(
+  user: UserEvent,
+  dialog: HTMLElement,
+  name: string,
+): Promise<void> {
+  const button = () => within(dialog).getByRole("button", { name });
   await waitFor(() => {
-    expect(move()).toHaveProperty("disabled", false);
-    expect(move().getAttribute("aria-busy")).toBeNull();
+    expect(button()).toHaveProperty("disabled", false);
+    expect(button().getAttribute("aria-busy")).toBeNull();
   });
-  await user.click(move());
+  await user.click(button());
 }

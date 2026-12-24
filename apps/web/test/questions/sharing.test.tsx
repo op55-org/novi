@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { column, resultOf } from "../dashboards/harness.tsx";
-import { pickCollection, pressMove } from "../pick.ts";
+import { pickCollection, pressReady } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
 import { ordersQuery } from "./fixtures.tsx";
@@ -69,7 +69,7 @@ describe("sharing a question", () => {
     ).toBe(true);
     await pickCollection(user, ["Sales"]);
     const moves = api.wire.calls.filter((call) => call.path.endsWith("/move"));
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     expect(await within(dialog).findByText("Everyone can open this question.")).toBeTruthy();
     const sent = api.wire.calls.filter((call) => call.path.endsWith("/move"));
     expect(sent.length - moves.length).toBe(1);
@@ -121,7 +121,7 @@ describe("sharing a question", () => {
     await user.click(within(dialog).getByRole("button", { name: /Move it to/ }));
     await pickCollection(user, ["Sales"]);
     expect(await within(dialog).findByText(seen.there)).toBeTruthy();
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     expect(await within(dialog).findByText(seen.after)).toBeTruthy();
   });
 
@@ -218,7 +218,7 @@ describe("sharing a question", () => {
     // Someone renames it meanwhile: the move meets the server's conflict, and the person chooses.
     const theirs = api.questions.get(QUESTION);
     if (theirs) api.questions.set(QUESTION, { ...theirs, name: "Sales by month", revision: 2 });
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     expect(await screen.findByText("Someone else saved this question")).toBeTruthy();
     expect(api.questions.get(QUESTION)?.collectionId).toBe(COLLECTION_ID);
   });

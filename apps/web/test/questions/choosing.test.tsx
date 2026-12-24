@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { changedRows } from "../conflict.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
-import { pickCollection, pressMove } from "../pick.ts";
+import { pickCollection, pressReady } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
@@ -435,7 +435,7 @@ describe("a save from a dialog someone else got ahead of", () => {
     const dialog = await screen.findByRole("dialog", { name: "Move “Order count”" });
     await user.click(await within(dialog).findByRole("button", { name: /Move to/ }));
     await pickCollection(user, ["Sales"]);
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
   }
 
   it("asks in the move dialog's place, and keeping mine moves it on top of theirs", async () => {
@@ -482,7 +482,7 @@ describe("a save from a dialog someone else got ahead of", () => {
 
     // Again, on the version last read: someone saves once more, and this time theirs is taken.
     api.saveAsSomeoneElse(ID, THEIRS.description.change);
-    await pressMove(user, move);
+    await pressReady(user, move, "Move");
     await user.click(within(await asked()).getByRole("button", { name: "Discard my changes" }));
     await waitFor(() => expect(screen.queryAllByRole("dialog")).toHaveLength(0));
     expect(saved(api)).toMatchObject({ collectionId: savedQuestion(ID, "", counted).collectionId });

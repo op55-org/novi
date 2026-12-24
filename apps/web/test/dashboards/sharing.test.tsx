@@ -2,7 +2,7 @@ import type { CollectionNode, Question } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it } from "vitest";
-import { pickCollection, pressMove } from "../pick.ts";
+import { pickCollection, pressReady } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, questionCard } from "./fixtures.ts";
 import { FakeDashboardApi, openDashboard, QUESTIONS, shownOf } from "./harness.tsx";
@@ -82,7 +82,7 @@ describe("sharing a dashboard", () => {
     expect(within(along).getByRole("checkbox", { name: "Customers" })).toBeTruthy();
     expect(within(along).queryByRole("checkbox", { name: "Orders by status" })).toBeNull();
 
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     expect(await within(dialog).findByText("Everyone can open this dashboard.")).toBeTruthy();
     // Itself and its questions in one request, each over the revision read: all or nothing.
     const moves = api.calls.filter((call) => call.path.endsWith("/move"));
@@ -112,11 +112,11 @@ describe("sharing a dashboard", () => {
     await user.click(await within(dialog).findByRole("button", { name: /Move it to/ }));
     await pickCollection(user, ["Team"]);
     await user.click(await within(dialog).findByRole("checkbox", { name: "Customers" }));
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     await within(dialog).findByText("Everyone can open this dashboard.");
     expect(api.questions.get(customers.id)?.collectionId).toBe(MINE);
     // Its author is told, once it is shared, and offered the move again.
-    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await pressReady(user, dialog, "Done");
     expect(
       await screen.findByText("People who open it cannot see 1 of its questions."),
     ).toBeTruthy();
@@ -141,7 +141,7 @@ describe("sharing a dashboard", () => {
     expect(
       api.calls.filter((call) => call.path.endsWith("/move")).map((call) => call.path),
     ).toEqual([`/api/v1/dashboards/${DASHBOARD_ID}/move`]);
-    await user.click(within(dialog).getByRole("button", { name: "Done" }));
+    await pressReady(user, dialog, "Done");
     await waitFor(() => expect(screen.queryByText(/People who open it cannot see/)).toBeNull());
   });
 
@@ -198,7 +198,7 @@ describe("sharing a dashboard", () => {
       (within(along).getByRole("checkbox", { name: "Orders" }) as HTMLInputElement).checked,
     ).toBe(true);
     await user.click(casey);
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     await within(dialog).findByText("Everyone can open this dashboard.");
     const move = api.calls.find((call) => call.path.endsWith("/move"));
     expect(move?.body).toMatchObject({
@@ -218,7 +218,7 @@ describe("sharing a dashboard", () => {
     await user.click(await within(dialog).findByRole("button", { name: /Move it to/ }));
     await pickCollection(user, ["Team"]);
     api.board = { ...api.board, revision: 2 };
-    await pressMove(user, dialog);
+    await pressReady(user, dialog, "Move");
     expect(
       await within(dialog).findByText("Someone changed this dashboard since you opened it."),
     ).toBeTruthy();
