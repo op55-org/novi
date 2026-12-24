@@ -34,7 +34,7 @@ export type RunRequest = { answerKey?: number } & (
 );
 
 /** A request as one key: two requests with one key ask the same. */
-export function requestKey(request: RunRequest): string {
+function requestKey(request: RunRequest): string {
   const inputs = request.answerKey ? `@inputs:${request.answerKey}` : "";
   const values = request.parameters === undefined ? "" : `:${JSON.stringify(request.parameters)}`;
   return request.kind === "question"
@@ -64,7 +64,7 @@ export interface RunSnapshot {
  * The body of a run request. `fresh` skips the cache and replaces its entry
  * (Refresh); without it, a cached result may answer.
  */
-export function runBody(
+function runBody(
   request: RunRequest,
   fresh: boolean,
 ): { query?: Query; parameters?: ParameterValues; fresh?: true } {

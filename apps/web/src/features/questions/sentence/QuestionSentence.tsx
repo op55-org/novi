@@ -75,7 +75,7 @@ export interface QuestionSentenceProps {
  * (a laptop's at 200% zoom, 640 by 400 CSS pixels). Two queries rather
  * than one list, which not every place the app is tested reads.
  */
-export const COMPACT_SENTENCE = ["(max-width: 719px)", "(max-height: 479px)"] as const;
+const COMPACT_SENTENCE = ["(max-width: 719px)", "(max-height: 479px)"] as const;
 
 type Kind = Exclude<SentencePart["kind"], "text">;
 

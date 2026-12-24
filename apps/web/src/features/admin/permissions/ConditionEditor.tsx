@@ -49,7 +49,7 @@ type Reading =
   | { kind: "operator"; operator: string; input: FilterInput };
 
 /** A condition read back for its editor: its column, and how it compares it; undefined when it cannot be. */
-export function readCondition(
+function readCondition(
   condition: Expr,
   relation: RelationInfo,
 ): { column: string; reading: Reading } | undefined {

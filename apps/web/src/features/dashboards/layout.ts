@@ -51,7 +51,7 @@ export function overlaps(a: Box, b: Box): boolean {
 }
 
 /** The first row below every box. */
-export function bottomOf(boxes: readonly Box[]): number {
+function bottomOf(boxes: readonly Box[]): number {
   return boxes.reduce((bottom, box) => Math.max(bottom, box.y + box.h), 0);
 }
 

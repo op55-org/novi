@@ -16,13 +16,13 @@ import { apiKey, apiQuery, endSourceTables } from "../../../api/index.ts";
  */
 
 /** How often a page asks where a sync stands while one is waiting or running, in milliseconds. */
-export const SYNC_POLL_MS = 2000;
+const SYNC_POLL_MS = 2000;
 
 /**
  * How often a page asks while a sync waits for the server's next pass, in
  * milliseconds: the next pass starts within a minute.
  */
-export const SYNC_PASS_POLL_MS = 5000;
+const SYNC_PASS_POLL_MS = 5000;
 
 /** Whether a sync is waiting or running. */
 export function isSyncing(sync: SyncState | undefined): boolean {

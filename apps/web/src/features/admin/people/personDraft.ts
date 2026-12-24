@@ -24,7 +24,7 @@ export interface PersonDraft {
  * The attributes an administrator sets: all but those a provider gives,
  * which change only when the person signs in through it.
  */
-export function ownAttributes(person: UserDetail): UserAttributes {
+function ownAttributes(person: UserDetail): UserAttributes {
   return Object.fromEntries(
     Object.entries(person.attributes).filter(([name]) => !(name in person.providedAttributes)),
   );

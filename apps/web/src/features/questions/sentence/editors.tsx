@@ -106,7 +106,7 @@ const asExpr = (ref: ScopeEntry["ref"]): Expr | undefined =>
 const FORMULA = "\u0000formula";
 
 /** Whether a measure is one the list of summaries makes: a summary of the rows, or of one column. */
-export function simpleMeasure(
+function simpleMeasure(
   query: StructuredQuery,
   at: PartRef | undefined,
   supports: ReadonlySet<string> | undefined,

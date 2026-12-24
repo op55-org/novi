@@ -45,7 +45,7 @@ function textOf(value: string | number | boolean): string {
  * exactly as written (`12`, `-0.5`), else the text as typed, blanks and
  * all (`040`, `1.50`, `9007199254740993`, ` North `).
  */
-export function typedValue(text: string): string | number {
+function typedValue(text: string): string | number {
   const number = Number(text);
   if (text.trim() === "" || !Number.isFinite(number) || String(number) !== text) return text;
   return Number.isInteger(number) && !Number.isSafeInteger(number) ? text : number;

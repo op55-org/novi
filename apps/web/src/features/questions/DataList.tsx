@@ -20,7 +20,7 @@ export interface DataListSource {
 }
 
 /** A key for an option, for a choice's id. */
-export const dataOptionId = (option: DataOption): string =>
+const dataOptionId = (option: DataOption): string =>
   option.kind === "table"
     ? JSON.stringify([option.datasourceId, option.table.schema, option.table.name])
     : JSON.stringify([option.datasourceId, option.question.id]);

@@ -129,7 +129,7 @@ function joinNames(names: readonly string[]): string {
 export const groupMembersQuery = (id: string) => apiQuery(groupRoutes.members, { params: { id } });
 
 /** Adds a person to a group. Adding someone already in it changes nothing. */
-export function addMembership(groupId: string, userId: string, signal?: AbortSignal) {
+function addMembership(groupId: string, userId: string, signal?: AbortSignal) {
   return call(groupRoutes.addMember, { params: { id: groupId, userId } }, { signal });
 }
 
@@ -137,7 +137,7 @@ export function addMembership(groupId: string, userId: string, signal?: AbortSig
  * Removes what an administrator made of a person's membership; a provider's
  * stays. Where a provider is the only origin, the server refuses.
  */
-export function removeMembership(groupId: string, userId: string, signal?: AbortSignal) {
+function removeMembership(groupId: string, userId: string, signal?: AbortSignal) {
   return call(groupRoutes.removeMember, { params: { id: groupId, userId } }, { signal });
 }
 

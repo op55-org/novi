@@ -59,7 +59,7 @@ export const addressId = (address: TableAddress): string =>
   JSON.stringify([address.datasourceId, address.schema, address.table]);
 
 /** Query options for one table's entry, read with the tables asked for at the same moment. */
-export function tableQuery(queryClient: QueryClient, address: TableAddress) {
+function tableQuery(queryClient: QueryClient, address: TableAddress) {
   return queryOptions<TableMetadata | null>({
     queryKey: tableKey(address),
     queryFn: async ({ signal }) => {
@@ -84,7 +84,7 @@ export function tableQuery(queryClient: QueryClient, address: TableAddress) {
 }
 
 /** Puts a table another route brought into its entry. */
-export function holdTable(queryClient: QueryClient, table: TableMetadata): void {
+function holdTable(queryClient: QueryClient, table: TableMetadata): void {
   const key = tableKey(addressOf(table));
   void queryClient.cancelQueries({ queryKey: key, exact: true });
   queryClient.setQueryData<TableMetadata | null>(key, table);

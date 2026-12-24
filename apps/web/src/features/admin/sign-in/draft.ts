@@ -90,7 +90,7 @@ function domainsOf(draft: ProviderDraft): string[] {
 }
 
 /** The admission rules a draft holds, as the API takes them (unchecked). */
-export function admissionOf(draft: ProviderDraft): Admission {
+function admissionOf(draft: ProviderDraft): Admission {
   return {
     newPeople: draft.newPeople,
     // Folded as the server folds them: ASCII letters only, so a look-alike is refused, not changed.

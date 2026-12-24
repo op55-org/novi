@@ -104,7 +104,7 @@ export interface FormulaFieldProps {
  * Escape puts the list away, Ctrl+Space asks for it); once typing stops,
  * each problem is marked where it is in the text and said under it.
  */
-export function FormulaField({
+function FormulaField({
   target,
   label,
   text,

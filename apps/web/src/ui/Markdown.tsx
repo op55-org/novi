@@ -27,7 +27,7 @@ type Block =
   | { kind: "rule" };
 
 /** The blocks of a text, line by line. */
-export function parseBlocks(text: string): Block[] {
+function parseBlocks(text: string): Block[] {
   const lines = text.replace(/\r\n?/g, "\n").split("\n");
   const result: Block[] = [];
   let paragraph: string[] = [];

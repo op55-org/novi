@@ -146,7 +146,7 @@ function ProviderTable({ providers }: { providers: SignInProviderSummary[] }) {
 }
 
 /** "Ana Novak, Ben Ode, and 3 more": the people named, and how many are not. */
-export function peopleWords(people: SignInSettings["stranded"]): string {
+function peopleWords(people: SignInSettings["stranded"]): string {
   const names = people.people.map((person) => person.name);
   const more = people.total - names.length;
   const parts = more > 0 ? [...names, t("{count} more", { count: more })] : names;

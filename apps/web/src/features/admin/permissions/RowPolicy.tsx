@@ -11,21 +11,21 @@ import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
  */
 
 /** A policy's conditions: the parts of an `and`, or the one condition. */
-export function conditionsOf(policy: Expr | undefined): Expr[] {
+function conditionsOf(policy: Expr | undefined): Expr[] {
   if (policy === undefined) return [];
   if (policy.type === "call" && policy.fn === "and") return [...policy.args];
   return [policy];
 }
 
 /** The policy that holds these conditions; none for none. */
-export function policyOf(conditions: readonly Expr[]): Expr | undefined {
+function policyOf(conditions: readonly Expr[]): Expr | undefined {
   if (conditions.length === 0) return undefined;
   if (conditions.length === 1) return conditions[0];
   return { type: "call", fn: "and", args: [...conditions] };
 }
 
 /** A condition in words: "Region is the person's region", "Status is Paid". */
-export function conditionText(condition: Expr, relation: RelationInfo): string {
+function conditionText(condition: Expr, relation: RelationInfo): string {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
     const name = attribute.column;

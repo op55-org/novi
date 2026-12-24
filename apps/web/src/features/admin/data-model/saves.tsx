@@ -105,7 +105,7 @@ export interface SaveNotices {
   undone: (what: string) => void;
 }
 
-export class ModelSaves {
+class ModelSaves {
   #saves: readonly PendingSave[] = [];
   #order = 0;
   readonly #listeners = new Set<() => void>();

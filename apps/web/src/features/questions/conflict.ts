@@ -26,7 +26,7 @@ const ORDER: readonly QuestionPart[] = [
 ];
 
 /** The parts in which `to` differs from `from`, in the order the page lists them. */
-export function changedParts(from: SavedVersion, to: SavedVersion): QuestionPart[] {
+function changedParts(from: SavedVersion, to: SavedVersion): QuestionPart[] {
   const differs: Record<QuestionPart, boolean> = {
     name: from.name !== to.name,
     description: (from.description ?? "") !== (to.description ?? ""),
@@ -67,7 +67,7 @@ export function draftParts(from: QuestionDraft, to: QuestionDraft): QuestionPart
 }
 
 /** A part as the list of what they changed names it. */
-export function partLabel(part: QuestionPart, to?: SavedVersion): string {
+function partLabel(part: QuestionPart, to?: SavedVersion): string {
   switch (part) {
     case "name":
       return t("Name");

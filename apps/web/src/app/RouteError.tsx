@@ -35,7 +35,7 @@ function unreachableDescription(): string {
  * Novi's server cannot be reached, so nothing else can be shown: who is
  * signed in is not known. Says so plainly, with Retry.
  */
-export function ServerUnreachable({
+function ServerUnreachable({
   error,
   onRetry,
   retrying,
