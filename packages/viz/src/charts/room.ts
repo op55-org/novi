@@ -75,23 +75,61 @@ const HERCEG_SPACING = 21;
 const widest = (names: readonly string[]): number =>
   names.reduce((most, name) => Math.max(most, estimateText(name, NAME_FONT)), 0);
 
+/** How many lines apart Herceg's own axis writes names, of lines `step` pixels apart. */
+const namesApart = (step: number): number => Math.max(1, Math.ceil(HERCEG_SPACING / step));
+
+/**
+ * The room a listed axis needs past what Herceg keeps for it, which is
+ * that of the names its own axis would write: what the widest of the
+ * others is wider, up to `most`.
+ */
+function roomForAll(
+  names: readonly string[],
+  height: number,
+  most = Number.POSITIVE_INFINITY,
+): Pick<ChartConfig, "padding"> {
+  const every = namesApart(height / Math.max(1, names.length));
+  const written = names.filter((_, index) => index % every === 0);
+  const wider = Math.min(widest(names), most) - Math.min(widest(written), most);
+  return wider > 0 ? { padding: { left: PADDING / 2 + Math.ceil(wider) } } : {};
+}
+
 /**
  * What a chart whose lines run down its side takes to write a name at
  * every line, in a plot `height` tall: `names`, each line's in order,
  * shortened already (`besidePlot`), blank for a line of none. Herceg's own
  * axis leaves out every other name, or more, where lines are closer than
- * 21 px; one a chart lists writes them all, in the room those would have
- * taken, so the chart is padded by what the others are wider.
+ * 21 px; one a chart lists writes them all.
  */
 export function namedLines(
   names: readonly string[],
   height: number,
 ): Pick<ChartConfig, "guides" | "padding"> {
-  const step = height / Math.max(1, names.length);
-  const every = Math.max(1, Math.ceil(HERCEG_SPACING / step));
-  const wider = widest(names) - widest(names.filter((_, index) => index % every === 0));
   return {
     guides: [axis({ scale: "y", labels: { overlap: "show", duplicates: "show" } })],
-    ...(wider > 0 ? { padding: { left: PADDING / 2 + Math.ceil(wider) } } : {}),
+    ...roomForAll(names, height),
+  };
+}
+
+/**
+ * `namedLines` for names a chart cannot shorten, being its field's values:
+ * one longer than its room would lose its beginning at the drawing's edge.
+ * Nothing where more would than Herceg's own axis leaves out, which
+ * shortens those it writes; so never one where lines are apart enough for
+ * it to name them all.
+ */
+export function namedByField(
+  names: readonly string[],
+  { width }: Pick<VizContext, "width">,
+  height: number,
+): Pick<ChartConfig, "guides" | "padding"> {
+  const most = width * NAMES_SHARE;
+  const cut = names.filter((name) => estimateText(name, NAME_FONT) > most).length;
+  const every = namesApart(height / Math.max(1, names.length));
+  const leftOut = names.length - Math.ceil(names.length / every);
+  if (cut > leftOut) return {};
+  return {
+    guides: [axis({ scale: "y", labels: { overlap: "show" } })],
+    ...roomForAll(names, height, most),
   };
 }

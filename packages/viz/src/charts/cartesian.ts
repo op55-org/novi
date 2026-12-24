@@ -7,7 +7,6 @@ import {
 } from "@novi/core";
 import {
   area,
-  axis,
   bar,
   type ChartConfig,
   type ChartMark,
@@ -98,6 +97,7 @@ import {
   withNames,
   withSeriesTitles,
 } from "./common.ts";
+import { NAME_HEIGHT, namedByField, plotRoom } from "./room.ts";
 
 /**
  * Charts along x and y axes that share their settings and most of their
@@ -1378,8 +1378,12 @@ export function buildCartesian(
     ...axisTitle(kind === "row" ? settings.yTitle : settings.xTitle, context),
     ...timeAxisFormat(input.fields, x),
   };
-  if (categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]) {
-    groupAxis.domain = sortedCategories(result, data, x.name, measures[0], settings.sort);
+  const sorted =
+    categoryX && settings.sort !== "data" && (kind === "bar" || kind === "row") && measures[0]
+      ? sortedCategories(result, data, x.name, measures[0], settings.sort)
+      : undefined;
+  if (sorted) {
+    groupAxis.domain = sorted;
   } else if (labelBands) {
     groupAxis.domain = bands;
   }
@@ -1413,10 +1417,20 @@ export function buildCartesian(
     legend: colorOnly && legend !== false ? { ...legend, include: [{ scale: "color" }] } : legend,
   };
   // Horizontal bars name every bar while there is room for the names.
-  if (kind === "row" && categoryX) {
-    if (bands.length > 0 && (context.height - 80) / bands.length >= 13) {
-      options.guides = [axis({ scale: "y", labels: { overlap: "show" } })];
-    }
+  if (
+    kind === "row" &&
+    categoryX &&
+    settings.showYAxis &&
+    bands.length > 0 &&
+    (context.height - 80) / bands.length >= NAME_HEIGHT
+  ) {
+    const nameOf = valueNames(fields, x.name);
+    const { title } = valueAxis;
+    const plot = plotRoom(context, [], {
+      ...(typeof title === "string" && title !== "" ? { title } : {}),
+      legend: { option: legend, names: seriesInfo.map((one) => one.label) },
+    });
+    Object.assign(options, namedByField((sorted ?? bands).map(nameOf), context, plot.height));
   }
   if (kind === "row") {
     options.x = valueAxis;

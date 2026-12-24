@@ -4867,6 +4867,12 @@ says how.
   side by side, along names, times, and numbers alike. Bars and areas start at zero,
   which a logarithmic axis does not have: an axis with either on it stays
   linear, and the settings say so.
+- **Horizontal bars** of 13 pixels or more are each named beside the plot.
+  A name longer than three tenths of the drawing's width is shortened.
+  Closer than 21 pixels, Herceg names every bar only on an axis that does
+  not shorten: where most names are too long, every other bar is named,
+  shortened, and where fewer are, every bar is, those few past the
+  drawing's edge (`namedByField` in `charts/room.ts`).
 - **Measures of sizes far apart can have separate axes.** A combo or line
   chart ranks unsplit measures by their largest absolute value. A jump of
   tenfold or more between neighbours starts a group. With two groups the
