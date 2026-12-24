@@ -202,6 +202,24 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
     return `${element.slice(0, end)}${content}${element.slice(end)}`;
   };
 
+  /** An answer with a notice beside its assertion, and one signature that refers to both. */
+  const withNotice = (
+    kit: Kit,
+    order: (notice: string, assertion: string) => [string, string],
+  ): string => {
+    const said = kit.said();
+    const assertion = assertionXml(said);
+    const notice = `<x:Notice xmlns:x="urn:notice" ID="_notice">Down on Sunday</x:Notice>`;
+    const references = order(
+      referenceXml(notice, "#_notice", kit.signing()),
+      referenceXml(assertion, `#${idOf(assertion)}`, kit.signing()),
+    ).join("");
+    return responseXml(
+      said,
+      withSignature(assertion, signatureOver(references, kit.signing())),
+    ).replace("<samlp:Status>", `<samlp:Extensions>${notice}</samlp:Extensions><samlp:Status>`);
+  };
+
   refuses([
     ["no signature at all", "unsigned", (kit) => kit.genuine({}, "none")],
     [
@@ -325,6 +343,17 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
       },
     ],
     [
+      "a second response within it, which holds no assertion",
+      "assertions",
+      (kit) =>
+        kit
+          .genuine()
+          .replace(
+            "<samlp:Status>",
+            `<samlp:Extensions>${responseXml(forgedSaid(kit), "")}</samlp:Extensions><samlp:Status>`,
+          ),
+    ],
+    [
       "two assertions, both signed by the provider",
       "assertions",
       (kit) => {
@@ -347,21 +376,14 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
       },
     ],
     [
-      "a reference to the assertion beside one to something else",
+      "a reference to something else beside the one to the assertion",
       "signature-place",
-      (kit) => {
-        const said = kit.said();
-        const assertion = assertionXml(said);
-        const other = `<x:Notice xmlns:x="urn:notice" ID="_notice">Down on Sunday</x:Notice>`;
-        const references = [
-          referenceXml(other, "#_notice", kit.signing()),
-          referenceXml(assertion, `#${idOf(assertion)}`, kit.signing()),
-        ].join("");
-        return responseXml(
-          said,
-          withSignature(assertion, signatureOver(references, kit.signing())),
-        ).replace("<samlp:Status>", `<samlp:Extensions>${other}</samlp:Extensions><samlp:Status>`);
-      },
+      (kit) => withNotice(kit, (notice, assertion) => [notice, assertion]),
+    ],
+    [
+      "a reference to the assertion with one to something else after it",
+      "signature-place",
+      (kit) => withNotice(kit, (notice, assertion) => [assertion, notice]),
     ],
     [
       "a reference to the whole document",

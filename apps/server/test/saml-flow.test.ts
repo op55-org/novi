@@ -214,12 +214,28 @@ describe("the browser that asked", () => {
   });
 
   it("alone may bring the answer", async () => {
-    const { fields } = await toCallback(someone());
+    const { browser, fields } = await toCallback(someone());
     const before = await sessions();
     const other = world.browser();
     expect(await enter(other, fields)).toMatchObject({ failed: "other-browser" });
+    // Nor by a cookie of the right name: who took the answer can make up any but its value.
+    for (const [name, cookie] of browser.jar) other.jar.set(name, { ...cookie, value: "made-up" });
+    expect(await enter(other, fields)).toMatchObject({ failed: "other-browser" });
     expect(sessionIn(other)).toBe(false);
     expect(await sessions()).toBe(before);
+    // It is still good where it belongs.
+    expect(await enter(browser, fields)).toMatchObject({ failed: null });
+  });
+
+  it("asks once: an attempt whose answer was refused takes no other", async () => {
+    const { browser, fields } = await toCallback(someone());
+    const held = new Map(browser.jar);
+    const nothing = { ...fields, SAMLResponse: encodeResponse("<a/>") };
+    expect(await enter(browser, nothing)).toMatchObject({ failed: "invalid-response" });
+    // As if the browser had kept the cookie it was told to drop.
+    for (const [name, cookie] of held) browser.jar.set(name, cookie);
+    expect(await enter(browser, fields)).toMatchObject({ failed: "used" });
+    expect(sessionIn(browser)).toBe(false);
   });
 
   it("brings the answer to its own request and not to another of its own", async () => {
