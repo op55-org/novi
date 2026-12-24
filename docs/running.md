@@ -1762,8 +1762,9 @@ A time crossed before the next 30-second check still counts, including
 when another zone change or a sending in progress crosses it.
 
 The save moves every schedule before it answers. With 50,000
-subscriptions on PostgreSQL it took four to five seconds, and seven with
-a thousand of them due, measured on a busy machine. Until it ends:
+subscriptions on PostgreSQL it took from four to fifteen seconds,
+measured on a busy machine, whether or not a thousand of them were due.
+Until it ends:
 
 | What | Meanwhile |
 | --- | --- |
