@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRoute } from "../route.ts";
-import { jsonSchema, timeZoneSchema, weekStartSchema } from "../types.ts";
+import { jsonSchema, timeUnitSchema, timeZoneSchema, weekStartSchema } from "../types.ts";
 import { baseMapSchema } from "./base-map.ts";
 import { entityNameSchema } from "./common.ts";
 
@@ -21,6 +21,26 @@ export const auditKeptDaysSchema = z
   .max(MAX_KEPT_DAYS)
   .nullable();
 
+/** The most units of time a large table opens on. */
+export const MAX_LARGE_TABLE_UNITS = 10_000;
+
+/**
+ * How many rows a table has, by its engine's estimate, before Novi counts
+ * it as large; null counts none.
+ */
+export const largeTableRowsSchema = z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).nullable();
+
+/**
+ * The period a question started on a large table opens on: this many whole
+ * units before the current one, and the current one, so it stays recent.
+ * Its units are those the builder's own periods are in, of a day or longer.
+ */
+export const largeTablePeriodSchema = z.strictObject({
+  amount: z.number().int().min(1).max(MAX_LARGE_TABLE_UNITS),
+  unit: timeUnitSchema.exclude(["minute", "hour"]),
+});
+export type LargeTablePeriod = z.infer<typeof largeTablePeriodSchema>;
+
 export const instanceSettingsSchema = z.strictObject({
   /** The base map offered to every viewer, off when null. */
   baseMap: baseMapSchema.nullable(),
@@ -34,6 +54,10 @@ export const instanceSettingsSchema = z.strictObject({
   runsKeptDays: runsKeptDaysSchema,
   /** Days an event of the audit trail is kept; null keeps all of it. */
   auditKeptDays: auditKeptDaysSchema,
+  /** The rows from which a table is large; null when none is (see `newQuery` in `@novi/query`). */
+  largeTableRows: largeTableRowsSchema,
+  /** The period a question started on a large table opens on. */
+  largeTablePeriod: largeTablePeriodSchema,
 });
 export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
 
@@ -50,6 +74,8 @@ export const INSTANCE_SETTING_SECRETS: { readonly [K in keyof InstanceSettings]:
   weekStart: false,
   runsKeptDays: false,
   auditKeptDays: false,
+  largeTableRows: false,
+  largeTablePeriod: false,
 };
 
 /**
@@ -81,6 +107,11 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   weekStart: 1,
   runsKeptDays: 90,
   auditKeptDays: 730,
+  // Reading ten million rows whole takes the slowest engine measured a second or two
+  // (docs/architecture.md, "Proving it"); past that, opening a table is worth a period.
+  largeTableRows: 10_000_000,
+  // Long enough to show weeks and a month-end, and at most two of a table's monthly partitions.
+  largeTablePeriod: { amount: 30, unit: "day" },
 };
 
 /**
@@ -139,6 +170,8 @@ export const settingsRoutes = {
       weekStart: weekStartSchema.optional(),
       runsKeptDays: runsKeptDaysSchema.optional(),
       auditKeptDays: auditKeptDaysSchema.optional(),
+      largeTableRows: largeTableRowsSchema.optional(),
+      largeTablePeriod: largeTablePeriodSchema.optional(),
     }),
     response: settingsReadSchema,
     summary:

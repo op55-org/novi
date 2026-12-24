@@ -32,6 +32,7 @@ import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
 import { keyField, keyMatch } from "./keys.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
+import { type OpeningSettings, openingFilter } from "./opening.ts";
 import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ScopeColumn } from "./resolved.ts";
@@ -100,6 +101,11 @@ export interface EditResult {
 /** What edits need to check their result. */
 export interface EditContext extends ResolveOptions {
   metadata: MetadataProvider;
+  /**
+   * How a table opens (`setSource`, which starts a question that holds
+   * nothing yet afresh on its new table). Absent, every table opens whole.
+   */
+  opening?: OpeningSettings | undefined;
 }
 
 /** What a clause holds. */
@@ -716,7 +722,11 @@ export function setLimit(
   return checked(query, { query: edited, dropped: [] });
 }
 
-/** Reads another table or question; parts that no longer resolve are dropped. */
+/**
+ * Reads another table or question; parts that no longer resolve are
+ * dropped. A question that holds nothing but its data, as it opened, opens
+ * on the new data as a new question does (`newQuery`).
+ */
 export function setSource(
   query: StructuredQuery,
   source: Source,
@@ -725,15 +735,32 @@ export function setSource(
   if (!sourceSchema.safeParse(source).success) {
     return refuse(query, "That cannot be used as the data a question reads.");
   }
-  return checked(query, settle(query, { ...query, source }, context, new Set()));
+  const opens = (on: Source) => newQuery(query.datasourceId, on, context).stages;
+  const asOpened = [[{}], opens(query.source)].some((stages) => sameExpr(query.stages, stages));
+  const next = { ...query, source, ...(asOpened ? { stages: opens(source) } : {}) };
+  return checked(query, settle(query, next, context, new Set()));
 }
 
 /**
  * A new question reading a table or a saved question of a data source: one
- * stage with nothing in it, which returns the source's rows.
+ * stage, which returns the source's rows. Given how tables open and the
+ * table's metadata, a large table that has a main time column opens on its
+ * recent rows (`openingFilter`); a question is never given a period.
  */
-export function newQuery(datasourceId: string, source: Source): StructuredQuery {
-  return { type: "structured", version: 1, datasourceId, source, stages: [{}] };
+export function newQuery(
+  datasourceId: string,
+  source: Source,
+  opens: Pick<EditContext, "opening"> & { metadata?: Pick<MetadataProvider, "table"> } = {},
+): StructuredQuery {
+  const table = source.type === "table" ? opens.metadata?.table(source) : undefined;
+  const period = table && opens.opening ? openingFilter(table, opens.opening) : undefined;
+  return {
+    type: "structured",
+    version: 1,
+    datasourceId,
+    source,
+    stages: [period ? { filters: [period] } : {}],
+  };
 }
 
 /** Adds an empty stage at the end, which reads the output of the one before. */

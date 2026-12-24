@@ -11,6 +11,7 @@ import {
   type RelationInfo,
   type TableWithFields,
   tableEditSchema,
+  tableStateSchema,
   tableWithFieldsSchema,
   temporalStorageSchema,
 } from "../metadata.ts";
@@ -89,6 +90,7 @@ export function toRelationInfo(
       })),
     sortKey: table.sortKey,
     rowEstimate: table.rowEstimate,
+    mainTime: table.mainTime,
   };
 }
 
@@ -197,9 +199,13 @@ export const metadataRoutes = {
     access: "admin",
     params: idParamsSchema,
     body: z.strictObject({
+      /** The table as the change was started from; refused with `conflict` when it has changed since. */
+      expected: tableStateSchema,
       displayName: placeNameSchema("The table's name").optional(),
       description: descriptionSchema.optional(),
       visible: z.boolean().optional(),
+      /** A field of the table that holds dates or times; null says it has no main time column. */
+      mainTime: identifierSchema.nullable().optional(),
       /**
        * Properties to put back to what sync found. They are no longer the
        * administrator's, so later syncs set them again. A property cannot be
