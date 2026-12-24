@@ -141,6 +141,31 @@ describe("a question someone else saved since it was opened", () => {
     expect(api.questions.get(ID)?.query).toEqual(theirQuery(counted));
   });
 
+  it("keeps what I saved when a read begun before it answers after it", async () => {
+    const { api } = shop();
+    const app = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const title = (await screen.findByRole("textbox", {
+      name: "Question name",
+    })) as HTMLInputElement;
+    const queryKey = apiKey(questionRoutes.get, { params: { id: ID } });
+    const late = api.wire.hold("GET", new RegExp(`/api/v1/questions/${ID}$`));
+    void app.queryClient.refetchQueries({ queryKey });
+    await waitFor(() => expect(late.count()).toBe(1));
+
+    await user.click(title);
+    await user.clear(title);
+    await user.keyboard("Renamed once{Enter}");
+    expect(await screen.findByText(toastSaying("Renamed"))).toBeDefined();
+    late.end();
+    await waitFor(() => expect(app.queryClient.isFetching({ queryKey })).toBe(0));
+    expect(app.queryClient.getQueryData(queryKey)).toMatchObject({
+      name: "Renamed once",
+      revision: 2,
+    });
+    expect(title.value).toBe("Renamed once");
+  });
+
   it("moves the draft onto my own rename, so my next save does not meet a conflict", async () => {
     const { api } = shop();
     openQuestion(api, `/question/${ID}`);
