@@ -3,7 +3,12 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Database, Readiness } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
-import { createJobQueue, type JobHandler, WouldRepeat } from "../src/jobs/queue.ts";
+import {
+  createJobQueue,
+  ForAnotherServer,
+  type JobHandler,
+  WouldRepeat,
+} from "../src/jobs/queue.ts";
 import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
@@ -384,6 +389,31 @@ describe("deadlines", () => {
       lastError: "A value does not fit its column.",
     });
     expect(await runner.runNext()).toBe(false);
+  });
+
+  it("gives a job back for another server without counting an attempt or a failure", async () => {
+    const name = kind();
+    const [without, having] = [queue(), queue()];
+    without.register(name, async () => {
+      throw new ForAnotherServer();
+    });
+    const ran: number[] = [];
+    having.register(name, async (_payload, run) => {
+      ran.push(run.attempt);
+    });
+    const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    // More often than a job has attempts.
+    for (let turn = 0; turn < 5; turn++) {
+      expect(await without.runNext()).toBe(true);
+      expect(await row(id)).toMatchObject({ status: "queued", attempts: 0, lastError: null });
+      // Not at once: the others look at it first.
+      expect(await without.runNext()).toBe(false);
+      server.clock.advance(1_000);
+    }
+    expect(await having.runNext()).toBe(true);
+    expect(await row(id)).toMatchObject({ status: "done", attempts: 1 });
+    expect(ran).toEqual([1]);
+    expect(without.logger.lines.filter(({ level }) => level === "warn")).toEqual([]);
   });
 
   it("stops a handler at its deadline, and the job fails saying so", async () => {

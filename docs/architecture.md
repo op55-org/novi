@@ -2134,6 +2134,18 @@ asks its questions there.
   job was stopped, publishes nothing and reads no tables. `pnpm
   several-servers` checks it with real processes, one server suspended
   before publishing and one after.
+- **Working copies on a server's own disk.** With `NOVI_SYNC_WORK_DIR`,
+  for a shared folder on a network file system, a working copy is written
+  in `<that folder>/<installation>/<data source>/` instead of the folder of
+  copies. Publishing first copies the closed file into the folder of
+  copies under its working name, flushed and closed, and then goes on as
+  without the setting. The working copy names its server
+  (`working.server`): while that server is up, another that gets the
+  source's job gives it back to the queue (`ForAnotherServer`, no attempt
+  counted), for at most the 15 minutes a sync job may run, so passes of one
+  round stay on the server that has the file. When that server is gone,
+  the round begins again from the published copy, and the log and the
+  sync's note say so. Each server tidies its own folder by the rules below.
 - **Who may write the copy's row and its files.** Every write to the row
   is made holding it and is conditional on what its writer read there:
   a sync's on its claim; an administrator's stop and start over, and
@@ -7026,6 +7038,7 @@ startup.
 | `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
 | `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
 | `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
+| `NOVI_SYNC_WORK_DIR` | `NOVI_SYNC_DIR` | A folder on the server's own disk where syncs write their next copy, for a `NOVI_SYNC_DIR` on a network file system. See [running.md](running.md#synced-copies-over-a-network). |
 | `NOVI_UPLOAD_FILE_MB`, `NOVI_UPLOAD_TOTAL_GB`, `NOVI_UPLOAD_COLUMNS` | 200, 10, 2,000 | [Upload limits](running.md#uploaded-files) for one file, all files with the published copy, and columns in one file. |
 | `NOVI_BASE_MAP_LOOPBACK_HTTP` | none | Loopback hosts and ports allowed for a tile stand-in on the viewer's machine. See [running.md](running.md#who-may-reach-what). |
 | `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |

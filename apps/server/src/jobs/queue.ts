@@ -40,6 +40,7 @@ import type { StopStep } from "../platform/stopping.ts";
  * | --- | --- |
  * | Its handler returns | Done |
  * | Its handler throws `WouldRepeat` (a failure another attempt would meet again) | Failed at once, its attempts left unused: what runs it next is whatever queues it (a schedule, a person) |
+ * | Its handler throws `ForAnotherServer` (it did nothing: another server has what it needs) | Queued again a second later, the attempt not counted |
  * | Its handler throws anything else, or passes its deadline | Queued again after 30 s, then 2 minutes (the square of the attempt, in half minutes); failed once its attempts (3 unless enqueued with others) are used up |
  * | Its server dies or stalls past the lease (2 minutes, the database's clock) | Queued again at once by the next server to look, or failed once its attempts are used up |
  * | It lost its lease while it ran | Nothing: the run that has the job records how it ends |
@@ -61,6 +62,21 @@ export class WouldRepeat extends Error {
     this.name = "WouldRepeat";
   }
 }
+
+/**
+ * Thrown by a handler that did nothing because another server has what the
+ * job needs on its own disk: the job is queued again at once, its attempt
+ * not counted, and left alone for `GIVEN_BACK_MS`, less than a server's
+ * poll, so the others look at it before this one does again. A handler must
+ * bound how long it gives a job back.
+ */
+export class ForAnotherServer extends Error {
+  constructor() {
+    super("Another server has what this job needs.");
+    this.name = "ForAnotherServer";
+  }
+}
+const GIVEN_BACK_MS = 1_000;
 
 /** What a handler is given about the run. */
 export interface JobRun {
@@ -403,6 +419,15 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
       });
       if (!recorded)
         logger.warn("A background job's claim was gone when it finished.", { jobId: job.id });
+      return true;
+    }
+
+    if (failure instanceof ForAnotherServer) {
+      await finish(job.id, token, {
+        status: "queued",
+        attempts: attempt - 1,
+        runAt: new Date(clock.now().getTime() + GIVEN_BACK_MS),
+      });
       return true;
     }
 

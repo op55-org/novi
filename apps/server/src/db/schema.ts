@@ -495,6 +495,12 @@ export const workingCopySchema = z.strictObject({
    * ends its round too.
    */
   settings: z.string().max(128).optional(),
+  /**
+   * The server whose own disk the file is on (`servers.id`), where working
+   * copies are not written in the folder servers share
+   * (`NOVI_SYNC_WORK_DIR`): its next pass goes to that server while it is up.
+   */
+  server: z.string().max(400).optional(),
   /** Requests its passes have sent so far. */
   requests: z.number().int().min(0),
 });

@@ -178,9 +178,12 @@ describe("configuration", () => {
       await mkdir(join(root, "synced"));
       await writeFile(join(root, "synced", "copy.duckdb"), "x");
       await writeFile(join(root, "shop.duckdb"), "x");
+      await mkdir(join(root, "syncing"));
+      await writeFile(join(root, "syncing", "work.duckdb"), "x");
       const config = loadConfig({
         NOVI_DATA_DIR: join(root, "own"),
         NOVI_SYNC_DIR: join(root, "synced"),
+        NOVI_SYNC_WORK_DIR: join(root, "syncing"),
         NOVI_FILE_ROOTS: root,
       });
       const context = connectContextOf(config)({
@@ -191,12 +194,27 @@ describe("configuration", () => {
       await expect(context.resolveFile(join(root, "shop.duckdb"))).resolves.toBe(
         join(root, "shop.duckdb"),
       );
-      await expect(
-        context.resolveFile(join(root, "synced", "copy.duckdb")),
-      ).rejects.toMatchObject({ code: "forbidden" });
+      for (const path of [["synced", "copy.duckdb"], ["syncing", "work.duckdb"]]) {
+        await expect(context.resolveFile(join(root, ...path))).rejects.toMatchObject({
+          code: "forbidden",
+        });
+      }
     } finally {
       await rm(root, { recursive: true, force: true });
     }
+  });
+
+  it("writes syncs' next copies where the copies are, unless given another folder", () => {
+    const workDir = (value?: string) =>
+      loadConfig(
+        { NOVI_SYNC_DIR: "/shared/synced", ...(value ? { NOVI_SYNC_WORK_DIR: value } : {}) },
+        "/srv/novi",
+      ).syncWorkDir;
+    expect(workDir()).toBeNull();
+    expect(workDir(" ")).toBeNull();
+    expect(workDir("/shared/synced/")).toBeNull();
+    expect(workDir("/data/syncing")).toBe("/data/syncing");
+    expect(workDir("syncing")).toBe("/srv/novi/syncing");
   });
 
   it("refuses site URLs that are not a plain origin", () => {

@@ -1,0 +1,230 @@
+import { existsSync, readdirSync, utimesSync } from "node:fs";
+import { join } from "node:path";
+import { WorkingCopy } from "@novi/connectors";
+import { eq, sql } from "drizzle-orm";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { queueSync, syncKey } from "../src/datasources/sync.ts";
+import { installationId } from "../src/datasources/sync-folder.ts";
+import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
+import { jobs, syncedCopies } from "../src/db/schema.ts";
+import { CLUSTER_DATABASES, type ClusterDatabaseKind } from "./support/cluster.ts";
+import {
+  gateLedger,
+  holdAfterFinish,
+  type LedgerWorld,
+  ledgerService,
+  ledgerWorld,
+} from "./support/ledger-cluster.ts";
+
+/**
+ * Two servers that share the application database and the folder of
+ * copies, each writing its working copies on a disk of its own
+ * (`NOVI_SYNC_WORK_DIR`): no database is written in the shared folder, a
+ * round stays on the server that has its working copy while that server is
+ * up, and begins again, saying so, once it is not.
+ */
+
+const JOB = (n: number) => `0193b000-0000-7000-8000-0000000000${String(n).padStart(2, "0")}`;
+const signal = () => new AbortController().signal;
+const BEGAN_AGAIN =
+  "The sync before this one left no working copy this server can go on with, so this one began again.";
+
+let world: LedgerWorld | null = null;
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await world?.stop();
+  world = null;
+});
+
+async function startWorld(database: ClusterDatabaseKind): Promise<LedgerWorld> {
+  world = await ledgerWorld(database, { ownDisks: true });
+  return world;
+}
+
+/** The source's folder on a server's own disk. */
+const ownFolder = async (w: LedgerWorld, server: number) =>
+  join(w.disks[server] ?? "", await installationId(w.on.db), w.id);
+
+const listing = (folder: string) => (existsSync(folder) ? readdirSync(folder).sort() : []);
+
+/** The published copy's files, which alone belong in the shared folder; copies before it left out. */
+async function published(w: LedgerWorld): Promise<string[]> {
+  const row = await w.row();
+  const before = row.superseded.files.flatMap(({ file }) => [file, `${file}.json`]);
+  expect(listing(w.folder).filter((entry) => !before.includes(entry))).toEqual([
+    row.file,
+    `${row.file}.json`,
+  ]);
+  return listing(w.folder);
+}
+
+/** A pass on server 0 an administrator stopped after its first batch: its working copy kept. */
+async function stoppedPass(w: LedgerWorld): Promise<void> {
+  const gate = gateLedger();
+  const pass = syncCopy(w.services(0), w.id, { jobId: JOB(1), signal: signal() });
+  await gate.reached;
+  await w.on.db
+    .update(syncedCopies)
+    .set({ stopJobId: JOB(1) })
+    .where(eq(syncedCopies.datasourceId, w.id));
+  expect(await pass).toBe("unfinished");
+  ledgerService.gate = null;
+  const { working, claim } = await w.row();
+  expect(claim).toBeNull();
+  expect(working?.server).toBe(w.services(0).membership?.id);
+  expect(listing(await ownFolder(w, 0))).toContain(working?.file);
+}
+
+async function queued(w: LedgerWorld): Promise<string> {
+  const id = await queueSync(w.services(1), w.on.db, w.id);
+  if (id === null) throw new Error("A sync was queued already.");
+  return id;
+}
+
+for (const database of CLUSTER_DATABASES) {
+  describe(`working copies on each server's own disk, on ${database}`, () => {
+    it("are made there and put in the shared folder finished", async () => {
+      const opened: string[] = [];
+      const open = WorkingCopy.open.bind(WorkingCopy);
+      vi.spyOn(WorkingCopy, "open").mockImplementation(async (options, ...rest) => {
+        opened.push(options.file);
+        return open(options, ...rest);
+      });
+      const w = await startWorld(database);
+      await published(w);
+      expect(await w.ask(0)).toEqual({ n: 6, total: 210 });
+      expect(await w.ask(1)).toEqual({ n: 6, total: 210 });
+
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      const next = await syncCopy(w.services(1), w.id, { jobId: JOB(1), signal: signal() });
+      expect(next).toBe("published");
+      await published(w);
+      expect(await w.ask(0)).toEqual({ n: 7, total: 280 });
+      expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+      expect((await w.row()).lastRun?.note).toBeUndefined();
+
+      const own = [await ownFolder(w, 0), await ownFolder(w, 1)];
+      expect(opened.map((file) => own.findIndex((folder) => file.startsWith(folder)))).toEqual([
+        0, 1,
+      ]);
+      // Nothing is left on either disk.
+      expect(own.map(listing)).toEqual([[], []]);
+    });
+
+    it("go on where they are: another server gives the sync back while theirs is up", async () => {
+      const w = await startWorld(database);
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      await stoppedPass(w);
+      const [row, source] = [await w.row(), await w.source()];
+
+      const id = await queued(w);
+      expect(await w.services(1).jobs.runNext()).toBe(true);
+      const [job] = await w.on.db.select().from(jobs).where(eq(jobs.id, id));
+      expect(job).toMatchObject({ status: "queued", attempts: 0 });
+      // It did nothing: the source and its copy are as the pass before left them.
+      expect(await w.row()).toEqual(row);
+      expect(await w.source()).toEqual(source);
+      expect(listing(await ownFolder(w, 1))).toEqual([]);
+
+      await vi.waitFor(async () => expect(await w.services(0).jobs.runNext()).toBe(true), {
+        timeout: 10_000,
+        interval: 100,
+      });
+      const after = await w.row();
+      expect(after.generation).toBe(2);
+      expect(after.lastRun).toMatchObject({ outcome: "published" });
+      // Begun again it would be as of now, and say so.
+      expect(after.lastRun?.note).toBeUndefined();
+      expect(after.asOf?.toISOString()).toBe(row.working?.startedAt);
+      expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+    });
+
+    it("begin again on another server once theirs is gone, and say so", async () => {
+      const w = await startWorld(database);
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      await stoppedPass(w);
+      const { working } = await w.row();
+      await w.services(0).membership?.stop();
+
+      await queued(w);
+      expect(await w.services(1).jobs.runNext()).toBe(true);
+      const after = await w.row();
+      expect(after.generation).toBe(2);
+      expect(after.lastRun).toMatchObject({ outcome: "published", note: BEGAN_AGAIN });
+      expect(after.asOf?.getTime()).toBeGreaterThan(Date.parse(working?.startedAt ?? ""));
+      expect(w.on.servers[1]?.logs.lines.map(({ msg }) => msg)).toContain(
+        "A synced source's sync begins again: the one before left no working copy this server can go on with.",
+      );
+      expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+      await published(w);
+
+      // The first server, were it back on its disk, tidies what it left there once it is old.
+      const folder = await ownFolder(w, 0);
+      expect(listing(folder)).toContain(working?.file);
+      await tidyCopies(w.services(0));
+      expect(listing(folder)).toContain(working?.file);
+      const then = new Date(Date.now() - 3 * 3_600_000);
+      for (const entry of listing(folder)) utimesSync(join(folder, entry), then, then);
+      await tidyCopies(w.services(0));
+      expect(listing(folder)).toEqual([]);
+      await published(w);
+    });
+
+    it("begin again on another server that has waited for theirs as long as a sync may run", async () => {
+      const w = await startWorld(database);
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      await stoppedPass(w);
+      await queued(w);
+      await w.on.db
+        .update(jobs)
+        .set({ createdAt: sql`${jobs.createdAt} - interval '16 minutes'` })
+        .where(eq(jobs.dedupeKey, syncKey(w.id)));
+      expect(await w.services(1).jobs.runNext()).toBe(true);
+      expect((await w.row()).lastRun).toMatchObject({ outcome: "published", note: BEGAN_AGAIN });
+      expect(await w.ask(0)).toEqual({ n: 7, total: 280 });
+    });
+
+    it("begin again after a server that died in a pass, and say so", async () => {
+      const w = await startWorld(database);
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      const gate = gateLedger();
+      const died = new AbortController();
+      const pass = syncCopy(w.services(0), w.id, { jobId: JOB(1), signal: died.signal });
+      await gate.reached;
+      ledgerService.gate = null;
+      // Its claim never let go, another server takes the sync.
+      expect(await syncCopy(w.services(1), w.id, { jobId: JOB(2), signal: signal() })).toBe(
+        "published",
+      );
+      expect((await w.row()).lastRun).toMatchObject({ outcome: "published", note: BEGAN_AGAIN });
+      died.abort(new Error("Its lease ran out."));
+      expect(await pass).toBe("unfinished");
+      expect(await w.ask(0)).toEqual({ n: 7, total: 280 });
+    });
+
+    it("stay there when the server stops before a finished one is in the shared folder", async () => {
+      const w = await startWorld(database);
+      const before = await published(w);
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      const finished = holdAfterFinish();
+      const stopping = new AbortController();
+      const pass = syncCopy(w.services(0), w.id, { jobId: JOB(1), signal: stopping.signal });
+      await finished.reached;
+      stopping.abort(new Error("The server stopped while it ran."));
+      finished.release();
+      expect(await pass).toBe("unfinished");
+      // Nothing half copied is left for another server to find.
+      expect(listing(w.folder)).toEqual(before);
+      const { working, claim, generation } = await w.row();
+      expect({ claim, generation }).toEqual({ claim: null, generation: 1 });
+      expect(listing(await ownFolder(w, 0))).toContain(working?.file);
+
+      // The next pass has nothing left to read of the service, and publishes it.
+      expect(await syncCopy(w.services(0), w.id, { jobId: JOB(2), signal: signal() })).toBe(
+        "published",
+      );
+      expect((await w.row()).asOf?.toISOString()).toBe(working?.startedAt);
+      expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+    });
+  });
+}

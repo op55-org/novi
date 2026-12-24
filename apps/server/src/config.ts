@@ -61,6 +61,13 @@ export interface Config {
    * see. The data directory's `synced` folder when not set.
    */
   syncDir: string;
+  /**
+   * Absolute. A folder on this server's own disk its syncs write their
+   * working copies in (`NOVI_SYNC_WORK_DIR`), where `syncDir` is a network
+   * file system: DuckDB advises against writing a database over one. Null
+   * when not set: they are written in `syncDir`.
+   */
+  syncWorkDir: string | null;
   uploads: { fileBytes: number; totalBytes: number; columns: number };
   /**
    * The loopback addresses and ports a synced source's service may be at,
@@ -302,6 +309,9 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   const syncLoopbackHttp = loopbackPlaces("NOVI_SYNC_LOOPBACK_HTTP");
   const baseMapLoopbackHttp = loopbackPlaces("NOVI_BASE_MAP_LOOPBACK_HTTP");
   const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
+  const syncWork = env.NOVI_SYNC_WORK_DIR?.trim();
+  // The sync folder itself is what it is when not set.
+  const syncWorkDir = syncWork && resolve(cwd, syncWork) !== syncDir ? resolve(cwd, syncWork) : null;
   const syncServerCredentials = read(
     "NOVI_SYNC_SERVER_CREDENTIALS",
     z.enum(["true", "false"]),
@@ -434,6 +444,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     filesDir: join(dataDir, "files"),
     fileRoots,
     syncDir,
+    syncWorkDir,
     uploads,
     syncLoopbackHttp,
     baseMapLoopbackHttp,

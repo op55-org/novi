@@ -1,3 +1,5 @@
+import { constants } from "node:fs";
+import { access, mkdir } from "node:fs/promises";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
@@ -58,7 +60,11 @@ export const connectContextOf =
     createConnectContext({
       allowedHosts: config.allowedHosts,
       fileRoots: [config.filesDir, ...config.fileRoots],
-      deniedDirectories: [config.dataDir, config.syncDir],
+      deniedDirectories: [
+        config.dataDir,
+        config.syncDir,
+        ...(config.syncWorkDir === null ? [] : [config.syncWorkDir]),
+      ],
       sourceTimeZone,
       session,
       languages,
@@ -195,6 +201,20 @@ async function runServer(
       },
       () => claimSyncFolder(runtime.database.db, config.syncDir),
     );
+    const { syncWorkDir } = config;
+    if (syncWorkDir !== null) {
+      await startStep(
+        {
+          doing: `opening the folder syncs write their next copies in (${syncWorkDir}, NOVI_SYNC_WORK_DIR)`,
+          cause: fileFailure,
+          left: "Nothing in it was changed.",
+        },
+        async () => {
+          await mkdir(syncWorkDir, { recursive: true, mode: 0o700 });
+          await access(syncWorkDir, constants.R_OK | constants.W_OK);
+        },
+      );
+    }
     // Servers on one PostgreSQL database share query work; one in embedded mode is alone.
     signals = runtime.database.mode === "postgres" ? runtime.database.signals(logger) : null;
     novi = createApp({

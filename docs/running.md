@@ -1309,6 +1309,22 @@ row (the server ran out of memory, or was killed) is not run again until
 an administrator chooses "Sync now" or starts the copy over: its last
 sync says so, and questions read the copy before.
 
+#### Synced copies over a network
+
+Where `NOVI_SYNC_DIR` is on a network file system (NFS, EFS), set
+`NOVI_SYNC_WORK_DIR` on each server to a folder on that server's own disk.
+DuckDB, which writes the copies, advises against writing a database over a
+network; reading one there is fine. A sync then makes its next copy on its
+own disk and puts the finished file in `NOVI_SYNC_DIR`.
+
+- Give that disk room for the largest copy a source may have, and more for
+  the copies of syncs that are waiting to go on.
+- A long sync goes on only on the server that has the copy it is making.
+  When that server is gone, the sync begins again from the copy questions
+  read; the log and the source's last sync say so.
+- Leave it unset for one server, or a shared folder that is a local disk.
+  The folder needs no backup.
+
 #### Trying it against an organization
 
 With a read-only token (Analytics (Read)) of an organization you may
