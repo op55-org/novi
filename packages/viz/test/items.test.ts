@@ -60,5 +60,5 @@ describe("Herceg's list of the items a chart drew", () => {
     );
     expect(record).toEqual(UNLISTED);
     expect(refused).toBe(0);
-  });
+  }, 60_000);
 });

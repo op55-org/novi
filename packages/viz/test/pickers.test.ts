@@ -143,18 +143,25 @@ describe("a picker offers only what its chart takes", () => {
                   stored,
                   resolved: (key: string) => resolvedOf(after.settings, key),
                 };
+                const idle: string[] = [];
                 for (const other of columnPickers(implementation.panel)) {
                   if (other.min === 0 || held(after.settings, other.key).length > 0) continue;
+                  // One that takes nothing of this result asks nothing, and the chart draws without it.
+                  if (!shown(implementation, other, result, stored, after.settings)) {
+                    idle.push(other.key);
+                    continue;
+                  }
                   if (offeredColumns(other, state).length > 0) continue;
                   if (holdersOf(other, state).length > 0) continue;
                   faults.push(`${where}: ${other.key} holds nothing and has nothing to say`);
                 }
                 // What a chart needs of another picker it says in its place;
-                // a column it would not take there is refused as stale.
+                // a column it would not take there is refused as stale, and
+                // one that shows no picker for it cannot be needed.
                 try {
                   drawWith(implementation, definition.id, result, stored, staticContext(), stats);
                 } catch (error) {
-                  if (staleSettings(error) !== undefined) {
+                  if (staleSettings(error) !== undefined || idle.length > 0) {
                     faults.push(
                       `${where}: ${error instanceof Error ? error.message : String(error)}`,
                     );
