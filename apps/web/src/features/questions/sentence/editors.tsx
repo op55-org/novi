@@ -1,4 +1,4 @@
-import type { Expr, NamedExpr, OrderBy, Source, StructuredQuery } from "@novi/core";
+import type { Expr, NamedExpr, OrderBy, Source, SourceQuestion, StructuredQuery } from "@novi/core";
 import {
   addAggregation,
   addBreakout,
@@ -23,6 +23,7 @@ import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } fro
 import {
   createContext,
   type FormEvent,
+  type ReactNode,
   useContext,
   useLayoutEffect,
   useMemo,
@@ -31,7 +32,7 @@ import {
 import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
-import { DataList, type DataOption } from "../DataList.tsx";
+import { DataList, type DataListProps, type DataOption } from "../DataList.tsx";
 import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import {
@@ -445,55 +446,63 @@ export function LimitEditor({ stage, close }: EditorProps) {
 // -- The source -------------------------------------------------------------------
 
 /**
- * The data the question reads: another of the data source's tables, a
- * saved question of it, or other data altogether.
+ * Data being chosen, for the question or to join to it. A saved question
+ * written in SQL and not run since it changed says to run it first. What
+ * is chosen is opened (its tables read) before anything changes: until
+ * then the list says so, and closing or choosing again drops it.
  */
-export function SourceEditor({ close }: { close: () => void }) {
-  const env = useSentenceEnvironment();
-  const navigate = useNavigate();
+export function ChooseData({
+  sources,
+  selected,
+  open,
+  children,
+}: Pick<DataListProps, "sources" | "selected"> & {
+  /**
+   * Opens a source of the data source named: gives what is wrong with it,
+   * or what to do once it is open; undefined when `signal` ended first.
+   */
+  open: (
+    source: Source,
+    datasourceId: string,
+    signal: AbortSignal,
+  ) => Promise<string | (() => void) | undefined>;
+  /** Shown under the list. */
+  children?: ReactNode;
+}) {
   const readQuestion = useReadQuestion();
   const attempts = useAttempts();
-  const source = env.query.source;
-  const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
+  const [runFirst, setRunFirst] = useState<SourceQuestion | null>(null);
   const [problem, setProblem] = useState<string | undefined>();
-  // The choice being opened: its tables are read before the question changes.
   const [working, setWorking] = useState<DataOption | undefined>();
 
   const choose = async (option: DataOption) => {
     if (option.kind === "question" && !option.question.columnsKnown) {
-      setRunFirst({ id: option.question.id, name: option.question.name });
+      setRunFirst(option.question);
       return;
     }
     const attempt = attempts.start();
     setProblem(undefined);
     setWorking(option);
-    const name = option.kind === "table" ? option.table.name : option.question.name;
+    let opened: Awaited<ReturnType<typeof open>>;
     try {
-      let next: Source;
+      let source: Source;
       if (option.kind === "table") {
-        next = { type: "table", schema: option.table.schema, table: option.table.name };
+        source = { type: "table", schema: option.table.schema, table: option.table.name };
       } else {
-        // What no longer fits is dropped as the question's own columns say.
+        // An edit that names a question is checked against its columns.
         await readQuestion(option.question.id);
-        next = { type: "question", questionId: option.question.id };
+        source = { type: "question", questionId: option.question.id };
       }
       if (!attempt.current()) return;
-      const result = await env.apply(
-        (query, context) => setSource(query, next, context),
-        attempt.signal,
-      );
-      if (!attempt.current() || result === undefined) return;
-      setWorking(undefined);
-      if (result.refused !== undefined) {
-        setProblem(result.refused);
-        return;
-      }
-      close();
+      opened = await open(source, option.datasourceId, attempt.signal);
     } catch (error) {
-      if (!attempt.current()) return;
-      setWorking(undefined);
-      setProblem(sourceFailure(error, name));
+      const { name } = option.kind === "table" ? option.table : option.question;
+      opened = sourceFailure(error, name);
     }
+    if (!attempt.current() || opened === undefined) return;
+    setWorking(undefined);
+    if (typeof opened === "string") setProblem(opened);
+    else opened();
   };
 
   if (runFirst) {
@@ -515,19 +524,42 @@ export function SourceEditor({ close }: { close: () => void }) {
   return (
     <>
       <DataList
-        sources={[{ id: env.query.datasourceId, name: env.metadata.datasource?.name ?? "" }]}
+        sources={sources}
         working={working}
-        selected={(option) =>
-          option.kind === "table"
-            ? source.type === "table" &&
-              source.schema === option.table.schema &&
-              source.table === option.table.name
-            : source.type === "question" && source.questionId === option.question.id
-        }
+        selected={selected}
         emptyText={t("No table or saved question matches.")}
         onChoose={(option) => void choose(option)}
       />
       <Refusal>{problem}</Refusal>
+      {children}
+    </>
+  );
+}
+
+/**
+ * The data the question reads: another of the data source's tables, a
+ * saved question of it, or other data altogether.
+ */
+export function SourceEditor({ close }: { close: () => void }) {
+  const env = useSentenceEnvironment();
+  const navigate = useNavigate();
+  const source = env.query.source;
+  return (
+    <ChooseData
+      sources={[{ id: env.query.datasourceId, name: env.metadata.datasource?.name ?? "" }]}
+      selected={(option) =>
+        option.kind === "table"
+          ? source.type === "table" &&
+            source.schema === option.table.schema &&
+            source.table === option.table.name
+          : source.type === "question" && source.questionId === option.question.id
+      }
+      open={async (next, _datasourceId, signal) => {
+        // What no longer fits is dropped, as the source's own columns say.
+        const result = await env.apply((query, context) => setSource(query, next, context), signal);
+        return result && (result.refused ?? close);
+      }}
+    >
       <div className="question-editor__aside">
         <Button
           size="compact"
@@ -540,6 +572,6 @@ export function SourceEditor({ close }: { close: () => void }) {
           {t("Start over with other data")}
         </Button>
       </div>
-    </>
+    </ChooseData>
   );
 }

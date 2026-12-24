@@ -24,14 +24,12 @@ import {
   Combobox,
   type ComboboxOption,
   IconButton,
-  Link,
   RadioGroup,
 } from "../../../ui/index.ts";
-import { DataList, type DataListSource, type DataOption } from "../DataList.tsx";
+import type { DataListSource } from "../DataList.tsx";
 import { useDatasources } from "../metadata.ts";
-import { sourceFailure, useReadQuestion } from "../sources.ts";
 import { buildsQuestions } from "../start.ts";
-import { type EditorProps, Problems, StepHeader } from "./editors.tsx";
+import { ChooseData, type EditorProps, Problems, StepHeader } from "./editors.tsx";
 import { applied, ColumnIcon, columnId, Refusal, useSentenceEnvironment } from "./environment.tsx";
 
 /**
@@ -66,7 +64,6 @@ const complete = (pairs: readonly PendingPair[], sides: JoinSides): JoinPair[] |
 /** Where the join editor is. */
 type Step =
   | { kind: "data" }
-  | { kind: "run-first"; name: string; questionId: string }
   | { kind: "pair"; source: JoinSource; context: EditContext }
   /** Added through a key: the new join, by its alias, as it is now edited. */
   | { kind: "added"; alias: string };
@@ -87,12 +84,7 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
     ],
     [datasources.data, ownId, ownName],
   );
-  const readQuestion = useReadQuestion();
-  const attempts = useAttempts();
   const [step, setStep] = useState<Step>({ kind: "data" });
-  const [problem, setProblem] = useState<string | undefined>();
-  // The choice being opened: its tables are read before anything is added.
-  const [working, setWorking] = useState<DataOption | undefined>();
 
   if (at) return <ChangeJoin stage={stage} index={at.index} />;
   if (step.kind === "added") {
@@ -108,22 +100,6 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
       </>
     );
   }
-  if (step.kind === "run-first") {
-    return (
-      <>
-        <StepHeader title={step.name} onBack={() => setStep({ kind: "data" })} />
-        <p className="question-editor__note">
-          {t(
-            "“{name}” is written in SQL and has not been run since its SQL changed. Run it, then choose it here.",
-            { name: step.name },
-          )}
-        </p>
-        <Link to="/question/$id" params={{ id: step.questionId }}>
-          {t("Open “{name}”", { name: step.name })}
-        </Link>
-      </>
-    );
-  }
   if (step.kind === "pair") {
     return (
       <PairNewJoin
@@ -136,71 +112,37 @@ export function JoinEditor({ stage, at, close }: EditorProps) {
     );
   }
 
-  const choose = async (option: DataOption) => {
-    if (option.kind === "question" && !option.question.columnsKnown) {
-      setStep({ kind: "run-first", name: option.question.name, questionId: option.question.id });
-      return;
-    }
-    const attempt = attempts.start();
-    setProblem(undefined);
-    setWorking(option);
-    const name = option.kind === "table" ? option.table.name : option.question.name;
-    try {
-      let source: JoinSource;
-      if (option.kind === "question") {
-        await readQuestion(option.question.id);
-        source = { type: "question", questionId: option.question.id };
-      } else {
-        const table = {
-          type: "table" as const,
-          schema: option.table.schema,
-          table: option.table.name,
-        };
+  return (
+    <ChooseData
+      sources={sources}
+      open={async (chosen, datasourceId, signal) => {
         // A table names its data source only where it is not the question's.
-        source =
-          option.datasourceId === ownId ? table : { ...table, datasourceId: option.datasourceId };
-      }
-      if (!attempt.current()) return;
-      // Whether a key links the data is known once the question that joins it is read.
-      const probe = addJoin(
-        env.query,
-        stage,
-        { source, strategy: "left", on: () => lit(true) },
-        env.context,
-      );
-      const context = await env.prepare(probe.query, attempt.signal);
-      if (!attempt.current()) return;
-      // Through a foreign key, the pair is the key's: it is added at once, keeping every row.
-      if (joinCondition(env.query, stage, source, context)) {
+        const source: JoinSource =
+          chosen.type === "table" && datasourceId !== ownId ? { ...chosen, datasourceId } : chosen;
+        // Whether a key links the data is known once the question that joins it is read.
+        const probe = addJoin(
+          env.query,
+          stage,
+          { source, strategy: "left", on: () => lit(true) },
+          env.context,
+        );
+        const context = await env.prepare(probe.query, signal);
+        if (signal.aborted) return undefined;
+        if (!joinCondition(env.query, stage, source, context)) {
+          return () => setStep({ kind: "pair", source, context });
+        }
+        // Through a foreign key, the pair is the key's: it is added at once, keeping every row.
         const result = await env.apply(
           (query, given) => addJoin(query, stage, { source, strategy: "left" }, given),
-          attempt.signal,
+          signal,
         );
-        if (!attempt.current() || result === undefined) return;
-        setWorking(undefined);
-        if (result.refused !== undefined) setProblem(result.refused);
-        else if (result.name) setStep({ kind: "added", alias: result.name });
-        return;
-      }
-      setWorking(undefined);
-      setStep({ kind: "pair", source, context });
-    } catch (error) {
-      if (!attempt.current()) return;
-      setWorking(undefined);
-      setProblem(sourceFailure(error, name));
-    }
-  };
-
-  return (
-    <>
-      <DataList
-        sources={sources}
-        working={working}
-        emptyText={t("No table or saved question matches.")}
-        onChoose={(option) => void choose(option)}
-      />
-      <Refusal>{problem}</Refusal>
-    </>
+        if (result === undefined || result.refused !== undefined) return result?.refused;
+        const alias = result.name;
+        return () => {
+          if (alias) setStep({ kind: "added", alias });
+        };
+      }}
+    />
   );
 }
 
