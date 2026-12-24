@@ -1,5 +1,5 @@
-import { SignedXml } from "xml-crypto";
 import type { Certificate } from "./certificates.ts";
+import { SignedXml, type Verifier, type XmlElement } from "./library.ts";
 import { type SamlProblem, untrusted } from "./problems.ts";
 import {
   attributeOf,
@@ -22,9 +22,10 @@ import {
  *   it: over the element it stands in and nothing else (one reference, by
  *   that element's ID), by the two transforms SAML names, and with the
  *   algorithms below. The library is left with no other.
- * - **The key is one an administrator gave.** What the document says of its
- *   own certificate (`KeyInfo`) is never a key; it only tells which words
- *   to refuse with.
+ * - **The key is one an administrator gave**, found by the library's check
+ *   of the signature's value before it reads the whole. What the document
+ *   says of its own certificate (`KeyInfo`) is never a key; it only tells
+ *   which words to refuse with.
  * - **What is read is what was verified**: the canonical text whose digest
  *   the signature covers, as the library returns it. No element of the
  *   document it came in is read after.
@@ -52,31 +53,62 @@ export const DIGEST_ALGORITHMS: readonly string[] = [
  */
 export function verifiedText(
   xml: string,
-  element: Element,
-  signature: Element,
+  element: XmlElement,
+  signature: XmlElement,
   certificates: readonly Certificate[],
 ): string {
-  checkForm(signature, element);
+  const made = checkForm(signature, element);
   for (const { key } of certificates) {
+    if (!isMadeWith(key, made)) continue;
     // One verifier for each: it keeps what earlier checks returned.
-    const verifier = new SignedXml({ publicCert: key, getCertFromKeyInfo: () => null });
-    verifier.SignatureAlgorithms = only(verifier.SignatureAlgorithms, SIGNATURE_ALGORITHMS);
-    verifier.HashAlgorithms = only(verifier.HashAlgorithms, DIGEST_ALGORITHMS);
-    verifier.CanonicalizationAlgorithms = only(verifier.CanonicalizationAlgorithms, [
-      EXCLUSIVE,
-      ENVELOPED,
-    ]);
+    const verifier = verifierWith(key);
     try {
       verifier.loadSignature(signature);
-      if (!verifier.checkSignature(xml)) break; // The digest is another: no key would verify it.
-      const [text, ...others] = verifier.getSignedReferences();
+      const [text, ...others] = verifier.checkSignature(xml) ? verifier.getSignedReferences() : [];
       if (text !== undefined && others.length === 0) return text;
-      break;
     } catch {
-      // Not this key's, most often. The library's message holds the signature, so it goes nowhere.
+      // The library's message holds the signature, so it goes nowhere.
     }
   }
   throw untrusted(namesOther(signature, certificates) ? "unknown-certificate" : "signature");
+}
+
+/** The library, left with the algorithms Novi allows, and with no key but `key`. */
+function verifierWith(key: string): Verifier {
+  const verifier = new SignedXml({ publicCert: key, getCertFromKeyInfo: () => null });
+  verifier.SignatureAlgorithms = only(verifier.SignatureAlgorithms, SIGNATURE_ALGORITHMS);
+  verifier.HashAlgorithms = only(verifier.HashAlgorithms, DIGEST_ALGORITHMS);
+  verifier.CanonicalizationAlgorithms = only(verifier.CanonicalizationAlgorithms, [
+    EXCLUSIVE,
+    ENVELOPED,
+  ]);
+  return verifier;
+}
+
+/** What a signature's value was made of, once its form is checked. */
+interface Made {
+  info: XmlElement;
+  algorithm: string;
+  value: string;
+}
+
+/**
+ * Whether the signature's value was made with `key`, by the library's own
+ * check of that alone. It finds which certificate to verify with, and
+ * believes nothing: whether the element is the one that was signed is the
+ * whole check's to say. A response anyone could make costs so much less
+ * than verifying all of it with one certificate after another.
+ */
+function isMadeWith(key: string, { info, algorithm, value }: Made): boolean {
+  const verifier = verifierWith(key);
+  const Algorithm = verifier.SignatureAlgorithms[algorithm];
+  if (!Algorithm) return false;
+  try {
+    const text = verifier.getCanonXml([EXCLUSIVE], info);
+    return new Algorithm().verifySignature(text, key, value) === true;
+  } catch {
+    return false;
+  }
 }
 
 /** `algorithms` with none but `allowed`, and no name an object has of itself. */
@@ -90,7 +122,7 @@ function only<T>(algorithms: Record<string, T>, allowed: readonly string[]): Rec
 }
 
 /** Holds a signature to the one form Novi verifies, over `element`. */
-function checkForm(signature: Element, element: Element): void {
+function checkForm(signature: XmlElement, element: XmlElement): Made {
   const wrong = (problem: SamlProblem = "signature-place") => untrusted(problem);
   // A comment cuts text short for whoever reads only a part of it: a digest, an algorithm's name.
   if (holdsComment(signature)) throw wrong();
@@ -131,25 +163,46 @@ function checkForm(signature: Element, element: Element): void {
   ) {
     throw wrong();
   }
-  const steps = elementsIn(transforms);
+  const [enveloped, exclusive, ...steps] = elementsIn(transforms);
   if (
-    steps.length !== 2 ||
-    !steps.every((step) => isNamed(step, DSIG, "Transform")) ||
-    attributeOf(steps[0] as Element, "Algorithm") !== ENVELOPED ||
-    attributeOf(steps[1] as Element, "Algorithm") !== EXCLUSIVE ||
-    attributeOf(canonicalization, "Algorithm") !== EXCLUSIVE ||
-    !SIGNATURE_ALGORITHMS.includes(attributeOf(method, "Algorithm") ?? "") ||
-    !DIGEST_ALGORITHMS.includes(attributeOf(digest, "Algorithm") ?? "")
+    !enveloped ||
+    !exclusive ||
+    steps.length > 0 ||
+    !isNamed(enveloped, DSIG, "Transform") ||
+    !isNamed(exclusive, DSIG, "Transform")
   ) {
     throw wrong("algorithm");
   }
+  const algorithm = attributeOf(method, "Algorithm") ?? "";
+  if (
+    attributeOf(enveloped, "Algorithm") !== ENVELOPED ||
+    attributeOf(exclusive, "Algorithm") !== EXCLUSIVE ||
+    attributeOf(canonicalization, "Algorithm") !== EXCLUSIVE ||
+    !SIGNATURE_ALGORITHMS.includes(algorithm) ||
+    !DIGEST_ALGORITHMS.includes(attributeOf(digest, "Algorithm") ?? "") ||
+    [enveloped, method, digest].some((step) => elementsIn(step).length > 0) ||
+    ![exclusive, canonicalization].every(keepsPrefixesAtMost)
+  ) {
+    throw wrong("algorithm");
+  }
+  return { info, algorithm, value: textOf(value) ?? "" };
+}
+
+/** Whether a canonical form is given nothing but the prefixes it keeps. */
+function keepsPrefixesAtMost(step: XmlElement): boolean {
+  const [prefixes, ...others] = elementsIn(step);
+  return (
+    others.length === 0 &&
+    (!prefixes ||
+      (isNamed(prefixes, EXCLUSIVE, "InclusiveNamespaces") && elementsIn(prefixes).length === 0))
+  );
 }
 
 /**
  * Whether the signature names a certificate that is not among those given:
  * an administrator is told the provider has a new one. Only for the words.
  */
-function namesOther(signature: Element, certificates: readonly Certificate[]): boolean {
+function namesOther(signature: XmlElement, certificates: readonly Certificate[]): boolean {
   const known = new Set(certificates.map((certificate) => certificate.der));
   const keyInfo = onlyChild(signature, DSIG, "KeyInfo");
   const named = keyInfo ? everyElement(keyInfo, DSIG, "X509Certificate") : [];
@@ -157,4 +210,4 @@ function namesOther(signature: Element, certificates: readonly Certificate[]): b
 }
 
 /** The signatures directly in `element`. */
-export const signaturesOf = (element: Element): Element[] => childrenOf(element, DSIG, "Signature");
+export const signaturesOf = (element: XmlElement): XmlElement[] => childrenOf(element, DSIG, "Signature");

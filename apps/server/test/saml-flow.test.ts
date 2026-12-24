@@ -41,9 +41,10 @@ const someone = (attributes: SamlPerson["attributes"] = {}): SamlPerson => {
 };
 
 const sessions = async (): Promise<number> =>
-  rowsOf<{ count: number }>(
-    await world.server.services.db.execute(sql`select count(*)::int as count from sessions`),
-  )[0]?.count ?? 0;
+  Number(
+    rowsOf(await world.server.services.db.execute(sql`select count(*) as count from sessions`))[0]
+      ?.count,
+  );
 
 /** What the provider posts for a sign-in just begun, still to be posted. */
 async function toCallback(who: SamlPerson, options: { browser?: Browser; next?: string } = {}) {
@@ -393,14 +394,15 @@ describe("started at the provider", () => {
       world.idp.approveAs(someone());
       const { fields } = formIn((await world.browser().visit(world.idp.startUrl)).body);
       expect(await enter(world.browser(), fields)).toMatchObject({ failed: null });
-      const rows = rowsOf<{ left: number }>(
+      const rows = rowsOf(
         await world.server.services.db.execute(
           sql`select extract(epoch from max(expires_at) - now())::float8 as left from sign_in_answers`,
         ),
       );
       // Five minutes the answer holds, and the allowance.
-      expect(rows[0]?.left).toBeGreaterThan(5 * 60);
-      expect(rows[0]?.left).toBeLessThanOrEqual(6 * 60);
+      const left = Number(rows[0]?.left);
+      expect(left).toBeGreaterThan(5 * 60);
+      expect(left).toBeLessThanOrEqual(6 * 60);
     });
 
     it("does not take an answer to a request someone else's browser made", async () => {

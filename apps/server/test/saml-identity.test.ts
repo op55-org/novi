@@ -29,11 +29,11 @@ async function accountOf(who: SamlPerson, on: SamlWorld = world) {
 }
 
 const subjectsOf = async (userId: string, on: SamlWorld = world) =>
-  rowsOf<{ subject: string }>(
+  rowsOf(
     await on.server.services.db.execute(
       sql`select subject from identities where user_id = ${userId}`,
     ),
-  ).map((row) => row.subject);
+  ).map((row) => String(row.subject));
 
 describe("the names providers use", () => {
   const claims = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims";
@@ -142,7 +142,12 @@ describe("the subject", () => {
       );
       expect(again.id).toBe(first.id);
       expect(await subjectsOf(first.id, other)).toEqual(["7"]);
-      for (const attributes of [{}, { employeeNumber: ["7", "8"] }, { employeeNumber: " " }]) {
+      const unclear: SamlPerson["attributes"][] = [
+        {},
+        { employeeNumber: ["7", "8"] },
+        { employeeNumber: " " },
+      ];
+      for (const attributes of unclear) {
         expect(await other.signIn(samlPerson("old@example.com", attributes))).toMatchObject({
           failed: "invalid-response",
           problem: "no-subject",

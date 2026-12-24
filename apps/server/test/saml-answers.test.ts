@@ -92,9 +92,9 @@ async function left() {
 }
 
 const subjects = async (): Promise<string[]> =>
-  rowsOf<{ subject: string }>(
+  rowsOf(
     await world.server.services.db.execute(sql`select subject from identities`),
-  ).map((row) => row.subject);
+  ).map((row) => String(row.subject));
 
 /** An assertion about someone else, as only a forger would write it. */
 const forgedSaid = (kit: Kit): Said => kit.said({ nameId: "administrator" });
@@ -501,6 +501,14 @@ describe("refuses an algorithm that is not on its list:", () => {
       }),
     ],
     [
+      "a transform given more than the prefixes it keeps",
+      "algorithm",
+      (kit) =>
+        kit
+          .genuine()
+          .replace("</ds:Transform></ds:Transforms>", "<a></a></ds:Transform></ds:Transforms>"),
+    ],
+    [
       "a transform that runs a program",
       "algorithm",
       withSigning({
@@ -617,6 +625,17 @@ describe("refuses a document it does not read:", () => {
         extended(kit, `<a ${Array.from({ length: 21_000 }, (_, n) => `a${n}=""`).join(" ")}/>`),
     ],
     [
+      "one of too many different names",
+      "too-large",
+      (kit) =>
+        extended(kit, Array.from({ length: 201 }, (_, n) => `<a${n}></a${n}>`).join("")),
+    ],
+    [
+      "one with an end that fits nothing",
+      "malformed",
+      (kit) => extended(kit, "<a></b></a>"),
+    ],
+    [
       "one with a character XML does not allow",
       "malformed",
       (kit) => kit.genuine().replace(">victim<", ">victim&#0;<"),
@@ -679,7 +698,7 @@ describe("reads what was signed, whole:", () => {
         .replace("admin@example.com.", "admin@example.com<!-- -->."),
     );
     expect(landing).toMatchObject({ failed: null, signedIn: true });
-    const rows = rowsOf<{ email: string }>(
+    const rows = rowsOf(
       await world.server.services.db.execute(
         sql`select u.email from users u join identities i on i.user_id = u.id where i.subject = 'commented-address'`,
       ),

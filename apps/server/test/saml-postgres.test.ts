@@ -70,7 +70,7 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
         "/",
         ...Array.from({ length: 3 }, () => expect.stringMatching(/failed=used/)),
       ]);
-      const [row] = rowsOf<{ sessions: number }>(
+      const [row] = rowsOf(
         await world.server.services.db.execute(sql`
           select count(*)::int as sessions from sessions s
           join identities i on i.user_id = s.user_id

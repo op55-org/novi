@@ -1,4 +1,5 @@
 import { type Certificate, CertificateError, certificatesOf } from "./certificates.ts";
+import type { XmlElement } from "./library.ts";
 import { HTTP_REDIRECT } from "./request.ts";
 import {
   attributeOf,
@@ -36,7 +37,7 @@ export const MAX_METADATA = 1024 * 1024;
 
 /** Reads what `text` says of the one provider in it. Throws a `MetadataError`. */
 export function readMetadata(text: string): Published {
-  let root: Element;
+  let root: XmlElement;
   try {
     root = parseXml(text.trim(), MAX_METADATA);
   } catch (error) {

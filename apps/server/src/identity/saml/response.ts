@@ -1,5 +1,6 @@
 import { SignInError } from "../providers.ts";
 import type { Certificate } from "./certificates.ts";
+import type { XmlElement } from "./library.ts";
 import { untrusted } from "./problems.ts";
 import { signaturesOf, verifiedText } from "./signature.ts";
 import {
@@ -105,7 +106,7 @@ function decode(encoded: string): string {
   }
 }
 
-function parsed(xml: string, maxLength: number): Element {
+function parsed(xml: string, maxLength: number): XmlElement {
   try {
     return parseXml(xml, maxLength);
   } catch (error) {
@@ -118,7 +119,7 @@ function parsed(xml: string, maxLength: number): Element {
  * Refuses a response for what stands around its assertion, and returns the
  * assertion as it came, to verify. Nothing here is believed yet.
  */
-function checkEnvelope(response: Element, expected: Expected): Element {
+function checkEnvelope(response: XmlElement, expected: Expected): XmlElement {
   if (!isNamed(response, SAMLP, "Response") || attributeOf(response, "Version") !== "2.0") {
     throw untrusted("malformed");
   }
@@ -162,7 +163,7 @@ function checkEnvelope(response: Element, expected: Expected): Element {
 }
 
 /** Refuses a response that says the sign-in did not go through. */
-function checkStatus(response: Element): void {
+function checkStatus(response: XmlElement): void {
   const status = onlyChild(response, SAMLP, "Status");
   const code = status ? onlyChild(status, SAMLP, "StatusCode") : null;
   const value = code ? attributeOf(code, "Value") : null;
@@ -179,7 +180,7 @@ function checkStatus(response: Element): void {
 }
 
 /** Checks the verified assertion against what is expected, and returns what it says. */
-function readAssertion(assertion: Element, expected: Expected): Assertion {
+function readAssertion(assertion: XmlElement, expected: Expected): Assertion {
   const id = attributeOf(assertion, "ID");
   if (!id || id.length > 1024 || attributeOf(assertion, "Version") !== "2.0") {
     throw untrusted("malformed");
@@ -209,7 +210,7 @@ const KNOWN_CONDITIONS = ["AudienceRestriction", "OneTimeUse", "ProxyRestriction
  * nothing; a condition Novi does not know leaves the assertion undecided,
  * which is a refusal (SAML core, 2.5.1.1).
  */
-function checkConditions(assertion: Element, expected: Expected): number {
+function checkConditions(assertion: XmlElement, expected: Expected): number {
   const conditions = onlyChild(assertion, SAML, "Conditions");
   if (!conditions) throw untrusted("audience");
   for (const condition of elementsIn(conditions)) {
@@ -218,7 +219,7 @@ function checkConditions(assertion: Element, expected: Expected): number {
     }
   }
   const restrictions = childrenOf(conditions, SAML, "AudienceRestriction");
-  const forNovi = (restriction: Element) =>
+  const forNovi = (restriction: XmlElement) =>
     childrenOf(restriction, SAML, "Audience").some((one) => uriOf(one) === expected.audience);
   if (restrictions.length === 0 || !restrictions.every(forNovi)) throw untrusted("audience");
   if (!isWithin(conditions, expected.at)) throw untrusted("time");
@@ -231,7 +232,7 @@ function checkConditions(assertion: Element, expected: Expected): number {
  * milliseconds: one of several could hold after the first has ended, and
  * the assertion must be remembered until none would.
  */
-function checkConfirmation(subject: Element, expected: Expected): number {
+function checkConfirmation(subject: XmlElement, expected: Expected): number {
   let refusal = untrusted("recipient");
   let holds = false;
   let end = 0;
@@ -258,7 +259,7 @@ function checkConfirmation(subject: Element, expected: Expected): number {
 }
 
 /** Whether `at` is within an element's `NotBefore` and `NotOnOrAfter`, give or take the allowance. */
-function isWithin(element: Element, at: Date): boolean {
+function isWithin(element: XmlElement, at: Date): boolean {
   const from = timeOf(element, "NotBefore");
   const to = timeOf(element, "NotOnOrAfter");
   return (
@@ -268,7 +269,7 @@ function isWithin(element: Element, at: Date): boolean {
 }
 
 /** That someone signed in, and when the provider's session ends, where it says so. */
-function readSignIn(assertion: Element, at: Date): Date | null {
+function readSignIn(assertion: XmlElement, at: Date): Date | null {
   const statements = childrenOf(assertion, SAML, "AuthnStatement");
   if (statements.length === 0) throw untrusted("no-sign-in");
   const ends = statements
@@ -280,7 +281,7 @@ function readSignIn(assertion: Element, at: Date): Date | null {
   return new Date(end);
 }
 
-function readNameId(subject: Element): Assertion["nameId"] {
+function readNameId(subject: XmlElement): Assertion["nameId"] {
   const element = onlyChild(subject, SAML, "NameID");
   const value = element ? textOf(element) : null;
   if (!element || value === null || value.trim() === "") return null;
@@ -288,7 +289,7 @@ function readNameId(subject: Element): Assertion["nameId"] {
 }
 
 /** Every attribute's values as text. A value made of elements is no text, and is left out. */
-function readAttributes(assertion: Element): Map<string, string[]> {
+function readAttributes(assertion: XmlElement): Map<string, string[]> {
   const out = new Map<string, string[]>();
   for (const statement of childrenOf(assertion, SAML, "AttributeStatement")) {
     if (childrenOf(statement, SAML, "EncryptedAttribute").length > 0) throw untrusted("encrypted");
@@ -305,12 +306,12 @@ function readAttributes(assertion: Element): Map<string, string[]> {
 }
 
 /** A name that is a URI, whose blanks at the ends are the document's layout. */
-const uriOf = (element: Element): string | null => textOf(element)?.trim() ?? null;
+const uriOf = (element: XmlElement): string | null => textOf(element)?.trim() ?? null;
 
 const INSTANT = /^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.(\d{1,3})\d*)?(Z|[+-]\d\d:\d\d)?$/;
 
 /** An instant in milliseconds, or null when the attribute is absent. One without a zone is in UTC. */
-function timeOf(element: Element, name: string): number | null {
+function timeOf(element: XmlElement, name: string): number | null {
   const text = attributeOf(element, name);
   if (text === null) return null;
   const match = INSTANT.exec(text.trim());
