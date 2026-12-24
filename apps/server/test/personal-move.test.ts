@@ -7,6 +7,7 @@ import {
   permissionRoutes,
   questionRoutes,
   searchRoutes,
+  userRoutes,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -219,6 +220,44 @@ describe("a collection that holds what its mover may not see", () => {
     const found = await world.analyst.ok(searchRoutes.search, { query: { q: "Zebra" } });
     expect(found.items).toEqual([]);
     await world.analyst.fails(collectionRoutes.get, { params: { id: inside.id } }, "not-found");
+  });
+
+  it("stays, once its owner is deactivated, with an administrator who can hand on what it holds", async () => {
+    const lena = await world.server.addUser(world.admin, {
+      email: "lena@example.com",
+      name: "Lena Leaver",
+      groupIds: [editors],
+    });
+    const { user } = await lena.me();
+    const kept = await lena.ok(questionRoutes.create, {
+      body: {
+        name: "Lena's numbers",
+        collectionId: user.personalCollectionId,
+        query: world.orders(),
+      },
+    });
+    const person = await world.admin.ok(userRoutes.get, { params: { id: user.id } });
+    await world.admin.ok(userRoutes.update, {
+      params: { id: user.id },
+      body: { revision: person.revision, active: false },
+    });
+
+    // Where her page's link leads, for the administrator and for a colleague.
+    const params = { id: person.personalCollectionId };
+    expect((await world.admin.ok(collectionRoutes.get, { params })).name).toBe(
+      "Lena Leaver's personal collection",
+    );
+    const held = await world.admin.ok(collectionRoutes.items, { params });
+    expect(held.items.map((item) => item.id)).toEqual([kept.id]);
+    await eve.fails(collectionRoutes.get, { params }, "not-found");
+
+    await world.admin.ok(questionRoutes.move, {
+      params: { id: kept.id },
+      body: { revision: kept.revision, collectionId: world.ids.shared },
+    });
+    expect((await eve.ok(questionRoutes.get, { params: { id: kept.id } })).name).toBe(
+      "Lena's numbers",
+    );
   });
 
   it("comes back from the trash only for someone who may edit all of it", async () => {

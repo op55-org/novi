@@ -77,6 +77,9 @@ export interface Person {
   lastWayIn?: boolean;
 }
 
+/** Whose personal collection is whose: each person's has an id of its own. */
+export const personalCollectionOf = (personId: string) => personId.replace("-8000-", "-9000-");
+
 interface Group {
   id: string;
   name: string;
@@ -125,6 +128,8 @@ export class FakePeopleNovi {
   settingsRevision = 0;
   /** One-time links made so far. */
   links = 0;
+  /** Whether the server lets the administrator open other people's personal collections. */
+  opensPersonal = true;
   /** Whether single sign-on is required: no invitations and no one-time links. */
   ssoRequired = false;
   /** What was done, newest first, as the audit log gives it. */
@@ -346,7 +351,7 @@ export class FakePeopleNovi {
         name: this.groups.get(groupId)?.name ?? "?",
         origins: this.originsOf(groupId, person.id),
       })),
-      personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
+      personalCollectionId: personalCollectionOf(person.id),
       createdAt: LAST_WEEK,
       lastSignInAt: person.lastSignInAt,
       canDeactivate: !lastAdmin,
@@ -443,7 +448,7 @@ export class FakePeopleNovi {
         email: person.email,
         name: person.name,
         attributes: {},
-        personalCollectionId: "01a24000-0000-7000-8000-00000000c001",
+        personalCollectionId: personalCollectionOf(person.id),
         lastSignInAt: null,
       },
       groups: [...this.groupIdsOf(ME_ID)].map((id) => ({
@@ -778,6 +783,28 @@ export class FakePeopleNovi {
       return ok({
         collections: tops.map((node) => this.withChildren(node)),
         canAddShared: this.collections.some((node) => node.canEdit && !node.personalOwnerId),
+      });
+    }
+    const personal = /^\/api\/v1\/collections\/([^/]+)(\/items)?$/.exec(path);
+    if (method === "GET" && personal?.[1]) {
+      const owner = [...this.people.values()].find(
+        (person) => personalCollectionOf(person.id) === personal[1],
+      );
+      // One a person may not see answers as one that does not exist.
+      if (!owner || (owner.id !== ME_ID && !this.opensPersonal))
+        return refuse(404, "not-found", "There is no such collection.");
+      if (personal[2]) return ok({ items: [], nextCursor: null });
+      return ok({
+        id: personal[1],
+        name: `${owner.name}'s personal collection`,
+        description: null,
+        parentId: null,
+        personalOwnerId: owner.id,
+        path: [],
+        archived: false,
+        revision: 1,
+        actions: { rename: false, edit: true, move: false, trash: false, restore: false },
+        audience: { kind: "personal" },
       });
     }
     const children = /^\/api\/v1\/collections\/([^/]+)\/children$/.exec(path);

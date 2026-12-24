@@ -2,6 +2,7 @@ import "./people.css";
 import {
   ADMIN_GROUP_ID,
   type AttributeValue,
+  collectionRoutes,
   type GroupDetail,
   isNoviError,
   type UserDetail,
@@ -11,7 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
-import { call, useMe } from "../../../api/index.ts";
+import { apiQuery, call, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
@@ -119,11 +120,18 @@ export function PersonPage() {
   );
 }
 
-/** The person's name, what is known of them, and their actions. */
+/**
+ * The person's name, what is known of them, the way to their personal
+ * collection for whoever the server lets open it (what someone who left
+ * had made is there), and their actions.
+ */
 function PersonHeader({ person }: { person: UserDetail }) {
   const actions = usePersonActions({ includeLink: false, people: [person] });
   const disconnect = useDisconnect(person);
   const status = statusOf(person);
+  const personal = useQuery(
+    apiQuery(collectionRoutes.get, { params: { id: person.personalCollectionId } }),
+  );
   const providers = person.identities.map((identity) => identity.providerName);
   const facts = [
     isAdministrator(person) ? t("Administrator") : null,
@@ -145,11 +153,18 @@ function PersonHeader({ person }: { person: UserDetail }) {
       <PageHeader
         title={person.name}
         description={
-          facts.length > 0 ? (
+          facts.length > 0 || personal.isSuccess ? (
             <span className="people-facts">
               {facts.map((fact) => (
                 <span key={fact}>{fact}</span>
               ))}
+              {personal.isSuccess ? (
+                <span>
+                  <Link to="/collection/$id" params={{ id: personal.data.id }}>
+                    {t("Personal collection")}
+                  </Link>
+                </span>
+              ) : null}
             </span>
           ) : undefined
         }

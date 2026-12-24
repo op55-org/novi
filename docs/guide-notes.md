@@ -391,6 +391,10 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Deactivating** someone stops them signing in and ends their sessions.
   What they made stays: questions, dashboards, collections. They can be
   reactivated.
+- **Personal collection**, under someone's name on their page, opens what
+  they kept to themselves, where the person looking may open it.
+  Administrators may, so what someone who left had made can be moved to a
+  collection others can open.
 - Nobody can deactivate themselves, and the last administrator who can
   sign in can be neither deactivated nor taken out of Administrators:
   Novi always keeps one. An administrator who has not accepted their

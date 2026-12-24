@@ -43,6 +43,9 @@
   |click=role=button[name="Done"]|expect-none=role=dialog
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=person-menu
   |click=role=menuitem[name="What can they do?"]|expect=role=table|shot=person-access
+# What someone made is one click from their page, whether or not they still sign in.
+/admin/people|click=role=link[name="Lena Kovač"]|expect=role=heading[name="Lena Kovač"]
+  |click=role=link[name="Personal collection"]|expect=role=heading[name="Lena Kovač's personal collection"]|shot=personal-collection
 # Oneself: no switch to stop being an administrator, and no Deactivate.
 /admin/people|click=role=link[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]|expect=role=heading[name="${NOVI_WALKTHROUGH_ADMIN_NAME}"]
   |click=role=button[name="More"]|expect=role=menuitem[name="What can they do?"]|shot=self
