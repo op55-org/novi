@@ -187,7 +187,8 @@ export class AccessChecker {
   readonly #services: CheckerServices;
   readonly #drafting: boolean;
   #contentGrants: Promise<ContentGrant[]> | undefined;
-  #everyContentGrant: Promise<ContentGrantIndex> | undefined;
+  /** Every group's content grants on each collection asked about so far, by its id. */
+  readonly #everyGrant = new Map<string, readonly ContentGrant[]>();
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
   readonly #nodes = new Map<string, CollectionNode>();
   /** The collection each dashboard met is in, by the dashboard's id. */
@@ -345,16 +346,29 @@ export class AccessChecker {
   }
 
   /**
-   * Every group's content grants, for saying who can open a collection:
-   * read once for a request and indexed by collection, so each collection
-   * shown reads only the grants on its own path.
+   * Every group's content grants on these collections, for saying who can
+   * open one: the grants on its path decide it, so no others are read, and
+   * each collection's are read once for a request.
    */
-  #loadEveryContentGrant(): Promise<ContentGrantIndex> {
-    this.#everyContentGrant ??= this.#services.db
-      .select()
-      .from(contentGrants)
-      .then((grants) => new ContentGrantIndex(grants));
-    return this.#everyContentGrant;
+  async #everyGrantOn(ids: readonly string[]): Promise<ContentGrantIndex> {
+    const missing = [...new Set(ids)].filter((id) => !this.#everyGrant.has(id));
+    if (missing.length > 0) {
+      const read = new Map<string, ContentGrant[]>(missing.map((id) => [id, []]));
+      for (const grant of await this.#services.db
+        .select()
+        .from(contentGrants)
+        .where(inIds(contentGrants.collectionId, missing))) {
+        read.get(grant.collectionId)?.push(grant);
+      }
+      for (const [id, grants] of read) this.#everyGrant.set(id, grants);
+    }
+    return new ContentGrantIndex(ids.flatMap((id) => this.#everyGrant.get(id) ?? []));
+  }
+
+  /** The ids on a collection's path, once its nodes are loaded; none for a personal one, which takes no grants. */
+  #sharedPath(id: string): string[] {
+    const path = pathOf(this.#nodes, id);
+    return path.at(-1)?.ownerId != null ? [] : path.map((node) => node.id);
   }
 
   /**
@@ -362,12 +376,14 @@ export class AccessChecker {
    * personal collection; otherwise every group `core`'s rules give `view`
    * there (`groupsThatCanSee`), said as everyone when Everyone is among
    * them. A collection whose path does not reach the top of its tree is
-   * open to administrators alone. It reads every group's grants once for
-   * the request, and then for each collection only those on its path.
+   * open to administrators alone. It reads the grants on their paths, once
+   * for the request, and for each collection only those on its own.
    */
   async collectionAudiences(ids: readonly string[]): Promise<Map<string, CollectionAudience>> {
     await this.#ensureNodes(ids);
-    const grants = await this.#loadEveryContentGrant();
+    const grants = await this.#everyGrantOn([
+      ...new Set(ids.flatMap((id) => this.#sharedPath(id))),
+    ]);
     const seeing = new Map<string, string[]>();
     const audiences = new Map<string, CollectionAudience>();
     for (const id of ids) {
@@ -723,7 +739,7 @@ export class AccessChecker {
     if (!isWholePath(path)) return { kind: "groups", groupIds: [] };
     if (path.at(-1)?.ownerId != null) return { kind: "personal" };
     const can = groupsThatCanSee(
-      await this.#loadEveryContentGrant(),
+      await this.#everyGrantOn(this.#sharedPath(id)),
       path.map((node) => node.id),
     );
     return can.includes(EVERYONE_GROUP_ID)

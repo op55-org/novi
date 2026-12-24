@@ -11,12 +11,13 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { namedReads } from "../src/db/question-reads.ts";
-import { questions, tables } from "../src/db/schema.ts";
+import { contentGrants, questions, tables } from "../src/db/schema.ts";
 import {
   type Counted,
   type CountedDatabase,
   openCountedDatabase,
 } from "./support/counted-database.ts";
+import { insertCollections } from "./support/rows.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -152,6 +153,35 @@ describe("what deciding many questions reads", () => {
     const many = await reading(made.slice(0, 24));
     expect(many.value.questions).toHaveLength(24);
     expect(many.statements).toBe(one.statements);
+  });
+});
+
+describe("who can open a collection", () => {
+  it("is said from the grants on its path, not from everyone's on every collection", async () => {
+    const db = world.server.services.db;
+    const others = Array.from({ length: 200 }, (_, index) => ({
+      id: newId(),
+      parentId: world.ids.finance,
+      personalOwnerId: null,
+      name: `Closed ${index}`,
+    }));
+    await insertCollections(db, others, world.server.clock.now());
+    await db.insert(contentGrants).values(
+      others.map(({ id }) => ({
+        groupId: world.ids.sales,
+        collectionId: id,
+        level: "none" as const,
+      })),
+    );
+    const opened = await counted.measure(() =>
+      world.admin.ok(collectionRoutes.get, { params: { id: world.ids.salesTeam } }),
+    );
+    expect(opened.value.audience).toMatchObject({
+      kind: "groups",
+      groups: [{ name: "Analysts" }, { name: "Sales" }],
+    });
+    // The root's two grants and its own two.
+    expect(opened.byTable.content_grants?.rows).toBe(4);
   });
 });
 
