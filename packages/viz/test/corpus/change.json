@@ -229,7 +229,7 @@
               "grid": true,
               "nice": true,
               "padding": { "px": 5.5 },
-              "title": "Last year → This year"
+              "title": "Last year to This year"
             },
             "y": {
               "domain": [
@@ -479,7 +479,7 @@
               "grid": true,
               "nice": true,
               "padding": { "px": 5.5 },
-              "title": "Last year → This year"
+              "title": "Last year to This year"
             },
             "y": {
               "domain": [
@@ -729,7 +729,7 @@
               "grid": true,
               "nice": true,
               "padding": { "px": 5.5 },
-              "title": "Last year → This year"
+              "title": "Last year to This year"
             },
             "y": {
               "domain": [
@@ -979,7 +979,7 @@
               "grid": true,
               "nice": true,
               "padding": { "px": 5.5 },
-              "title": "Last year → This year"
+              "title": "Last year to This year"
             },
             "y": {
               "domain": [
@@ -1229,7 +1229,7 @@
               "grid": true,
               "nice": true,
               "padding": { "px": 5.5 },
-              "title": "Last year → This year"
+              "title": "Last year to This year"
             },
             "y": {
               "domain": [
@@ -1479,7 +1479,7 @@
               "grid": true,
               "nice": true,
               "padding": { "px": 5.5 },
-              "title": "Last year → This year"
+              "title": "Last year to This year"
             },
             "y": {
               "domain": [

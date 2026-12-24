@@ -5236,7 +5236,7 @@ far.
 | Left out | A row with no number, or with no value of the two, and a name's row with no other to compare with: each counted. |
 | Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot. An arrow points the way its color says, so there is no legend. |
 | The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
-| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 → 2026"), on a phone too. |
+| The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 to 2026"), on a phone too, in words an emailed picture's fonts can write. |
 | Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
 | A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
 

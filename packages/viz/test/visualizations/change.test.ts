@@ -134,11 +134,7 @@ describe("the numbers the arrows go between", () => {
       number("sales_now", "Sales now"),
       number("sales_before", "Sales before"),
     );
-    expect(settings).toMatchObject({
-      from: "sales_before",
-      to: "sales_now",
-      xTitle: "Sales before → Sales now",
-    });
+    expect(settings).toMatchObject({ from: "sales_before", to: "sales_now" });
   });
 
   it("are else the first two of one kind", async () => {
@@ -229,10 +225,10 @@ describe("the arrows", () => {
   });
 
   it("are named with what the axis goes from and to, but on a small card", async () => {
-    expect((await seen(result())).svg).toContain("Before → After");
+    expect((await seen(result())).svg).toContain("Before to After");
     expect((await seen(result(), { xTitle: "Orders a day" })).svg).toContain("Orders a day");
     const { svg } = await seen(result(), {}, { width: 240, height: 160 });
-    expect(svg).not.toContain("Before → After");
+    expect(svg).not.toContain("Before to After");
   });
 });
 
@@ -390,20 +386,20 @@ describe("one number split by two values", () => {
     const { changes, svg } = await seen(twoYears());
     expect(Object.fromEntries(changes)).toEqual({ A: "+15", B: "-22" });
     expect(svg).toContain("A, 2025: 10, 2026: 25, Change: +15");
-    expect(await titled(twoYears())).toMatchObject({ title: "Revenue: 2025 → 2026" });
+    expect(await titled(twoYears())).toMatchObject({ title: "Revenue: 2025 to 2026" });
   });
 
   it("goes the other way where a person swaps them", async () => {
     const { changes } = await seen(twoYears(), { swap: true });
     expect(Object.fromEntries(changes)).toEqual({ A: "-15", B: "+22" });
     expect(await titled(twoYears(), { swap: true })).toMatchObject({
-      title: "Revenue: 2026 → 2025",
+      title: "Revenue: 2026 to 2025",
     });
   });
 
   it("names both ends on a phone, and as a person writes them", async () => {
     const phone = await seen(twoYears(), {}, { width: 358, height: 300 });
-    expect(phone.svg).toContain("Revenue: 2025 → 2026");
+    expect(phone.svg).toContain("Revenue: 2025 to 2026");
     expect(await titled(twoYears(), { xTitle: "In a year" })).toMatchObject({ title: "In a year" });
     expect(await titled(twoYears(), { xTitle: "" })).not.toHaveProperty("title");
   });

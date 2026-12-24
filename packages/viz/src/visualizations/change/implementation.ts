@@ -27,7 +27,6 @@ import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
-  columnTitle,
   readCommon,
   SettingsReader,
   titleSection,
@@ -60,7 +59,7 @@ export interface ChangeSettings extends CommonSettings {
   /** Colors of arrows that rise and that fall; null for the theme's. */
   increase: string | null;
   decrease: string | null;
-  /** Null for the two ends' own names, where they are values the drawing reads. */
+  /** Null for the two ends' own names, which the drawing reads. */
   xTitle: string | null;
 }
 
@@ -146,7 +145,12 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
           { kind: "color", key: "decrease", label: "Decrease" },
         ],
       },
-      { title: "Axes", controls: [{ kind: "text", key: "xTitle", label: "X axis title" }] },
+      {
+        title: "Axes",
+        controls: [
+          { kind: "text", key: "xTitle", label: "X axis title", placeholder: "Automatic" },
+        ],
+      },
       titleSection(),
       columnsSection(),
     ],
@@ -188,9 +192,6 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       (column) => paired && isDimension(column),
       (free) => (paired ? first([pair?.split, ...groupings.toReversed()], free) : null),
     );
-    const title = (column: string | null) => columnTitle(columns, common.columns, column);
-    // Which end is which, as the arrows point. Values are read where they are drawn.
-    const between = from === null || to === null ? "" : `${title(from)} → ${title(to)}`;
     return {
       settings: {
         ...common,
@@ -203,7 +204,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         sort: reader.choice("sort", ["data", "descending", "ascending"] as const, "data"),
         increase: reader.color("increase"),
         decrease: reader.color("decrease"),
-        xTitle: paired && !reader.has("xTitle") ? null : reader.text("xTitle", between),
+        xTitle: reader.has("xTitle") ? reader.text("xTitle", "") : null,
       },
       issues: reader.issues,
     };
@@ -466,8 +467,10 @@ function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named:
     measure: to,
     measures: [from, to],
     digits: carriedAsDigits(from) || carriedAsDigits(to),
-    // The settings name them, as they name every column.
-    title: "",
+    title: wordsOf(input.context)("{before} to {after}", {
+      before: labelOf(input.fields, from),
+      after: labelOf(input.fields, to),
+    }),
     pairs: false,
   };
 }
@@ -553,7 +556,14 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
     measure: value,
     measures: [value],
     digits: carriedAsDigits(value),
-    title: found.length === 0 ? measured : `${measured}: ${first} → ${last}`,
+    title:
+      found.length === 0
+        ? measured
+        : wordsOf(context)("{measure}: {before} to {after}", {
+            measure: measured,
+            before: first,
+            after: last,
+          }),
     pairs: true,
   };
 }
