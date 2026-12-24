@@ -37,7 +37,7 @@ import type {
   SqlParam,
   StopOutcome,
 } from "../../types.ts";
-import { Api, hostOf } from "./api.ts";
+import { Api, closed, hostOf } from "./api.ts";
 import { type CatalogRow, listTables, quotedName } from "./catalog.ts";
 import { Result } from "./result.ts";
 import { readPrivateKey, Tokens } from "./sign-in.ts";
@@ -324,6 +324,12 @@ class SnowflakeConnection implements Connection {
     );
   }
 
+  /** Maps a failure to a `NoviError`; what failed as this was closed says that. */
+  #translate = (error: unknown, statement?: string): unknown =>
+    this.#closed && !(error instanceof NoviError)
+      ? closed()
+      : this.#api.translate(error, statement);
+
   #submission(
     text: string,
     params: readonly SqlParam[],
@@ -355,7 +361,7 @@ class SnowflakeConnection implements Connection {
     options: { signal?: AbortSignal | undefined; limitMs?: number } = {},
   ): Promise<CatalogRow[]> {
     checkSession(this.#context.session);
-    if (this.#closed) throw unavailable("This connection to Snowflake was closed.");
+    if (this.#closed) throw closed();
     const limitMs = options.limitMs ?? OWN_LIMIT_MS;
     const control = new RunControl({
       runId: "own",
@@ -380,7 +386,7 @@ class SnowflakeConnection implements Connection {
           "Snowflake did not answer in time. Try again: a warehouse that was suspended may take a moment to start.",
         );
       }
-      throw control.settle(this.#api.translate(error, text));
+      throw control.settle(this.#translate(error, text));
     } finally {
       control.dispose();
       if (!read) void statement.stop();
@@ -456,7 +462,7 @@ class SnowflakeConnection implements Connection {
       );
     } catch (error) {
       control.dispose();
-      throw control.settle(this.#api.translate(error));
+      throw control.settle(this.#translate(error));
     }
     const statement = new Statement(
       this.#api,
@@ -490,7 +496,7 @@ class SnowflakeConnection implements Connection {
     } catch (error) {
       control.dispose();
       this.#release(lease, false);
-      throw control.settle(this.#api.translate(error, text));
+      throw control.settle(this.#translate(error, text));
     }
     let end: RunEnd | null = null;
     const source: BatchSource = {
@@ -532,7 +538,7 @@ class SnowflakeConnection implements Connection {
               "query-failed",
               `${error.message} Convert the column to text in the query.`,
             )
-          : this.#api.translate(error, text),
+          : this.#translate(error, text),
     };
     return {
       columns,

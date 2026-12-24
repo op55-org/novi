@@ -587,10 +587,9 @@ describe("a statement sent to Snowflake", () => {
       ["SELECT 1; SELECT 2", /one statement at a time/],
       ["SELECT 1 // it\n FROM t", /Write a comment with --/],
       ["SELECT $a$ ; DROP TABLE t; $a$", /no strings between/],
-      ["SELECT 'it\\' ; DROP TABLE t; --'", /./],
       ["", /no statement/],
     ];
-    for (const [text, message] of cases.filter(([text]) => !text.includes("\\'"))) {
+    for (const [text, message] of cases) {
       const error = await failure(run(connection, text));
       expect({ text, code: error.code }).toEqual({ text, code: "invalid-query" });
       expect(error.message).toMatch(message);
@@ -791,8 +790,7 @@ describe("stopping a statement at Snowflake", () => {
   });
 
   it("is confirmed where the statement had ended by itself", async () => {
-    let service: StandIn;
-    const started = await standIn({
+    const service: StandIn = await standIn({
       script: () => NUMBERS(1, { runsFor: 60_000 }),
       fault: (arrived) => {
         const [held] = service.statements;
@@ -801,7 +799,6 @@ describe("stopping a statement at Snowflake", () => {
         return undefined;
       },
     });
-    service = started;
     const { sent } = await stopped(await connect(service), () =>
       until(() => service.statements.length === 1),
     );
@@ -847,7 +844,10 @@ describe("stopping a statement at Snowflake", () => {
     await until(() => service.statements.length === 1);
     await connection.close();
     expect(service.statements[0]?.state).toBe("cancelled");
-    expect((await work).code).toBe("datasource-unavailable");
+    expect(await work).toMatchObject({
+      code: "datasource-unavailable",
+      message: "This connection to Snowflake was closed.",
+    });
     expect((await failure(connection.test())).code).toBe("datasource-unavailable");
     await until(() => service.connections() === 0);
   });
@@ -911,6 +911,13 @@ describe("what Snowflake refuses", () => {
       "Statement reached its statement or warehouse timeout of 30 second(s) and was canceled.",
       "query-timeout",
       /took longer than allowed/,
+    ],
+    [
+      "100039",
+      "22003",
+      "Numeric value '100000000000000000000000000000000000000' is out of range",
+      "query-failed",
+      /past the largest the database holds/,
     ],
     ["100051", "22012", "Division by zero", "query-failed", /could not run this query/],
   ])("%s is said in words of Novi's own", async (code, sqlState, message, as, words) => {
@@ -991,10 +998,10 @@ describe("what Snowflake refuses", () => {
 
 describe("reaching Snowflake", () => {
   it("goes to the account's own host, and to a private one when told", async () => {
-    const asked: [string, number][] = [];
+    const asked = new Set<string>();
     const given = context({
       lookup: async (host) => {
-        asked.push([host, 443]);
+        asked.add(host);
         return [{ address: "169.254.169.254", family: 4 }];
       },
     });
@@ -1007,7 +1014,7 @@ describe("reaching Snowflake", () => {
     expect((await at({})).code).toBe("forbidden");
     await at({ account: "XY12345.us-east-2.aws" });
     await at({ host: "myorg-myaccount.privatelink.snowflakecomputing.com" });
-    expect(new Set(asked.map(([host]) => host))).toEqual(
+    expect(asked).toEqual(
       new Set([
         // The name in the address has no underscore, which a certificate could not cover.
         "myorg-my-account.snowflakecomputing.com",

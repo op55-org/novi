@@ -91,6 +91,10 @@ export interface Named {
   secrets: readonly (string | undefined)[];
 }
 
+/** As the dialects say it (`numberOverflow` in `@novi/sql`). */
+const NUMBER_OVERFLOW =
+  "A number this question computes is past the largest the database holds. Leave out the largest values, or compute with smaller ones.";
+
 /** Why Snowflake refused the sign-in, by its code. */
 function signInRefused(code: string | null, about: Named): string | undefined {
   switch (code) {
@@ -126,6 +130,7 @@ function placeOf(message: string, statement: string): DatabasePosition | undefin
 
 /** What went wrong with a statement, told by Snowflake's code or, where that is not documented, its words. */
 type Trouble =
+  | "overflow"
   | "cancelled"
   | "timeout"
   | "no-warehouse"
@@ -134,6 +139,11 @@ type Trouble =
   | "not-allowed"
   | "several";
 const TROUBLES: readonly { trouble: Trouble; codes: readonly string[]; words: RegExp }[] = [
+  {
+    trouble: "overflow",
+    codes: ["100039"],
+    words: /^Numeric value .* is out of range|\bnumeric overflow\b/i,
+  },
   { trouble: "cancelled", codes: ["000604"], words: /^SQL execution cancell?ed\b/i },
   { trouble: "timeout", codes: ["000630"], words: /reached its (statement|warehouse) timeout/i },
   { trouble: "no-warehouse", codes: ["000606"], words: /\bNo active warehouse selected\b/i },
@@ -161,7 +171,10 @@ export function serverFailure(answer: Status, about: Named, statement = ""): Nov
   const signIn = signInRefused(answer.code, about);
   if (signIn !== undefined) return down(signIn);
   const role = about.role === undefined ? "the user's default role" : `the role ${about.role}`;
-  switch (troubleOf(answer)) {
+  // Its SQLSTATE says a number is past its type's range, whatever the code.
+  switch (answer.sqlState === "22003" ? "overflow" : troubleOf(answer)) {
+    case "overflow":
+      return failed(NUMBER_OVERFLOW);
     case "cancelled":
       return new NoviError(
         "query-cancelled",

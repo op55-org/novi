@@ -1243,7 +1243,9 @@ covers. What most often needs care:
   in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
   whether a backslash escapes in them), dollar quoting, its own
   placeholders, comments (`--` and whether it needs a space after it, `#`,
-  nested `/* */`, and comments the server runs, `/*! … */`), and what its
+  nested `/* */`, and comments the server runs, `/*! … */`), how it reads
+  a name without quotes (`identifierCase`: as written, in small letters,
+  in capitals, or in any case), and what its
   text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
   plain data, one declaration for each language, read by everything that
   reads the language's text: the template reader of `@novi/query`, which
@@ -1392,13 +1394,14 @@ hash join instead of a lookup by an ordinary index.
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
+| Snowflake | Whole numbers, identical decimals, text without a collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys, and no text column with a collation. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
 let ordinary equality serve the index alongside the byte comparison.
 
 Only like 64-bit doubles on PostgreSQL, DuckDB, SQLite and ClickHouse
 qualify as floating keys. The field must be finite. A day against a date and time, mixed numeric and floating types, and JSON are excluded.
-MySQL and Redshift declarations need verification against those servers.
+MySQL, Redshift, and Snowflake declarations need verification against those servers.
 
 Give the engine independent expectations in its test descriptor. The
 shared `packages/sql/test/keys.test.ts` makes two tables and tries the
@@ -1605,6 +1608,29 @@ What InfluxDB taught, beside the others' answers:
 | Where are keys and estimates? | `information_schema`; files in `system.parquet_files`, partitioned by time and sorted by tags | Partition key `time`, sort key the tags and `time`; row estimates from the files |
 | How does a deleted table look? | Listed as `name-YYYYMMDDTHHMMSS` until removed, which a table may be named too; marked `deleted` in `_internal`'s `system.tables` | Left out by the catalog's mark, never by its name; listed where the token may not read `_internal` |
 
+What Snowflake taught, from its documentation alone, beside the others'
+answers:
+
+| Ask | Snowflake | Novi |
+| --- | --- | --- |
+| Which interface can a service speak without a client library? | The SQL API: JSON over HTTPS, one host for statements and rows. It sets only a dozen session parameters | The SQL API; the dialect relies on `timezone` alone |
+| Can a statement be stopped before it answered? | By its handle, which the API gives once a statement is submitted to run on its own | `async=true` always, then asked after with growing waits and no connection held |
+| What if the request that submits it is lost? | A `requestId` sent again with `retry=true` does not run it twice | One id a statement, sent again a few times |
+| Does refusing to cancel mean it still runs? | No: a statement that ended is refused as one that is not there | Its status is asked for, and decides |
+| How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner that keeps one row at a time (`answer.ts`); the rows announced are held to the rows read |
+| What does a name without quotes mean? | The name in capitals | `identifierCase: "upper"`, so completion and `{{table}}` write quotes where a name needs them |
+| Are names compared alike everywhere? | The API's `role`, `warehouse`, and `database` are case-sensitive, where `USE` is not | The form lists them; the connection test says how they are written |
+| Can a setting change what quotes mean? | `QUOTED_IDENTIFIERS_IGNORE_CASE` | Seen in the connection test by a column's own name, and refused |
+| Do strings end where others' do? | A backslash escapes; `$$…$$` has no tag, so `$a$ … $a$` is no string | Declared; a tagged dollar quote and `//` are refused, since Novi and Snowflake could read them differently |
+| Can one statement hold another that writes? | `->>` pipes one into the next; `WITH … AS PROCEDURE … CALL` | Both refused |
+| What do products of decimals keep? | At most 12 places, or the larger operand's, rounded | Computed as `DECFLOAT` where they would lose any |
+| Do session parameters change functions? | `WEEK_START` changes `DATE_TRUNC('week')` and `DAYOFWEEK`; `TIMESTAMP_TYPE_MAPPING` changes what `TIMESTAMP` is | ISO days; full type names |
+| Which `CONVERT_TIMEZONE`? | Two arguments give a `TIMESTAMP_TZ`; three convert readings, undocumented at a clock change | Three arguments, from UTC only |
+| Does a collation change answers? | A column may have one, and many text functions then refuse it | Read through `COLLATE(column, '')`; the driver names it in the type |
+| Are keys enforced? | In hybrid tables only | `primaryKey` there, `declaredPrimaryKey` elsewhere |
+| Does listing tables cost anything? | `INFORMATION_SCHEMA` needs a running warehouse and refuses unselective queries; `SHOW` needs none, and stops at 10,000 rows without a word | Views by schema and page; `SHOW` for keys, left out where it may have stopped; the cost documented |
+| What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |
+
 An engine whose SQL cannot write (InfluxDB's query API) loads the tests'
 tables another way: its test engine gives `append`, and suites that load
 a table with `INSERT` give it the rows instead. An engine whose tables
@@ -1620,7 +1646,9 @@ the Redshift functions PostgreSQL lacks, each linked to the documentation
 of the one it imitates, and a rewrite of the syntax PostgreSQL cannot
 parse (`packages/sql/test/redshift-stand-ins.ts`). Its descriptor
 (`engines/redshift.ts`) marks its engine `standIn`, so suites that measure a planner leave it
-out, and it runs on a real cluster when a URL is given. What only the real
+out, and it runs on a real cluster when a URL is given. Snowflake's run
+on DuckDB the same way (`engines/snowflake-stand-ins.ts`), or on an
+account. What only the real
 engine can show goes in the dialect's list of assumptions.
 
 ### The tests' descriptors
@@ -1713,6 +1741,13 @@ Without one of these, its tests are skipped with a message saying so. MySQL runs
 Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
+Snowflake runs on an account named by `NOVI_TEST_SNOWFLAKE_URL`
+([Connecting Snowflake](running.md#snowflake)), and otherwise on DuckDB
+with stand-ins. Its conformance suite runs on a stand-in for its SQL API
+(`packages/connectors/test/support/snowflake-standin.ts`), which checks
+each request as the service's reference says and answers from a script,
+on a thread of its own: the suite measures what the driver's thread
+holds.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
@@ -1739,6 +1774,7 @@ export NOVI_TEST_MARIADB=/path/to/mariadb          # optional: MariaDB's, from a
 export NOVI_TEST_INFLUXDB=/path/to/influxdb3       # optional: InfluxDB's, from its release archive
 export NOVI_TEST_MYSQL_URL=mysql://…               # optional: MySQL's, on a server
 export NOVI_TEST_REDSHIFT_URL=postgres://…         # optional: Redshift's, on a cluster
+export NOVI_TEST_SNOWFLAKE_URL=snowflake://…       # optional: Snowflake's, on an account
 pnpm --filter @novi/connectors test                # the drivers
 pnpm --filter @novi/sql test                       # the dialects, on every engine
 pnpm --filter @novi/connectors exec vitest run test/clickhouse.test.ts   # one driver
@@ -1747,7 +1783,7 @@ pnpm --filter @novi/server exec vitest run test/engines.test.ts          # regis
 
 An engine that cannot run here is checked as SQL text, through the code
 it shares with one that runs (MySQL, through MariaDB's), or on stand-ins
-(Redshift), and says so in its status until it runs against a server.
+(Redshift, Snowflake), and says so in its status until it runs against a server.
 
 ### The engines' example
 

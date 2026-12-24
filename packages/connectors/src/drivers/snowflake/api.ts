@@ -71,7 +71,8 @@ export interface Sent {
 const aborted = (): Error =>
   Object.assign(new Error("The request was aborted."), { name: "AbortError" });
 
-const closed = (): NoviError => unavailable("This connection to Snowflake was closed.");
+/** The error of what is asked of a connection after it was closed. */
+export const closed = (): NoviError => unavailable("This connection to Snowflake was closed.");
 
 export class Api {
   readonly #options: ApiOptions;
