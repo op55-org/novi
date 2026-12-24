@@ -89,6 +89,8 @@ async function editing(api: FakeDashboardApi) {
   const user = userEvent.setup();
   await user.click(screen.getByRole("button", { name: "Edit" }));
   await screen.findByRole("button", { name: "Save" });
+  // The editor's grid is loaded when editing starts, and draws the cards anew.
+  await waitFor(() => expect(document.querySelector(".react-grid-layout")).not.toBeNull());
   return { app, user };
 }
 

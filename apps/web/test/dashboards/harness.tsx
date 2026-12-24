@@ -26,6 +26,7 @@ import {
   parameterValuesSchema,
   type Query,
   type Question,
+  querySchema,
   type ResultColumn,
   type ResultSet,
   type RunEvent,
@@ -1430,10 +1431,11 @@ export class FakeDashboardApi {
         );
       }
       // A query it makes or changes is one the person composed; one as it is stored is not.
-      const composed =
-        !stored || JSON.stringify(stored.query) !== JSON.stringify(input.query)
-          ? this.composedRefused(input.query)
-          : null;
+      // The server reads what it stores by its schema, as it reads what is sent.
+      const sameQuery =
+        stored !== undefined &&
+        JSON.stringify(querySchema.parse(stored.query)) === JSON.stringify(input.query);
+      const composed = sameQuery ? null : this.composedRefused(input.query);
       if (!stored) {
         // One that was read and is not there is not found: it cannot be made again under its id.
         if (input.revision !== undefined) return answerOf(unseen("question"));
@@ -1445,7 +1447,7 @@ export class FakeDashboardApi {
         !stored.archived &&
         stored.name === input.name &&
         stored.description === input.description &&
-        JSON.stringify(stored.query) === JSON.stringify(input.query) &&
+        sameQuery &&
         JSON.stringify(stored.visualization) === JSON.stringify(input.visualization);
       if (same) continue;
       if (composed) return answerOf(composed);
