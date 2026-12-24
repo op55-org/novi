@@ -25,7 +25,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, dashboardCards, questions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
-import { runError, runEvents } from "./support/sample-world.ts";
+import { runError, runEvents, runResult } from "./support/sample-world.ts";
 import { changePerson, makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -313,17 +313,17 @@ describe("a copy holds what its copier may see", () => {
     const { admin } = world;
     const { dashboard: copy } = await copyBy("sam");
     const question = (await stored(copy.id)).find((row) => row.name === "Orders here");
-    const rowsOf = async (client: TestClient) => {
-      const events = await runEvents(client, runRoutes.question, {
-        params: { id: question?.id ?? "" },
-        body: {},
-      });
-      const result = events.find((event) => event.type === "result");
-      return result?.type === "result" ? result.result.data.length : events;
+    /** The ids of the orders the copy's question answers them. */
+    const orders = async (client: TestClient) => {
+      const params = { id: question?.id ?? "" };
+      const { columns, data } = await runResult(client, runRoutes.question, { params, body: {} });
+      const ids = data[columns.findIndex((column) => column.name === "id")];
+      return Array.isArray(ids) ? [...ids].sort() : ids;
     };
-    expect(await rowsOf(copiers.sam)).toBe(2);
-    expect(await rowsOf(pat)).toBe(4);
-    expect(await rowsOf(admin)).toBe(4);
+    // Two of the four are of the copier's region.
+    expect(await orders(copiers.sam)).toEqual([1, 3]);
+    expect(await orders(pat)).toEqual([1, 2, 3, 4]);
+    expect(await orders(admin)).toEqual([1, 2, 3, 4]);
   });
 
   it("tells its copier nothing of what was left out but how many", async () => {
