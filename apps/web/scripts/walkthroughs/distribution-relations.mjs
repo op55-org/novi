@@ -76,7 +76,7 @@ const TYPES = [
     question: "Customers by country and city",
     table: "customers",
     stage: { breakouts: [by("country"), by("city")], aggregations: [count] },
-    drawn: /Total \(x 0/,
+    drawn: /Count by Country, the 10 largest: United States [\d,]+/,
     setting: { label: "Order", option: "Largest first" },
     changed: /Total \(x 0[^)]*\), United States \(/,
     hovered: /Count: [\d,]+/,
@@ -153,10 +153,9 @@ async function shot(page, name) {
     await document.fonts.ready;
     await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   });
-  assert.ok(
-    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
-    `${name} is wider than the window`,
-  );
+  // Against the screen's width: a phone's window grows to hold a page wider than it.
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+  assert.ok(wide <= page.viewportSize().width, `${name} is ${wide} pixels wide`);
   await page.screenshot({ path: join(out, `${name}.png`), animations: "disabled" });
 }
 
@@ -184,6 +183,7 @@ const tooltip = (figure) =>
   figure.evaluate((node) =>
     [...node.querySelectorAll("[aria-hidden=true]")]
       .filter((each) => each instanceof HTMLElement && each.offsetWidth > 0)
+      // biome-ignore lint/performance/useDomNodeTextContent: the lines as they are shown, apart.
       .map((each) => each.innerText)
       .join("\n")
       .trim(),
@@ -221,12 +221,16 @@ const said = (figure) =>
       .trim(),
   );
 
-/** Steps through a drawing's items: each step says another, and `i` reads the place. */
+/**
+ * Steps through a drawing's items, along what it reads first and then down
+ * to the next: some step says another item, and `i` reads the place.
+ */
 async function step(figure, what) {
   const { keyboard } = figure.page();
   await figure.focus();
   const heard = [];
-  for (const key of ["ArrowRight", "ArrowRight", "ArrowRight", "i"]) {
+  const steps = ["ArrowRight", "ArrowRight", "ArrowDown", "ArrowDown"];
+  for (const key of [...steps, "i"]) {
     await keyboard.press(key);
     await figure.page().waitForTimeout(150);
     heard.push(await said(figure));
@@ -236,7 +240,10 @@ async function step(figure, what) {
     heard.every((text) => /\d/.test(text)),
     `${what} says no amount at some step: ${heard.join(" | ")}`,
   );
-  assert.ok(new Set(heard).size > 1, `${what} says the same at every step: ${heard[0]}`);
+  assert.ok(
+    new Set(heard.slice(0, steps.length)).size > 1,
+    `${what} says the same at every step: ${heard[0]}`,
+  );
   await keyboard.press("Escape");
 }
 
@@ -281,7 +288,7 @@ async function onQuestion(page, type, id) {
   await picker.waitFor();
   await page.locator(".viz-grid, .viz-chart").first().waitFor();
   assert.match(
-    (await picker.getAttribute("aria-label")) ?? (await picker.innerText()),
+    (await picker.getAttribute("aria-label")) ?? (await picker.textContent()),
     type.automatic ? new RegExp(type.name) : /./,
     `${type.name} should be drawn automatically`,
   );
