@@ -217,7 +217,7 @@ export const questionRoutes = {
       }),
     response: questionSchema,
     summary:
-      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another question refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing.",
+      "Saves a new question in a collection. Needs `edit` there and `query` on the data it reads (`native` for SQL). A question that belongs to a dashboard is made by the dashboard's save; one given `dashboardId` is refused, and so is a query built on one that belongs to a dashboard. With `draftId`, finishes the person's own draft of that id, if it is still open; one another save finished already as another question refuses the save with `conflict` (`details.draftSaved`, and `details.savedAs` where the person may see it); any other id changes nothing.",
   }),
   get: defineRoute({
     method: "GET",

@@ -5303,6 +5303,14 @@ too, for scheduled reports, and titles a chart's items the same way.
   as a question that does not exist. Whose a card, a tab, or an own
   question is, is part of its write: a save that meets an id another
   dashboard holds writes nothing and answers `conflict`.
+  **Only questions of the same dashboard are built on it.** A save of any
+  other query that names it is refused (a question in a collection, another
+  dashboard's own, an agent's draft, an earlier version restored;
+  `requireOwnSources` in `content/questions.ts`), and says to build on a
+  question in a collection: nobody on the dashboard could see what depends
+  on it. To someone who may not see the dashboard it is not there, as in
+  any query. A stored query that names one all the same is read and run as
+  it is, and so is one nobody saves.
   It exists through its dashboard alone: search, recent
   items, a collection's items, and the trash never list it; it is opened,
   run, and downloaded by id by whoever may see the dashboard, with their

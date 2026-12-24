@@ -1474,7 +1474,9 @@ export class FakeDashboardApi {
       const sameQuery =
         stored !== undefined &&
         JSON.stringify(querySchema.parse(stored.query)) === JSON.stringify(input.query);
-      const composed = sameQuery ? null : this.composedRefused(input.query);
+      const composed = sameQuery
+        ? null
+        : (this.composedRefused(input.query) ?? this.builtElsewhere(input.query, creatingIn));
       if (!stored) {
         // One that was read and is not there is not found: it cannot be made again under its id.
         if (input.revision !== undefined) return answerOf(unseen("question"));
@@ -1541,6 +1543,21 @@ export class FakeDashboardApi {
       revision: creatingIn ? 1 : this.board.revision + 1,
     };
     return this.answered();
+  }
+
+  /** Why a question the dashboard's save brings may not be built on another dashboard's. */
+  private builtElsewhere(query: Query, creatingIn: string | undefined): NoviError | null {
+    for (const each of requiredMetadata(query).questions) {
+      const source = this.questions.get(each);
+      const from = source?.dashboardId ?? null;
+      if (!source || from === null || (!creatingIn && from === DASHBOARD_ID)) continue;
+      return new NoviError(
+        "invalid-request",
+        `“${source.name}” belongs to a dashboard, and only that dashboard's own questions can be built on it. Build on a question saved in a collection instead.`,
+        { details: { questionId: source.id } },
+      );
+    }
+    return null;
   }
 
   /**

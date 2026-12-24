@@ -14,6 +14,7 @@ import {
   type QuestionDependents,
   type Visualization,
 } from "@novi/core";
+import { requiredMetadata } from "@novi/query";
 import { eq, sql } from "drizzle-orm";
 import {
   actionsOf,
@@ -41,6 +42,7 @@ import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { columnsAfterEdit } from "../pipeline/native-names.ts";
+import type { SourceGraph } from "../pipeline/sources.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
 import { requireWritableCollection } from "./collections.ts";
@@ -285,6 +287,56 @@ export async function authorizeQueryChange(
   return authorizeQuery(services, checker, query, questionId);
 }
 
+/** The question a query is saved as. */
+interface SavedAs {
+  /** Its id, once there is one: the query may not read it, directly or not. */
+  id?: string | undefined;
+  /** The dashboard whose own save brings it; null for a question in a collection. */
+  dashboardId: string | null;
+  /** The query it is stored with; undefined for one being made. */
+  stored?: Query | undefined;
+}
+
+/**
+ * Refuses a query being saved that names a question that belongs to a
+ * dashboard as what it is built on, from anywhere but that dashboard's own
+ * save. Nobody there could see the tie: taking the question's card off
+ * would break something elsewhere without a word, and what is elsewhere
+ * would keep it from being deleted.
+ *
+ * `graph` is the query authorized for its saver, so what is named here is a
+ * question they may see. A query saved as it is stored keeps what it names.
+ */
+export function requireOwnSources(query: Query, graph: SourceGraph, as: SavedAs): void {
+  if (as.stored !== undefined && sameJson(as.stored, query)) return;
+  for (const id of requiredMetadata(query).questions) {
+    const source = graph.questions.get(id)?.row;
+    if (!source || source.dashboardId === null || source.dashboardId === as.dashboardId) continue;
+    throw new NoviError(
+      "invalid-request",
+      `“${source.name}” belongs to a dashboard, and only that dashboard's own questions can be built on it. Build on a question saved in a collection instead.`,
+      { details: { questionId: source.id } },
+    );
+  }
+}
+
+/**
+ * Refuses a query the subject may not save as `as`: one they may not build
+ * or change (`authorizeQueryChange`), or that is built on another
+ * dashboard's question. Every save of a query asks this. Returns what
+ * `authorizeQueryChange` does.
+ */
+export async function authorizeSavedQuery(
+  services: Services,
+  checker: AccessChecker,
+  query: Query,
+  as: SavedAs,
+): ReturnType<typeof authorizeQuery> {
+  const authorized = await authorizeQueryChange(services, checker, query, as.id);
+  requireOwnSources(query, authorized.graph, as);
+  return authorized;
+}
+
 export async function createQuestion(
   services: Services,
   checker: AccessChecker,
@@ -317,7 +369,9 @@ export async function createQuestion(
       checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
       // A structured question stores the columns `describe()` gives; a native one
       // none until a run of it stores them (never the client's).
-      const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
+      const { resultColumns } = await authorizeSavedQuery(services, checker, input.query, {
+        dashboardId: null,
+      });
       const reads = await questionReads(services.db, input.query, id, services.engines);
       return { resultColumns, reads };
     },
@@ -566,8 +620,9 @@ export async function updateQuestion(
       }
       const authorized = sent !== undefined && (options.restoring || !sameJson(sent, before.query));
       // Data access is decided as a run of the new query would be, before the change's transaction.
+      const saved = { id, dashboardId: before.dashboardId, stored: before.query };
       const described = authorized
-        ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
+        ? (await authorizeSavedQuery(services, checker, sent, saved)).resultColumns
         : null;
       const reads = authorized
         ? await questionReads(services.db, sent, id, services.engines)

@@ -64,7 +64,12 @@ import {
   questionTrash,
   trashWords,
 } from "./placement.ts";
-import { authorizeQueryChange, canSeeQuestion, moveQuestionIn } from "./questions.ts";
+import {
+  authorizeQueryChange,
+  authorizeSavedQuery,
+  canSeeQuestion,
+  moveQuestionIn,
+} from "./questions.ts";
 import { questionReads } from "./reads.ts";
 import { writeDashboardRevision, writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
 import { type DraftSave, savePrepared, type WithinChange } from "./save.ts";
@@ -243,7 +248,8 @@ export async function cardQuestions(
  * (`seen`), those a copy they make of it holds: every one but those built,
  * at any depth, on a question of a dashboard that is not in the copy. It
  * may be one of this dashboard's that they may not see or that is in the
- * trash, or another dashboard's.
+ * trash, or another dashboard's: a save names none of those
+ * (`requireOwnSources` in `content/questions.ts`), a stored row may.
  *
  * So no question of a copy names a question of another dashboard: a copy is
  * built on nothing of the one it was made from, and keeps no question there
@@ -963,7 +969,8 @@ interface OwnedChange {
  * what is stored: each shown by a card, none belonging elsewhere, a new
  * one without a revision. Returns those the save makes or changes, each
  * authorized as a query the saver composed when its query is new or
- * changed. One listed as it is stored is left alone.
+ * changed, and built on no other dashboard's question. One listed as it is
+ * stored is left alone.
  */
 async function ownedChanges(
   services: Services,
@@ -1003,8 +1010,13 @@ async function ownedChanges(
       !sameJson(row.visualization, input.visualization);
     const described =
       queryChanged || restoring
-        ? (await authorizeQueryChange(services, checker, input.query, row ? row.id : undefined))
-            .resultColumns
+        ? (
+            await authorizeSavedQuery(services, checker, input.query, {
+              id: row?.id,
+              dashboardId,
+              stored: row?.query,
+            })
+          ).resultColumns
         : null;
     if (!changed) continue;
     const reads = queryChanged

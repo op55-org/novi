@@ -31,7 +31,7 @@ export interface RefusalPlace {
   question: { id: string; query: Query };
   filter: Parameter & { type: "text" };
   wire: CardWiring;
-  /** A question that belongs to another dashboard. */
+  /** A question that belongs to another dashboard, named "Its own". */
   elsewhereId: string;
 }
 
@@ -215,6 +215,25 @@ export function refusedDashboardRequests(at: RefusalPlace): RefusedRequest[] {
       message:
         "The dashboard's question “Every order” has an id another question has. Give it a new id, then save again.",
     }),
+    ...either(
+      "a question built on another dashboard's",
+      owned({
+        query: {
+          type: "structured",
+          version: QUERY_VERSION,
+          datasourceId: at.question.query.datasourceId,
+          source: { type: "question", questionId: at.elsewhereId },
+          stages: [{}],
+        },
+      }),
+      400,
+      {
+        code: "invalid-request",
+        message:
+          "“Its own” belongs to a dashboard, and only that dashboard's own questions can be built on it. Build on a question saved in a collection instead.",
+        details: { questionId: at.elsewhereId },
+      },
+    ),
     ...either(
       "a card of a question that is not there",
       { cards: [{ ...box, id: newId(), kind: "question", questionId: newId() }] },

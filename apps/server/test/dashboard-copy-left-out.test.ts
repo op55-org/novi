@@ -498,11 +498,19 @@ describe("a copy holds what its copier may see", () => {
     const made = await admin.ok(dashboardRoutes.create, {
       body: { name: "Beside it", collectionId: original.collectionId },
     });
-    const { dashboard } = await addOwnedQuestion(admin, made.id, {
+    const { id } = await addOwnedQuestion(admin, made.id, {
       name: "Theirs, narrowed",
-      query: builtOn(ids.get("Orders here") ?? "", { fields: [col("region")] }),
+      query: builtOn(world.ids.ordersQuestion, { fields: [col("region")] }),
     });
+    // As a stored one may be, which no save writes.
+    const theirs = ids.get("Orders here") ?? "";
+    const query = builtOn(theirs, { fields: [col("region")] });
+    await world.server.services.db
+      .update(questions)
+      .set({ query, builtOn: [theirs] })
+      .where(eq(questions.id, id));
     expect(await namedElsewhere(made.id)).not.toEqual([]);
+    const dashboard = await admin.ok(dashboardRoutes.get, { params: { id: made.id } });
     expect(dashboard.copyLeavesOut).toBe(1);
     const { dashboard: copy, leftOut } = await copyBy("una", dashboard);
     expect({ leftOut, cards: copy.cards }).toEqual({ leftOut: 1, cards: [] });
