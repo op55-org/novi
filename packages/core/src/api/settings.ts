@@ -21,6 +21,14 @@ export const auditKeptDaysSchema = z
   .max(MAX_KEPT_DAYS)
   .nullable();
 
+/** What the trash is offered to keep things for when an administrator has it empty itself. */
+export const SUGGESTED_TRASH_KEPT_DAYS = 30;
+/**
+ * How many days something stays in the trash before Novi deletes it for
+ * good; null, as a new installation starts, for as long as nobody deletes it.
+ */
+export const trashKeptDaysSchema = z.number().int().min(1).max(MAX_KEPT_DAYS).nullable();
+
 export const instanceSettingsSchema = z.strictObject({
   /** The base map offered to every viewer, off when null. */
   baseMap: baseMapSchema.nullable(),
@@ -34,6 +42,8 @@ export const instanceSettingsSchema = z.strictObject({
   runsKeptDays: runsKeptDaysSchema,
   /** Days an event of the audit trail is kept; null keeps all of it. */
   auditKeptDays: auditKeptDaysSchema,
+  /** Days something stays in the trash before it is deleted for good; null keeps everything. */
+  trashKeptDays: trashKeptDaysSchema,
 });
 export type InstanceSettings = z.infer<typeof instanceSettingsSchema>;
 
@@ -50,6 +60,7 @@ export const INSTANCE_SETTING_SECRETS: { readonly [K in keyof InstanceSettings]:
   weekStart: false,
   runsKeptDays: false,
   auditKeptDays: false,
+  trashKeptDays: false,
 };
 
 /**
@@ -81,6 +92,7 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   weekStart: 1,
   runsKeptDays: 90,
   auditKeptDays: 730,
+  trashKeptDays: null,
 };
 
 /**
@@ -139,6 +151,7 @@ export const settingsRoutes = {
       weekStart: weekStartSchema.optional(),
       runsKeptDays: runsKeptDaysSchema.optional(),
       auditKeptDays: auditKeptDaysSchema.optional(),
+      trashKeptDays: trashKeptDaysSchema.optional(),
     }),
     response: settingsReadSchema,
     summary:

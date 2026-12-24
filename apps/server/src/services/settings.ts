@@ -32,6 +32,7 @@ const KEYS: Record<keyof InstanceSettings, string> = {
   weekStart: "week-start",
   runsKeptDays: "runs-kept-days",
   auditKeptDays: "audit-kept-days",
+  trashKeptDays: "trash-kept-days",
 };
 
 /** Bumped each time the content grants are replaced (see the permissions screens). */
