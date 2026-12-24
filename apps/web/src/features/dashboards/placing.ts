@@ -134,9 +134,7 @@ export function usePlacing(
   );
   const retry = useCallback(
     (id: string) =>
-      setWaiting((now) =>
-        now.map((each) => (each.id === id ? { ...each, failures: null } : each)),
-      ),
+      setWaiting((now) => now.map((each) => (each.id === id ? { ...each, failures: null } : each))),
     [],
   );
   const takeBack = useCallback(
@@ -176,9 +174,7 @@ export function arrives(choice: Choice): boolean {
 
 /** The choices to keep with the dashboard's changes when the page is left: those nothing else brings back. */
 export function keptChoices(waiting: readonly Waiting[]): KeptChoice[] {
-  return waiting.flatMap(({ choice }) =>
-    choice.kind === "own" || choice.linked ? [] : [choice],
-  );
+  return waiting.flatMap(({ choice }) => (choice.kind === "own" || choice.linked ? [] : [choice]));
 }
 
 /** How many questions wait. */

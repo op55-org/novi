@@ -2,6 +2,9 @@ import { isNoviError } from "@novi/core";
 import { sameExpr } from "@novi/query";
 import { type DashboardDraft, newDocument } from "./document.ts";
 
+/** The parts that are one of several, named by id. */
+type ListedKind = "filter" | "tab" | "card" | "question";
+
 /**
  * What of a dashboard a refused save names, so the page says it there: at
  * the name, in a filter's settings, on a card or a tab, at a question of
@@ -12,7 +15,7 @@ export type RefusedPart =
   | { kind: "description" }
   /** The collection a new dashboard was to be made in. */
   | { kind: "place" }
-  | { kind: "filter" | "tab" | "card" | "question"; id: string };
+  | { kind: ListedKind; id: string };
 
 export interface Refusal {
   part: RefusedPart;
@@ -30,11 +33,12 @@ export function refusalsOf(error: unknown, sent: DashboardDraft): Refusal[] {
   const { parameterId, collectionId, issues } = error.details;
   if (typeof parameterId === "string")
     return [{ part: { kind: "filter", id: parameterId }, message: error.message }];
-  if (typeof collectionId === "string") return [{ part: { kind: "place" }, message: error.message }];
+  if (typeof collectionId === "string")
+    return [{ part: { kind: "place" }, message: error.message }];
   if (!Array.isArray(issues)) return [];
   // Read as it was sent: a question no card shows is not, so its place in the list is not the draft's.
   const document = newDocument(sent);
-  const listed = (kind: "filter" | "tab" | "card" | "question", entry: { id: string } | undefined) =>
+  const listed = (kind: ListedKind, entry: { id: string } | undefined) =>
     entry ? { kind, id: entry.id } : undefined;
   const partAt = ([body, field, index]: string[]): RefusedPart | undefined => {
     if (body !== "body") return undefined;

@@ -5,7 +5,6 @@ import {
   type DownloadFormat,
   dashboardRoutes,
   dashboardStartSchema,
-  type Item,
   isNoviError,
   newId,
   type OwnedQuestion,
@@ -634,8 +633,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         { draft, collectionId: creatingIn },
       ),
     ) ?? [];
-  const nameError =
-    nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
+  const nameError = nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
   // The dialog that asks what a new dashboard starts with, open again on the one being edited.
   const [starting, setStarting] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);

@@ -1373,10 +1373,7 @@ export class FakeDashboardApi {
         ? shown.message
         : undefined;
     if (why !== undefined) {
-      return new NoviError(
-        "invalid-request",
-        `${why} Take its card off the dashboard to save it.`,
-      );
+      return new NoviError("invalid-request", `${why} Take its card off the dashboard to save it.`);
     }
     if (!shown?.available) {
       return new NoviError(

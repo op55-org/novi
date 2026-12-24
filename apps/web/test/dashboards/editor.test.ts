@@ -639,7 +639,8 @@ describe("what a new dashboard starts with", () => {
     expect(same).toBe(state);
     const next = run(state, { type: "describe", name: "Shop, weekly", description: null });
     expect(next.present).toMatchObject({ name: "Shop, weekly", description: null });
-    expect(run(next, { type: "undo" }).present).toMatchObject({ name: "Shop", description: "Ours" });
+    const undone = run(next, { type: "undo" });
+    expect(undone.present).toMatchObject({ name: "Shop", description: "Ours" });
   });
 });
 

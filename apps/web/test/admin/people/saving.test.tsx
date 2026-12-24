@@ -390,14 +390,22 @@ describe("what was confirmed is what is done", () => {
 });
 
 describe("leaving while a save is with the server", () => {
-  const saves = [
+  type User = ReturnType<typeof userEvent.setup>;
+  const saves: {
+    what: string;
+    path: (api: FakePeopleNovi) => string;
+    method: string;
+    route: RegExp;
+    change: (user: User) => Promise<void>;
+    lost: string;
+  }[] = [
     {
       what: "a person",
-      path: (api: FakePeopleNovi) =>
+      path: (api) =>
         `/admin/people/${api.addPerson({ name: "Mia Horvat", email: "mia@example.com" }).id}`,
       method: "PATCH",
       route: /\/users\//,
-      change: async (user: ReturnType<typeof userEvent.setup>) =>
+      change: async (user) =>
         user.type(await screen.findByRole("textbox", { name: "Name" }), " Novak"),
       lost: "Your changes to Mia Horvat will be lost.",
     },
@@ -406,7 +414,7 @@ describe("leaving while a save is with the server", () => {
       path: () => "/admin/settings",
       method: "PATCH",
       route: /\/settings$/,
-      change: async (user: ReturnType<typeof userEvent.setup>) =>
+      change: async (user) =>
         user.type(await screen.findByRole("textbox", { name: "Site name" }), " BI"),
       lost: "Your changes to the settings will be lost.",
     },
@@ -415,7 +423,7 @@ describe("leaving while a save is with the server", () => {
       path: () => "/admin/agents",
       method: "PUT",
       route: /\/agents\/settings$/,
-      change: async (user: ReturnType<typeof userEvent.setup>) =>
+      change: async (user) =>
         user.click(await screen.findByRole("switch", { name: "Agents may connect" })),
       lost: "Your changes to the settings will be lost.",
     },

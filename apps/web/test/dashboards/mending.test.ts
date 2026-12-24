@@ -3,11 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftOf } from "../../src/features/dashboards/document.ts";
-import {
-  peekStashedEdit,
-  returnQuestion,
-  stashEdit,
-} from "../../src/features/dashboards/stash.ts";
+import { peekStashedEdit, returnQuestion, stashEdit } from "../../src/features/dashboards/stash.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";

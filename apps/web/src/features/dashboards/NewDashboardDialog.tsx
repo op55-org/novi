@@ -85,7 +85,11 @@ export function NewDashboardDialog({
         ? choice.error.issues.find((issue) => issue.path[0] === field)?.message
         : undefined;
     if (wrong !== undefined) return wrong;
-    const given = { name: initial?.name ?? "", description: initial?.description ?? "", collectionId };
+    const given = {
+      name: initial?.name ?? "",
+      description: initial?.description ?? "",
+      collectionId,
+    };
     const now = { name, description, collectionId: collection };
     return now[field] === given[field] ? refused?.[field] : undefined;
   };

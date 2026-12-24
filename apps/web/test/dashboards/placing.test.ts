@@ -11,14 +11,7 @@ import { PASSWORD } from "../people.ts";
 import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DASHBOARD_ID, dashboard, id, questionCard, textCard } from "./fixtures.ts";
-import {
-  FakeDashboardApi,
-  Gate,
-  openDashboard,
-  QUESTIONS,
-  question,
-  shownOf,
-} from "./harness.tsx";
+import { FakeDashboardApi, Gate, openDashboard, QUESTIONS, question, shownOf } from "./harness.tsx";
 
 /**
  * What a person confirmed for a dashboard is part of its draft at once: a
@@ -105,7 +98,8 @@ async function addSaved({ user }: Edit, ...names: string[]) {
   await user.click(screen.getByRole("button", { name: "Add" }));
   await user.click(await screen.findByRole("menuitem", { name: "Saved question" }));
   const picker = within(await screen.findByRole("dialog", { name: "Add a question" }));
-  for (const name of names) await user.click(await picker.findByRole("option", { name: new RegExp(name) }));
+  for (const name of names)
+    await user.click(await picker.findByRole("option", { name: new RegExp(name) }));
   await user.click(picker.getByRole("button", { name: `Add ${names.length}` }));
   await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 }
@@ -125,7 +119,10 @@ const UNAVAILABLE = refuse(503, "unavailable", "Novi's server is restarting. Try
 
 for (const fresh of [true, false])
   describe(fresh ? "a new dashboard" : "a saved dashboard", () => {
-    it.each(["an addition", "a replacement"])("holds Save for %s until it is placed", async (what) => {
+    it.each([
+      "an addition",
+      "a replacement",
+    ])("holds Save for %s until it is placed", async (what) => {
       const state = await edit(fresh);
       const { api, user, writes, ordersCard } = state;
       const { made, gate } = held(api);
@@ -188,7 +185,8 @@ for (const fresh of [true, false])
     it("places what can be read of several, in one step of undo, and keeps the rest", async () => {
       const state = await edit(fresh);
       const { api, user } = state;
-      const made = ["Revenue", "Refunds", "Margin"].map((name) => question(id(), name, ORDERS.query));
+      const names = ["Revenue", "Refunds", "Margin"];
+      const made = names.map((name) => question(id(), name, ORDERS.query));
       for (const each of made) api.questions.set(each.id, each);
       const [, refunds] = made;
       if (!refunds) throw new Error("Three questions were made.");
@@ -428,9 +426,7 @@ it.each([true, false])(
     vi.spyOn(Date, "now").mockReturnValue(now + 26 * 60 * 60 * 1000);
     await user.click(dialog.getByRole("button", { name: "Add" }));
     await screen.findByRole("region", { name: "Every order" });
-    expect(app.router.state.location.pathname).toBe(
-      fresh ? `/drafts/${key}` : `/dashboard/${key}`,
-    );
+    expect(app.router.state.location.pathname).toBe(fresh ? `/drafts/${key}` : `/dashboard/${key}`);
     expect(nameField().value).toBe(name);
   },
 );
