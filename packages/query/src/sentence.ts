@@ -453,6 +453,6 @@ export function sentenceText(parts: readonly SentencePart[]): string {
 }
 
 /** What a resolved query asks, as one line of text. */
-export function resolvedSentence(resolved: ResolvedQuery): string {
-  return sentenceText(sentenceOf(resolved));
+export function resolvedSentence(resolved: ResolvedQuery, options: SentenceOptions = {}): string {
+  return sentenceText(sentenceOf(resolved, options));
 }

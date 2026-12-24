@@ -1,7 +1,7 @@
 import type { Expr, Stage, StructuredQuery } from "@novi/core";
 import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { drills, resolve, type SentencePart, sentence } from "../src/index.ts";
+import { drills, resolve, resolvedSentence, type SentencePart, sentence } from "../src/index.ts";
 import { MISSING_QUESTION, metadata, ordersQuery, sampleQuestions } from "./fixtures.ts";
 
 const text = (query: StructuredQuery) =>
@@ -383,6 +383,20 @@ describe("the sentence of the rest of the builder", () => {
 });
 
 describe("a time in a filter's words", () => {
+  it("is on the report's clock in the sentence as one line, as in its parts", () => {
+    const resolved = resolve(
+      ordersQuery({
+        aggregations: [{ name: "count", expr: call("count", []) }],
+        filters: [call("<", [col("created_at"), lit("2026-03-05T14:30:00.000Z", "datetime")])],
+      }),
+      metadata,
+    );
+    expect(resolvedSentence(resolved, { timeZone: "America/New_York" })).toBe(
+      "Count from Orders where Created at is before March 5, 2026 at 09:30",
+    );
+    expect(resolvedSentence(resolved)).toContain("March 5, 2026 at 14:30");
+  });
+
   it("is the same on the drill menu and in the sentence, on the report's clock", () => {
     const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
     const timeZone = "America/New_York";
