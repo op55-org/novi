@@ -8,11 +8,12 @@ import {
   userRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker, useParams } from "@tanstack/react-router";
+import { useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, isForbidden, isNotFound, useMe } from "../../../api/index.ts";
 import { keepFieldChangesSince } from "../../../app/drafts.ts";
+import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative, joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
@@ -351,12 +352,6 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
     void save(base, draft);
   };
 
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
-
   const self = person.id === me.user.id;
   const lastAdmin = isAdministrator(person) && !person.canDeactivate;
   const givenAdmin = membershipsOf(person).some(
@@ -428,18 +423,9 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
           if (theirs) moveTo(base, theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
+      <LeaveGuard
+        unsaved={() => dirty}
         description={t("Your changes to {name} will be lost.", { name: person.name })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
       />
     </form>
   );

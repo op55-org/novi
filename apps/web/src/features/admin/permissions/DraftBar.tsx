@@ -1,9 +1,9 @@
 import { isNoviError } from "@novi/core";
-import { useBlocker } from "@tanstack/react-router";
 import { type ReactNode, useState } from "react";
+import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import { ConflictDialog, isAbort, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { Button, ConfirmDialog, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
+import { Button, Dialog, DialogError, DialogFooter } from "../../../ui/index.ts";
 import { ReviewContext } from "./effects.tsx";
 
 export interface DraftBarProps {
@@ -43,15 +43,6 @@ export function DraftBar({
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
   const dirty = changes.length > 0;
-
-  const blocker = useBlocker({
-    shouldBlockFn: ({ current, next }) =>
-      current.pathname !== next.pathname ||
-      JSON.stringify(current.search) !== JSON.stringify(next.search),
-    disabled: !dirty || saving,
-    enableBeforeUnload: dirty,
-    withResolver: true,
-  });
 
   const once = useOneAtATime<"save">();
   const save = () =>
@@ -123,18 +114,15 @@ export function DraftBar({
         onTakeTheirs={onTakeTheirs}
         onKeepMine={onKeepMine}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
+      <LeaveGuard
+        unsaved={() => dirty}
+        // Another tab of the same screen keeps the changes; a save under way is let finish.
+        lets={({ current, next }) =>
+          saving ||
+          (current.pathname === next.pathname &&
+            JSON.stringify(current.search) === JSON.stringify(next.search))
+        }
         description={t("Your changes to {subject} will be lost.", { subject })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
       />
     </>
   );

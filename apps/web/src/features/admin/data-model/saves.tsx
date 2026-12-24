@@ -10,7 +10,6 @@ import {
   type TableMetadata,
 } from "@novi/core";
 import { notifyManager, type QueryClient, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
 import {
   createContext,
   type ReactNode,
@@ -21,9 +20,10 @@ import {
   useSyncExternalStore,
 } from "react";
 import { apiKey, call, savedTable, tablesKey } from "../../../api/index.ts";
+import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import { isAbort } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
-import { ConfirmDialog, useToast } from "../../../ui/index.ts";
+import { useToast } from "../../../ui/index.ts";
 import { type FieldChange, type TableChange, undoFieldChange, undoTableChange } from "./edits.ts";
 
 /**
@@ -463,28 +463,17 @@ export function ModelSavesProvider({
       pathname.startsWith(`/admin/data-model/${datasourceId}/`),
     [datasourceId],
   );
-  const blocker = useBlocker({
-    shouldBlockFn: ({ next }) => saves.saves().length > 0 && !inside(next.pathname),
-    enableBeforeUnload: () => saves.saves().length > 0,
-    withResolver: true,
-  });
   return (
     <SavesContext.Provider value={saves}>
       {children}
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
-        }}
-        title={t("Leave without saving?")}
+      <LeaveGuard
+        unsaved={() => saves.saves().length > 0}
+        lets={({ next }) => inside(next.pathname)}
         description={
           pending.some((save) => save.status === "failed")
             ? t("Changes that could not be saved will be lost.")
             : t("Changes still being saved may not be.")
         }
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
       />
     </SavesContext.Provider>
   );

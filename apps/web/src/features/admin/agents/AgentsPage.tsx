@@ -9,10 +9,10 @@ import {
   isNoviError,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, isForbidden, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
+import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -179,11 +179,6 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
     if (!dirty || !complete(draft) || longest) return;
     void save(base, draft);
   };
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
 
   const budget = (whose: "tokenBudget" | "personBudget", legend: string) => {
     const held = draft[whose];
@@ -337,18 +332,9 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
           if (theirs) setBase(theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
+      <LeaveGuard
+        unsaved={() => dirty}
         description={t("Your changes to the settings will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
       />
     </form>
   );

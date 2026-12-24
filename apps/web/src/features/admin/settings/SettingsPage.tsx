@@ -11,17 +11,16 @@ import {
   type WeekStart,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call, isForbidden } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
+import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
   Checkbox,
   Combobox,
-  ConfirmDialog,
   DialogError,
   ErrorState,
   Field,
@@ -294,11 +293,6 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
       </FieldSet>
     );
   };
-  const blocker = useBlocker({
-    shouldBlockFn: () => dirty,
-    enableBeforeUnload: () => dirty,
-    withResolver: true,
-  });
 
   return (
     <form className="settings-form" onSubmit={submit} noValidate>
@@ -362,18 +356,9 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
           if (theirs) moveTo(base, theirs);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
+      <LeaveGuard
+        unsaved={() => dirty}
         description={t("Your changes to the settings will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
-        }}
       />
     </form>
   );

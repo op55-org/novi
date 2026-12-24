@@ -7,9 +7,9 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { call } from "../../../api/index.ts";
+import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
 import {
   type Attempt,
   type ConflictChange,
@@ -20,7 +20,6 @@ import {
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
-  ConfirmDialog,
   Field,
   Form,
   formValueToSubmit,
@@ -293,11 +292,6 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   // Read when someone leaves, which can be before the screen draws again after a save.
   const unsaved = useRef(false);
   unsaved.current = dirty && !saving;
-  const blocker = useBlocker({
-    shouldBlockFn: () => unsaved.current,
-    enableBeforeUnload: () => unsaved.current,
-    withResolver: true,
-  });
 
   const tools: TrialTools = {
     dirty,
@@ -419,16 +413,9 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
         }}
       />
 
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open) blocker.reset?.();
-        }}
-        title={t("Leave without saving?")}
+      <LeaveGuard
+        unsaved={() => unsaved.current}
         description={t("What you typed in this form will be lost.")}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => blocker.proceed?.()}
       />
     </>
   );
