@@ -117,60 +117,73 @@ export function goalOf(
     settings.labels !== true &&
     !isSmall(input.context) &&
     estimateText(words, LABEL_FONT) <= input.context.width / 2;
-  const shown = full ? words : label;
+  // Herceg describes a rule by its value as the axis writes it, and takes no other words for it.
+  // Where that is not how the goal's measure writes it (a share beside counts, a stack's shares),
+  // the line is a mark of Novi's own, which says the goal's words. Its label keeps off nothing, so
+  // it is left out among values. A rule that took a description would do for both.
+  const ruled = text === written;
+  const shown = ruled || settings.labels !== true ? (full ? words : label) : "";
+  const line: DrawnLine = {
+    id: GOAL,
+    label: shown,
+    words,
+    described: !ruled || full || name === title,
+  };
   const along = axis.along ?? "y";
   const side = axis.side === "left" ? {} : { axis: axis.side };
-  if (text === written) {
-    return {
-      mark: rule({
-        id: GOAL,
-        ...side,
-        ...(along === "x" ? { x: value } : { y: value }),
-        dash: "--",
-        contributeDomain: true,
-        pick: false,
-        ...(shown === "" ? {} : { label: { ...placed, text: shown } }),
-      }),
-      line: { id: GOAL, label: shown, words, described: full || name === title },
-    };
-  }
-  // Herceg describes a rule by its value as the axis writes it, which here is not how the goal's
-  // measure does (a share beside counts, a stack's shares): the same line, with its own words.
-  // Such a line's label keeps off nothing, so none is written among values.
-  const beside = settings.labels === true ? "" : shown;
-  return {
-    mark: custom(table({ [GOAL]: Float64Array.of(value) }), {
+  if (ruled) {
+    const mark = rule({
       id: GOAL,
       ...side,
-      ...(along === "x" ? { x: GOAL } : { y: GOAL }),
-      series: false,
-      description: `${words}.`,
+      ...(along === "x" ? { x: value } : { y: value }),
+      dash: "--",
+      contributeDomain: true,
       pick: false,
-      inspect: false,
-      draw({ x, y, plot, theme, line, text: write }) {
-        const look = { stroke: theme.muted, dash: "--" as const };
-        const half = theme.fontSize / 2;
-        if (along === "x") {
-          const at = x(value);
-          line(at, plot.y, at, plot.y + plot.height, look);
-          const right = at + LABEL_GAP + estimateText(beside, LABEL_FONT) <= plot.x + plot.width;
-          if (beside !== "")
-            write(at + (right ? LABEL_GAP : -LABEL_GAP), plot.y + half + LABEL_GAP, beside, {
-              anchor: right ? "start" : "end",
-            });
-          return;
-        }
-        const at = y(value);
-        line(plot.x, at, plot.x + plot.width, at, look);
-        const over = at - 2 * half - LABEL_GAP >= plot.y;
-        if (beside !== "")
-          write(plot.x + LABEL_GAP, at + (over ? -1 : 1) * (half + LABEL_GAP), beside, {
-            anchor: "start",
+      ...(shown === "" ? {} : { label: { ...placed, text: shown } }),
+    });
+    return { mark, line };
+  }
+  return { mark: ownLine(value, along, side, shown, `${words}.`), line };
+}
+
+/** The line as a rule draws it, described in words of its own. */
+function ownLine(
+  value: number,
+  along: "x" | "y",
+  side: { axis?: string },
+  label: string,
+  description: string,
+): ChartMark {
+  return custom(table({ [GOAL]: Float64Array.of(value) }), {
+    id: GOAL,
+    ...side,
+    ...(along === "x" ? { x: GOAL } : { y: GOAL }),
+    series: false,
+    description,
+    pick: false,
+    inspect: false,
+    draw({ x, y, plot, theme, line, text }) {
+      const look = { stroke: theme.muted, dash: "--" as const };
+      const half = theme.fontSize / 2;
+      if (along === "x") {
+        const at = x(value);
+        line(at, plot.y, at, plot.y + plot.height, look);
+        const right = at + LABEL_GAP + estimateText(label, LABEL_FONT) <= plot.x + plot.width;
+        if (label !== "")
+          text(at + (right ? LABEL_GAP : -LABEL_GAP), plot.y + half + LABEL_GAP, label, {
+            anchor: right ? "start" : "end",
           });
-      },
-    }),
-    line: { id: GOAL, label: beside, words, described: true },
-  };
+        return;
+      }
+      const at = y(value);
+      line(plot.x, at, plot.x + plot.width, at, look);
+      const over = at - 2 * half - LABEL_GAP >= plot.y;
+      if (label !== "")
+        text(plot.x + LABEL_GAP, at + (over ? -1 : 1) * (half + LABEL_GAP), label, {
+          anchor: "start",
+        });
+    },
+  });
 }
 
 /** The font a chart writes a line's label in, as Herceg's estimate of its width takes it. */
