@@ -4,6 +4,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dashboards, drafts } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { databaseLimit } from "./support/limits.ts";
 import {
   type FreshDatabase,
   freshDatabase,
@@ -164,11 +165,13 @@ for (const kind of hasPostgres ? (["pglite", "postgres"] as const) : (["pglite"]
         await held.query("begin");
         // The card's question, which writing the card waits for, after the dashboard's row.
         await held.query("select 1 from questions where id = $1 for update", [q.id]);
+        const restore = databaseLimit("treeLockWaitMs", 200);
         try {
           const refused = await tool("publish_draft", { draftId: id, change: "Made" });
           expect(refused.value).toMatchObject({ error: { code: "unavailable" } });
           expect(await named("Locked board")).toEqual([]);
         } finally {
+          restore();
           await held.query("rollback");
         }
         expect((await tool("publish_draft", { draftId: id, change: "Made" })).error).toBe(false);

@@ -8,6 +8,7 @@ import {
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COLLECTION_TREE_LOCK, TREE_CHANGES_AT_ONCE } from "../src/db/transactions.ts";
+import { databaseLimit } from "./support/limits.ts";
 import {
   type FreshDatabase,
   freshDatabase,
@@ -49,6 +50,8 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
   let board: string;
 
   beforeAll(async () => {
+    // What these tests hold a change up for is their own steps, however long they take.
+    databaseLimit("treeLockWaitMs", 50_000);
     database = await freshDatabase();
     world = await buildWorld({ database: await database.open({ poolSize: 10 }) });
     session = await testSession(database.url);
@@ -237,18 +240,26 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
     }
   });
 
-  it("answers changes held up by the tree's lock with try again, and leaves the pool to reads", async () => {
+  /** Ten changes at once, each a collection made in Shared, while `session` holds the tree's lock. */
+  async function heldUp() {
     await session.query("begin");
     // A move in flight elsewhere, as one of a great many collections holds it.
     await session.query("select pg_advisory_xact_lock($1)", [COLLECTION_TREE_LOCK]);
+    return watch(
+      Promise.all(
+        Array.from({ length: 10 }, (_, index) =>
+          world.admin.call(collectionRoutes.create, {
+            body: { name: `Waiting ${index}`, parentId: world.ids.shared },
+          }),
+        ),
+      ),
+    );
+  }
+
+  it("leaves the pool to reads while changes wait for the tree's lock", async () => {
     try {
-      const changes = Array.from({ length: 10 }, (_, index) =>
-        world.admin.call(collectionRoutes.create, {
-          body: { name: `Waiting ${index}`, parentId: world.ids.shared },
-        }),
-      );
+      const watched = await heldUp();
       // As many as may hold a connection wait for the lock, and no more.
-      const watched = watch(Promise.all(changes));
       expect(await session.settledOrWaiting(watched.settled, TREE_CHANGES_AT_ONCE)).toBe(false);
       expect((await world.viewer.call(collectionRoutes.tree, {})).status).toBe(200);
       expect(
@@ -258,10 +269,21 @@ describe.skipIf(!hasPostgres)(`the collection tree's lock ${ON_REAL_SESSIONS}`, 
       // Answered while the changes wait still, so on connections they had left.
       expect(watched.settled()).toBe(false);
       expect(await session.waiting()).toBeLessThanOrEqual(TREE_CHANGES_AT_ONCE);
+      await session.query("rollback");
+      for (const answer of await watched.promise) expect(answer.status).toBe(200);
+    } finally {
+      await session.query("rollback");
+    }
+  });
+
+  it("answers changes held up by the tree's lock past their wait with try again", async () => {
+    const restore = databaseLimit("treeLockWaitMs", 200);
+    try {
       // Each waits a bounded time, for its turn and then for the lock, which is not let go here.
-      const answers = await watched.promise;
+      const answers = await (await heldUp()).promise;
       for (const answer of answers) expect(answer).toMatchObject(tryAgain);
     } finally {
+      restore();
       await session.query("rollback");
     }
     expect(world.server.logs.lines.filter((line) => line.level === "error")).toEqual([]);
