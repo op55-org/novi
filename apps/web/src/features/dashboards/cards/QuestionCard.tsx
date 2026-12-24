@@ -1,9 +1,8 @@
-import { type ClickedValue, isNoviError, newId } from "@novi/core";
+import { type ClickedValue, isNoviError } from "@novi/core";
 import type { VisualizationRegistry } from "@novi/viz";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ChartColumnBig,
-  Copy,
   Download,
   ExternalLink,
   History,
@@ -14,7 +13,6 @@ import {
   RotateCw,
   SquarePen,
   Table2,
-  Trash2,
 } from "lucide-react";
 import { memo, type ReactNode, useCallback, useState, useSyncExternalStore } from "react";
 import { dataAsOf, formatRelative } from "../../../i18n/format.ts";
@@ -30,10 +28,9 @@ import {
 } from "../../visualization/index.ts";
 import { useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
-import { type Box, MIN_SIZES } from "../layout.ts";
 import type { CardRunState } from "../runs.ts";
 import { expectedType } from "../shape.ts";
-import { CardFrame, type CardFrameProps } from "./CardFrame.tsx";
+import { CardFrame, type CardFrameProps, editEntries, removeEntry } from "./CardFrame.tsx";
 import { TitleDialog } from "./TitleDialog.tsx";
 
 export interface QuestionCardProps {
@@ -50,7 +47,7 @@ export interface QuestionCardProps {
    * is not planned: an answer asked with another key is out of date.
    */
   planned: string | null;
-  onPlace: (id: string, box: Box) => void;
+  onPlace: CardFrameProps["onPlace"];
 }
 
 /** A card not asked for yet: its skeleton, and nothing busy. */
@@ -160,7 +157,8 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions, phone } = useDashboard();
+  const dashboard = useDashboard();
+  const { runner, dispatch, actions } = dashboard;
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
@@ -171,34 +169,21 @@ export const QuestionCard = memo(function QuestionCard({
   const shared = useSyncExternalStore(runner.subscribeShared, () => runner.sharedFailure);
   const onRetry = useCallback(() => runner.retry(card.id), [runner, card.id]);
   const onDownload = useCallback(() => actions.download(card.id, "csv"), [actions, card.id]);
-  const place = useCallback((box: Box) => onPlace(card.id, box), [onPlace, card.id]);
 
   const question = card.question;
-  const min = MIN_SIZES.chart;
   if (!question.available) {
-    const menu: MenuEntry[] = editing
-      ? [
-          {
-            label: t("Remove"),
-            icon: <Trash2 aria-hidden />,
-            danger: true,
-            onSelect: () => actions.remove(card.id),
-          },
-        ]
-      : [];
     // A question the person may see but that cannot be shown says why, in the server's words.
     return (
-      <CardShell
+      <CardFrame
         card={card}
         label={
           question.message
             ? t("A question that cannot be shown")
             : t("A question you don't have access to")
         }
-        menu={menu}
+        menu={editing ? [removeEntry(actions, card.id)] : []}
         editing={editing}
-        min={min}
-        onPlace={place}
+        onPlace={onPlace}
       >
         <div className="dash-card__state">
           {question.message ? (
@@ -213,7 +198,7 @@ export const QuestionCard = memo(function QuestionCard({
             <NoAccess size="compact" align="center" what={t("this question")} headingLevel={3} />
           )}
         </div>
-      </CardShell>
+      </CardFrame>
     );
   }
 
@@ -300,25 +285,7 @@ export const QuestionCard = memo(function QuestionCard({
         icon: <Replace aria-hidden />,
         onSelect: () => actions.replaceQuestion(card.id),
       },
-      {
-        label: t("Duplicate"),
-        icon: <Copy aria-hidden />,
-        // On a phone, a copy goes last, where a phone shows what was added.
-        onSelect: () =>
-          dispatch({
-            type: "duplicate-card",
-            id: card.id,
-            newId: newId(),
-            ...(phone ? { at: "end" as const } : {}),
-          }),
-      },
-      { kind: "separator" },
-      {
-        label: t("Remove"),
-        icon: <Trash2 aria-hidden />,
-        danger: true,
-        onSelect: () => actions.remove(card.id),
-      },
+      ...editEntries(dashboard, card.id),
     );
   }
 
@@ -396,20 +363,19 @@ export const QuestionCard = memo(function QuestionCard({
 
   return (
     <>
-      <CardShell
+      <CardFrame
         card={card}
         title={title}
         label={title}
         menu={menu}
         actions={headerActions}
         editing={editing}
-        min={min}
-        onPlace={place}
+        onPlace={onPlace}
         status={status}
         stale={outOfDate}
       >
         {body}
-      </CardShell>
+      </CardFrame>
       {renaming ? (
         <TitleDialog
           open
@@ -428,8 +394,3 @@ export const QuestionCard = memo(function QuestionCard({
     </>
   );
 });
-
-/** A question card's frame: observed, so it runs when it comes near the window. */
-function CardShell(props: Omit<CardFrameProps, "observed">) {
-  return <CardFrame {...props} observed />;
-}
