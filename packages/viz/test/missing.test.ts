@@ -7,7 +7,6 @@ import {
   type ChartDrawing,
   chartToSVG,
   clickedValues,
-  type Drawing,
   EMPTY,
   emptyColor,
   type MarkInfo,
@@ -16,7 +15,7 @@ import {
   type StoredSettings,
   toHercegTable,
 } from "../src/index.ts";
-import { draw, itemClick, render, rowWhere, staticContext } from "./helpers.ts";
+import { chartOf, draw, itemClick, render, rowWhere, staticContext } from "./helpers.ts";
 
 /**
  * Every row of a result is drawn, or the drawing says how many were not
@@ -44,11 +43,6 @@ const knownCase = (encoding: "string" | "dict" = "string") =>
       ["Books", 50],
     ],
   );
-
-function chart(drawing: Drawing): ChartDrawing {
-  if (drawing.kind !== "chart") throw new Error(`drew a ${drawing.kind}, not a chart`);
-  return drawing;
-}
 
 function mark(drawing: ChartDrawing, id: string): MarkInfo {
   const found = drawing.marks[id];
@@ -89,7 +83,7 @@ describe("a missing key of a grouping", () => {
       const result = knownCase(encoding);
       for (const type of ["bar", "row"]) {
         const drawn = await draw(type, result);
-        const drawing = chart(drawn.drawing);
+        const drawing = chartOf(drawn.drawing);
         const bar = mark(drawing, "bar");
         expect(total(bar, "total")).toBe(400);
         expect(texts(drawing), type).toContain("(empty)");
@@ -110,15 +104,15 @@ describe("a missing key of a grouping", () => {
 
   it("comes after the named groups, unless the bars are sorted by value", async () => {
     const result = knownCase();
-    const asGiven = chart((await draw("bar", result)).drawing);
+    const asGiven = chartOf((await draw("bar", result)).drawing);
     expect(asGiven.options.x && "domain" in asGiven.options.x).toBe(false);
-    const sorted = chart((await draw("bar", result, { sort: "descending" })).drawing);
+    const sorted = chartOf((await draw("bar", result, { sort: "descending" })).drawing);
     expect(sorted.options.x?.domain).toEqual([EMPTY, "Kitchen", "Books"]);
   });
 
   it("is a slice of a pie, counted in its total", async () => {
     const result = knownCase();
-    const drawing = chart((await draw("pie", result)).drawing);
+    const drawing = chartOf((await draw("pie", result)).drawing);
     expect(drawing.series).toContainEqual({
       key: EMPTY,
       settingKey: '[null,"(empty)"]',
@@ -138,7 +132,7 @@ describe("a missing key of a grouping", () => {
   it("is a step of a funnel and a rectangle of a treemap", async () => {
     const result = knownCase();
     for (const type of ["funnel", "treemap"]) {
-      const drawing = chart((await draw(type, result)).drawing);
+      const drawing = chartOf((await draw(type, result)).drawing);
       expect(total(mark(drawing, type), "total")).toBe(400);
       expect(texts(drawing).join(" ")).toContain("(empty)");
       expect(clickEmpty(result, drawing, type, "category")).toEqual([
@@ -163,7 +157,7 @@ describe("a missing key of a grouping", () => {
       ["area", "area"],
       ["radar", "radar"],
     ] as const) {
-      const drawing = chart((await draw(type, result)).drawing);
+      const drawing = chartOf((await draw(type, result)).drawing);
       expect(total(mark(drawing, id), "total"), type).toBe(470);
       expect(texts(drawing).join(" "), type).toContain("(empty)");
       expect(clickEmpty(result, drawing, id, "category")[0]).toEqual({
@@ -183,7 +177,7 @@ describe("a missing key of a grouping", () => {
         ["Books", null, 40],
       ],
     );
-    const drawing = chart((await draw("bar", result, { series: "status" })).drawing);
+    const drawing = chartOf((await draw("bar", result, { series: "status" })).drawing);
     expect(drawing.series).toContainEqual({
       key: EMPTY,
       settingKey: '[null,"(empty)"]',
@@ -219,7 +213,7 @@ describe("a missing key of a grouping", () => {
         [null, null, 40],
       ],
     );
-    const drawing = chart((await draw("sunburst", result)).drawing);
+    const drawing = chartOf((await draw("sunburst", result)).drawing);
     expect(total(mark(drawing, "sunburst"), "total")).toBe(100);
     expect(drawing.series.map((entry) => entry.label)).toEqual(["Kitchen", "(empty)"]);
     expect(drawing.issues).toEqual([]);
@@ -234,7 +228,7 @@ describe("a missing key of a grouping", () => {
         ["Kitchen", null, 30],
       ],
     );
-    const drawing = chart((await draw("heatmap", result)).drawing);
+    const drawing = chartOf((await draw("heatmap", result)).drawing);
     const info = mark(drawing, "heatmap");
     expect(info.table.length).toBe(3);
     expect(texts(drawing).filter((text) => text === "(empty)")).toHaveLength(2);
@@ -268,7 +262,7 @@ describe("a missing key of a grouping", () => {
         [null, null, 2],
       ],
     );
-    const drawing = chart((await draw("sankey", result)).drawing);
+    const drawing = chartOf((await draw("sankey", result)).drawing);
     // No flow is lost to a cycle through one "(empty)" node.
     expect(drawing.issues).toEqual([]);
     expect(total(mark(drawing, "sankey"), "total")).toBe(21);
@@ -289,7 +283,7 @@ describe("a missing key of a grouping", () => {
         [4, 5, null],
       ],
     );
-    const drawing = chart((await draw("scatter", scatter, { color: "segment" })).drawing);
+    const drawing = chartOf((await draw("scatter", scatter, { color: "segment" })).drawing);
     expect(drawing.series).toContainEqual({
       key: EMPTY,
       settingKey: '[null,"(empty)"]',
@@ -336,7 +330,7 @@ describe("a missing key of a grouping", () => {
         [null, 20],
       ],
     );
-    const drawing = chart((await draw("bar", result)).drawing);
+    const drawing = chartOf((await draw("bar", result)).drawing);
     const bar = mark(drawing, "bar");
     expect(bar.table.length).toBe(2);
     expect(texts(drawing).filter((text) => text === "(empty)")).toHaveLength(2);
@@ -357,7 +351,7 @@ describe("a missing key of a grouping", () => {
   });
 
   it("is named as the column's missing text where its display gives one", async () => {
-    const drawing = chart(
+    const drawing = chartOf(
       (
         await draw("pie", knownCase(), {
           columns: { category: { display: { missing: "No category" } } },
@@ -368,7 +362,7 @@ describe("a missing key of a grouping", () => {
   });
 
   it("is named in the context's language", async () => {
-    const drawing = chart(
+    const drawing = chartOf(
       (
         await draw(
           "pie",
@@ -430,7 +424,7 @@ describe("groups that read alike", () => {
     for (const [type, settings] of charts) {
       it(`are five groups of a ${type} ${JSON.stringify(settings)}, each itself (${encoding})`, async () => {
         const result = alike(encoding);
-        const drawing = chart((await draw(type, result, settings)).drawing);
+        const drawing = chartOf((await draw(type, result, settings)).drawing);
         // Drawn and clicked: every item of a mark grouping by category names its own text.
         const { items, unlisted } = renderToSVG(
           { ...drawing.options, width: 640, height: 360 },
@@ -562,7 +556,7 @@ describe("a missing position", () => {
   });
 
   it("is said in the chart's description", async () => {
-    const drawing = chart((await draw("line", byMonth())).drawing);
+    const drawing = chartOf((await draw("line", byMonth())).drawing);
     expect(drawing.options.description).toContain(
       "2 rows have no Created at: Month and are not shown.",
     );
@@ -586,7 +580,7 @@ describe("a missing measure", () => {
     const index = result.columns.findIndex((column) => column.name === "sum_total");
     const data = result.data[index];
     if (Array.isArray(data)) data[4] = null;
-    const drawing = chart((await draw("line", result, { y: ["sum_total"] })).drawing);
+    const drawing = chartOf((await draw("line", result, { y: ["sum_total"] })).drawing);
     expect(drawing.issues).toEqual([]);
     expect(Number.isNaN(mark(drawing, "line").table.numbers("sum_total")[4])).toBe(true);
   });
@@ -599,7 +593,7 @@ describe("a missing measure", () => {
         ["Books", null],
       ],
     );
-    const drawing = chart((await draw("bar", result)).drawing);
+    const drawing = chartOf((await draw("bar", result)).drawing);
     expect(drawing.issues).toEqual([]);
     expect(texts(drawing)).toContain("Books");
   });
@@ -614,7 +608,7 @@ describe("a missing measure", () => {
         ["Garden", 50],
       ],
     );
-    const drawing = chart((await draw("pie", result)).drawing);
+    const drawing = chartOf((await draw("pie", result)).drawing);
     expect(drawing.issues?.map((issue) => issue.message)).toEqual([
       "1 row has no Total and is not shown.",
       "1 row has a negative Total and is not shown.",

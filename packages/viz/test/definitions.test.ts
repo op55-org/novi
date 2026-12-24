@@ -2,16 +2,9 @@ import { readdirSync } from "node:fs";
 import type { ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import {
-  accepts,
-  BUILTIN_IDS,
-  type ChartDrawing,
-  type Drawing,
-  family,
-  isAdditive,
-} from "../src/index.ts";
+import { accepts, BUILTIN_IDS, family, isAdditive } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { draw, interactiveContext, registry, render } from "./helpers.ts";
+import { chartOf, draw, interactiveContext, registry, render } from "./helpers.ts";
 
 describe("every built-in visualization", () => {
   it("is registered, and has its own test file of the conformance tests", () => {
@@ -23,18 +16,12 @@ describe("every built-in visualization", () => {
   });
 });
 
-/** The chart drawing of a draw, failing the test for any other kind. */
-function chart(drawing: Drawing): ChartDrawing {
-  if (drawing.kind !== "chart") throw new Error(`drew a ${drawing.kind}, not a chart`);
-  return drawing;
-}
-
 describe("defaults people would choose", () => {
   it("splits revenue by month into a line per category", async () => {
     const { drawing, settings } = await draw("line", fixtures.revenueByMonthAndCategory());
     expect(settings).toMatchObject({ x: "created_at_month", series: "product__category" });
     expect(
-      chart(drawing)
+      chartOf(drawing)
         .series.map((entry) => entry.key)
         .sort(),
     ).toEqual([...fixtures.CATEGORIES].sort());
@@ -44,14 +31,14 @@ describe("defaults people would choose", () => {
     for (const type of ["bar", "row"]) {
       const { drawing, settings } = await draw(type, fixtures.revenueByProduct());
       expect(settings).toMatchObject({ x: "product__title", series: "product__category" });
-      const keys = chart(drawing).series.map((entry) => entry.key);
+      const keys = chartOf(drawing).series.map((entry) => entry.key);
       expect(keys.sort()).toEqual([...fixtures.CATEGORIES].sort());
     }
   });
 
   it("colors a single series with the palette's first color, not by category", async () => {
     const { drawing } = await draw("bar", fixtures.revenueByCategory());
-    const { series } = chart(drawing);
+    const { series } = chartOf(drawing);
     expect(series).toHaveLength(1);
     expect(series[0]?.key).toBe("sum_total");
   });
@@ -61,9 +48,9 @@ describe("defaults people would choose", () => {
     const page = { ...interactiveContext(), width: 960, height: 480 };
     const result = fixtures.revenueByMonthAndCategory();
     const settings = { xTitle: "Month", yTitle: "Revenue" };
-    const smallDrawing = chart((await draw("line", result, settings, card)).drawing);
+    const smallDrawing = chartOf((await draw("line", result, settings, card)).drawing);
     const small = smallDrawing.options;
-    const large = chart((await draw("line", result, settings, page)).drawing).options;
+    const large = chartOf((await draw("line", result, settings, page)).drawing).options;
     // Several series are named: the legend stays where it takes no more than its share,
     // its names wrapped or shortened; where it would take more, it is left out, and said.
     expect(small.legend).toBe(false);
@@ -75,7 +62,7 @@ describe("defaults people would choose", () => {
     expect(small.y).not.toHaveProperty("title");
     expect(large.x).toHaveProperty("title", "Month");
     expect(large.y).toHaveProperty("title", "Revenue");
-    const pie = chart((await draw("pie", fixtures.revenueByCategory(), {}, card)).drawing);
+    const pie = chartOf((await draw("pie", fixtures.revenueByCategory(), {}, card)).drawing);
     expect(JSON.stringify(pie.options.marks[0]?.spec)).toContain('"labels":false');
   });
 
@@ -84,8 +71,8 @@ describe("defaults people would choose", () => {
     const page = { ...interactiveContext(), width: 960, height: 480 };
     const combo = { y: ["sum_total", "count"] };
     const months = fixtures.revenueByMonth();
-    const small = chart((await draw("combo", months, combo, card)).drawing).options;
-    const large = chart((await draw("combo", months, combo, page)).drawing).options;
+    const small = chartOf((await draw("combo", months, combo, card)).drawing).options;
+    const large = chartOf((await draw("combo", months, combo, page)).drawing).options;
     expect(small.yRight).toBeDefined();
     expect(small.yRight).not.toHaveProperty("title");
     expect(large.yRight).toHaveProperty("title", "Count");
@@ -93,26 +80,26 @@ describe("defaults people would choose", () => {
     const sized = { x: "count", y: "sum_total", size: "count_2", color: "city" };
     // On a phone's card, where the colors' legend takes less than a third.
     const phone = { ...interactiveContext(), width: 343, height: 260 };
-    const onCard = chart((await draw("scatter", cities, sized, phone)).drawing);
-    const onPage = chart((await draw("scatter", cities, sized, page)).drawing);
+    const onCard = chartOf((await draw("scatter", cities, sized, phone)).drawing);
+    const onPage = chartOf((await draw("scatter", cities, sized, page)).drawing);
     expect(onCard.options.legend).toMatchObject({
       exclude: [{ mark: "points", channel: "size" }],
     });
     expect(onPage.options.legend).not.toHaveProperty("exclude");
     // A map on a phone keeps its colors' names and leaves its key of sizes out alone.
     const placed = { color: "city", size: "count" };
-    const onPhone = chart((await draw("map", cities, placed, phone)).drawing);
+    const onPhone = chartOf((await draw("map", cities, placed, phone)).drawing);
     expect(onPhone.options.legend).toMatchObject({
       exclude: [{ mark: "points", channel: "size" }],
     });
     // Sizes with no colors are named by their key on a page, and by none on a small card.
     const sizes = { size: "count" };
-    expect(chart((await draw("map", cities, sizes, page)).drawing).options.legend).toMatchObject({
+    expect(chartOf((await draw("map", cities, sizes, page)).drawing).options.legend).toMatchObject({
       place: { side: "top" },
     });
-    expect(chart((await draw("map", cities, sizes, phone)).drawing).options.legend).toBe(false);
+    expect(chartOf((await draw("map", cities, sizes, phone)).drawing).options.legend).toBe(false);
     expect(
-      chart(
+      chartOf(
         (await draw("scatter", cities, { x: "count", y: "sum_total", size: "count_2" }, page))
           .drawing,
       ).options.legend,
@@ -122,7 +109,7 @@ describe("defaults people would choose", () => {
   it("ticks an axis of a few whole numbers at whole numbers", async () => {
     const orders = fixtures.rawOrders(400);
     const settings = { x: "quantity", y: "total" };
-    const { options } = chart((await draw("scatter", orders, settings)).drawing);
+    const { options } = chartOf((await draw("scatter", orders, settings)).drawing);
     // Quantities are whole: no tick between whole numbers.
     expect(options.x).toHaveProperty("ticks", { finest: 1 });
     // Totals are amounts to the cent: the axis chooses its own ticks.
@@ -144,7 +131,7 @@ describe("defaults people would choose", () => {
     );
     const { settings, drawing } = await draw("line", result);
     expect(settings).toMatchObject({ x: "month", series: "store" });
-    expect(chart(drawing).series).toHaveLength(30);
+    expect(chartOf(drawing).series).toHaveLength(30);
   });
 
   it("totals only the columns that add up", async () => {
@@ -159,7 +146,7 @@ describe("defaults people would choose", () => {
     const { drawing } = await draw("pie", fixtures.revenueByProduct(), {
       dimension: "product__title",
     });
-    const series = chart(drawing).series;
+    const series = chartOf(drawing).series;
     expect(series.length).toBeLessThanOrEqual(8);
     // Keyed apart from a real "Other", and named "Other".
     expect(series.at(-1)).toMatchObject({ key: OTHER, label: "Other" });

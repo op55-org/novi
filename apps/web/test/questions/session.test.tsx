@@ -1,12 +1,11 @@
-import { questionRoutes, type StructuredQuery } from "@novi/core";
+import { questionRoutes } from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
-import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { openLimit, ordersQuery } from "./fixtures.tsx";
-import { ANA, BO, FakeQuestionApi, openQuestion, PASSWORD, savedQuestion } from "./harness.tsx";
+import { ANA, BO, openQuestion, PASSWORD } from "./harness.tsx";
+import { countedShop, limitTo } from "./shop.tsx";
 
 /**
  * A draft belongs to its person. When their session ends without their
@@ -27,23 +26,6 @@ beforeEach(() => {
 
 const ID = "0193b000-0000-7000-8000-00000000b801";
 type User = ReturnType<typeof userEvent.setup>;
-
-/** Count of rows from Orders, saved at revision 1 in Ana's collection. */
-function shop() {
-  const api = new FakeQuestionApi();
-  const counted: StructuredQuery = {
-    ...ordersQuery(),
-    stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }],
-  };
-  api.questions.set(ID, savedQuestion(ID, "Order count", counted));
-  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
-  return api;
-}
-
-async function limitTo(user: User, rows: 10 | 100) {
-  const editor = await openLimit(user);
-  await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
-}
 
 async function signInAs(user: User, who: typeof ANA) {
   await user.type(await screen.findByLabelText("Email"), who.user.email);
@@ -73,7 +55,7 @@ describe("a session that ends without the person's asking", () => {
   useBoxes(1200, 800);
 
   it("keeps their unsaved question, and brings it back when they sign in again", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await anaChangesIt(user);
@@ -100,7 +82,7 @@ describe("a session that ends without the person's asking", () => {
   });
 
   it("keeps a name sent and not saved, and asks again about it after the sign-in", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = (await screen.findByRole("textbox", {
@@ -132,7 +114,7 @@ describe("a session that ends without the person's asking", () => {
   });
 
   it("forgets it before anyone else who signs in next reads anything", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await anaChangesIt(user);
@@ -161,7 +143,7 @@ describe("a session that ends without the person's asking", () => {
   });
 
   it("drops the answer of a save on its way, and finds the save made when the person is back", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await anaChangesIt(user);
@@ -192,7 +174,7 @@ describe("a session that ends without the person's asking", () => {
   });
 
   it("keeps the draft whose save was refused as signed out, to save once the person is back", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await anaChangesIt(user);
@@ -213,7 +195,7 @@ describe("the person's own sign-out", () => {
   useBoxes(1200, 800);
 
   it("forgets their drafts in the tab", async () => {
-    const api = shop();
+    const api = countedShop(ID).api;
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await anaChangesIt(user);

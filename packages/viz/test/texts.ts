@@ -5,9 +5,8 @@ import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
-import type { DrawingRead, Writing } from "./drawn.ts";
+import { type DrawingRead, decoded, type Writing } from "./drawn.ts";
 import { rowSum, sumTexts } from "./numbers.ts";
-import { decoded } from "./omissions.ts";
 import {
   type DataMark,
   keyOf,

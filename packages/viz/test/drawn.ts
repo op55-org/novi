@@ -186,7 +186,8 @@ const attribute = (attributes: string, name: string): string | undefined => {
 const number = (attributes: string, name: string): number =>
   Number(attribute(attributes, name) ?? Number.NaN);
 
-const decoded = (text: string): string =>
+/** Text of an SVG text node, its entities read back. */
+export const decoded = (text: string): string =>
   text
     .replaceAll("&lt;", "<")
     .replaceAll("&gt;", ">")

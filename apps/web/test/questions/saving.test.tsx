@@ -4,19 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { draftOf } from "../../src/features/questions/draft.ts";
-import { column, resultOf } from "../dashboards/harness.tsx";
 import { pickCollection } from "../pick.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
-import { openLimit, ordersQuery } from "./fixtures.tsx";
-import {
-  FakeQuestionApi,
-  OTHER_COLLECTION_ID,
-  openQuestion,
-  savedQuestion,
-  withDraft,
-} from "./harness.tsx";
+import { ordersQuery } from "./fixtures.tsx";
+import { type FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion, withDraft } from "./harness.tsx";
+import { countedShop, limitTo } from "./shop.tsx";
 
 /**
  * Saving a question someone else saved since it was opened: the draft
@@ -34,18 +28,6 @@ const ID = "0193b000-0000-7000-8000-00000000b001";
 /** The choice the page asks when someone else saved first. */
 const THEIRS_FIRST = "Someone else saved this question";
 
-/** Count of rows from Orders, saved at revision 1. */
-function shop() {
-  const api = new FakeQuestionApi();
-  const counted: StructuredQuery = {
-    ...ordersQuery(),
-    stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }],
-  };
-  api.questions.set(ID, savedQuestion(ID, "Order count", counted));
-  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
-  return { api, counted };
-}
-
 const theirQuery = (counted: StructuredQuery): StructuredQuery => ({
   ...counted,
   stages: [{ ...counted.stages[0], limit: 5 }],
@@ -61,8 +43,7 @@ async function reload(app: ReturnType<typeof openQuestion>, api: FakeQuestionApi
 }
 
 async function addLimit(user: ReturnType<typeof userEvent.setup>) {
-  const editor = await openLimit(user);
-  await user.click(within(editor).getByRole("button", { name: "10 rows" }));
+  await limitTo(user, 10);
   await screen.findByRole("button", { name: "Save changes" });
 }
 
@@ -70,7 +51,7 @@ describe("a question someone else saved since it was opened", () => {
   useBoxes(1200, 800);
 
   it("keeps my draft on screen after a background reload, and Save meets the conflict", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     const app = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -89,7 +70,7 @@ describe("a question someone else saved since it was opened", () => {
   });
 
   it("takes the newer version when nothing is unsaved", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     const app = openQuestion(api, `/question/${ID}`);
     await screen.findByRole("button", { name: "Add to the question" });
     api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
@@ -99,7 +80,7 @@ describe("a question someone else saved since it was opened", () => {
   });
 
   it("keeps the revision a draft in the address was started from, across a reload of the page", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     api.saveAsSomeoneElse(ID, { query: theirQuery(counted) });
     const mine = { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] };
     openQuestion(api, withDraft(`/question/${ID}`, { ...draftOf(mine), revision: 1 }));
@@ -111,7 +92,7 @@ describe("a question someone else saved since it was opened", () => {
   });
 
   it("keeps the revision a draft was started from through back, someone else's save, a reload, and forward", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     // At revision 2.
     api.saveAsSomeoneElse(ID, { name: "Order count, revised" });
     const app = openQuestion(api, `/question/${ID}`);
@@ -142,7 +123,7 @@ describe("a question someone else saved since it was opened", () => {
   });
 
   it("moves the draft onto my own rename, so my next save does not meet a conflict", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -165,7 +146,7 @@ describe("renaming a question in place, by the keyboard", () => {
   useBoxes(1200, 800);
 
   it("drops the typed name on Escape and saves nothing", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = (await screen.findByRole("textbox", {
@@ -181,7 +162,7 @@ describe("renaming a question in place, by the keyboard", () => {
   });
 
   it("saves on Enter once, and on leaving", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = (await screen.findByRole("textbox", {
@@ -203,7 +184,7 @@ describe("renaming a question in place, by the keyboard", () => {
   });
 
   it("sends one rename however often Enter is pressed, or the field left, while it is on its way", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = (await screen.findByRole("textbox", {
@@ -223,7 +204,7 @@ describe("renaming a question in place, by the keyboard", () => {
   });
 
   it("keeps what was typed when a rename fails, says why under it, and tries again from there", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = (await screen.findByRole("textbox", {
@@ -260,7 +241,7 @@ describe("a name typed in place while someone else saves", () => {
   };
 
   it("is sent from the revision typing began on, whatever is read in the background, and asks", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     const app = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const title = await typeName(user, "Mine");
@@ -280,7 +261,7 @@ describe("a name typed in place while someone else saves", () => {
   });
 
   it("is sent from a newer revision read before typing began", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     const app = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await screen.findByRole("textbox", { name: "Question name" });
@@ -297,7 +278,7 @@ describe("a name typed in place while someone else saves", () => {
   });
 
   it("waits for the person's choice through a reload, and asks it again", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await typeName(user, "Mine");
@@ -334,7 +315,7 @@ describe("a name typed in place while someone else saves", () => {
   });
 
   it("taking theirs through a reload forgets mine", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await typeName(user, "Mine");
@@ -353,7 +334,7 @@ describe("a name typed in place while someone else saves", () => {
   });
 
   it("sends a rename that failed again after a reload, from where it was typed", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     api.wire.interrupt("PATCH", new RegExp(`/api/v1/questions/${ID}$`), () =>
@@ -368,7 +349,7 @@ describe("a name typed in place while someone else saves", () => {
   });
 
   it("ends a name still being typed with a reload, as Escape does", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await typeName(user, "Half typed");
@@ -387,7 +368,7 @@ describe("a save of the draft waiting for the person's choice", () => {
   useBoxes(1200, 800);
 
   it("is asked again after a reload, and the choice made then is done", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -417,7 +398,7 @@ describe("a rename and Save changes of one question", () => {
   const updates = new RegExp(`/api/v1/questions/${ID}$`);
 
   it("go in turn: the save waits for the rename and goes on top of it", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -446,7 +427,7 @@ describe("a rename and Save changes of one question", () => {
   });
 
   it("never sends a save still waiting for its turn once the page is left", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     const app = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -474,7 +455,7 @@ describe("a rename and Save changes of one question", () => {
   });
 
   it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -499,7 +480,7 @@ describe("a rename and Save changes of one question", () => {
   });
 
   it("still refuses a save that someone else got ahead of between them", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -524,7 +505,7 @@ describe("a rename and Save changes of one question", () => {
   });
 
   it("puts a move in the same turn: Save changes after it goes on top of it", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     await addLimit(user);
@@ -551,7 +532,7 @@ describe("a question an agent drafted", () => {
   const DRAFT = "0193b000-0000-7000-8000-0000000a9002";
 
   it("names the draft in the save of its changes, and in no save after", async () => {
-    const { api, counted } = shop();
+    const { api, counted } = countedShop(ID);
     const drafted = { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] };
     openQuestion(
       api,
@@ -563,8 +544,7 @@ describe("a question an agent drafted", () => {
     expect(api.updates[0]).toMatchObject({ revision: 1, draftId: DRAFT });
     expect(await screen.findByText(toastSaying("Saved"))).toBeDefined();
 
-    const editor = await openLimit(user);
-    await user.click(within(editor).getByRole("button", { name: "100 rows" }));
+    await limitTo(user, 100);
     await user.click(await screen.findByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.updates).toHaveLength(2));
     expect(api.updates[1]).toMatchObject({ revision: 2 });
@@ -572,7 +552,7 @@ describe("a question an agent drafted", () => {
   });
 
   it("names the draft in the save of it as a new question", async () => {
-    const { api } = shop();
+    const { api } = countedShop(ID);
     openQuestion(
       api,
       withDraft("/question/new", {

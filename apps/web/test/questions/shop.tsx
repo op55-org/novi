@@ -6,7 +6,8 @@ import { expect } from "vitest";
 import { questionMetadata } from "../../src/features/questions/metadata.ts";
 import { sentenceText } from "../../src/features/questions/naming.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
-import { customers, DATASOURCE, datasource, orders } from "./fixtures.tsx";
+import { column, resultOf } from "../dashboards/harness.tsx";
+import { customers, DATASOURCE, datasource, openLimit, orders, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 
 /**
@@ -63,6 +64,34 @@ export function shop(): FakeQuestionApi {
   );
   api.questions.set(BIG, { ...savedQuestion(BIG, "Big customers", big), resultColumns });
   return api;
+}
+
+/** Orders and Customers, and a question saved at revision 1: "Order count", of one row, 42. */
+export function countedShop(id: string): { api: FakeQuestionApi; counted: StructuredQuery } {
+  const api = new FakeQuestionApi();
+  const counted: StructuredQuery = {
+    ...ordersQuery(),
+    stages: [{ aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }] }],
+  };
+  api.questions.set(id, savedQuestion(id, "Order count", counted));
+  api.answer = () => resultOf([column("count", "Count", "aggregation", "integer")], [[42]]);
+  return { api, counted };
+}
+
+/** Limits the question to `rows` rows, one of the numbers the page offers. */
+export async function limitTo(user: ReturnType<typeof userEvent.setup>, rows: 10 | 100) {
+  const editor = await openLimit(user);
+  await user.click(within(editor).getByRole("button", { name: `${rows} rows` }));
+}
+
+/** The answer's chart, once it is drawn. */
+export async function answerChart(): Promise<HTMLElement> {
+  const answer = await screen.findByRole("region", { name: "Answer" });
+  return waitFor(() => {
+    const found = answer.querySelector<HTMLElement>("[role=figure]");
+    if (!found) throw new Error("The chart is not drawn yet.");
+    return found;
+  });
 }
 
 /** The query the page ran last: one it composed, or a saved question as saved. */

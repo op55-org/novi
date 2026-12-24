@@ -17,7 +17,7 @@ import {
 import { table } from "../../src/visualizations/table/definition.ts";
 import { WindowsFixture } from "../../src/windows-fixture.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
-import { draw } from "../helpers.ts";
+import { draw, gridOf } from "../helpers.ts";
 
 describeVisualization(table, {
   fits: () => fixtures.rawOrders(60),
@@ -144,11 +144,6 @@ function rowsWhere(result: ResultSet, name: string, value: unknown): number[] {
   return [...Array(result.rowCount).keys()].filter((row) => cell(result, name, row) === value);
 }
 
-function grid(drawing: Drawing): GridDrawing {
-  if (drawing.kind !== "grid") throw new Error(`drew a ${drawing.kind}, not a grid`);
-  return drawing;
-}
-
 describe("a table's groups", () => {
   it("groups by the columns of the answer that may group, in order, at most four", async () => {
     const result = fixtures.rawOrders(60);
@@ -162,7 +157,7 @@ describe("a table's groups", () => {
     expect(drawn.settings).toMatchObject({
       groupBy: ["status", "product__category", "quantity", "first_order"],
     });
-    expect(grid(drawn.drawing).groupBy).toEqual([
+    expect(gridOf(drawn.drawing).groupBy).toEqual([
       "status",
       "product__category",
       "quantity",
@@ -170,13 +165,13 @@ describe("a table's groups", () => {
     ]);
     const none = await draw("table", result);
     expect(none.settings).toMatchObject({ groupBy: [] });
-    expect(grid(none.drawing).groupBy).toBeUndefined();
+    expect(gridOf(none.drawing).groupBy).toBeUndefined();
   });
 
   it("draws the grouping columns first, where a group's row names its group", async () => {
     const result = fixtures.rawOrders(20);
     const names = result.columns.map((column) => column.name);
-    const order = (drawing: Drawing) => grid(drawing).columns.map((column) => column.column);
+    const order = (drawing: Drawing) => gridOf(drawing).columns.map((column) => column.column);
     // The order a person chose stands until the rows are grouped, and comes back after.
     expect(order((await draw("table", result)).drawing)).toEqual(names);
     const grouped = await draw("table", result, { groupBy: ["product__category", "status"] });
@@ -190,7 +185,7 @@ describe("a table's groups", () => {
 
   it("says on a group's row its value, how many rows it holds, and their totals", async () => {
     const result = fixtures.revenueByCategoryAndStatus();
-    const drawing = grid(
+    const drawing = gridOf(
       (await draw("table", result, { totals: true, groupBy: ["status"] })).drawing,
     );
     const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
@@ -225,7 +220,7 @@ describe("a table's groups", () => {
         ["9007199254740993.20", true, 3],
       ],
     );
-    const drawing = grid((await draw("table", result, { groupBy: ["big", "ok"] })).drawing);
+    const drawing = gridOf((await draw("table", result, { groupBy: ["big", "ok"] })).drawing);
     const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
     model.expandAll();
     const named = (rowIndex: number) => {
@@ -241,7 +236,7 @@ describe("a table's groups", () => {
 
   it("groups a table that reads on in the database, each group with its rows' totals", async () => {
     const result = fixtures.revenueByCategoryAndStatus();
-    const drawing = grid(
+    const drawing = gridOf(
       (await draw("table", result, { totals: true, groupBy: ["status"] })).drawing,
     );
     const server = new WindowsFixture({

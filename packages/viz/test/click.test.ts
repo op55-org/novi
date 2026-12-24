@@ -1,16 +1,11 @@
 import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
-import { type ChartDrawing, clickedValues, type Drawing } from "../src/index.ts";
+import { clickedValues } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { draw, itemClick, rowWhere } from "./helpers.ts";
+import { chartOf, draw, itemClick, rowWhere } from "./helpers.ts";
 
 const BERLIN = "Europe/Berlin";
-
-function chart(drawing: Drawing): ChartDrawing {
-  if (drawing.kind !== "chart") throw new Error(`drew a ${drawing.kind}, not a chart`);
-  return drawing;
-}
 
 /** A value of the result, by column and row. */
 function resultValue(result: ResultSet, column: string, row: number) {
@@ -23,7 +18,7 @@ function resultValue(result: ResultSet, column: string, row: number) {
 describe("clickedValues", () => {
   it("reads a bar of a category as the category and its measure", async () => {
     const result = fixtures.revenueByCategory();
-    const drawing = chart((await draw("bar", result)).drawing);
+    const drawing = chartOf((await draw("bar", result)).drawing);
     const mark = drawing.marks.bar;
     if (!mark) throw new Error("no bar mark");
     const row = rowWhere(mark.table, { product__category: "Garden" });
@@ -40,7 +35,7 @@ describe("clickedValues", () => {
 
   it("reads a point of a series split by a number as the number, not its name", async () => {
     const result = fixtures.revenueByMonthAndYearNumber();
-    const drawing = chart((await draw("line", result)).drawing);
+    const drawing = chartOf((await draw("line", result)).drawing);
     const mark = drawing.marks.line;
     if (!mark) throw new Error("no line mark");
     // The years are names in the chart's table, so Herceg splits by them.
@@ -63,7 +58,7 @@ describe("clickedValues", () => {
 
   it("reads a point of a month as the month's range in the result's time zone", async () => {
     const result = fixtures.revenueByMonthAndCategory(BERLIN);
-    const drawing = chart((await draw("line", result, {}, { ...staticBerlin() })).drawing);
+    const drawing = chartOf((await draw("line", result, {}, { ...staticBerlin() })).drawing);
     const mark = drawing.marks.line;
     if (!mark) throw new Error("no line mark");
     // March 2024 in Berlin: it starts in winter time and ends in summer time.
@@ -82,7 +77,7 @@ describe("clickedValues", () => {
 
   it("reads a bar of a month by Herceg's group as the month's range", async () => {
     const result = fixtures.revenueByMonth(BERLIN);
-    const drawing = chart((await draw("bar", result, { y: ["count"] })).drawing);
+    const drawing = chartOf((await draw("bar", result, { y: ["count"] })).drawing);
     const mark = drawing.marks.bar;
     if (!mark) throw new Error("no bar mark");
     const october = zonedToEpoch({ year: 2024, month: 10, day: 1 }, BERLIN);
@@ -99,7 +94,7 @@ describe("clickedValues", () => {
 
   it("reads a pie slice as its category, and an Other slice as nothing", async () => {
     const result = fixtures.revenueByCategory();
-    const drawing = chart((await draw("pie", result)).drawing);
+    const drawing = chartOf((await draw("pie", result)).drawing);
     const mark = drawing.marks.pie;
     if (!mark) throw new Error("no pie mark");
     const row = rowWhere(mark.table, { product__category: "Toys" });
@@ -118,7 +113,9 @@ describe("clickedValues", () => {
     ]);
 
     const products = fixtures.revenueByProduct();
-    const gathered = chart((await draw("pie", products, { dimension: "product__title" })).drawing);
+    const gathered = chartOf(
+      (await draw("pie", products, { dimension: "product__title" })).drawing,
+    );
     const pie = gathered.marks.pie;
     if (!pie) throw new Error("no pie mark");
     const other = itemClick(pie.table, {
@@ -131,7 +128,7 @@ describe("clickedValues", () => {
 
   it("reads a bin of a histogram as the bin's range", async () => {
     const result = fixtures.ordersByTotalBins();
-    const drawing = chart((await draw("histogram", result)).drawing);
+    const drawing = chartOf((await draw("histogram", result)).drawing);
     const markId = Object.keys(drawing.marks)[0] ?? "";
     const mark = drawing.marks[markId];
     if (!mark) throw new Error("no histogram mark");
@@ -228,7 +225,7 @@ describe("clickedValues", () => {
 
   it("reads a brush across months as the months it touches, in the result's zone", async () => {
     const result = fixtures.revenueByMonth(BERLIN);
-    const drawing = chart((await draw("line", result, { y: ["sum_total"] })).drawing);
+    const drawing = chartOf((await draw("line", result, { y: ["sum_total"] })).drawing);
     expect(drawing.brush).toBe("created_at_month");
     // From the middle of March 2024 (winter time) into May (summer time).
     const from = zonedToEpoch({ year: 2024, month: 3, day: 15 }, BERLIN);
@@ -246,7 +243,7 @@ describe("clickedValues", () => {
       clickedValues({ kind: "brush", from: later, to: later + 86_400_000 }, { result, drawing }),
     ).toEqual([]);
     // Bars along names have no time to brush.
-    const bars = chart((await draw("bar", fixtures.ordersByStatus())).drawing);
+    const bars = chartOf((await draw("bar", fixtures.ordersByStatus())).drawing);
     expect(bars.brush).toBeUndefined();
   });
 
@@ -310,7 +307,7 @@ describe("clickedValues", () => {
 
   it("reads clicks on nothing that stands for values as nothing", async () => {
     const result = fixtures.revenueByCategory();
-    const drawing = chart((await draw("bar", result)).drawing);
+    const drawing = chartOf((await draw("bar", result)).drawing);
     expect(clickedValues({ target: { kind: "plot" } }, { result, drawing })).toEqual([]);
     expect(clickedValues({ target: undefined }, { result, drawing })).toEqual([]);
     expect(clickedValues({ target: { kind: "legendEntry" } }, { result, drawing })).toEqual([]);
@@ -345,7 +342,7 @@ describe("the result rows behind a mark", () => {
         ["London", 51, 0, "Retail", "Music", 100],
       ],
     );
-    const drawing = chart(
+    const drawing = chartOf(
       (await draw("map", result, { name: "city", color: "region", size: "amount" })).drawing,
     );
     const mark = drawing.marks.points;
@@ -378,7 +375,7 @@ describe("the result rows behind a mark", () => {
             [skill, february, (i + 1) * 10],
           ]),
         );
-        const drawing = chart((await draw("radar", result)).drawing);
+        const drawing = chartOf((await draw("radar", result)).drawing);
         const mark = drawing.marks.radar;
         if (!mark) throw new Error("no radar");
         if (additive) expect(mark.members?.[0]).toEqual([0, 1]);

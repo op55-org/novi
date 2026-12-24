@@ -5,13 +5,13 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { KeptWork } from "../../src/app/keep.ts";
 import { draftAddress, draftOf } from "../../src/features/questions/draft.ts";
-import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { me } from "../admin/harness.tsx";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { refusingStorage } from "../storage.ts";
 import { useBoxes } from "../visualization/harness.tsx";
-import { DATASOURCE, openLimit, ordersQuery } from "./fixtures.tsx";
+import { openLimit, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import { ORDERS } from "./shop.tsx";
 
 /**
  * Unsaved work this browser will not store is lost by a reload, so nothing
@@ -25,7 +25,6 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const ORDERS = `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: "orders" }))}`;
 const ID = "0193b000-0000-7000-8000-00000000b401";
 const UNKEPT =
   "This browser is not keeping your changes. Save before you close or reload this tab.";

@@ -28,11 +28,11 @@ import {
 import { ISSUE_MESSAGES } from "../src/issues.ts";
 import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { type Crossed, crossBases, crossResults } from "./cross.ts";
-import { readDrawing } from "./drawn.ts";
+import { decoded, readDrawing } from "./drawn.ts";
 import { fixtureResults, render, staticContext, withResources } from "./helpers.ts";
 import { KNOWN, type KnownFault, knows } from "./known.ts";
 import { NOTICES } from "./notices.ts";
-import { decoded, reported } from "./omissions.ts";
+import { reported } from "./omissions.ts";
 import { colorScaleOf } from "./placed.ts";
 import { drawingFaults, MARK_KINDS, MARKS_READ, SIZE } from "./read.ts";
 import { columnsRead, roleFaults } from "./roles.ts";
