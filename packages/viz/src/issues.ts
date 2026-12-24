@@ -57,6 +57,7 @@ export const ISSUE_MESSAGES: Readonly<Record<DrawingIssueReason, string>> = {
   "not-positive": "{count} rows have a {column} of zero or less and are not shown.",
   "no-place": "{count} rows have a {column} that no place has and are not shown.",
   "not-on-map": "{count} rows have a {column} that is not on the map and are not shown.",
+  unpaired: "{count} rows have no other {column} to compare with and are not shown.",
   repeated: "{count} rows have the same {place} as a later row; the later one is shown.",
   cycle: "{count} rows flow back to where they came from and are not shown.",
   "outside-range":

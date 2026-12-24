@@ -86,14 +86,16 @@ export const isLongitude = (column: VizColumn): boolean =>
 
 /** Whether a column's name, or the one people see, holds one of some words: "closed_at", "Closed at", "closedAt". */
 export function isNamedBy(column: VizColumn, words: ReadonlySet<string>): boolean {
-  return [column.name, column.displayName].some((name) =>
-    name
-      .replace(/([a-z])([A-Z])/g, "$1 $2")
-      .toLowerCase()
-      .split(/[^\p{L}]+/u)
-      .some((word) => words.has(word)),
-  );
+  return [column.name, column.displayName].some((name) => holdsWord(name, words));
 }
+
+/** Whether a text holds one of some words, whole: "This year", "thisYear", and "this_year" hold "this". */
+export const holdsWord = (text: string, words: ReadonlySet<string>): boolean =>
+  text
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .some((word) => words.has(word));
 
 const COUNTRY = new Set(["country", "countries", "nation"]);
 

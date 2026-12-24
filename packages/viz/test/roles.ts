@@ -13,6 +13,7 @@ import {
 } from "../src/index.ts";
 import { fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { comparedOf } from "./compared.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -202,6 +203,10 @@ export function columnsTold(drawing: Drawing, result: ResultSet): string[] {
   const told = drawing.options.marks.flatMap((mark) => {
     const spec = specOf(mark);
     if (typeof spec?.id !== "string" || drawing.marks[spec.id] === undefined) return [];
+    // Segments of two rows each are drawn of the number at both, by the grouping that tells them apart.
+    const { table, members } = drawing.marks[spec.id] ?? {};
+    const compared = table && members && comparedOf(spec, table, members, result);
+    if (compared) return [compared.measure, compared.by, compared.name];
     const own = [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y")].filter((name) => !names.has(name));
     if (own.length === 0) return [];
     const labels = new Set(own.map(labelled).filter((label) => label !== undefined));

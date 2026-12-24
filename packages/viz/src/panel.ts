@@ -6,10 +6,17 @@ import {
   type TypeFamily,
   viewGroups,
 } from "@novi/core";
-import { family, isAdditive, isBinned, isTemporal, type VizColumn } from "./columns.ts";
+import {
+  family,
+  isAdditive,
+  isBinned,
+  isDimension,
+  isTemporal,
+  type VizColumn,
+} from "./columns.ts";
 import type { VizResources } from "./contracts.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
-import { covering, onePerPlace } from "./suitability.ts";
+import { comparedBy, covering, holdsValues, onePerPlace } from "./suitability.ts";
 
 /**
  * The settings panel vocabulary: sections of controls, as `core`'s forms
@@ -138,13 +145,23 @@ export interface ColumnFilter {
   groupsRows?: boolean | undefined;
   /** Only columns with at least this many values in the result: a radar's spokes. */
   minValues?: number | undefined;
+  /** Only columns of exactly this many values, rows with none apart: the two a chart compares. */
+  values?: number | undefined;
+  /**
+   * Only over results of this many groupings: a chart that draws two
+   * numbers of one grouping, or one number of two, asks for each only
+   * where it reads it.
+   */
+  groupings?: number | undefined;
   /**
    * Only columns along which the result's rows each have a place of their
    * own (`"alone"`), or of their own within the values of another grouping
    * the chart splits them by (`"split"`): elsewhere they would be drawn
-   * over each other (`covering`).
+   * over each other (`covering`). `"pair"`: alone in a result of one
+   * grouping, else a row for each of the two values of the other
+   * (`comparedBy`).
    */
-  rowsPlaced?: "alone" | "split" | undefined;
+  rowsPlaced?: "alone" | "split" | "pair" | undefined;
   /**
    * The key of the picker whose column places this number, where the
    * chart sums the rows of one place: a number that does not add up is
@@ -440,6 +457,7 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
       }),
   );
   const places = filter.summedAt === undefined ? [] : heldBy(state, filter.summedAt);
+  const groupings = state.columns.filter(isDimension).length;
   return state.columns.filter(
     (column) =>
       accepts(filter, {
@@ -453,10 +471,14 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
         groups: viewGroups(column),
       }) &&
       (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
+      (filter.values === undefined || holdsValues(state.stats, column, filter.values)) &&
+      (filter.groupings === undefined || filter.groupings === groupings) &&
       (filter.rowsPlaced === undefined ||
         state.stats.columns[column.name] === undefined ||
-        covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
-          undefined) &&
+        (filter.rowsPlaced === "pair" && groupings > 1
+          ? comparedBy(state.columns, state.stats, column) !== undefined
+          : covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
+            undefined)) &&
       (filter.summedAt === undefined ||
         isAdditive(column) ||
         places.every((name) => oneRowEach(byName.get(name)))) &&

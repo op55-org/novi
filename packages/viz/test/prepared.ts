@@ -4,6 +4,7 @@ import { countryOf } from "../src/maps/countries.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { emptyHeld, fieldOf, heldText, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { comparedOf } from "./compared.ts";
 import { dayOf } from "./days.ts";
 import { handed } from "./handed.ts";
 import { rowSum } from "./numbers.ts";
@@ -125,6 +126,14 @@ export function preparedFaults(drawing: ChartDrawing, result: ResultSet): string
       continue;
     }
     if (own.table !== info.table) faults.push(`${id} declares one table and hands Herceg another`);
+    if (spec.type === "segment" && info.members !== undefined) {
+      // A segment of two rows of the result: what it goes between is read from them.
+      const compared = comparedOf(spec, own.table, info.members, result);
+      if (own.table.length > 0 && compared === undefined) {
+        faults.push(`${id} are not drawn between two rows of one number, at the two values of one grouping`);
+      }
+      continue;
+    }
     faults.push(...markFaults(spec, own.table, info.filled, result, info.members));
     faults.push(...reduceFaults(spec, own.table, result));
   }

@@ -5,6 +5,7 @@ import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { comparedOf } from "./compared.ts";
 import { dayOf } from "./days.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { rowSum, sumTexts } from "./numbers.ts";
@@ -178,6 +179,17 @@ function changeOf(result: ResultSet, row: number, from: string, to: string): num
   return Number.isFinite(end - start) ? Number((end - start).toPrecision(12)) : undefined;
 }
 
+/** How far one number goes from the first of two rows to the second. */
+function changeBetween(
+  result: ResultSet,
+  rows: readonly number[],
+  measure: string,
+): number | undefined {
+  const [start, end] = rows.map((row) => Number(rowValue(result, measure, row) ?? Number.NaN));
+  if (start === undefined || end === undefined || !Number.isFinite(end - start)) return undefined;
+  return Number((end - start).toPrecision(12));
+}
+
 /** What a category axis is sorted by: a row's value, and whether a category's rows add up. */
 interface SortedBy {
   value: (row: number) => number | undefined;
@@ -188,7 +200,7 @@ interface SortedBy {
  * What sorts a mark's category axis: the first value it draws; for a
  * segment, how far it goes from its first end to its second.
  */
-function sortedBy({ spec }: DataMark, result: ResultSet): SortedBy | undefined {
+function sortedBy({ spec, table, info }: DataMark, result: ResultSet): SortedBy | undefined {
   const at = (field: string) => (row: number) => {
     const value = rowValue(result, field, row);
     return typeof value === "number" && !Number.isNaN(value) ? value : undefined;
@@ -196,6 +208,16 @@ function sortedBy({ spec }: DataMark, result: ResultSet): SortedBy | undefined {
   if (spec.type === "segment") {
     const [from, to] = fieldsOf(spec, "x");
     if (from === undefined || to === undefined) return undefined;
+    const compared = comparedOf(spec, table, info.members, result);
+    if (compared !== undefined) {
+      const changes = new Map(
+        (info.members ?? []).flatMap((rows) => {
+          const change = changeBetween(result, rows, compared.measure);
+          return rows.map((row) => [row, change] as const);
+        }),
+      );
+      return { value: (row) => changes.get(row), adds: false };
+    }
     return { value: (row) => changeOf(result, row, from, to), adds: false };
   }
   const measure = valueFields(spec)[0];
@@ -756,9 +778,27 @@ function segmentTitleFaults(
 ): string[] {
   // Each row by its words, once for each way its times may be written.
   const expected = new Map<string, number[]>();
-  for (const { spec } of marks) {
+  for (const { spec, table, info } of marks) {
     const [head, ...fields] = tooltipFields(spec);
     if (head === undefined) return [`${String(spec.id)} names none of its rows in its tooltips`];
+    const compared = comparedOf(spec, table, info.members, result);
+    if (compared !== undefined) {
+      // Of two rows: the number at each, under the value that tells them apart, and the change.
+      for (const [item, rows] of (info.members ?? []).entries()) {
+        const { measure, by, name } = compared;
+        const change = changeBetween(result, rows, measure) ?? 0;
+        const words = [
+          naming.value(name, keyOf(rowValue(result, name, rows[0] ?? -1))),
+          ...rows.map(
+            (row, end) =>
+              `${naming.value(by, compared.ends[end] ?? "")}: ${naming.value(measure, keyOf(rowValue(result, measure, row)))}`,
+          ),
+          `Change: ${change > 0 ? "+" : ""}${naming.written(measure, change)}`,
+        ].join(", ");
+        expected.set(words, [...(expected.get(words) ?? []), item]);
+      }
+      continue;
+    }
     const [from, to] = fieldsOf(spec, "x");
     const text = (field: string, row: number, precision: Precision) => {
       if (columnNamed(result.columns, field) === undefined) {

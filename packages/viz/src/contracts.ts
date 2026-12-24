@@ -209,6 +209,7 @@ export interface BuildInput<S> {
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
  * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
+ * | `unpaired` | Hold one of the two values a chart compares, with no row of the other to go with them. |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
@@ -225,6 +226,7 @@ export type DrawingIssueReason =
   | "not-positive"
   | "no-place"
   | "not-on-map"
+  | "unpaired"
   | "repeated"
   | "cycle"
   | "outside-range"
