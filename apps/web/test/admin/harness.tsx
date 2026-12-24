@@ -117,6 +117,7 @@ export function table(
     sortKey: [],
     mainTime: null,
     fields: fields.map((each, position) => ({ ...each, position })),
+    large: false,
     accessKey: "all",
     access: { level: "query", rowsLimited: false },
     edited: [],

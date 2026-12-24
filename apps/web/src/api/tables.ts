@@ -377,7 +377,7 @@ export function savedTable(
       );
     },
   });
-  const { fields: _, accessKey: _accessKey, ...summary } = table;
+  const { fields: _, large: _large, accessKey: _accessKey, ...summary } = table;
   client.setQueriesData<TableList>({ queryKey }, (part) => {
     if (!part?.tables.some((row) => row.id === table.id)) return undefined;
     return { ...part, tables: part.tables.map((row) => (row.id === table.id ? summary : row)) };

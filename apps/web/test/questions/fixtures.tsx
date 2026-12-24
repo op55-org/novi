@@ -76,6 +76,7 @@ function table(name: string, displayName: string, fields: Field[]): TableMetadat
     sortKey: [],
     mainTime: null,
     fields,
+    large: false,
     accessKey: "all",
     access: { level: "query", rowsLimited: false },
   };

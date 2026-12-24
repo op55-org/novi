@@ -18,21 +18,21 @@ import { columnType, familyOf } from "./types.ts";
  * column opens on a recent period of it: an ordinary filter, which the
  * sentence shows and the person changes or removes like any other. What
  * counts as large, and the period, are the instance's settings; nothing
- * else decides it, so whoever starts a question (`newQuery`, `setSource`)
- * asks here.
+ * else decides it. The server, which knows every table's estimate, says
+ * which are large (`isLargeTable`, told as `TableMetadata.large`); whoever
+ * starts a question (`newQuery`, `setSource`) asks here what it holds.
  */
 
-/** The instance's settings that decide how a table opens. */
-export type OpeningSettings = Pick<InstanceSettings, "largeTableRows" | "largeTablePeriod">;
+/** The instance's setting that says what a large table opens on. */
+export type OpeningSettings = Pick<InstanceSettings, "largeTablePeriod">;
 
 /**
  * Whether a table counts as large: its engine's estimate reaches the
- * setting. A table without an estimate (its engine gives none, or the
- * person may not be told it) is not known to be.
+ * setting. A table whose engine gives no estimate is not known to be.
  */
 export function isLargeTable(
   table: Pick<RelationInfo, "rowEstimate">,
-  settings: Pick<OpeningSettings, "largeTableRows">,
+  settings: Pick<InstanceSettings, "largeTableRows">,
 ): boolean {
   const { rowEstimate } = table;
   return (
@@ -62,7 +62,7 @@ export function mainTimeColumn(
 
 /** The filter a question on `table` opens with; undefined where it opens on the whole table. */
 export function openingFilter(table: RelationInfo, settings: OpeningSettings): Expr | undefined {
-  if (!isLargeTable(table, settings)) return undefined;
+  if (table.large !== true) return undefined;
   const column = mainTimeColumn(table);
   if (!column) return undefined;
   const filter = buildFilter(

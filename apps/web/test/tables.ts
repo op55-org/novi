@@ -4,8 +4,9 @@ import {
   nativeQuerySchema,
   type Question,
   type TableMetadata,
+  toRelationInfo,
 } from "@novi/core";
-import { requiredMetadata } from "@novi/query";
+import { mainTimeColumn, requiredMetadata } from "@novi/query";
 import { questionMetadata } from "../src/features/questions/metadata.ts";
 import { type Answer, type Call, listScope, ok, type PartOptions, partOf, refuse } from "./wire.ts";
 
@@ -28,13 +29,23 @@ const byPlace = (a: TableMetadata, b: TableMetadata) => {
   return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
 };
 
-/** A table as the server tells the person of it: one under a row policy is not told how large it is. */
+/**
+ * A table as the server tells the person of it: under a row policy, not how
+ * many rows it has, and that it is large only where it has a main time to
+ * open on.
+ */
 const told = (table: TableMetadata): TableMetadata =>
-  table.access.rowsLimited ? { ...table, rowEstimate: null } : table;
+  table.access.rowsLimited
+    ? {
+        ...table,
+        rowEstimate: null,
+        large: table.large && mainTimeColumn(toRelationInfo(table)) !== undefined,
+      }
+    : table;
 
 /** What a list's row holds: a table without its fields. */
 function summary(table: TableMetadata) {
-  const { fields: _fields, accessKey: _accessKey, ...rest } = told(table);
+  const { fields: _fields, large: _large, accessKey: _accessKey, ...rest } = told(table);
   return rest;
 }
 

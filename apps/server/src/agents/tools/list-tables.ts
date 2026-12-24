@@ -37,7 +37,7 @@ export const listTables = defineTool({
       description: table.description,
       kind: table.kind,
       rowEstimate: table.rowEstimate,
-      large: isLargeTable(table, settings),
+      large: table.access.rowsLimited ? null : isLargeTable(table, settings),
       mainTime: table.mainTime,
       access: table.access.level === "query" ? ("query" as const) : ("view" as const),
       rowsLimited: table.access.rowsLimited,

@@ -8,6 +8,7 @@ import {
   type FieldVisibility,
   fieldEditSchema,
   fieldStateSchema,
+  type InstanceSettings,
   jsonSchema,
   NoviError,
   sameFieldState,
@@ -21,8 +22,9 @@ import {
   type TemporalStorage,
   tableEditSchema,
   tableStateSchema,
+  toRelationInfo,
 } from "@novi/core";
-import { holdsTimes, keyMatch } from "@novi/query";
+import { holdsTimes, isLargeTable, keyMatch, mainTimeColumn } from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
@@ -34,6 +36,7 @@ import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "..
 import { dataSources, fields, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
+import { readInstanceSettings } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { describeField } from "./field.ts";
 import { keyColumn, keyIssues, sourceKeyTypes, storedKeys } from "./keys.ts";
@@ -63,8 +66,9 @@ export function describeFieldForAdmin(row: FieldRow): Field {
  * A table as `access` lets it be told. What is learnt from all its rows
  * (how many there are, and each field's profile of values) is told only to
  * someone who sees all its rows (`seesAllRows`): under a row policy,
- * neither, whatever the list or tool asking. The one place a table's
- * metadata is given out from.
+ * neither, whatever the list or tool asking. One thing learnt from them is
+ * told: that the table is large, with its fields (`describeTable`). The one
+ * place a table's metadata is given out from.
  */
 function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean): TableSummary {
   const limited = !seesAllRows(access);
@@ -88,12 +92,21 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
   };
 }
 
+/**
+ * A table with its fields, as `access` lets it be told, and whether it is
+ * large. Someone under a row policy is told that too, so a table many
+ * tenants share opens on a recent period for each of them, but only where
+ * the table has a main time column to open on: the period in the sentence
+ * then says it anyway. Where there is none, it would tell them something of
+ * the rows they may not see for nothing.
+ */
 function describeTable(
   row: TableRow,
   fieldRows: FieldRow[],
   access: TableAccess,
   checker: AccessChecker,
   secrets: Services["secrets"],
+  settings: InstanceSettings,
 ): TableMetadata {
   const summary = describeSummary(row, access, checker.isAdmin);
   const describe = checker.isAdmin ? describeFieldForAdmin : describeField;
@@ -103,7 +116,13 @@ function describeTable(
       ...describe(field),
       ...(summary.access.rowsLimited ? { fingerprint: null } : {}),
     }));
-  return { ...summary, fields, accessKey: checker.tableAccessKey(secrets, row.id, access, fields) };
+  const table = { ...summary, fields };
+  const opens = !summary.access.rowsLimited || mainTimeColumn(toRelationInfo(table)) !== undefined;
+  return {
+    ...table,
+    large: opens && isLargeTable(row, settings),
+    accessKey: checker.tableAccessKey(secrets, row.id, access, fields),
+  };
 }
 
 async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<string, FieldRow[]>> {
@@ -359,13 +378,14 @@ export async function tablesWithFields(
     const key = JSON.stringify([name.schema, name.name]);
     if (!order.has(key)) order.set(key, ids.length + index);
   });
+  const settings = await readInstanceSettings(services.db);
   const place = (row: TableRow) =>
     order.get(row.id) ?? order.get(JSON.stringify([row.schema, row.name])) ?? 0;
   return visible
     .sort((a, b) => place(a.row) - place(b.row))
     .map(({ row, access }) =>
       shownTo(
-        describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets),
+        describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets, settings),
         checker.isAdmin ? undefined : seen,
       ),
     );
@@ -586,7 +606,8 @@ export async function updateTable(
     schema: row.schema,
   });
   const byTable = await fieldsOf(services.db, [row.id]);
-  return describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets);
+  const settings = await readInstanceSettings(services.db);
+  return describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets, settings);
 }
 
 /**

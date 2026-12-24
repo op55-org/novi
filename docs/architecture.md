@@ -3942,16 +3942,24 @@ sentence does not show.
 
 | It takes | From |
 | --- | --- |
-| A large table | The engine's row estimate as sync read it, never a count, against the instance's setting (`largeTableRows`, 10 million at first; null when no table is large). |
+| A large table | The engine's row estimate as sync read it, never a count, against the instance's setting (`largeTableRows`, 10 million at first; null when no table is large). The server compares them (`isLargeTable`) and tells the page the answer with the table (`TableMetadata.large`). |
 | Its main time column | What its driver reports ([Drivers](#drivers)), or what an administrator chose in the data model, none included. It must still be a column of the table that holds dates or times, and not be hidden. |
 | The period | The instance's setting (`largeTablePeriod`, the previous 30 days at first), with the day, week, month, quarter or year it is now. It is relative: a question saved with it goes on reading the latest days. |
 
-Without any one of them the question opens on the whole table. So it does
-for a person under a row policy, who is not told how many rows the table
-has, and on MySQL and MariaDB, which give no estimate.
+Without any one of them the question opens on the whole table.
 
-`newQuery` and `openingFilter` (`packages/query/src/opening.ts`) hold the
-rule, and nothing else says what large means:
+**Someone under a row policy** is not told how many rows a table has, since
+that counts rows they may not see. They are told whether it is large, and
+only where it has a main time column to open on. A table that many tenants
+share, each seeing their own rows, is where a period matters most, and
+opening it on one says that it is large anyway: the period stands in the
+sentence. So the word tells them that the estimate reaches the setting,
+and nothing finer. Without a main time column no period would show, and
+they are told `large: false`. The estimate, the fields' profiles, a list
+of tables, and an agent's tools (`large` is null there) say nothing of it.
+
+`isLargeTable`, `openingFilter`, and `newQuery` (`packages/query`) hold
+the rule, and nothing else says what large means:
 
 - It applies where a person starts from a table: Browse data, the list of
   data, a recent table, and choosing another table for a question that

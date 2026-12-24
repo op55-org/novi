@@ -69,7 +69,7 @@ export const describeTable = defineTool({
           description: table.description,
           kind: table.kind,
           rowEstimate: table.rowEstimate,
-          large: isLargeTable(table, settings),
+          large: table.access.rowsLimited ? null : isLargeTable(table, settings),
           // A column an administrator chose may have left the table since.
           mainTime: table.fields.some((field) => field.name === table.mainTime)
             ? table.mainTime

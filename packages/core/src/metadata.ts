@@ -300,6 +300,8 @@ export const relationInfoSchema = z.object({
   sortKey: z.array(z.string()).optional(),
   /** A rough row count from the engine's statistics (`Table.rowEstimate`); absent or null where not known. */
   rowEstimate: z.number().nullable().optional(),
+  /** Whether it counts as large (`TableMetadata.large`); absent counts as no. */
+  large: z.boolean().optional(),
   /** The column whose time says when a row is from (`Table.mainTime`); absent or null where there is none. */
   mainTime: z.string().nullable().optional(),
 });

@@ -100,10 +100,11 @@ describe("toRelationInfo", () => {
         field("gone", 3, { active: false }),
       ],
     };
-    const relation = core.toRelationInfo(table);
+    const relation = core.toRelationInfo({ ...table, large: true });
     expect(relation).toMatchObject({ schema: "public", name: "orders", displayName: "Orders" });
     // What decides how a question on it opens.
-    expect(relation).toMatchObject({ rowEstimate: 4_000_000_000, mainTime: "created_at" });
+    expect(relation).toMatchObject({ large: true, mainTime: "created_at" });
+    expect(core.toRelationInfo(table)).not.toHaveProperty("large");
     expect(relation.columns.map((column) => column.name)).toEqual(["id", "customer_id"]);
     expect(relation.columns[1]?.foreignKey).toEqual({
       schema: "public",

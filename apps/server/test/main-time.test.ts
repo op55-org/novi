@@ -217,8 +217,8 @@ describe("an administrator's main time column", () => {
   });
 });
 
-describe("what people and agents are told of a large table", () => {
-  type Told = { rowEstimate: number | null; large: boolean; mainTime: string | null };
+describe("what an agent is told of a large table", () => {
+  type Told = { rowEstimate: number | null; large: boolean | null; mainTime: string | null };
   /** What the two tools that describe a table say of the events table. */
   async function told(): Promise<Told[]> {
     const client = await connect(
@@ -265,33 +265,6 @@ describe("what people and agents are told of a large table", () => {
     }
   });
 
-  it("is never that a table is large to someone who sees only some of its rows", async () => {
-    // The seller sees orders of one region: how many there are in all is not told, large or not.
-    const large = shop.map((table) =>
-      table.name === "orders" ? { ...table, rowEstimate: 4_000_000_000 } : table,
-    );
-    world.server.fake.tables = [...large, EVENTS];
-    await world.admin.ok(datasourceRoutes.sync, { params: { id: world.ids.source } });
-    await world.server.services.jobs.runDue();
-    const client = await connect(
-      world.server,
-      (await makeToken(world.seller, ["data:read"])).secret,
-    );
-    try {
-      const described = structured(
-        await client.callTool({
-          name: "describe_table",
-          arguments: { tableId: world.ids.orders },
-        }),
-      );
-      expect(described).toMatchObject({
-        data: { table: { rowEstimate: null, large: false, rowsLimited: true } },
-      });
-    } finally {
-      await client.close();
-    }
-  });
-
   it("adds nothing to a query an agent asks about", async () => {
     const client = await connect(
       world.server,
@@ -315,6 +288,197 @@ describe("what people and agents are told of a large table", () => {
     } finally {
       await client.close();
     }
+  });
+});
+
+/**
+ * Who is told what of a table's size. Orders is seen whole by the
+ * administrator, the analyst, and the viewer, and through a row policy by
+ * the seller, who is told that it is large, and only where it has a main
+ * time to open on: never how large.
+ */
+describe("a table's size, by who asks", () => {
+  /** A number of rows that is nothing else in an answer, so finding it is finding the estimate. */
+  const ROWS = 4_123_456_789;
+  type Orders = { rowEstimate: number | null; mainTime: string | null; hidden?: boolean };
+
+  /** Orders, with a time beside the world's own columns, as sync last read it. */
+  async function orders({ rowEstimate, mainTime, hidden = false }: Orders): Promise<void> {
+    world.server.fake.tables = shop.map((table) =>
+      table.name === "orders"
+        ? {
+            ...table,
+            rowEstimate,
+            mainTime,
+            columns: [
+              ...table.columns,
+              { name: "placed_at", baseType: "datetime", temporalStorage: "instant" },
+            ],
+          }
+        : table,
+    );
+    await world.admin.ok(datasourceRoutes.sync, { params: { id: world.ids.source } });
+    await world.server.services.jobs.runDue();
+    const read = await world.admin.ok(metadataRoutes.table, { params: { id: world.ids.orders } });
+    const field = read.fields.find((each) => each.name === "placed_at");
+    if (!field) throw new Error("Orders has no time.");
+    const visibility = hidden ? "hidden" : "visible";
+    if (field.visibility !== visibility) {
+      await world.admin.ok(metadataRoutes.updateField, {
+        params: { id: field.id },
+        body: { expected: field, visibility },
+      });
+    }
+  }
+
+  const kept: Orders = { rowEstimate: ROWS, mainTime: "placed_at" };
+  type Person = "admin" | "analyst" | "viewer" | "seller";
+  it.each<{
+    who: Person;
+    what: string;
+    table: Orders;
+    told: { rowEstimate: number | null; large: boolean; opens: boolean };
+  }>([
+    ...(["admin", "analyst", "viewer"] as const).flatMap((who) => [
+      {
+        who,
+        what: "a large one with a main time",
+        table: kept,
+        told: { rowEstimate: ROWS, large: true, opens: true },
+      },
+      {
+        who,
+        what: "a large one with none",
+        table: { ...kept, mainTime: null },
+        told: { rowEstimate: ROWS, large: true, opens: false },
+      },
+      {
+        who,
+        what: "one a row short of large",
+        table: { ...kept, rowEstimate: 9_999_999 },
+        told: { rowEstimate: 9_999_999, large: false, opens: false },
+      },
+    ]),
+    {
+      who: "seller",
+      what: "a large one with a main time",
+      table: kept,
+      told: { rowEstimate: null, large: true, opens: true },
+    },
+    {
+      who: "seller",
+      what: "a large one with none",
+      table: { ...kept, mainTime: null },
+      told: { rowEstimate: null, large: false, opens: false },
+    },
+    {
+      who: "seller",
+      what: "a large one whose main time is hidden",
+      table: { ...kept, hidden: true },
+      told: { rowEstimate: null, large: false, opens: false },
+    },
+    {
+      who: "seller",
+      what: "one a row short of large",
+      table: { ...kept, rowEstimate: 9_999_999 },
+      told: { rowEstimate: null, large: false, opens: false },
+    },
+    {
+      who: "seller",
+      what: "one whose engine gives no estimate",
+      table: { ...kept, rowEstimate: null },
+      told: { rowEstimate: null, large: false, opens: false },
+    },
+  ])("$who, of $what", async ({ who, table, told }) => {
+    await orders(table);
+    const client = world[who];
+    const read = await client.ok(metadataRoutes.table, { params: { id: world.ids.orders } });
+    const { tables: named } = await client.ok(metadataRoutes.tableFields, {
+      params: { id: world.ids.source },
+      body: { tables: [{ schema: "public", name: "orders" }] },
+    });
+    for (const each of [read, ...named]) {
+      const source = { type: "table" as const, schema: "public", table: "orders" };
+      const opened = newQuery(world.ids.source, source, {
+        metadata: { table: () => toRelationInfo(each) },
+        opening: DEFAULT_INSTANCE_SETTINGS,
+      });
+      expect({
+        rowEstimate: each.rowEstimate,
+        large: each.large,
+        opens: opened.stages[0]?.filters !== undefined,
+      }).toEqual(told);
+    }
+    expect(named).toHaveLength(1);
+  });
+
+  it("is nothing but that one word to someone under a row policy, by any way they can ask", async () => {
+    await orders(kept);
+    const { seller, ids } = world;
+    const answers: unknown[] = [
+      await seller.ok(metadataRoutes.table, { params: { id: ids.orders } }),
+      await seller.ok(metadataRoutes.tableFields, {
+        params: { id: ids.source },
+        body: { tableIds: [ids.orders] },
+      }),
+    ];
+    const listed = await seller.ok(metadataRoutes.tableList, {
+      params: { id: ids.source },
+      query: {},
+    });
+    // The list says less still: not even that it is large.
+    expect(listed.tables.find((table) => table.id === ids.orders)).not.toHaveProperty("large");
+    // Refused, and told why, without a word of the table.
+    const expected = await world.admin.ok(metadataRoutes.table, { params: { id: ids.orders } });
+    for (const body of [{ mainTime: null }, { mainTime: "nothing" }, { mainTime: "region" }]) {
+      const refusal = await seller.fails(
+        metadataRoutes.updateTable,
+        { params: { id: ids.orders }, body: { expected, ...body } },
+        "forbidden",
+      );
+      answers.push({ message: refusal.message, details: refusal.details });
+    }
+    const client = await connect(world.server, (await makeToken(seller, ["data:read"])).secret);
+    try {
+      const described = await client.callTool({
+        name: "describe_table",
+        arguments: { tableId: ids.orders },
+      });
+      const found = await client.callTool({
+        name: "list_tables",
+        arguments: { dataSourceId: ids.source, words: "orders" },
+      });
+      // An agent is told that it is not told.
+      const untold = { rowEstimate: null, large: null, rowsLimited: true };
+      expect(structured(described)).toMatchObject({ data: { table: untold } });
+      expect(structured(found)).toMatchObject({ data: { tables: [untold] } });
+      answers.push(described, found);
+    } finally {
+      await client.close();
+    }
+    answers.push(listed);
+    expect(JSON.stringify(answers)).not.toContain(String(ROWS));
+    // The same ways tell someone who sees every row how many there are.
+    const whole = await world.analyst.ok(metadataRoutes.table, { params: { id: ids.orders } });
+    expect(JSON.stringify(whole)).toContain(String(ROWS));
+  });
+
+  it("follows the setting for someone under a row policy as for anyone", async () => {
+    await orders(kept);
+    const read = async (who: Person) =>
+      (await world[who].ok(metadataRoutes.table, { params: { id: world.ids.orders } })).large;
+    const { revision } = await world.admin.ok(settingsRoutes.get, {});
+    const set = await world.admin.ok(settingsRoutes.update, {
+      body: { revision, largeTableRows: null },
+    });
+    try {
+      expect([await read("analyst"), await read("seller")]).toEqual([false, false]);
+    } finally {
+      await world.admin.ok(settingsRoutes.update, {
+        body: { revision: set.revision, largeTableRows: DEFAULT_INSTANCE_SETTINGS.largeTableRows },
+      });
+    }
+    expect([await read("analyst"), await read("seller")]).toEqual([true, true]);
   });
 });
 

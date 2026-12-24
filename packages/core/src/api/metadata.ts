@@ -33,6 +33,14 @@ import {
 
 /** A table with its fields and what the person may do with it. */
 export const tableMetadataSchema = tableWithFieldsSchema.extend({
+  /**
+   * Whether its rows, by the engine's estimate, reach the instance's setting
+   * (`largeTableRows`), so a new question on it opens on a recent period of
+   * its main time column. Told as well to someone who is not told the
+   * estimate (`rowEstimate` null under a row policy), and to them only where
+   * the table has such a column: the period they then see says as much.
+   */
+  large: z.boolean(),
   /** Opaque identity of this person's effective access and the fields shown in answers. */
   accessKey: z.string().min(1),
   canManageUpload: z.boolean().optional(),
@@ -48,17 +56,25 @@ export const tableMetadataSchema = tableWithFieldsSchema.extend({
 });
 export type TableMetadata = z.infer<typeof tableMetadataSchema>;
 
-/** A table as a list of tables shows it: without its fields. */
-export const tableSummarySchema = tableMetadataSchema.omit({ fields: true, accessKey: true });
+/** A table as a list of tables shows it: without its fields, and what is told of it with them. */
+export const tableSummarySchema = tableMetadataSchema.omit({
+  fields: true,
+  large: true,
+  accessKey: true,
+});
 export type TableSummary = z.infer<typeof tableSummarySchema>;
 
 /**
  * What `@novi/query` needs of a table, from the metadata API's form: its
  * active fields in their order, with foreign keys as references, and
- * whether the person may build on it when the table says what they may do.
+ * whether the person may build on it, and whether it is large, when the
+ * table says so.
  */
 export function toRelationInfo(
-  table: TableWithFields & { access?: Pick<TableMetadata["access"], "level"> },
+  table: TableWithFields & {
+    access?: Pick<TableMetadata["access"], "level">;
+    large?: boolean;
+  },
 ): RelationInfo {
   return {
     schema: table.schema,
@@ -90,6 +106,7 @@ export function toRelationInfo(
       })),
     sortKey: table.sortKey,
     rowEstimate: table.rowEstimate,
+    ...(table.large === undefined ? {} : { large: table.large }),
     mainTime: table.mainTime,
   };
 }

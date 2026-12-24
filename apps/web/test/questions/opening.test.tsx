@@ -27,8 +27,13 @@ const ID = "0193b000-0000-7000-8000-00000000be01";
 const address = (table: string) =>
   `/question/new?${new URLSearchParams(newQuestionSearch(DATASOURCE, { schema: null, name: table }))}`;
 
-/** Orders past the size that counts as large, kept by when each was created. */
-const large: TableMetadata = { ...orders, rowEstimate: 50_000_000, mainTime: "created_at" };
+/** Orders, which the server says is large, kept by when each was created. */
+const large: TableMetadata = {
+  ...orders,
+  rowEstimate: 50_000_000,
+  large: true,
+  mainTime: "created_at",
+};
 
 /** The filter a large Orders opens with, as the settings have it unless they are changed. */
 const recent = (period: { amount: number; unit: string } = { amount: 30, unit: "day" }) =>
@@ -91,14 +96,16 @@ describe("a new question on a large table", () => {
     await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
   });
 
+  it("opens the same for someone who sees only some of its rows, and is not told how many", async () => {
+    const api = shop({ ...large, access: { level: "query", rowsLimited: true } }, customers);
+    openQuestion(api, address("orders"));
+    await screen.findByRole("button", { name: PHRASE });
+    await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
+  });
+
   it.each<[string, TableMetadata]>([
-    ["is not large", { ...large, rowEstimate: 9_999_999 }],
-    ["has no estimate", { ...large, rowEstimate: null }],
+    ["the server does not say is large, whatever its estimate", { ...large, large: false }],
     ["has no main time", { ...large, mainTime: null }],
-    [
-      "the person sees some rows of, and is not told how large it is",
-      { ...large, access: { level: "query", rowsLimited: true } },
-    ],
   ])("opens whole a table that %s", async (_what, table) => {
     const api = shop(table, customers);
     openQuestion(api, address("orders"));
@@ -107,26 +114,19 @@ describe("a new question on a large table", () => {
     expect(screen.queryByRole("button", { name: /^Filter: / })).toBeNull();
   });
 
-  it("follows the instance's settings: from how many rows, and the period", async () => {
-    const api = shop({ ...large, rowEstimate: 1000 }, customers);
+  it("opens on the period the instance's settings say", async () => {
+    const api = shop();
     api.settings = {
       ...DEFAULT_INSTANCE_SETTINGS,
-      largeTableRows: 1000,
       largeTablePeriod: { amount: 3, unit: "month" },
     };
-    const first = openQuestion(api, address("orders"));
+    openQuestion(api, address("orders"));
     await screen.findByRole("button", {
       name: "Filter: Created at is in the previous 3 months and this month",
     });
     await waitFor(() =>
       expect(asked(api)).toEqual([{ filters: [recent({ amount: 3, unit: "month" })] }]),
     );
-    first.unmount();
-
-    const none = shop();
-    none.settings = { ...DEFAULT_INSTANCE_SETTINGS, largeTableRows: null };
-    openQuestion(none, address("orders"));
-    await waitFor(() => expect(asked(none)).toEqual([{}]));
   });
 
   it("runs nothing until it knows how the table opens", async () => {
@@ -161,7 +161,7 @@ describe("a new question on a large table", () => {
     const { router, queryClient } = openQuestion(api, address("orders"));
     const user = userEvent.setup();
     const phrase = await screen.findByRole("button", { name: PHRASE });
-    api.tables = [{ ...large, rowEstimate: 10 }, customers];
+    api.tables = [{ ...large, rowEstimate: 10, large: false }, customers];
     await act(() => queryClient.invalidateQueries());
     expect(await screen.findByRole("button", { name: PHRASE })).toBeDefined();
     phrase.focus();

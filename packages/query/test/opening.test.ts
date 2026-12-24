@@ -2,6 +2,7 @@ import {
   call,
   col,
   DEFAULT_INSTANCE_SETTINGS,
+  type InstanceSettings,
   lit,
   metadataFrom,
   type RelationInfo,
@@ -28,17 +29,15 @@ import { column, DATASOURCE, QUESTION, questionColumns } from "./fixtures.ts";
 
 /** What a question on a table holds when it opens, and when an empty answer is the period's doing. */
 
-const SETTINGS: OpeningSettings = {
-  largeTableRows: 1000,
-  largeTablePeriod: { amount: 30, unit: "day" },
-};
+const SETTINGS: OpeningSettings = { largeTablePeriod: { amount: 30, unit: "day" } };
 
-/** A table with a time to open on, ten times the size that counts as large. */
+/** A large table with a time to open on. */
 const events: RelationInfo = {
   schema: "public",
   name: "events",
   displayName: "Events",
   rowEstimate: 10_000,
+  large: true,
   mainTime: "at",
   columns: [
     column("id", "integer", { primaryKey: true }),
@@ -79,14 +78,12 @@ describe("a new question on a table", () => {
   it.each<{
     what: string;
     table?: Partial<RelationInfo>;
-    settings?: Partial<OpeningSettings>;
     opens: string | null;
   }>([
     { what: "a large table with a time", opens: "at" },
-    { what: "one of exactly the size", table: { rowEstimate: 1000 }, opens: "at" },
-    { what: "one row short of it", table: { rowEstimate: 999 }, opens: null },
-    { what: "no estimate", table: { rowEstimate: null }, opens: null },
-    { what: "an estimate nobody read", table: { rowEstimate: undefined }, opens: null },
+    { what: "one whose estimate the person is not told", table: { rowEstimate: null }, opens: "at" },
+    { what: "one that is not large", table: { large: false }, opens: null },
+    { what: "one nobody says is large", table: { large: undefined }, opens: null },
     { what: "no main time column", table: { mainTime: null }, opens: null },
     { what: "a time nobody read", table: { mainTime: undefined }, opens: null },
     { what: "a time that has left the table", table: { mainTime: "gone" }, opens: null },
@@ -95,10 +92,9 @@ describe("a new question on a table", () => {
     { what: "a day", table: { mainTime: "day" }, opens: "day" },
     { what: "seconds since 1970", table: { mainTime: "sent" }, opens: "sent" },
     { what: "times written as text", table: { mainTime: "written" }, opens: "written" },
-    { what: "no size that counts as large", settings: { largeTableRows: null }, opens: null },
-  ])("$what: $opens", ({ table, settings, opens }) => {
+  ])("$what: $opens", ({ table, opens }) => {
     const relation = { ...events, ...table };
-    const query = opened(relation, { ...SETTINGS, ...settings });
+    const query = opened(relation);
     expect(query.stages).toEqual([opens === null ? {} : { filters: [recent(opens)] }]);
     expect(resolve(query, metadataFrom([relation])).diagnostics).toEqual([]);
   });
@@ -116,7 +112,7 @@ describe("a new question on a table", () => {
 
   it("says the period in the sentence, and takes the settings' own", () => {
     expect(said(opened(events), events)).toContain("At is in the previous 30 days and today");
-    const weeks = opened(events, { ...SETTINGS, largeTablePeriod: { amount: 2, unit: "week" } });
+    const weeks = opened(events, { largeTablePeriod: { amount: 2, unit: "week" } });
     expect(said(weeks, events)).toContain("At is in the previous 2 weeks and this week");
   });
 
@@ -131,20 +127,24 @@ describe("a new question on a table", () => {
   });
 
   it("opens an installation's large tables as its defaults say", () => {
-    const rows = (rowEstimate: number) =>
-      opened({ ...events, rowEstimate }, DEFAULT_INSTANCE_SETTINGS).stages;
+    const rows = (rowEstimate: number) => {
+      const large = isLargeTable({ rowEstimate }, DEFAULT_INSTANCE_SETTINGS);
+      return opened({ ...events, rowEstimate, large }, DEFAULT_INSTANCE_SETTINGS).stages;
+    };
     expect(rows(9_999_999)).toEqual([{}]);
     expect(rows(4_000_000_000)).toEqual([{ filters: [recent("at")] }]);
   });
 });
 
-describe("a table told as large", () => {
-  it("is one whose estimate reaches the setting", () => {
-    expect(isLargeTable({ rowEstimate: 1000 }, SETTINGS)).toBe(true);
-    expect(isLargeTable({ rowEstimate: 999 }, SETTINGS)).toBe(false);
-    expect(isLargeTable({ rowEstimate: null }, SETTINGS)).toBe(false);
-    expect(isLargeTable({}, SETTINGS)).toBe(false);
-    expect(isLargeTable({ rowEstimate: 1e15 }, { largeTableRows: null })).toBe(false);
+describe("a large table", () => {
+  it.each<[string, number | null | undefined, InstanceSettings["largeTableRows"], boolean]>([
+    ["exactly the size", 1000, 1000, true],
+    ["one row short of it", 999, 1000, false],
+    ["no estimate", null, 1000, false],
+    ["an estimate nobody read", undefined, 1000, false],
+    ["any size, where none is large", 1e15, null, false],
+  ])("is one whose estimate reaches the setting: %s", (_what, rowEstimate, largeTableRows, is) => {
+    expect(isLargeTable({ rowEstimate }, { largeTableRows })).toBe(is);
   });
 
   it("has the main time column it can be read by, or none", () => {
@@ -154,7 +154,7 @@ describe("a table told as large", () => {
 });
 
 describe("other data chosen for a question", () => {
-  const small: RelationInfo = { ...events, name: "small", displayName: "Small", rowEstimate: 10 };
+  const small: RelationInfo = { ...events, name: "small", displayName: "Small", large: false };
   const other: RelationInfo = { ...events, name: "logs", displayName: "Logs", mainTime: "day" };
   const metadata = metadataFrom([events, small, other]);
   const context: EditContext = { metadata, opening: SETTINGS };

@@ -437,8 +437,9 @@ const tableSummaryOutput = {
   rowEstimate: z.number().nullable(),
   large: z
     .boolean()
+    .nullable()
     .describe(
-      "Whether its row estimate reaches the size this installation counts as large. A person who starts a question on such a table sees a recent period of `mainTime` first. A query document gets nothing it does not say: filter one on a large table by `mainTime` unless every row is wanted.",
+      "Whether its row estimate reaches the size this installation counts as large; null where the person sees only some of its rows, and is not told its size. A person who starts a question on such a table sees a recent period of `mainTime` first. A query document gets nothing it does not say: filter one on a large table by `mainTime` unless every row is wanted.",
     ),
   mainTime: holds("name", z.string().nullable()).describe(
     "The field whose time says when a row is from, by its name; null where the table has none.",
