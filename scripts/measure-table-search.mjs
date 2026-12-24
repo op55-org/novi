@@ -1,27 +1,26 @@
-/**
- * What a part of a search of tables costs on a large catalog: 100,000
- * tables in 200 schemas of one data source, on a real PostgreSQL (the one
- * the tests use: `scripts/postgres-test-server.mjs`, or the server
- * `NOVI_TEST_POSTGRES_URL` names, where it makes a database of its own and
- * drops it). Each part is read as the route reads it, by an administrator
- * and by someone whose groups are granted three of the schemas, for words
- * that match every table, some, one, and none; the median and the
- * slowest of twenty are told, of the first part and of the one after it.
- *
- *   node apps/server/scripts/measure-table-search.ts
- */
+// What a part of a search of tables costs on a large catalog: 100,000
+// tables in 200 schemas of one data source, on a real PostgreSQL (the one
+// the tests use: `scripts/postgres-test-server.mjs`, or the server
+// `NOVI_TEST_POSTGRES_URL` names, where it makes a database of its own and
+// drops it). Each part is read as the route reads it, by an administrator
+// and by someone whose groups are granted three of the schemas, for words
+// that match every table, some, one, and none; the median and the slowest
+// of twenty are told, of the first part and of the one after it.
+//
+//   node scripts/measure-table-search.mjs
 import { randomBytes } from "node:crypto";
-import { EVERYONE_GROUP_ID, newId } from "@novi/core";
-import { sql } from "drizzle-orm";
-import pg from "pg";
-import { setup, teardown } from "../../../scripts/postgres-test-server.mjs";
-import { accessFor } from "../src/access/checker.ts";
-import { searchTables } from "../src/datasources/metadata.ts";
-import { openPostgresDatabase } from "../src/db/database.ts";
-import { dataGrants, dataSources, groups, tables } from "../src/db/schema.ts";
-import { builtinEngines, createEngineRegistry } from "../src/engines.ts";
-import type { UserSubject } from "../src/identity/subject.ts";
-import { createSecretBox } from "../src/platform/secret-box.ts";
+import { createRequire } from "node:module";
+import { accessFor } from "../apps/server/src/access/checker.ts";
+import { searchTables } from "../apps/server/src/datasources/metadata.ts";
+import { openPostgresDatabase } from "../apps/server/src/db/database.ts";
+import { dataGrants, dataSources, groups } from "../apps/server/src/db/schema.ts";
+import { builtinEngines, createEngineRegistry } from "../apps/server/src/engines.ts";
+import { createSecretBox } from "../apps/server/src/platform/secret-box.ts";
+import { EVERYONE_GROUP_ID, newId } from "../packages/core/src/index.ts";
+import { setup, teardown } from "./postgres-test-server.mjs";
+
+// The server's own copy of the driver; the repository's root has none.
+const pg = createRequire(new URL("../apps/server/package.json", import.meta.url))("pg");
 
 const SCHEMAS = 200;
 const TABLES_EACH = 500;
@@ -35,17 +34,17 @@ const SUBJECTS =
   );
 const KINDS = ["daily", "history", "staging", "snapshot", "summary"];
 
-const WORDS: readonly [what: string, words: string][] = [
+const WORDS = [
   ["every table", "s"],
   ["one table in twenty", "orders"],
   ["one table", "orders_daily_017_400"],
   ["no table", "zebra"],
 ];
 
-const list = (values: readonly string[]) => `array[${values.map((v) => `'${v}'`).join(", ")}]`;
+const list = (values) => `array[${values.map((v) => `'${v}'`).join(", ")}]`;
 
-/** Every table in one statement: subject and kind by its number, its schema by hundreds. */
-async function fill(client: pg.Client, datasourceId: string) {
+/** Every table in one statement: subject and kind by its number in its schema. */
+async function fill(client, datasourceId) {
   await client.query(
     `insert into tables (id, datasource_id, schema, name, display_name, kind, row_estimate, edited)
      select gen_random_uuid(), $1, 'area_' || lpad(s::text, 3, '0'), made.name,
@@ -62,7 +61,7 @@ async function fill(client: pg.Client, datasourceId: string) {
   await client.query("vacuum analyze tables");
 }
 
-const person = (name: string, isAdmin: boolean, groupIds: string[]): UserSubject => ({
+const person = (name, isAdmin, groupIds) => ({
   type: "user",
   userId: newId(),
   email: `${name}@example.com`,
@@ -76,21 +75,21 @@ const person = (name: string, isAdmin: boolean, groupIds: string[]): UserSubject
 });
 
 /** The median and the slowest of the passes, after one that is not counted. */
-async function timed<T>(read: () => Promise<T>): Promise<{ last: T; told: string }> {
+async function timed(read) {
   let last = await read();
-  const took: number[] = [];
+  const took = [];
   for (let pass = 0; pass < PASSES; pass++) {
     const started = performance.now();
     last = await read();
     took.push(performance.now() - started);
   }
   took.sort((a, b) => a - b);
-  const median = took[Math.floor(took.length / 2)] ?? 0;
-  const slowest = took.at(-1) ?? 0;
+  const median = took[Math.floor(took.length / 2)];
+  const slowest = took.at(-1);
   return { last, told: `${median.toFixed(0)} ms (slowest ${slowest.toFixed(0)} ms)` };
 }
 
-async function measure(url: string) {
+async function measure(url) {
   const handle = await openPostgresDatabase(url, { name: "novi-measure" });
   const client = new pg.Client({ connectionString: url });
   try {
@@ -112,17 +111,17 @@ async function measure(url: string) {
         id: newId(),
         groupId,
         datasourceId,
-        scope: "schema" as const,
+        scope: "schema",
         schema: `area_${String(schema).padStart(3, "0")}`,
-        level: "query" as const,
+        level: "query",
       })),
     );
     await fill(client, datasourceId);
-    const [counted] = await db.select({ n: sql<number>`count(*)::int` }).from(tables);
-    const size = await client.query<{ size: string }>(
-      "select pg_size_pretty(pg_table_size('tables')) as size",
+    const filled = await client.query(
+      "select count(*)::int as n, pg_size_pretty(pg_table_size('tables')) as size from tables",
     );
-    console.log(`${counted?.n} tables in ${SCHEMAS} schemas, ${size.rows[0]?.size} as stored.`);
+    const { n, size } = filled.rows[0];
+    console.log(`${n} tables in ${SCHEMAS} schemas, ${size} as stored.`);
 
     const services = {
       db,
@@ -132,12 +131,11 @@ async function measure(url: string) {
     const readers = [
       ["an administrator", person("admin", true, [])],
       [`granted ${GRANTED.length} schemas`, person("finance", false, [groupId])],
-    ] as const;
+    ];
     for (const [who, subject] of readers) {
       for (const [what, q] of WORDS) {
         // A checker of its own for each part, as each request has: it reads the grants again.
-        const part = (cursor?: string) =>
-          searchTables(services, accessFor(services, subject), { q, cursor });
+        const part = (cursor) => searchTables(services, accessFor(services, subject), { q, cursor });
         const first = await timed(() => part());
         const cursor = first.last.nextCursor;
         const next = cursor === null ? null : await timed(() => part(cursor));
@@ -152,12 +150,8 @@ async function measure(url: string) {
   }
 }
 
-const provided: { url: string | null; version: string | null; reason: string | null } = {
-  url: null,
-  version: null,
-  reason: null,
-};
-await setup({ provide: (_key: string, value: object) => Object.assign(provided, value) });
+const provided = {};
+await setup({ provide: (_key, value) => Object.assign(provided, value) });
 if (provided.url === null) {
   console.error(provided.reason);
   process.exit(1);
