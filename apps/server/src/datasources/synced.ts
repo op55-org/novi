@@ -144,6 +144,10 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   gives the job back for it (`heldElsewhere`); once it is not, or after
  *   the time one pass may take, the next sync begins the round again from
  *   the published copy, and says so in the log and in the sync's note.
+ *   Finishing a large copy and copying it over takes minutes, and a
+ *   finished copy that was not published cannot be gone on with, so a pass
+ *   that read the last of the service late leaves both to the next one,
+ *   which has its whole time for them.
  * - **Every failure after a sync begins is recorded** (`fail`), with the
  *   form's secrets taken out of its words.
  * - Copies no longer published are removed once no run can still be
@@ -785,17 +789,19 @@ async function syncHeld(
     await closeAll();
     throw error;
   }
+  const budgetMs = options.budgetMs ?? COPY_PASS_MS;
+  const passBegan = Date.now();
   try {
     end = await runPass({
       connection,
       copy,
       signal,
-      until: Date.now() + (options.budgetMs ?? COPY_PASS_MS),
+      until: passBegan + budgetMs,
       progress: (progress) => {
         latest = progress;
         counted({ rows: progress.rows, requests });
       },
-      check: () => checkRoom(work, ours.file, limitBytes),
+      check: () => checkRoom(work, folder, ours.file, limitBytes),
     });
   } catch (error) {
     await closeAll();
@@ -821,6 +827,12 @@ async function syncHeld(
     outcome,
     ...(note ? { note } : {}),
   });
+
+  // Read late: the next pass, which finds nothing left to read, finishes it and copies it over.
+  const late = Date.now() - passBegan > budgetMs / 2 && end.batches + end.pullsEnded > 0;
+  if (end.finished && !work.shared && late) {
+    end = { ...end, finished: false, stoppedBy: "time-limit", retryAfterMs: null, table: null };
+  }
 
   if (!end.finished) {
     await copy.close();
@@ -910,7 +922,7 @@ async function syncHeld(
     } catch (error) {
       await putBack().catch(() => undefined);
       if (signal.aborted) return letGo(run, ours, requests, row.asOf);
-      throw error;
+      throw new SyncFailure({ error, discard: discards(error) });
     }
   }
   let bytes = 0;
@@ -1186,9 +1198,15 @@ async function workingBytes(folder: string, file: string): Promise<number> {
 
 /**
  * Between batches: refuses to go on when the working copy has grown past
- * the source's largest copy, or the disk it is on is nearly full.
+ * the source's largest copy, or the disk it is on is nearly full, or the
+ * one its published copy goes to, `folder`, would be.
  */
-async function checkRoom(work: WorkPlace, file: string, limitBytes: number): Promise<void> {
+async function checkRoom(
+  work: WorkPlace,
+  folder: string,
+  file: string,
+  limitBytes: number,
+): Promise<void> {
   const size = await workingBytes(work.folder, file);
   if (size > limitBytes) {
     throw new NoviError(
@@ -1198,6 +1216,7 @@ async function checkRoom(work: WorkPlace, file: string, limitBytes: number): Pro
     );
   }
   await checkDisk(work.folder, work.shared ? "shared" : "own");
+  if (!work.shared) await checkDisk(folder, "shared", size);
 }
 
 const DISCARD = { details: { discardWorking: true } };

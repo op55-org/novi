@@ -202,7 +202,7 @@ for (const database of CLUSTER_DATABASES) {
       expect(await w.ask(0)).toEqual({ n: 7, total: 280 });
     });
 
-    it("stay there when the server stops before a finished one is in the shared folder", async () => {
+    it("leave nothing half copied when the server stops as it puts one in the shared folder", async () => {
       const w = await startWorld(database);
       const before = await published(w);
       ledgerService.rows.push({ id: 7, amount: 70 });
@@ -213,16 +213,41 @@ for (const database of CLUSTER_DATABASES) {
       stopping.abort(new Error("The server stopped while it ran."));
       finished.release();
       expect(await pass).toBe("unfinished");
-      // Nothing half copied is left for another server to find.
       expect(listing(w.folder)).toEqual(before);
-      const { working, claim, generation } = await w.row();
+      const { claim, generation } = await w.row();
       expect({ claim, generation }).toEqual({ claim: null, generation: 1 });
-      expect(listing(await ownFolder(w, 0))).toContain(working?.file);
+      expect(await w.ask(1)).toEqual({ n: 6, total: 210 });
 
-      // The next pass has nothing left to read of the service, and publishes it.
+      // A finished copy cannot be gone on with: the next pass makes another.
       expect(await syncCopy(w.services(0), w.id, { jobId: JOB(2), signal: signal() })).toBe(
         "published",
       );
+      expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+      await published(w);
+    });
+
+    it("are finished by a pass with time for it: one that read the last late leaves it to the next", async () => {
+      const w = await startWorld(database);
+      ledgerService.rows.push({ id: 7, amount: 70 });
+      const gate = gateLedger();
+      const budgetMs = 4_000;
+      const pass = syncCopy(w.services(0), w.id, { jobId: JOB(1), signal: signal(), budgetMs });
+      await gate.reached;
+      // Past half of its time. On a machine so busy that all of it passes, it ends no differently.
+      await new Promise((resolve) => setTimeout(resolve, budgetMs / 2 + 100));
+      gate.release();
+      expect(await pass).toBe("unfinished");
+      ledgerService.gate = null;
+      const { working, claim, lastRun } = await w.row();
+      expect(claim).toBeNull();
+      expect(lastRun?.outcome).toBe("stopped");
+      // Queued again within a minute, as any pass whose time ran out.
+      expect((await w.source()).progress?.stoppedBy).toBe("time-limit");
+
+      expect(await syncCopy(w.services(0), w.id, { jobId: JOB(2), signal: signal() })).toBe(
+        "published",
+      );
+      // The same round: its data is as old as its first pass.
       expect((await w.row()).asOf?.toISOString()).toBe(working?.startedAt);
       expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
     });
