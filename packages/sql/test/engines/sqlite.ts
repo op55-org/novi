@@ -154,6 +154,10 @@ export const SQLITE: EngineDescriptor = {
     ),
   differences: {
     costs: {
+      "three days": {
+        aim: 4,
+        why: "SQLite can store unreadable text between two indexed dates. Each matching day must still pass a calendar check.",
+      },
       "an hour a clock change repeats": {
         unnarrowed: "its instants are ISO text, read as R1 says, never as a range of the text",
         untimed:

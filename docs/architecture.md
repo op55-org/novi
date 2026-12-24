@@ -699,7 +699,7 @@ planned as the plain statement a person would write: read from each
 engine's own plan (`test/plans.ts`), each table is read once, the
 aggregate states are the plain statement's (ClickHouse adds a count of
 rows beside a sum of 32-bit whole numbers, to know it fits 64 bits), and
-no check for values ordinary tables do not hold is computed for each row;
+no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
 Their time aims at 1.15 times the plain statement's with the same bound
@@ -707,7 +707,14 @@ parameters, measured in interleaved pairs, by processor time where the
 engine runs in the test's process and by the clock where it is a server,
 and is reported with its spread; it fails the test only past 1.5 times by
 processor time and 2 by the clock, far outside the noise measured on a
-loaded machine. A wall-clock time moved in a named zone, once and five
+loaded machine. SQLite can store unreadable text even between two valid
+days. Its three-day range keeps the index and checks each candidate.
+A day identical to SQLite's `DATE` output passes directly. Other spellings
+go to the result reader, excluding text with a zero byte that would cut
+the value short. The aim for this count is four times the bare range,
+which takes about 0.04 ms for 3,000 rows on the million-row fixture.
+
+A wall-clock time moved in a named zone, once and five
 times (a day and an hour in turn), is held the same way against the same
 moves of the stored reading with no zone, each engine to an aim a little
 over what it reached: one move takes 2.6 times the plain statement's

@@ -466,8 +466,15 @@ export const sqlite: Dialect = {
     // unconverted calendar days directly to the result reader.
     const day =
       field.temporalStorage === "date" || (base === "date" && field.temporalStorage == null);
-    if (day || (base === "datetime" && field.temporalStorage === undefined))
-      return sql`NOVI_READ_TIME(${value}, ${param(day ? "date" : "source-local", "text")}, ${param(day ? reportZone : sourceZone, "zone")}) IS NOT NULL`;
+    if (day || (base === "datetime" && field.temporalStorage === undefined)) {
+      // SQLite passes a text to a JS function only up to its first NUL.
+      // A valid prefix is not evidence about the rest of the value.
+      const zero = param(0, "integer");
+      const read = sql`(INSTR(${value}, CHAR(${zero})) = ${zero} AND NOVI_READ_TIME(${value}, ${param(day ? "date" : "source-local", "text")}, ${param(day ? reportZone : sourceZone, "zone")}) IS NOT NULL)`;
+      // DATE emits a four-digit calendar day. A byte-identical day is
+      // always readable. Leave the other spellings to the result reader.
+      return day ? sql`(DATE(${value}) = +${value} COLLATE BINARY OR ${read})` : read;
+    }
     const storage =
       field.temporalStorage ?? (base === "datetime" ? sqlite.defaultTemporalStorage : null);
     if (storage) {
