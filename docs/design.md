@@ -499,7 +499,9 @@ more, a count ("4 more") that opens them all.
 - Everything works from the keyboard, with a visible focus ring (2 px
   mimosa over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
-  patterns; popovers return focus to what opened them.
+  patterns; popovers and dialogs return focus to what opened them. When
+  that is gone (its row was removed), focus goes to the dialog still open
+  over the page, or else to the page's main area.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),
