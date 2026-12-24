@@ -927,6 +927,12 @@ export interface NativeColumns {
   unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
   uniqueRequired?: boolean;
+  /**
+   * A subquery takes neither a `WITH` of its own nor an order without a
+   * limit: a question's `WITH` is written at the head of the statement and
+   * its order ends in `OFFSET 0 ROWS` (`native/derived.ts`).
+   */
+  plainSubqueries?: true;
   /** Whether a column list can safely rename these outputs by position. */
   canPosition?: (names: string[]) => boolean;
   /** One statement giving the original names in order without reading any rows. */
