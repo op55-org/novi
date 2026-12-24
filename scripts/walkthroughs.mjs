@@ -12,6 +12,8 @@
 //   --no-build        use apps/web/dist as it is
 //   --themes <list>   light, dark (default: light); each theme gets an
 //                     installation of its own, since setting up works once
+//   --together        walk the themes at the same time, not one after the
+//                     other: half as long, with a server and a browser each
 //   --only <list>     walkthroughs by name; what they need runs first
 //   --out <dir>       pictures and logs (default: tmp/walkthroughs)
 //   --keep            leave each data directory in place afterwards
@@ -302,6 +304,7 @@ function parseArgs(argv) {
     build: true,
     themes: ["light"],
     only: null,
+    together: false,
     out: join(ROOT, "tmp/walkthroughs"),
     keep: false,
   };
@@ -309,6 +312,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === "--no-build") options.build = false;
     else if (arg === "--keep") options.keep = true;
+    else if (arg === "--together") options.together = true;
     else {
       const value = argv[++i];
       if (value === undefined) throw new Error(`Unknown or incomplete option ${arg}.`);
@@ -401,11 +405,12 @@ function freePort() {
 }
 
 /**
- * Starts the server on an empty data directory. Resolves once it listens,
+ * Starts the server on an empty data directory, on the port `fixed` where
+ * it is not 0, else on any that is free. Resolves once it listens,
  * with its address, the token of its setup link, and a way to stop it.
  */
-async function startServer(dataDir, log) {
-  const port = Number(process.env.NOVI_WALKTHROUGH_PORT) || (await freePort());
+async function startServer(dataDir, log, fixed) {
+  const port = fixed || (await freePort());
   const base = `http://localhost:${port}`;
   const child = spawn(process.execPath, ["src/main.ts"], {
     cwd: SERVER,
@@ -582,7 +587,10 @@ async function installation(theme, walkthroughs, options) {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
   const dataDir = join(out, "data");
-  const server = await startServer(dataDir, join(out, "server.log"));
+  // Themes walked together take the port asked for, and those after it.
+  const asked = Number(process.env.NOVI_WALKTHROUGH_PORT) || 0;
+  const port = asked && options.together ? asked + options.themes.indexOf(theme) : asked;
+  const server = await startServer(dataDir, join(out, "server.log"), port);
   const session = {
     NOVI_WALKTHROUGH_THEME: theme,
     NOVI_SCREENSHOT_EMAIL: ADMIN.email,
@@ -734,9 +742,9 @@ async function main() {
     }
   }
   const outcomes = [];
-  for (const theme of options.themes) {
-    outcomes.push(...(await installation(theme, walkthroughs, options)));
-  }
+  const walk = (theme) => installation(theme, walkthroughs, options);
+  if (options.together) outcomes.push(...(await Promise.all(options.themes.map(walk))).flat());
+  else for (const theme of options.themes) outcomes.push(...(await walk(theme)));
   const failed = outcomes.filter((each) => !each.ok);
   const skipped = outcomes.filter((each) => each.skipped !== undefined);
   if (failed.length === 0) {
