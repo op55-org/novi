@@ -5096,9 +5096,10 @@ worse than no chart.
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
-| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell, a calendar's day); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
+| Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell, a calendar's day, a map's country); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
+| A country the map does not know | Not drawn, and counted ("2 rows have a Country that is not on the map and are not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | A row from a start to an end with no end | Drawn as still open: on to the axis' end, with an arrowhead, and counted ("3 rows have no Closed at and are drawn as still open"). |
 | A row that ends before it starts | Not drawn, and counted ("1 row ends before it starts and is not shown"). |
@@ -5116,6 +5117,7 @@ How each visualization draws a missing measure:
 | Sankey | No flow, counted |
 | Scatter, map | No point (a missing size too), counted |
 | Heatmap, calendar | An empty cell |
+| Map of countries | The country in the color of those with no row; its tooltip says "–" |
 | Radar | No vertex: the outline breaks |
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
 | Box plot | Not in its box's spread, counted |
@@ -5163,7 +5165,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall, calendar, timeline |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
 | Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
-| Flow and other | Sankey, radar, candlestick, map of points |
+| Flow and other | Sankey, radar, candlestick, map of points, map of countries |
 
 **A waterfall** carries a running total along the steps of one grouping
 in the result's order (a time or a number named as its column writes
@@ -5214,13 +5216,28 @@ It is offered where a result has two times and a grouping, best where
 their names say start and end, and is never chosen of itself: two times
 of a row need not be the ends of anything.
 
-**The colors of a heatmap and a calendar** run evenly from the lowest
-value to the highest, or, where a person chooses "Color scale:
-Logarithmic", by the values' logarithms (Herceg's `colorType: "log"`),
+**The colors of a heatmap, a calendar, and a map of countries** run
+evenly from the lowest value to the highest, or, where a person chooses
+"Color scale: Logarithmic", by the values' logarithms (Herceg's `colorType: "log"`),
 for counts or amounts spanning several orders. That is never chosen
 automatically, and it is refused and said where any value is zero or
 below. A map of points is colored by a grouping only, so it has no ramp
 to make logarithmic.
+
+**A map of countries** colors each country by a number (Herceg's
+`geoshape` over the outlines the map of points stands on):
+
+| Part | Is |
+| --- | --- |
+| Country | A grouping of texts, by default a column of countries: one whose semantic type is `country`, or, with none, whose name says so. Each text names a country by its ISO 3166-1 code of two or three letters or an English name, whatever its case, accents, or order of words ("KOR", "Korea, Rep.", "South Korea"): `maps/countries.ts`, one line a country. A text that names several ("Korea") names none. |
+| Rows of one country | However each writes it, summed where the number adds up; otherwise the last is shown and the others counted. A click on a country its rows write two ways names nothing, since no one value of the column stands for it. |
+| View | The continent or part of one the countries' main land lies in, on a conic equal-area projection; the world, on Equal Earth, where they lie farther apart. Areas are true in both. |
+| Small countries | One with no outline (Singapore, Malta), or whose outline would take less than 3 pixels at the drawing's size, is a dot where it stands, over its neighbors. |
+
+It is offered where a result has such a column and a number, and is never
+chosen of itself: bars compare the same numbers more exactly. It draws
+no parts of a country (states, provinces): their outlines are not in the
+package.
 
 **Street maps under points.** The page supplies its
 [configured service](#content-security-policy) through `VizContext`.

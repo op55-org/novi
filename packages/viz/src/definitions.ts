@@ -5,6 +5,7 @@ import { boxplot } from "./visualizations/boxplot/definition.ts";
 import { calendar } from "./visualizations/calendar/definition.ts";
 import { candlestick } from "./visualizations/candlestick/definition.ts";
 import { combo } from "./visualizations/combo/definition.ts";
+import { countries } from "./visualizations/countries/definition.ts";
 import { funnel } from "./visualizations/funnel/definition.ts";
 import { gauge } from "./visualizations/gauge/definition.ts";
 import { heatmap } from "./visualizations/heatmap/definition.ts";
@@ -60,6 +61,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   radar,
   candlestick,
   map,
+  countries,
 ];
 
 /** The ids of the built-in visualizations. */

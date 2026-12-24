@@ -3,6 +3,8 @@ import {
   bar,
   type ColumnInput,
   encodedCategory,
+  geometry,
+  geoshape,
   heatmap,
   line,
   point,
@@ -1871,6 +1873,67 @@ describe("a timeline whose bars are not its rows' spans", () => {
     });
     expect(faultsOf(mutant, "timeline", result(), settings)).toContainEqual(
       expect.stringContaining("bars hands Herceg 6 rows the result does not hold"),
+    );
+  });
+});
+
+describe("a map whose regions are not their countries'", () => {
+  const result = () => base("count by country code, over the world");
+
+  /** A map of countries whose regions are made again, of their table and their options. */
+  const regionsChanged = (
+    change: (
+      rows: HercegTable,
+      options: Parameters<typeof geoshape>[1],
+    ) => ReturnType<typeof geoshape>,
+  ) =>
+    changed("countries", (input, build) => {
+      const drawing = chart(build(input));
+      const [ground, regions] = drawing.options.marks;
+      const spec = specOf(regions);
+      const info = drawing.marks.regions;
+      if (ground === undefined || spec === undefined || info === undefined) {
+        throw new Error("no regions");
+      }
+      const mark = change(info.table, optionsOf<Parameters<typeof geoshape>[1]>(spec));
+      const { table: own } = mark as unknown as { table: HercegTable };
+      return {
+        ...drawing,
+        options: { ...drawing.options, marks: [ground, mark] },
+        marks: { regions: { ...info, table: own } },
+      };
+    });
+
+  it("passes as it is", async () => {
+    expect(faultsOf(await registry.load("countries"), "countries", result(), {})).toEqual([]);
+  });
+
+  it("fails where each country's shape is the next one's: it stands where another does", async () => {
+    const mutant = await regionsChanged((rows, options) => {
+      const shape = String(options?.geometry);
+      const { codes, set } = rows.geometries(shape);
+      const next = Int32Array.from(codes, (_, row) => codes[(row + 1) % codes.length] ?? -1);
+      const { codes: names, dictionary } = rows.categories("country");
+      return geoshape(
+        table({
+          country: encodedCategory(Int32Array.from(names), [...dictionary]),
+          count: Float64Array.from(rows.numbers("count")),
+          [shape]: geometry(set, next),
+        }),
+        options,
+      );
+    });
+    expect(faultsOf(mutant, "countries", result(), {})).toContainEqual(
+      expect.stringMatching(/regions stand where another country does/),
+    );
+  });
+
+  it("fails where its color scale runs past its values: a region is not its value's color", async () => {
+    const mutant = await regionsChanged((rows, options) =>
+      geoshape(rows, { ...options, colorDomain: [0, 80] }),
+    );
+    expect(faultsOf(mutant, "countries", result(), {})).toContainEqual(
+      expect.stringMatching(/regions are not drawn in the color their value takes on the scale/),
     );
   });
 });

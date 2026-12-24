@@ -353,6 +353,28 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: { layout: "weeks" },
   },
   {
+    source: "{count} rows have a {column} that is not on the map and are not shown.",
+    where: "beside",
+    type: "countries",
+    result: () =>
+      fixtures.makeResult(
+        [
+          {
+            name: "country",
+            displayName: "Country",
+            baseType: "string",
+            semanticType: "country",
+          },
+          COUNT,
+        ],
+        [
+          ["France", 3],
+          ["Atlantis", 10],
+        ],
+      ),
+    settings: {},
+  },
+  {
     source: "{count} rows end before they start and are not shown.",
     where: "beside",
     type: "timeline",
