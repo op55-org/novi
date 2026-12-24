@@ -5,7 +5,6 @@ import {
   hasErrors,
   isCombined,
   outputColumns,
-  PIVOT_COUNT,
   type PlanQuestion,
   type ResolvedQuery,
 } from "@novi/query";
@@ -32,12 +31,23 @@ export interface CompileOptions extends StatementOptions {
   weekStart: WeekStart;
   /** At most this many rows; written as a checked whole number. */
   maxRows?: number | undefined;
+  /**
+   * What the statement reads, for the words of a refusal: a part of a
+   * pivot, which is made smaller otherwise than a question is.
+   */
+  reads?: "pivot" | undefined;
 }
 
 /** A statement ready for a driver, and how to read what it returns. */
 export interface CompiledQuery {
   /** The statement, its parameters, and the kind of each parameter (see `ParamKind`). */
-  request: { kind: "sql"; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  request: {
+    kind: "sql";
+    text: string;
+    params: SqlParam[];
+    kinds: ParamKind[];
+    groupingRevisions?: string[];
+  };
   /** The columns, as `describe()` gives them; results match them by position. */
   columns: QueryColumn[];
   /** How each column's driver values are to be read. */
@@ -76,11 +86,9 @@ function refuseCombined(resolved: ResolvedQuery, options: CompileOptions): void 
   }
 }
 
-function sizeMessage(resolved: ResolvedQuery, fallback: string): string {
-  const pivot = resolved.stages.some((stage) =>
-    stage.aggregations.some(({ expr }) => expr.kind === "call" && expr.fn.name === PIVOT_COUNT),
-  );
-  return pivot
+/** Why a statement is too large, and what to choose less of. */
+function sizeMessage(options: CompileOptions, fallback: string): string {
+  return options.reads === "pivot"
     ? "This pivot is too large for the database. Choose fewer values or filter the column across to show fewer headings."
     : fallback;
 }
@@ -114,7 +122,7 @@ export function tryCompile(
         {
           path: "",
           code: "too-large",
-          message: sizeMessage(resolved, STATEMENT_TOO_LARGE),
+          message: sizeMessage(options, STATEMENT_TOO_LARGE),
           severity: "error",
         },
       ],
@@ -147,6 +155,9 @@ function compileStatement(
     throw new Error(`maxRows must be a whole number, not ${maxRows}.`);
   }
   const select = compiler.query(resolved, true, maxRows);
+  const grouping = compiler.groupingRevisions.size
+    ? { groupingRevisions: [...compiler.groupingRevisions] }
+    : {};
   if (statement.diagnostics.length > 0) return { ok: false, diagnostics: statement.diagnostics };
 
   const sources = compiler.native;
@@ -168,7 +179,10 @@ function compileStatement(
         {
           path: "",
           code: "invalid-clause",
-          message: `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
+          message: sizeMessage(
+            options,
+            `This question uses ${count} values, more than ${dialect.displayName} accepts in one query (${dialect.maxParams}). Use fewer values in its lists.`,
+          ),
           severity: "error",
         },
       ],
@@ -183,7 +197,7 @@ function compileStatement(
           path: "",
           code: "invalid-clause",
           message: sizeMessage(
-            resolved,
+            options,
             `This question's query is longer than ${dialect.displayName} accepts (${Math.floor(bytes / 1024)} KiB). Use fewer custom columns, filters, or steps.`,
           ),
           severity: "error",
@@ -194,12 +208,17 @@ function compileStatement(
   const columns = outputColumns(resolved);
   const decoding: ColumnDecoding[] = columns.map((column, index) => {
     const time = select.columns[index]?.time;
-    return time === undefined ? { baseType: column.baseType } : { baseType: column.baseType, time };
+    const transferCheck = options.transferChecks?.[index];
+    return {
+      baseType: column.baseType,
+      ...(time === undefined ? {} : { time }),
+      ...(transferCheck ? { transferCheck } : {}),
+    };
   });
   return {
     ok: true,
     ...(reads.length ? { native: reads } : {}),
-    ...(reads.length && (dialect.nativeColumns.uniqueRequired || dialect.nativeColumns.synthetic)
+    ...(reads.length && dialect.nativeColumns.uniqueRequired
       ? {
           aliases(layouts: ReadonlyMap<string, readonly string[]>) {
             const current = bindNative(sources, dialect, layouts);
@@ -208,12 +227,18 @@ function compileStatement(
               dialect,
             );
             if (bytes !== null && new TextEncoder().encode(text).length > bytes)
-              throw new NoviError("invalid-query", sizeMessage(resolved, STATEMENT_TOO_LARGE));
-            return { kind: "sql" as const, text, params, kinds };
+              throw new NoviError("invalid-query", sizeMessage(options, STATEMENT_TOO_LARGE));
+            return { kind: "sql" as const, text, params, kinds, ...grouping };
           },
         }
       : {}),
-    request: { kind: "sql", text: rendered.text, params: rendered.params, kinds: rendered.kinds },
+    request: {
+      kind: "sql",
+      text: rendered.text,
+      params: rendered.params,
+      kinds: rendered.kinds,
+      ...grouping,
+    },
     columns,
     decoding,
   };

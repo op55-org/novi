@@ -47,9 +47,21 @@ export interface ViewDrawer {
 export interface KeptView {
   /** The pivot on screen, shared until its last grid leaves. */
   pivot?: PivotSession;
-  /** Record a heading mismatch once per answer, even with two views mounted. */
-  mismatch(key: string, runId: string): void;
-  /** Whether even a fresh reading of these axes lost records under its headings. */
+  /**
+   * A reading of this answer (`runId`) of these axes (`key`) lost records
+   * under its headings: once for an answer, however many views show it.
+   */
+  lost(key: string, runId: string): void;
+  /**
+   * A reading of this answer drew what its view asks for. What a reading
+   * of an earlier answer lost was a change in the data, now behind it.
+   */
+  drew(key: string, runId: string): void;
+  /**
+   * Whether the reading that retried a loss lost records in its turn, none
+   * between the two having drawn: a value the database groups by is then
+   * not one it finds again, and the pivot stays the rows it holds.
+   */
   bounded(key: string, runId: string): boolean;
   /** The view as the grid on top draws it now, or as the last one left it; null before either. */
   current(): LeftView | null;
@@ -92,7 +104,7 @@ export function orderKey(sorted: readonly ColumnSort[]): string {
 export function keptView(): KeptView {
   let left: LeftView | null = null;
   let count = 0;
-  let mismatch: { key: string; runId: string; repeated: boolean } | undefined;
+  let loss: { key: string; runId: string; repeated: boolean } | undefined;
   const drawers: ViewDrawer[] = [];
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -102,13 +114,17 @@ export function keptView(): KeptView {
   const current = (): LeftView | null => drawers.at(-1)?.look() ?? left;
   return {
     current,
-    mismatch(key, runId) {
-      if (mismatch?.key === key && mismatch.runId === runId) return;
-      mismatch = { key, runId, repeated: mismatch?.key === key };
+    lost(key, runId) {
+      const again = loss?.key === key;
+      if (again && loss?.runId === runId) return;
+      loss = { key, runId, repeated: again };
       changed();
     },
+    drew(key, runId) {
+      if (loss?.key === key && loss.runId !== runId) loss = undefined;
+    },
     bounded(key, runId) {
-      return mismatch?.key === key && mismatch.runId === runId && mismatch.repeated;
+      return loss?.key === key && loss.runId === runId && loss.repeated;
     },
     downloadSort() {
       const top = drawers.at(-1);

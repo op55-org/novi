@@ -214,7 +214,7 @@ const question = (query: Question["query"]): Question => ({
 
 describe("wiring a filter", () => {
   it("offers a question's columns of the filter's type, from the query library", () => {
-    const choices = targetsFor(question(ordersQuery()), metadata, "text");
+    const choices = targetsFor(question(ordersQuery()), metadata, { type: "text" });
     const labels = choices.map((choice) => choice.label);
     expect(labels).toContain("Status");
     expect(labels).toContain("Customer → Name");
@@ -235,7 +235,7 @@ describe("wiring a filter", () => {
         { name: "least", type: "number" },
       ],
     } as Question["query"];
-    expect(targetsFor(question(sql), undefined, "text")).toEqual([
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([
       {
         target: { type: "tag", name: "status" },
         label: "Status",
@@ -243,9 +243,32 @@ describe("wiring a filter", () => {
         rank: 1,
       },
     ]);
-    expect(targetsFor(question(sql), undefined, "number").map((choice) => choice.label)).toEqual([
-      "{{least}}",
-    ]);
+    expect(
+      targetsFor(question(sql), undefined, { type: "number" }).map((choice) => choice.label),
+    ).toEqual(["{{least}}"]);
+  });
+
+  it("offers only SQL field filters with the dashboard comparison", () => {
+    const sql: Question["query"] = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: DATASOURCE,
+      text: "select * from orders where {{status}}",
+      tags: [
+        {
+          name: "status",
+          type: "text",
+          kind: "field-filter",
+          operator: "not-equals",
+          field: { schema: null, table: "orders", column: "status" },
+        },
+      ],
+    };
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([]);
+    expect(
+      targetsFor(question(sql), undefined, { type: "text", operator: "not-equals" }),
+    ).toHaveLength(1);
   });
 
   it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {
@@ -258,7 +281,7 @@ describe("wiring a filter", () => {
       text: "select count(*) from orders where {{when}}",
       tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],
     };
-    const choices = targetsFor(question(sql), undefined, "date-range");
+    const choices = targetsFor(question(sql), undefined, { type: "date-range" });
     expect(choices).toEqual([
       {
         target: { type: "tag", name: "when" },

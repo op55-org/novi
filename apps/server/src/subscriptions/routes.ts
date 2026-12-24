@@ -22,7 +22,7 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { creatingSchedule, queueSending } from "./schedule.ts";
+import { creatingSchedule, queueSending, rescheduled, scheduled, switched } from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -248,10 +248,12 @@ export function registerSubscriptions(router: Router, services: Services) {
       const ownerId = before?.ownerId ?? subject.userId;
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
-      const zone = (await readInstanceSettings(tx)).reportTimeZone;
-      const nextAt = new Date(nextOccurrence(spec.schedule, zone, services.clock.now().getTime()));
+      const revision = (before?.revision ?? 0) + 1;
+      const { zone, nextAt } = before
+        ? await rescheduled(services, tx, before, spec.schedule, revision)
+        : await scheduled(services, tx, spec.schedule);
       const id = edit?.id ?? newId();
-      const change = { spec, zone, nextAt, revision: (before?.revision ?? 0) + 1 };
+      const change = { spec, zone, nextAt, revision };
       if (before) await tx.update(subscriptions).set(change).where(eq(subscriptions.id, id));
       else await tx.insert(subscriptions).values({ ...change, id, ownerId });
       await audit(services, tx, actor, {
@@ -294,21 +296,16 @@ export function registerSubscriptions(router: Router, services: Services) {
           await queueSending(services, tx, row, services.clock.now(), subject.userId);
         } else {
           if (action === "stop") await tx.delete(subscriptions).where(eq(subscriptions.id, id));
-          else {
-            const zone = (await readInstanceSettings(tx)).reportTimeZone;
+          else
             await tx
               .update(subscriptions)
               .set({
                 paused: action === "pause",
                 revision: revision + 1,
                 failures: 0,
-                zone,
-                nextAt: new Date(
-                  nextOccurrence(row.spec.schedule, zone, services.clock.now().getTime()),
-                ),
+                ...(await switched(services, tx, row, action === "pause")),
               })
               .where(eq(subscriptions.id, id));
-          }
           await audit(services, tx, actor, {
             ...target(row),
             action:

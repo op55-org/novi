@@ -14,9 +14,18 @@ export interface PictureRequest {
 
 /** Static content for the channel, with notices kept out of the pixels. */
 export type Answer =
-  | { kind: "omitted" }
+  /** What did not fit in the message; `rest` where it was not the last part. */
+  | { kind: "omitted"; rest?: boolean }
   | { kind: "picture"; title: string; content: Uint8Array; description: string; summary: string }
-  | { kind: "table"; lines: string[][]; align: ("start" | "center" | "end")[]; notes: string[] };
+  | {
+      kind: "table";
+      /** A chart's own title and description, where the chart is told as this table. */
+      title?: string;
+      description?: string;
+      lines: string[][];
+      align: ("start" | "center" | "end")[];
+      notes: string[];
+    };
 
 /** One lazy worker and bounded cache for a single sequential sending. */
 export class Pictures {

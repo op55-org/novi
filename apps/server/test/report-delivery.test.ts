@@ -5,12 +5,11 @@ import {
   questionRoutes,
   REPORT_LIMITS,
   subscriptionRoutes as routes,
-  type SubscriptionSpec,
   settingsRoutes,
   userRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
-import { expect, it, vi } from "vitest";
+import { expect, vi } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { ReportAccess } from "../src/access/report.ts";
 import { reportSubject } from "../src/access/subscriptions.ts";
@@ -34,81 +33,8 @@ import { writeInstanceSettings } from "../src/services/settings.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
-import { buildSampleWorld } from "./support/sample-world.ts";
+import { reportTest as test } from "./support/reports.ts";
 import { changePerson } from "./support/server.ts";
-import { smtpServer } from "./support/smtp.ts";
-
-async function setup() {
-  const world = await buildSampleWorld();
-  const {
-    server,
-    clients: { admin, analyst, viewer },
-    ids,
-  } = world;
-  const { services, clock } = server;
-  const { db, jobs } = services;
-  const options: Parameters<typeof smtpServer>[0] = {};
-  const relay = await smtpServer(options);
-  const [channel] = await admin.ok(routes.channels, {});
-  if (!channel) throw new Error();
-  const settings = {
-    id: channel.id,
-    revision: 0,
-    value: { host: "127.0.0.1", port: relay.port, from: "reports@example.org", security: "plain" },
-  };
-  await admin.ok(routes.test, { body: settings });
-  const owner = (await admin.me()).user.id;
-  const reader = (await viewer.me()).user.id;
-  const spec: SubscriptionSpec = {
-    version: 1,
-    item: { kind: "question", id: ids.questions.byStatus },
-    people: [owner, reader],
-    groups: [],
-    parameters: {},
-    schedule: { frequency: "hourly", minute: 5 },
-    tabId: null,
-    csv: false,
-    channel: channel.id,
-  };
-  const save = async (change: Partial<SubscriptionSpec> = {}, who = admin) =>
-    (await who.ok(routes.save, { body: { edit: null, spec: { ...spec, ...change } } })).id;
-  const send = async (id: string) => {
-    await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
-    await jobs.runDue();
-  };
-  return {
-    ...world,
-    admin,
-    analyst,
-    viewer,
-    services,
-    clock,
-    db,
-    jobs,
-    options,
-    relay,
-    settings,
-    owner,
-    reader,
-    spec,
-    save,
-    send,
-    async close() {
-      relay.close();
-      await world.stop();
-    },
-  };
-}
-function test(name: string, run: (w: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
-  it(name, async () => {
-    const w = await setup();
-    try {
-      await run(w);
-    } finally {
-      await w.close();
-    }
-  }, 60000);
-}
 
 test("an invitation and a replacement address wait for sign-in", async ({
   admin,
@@ -551,6 +477,50 @@ test("lists page through authorized summaries and fetch a definition only on edi
   const next = await admin.ok(routes.preview, { body: spec.schedule });
   expect(new Date(next.nextAt).getTime()).toBeGreaterThan(server.clock.now().getTime());
 });
+test("names the tab a subscription sends to whoever may open the dashboard", async ({
+  admin,
+  analyst,
+  save,
+  ids,
+  db,
+}) => {
+  const tabs = ["East", "West"].map((name, position) => ({
+    id: newId(),
+    dashboardId: ids.dashboard,
+    position,
+    name,
+  }));
+  await db.insert(dashboardTabs).values(tabs);
+  const item = { kind: "dashboard" as const, id: ids.dashboard };
+  const me = (await analyst.me()).user.id;
+  for (const { id } of tabs) await save({ item, tabId: id, people: [me] }, analyst);
+  const names = async (route: typeof routes.list | typeof routes.all, client = analyst) =>
+    (await client.ok(route, { query: {} })).subscriptions.map((row) => [row.name, row.tab]);
+  const [{ name } = { name: "" }] = await db
+    .select({ name: dashboards.name })
+    .from(dashboards)
+    .where(eq(dashboards.id, ids.dashboard));
+  const both = [
+    [name, "East"],
+    [name, "West"],
+  ];
+  expect(await names(routes.list)).toEqual(both);
+  expect(await names(routes.all, admin)).toEqual(both);
+  // An owner who can no longer open the dashboard learns neither name.
+  await db
+    .update(dashboards)
+    .set({ collectionId: (await admin.me()).user.personalCollectionId })
+    .where(eq(dashboards.id, ids.dashboard));
+  expect(await names(routes.list)).toEqual([
+    ["Unavailable item", null],
+    ["Unavailable item", null],
+  ]);
+  await db.delete(dashboardTabs).where(eq(dashboardTabs.name, "East"));
+  expect(await names(routes.all, admin)).toEqual([
+    [name, null],
+    [name, "West"],
+  ]);
+});
 test("both signed-out stop endpoints share the address limit", async ({ server }) => {
   const token = "x".repeat(43);
   for (let i = 0; i < 60; i++)
@@ -964,11 +934,115 @@ test("an email that cannot fit stops reading and drawing the remaining cards", a
     expect(
       await db.select().from(queryExecutions).where(eq(queryExecutions.context, "subscription")),
     ).toHaveLength(1);
-    expect(relay.messages[1]).toMatch(/did not fit/);
+    expect(relay.messages[1]?.replaceAll("=\r\n", "")).toMatch(
+      /This part and the rest of the report did not fit/,
+    );
   } finally {
     picture.mockRestore();
   }
 });
+test("a last part that cannot fit does not claim to leave others out", async ({
+  owner,
+  save,
+  send,
+  relay,
+}) => {
+  const picture = vi.spyOn(Pictures.prototype, "answer").mockResolvedValue({
+    kind: "picture",
+    title: "Report",
+    summary: "",
+    description: "",
+    content: Buffer.alloc(8 * 1024 * 1024),
+  });
+  try {
+    await send(await save({ people: [owner] }));
+    expect(relay.messages[1]).toMatch(/This part did not fit/);
+    await send(await save({ people: [owner], csv: true }));
+    expect(relay.messages[2]?.replaceAll("=\r\n", "")).toMatch(/This part and the rest/);
+  } finally {
+    picture.mockRestore();
+  }
+});
+
+test("a chart told as a table keeps its own title in place of its card's", async ({
+  db,
+  owner,
+  services,
+  spec,
+  ids,
+}) => {
+  const person = await loadUserSubject(db, owner, null);
+  if (!person) throw new Error();
+  const [card] = await db
+    .select()
+    .from(dashboardCards)
+    .where(eq(dashboardCards.questionId, ids.questions.byStatus));
+  if (!card) throw new Error();
+  const read = async (title: string) => {
+    await db
+      .update(dashboardCards)
+      .set({
+        overrides: { title: "Card name", visualization: { type: "bar", settings: { title } } },
+      })
+      .where(eq(dashboardCards.id, card.id));
+    const { signal } = new AbortController();
+    const pictures = new Pictures(signal);
+    const { report } = await reportMessage(
+      services,
+      person,
+      { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
+      "Owner",
+      newId(),
+      Date.now(),
+      signal,
+      pictures,
+    ).finally(() => pictures.close());
+    return report?.parts ?? [];
+  };
+  const own = await read("東京");
+  expect(own).toContainEqual(expect.objectContaining({ kind: "table", title: "東京" }));
+  expect(own).not.toContainEqual({ kind: "heading", text: "Card name" });
+});
+
+test("a channel's own form names the secret a changed connection needs again", async ({
+  services,
+  admin,
+}) => {
+  services.channels = new Map([
+    [
+      "example",
+      {
+        id: "example",
+        name: "Example",
+        form: {
+          sections: [
+            {
+              controls: [
+                { key: "place", kind: "text", label: "Place" },
+                { key: "address", kind: "secret", label: "Webhook address" },
+              ],
+            },
+          ],
+        },
+        resetOn: ["place"],
+        check: (v) => v,
+        destination: (person) => person.userId,
+        async test() {},
+        open: () => ({ async send() {}, close() {} }),
+      },
+    ],
+  ]);
+  const body = { id: "example", revision: 0, value: { place: "one", address: "https://a" } };
+  await admin.ok(routes.test, { body });
+  const { message } = await admin.fails(
+    routes.test,
+    { body: { ...body, revision: 1, value: { place: "two" } } },
+    "invalid-request",
+  );
+  expect(message).toContain("Webhook address");
+  expect(message).not.toMatch(/password/i);
+});
+
 for (const proof of ["invitation", "replacement invitation", "password reset", "recovery"] as const)
   test(`an edited address needs its own evidence after ${proof}`, async ({
     admin,

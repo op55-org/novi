@@ -2,6 +2,7 @@ import type { TableView, ViewPivot } from "@novi/core";
 import { viewProblem } from "@novi/query";
 import { makeResult, WindowsFixture } from "@novi/viz/fixtures";
 import { expect, it } from "vitest";
+import { keptView } from "../../src/features/visualization/keptView.ts";
 
 const { columns } = makeResult(
   [
@@ -55,4 +56,33 @@ it.each(cases)("the fixture and the server both refuse a pivot with %s", (reason
       fresh: false,
     }),
   ).toThrow(problem?.message);
+});
+
+it.each([
+  ["a first loss", ["lost 1"], false],
+  ["a loss heard from the card and its expanded view", ["lost 1", "lost 1"], false],
+  ["the retry that loses too", ["lost 1", "lost 2"], true],
+  ["a retry heard twice", ["lost 1", "lost 2", "lost 2"], true],
+  ["a loss after a reading that drew", ["lost 1", "drew 2", "lost 3"], false],
+  ["a loss of the reading that drew", ["lost 1", "drew 2", "lost 2"], false],
+  [
+    "three losses, a reading drawn after each",
+    ["lost 1", "drew 2", "lost 2", "drew 3", "lost 3"],
+    false,
+  ],
+  ["the retry of a second loss", ["lost 1", "drew 2", "lost 2", "lost 3"], true],
+  ["the lost reading's own rows, drawn before", ["lost 1", "drew 1", "lost 2"], true],
+])("blames a pivot's headings, or not, after %s", (_, told, blamed) => {
+  const kept = keptView();
+  let run = "";
+  for (const each of told) {
+    const [what, of = ""] = each.split(" ");
+    run = of;
+    if (what === "drew") kept.drew("axes", of);
+    else kept.lost("axes", of);
+  }
+  expect(kept.bounded("axes", run)).toBe(blamed);
+  // Nor is another pivot's heading blamed, nor another answer's.
+  expect(kept.bounded("other axes", run)).toBe(false);
+  expect(kept.bounded("axes", "later")).toBe(false);
 });

@@ -4,12 +4,17 @@ import { describe, expect, it } from "vitest";
 import {
   applyParameters,
   buildFilter,
+  controlParameter,
   filterTargets,
+  listsTargets,
   parameterComparisons,
   parameterFilter,
   parameterValuesFor,
   resolve,
   resolveRelativeTimes,
+  reviewValuesError,
+  valueWords,
+  visitorMayAsk,
 } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery } from "./fixtures.ts";
 
@@ -18,6 +23,93 @@ const parameter = (extra: Partial<Parameter> & Pick<Parameter, "type">): Paramet
   name: "Filter",
   slug: "filter",
   ...extra,
+});
+
+it("requires a supplied value even for a SQL variable named constructor", () => {
+  const inputs = [
+    {
+      id: "question",
+      name: "Records",
+      parameters: [parameter({ id: "constructor", type: "text", required: true })],
+    },
+  ];
+  expect(reviewValuesError(inputs, { question: {} })?.code).toBe("invalid-request");
+  expect(reviewValuesError(inputs, { question: { constructor: "Ada" } })).toBeNull();
+});
+
+it("identifies both occurrences of an absolute range boundary in a repeated hour", () => {
+  const words = (from: string) =>
+    valueWords(
+      parameter({ type: "date-range" }),
+      { type: "absolute", from, to: null },
+      "America/New_York",
+    );
+  expect(words("2026-11-01T05:30:00Z")).toContain("GMT-04:00");
+  expect(words("2026-11-01T06:30:00Z")).toContain("GMT-05:00");
+  expect(words("2026-11-01T07:30:00Z")).not.toContain("GMT");
+});
+
+it("only reads target choices for comparisons with a list", () => {
+  const reads = (spec: Pick<Parameter, "type" | "operator">) =>
+    listsTargets(parameter({ ...spec, values: { source: "targets" } }));
+  expect(reads({ type: "number" })).toBe(true);
+  expect(reads({ type: "number", operator: "not-equals" })).toBe(true);
+  expect(reads({ type: "text", operator: "not-equals" })).toBe(true);
+  expect(reads({ type: "number", operator: "greater-than" })).toBe(false);
+  expect(reads({ type: "number", operator: "between" })).toBe(false);
+  expect(reads({ type: "text", operator: "starts-with" })).toBe(false);
+  expect(reads({ type: "text", operator: "contains" })).toBe(false);
+  expect(reads({ type: "date" })).toBe(false);
+  expect(reads({ type: "boolean" })).toBe(false);
+});
+
+it("keeps for a comparison the settings its control has, and a fixed list for all of them", () => {
+  const kept = (spec: Pick<Parameter, "type" | "operator" | "values">) => {
+    const { values, multiple } = controlParameter(parameter({ ...spec, multiple: true }));
+    return [values?.source, multiple];
+  };
+  const targets = { source: "targets" as const };
+  const list = { source: "list" as const, options: [{ value: 3 }] };
+  expect(kept({ type: "number", operator: "not-equals", values: targets })).toEqual([
+    "targets",
+    true,
+  ]);
+  expect(kept({ type: "text", operator: "contains", values: targets })).toEqual([undefined, true]);
+  expect(kept({ type: "number", operator: "greater-than", values: targets })).toEqual([
+    undefined,
+    undefined,
+  ]);
+  expect(kept({ type: "number", operator: "greater-than", values: list })).toEqual([
+    "list",
+    undefined,
+  ]);
+  expect(kept({ type: "boolean", values: list })).toEqual(["list", undefined]);
+});
+
+it.each([
+  // Whatever the comparison, a fixed list is the limit of what a visitor may ask.
+  [{ type: "number", operator: "greater-than" }, [10, 50, 100], 50, true],
+  [{ type: "number", operator: "greater-than" }, [10, 50, 100], "50.0", true],
+  [{ type: "number", operator: "greater-than" }, [10, 50, 100], 11, false],
+  [{ type: "number", operator: "between" }, [10, 50, 100], [10, 100], true],
+  [{ type: "number", operator: "between" }, [10, 50, 100], [10, 99], false],
+  [{ type: "text", operator: "contains" }, ["EM"], "E", false],
+  [{ type: "text", operator: "not-equals", multiple: true }, ["EMEA"], ["EMEA", "APAC"], false],
+  [{ type: "date", operator: "greater-than" }, ["2026-01-15"], "2026-01-15", true],
+  [{ type: "date", operator: "greater-than" }, ["2026-01-15"], "2026-01-14", false],
+  [{ type: "boolean" }, ["true"], true, true],
+  [{ type: "boolean" }, ["true"], false, false],
+  // No value, and a filter without a list, are not limited; a value of another kind is refused.
+  [{ type: "number", operator: "greater-than" }, [10], null, true],
+  [{ type: "number", operator: "greater-than" }, null, 11, true],
+  [{ type: "number", operator: "greater-than" }, null, "eleven", false],
+] as const)("a visitor may ask %j of the list %j for %j: %s", (spec, options, value, may) => {
+  const values = options && {
+    source: "list" as const,
+    options: options.map((value) => ({ value })),
+  };
+  const filter = parameter({ ...spec, ...(values ? { values } : {}) });
+  expect(visitorMayAsk(filter, value as ParameterValue)).toBe(may);
 });
 
 describe("filterTargets", () => {
@@ -361,6 +453,36 @@ describe("applyParameters", () => {
     text: "select * from orders where {{status}}",
     tags: [{ name: "status", kind: "value" as const, type: "text" as const, default: "paid" }],
   };
+
+  it("refuses a wire that would reverse the comparison, even without a value", () => {
+    const query = {
+      ...native,
+      tags: [
+        {
+          name: "status",
+          kind: "field-filter" as const,
+          type: "text" as const,
+          operator: "not-equals" as const,
+          field: { schema: "public", table: "orders", column: "status" },
+        },
+      ],
+    };
+    const target = { type: "tag" as const, name: "status" };
+    const attempts: ParameterValues[] = [{}, { p1: "Paid" }];
+    for (const values of attempts) {
+      const result = applyParameters(
+        query,
+        [{ parameter: parameter({ type: "text" }), target }],
+        values,
+      );
+      expect(result.diagnostics.map((d) => d.code)).toEqual(["invalid-parameter"]);
+      expect(result.tagValues).toEqual({});
+    }
+    const matching = parameter({ type: "text", operator: "not-equals" });
+    expect(
+      applyParameters(query, [{ parameter: matching, target }], { p1: "Paid" }).tagValues,
+    ).toEqual({ status: "Paid" });
+  });
 
   it("refuses wiring to a target the query does not have", () => {
     const status = parameter({ id: "status", name: "Status", type: "text" });

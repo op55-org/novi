@@ -136,7 +136,7 @@ it("only saves tested settings, binds secrets to the destination and never discl
             })
           ).body,
         ),
-      ).toContain("password again");
+      ).toContain("“Password” again");
     }
     expect(
       (

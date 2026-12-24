@@ -371,11 +371,11 @@ const KINDS: Record<AuditAction, Kind> = {
   "subscription.send": {
     label: () => t("Scheduled delivery"),
     sentence: (e) =>
-      t("{who} · {name} · {sent} of {count} delivered", {
+      t("{who} · {name} · {result}", {
         who: who(e),
         name: what(e, () => t("a removed item")),
-        sent: number(e, "delivered"),
-        count: number(e, "recipients"),
+        // A time that was skipped, or a group past the limit, has no count to give.
+        result: typeof e.details.result === "string" ? e.details.result : t("No result recorded"),
       }),
   },
   "public-link.settings": {

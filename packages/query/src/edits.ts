@@ -1,6 +1,5 @@
 import type {
   ColumnExpr,
-  ColumnInfo,
   CustomExpr,
   Expr,
   FieldOrigin,
@@ -26,15 +25,14 @@ import {
   structuredQuerySchema,
 } from "@novi/core";
 import { z } from "zod";
-import { describedColumn, foreignKeyOf } from "./columns.ts";
 import { type Diagnostic, parsePath } from "./diagnostics.ts";
 import { exprText, humanize } from "./display.ts";
 import { sameExpr } from "./equal.ts";
-import { keyField, keyMatch } from "./keys.ts";
+import { type JoinSides, joinSides, tryJoinSides } from "./joins.ts";
 import { customNames, joinAlias, outputNames, suggestName, uniqueName } from "./names.ts";
 import { requiredMetadata } from "./required.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import type { ResolvedQuery, ScopeColumn } from "./resolved.ts";
+import type { ResolvedQuery } from "./resolved.ts";
 import { filterText } from "./sentence.ts";
 
 /**
@@ -423,7 +421,12 @@ export function addJoin(
 ): EditResult {
   const target = stageAt(query, stage);
   if (!target) return refuse(query, NO_STAGE);
-  const on = join.on ?? joinCondition(query, stage, join.source, context);
+  let on = join.on;
+  if (!on) {
+    const trial = tryJoinSides(query, stage, { source: join.source }, context);
+    if (typeof trial === "string") return refuse(query, trial);
+    on = matchingCondition(trial);
+  }
   if (!on) {
     return refuse(
       query,
@@ -466,96 +469,35 @@ export function joinCondition(
   source: JoinSource,
   context: EditContext,
 ): ((alias: string) => Expr) | undefined {
-  const resolved = resolve(query, context.metadata, context).stages[stage];
-  if (!resolved || !stageAt(query, stage)) return undefined;
-  const metadata = context.keyTypes
-    ? { ...context.metadata, keyTypes: context.keyTypes }
-    : context.metadata;
-  const joined = joinedColumns(source, metadata, query.datasourceId);
-  const input = resolved.inputColumns.filter((column) => column.visibility !== "hidden");
-  const pairs = new Map<string, { left: Expr; right: string }>();
-  const add = (left: ScopeColumn, right: JoinedColumn) => {
-    const field = keyField(left, metadata);
-    if (field && right.info && keyMatch(field, right.info, metadata.keyTypes))
-      pairs.set(JSON.stringify([left.ref, right.name]), { left: left.ref, right: right.name });
-  };
+  // The proposed join runs where the picker places it, which may be
+  // after a move to the combining engine even for two local tables.
+  return matchingCondition(joinSides(query, stage, { source }, context));
+}
 
-  // A column of the input that refers to a column of the joined table.
-  for (const column of input) {
-    const key = foreignKeyOf(column, metadata);
-    if (!key) continue;
-    const match = joined.find((candidate) => sameField(candidate.field, key));
-    if (match) add(column, match);
+function matchingCondition(sides: JoinSides | undefined): ((alias: string) => Expr) | undefined {
+  const input = sides?.left.find((group) => group.kind === "input");
+  if (!input || !sides) return;
+  let pair: { left: ColumnExpr; right: string } | undefined;
+  for (const left of input.columns) {
+    if (left.ref.type !== "column") continue;
+    for (const right of sides.right) {
+      if (
+        !(
+          (left.target && sameField(right.field, left.target)) ||
+          (right.target && sameField(left.field, right.target))
+        )
+      )
+        continue;
+      if (!sides.fits(left, right)) continue;
+      if (pair) return;
+      pair = { left: left.ref, right: right.name };
+    }
   }
-  // A column of the joined table that refers to a column of the input.
-  for (const candidate of joined) {
-    if (!candidate.key) continue;
-    const key = candidate.key;
-    const match = input.find((column) => sameField(column.field, key));
-    if (match) add(match, candidate);
-  }
-  if (pairs.size !== 1) return undefined;
-  const [pair] = [...pairs.values()];
-  if (!pair) return undefined;
+  if (!pair) return;
   return (alias) => ({
     type: "call",
     fn: "=",
     args: [pair.left, { type: "column", name: pair.right, join: alias }],
-  });
-}
-
-interface JoinedColumn {
-  info: ColumnInfo | undefined;
-  name: string;
-  /** The field it is, when known. */
-  field: FieldOrigin | undefined;
-  /** The field it refers to, when it is a foreign key. */
-  key: FieldRef | undefined;
-}
-
-function joinedColumns(
-  source: JoinSource,
-  metadata: MetadataProvider,
-  own: string,
-): JoinedColumn[] {
-  // Another data source's data: its keys lead within it, so none links it to this query's.
-  if (source.type === "table" && "datasourceId" in source && source.datasourceId !== undefined) {
-    return [];
-  }
-  if (source.type === "question") {
-    const of = metadata.question(source.questionId)?.datasourceId;
-    if (of !== undefined && of !== own) return [];
-  }
-  if (source.type === "table") {
-    const relation = metadata.table({ schema: source.schema, table: source.table });
-    return (relation?.columns ?? [])
-      .filter((info) => info.visibility !== "hidden")
-      .map((info) => ({
-        name: info.name,
-        field: { schema: relation?.schema ?? null, table: relation?.name ?? "", column: info.name },
-        info,
-        key: info.foreignKey ?? undefined,
-      }));
-  }
-  const question = metadata.question(source.questionId);
-  return (question?.columns ?? []).map((column) => {
-    const field = column.field;
-    const info = keyField(
-      describedColumn(
-        column,
-        0,
-        { kind: "source" },
-        { type: "column", name: column.name },
-        column.name,
-      ),
-      metadata,
-    );
-    return {
-      name: column.name,
-      field,
-      info,
-      key: field && !field.via ? (info?.foreignKey ?? undefined) : undefined,
-    };
   });
 }
 
@@ -799,6 +741,8 @@ function settle(
   context: EditContext,
   kept: ReadonlySet<unknown>,
 ): EditResult {
+  const blocked = context.buildableOnly ? newlyBlocked(before, after, context.metadata) : undefined;
+  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
   const resolvedBefore = resolve(before, context.metadata, context);
   const brokenBefore = brokenParts(before, resolvedBefore.diagnostics);
   // Parts are named as they read before the edit, when they existed then.
@@ -846,8 +790,6 @@ function settle(
       }),
     };
   }
-  const blocked = context.buildableOnly ? newlyBlocked(before, query, context.metadata) : undefined;
-  if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
   const unsupported = context.supports
     ? newlyUnsupported(
         resolvedBefore.diagnostics,

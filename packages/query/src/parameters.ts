@@ -12,10 +12,12 @@ import type {
   ParameterValues,
   Query,
   StructuredQuery,
+  TemplateTag,
 } from "@novi/core";
 import {
   call,
   dateRangeSchema,
+  NoviError,
   type ParameterKind,
   parameterCount,
   parameterItem,
@@ -106,6 +108,47 @@ export interface ParameterWiring {
   target: ParameterTarget;
 }
 
+/** SQL value tags only receive a value. A field filter also supplies the comparison. */
+export function tagFits(parameter: ParameterKind, tag: TemplateTag): boolean {
+  if (parameter.type !== tag.type) return false;
+  if (tag.kind !== "field-filter") return true;
+  const comparison = (p: ParameterKind) =>
+    p.type === "date-range" && p.operator === "equals" ? "between" : parameterOperator(p);
+  return comparison(parameter) === comparison(tag);
+}
+
+/**
+ * Which of a filter's settings its comparison uses, for every screen and
+ * the server:
+ *
+ * - `list` is its fixed choices, which restrict what may be chosen whatever
+ *   the comparison.
+ * - `targets` is whether it lists the values of the fields it filters: only
+ *   for text and numbers compared whole. With neither, a value is typed.
+ * - `several` is whether it can take several values, as
+ *   `PARAMETER_COMPARISONS` has the comparison take them.
+ */
+export function filterOptions(parameter: ParameterKind & Pick<Parameter, "values">) {
+  const { type, values } = parameter;
+  const operator = parameterOperator(parameter);
+  const whole =
+    (type === "text" || type === "number") && (operator === "equals" || operator === "not-equals");
+  return {
+    list: values?.source === "list" ? values.options : undefined,
+    targets: values?.source === "targets" && whole,
+    several: parameterCount(parameter) === "several",
+  };
+}
+
+/** Leave out settings that do not apply to the control shown to the reader. */
+export function controlParameter(parameter: Parameter): Parameter {
+  const { list, targets, several } = filterOptions(parameter);
+  const result = { ...parameter };
+  if (!list && !targets) delete result.values;
+  if (!several) delete result.multiple;
+  return result;
+}
+
 export interface AppliedParameters {
   query: Query;
   /**
@@ -170,12 +213,19 @@ export function applyParameters(
         );
         continue;
       }
-      if (!query.tags.some((tag) => tag.name === target.name)) {
+      const tag = query.tags.find((tag) => tag.name === target.name);
+      if (!tag) {
         diagnostics.push(
           problem(
             path,
             `${parameter.name} is wired to the variable {{${target.name}}}, which the question does not have.`,
           ),
+        );
+        continue;
+      }
+      if (!tagFits(parameter, tag)) {
+        diagnostics.push(
+          problem(path, `Match the type and comparison of ${parameter.name} to {{${tag.name}}}.`),
         );
         continue;
       }
@@ -237,6 +287,31 @@ export function hasValue(value: ParameterValue | undefined): boolean {
   if (typeof value === "string") return value.trim() !== "";
   if (Array.isArray(value)) return value.length > 0;
   return true;
+}
+
+/** A SQL review needs exactly the requested variables, by question. Missing
+ * values ask for input before a stale set of keys can be accepted. */
+export function reviewValuesError(
+  reviewInputs: { id: string; name: string; parameters: Parameter[] }[],
+  values: Record<string, ParameterValues> | undefined,
+) {
+  const needed = new Map(reviewInputs.map(({ id, parameters }) => [id, parameters]));
+  for (const [id, parameters] of needed) {
+    const supplied = values?.[id];
+    if (
+      !supplied ||
+      parameters.some((p) => !Object.hasOwn(supplied, p.id) || !hasValue(supplied[p.id]))
+    )
+      return new NoviError("invalid-request", "Choose values to review the SQL.", {
+        details: { reviewInputs },
+      });
+  }
+  for (const [id, supplied] of Object.entries(values ?? {})) {
+    const parameters = needed.get(id);
+    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
+      return new NoviError("conflict", "The variables changed. Review the page again.");
+  }
+  return null;
 }
 
 /** The type of column `buildFilter` reads a parameter's values as. */

@@ -1,10 +1,17 @@
-import { NoviError, nextOccurrence, REPORT_LIMITS, scheduleSchema } from "@novi/core";
+import { isDeepStrictEqual } from "node:util";
+import {
+  NoviError,
+  nextOccurrence,
+  REPORT_LIMITS,
+  type Schedule,
+  scheduleSchema,
+} from "@novi/core";
 import { and, eq, gt, isNull, lte, ne, or, sql } from "drizzle-orm";
 import type { Executor } from "../db/database.ts";
 import { deliveries, jobs, sendings, subscriptions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
-import { savedReportZone } from "../services/settings.ts";
+import { readInstanceSettings, savedReportZone } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { pauseReason, type Subscription } from "./items.ts";
 
@@ -36,7 +43,9 @@ export async function queueSending(
 
 const skipped = "Skipped because the previous sending was still running.";
 const missed = "Missed while the server was unavailable.";
+const heldBack = "Skipped because the subscription was paused.";
 
+/** A time that passes without a sending is recorded as one that was not sent. */
 async function occurrence(services: Services, db: Executor, row: Subscription, result: string) {
   await db
     .update(subscriptions)
@@ -61,14 +70,26 @@ async function occurrence(services: Services, db: Executor, row: Subscription, r
   );
 }
 
-/** Both the sweep and the finishing worker hold the schedule lock before consuming an overlap. */
+// How a time promised is sent once. `next_at` is the row's cursor: every time
+// before it was sent or recorded, and nothing at or after it was. All that
+// moves it (the sweep, a sending's end, an edit, a pause, a new report zone)
+// first locks the row, and only then reads the clock, so for one row they
+// stand in the order of its lock and each reads a cursor the one before left.
+
+/** Send or record every time due by `now`. The caller holds the row's lock and read `now` under it. */
 async function advance(services: Services, db: Executor, row: Subscription, now: Date) {
   if (row.nextAt > now) return;
   const zone = row.zone;
   const schedule = row.spec.schedule;
   const nextAt = new Date(nextOccurrence(schedule, zone, now.getTime()));
   await db.update(subscriptions).set({ nextAt, zone }).where(eq(subscriptions.id, row.id));
-  if (await pauseReason(db, row)) return;
+  const pause = await pauseReason(db, row);
+  if (pause) {
+    // Nobody chose a pause of the item's or the owner's: its first time passed over is recorded.
+    const result = `Not sent. ${pause}`;
+    if (!row.paused && row.result !== result) await occurrence(services, db, row, result);
+    return;
+  }
   if (row.jobId) return occurrence(services, db, row, skipped);
   const cutoff = now.getTime() - REPORT_LIMITS.lateMs;
   let due = row.nextAt.getTime();
@@ -87,8 +108,70 @@ async function advance(services: Services, db: Executor, row: Subscription, now:
   await queueSending(services, db, row, new Date(due));
 }
 
-// Existing schedules serialize on their own rows. Only creation can slip
-// past a zone change without an existing row to lock.
+/** The calendar a row's cursor was reckoned on. */
+type Calendar = Pick<Subscription, "nextAt" | "zone"> & { schedule: Schedule };
+
+/**
+ * The first time of a calendar that takes over from `old` at `now`. A time
+ * of the old one that its cursor has passed is spent even when it lies after
+ * `now`: a server whose clock is ahead of this one's sent it, or a sending
+ * ended between a zone's saving and its reaching this row.
+ */
+function takeOver(old: Calendar, schedule: Schedule, zone: string, now: Date) {
+  let spent = now.getTime();
+  for (
+    let at = nextOccurrence(old.schedule, old.zone, spent);
+    at < old.nextAt.getTime();
+    at = nextOccurrence(old.schedule, old.zone, spent)
+  )
+    spent = at;
+  return new Date(nextOccurrence(schedule, zone, spent));
+}
+
+/**
+ * The cursor after an owner's edit, for a row the caller has locked. An edit
+ * that keeps the schedule keeps the time promised, due or not. A new
+ * schedule first settles what was due under the old one, which goes as
+ * `revision`, the edit being saved.
+ */
+export async function rescheduled(
+  services: Services,
+  db: Executor,
+  row: Subscription,
+  schedule: Schedule,
+  revision: number,
+) {
+  if (isDeepStrictEqual(schedule, row.spec.schedule)) return { nextAt: row.nextAt, zone: row.zone };
+  const now = services.clock.now();
+  await advance(services, db, { ...row, revision }, now);
+  const zone = (await readInstanceSettings(db)).reportTimeZone;
+  return { nextAt: takeOver({ ...row, ...row.spec }, schedule, zone, now), zone };
+}
+
+/**
+ * The cursor after the owner's switch, for a row the caller has locked. A
+ * pause records the time it holds back. Times passed while paused were
+ * promised to nobody, so a resumed row starts from now.
+ */
+export async function switched(
+  services: Services,
+  db: Executor,
+  row: Subscription,
+  pause: boolean,
+) {
+  const now = services.clock.now();
+  if (pause) {
+    if (row.nextAt <= now && !(await pauseReason(db, row)))
+      await occurrence(services, db, row, heldBack);
+  } else if (row.paused) {
+    const zone = (await readInstanceSettings(db)).reportTimeZone;
+    return { nextAt: takeOver({ ...row, ...row.spec }, row.spec.schedule, zone, now), zone };
+  }
+  return { nextAt: row.nextAt, zone: row.zone };
+}
+
+// A schedule that exists is ordered with a zone change by its own row's lock.
+// Only creation could slip past one without a row to lock.
 const ZONE_LOCK = 7366840132;
 
 /** Hold the installation zone from reading it through inserting a schedule. */
@@ -96,19 +179,33 @@ export async function creatingSchedule(db: Executor) {
   await db.execute(sql`select pg_advisory_xact_lock_shared(${ZONE_LOCK})`);
 }
 
-/** Settle the old calendar through the edit, then start the new one at that same instant.
- * Page and group the writes so a large installation need not load every definition. */
-export async function changeReportZone(services: Services, db: Executor) {
+/** The first cursor of a new subscription, under `creatingSchedule`. */
+export async function scheduled(services: Services, db: Executor, schedule: Schedule) {
+  const zone = (await readInstanceSettings(db)).reportTimeZone;
+  const now = services.clock.now().getTime();
+  return { zone, nextAt: new Date(nextOccurrence(schedule, zone, now)) };
+}
+
+/**
+ * Settle each schedule's old calendar and start its new one, in the
+ * transaction that saves the zone or, for a zone saved without this, as of
+ * `since`, the instant it was saved. Rows are locked in the order of their
+ * ids and stay locked until the commit, a page at a time, so a large
+ * installation need not load every definition; each page is settled at the
+ * instant its locks were had.
+ */
+export async function changeReportZone(services: Services, db: Executor, since?: Date) {
   await db.execute(sql`select pg_advisory_xact_lock(${ZONE_LOCK})`);
   const saved = await savedReportZone(db);
   if (!saved) return;
-  const { zone, at } = saved;
+  const { zone } = saved;
   let after: string | undefined;
   for (;;) {
     const rows = await db
       .select({
         id: subscriptions.id,
-        next: subscriptions.nextAt,
+        nextAt: subscriptions.nextAt,
+        zone: subscriptions.zone,
         schedule: sql`${subscriptions.spec}->'schedule'`.mapWith((value) =>
           scheduleSchema.parse(value),
         ),
@@ -119,16 +216,16 @@ export async function changeReportZone(services: Services, db: Executor) {
       .limit(500)
       .for("update");
     if (!rows.length) return;
+    const now = since ?? services.clock.now();
     const times = new Map<string, string>();
     const instants: string[] = [];
-    for (const { id, schedule, next } of rows) {
-      if (next <= at) {
+    for (const { id, ...old } of rows) {
+      if (old.nextAt <= now) {
         const [due] = await db.select().from(subscriptions).where(eq(subscriptions.id, id));
-        if (due) await advance(services, db, due, at);
+        if (due) await advance(services, db, due, now);
       }
-      const key = JSON.stringify(schedule);
-      const time =
-        times.get(key) ?? new Date(nextOccurrence(schedule, zone, at.getTime())).toISOString();
+      const key = JSON.stringify(old);
+      const time = times.get(key) ?? takeOver(old, old.schedule, zone, now).toISOString();
       times.set(key, time);
       instants.push(time);
       after = id;
@@ -150,10 +247,32 @@ export interface Unsent {
   denied: number;
   stopped: number;
   unconfirmed: number;
+  /** What was read was no longer what holds each time, so it was thrown away. */
+  changed: number;
+  /** The application database gave the handoff up for other work each time. */
+  busy: number;
+  /** The groups hold more people than one sending reaches. Nobody was counted or read for. */
+  tooMany?: boolean;
   problem?: string;
   late?: boolean;
   timeout?: boolean;
 }
+
+/** The reasons that are counted by reader. */
+export type UnsentCount = Exclude<keyof Unsent, "tooMany" | "problem" | "late" | "timeout">;
+
+/** A sending with nobody left out yet. */
+export const nothingUnsent = (): Unsent => ({
+  definition: 0,
+  query: 0,
+  drawing: 0,
+  unread: 0,
+  denied: 0,
+  stopped: 0,
+  unconfirmed: 0,
+  changed: 0,
+  busy: 0,
+});
 
 /** Consume the independent sending once, with its audit event in the same transaction. */
 export async function finishSending(
@@ -170,6 +289,8 @@ export async function finishSending(
     .from(subscriptions)
     .where(and(eq(subscriptions.id, subscriptionId), eq(subscriptions.jobId, jobId)))
     .for("update");
+  // The next sending may be queued as soon as this one is recorded.
+  await services.jobs.release(db, jobId);
   const ending = !row
     ? "stopped"
     : row.revision !== sending.revision || (await pauseReason(db, row))
@@ -188,6 +309,7 @@ export async function finishSending(
   const refused = receipts.filter((r) => r.outcome === "failed").length;
   const unknown = receipts.length - delivered - refused;
   const { denied, stopped, unconfirmed, problem, definition, query, drawing, unread } = unsent;
+  const { changed, busy, tooMany = false } = unsent;
   const failed = refused + unread;
   const remedies = [
     definition
@@ -196,38 +318,61 @@ export async function finishSending(
     query ? "A question could not run. Open it in Novi and check its data source." : null,
     drawing ? "A chart could not be drawn. Check the chart in Novi." : null,
   ];
-  const total = Math.max(
-    sending.recipients,
-    receipts.length + denied + stopped + unconfirmed + unread,
-  );
-  const left = total - receipts.length - denied - stopped - unconfirmed - unread;
-  const empty = stopped + unconfirmed === total && !problem;
-  const summary = unsent.late
-    ? missed
-    : total && delivered === total
-      ? "Sent"
-      : `${delivered} of ${total} sent.`;
+  const counted = receipts.length + denied + stopped + unconfirmed + unread + changed + busy;
+  const total = Math.max(sending.recipients, counted);
+  const left = total - counted;
+  const { late, timeout } = unsent;
+  // It ended before the readers were counted, which is not that there were none.
+  const uncounted = !total && (ending !== "finished" || !!problem || !!timeout);
+  const empty = stopped + unconfirmed === total && !problem && !tooMany && !late && !uncounted;
+  const summarize = () => {
+    if (late) return missed;
+    if (tooMany)
+      return `Not sent. This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`;
+    if (uncounted) return "Not sent.";
+    return total && delivered === total ? "Sent" : `${delivered} of ${total} sent.`;
+  };
+  const summary = summarize();
   const ownerResult = [
     summary,
     ...remedies,
+    changed
+      ? "The item or access to it changed while the report was being prepared."
+      : busy
+        ? "Novi was too busy to prepare every copy."
+        : null,
+    // Sending again repeats every copy that went.
+    changed || busy
+      ? delivered || unknown
+        ? "The next report goes at its usual time."
+        : "Choose Send now to try again."
+      : null,
     unknown ? "A message may have arrived without confirmation." : null,
     !delivered && (refused || problem)
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
-    unsent.timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
+    timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
   ]
     .filter(Boolean)
     .join(" ");
   const result = [
     summary,
     ...remedies,
-    empty && !unsent.late ? "Nobody is left to receive this report." : null,
+    empty ? "Nobody is left to receive this report." : null,
     denied ? `${denied} could not open the item.` : null,
     stopped ? `${stopped} stopped receiving.` : null,
     unconfirmed ? `${unconfirmed} have no confirmed destination.` : null,
+    changed
+      ? `${changed} not sent because the item or access to it changed while being prepared.`
+      : null,
+    busy ? `${busy} not sent because Novi’s database was busy.` : null,
     refused ? `${refused} not reached.` : null,
     unknown ? `${unknown} not confirmed. A message may have arrived.` : null,
-    unsent.timeout ? `${left} could not be sent in time.` : null,
+    timeout
+      ? uncounted
+        ? "Sending ran out of time."
+        : `${left} could not be sent in time.`
+      : null,
     problem,
     ending === "changed" ? "Changed while sending." : ending === "stopped" ? "Stopped." : null,
   ]
@@ -243,11 +388,14 @@ export async function finishSending(
       jobId,
       result,
       ending,
-      recipients: total,
+      recipients: tooMany ? null : total,
+      tooMany,
       delivered,
       denied,
       stopped,
       unconfirmed,
+      changed,
+      busy,
       failed,
       definition,
       query,
@@ -260,9 +408,10 @@ export async function finishSending(
   if (!row) return;
   const now = services.clock.now();
   await advance(services, db, row, now);
-  const fault = failed || unknown || problem || unsent.timeout;
+  const fault = failed || unknown || problem || timeout || tooMany;
+  // A sending that ended early, or met only changes and contention, says nothing of the next one.
   const failures =
-    ending !== "finished" || unsent.late
+    ending !== "finished" || late || (!delivered && !fault && (changed || busy))
       ? row.failures
       : delivered || !fault
         ? 0
@@ -299,7 +448,7 @@ export async function dueSubscriptions(services: Services) {
       .from(subscriptions)
       .where(ne(subscriptions.zone, saved.zone))
       .limit(1);
-    if (pending) await transaction(db, (tx) => changeReportZone(services, tx));
+    if (pending) await transaction(db, (tx) => changeReportZone(services, tx, saved.at));
   }
   const abandoned = await db
     .select({ id: sendings.jobId })
@@ -309,26 +458,22 @@ export async function dueSubscriptions(services: Services) {
   for (const { id } of abandoned)
     await transaction(db, (tx) =>
       finishSending(services, tx, id, {
-        denied: 0,
-        query: 0,
-        drawing: 0,
-        definition: 0,
-        unread: 0,
-        stopped: 0,
-        unconfirmed: 0,
+        ...nothingUnsent(),
         problem: "Sending stopped before it finished. Try again.",
       }),
     );
-  const now = services.clock.now();
-  const due = lte(subscriptions.nextAt, now);
-  const rows = await db.select({ id: subscriptions.id }).from(subscriptions).where(due);
+  const rows = await db
+    .select({ id: subscriptions.id })
+    .from(subscriptions)
+    .where(lte(subscriptions.nextAt, services.clock.now()));
   for (const { id } of rows)
     await transaction(db, async (tx) => {
       const [row] = await tx
         .select()
         .from(subscriptions)
-        .where(and(eq(subscriptions.id, id), due))
+        .where(eq(subscriptions.id, id))
         .for("update", { skipLocked: true });
-      if (row) await advance(services, tx, row, now);
+      // The clock again, under the lock: what held the row may have moved it meanwhile.
+      if (row) await advance(services, tx, row, services.clock.now());
     });
 }

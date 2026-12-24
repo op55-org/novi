@@ -98,6 +98,12 @@ export interface JobQueue {
     executor: Executor,
     dedupeKey: string,
   ): Promise<{ id: string; status: "queued" | "running" } | null>;
+  /**
+   * Frees a job's key before the job ends, in the transaction where its run
+   * records that its work is over: the same key may be queued again as soon
+   * as that is committed, and not only once the queue has marked the job done.
+   */
+  release(executor: Executor, id: string): Promise<void>;
   /** Says what runs jobs of a kind, and how long a run may take. */
   register(kind: string, handler: JobHandler, options?: RegisterOptions): void;
   /** Adds work the runner does every `everyMs` (typically enqueueing jobs). */
@@ -491,6 +497,9 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
         );
       if (!row || (row.status !== "queued" && row.status !== "running")) return null;
       return { id: row.id, status: row.status };
+    },
+    async release(executor, id) {
+      await executor.update(jobs).set({ dedupeKey: null }).where(eq(jobs.id, id));
     },
     register(kind, handler, options = {}) {
       if (handlers.has(kind)) throw new Error(`Jobs of kind "${kind}" already have a handler.`);

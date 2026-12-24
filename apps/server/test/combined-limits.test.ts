@@ -89,6 +89,41 @@ describe("the cap on the values a question's inputs hand over", () => {
   }, 120_000);
   afterAll(() => world?.stop());
 
+  it("charges only projected values when a join has no key", async () => {
+    // Seven rows of two values and six rows of one fit exactly.
+    const query = (extra: boolean): StructuredQuery => ({
+      ...world.table("shop", "orders"),
+      stages: [
+        {
+          joins: [
+            {
+              strategy: "inner",
+              alias: "c",
+              source: world.joined("copy", "customers"),
+              on: { type: "literal", value: true },
+            },
+          ],
+          fields: [
+            col("status"),
+            col("total"),
+            col("country", { join: "c" }),
+            ...(extra ? [col("name", { join: "c" })] : []),
+          ],
+        },
+      ],
+    });
+    const result = await runResult(world.clients.builder, runRoutes.adHoc, {
+      body: { query: query(false) },
+    });
+    expect(result.rowCount).toBe(42);
+    expect(result.columns).toHaveLength(3);
+    const error = await runError(world.clients.builder, runRoutes.adHoc, {
+      body: { query: query(true) },
+    });
+    expect(error.code).toBe("query-too-large");
+    expect(error.details?.limit).toBe(20);
+  });
+
   it("refuses inputs that pass it together, naming each with its size", async () => {
     const error = await runError(world.clients.builder, runRoutes.adHoc, {
       body: { query: withAccounts(world) },

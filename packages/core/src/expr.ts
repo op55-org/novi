@@ -72,8 +72,11 @@ export interface CallExpr {
 
 export type Expr = ColumnExpr | CustomExpr | LiteralExpr | AttributeExpr | CallExpr;
 
+/** The longest identifier a later expression may refer to. */
+export const MAX_IDENTIFIER_LENGTH = 255;
+
 /** Column and alias names as databases hold them: anything, within reason. */
-export const identifierSchema = z.string().min(1).max(255);
+export const identifierSchema = z.string().min(1).max(MAX_IDENTIFIER_LENGTH);
 
 /**
  * Names Novi makes: of joins, custom columns, groupings, and aggregations.

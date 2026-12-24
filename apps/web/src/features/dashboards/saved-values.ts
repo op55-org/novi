@@ -1,5 +1,5 @@
 import { type Parameter, type ParameterValues, type Query, runRoutes } from "@novi/core";
-import { sameExpr } from "@novi/query";
+import { listsTargets, sameExpr } from "@novi/query";
 import { call } from "../../api/index.ts";
 import { fieldValuesSource, type ValuesSource } from "../filters/index.ts";
 import type { DashboardDraft, QuestionCard } from "./document.ts";
@@ -41,8 +41,9 @@ function asSaved(parameter: Parameter, edit: Editing): boolean {
 
 /**
  * The filter bar, editor and subscriptions use the same choices. A fixed
- * list is already complete. Only a draft asking a different question of
- * the data needs the first wired field under the editor's own access.
+ * list is already complete, and a comparison that is typed (`listsTargets`)
+ * asks for none. Only a draft asking a different question of the data needs
+ * the first wired field under the editor's own access.
  */
 export function filterValuesSource(
   dashboardId: string,
@@ -52,13 +53,14 @@ export function filterValuesSource(
 ): ValuesSource | null {
   if (!parameter.values) return null;
   if (parameter.values.source === "list") return parameter.values;
+  if (!listsTargets(parameter)) return null;
   if (edit && !asSaved(parameter, edit)) {
     for (const card of edit.cards) {
       const entry = edit.questions.get(card.questionId);
       if (!entry?.metadata) continue;
       for (const wire of card.wiring) {
         if (wire.parameterId !== parameter.id) continue;
-        const choice = targetsFor(entry.question, entry.metadata, parameter.type).find((each) =>
+        const choice = targetsFor(entry.question, entry.metadata, parameter).find((each) =>
           sameTarget(each.target, wire.target),
         );
         const field = choice?.field ? entry.metadata.field(choice.field) : undefined;

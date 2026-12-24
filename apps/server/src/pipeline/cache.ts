@@ -74,12 +74,16 @@ export interface CacheKeyParts {
   purpose?: "combining" | undefined;
 }
 
+// Change when the same statement and inputs would be collected or validated
+// differently. A stale answer can survive an upgrade in the shared store.
+const RESULT_SEMANTICS = "2";
+
 /** The key for these parts: a digest, so entries hold no statement text or values as keys. */
 export function cacheKey(parts: CacheKeyParts): string {
   const json = JSON.stringify(parts, (_key, value: unknown) =>
     typeof value === "bigint" ? `${value}n` : value,
   );
-  return createHash("sha256").update(json).digest("hex");
+  return createHash("sha256").update(RESULT_SEMANTICS).update(json).digest("hex");
 }
 
 /** A result as cached: the collected rows, how long the data source took, and when. */

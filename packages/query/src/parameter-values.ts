@@ -1,4 +1,5 @@
 import {
+  col,
   PARAMETER_COMPARISONS,
   type PARAMETER_OPERATORS,
   type Parameter,
@@ -12,7 +13,7 @@ import {
   readParameterValue,
 } from "@novi/core";
 import { valueWords } from "./parameter-words.ts";
-import { hasValue } from "./parameters.ts";
+import { filterOptions, hasValue, parameterFilter } from "./parameters.ts";
 import { numberLiteral } from "./types.ts";
 
 /** A value a person can type or choose as a single item. */
@@ -37,15 +38,12 @@ export function parameterComparisons(type: ParameterType): Comparison[] {
  */
 export function parameterValuesFor(parameter: Parameter) {
   const { type } = parameter;
-  const count = parameterCount(parameter);
+  const { list: listed, several } = filterOptions(parameter);
   const limit = parameterLimit(parameter);
-  const pair = count === "ends";
+  const pair = parameterCount(parameter) === "ends";
   const many = limit > 2;
-  const listed = parameter.values?.source === "list" ? parameter.values.options : undefined;
   const control =
-    listed || many || type === "text" || (type === "number" && count === "several")
-      ? "values"
-      : type;
+    listed || many || type === "text" || (type === "number" && several) ? "values" : type;
 
   const read = (raw: unknown) => readParameterValue(parameter, raw);
 
@@ -95,7 +93,7 @@ export function parameterValuesFor(parameter: Parameter) {
     pair,
     many,
     /** Whether its comparison takes several values, where the filter allows them. */
-    several: count === "several",
+    several,
     /**
      * The fixed choices it can apply, for a control to offer. One stored
      * that it cannot (blank text, a word where a number goes) is left out:
@@ -123,7 +121,19 @@ export function parameterValuesFor(parameter: Parameter) {
 
 /** A default from a different list stays visible until cleared or replaced. */
 export function outsideList(parameter: Parameter, value: ParameterValue | undefined): boolean {
-  if (parameter.values?.source !== "list" || !hasValue(value)) return false;
+  if (!hasValue(value)) return false;
   const input = parameterValuesFor(parameter);
   return input.outside(input.choices(value));
+}
+
+/**
+ * Whether whoever opened a public link may ask a published filter for a
+ * value: one its comparison can use and, where the publisher fixed a list,
+ * one the list holds, whatever the comparison. The server refuses any other;
+ * the page asks this too, so a value kept from an earlier publication is let
+ * go before it is sent.
+ */
+export function visitorMayAsk(parameter: Parameter, value: ParameterValue): boolean {
+  const filter = parameterFilter(parameter, col("value"), value);
+  return !(filter && "error" in filter) && !outsideList(parameter, value);
 }

@@ -359,6 +359,45 @@ describe("a sync after the first", () => {
     },
   );
 
+  it.each([false, true])(
+    "rejects a key widened during the pull before publishing either attempt (owner %s)",
+    async (owner) => {
+      feed.pageSize = 1;
+      feed.declare(TEAMS);
+      feed.declare(
+        {
+          ...PEOPLE,
+          openColumns: true,
+          relations: [{ column: "team_id", table: "teams", references: "id", owner }],
+        },
+        "full",
+      );
+      feed.put("teams", { id: 1, name: "One" });
+      feed.put("people", { id: 1, team_id: 1 }, { id: 2, team_id: 2 });
+      await pass();
+      const before = published;
+      const read = () => query("SELECT id, team_id, team_name FROM people ORDER BY id");
+      const rows = owner
+        ? [[1n, 1n, "One"]]
+        : [
+            [1n, 1n, "One"],
+            [2n, 2n, null],
+          ];
+      expect(await read()).toEqual(rows);
+      feed.put("people", { id: 2, team_id: 2.5 });
+      for (let attempt = 0; attempt < 2; attempt++) {
+        feed.pulls.clear();
+        await expect(pass()).rejects.toThrow(/people.*team_id.*DOUBLE.*teams.*id.*BIGINT/);
+        // Each attempt starts from the published generation. A failed
+        // working file must not supply the widened declaration on retry.
+        rmSync(workingFile(), { force: true });
+        expect(feed.pulls.get("people")).toBeGreaterThan(0);
+        expect(generation).toBe(1);
+        expect(published).toBe(before);
+        expect(await read()).toEqual(rows);
+      }
+    },
+  );
   it("removes rows whose keys a sweep no longer lists, and rows whose owner is gone", async () => {
     feed.declare({ ...TEAMS, name: "items" }, "sweep");
     feed.declare({
