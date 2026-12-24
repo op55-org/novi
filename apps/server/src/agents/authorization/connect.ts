@@ -35,8 +35,9 @@ import { type AskedToConnect, decodedQuery, readRequest, sendTo, withAnswer } fr
  * question is answered with a ticket: the request itself and what the page
  * showed of it, sealed, for this person, in this session, for half an hour.
  * The answer reads the request again, whole: the app may have been removed,
- * its way in turned off, or its document changed while the person looked at
- * the page, and what they allow is what they were shown or nothing.
+ * its way in turned off, its document changed, or what apps may be given
+ * here widened or narrowed while the person looked at the page, and what
+ * they allow is what they were shown or nothing.
  */
 
 /** How long a question may be looked at before it is answered. */
@@ -155,7 +156,9 @@ export function registerConnect(router: Router, services: Services): void {
     if (
       "refused" in found ||
       found.asked.app.name !== ticket.name ||
-      found.asked.redirectUri !== ticket.redirectUri
+      found.asked.redirectUri !== ticket.redirectUri ||
+      // In their one order, both. More to choose from is another question as much as less is.
+      found.asked.scopes.join(" ") !== ticket.scopes.join(" ")
     ) {
       throw outOfDate();
     }

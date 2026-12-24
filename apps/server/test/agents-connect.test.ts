@@ -495,6 +495,38 @@ describe("the person's answer", () => {
   });
 });
 
+describe("an answer to a page whose offer changed", () => {
+  it("is refused, whether apps may be given more since or less, until the page is read again", async () => {
+    const clientId = await registerApp(server);
+    const { query } = requestOf(clientId);
+    for (const [shown, since] of [
+      ["metadata", "rows"],
+      ["rows", "metadata"],
+    ] as const) {
+      await changeAgentSettings(admin, { results: shown });
+      const { ticket } = await askedOf(server, admin, query);
+      await changeAgentSettings(admin, { results: since });
+      for (const allowed of [
+        // Offered on one of the two pages alone; on both; and nothing.
+        allowing(admin, { scopes: ["data:read"] }),
+        allowing(admin, { scopes: ["drafts:write"] }),
+        null,
+      ]) {
+        const body = { ticket, allow: allowed };
+        const error = await admin.fails(connectRoutes.answer, { body }, "conflict");
+        expect(error.message).toMatch(/Reload it/);
+      }
+    }
+    const codes = eq(agentCodes.clientId, clientId);
+    expect(await server.services.db.$count(agentCodes, codes)).toBe(0);
+    const { ticket, scopes } = await askedOf(server, admin, query);
+    expect(scopes).not.toContain("data:read");
+    const back = await allow(admin, ticket, { scopes: ["drafts:write"] });
+    expect(back.searchParams.has("code")).toBe(true);
+    await changeAgentSettings(admin, { results: "rows" });
+  });
+});
+
 describe("a code", () => {
   it("is traded for a token that is kept as hashes, with what the person chose", async () => {
     const clientId = await registerApp(server, { client_name: "Claude" });

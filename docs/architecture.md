@@ -6560,8 +6560,10 @@ person may do (`access/agent-scopes.ts`).
 - The answer names a ticket: the request and what was shown of it, sealed
   for that person and session, for 30 minutes. The answer reads the request
   again: an app that was removed or renamed, or whose document no longer
-  names the address, is not allowed by a page that showed otherwise. A
-  question is allowed once.
+  names the address, is not allowed by a page that showed otherwise, and
+  neither is anything once the scopes that may be offered are more, or
+  fewer, than the page offered: the person reloads it. A question is allowed
+  once.
 - Allowing asks the person to show it is them, as making a token does.
   Declining keeps nothing and tells the app (`access_denied`).
 - Every answer names Novi (`iss`) and the app's `state`, so an app that
