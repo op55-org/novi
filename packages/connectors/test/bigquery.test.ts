@@ -666,6 +666,8 @@ describe("a statement", () => {
       "SELECT 1 |> EXPORT DATA OPTIONS (uri = 'gs://b/*')",
       "SELECT 'open",
       'SELECT """open""',
+      // Two statements, though as strings of one quote the text would hold one.
+      "SELECT '''a'b'''; DROP TABLE t --'",
     ];
     for (const text of refused) {
       const error = await failure(read(connection, text));
@@ -675,6 +677,7 @@ describe("a statement", () => {
     const taken = [
       "SELECT 'a; DROP TABLE t'",
       'SELECT """a "quoted"; DROP TABLE t"""',
+      "SELECT '''it's; DROP TABLE t'''",
       "# a comment; DELETE\nSELECT 1",
       "(SELECT 1) UNION ALL (SELECT 2)",
       "WITH a AS (SELECT 1) SELECT * FROM a",
