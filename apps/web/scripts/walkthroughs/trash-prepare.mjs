@@ -74,7 +74,10 @@ async function main() {
     admin("POST", `${kind}/${thing.id}/trash`, { revision: thing.revision });
 
   const shown = await question(`Returns ${run}`, ROOT);
-  const board = await admin("POST", "dashboards", { name: `Team board ${run}`, collectionId: ROOT });
+  const board = await admin("POST", "dashboards", {
+    name: `Team board ${run}`,
+    collectionId: ROOT,
+  });
   await admin("PUT", `dashboards/${board.id}`, {
     revision: board.revision,
     name: board.name,

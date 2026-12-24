@@ -110,7 +110,8 @@ export function registerJobs(services: Services): void {
     "empty-trash",
     async (_payload, run) => {
       const { deleted, held } = await emptyTrash(services, { signal: run.signal });
-      if (deleted > 0 || held > 0) services.logger.info("The trash was emptied.", { deleted, held });
+      if (deleted > 0 || held > 0)
+        services.logger.info("The trash was emptied.", { deleted, held });
     },
     { timeoutMs: 30 * 60_000 },
   );

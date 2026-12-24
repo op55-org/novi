@@ -72,11 +72,14 @@ export async function emptyTrash(
           // One thing that cannot be deleted keeps nothing behind it from going; a database that
           // answers nothing ends the sweep.
           if (++failed > FAILURES) throw error;
-          services.logger.warn("Something in the trash could not be deleted; the next sweep tries.", {
-            kind: each.kind,
-            id: each.id,
-            error,
-          });
+          services.logger.warn(
+            "Something in the trash could not be deleted; the next sweep tries.",
+            {
+              kind: each.kind,
+              id: each.id,
+              error,
+            },
+          );
         }
       }
       const last = batch.at(-1);

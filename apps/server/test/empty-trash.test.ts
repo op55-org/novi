@@ -158,10 +158,10 @@ describe("the trash emptying itself", () => {
     await binned("question", shown, 8);
     expect(await emptyTrash(world.server.services)).toEqual({ deleted: 1, held: 0 });
 
-    const { events } = await world.admin.ok(activityRoutes.list, { query: { limit: 10 } });
-    const event = events.find((each) => each.action === "question.delete");
+    const { events } = await world.admin.ok(activityRoutes.list, { query: { limit: 100 } });
+    const event = events.find((each) => each.entity?.id === shown && each.actor === null);
     expect(event).toMatchObject({
-      actor: null,
+      action: "question.delete",
       entity: { id: shown, name: "Shown on a board" },
     });
     const { entries } = await world.analyst.ok(historyRoutes.list, {
@@ -222,7 +222,10 @@ describe("the trash emptying itself", () => {
       const { id } = await world.analyst.ok(collectionRoutes.create, {
         body: { name: `Holds two ${days}`, parentId: world.ids.shared },
       });
-      inside.push(await question("One", world.orders(), id), await question("Two", world.orders(), id));
+      inside.push(
+        await question("One", world.orders(), id),
+        await question("Two", world.orders(), id),
+      );
       holders.push(await binned("collection", id, days));
     }
     const { services } = world.server;
@@ -293,7 +296,9 @@ describe.each(CLUSTER_DATABASES)("two servers emptying the trash at once on %s",
     cluster = null;
   });
 
-  it("delete each thing once, with one event, and none that is newer", { timeout: 90_000 }, async () => {
+  it("delete each thing once, with one event, and none that is newer", {
+    timeout: 90_000,
+  }, async () => {
     cluster = await startCluster({ servers: 2, statementLimit: 1, database: kind });
     const on = cluster;
     const admin = on.client(0, "admin");

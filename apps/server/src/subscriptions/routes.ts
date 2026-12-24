@@ -249,7 +249,10 @@ export function registerSubscriptions(router: Router, services: Services) {
       const ownerId = before?.ownerId ?? subject.userId;
       // The item stays while the subscription is written; one gone is refused by the check below.
       const { kind, id: itemId } = spec.item;
-      await holdContent(tx, kind === "question" ? { questions: [itemId] } : { dashboards: [itemId] });
+      await holdContent(
+        tx,
+        kind === "question" ? { questions: [itemId] } : { dashboards: [itemId] },
+      );
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const zone = (await readInstanceSettings(tx)).reportTimeZone;

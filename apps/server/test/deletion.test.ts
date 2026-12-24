@@ -350,37 +350,40 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
   });
 
-  it.skipIf(skipped)("a token's limit never widens: narrowed, or revoked with the last", async () => {
-    const make = async (name: string) =>
-      (
-        await world.analyst.ok(collectionRoutes.create, {
-          body: { name, parentId: world.ids.shared },
-        })
-      ).id;
-    const [first, second] = [await make("First"), await make("Second")];
-    const token = await makeToken(world.analyst, ["content:read"], {
-      name: "Two places",
-      collectionIds: [first, second],
-    });
-    const limits = async () =>
-      (await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).map(
-        (row) => row.collectionIds,
-      );
-    for (const id of [first, second]) await trash(world.server, world.analyst, "collection", id);
-    expect((await previewOf(world.analyst, "collection", first)).tokens).toBe(0);
-    await deleteForGood(world.analyst, "collection", first);
-    expect(await limits()).toEqual([[second]]);
-    expect((await deleteForGood(world.analyst, "collection", second)).tokens).toBe(1);
-    expect(await limits()).toEqual([]);
-    const events = await db
-      .select({ details: auditEvents.details, entityId: auditEvents.entityId })
-      .from(auditEvents)
-      .where(eq(auditEvents.action, "token.revoke"));
-    expect(events).toContainEqual({
-      entityId: token.id,
-      details: { owner: analystId, name: "Two places" },
-    });
-  });
+  it.skipIf(skipped)(
+    "a token's limit never widens: narrowed, or revoked with the last",
+    async () => {
+      const make = async (name: string) =>
+        (
+          await world.analyst.ok(collectionRoutes.create, {
+            body: { name, parentId: world.ids.shared },
+          })
+        ).id;
+      const [first, second] = [await make("First"), await make("Second")];
+      const token = await makeToken(world.analyst, ["content:read"], {
+        name: "Two places",
+        collectionIds: [first, second],
+      });
+      const limits = async () =>
+        (await db.select().from(accessTokens).where(eq(accessTokens.id, token.id))).map(
+          (row) => row.collectionIds,
+        );
+      for (const id of [first, second]) await trash(world.server, world.analyst, "collection", id);
+      expect((await previewOf(world.analyst, "collection", first)).tokens).toBe(0);
+      await deleteForGood(world.analyst, "collection", first);
+      expect(await limits()).toEqual([[second]]);
+      expect((await deleteForGood(world.analyst, "collection", second)).tokens).toBe(1);
+      expect(await limits()).toEqual([]);
+      const events = await db
+        .select({ details: auditEvents.details, entityId: auditEvents.entityId })
+        .from(auditEvents)
+        .where(eq(auditEvents.action, "token.revoke"));
+      expect(events).toContainEqual({
+        entityId: token.id,
+        details: { owner: analystId, name: "Two places" },
+      });
+    },
+  );
 
   it.skipIf(skipped)("what holds a deletion is named, and nothing is done", async () => {
     const base = await question(`Needed ${newId()}`, world.ids.shared);
@@ -499,13 +502,13 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       await db.execute(sql`drop function refuse_event()`);
     }
     expect(await db.select().from(questions).where(eq(questions.id, held))).toHaveLength(1);
-    expect(
-      await db.select().from(subscriptions).where(eq(subscriptions.id, viewer)),
-    ).toHaveLength(1);
+    expect(await db.select().from(subscriptions).where(eq(subscriptions.id, viewer))).toHaveLength(
+      1,
+    );
     // The same confirmation still says what would go.
-    expect(
-      (await confirmDeletion(world.analyst, "collection", collection.id, shown)).status,
-    ).toBe(200);
+    expect((await confirmDeletion(world.analyst, "collection", collection.id, shown)).status).toBe(
+      200,
+    );
   });
 
   it.skipIf(skipped)("Activity has who, when, what kind, and each name as it was", async () => {
@@ -515,39 +518,41 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     const inside = await question("Revenue then", collection.id);
     await trash(world.server, world.analyst, "collection", collection.id);
     await deleteForGood(world.analyst, "collection", collection.id);
-    const { events } = await world.admin.ok(activityRoutes.list, { query: { limit: 20 } });
-    const of = (id: string, action: string) =>
-      events.find((event) => event.entity?.id === id && event.action === action);
-    expect(of(collection.id, "collection.delete")).toMatchObject({
+    const of = async (id: string, kind: "collection.delete" | "question.delete") => {
+      const { events } = await world.admin.ok(activityRoutes.list, { query: { kind, limit: 100 } });
+      return events.find((event) => event.entity?.id === id);
+    };
+    expect(await of(collection.id, "collection.delete")).toMatchObject({
       actor: { id: analystId, name: "Ana Analyst" },
       entity: { name: "Last quarter" },
       details: { name: "Last quarter" },
     });
-    expect(of(inside, "question.delete")).toMatchObject({
+    const within = await of(inside, "question.delete");
+    expect(within).toMatchObject({
       entity: { name: "Revenue then" },
       details: { name: "Revenue then", with: "Last quarter" },
     });
     // Nothing of the question but its name.
-    expect(Object.keys(of(inside, "question.delete")?.details ?? {}).sort()).toEqual([
-      "name",
-      "with",
-    ]);
+    expect(Object.keys(within?.details ?? {}).sort()).toEqual(["name", "with"]);
   });
 
-  it.skipIf(skipped)("a draft for a collection that went is saved in its person's own", async () => {
-    const collection = await world.analyst.ok(collectionRoutes.create, {
-      body: { name: "Drafted into", parentId: world.ids.shared },
-    });
-    const id = await draft(db, {
-      userId: analystId,
-      now: world.server.clock.now(),
-      into: collection.id,
-    });
-    await trash(world.server, world.analyst, "collection", collection.id);
-    await deleteForGood(world.analyst, "collection", collection.id);
-    const [left] = await db.select().from(drafts).where(eq(drafts.id, id));
-    expect(left?.collectionId).toBeNull();
-  });
+  it.skipIf(skipped)(
+    "a draft for a collection that went is saved in its person's own",
+    async () => {
+      const collection = await world.analyst.ok(collectionRoutes.create, {
+        body: { name: "Drafted into", parentId: world.ids.shared },
+      });
+      const id = await draft(db, {
+        userId: analystId,
+        now: world.server.clock.now(),
+        into: collection.id,
+      });
+      await trash(world.server, world.analyst, "collection", collection.id);
+      await deleteForGood(world.analyst, "collection", collection.id);
+      const [left] = await db.select().from(drafts).where(eq(drafts.id, id));
+      expect(left?.collectionId).toBeNull();
+    },
+  );
 });
 
 describe("each place an id can be", () => {

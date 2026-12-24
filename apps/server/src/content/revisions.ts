@@ -274,7 +274,15 @@ export async function takeCardsOff(
       await queueHistoryPrune(services, tx, "dashboard", id, revision);
     } else {
       // Without a snapshot before it, it is made whole.
-      await insert(services, tx, "dashboard", id, revision, await dashboardSnapshot(tx, id), userId);
+      await insert(
+        services,
+        tx,
+        "dashboard",
+        id,
+        revision,
+        await dashboardSnapshot(tx, id),
+        userId,
+      );
     }
   }
   return removed;

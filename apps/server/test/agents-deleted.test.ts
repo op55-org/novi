@@ -118,8 +118,8 @@ describe("a token limited to a collection deleted for good", () => {
     await question("Kept question", stays);
     const { client, id } = await agent([goes, stays]);
     expect(await found(client)).toEqual([
-      "Gone question",
       "Goes away",
+      "Gone question",
       "Kept question",
       "Stays put",
     ]);
@@ -129,11 +129,13 @@ describe("a token limited to a collection deleted for good", () => {
       refused: "not-found",
     });
     // What its person may see besides was never this token's, and is not now.
-    expect(
-      await ask(client, "read_question", { questionId: world.ids.ordersQuestion }),
-    ).toEqual({ refused: "not-found" });
+    expect(await ask(client, "read_question", { questionId: world.ids.ordersQuestion })).toEqual({
+      refused: "not-found",
+    });
     const { tokens } = await world.analyst.ok(tokenRoutes.list, {});
-    expect(tokens.find((token) => token.id === id)?.collectionIds).toEqual([stays]);
+    expect(tokens.find((token) => token.id === id)?.collections).toEqual([
+      { id: stays, name: "Stays put" },
+    ]);
   });
 
   it("ends with the collection above the one it is limited to", async () => {
@@ -191,7 +193,11 @@ describe("a token with no limit", () => {
       expect({ name, ...(await ask(client, name, args)) }).toEqual({ name, refused: "not-found" });
     }
     // An older version of what stays keeps its shape, and no name of what it showed.
-    const version = await ask(client, "read_version", { kind: "dashboard", id: keeps, revision: 3 });
+    const version = await ask(client, "read_version", {
+      kind: "dashboard",
+      id: keeps,
+      revision: 3,
+    });
     expect(JSON.stringify(version)).not.toMatch(/Vanishing/);
   });
 });

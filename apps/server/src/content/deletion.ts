@@ -471,9 +471,7 @@ export async function carryOut(
     .set({ collectionId: null })
     .where(inIds(drafts.collectionId, plan.collections));
   await takeCollectionsFromTokens(services, tx, actor, plan.collections);
-  await tx
-    .delete(recentViews)
-    .where(inIds(recentViews.entityId, [...items, ...plan.collections]));
+  await tx.delete(recentViews).where(inIds(recentViews.entityId, [...items, ...plan.collections]));
   await tx.delete(revisions).where(historyOf(plan));
   await tx.execute(sql`
     delete from jobs where kind = ${HISTORY_JOB} and status <> 'running'
@@ -527,8 +525,8 @@ async function deletionEvents(
       const base = { action, entityType, entityId: id };
       if (id === how.within?.id) itself = { ...base, details: { name } };
       else {
-        const within = how.within === null ? {} : { with: how.within.name };
-        events.push({ ...base, details: { name, ...within } });
+        const details = how.within === null ? { name } : { name, with: how.within.name };
+        events.push({ ...base, details });
       }
     }
   }

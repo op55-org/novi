@@ -1218,9 +1218,7 @@ export const queryExecutions = pgTable(
     index("query_executions_dashboard_idx")
       .on(t.dashboardId)
       .where(sql`${t.dashboardId} is not null`),
-    index("query_executions_link_idx")
-      .on(t.publicLinkId)
-      .where(sql`${t.publicLinkId} is not null`),
+    index("query_executions_link_idx").on(t.publicLinkId).where(sql`${t.publicLinkId} is not null`),
   ],
 );
 

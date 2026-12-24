@@ -924,7 +924,9 @@ export class FakeBrowserNovi {
       return this.previewMove(who, preview[1], preview[2], query?.get("to") ?? "");
     }
     const deletion =
-      /^\/api\/v1\/(collections|questions|dashboards)\/([^/]+)\/(delete-preview|delete)$/.exec(path);
+      /^\/api\/v1\/(collections|questions|dashboards)\/([^/]+)\/(delete-preview|delete)$/.exec(
+        path,
+      );
     if (deletion?.[1] && deletion[2]) {
       return this.onDeletion(who, deletion[1], deletion[2], deletion[3] === "delete" ? body : null);
     }

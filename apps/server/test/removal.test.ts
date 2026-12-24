@@ -397,9 +397,9 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     expect(await db.select().from(collections).where(eq(collections.id, gone.own))).toEqual([]);
     // What ran as them has ended; what others send went on without them.
     expect(await db.select().from(publicLinks).where(eq(publicLinks.id, gone.link.id))).toEqual([]);
-    expect(
-      await db.select().from(subscriptions).where(eq(subscriptions.id, gone.theirs)),
-    ).toEqual([]);
+    expect(await db.select().from(subscriptions).where(eq(subscriptions.id, gone.theirs))).toEqual(
+      [],
+    );
     const [sent] = await db
       .select()
       .from(subscriptions)
@@ -470,9 +470,8 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       }
       const placedAt = await revisionOf(world.server, "question", gone.top);
       expect(
-        (
-          await confirmRemoval(world.admin, gone.id, shown, { do: "move", collectionId: home })
-        ).status,
+        (await confirmRemoval(world.admin, gone.id, shown, { do: "move", collectionId: home }))
+          .status,
       ).toBe(200);
 
       const removal = await expectForgotten(gone);

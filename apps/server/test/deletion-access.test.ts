@@ -147,8 +147,8 @@ const things = {
     });
     return binned("collection", outer);
   },
-  "a question from the viewer's own collection": async () =>
-    binned("question", await question(world.ids.viewerPersonal, world.viewer), world.viewer),
+  "a dashboard from the viewer's own collection": async () =>
+    binned("dashboard", await dashboard(world.ids.viewerPersonal, world.viewer), world.viewer),
   "the viewer's personal collection": async () => ({
     kind: "collection" as const,
     id: world.ids.viewerPersonal,
@@ -189,9 +189,9 @@ const rows: [Who, keyof typeof things, number][] = [
   ["admin", "a dashboard's own question, taken off it", 400],
   ["partial", "a collection in the trash holding one they may not change", NOT_ALLOWED],
   ["admin", "a collection in the trash holding one they may not change", YES],
-  ["viewer", "a question from the viewer's own collection", YES],
-  ["analyst", "a question from the viewer's own collection", NOT_THERE],
-  ["admin", "a question from the viewer's own collection", YES],
+  ["viewer", "a dashboard from the viewer's own collection", YES],
+  ["analyst", "a dashboard from the viewer's own collection", NOT_THERE],
+  ["admin", "a dashboard from the viewer's own collection", YES],
   ["viewer", "the viewer's personal collection", NOT_ALLOWED],
   ["analyst", "the viewer's personal collection", NOT_THERE],
   ["admin", "the viewer's personal collection", NOT_ALLOWED],

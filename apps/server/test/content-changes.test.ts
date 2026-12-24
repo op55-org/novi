@@ -17,6 +17,7 @@ import { and, asc, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { revisions } from "../src/db/schema.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { askPreview, confirmDeletion } from "./support/deletions.ts";
 import { openGatedDatabase } from "./support/gate.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -609,9 +610,14 @@ describe("what each person may do", () => {
             });
       }
       if (action === "edit") return null;
+      if (action === "delete") {
+        const asked = await askPreview(client, on.kind, on.id);
+        const seal = asked.status === 200 ? (asked.body as { seal: string }).seal : "not shown one";
+        return confirmDeletion(client, on.kind, on.id, { revision, seal });
+      }
       return change(world, client, on.kind, action, on.id, on.parent);
     };
-    for (const action of ["rename", "move", "trash", "restore"] as const) {
+    for (const action of ["rename", "move", "trash", "restore", "delete"] as const) {
       const answer = await attempt(action, await make());
       expect({ action, done: answer?.status === 200 }).toEqual({ action, done: may[action] });
     }
