@@ -1,6 +1,7 @@
 import { type ChartConfig, heatmap } from "herceg";
 import { summedRows } from "../../charts/amounts.ts";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
+import { type RampScale, rampControl, readRamp } from "../../charts/ramp.ts";
 import {
   family,
   isAdditive,
@@ -26,12 +27,7 @@ export interface HeatmapSettings extends CommonSettings {
   x: string | null;
   y: string | null;
   color: string | null;
-  /**
-   * How values are placed along the color ramp: evenly, or by their
-   * logarithm, for values spanning several orders. Never logarithmic
-   * unless chosen, and only where every value is above zero.
-   */
-  colorScale: "linear" | "log";
+  colorScale: RampScale;
   xTitle: string;
   yTitle: string;
 }
@@ -73,17 +69,7 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
       },
       {
         title: "Display",
-        controls: [
-          {
-            kind: "choice",
-            key: "colorScale",
-            label: "Color scale",
-            options: [
-              { value: "linear", label: "Linear" },
-              { value: "log", label: "Logarithmic" },
-            ],
-          },
-        ],
+        controls: [rampControl()],
       },
       {
         title: "Axes",
@@ -109,23 +95,13 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const x = reader.column("x", isDimension, (free) => ranked.find(free)?.name ?? null);
     const y = reader.column("y", isDimension, (free) => ranked.find(free)?.name ?? null);
     const color = reader.column("color", isMeasure, () => columns.find(isMeasure)?.name ?? null);
-    // A cell's value is a row's or a sum of rows': above zero where every row's is.
-    let colorScale = reader.choice("colorScale", ["linear", "log"] as const, "linear");
-    const lowest = color === null ? undefined : statsOf(stats, color).min;
-    if (colorScale === "log" && !(typeof lowest === "number" && lowest > 0)) {
-      reader.issues.push({
-        key: "colorScale",
-        message: "Logarithmic colors need values above zero; the colors are linear.",
-      });
-      colorScale = "linear";
-    }
     return {
       settings: {
         ...common,
         x,
         y,
         color,
-        colorScale,
+        colorScale: readRamp(reader, stats, color),
         xTitle: reader.text("xTitle", columnTitle(columns, common.columns, x)),
         yTitle: reader.text("yTitle", columnTitle(columns, common.columns, y)),
       },
