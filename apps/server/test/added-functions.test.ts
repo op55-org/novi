@@ -115,9 +115,7 @@ describe("a row policy written with an added function", () => {
     const { admin } = world.clients;
     const params = { id: world.ids.source };
     const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
-    expect(await counted("ordersOnly")).toEqual([
-      { n: count("SELECT count(*) AS n FROM orders") },
-    ]);
+    expect(await counted("ordersOnly")).toEqual([{ n: count("SELECT count(*) AS n FROM orders") }]);
     // The one grant on a table that has no policy: the group's that sees orders alone.
     const limited = grants.filter((each) => each.scope.kind === "table" && !each.rowPolicy);
     expect(limited).toHaveLength(1);

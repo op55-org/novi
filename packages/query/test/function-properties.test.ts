@@ -93,10 +93,7 @@ describe("what a function declares of itself", () => {
     const [plain] = describedWith(stage, aggregate("added"));
     expect(plain).toMatchObject({ semanticType: null });
     expect(plain?.additive).not.toBe(true);
-    const [said] = describedWith(
-      stage,
-      aggregate("added", { additive: true, keepsMeaning: true }),
-    );
+    const [said] = describedWith(stage, aggregate("added", { additive: true, keepsMeaning: true }));
     expect(said).toMatchObject({ semanticType: "currency", additive: true });
   });
 
@@ -125,9 +122,7 @@ describe("what a function declares of itself", () => {
       ],
     };
     const rows = (says: Partial<FunctionDef>): StructuredQuery | undefined => {
-      const functions = registryWith(
-        aggregate("rate", { params: [number, condition], ...says }),
-      );
+      const functions = registryWith(aggregate("rate", { params: [number, condition], ...says }));
       const query = ordersQuery(stage);
       const found = drills(query, [{ column: "v", value: 1 }], metadata, { functions });
       return found.find((drill) => drill.kind === "underlying")?.query;
@@ -233,7 +228,12 @@ describe("Novi's own functions", () => {
   });
 
   it("say whether a repeated row changes them, when they are aggregates", () => {
-    expect(silent((def) => def.kind === "aggregate", (def) => def.changedByRepeats)).toEqual([]);
+    expect(
+      silent(
+        (def) => def.kind === "aggregate",
+        (def) => def.changedByRepeats,
+      ),
+    ).toEqual([]);
   });
 
   it("say which rules for text they depend on, when a filter may give them text", () => {

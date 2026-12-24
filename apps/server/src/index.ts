@@ -6,22 +6,14 @@
  * everything else in this package may change without notice.
  */
 
-// Starting.
-export { type StartOptions, startNovi } from "./start.ts";
-
-// Engines. A driver is written with `@novi/connectors`, a dialect and a function with `@novi/sql`.
-export { builtinEngines, type EngineDefinition, syncedEngine } from "./engines.ts";
-
 // Tools for agents.
 export { builtinTools } from "./agents/builtin.ts";
 export { defineTool, refuse } from "./agents/registry.ts";
 export { runForCall } from "./agents/runs.ts";
-
 // Channels for reports. Their connections go through `outboundSocket` or `sendOutbound` of `@novi/connectors`.
 export { builtinChannels, type Channel, type ChannelRules } from "./channels/registry.ts";
-export type { Report } from "./subscriptions/message.ts";
-export { messageText } from "./subscriptions/text.ts";
-
+// Engines. A driver is written with `@novi/connectors`, a dialect and a function with `@novi/sql`.
+export { builtinEngines, type EngineDefinition, syncedEngine } from "./engines.ts";
 // Sign-in providers.
 export { builtinSignInProviders } from "./identity/builtin.ts";
 export { createOutbound } from "./identity/outbound.ts";
@@ -30,3 +22,7 @@ export {
   type RedirectProviderConfig,
   SignInError,
 } from "./identity/providers.ts";
+// Starting.
+export { type StartOptions, startNovi } from "./start.ts";
+export type { Report } from "./subscriptions/message.ts";
+export { messageText } from "./subscriptions/text.ts";

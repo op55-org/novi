@@ -43,7 +43,8 @@ const GRAMMAR = { "packages/query/src/formula.ts": ["+", "-", "*", "/"] };
 const TOKEN =
   /(?<skip>\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/|`(?:\\[\s\S]|[^`\\])*`)|(?<string>"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(?<word>[\w$]+)|(?<sign>[=!]==?|\?\.|\S)/gy;
 /** A regular expression, where one may stand: after a sign that no value ends with. */
-const REGEX = /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n])*\/[a-z]*/y;
+const REGEX =
+  /\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n])*\/[a-z]*/y;
 
 /** The code of `text` as tokens, without its comments and templates. */
 function tokensOf(text) {

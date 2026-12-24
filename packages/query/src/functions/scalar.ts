@@ -276,13 +276,7 @@ export const MATH_FUNCTIONS: FunctionDef[] = [
     "float",
     NON_FINITE.finite,
   ),
-  mathFunction(
-    "exp",
-    "Exponential",
-    "e raised to the number.",
-    "float",
-    NON_FINITE.overflowing,
-  ),
+  mathFunction("exp", "Exponential", "e raised to the number.", "float", NON_FINITE.overflowing),
 ];
 
 /** `case`: conditions and values in turn, then an optional value for when none holds. */

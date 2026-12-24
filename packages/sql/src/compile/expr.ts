@@ -167,8 +167,7 @@ function mayNotBeFinite(call: ResolvedCall, args: readonly Compiled[], dialect: 
   }
   if (makes && dialect.overflow === "infinity") return true;
   return (
-    reads &&
-    args.some((arg, index) => arg.nonFinite === true && (carries?.includes(index) ?? true))
+    reads && args.some((arg, index) => arg.nonFinite === true && (carries?.includes(index) ?? true))
   );
 }
 

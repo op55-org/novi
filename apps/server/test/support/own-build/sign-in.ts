@@ -25,10 +25,7 @@ const deskOf = ({ settings }: Pick<RedirectProviderConfig, "settings">) => Strin
 
 export function badges(): RedirectProvider {
   /** Requests to the desk, held to the operator's host rules. */
-  const outbound = (config: {
-    allowedHosts: readonly string[];
-    signInLoopbackHttp: boolean;
-  }) =>
+  const outbound = (config: { allowedHosts: readonly string[]; signInLoopbackHttp: boolean }) =>
     createOutbound({
       allowedHosts: config.allowedHosts,
       loopbackHttp: config.signInLoopbackHttp,

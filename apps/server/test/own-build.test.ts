@@ -262,9 +262,7 @@ describe("a build of Novi with parts of its own", () => {
       },
     });
     // Tried before it is saved, and its secret never sent back.
-    expect(pages).toEqual([
-      { key: PAGER_KEY, to: "admin@example.com", text: "A test from Novi." },
-    ]);
+    expect(pages).toEqual([{ key: PAGER_KEY, to: "admin@example.com", text: "A test from Novi." }]);
     expect(saved).toMatchObject({ ready: true, secrets: ["key"] });
     expect(JSON.stringify(saved)).not.toContain(PAGER_KEY);
 

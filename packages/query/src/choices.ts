@@ -32,9 +32,7 @@ export interface MeasureChoice {
  */
 export function measuresFor(type?: BaseType, options: ListingOptions = {}): MeasureChoice[] {
   const choices: MeasureChoice[] = functionsFor({ ...options, kind: "aggregate" }).flatMap((def) =>
-    def.ofRows === undefined
-      ? []
-      : [{ fn: def.name, displayName: def.ofRows, needsColumn: false }],
+    def.ofRows === undefined ? [] : [{ fn: def.name, displayName: def.ofRows, needsColumn: false }],
   );
   const ofOneColumn = functionsFor({ ...options, kind: "aggregate", type }).filter((def) => {
     const [first, ...rest] = def.params;

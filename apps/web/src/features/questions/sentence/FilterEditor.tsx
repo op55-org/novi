@@ -76,8 +76,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   if (column === null) {
     const choices = columnChoices(groups, {
       include: (entry) =>
-        entry.ref.type !== "output" &&
-        operatorsFor(entry.baseType, env.context).length > 0,
+        entry.ref.type !== "output" && operatorsFor(entry.baseType, env.context).length > 0,
     });
     return (
       <ChoiceList
