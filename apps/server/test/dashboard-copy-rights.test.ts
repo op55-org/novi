@@ -2,11 +2,14 @@ import type { Client } from "@modelcontextprotocol/client";
 import {
   AUTO_VISUALIZATION,
   col,
+  collectionRoutes,
   type Dashboard,
   type DashboardDocument,
   dashboardRoutes,
+  datasourceRoutes,
   type ErrorBody,
   historyRoutes,
+  metadataRoutes,
   newId,
   type OwnedQuestion,
   type ParameterTarget,
@@ -17,10 +20,14 @@ import {
   type RouteContract,
   type RouteInput,
   runRoutes,
+  searchRoutes,
   type SubscriptionSpec,
   subscriptionRoutes,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { repairDepths } from "../src/db/question-reads.ts";
+import { questions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
 import { runEvents } from "./support/sample-world.ts";
@@ -61,6 +68,7 @@ let world: World;
 let original: Board;
 let viewer: Person;
 let builder: Person;
+let seller: Person;
 
 const inSql = (text = SQL_TEXT): Query => ({
   type: "native",
@@ -162,11 +170,13 @@ beforeAll(async () => {
   original = await boardOf(made.id);
   viewer = await personOf(world.viewer);
   builder = await personOf(bea);
+  seller = await personOf(world.seller);
 });
 
 afterAll(async () => {
   await viewer?.agent.close();
   await builder?.agent.close();
+  await seller?.agent.close();
   await world?.server.stop();
 });
 
@@ -490,17 +500,220 @@ describe("a copy gives its maker nothing of the data the one copied did not", ()
 
   it("nor to anyone who may not open the place it is in", async () => {
     const copy = await copyFor(viewer);
-    const seller = await personOf(world.seller);
-    try {
-      const inIt = async (board: Board) => [
-        outcome(await seller.client.call(dashboardRoutes.get, { params: { id: board.id } })),
-        await open("Orders here")(seller, board),
-        await agentReads("Orders here")(seller, board),
-      ];
-      expect(await inIt(original)).toEqual(["ok", "ok", "ok"]);
-      expect(await inIt(copy)).toEqual(["not-found", "not-found", "not-found"]);
-    } finally {
-      await seller.agent.close();
+    const inIt = async (board: Board) => [
+      outcome(await seller.client.call(dashboardRoutes.get, { params: { id: board.id } })),
+      await open("Orders here")(seller, board),
+      await agentReads("Orders here")(seller, board),
+    ];
+    expect(await inIt(original)).toEqual(["ok", "ok", "ok"]);
+    expect(await inIt(copy)).toEqual(["not-found", "not-found", "not-found"]);
+  });
+});
+
+/**
+ * The seller copies a dashboard with two questions they may not see: one on
+ * a table they may not read, one in SQL on a data source they may not use.
+ * They are the maker of the copies, and lists let a person's own work
+ * through to be judged where its row does not tell what it reads
+ * (`access/statements.ts`), so each is looked for in both states of its row.
+ */
+describe("a copied question its copier may not see", () => {
+  const HIDDEN = /Zebra|salaries|Vault|vault_rows/;
+  let vault = "";
+  let copy: Dashboard;
+  let hidden: { id: string; name: string }[] = [];
+
+  beforeAll(async () => {
+    const { admin, ids, server } = world;
+    vault = (
+      await admin.ok(datasourceRoutes.create, {
+        body: {
+          name: "Vault",
+          engine: "fake",
+          settings: { host: "vault", database: "vault", password: "right" },
+          access: "none",
+        },
+      })
+    ).id;
+    await server.services.jobs.runDue();
+    const made = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Herd", collectionId: ids.shared },
+    });
+    await addOwnedQuestion(admin, made.id, { name: "Orders here", query: world.orders() });
+    await addOwnedQuestion(admin, made.id, { name: "Zebra pay", query: world.table("salaries") });
+    const whole = await addOwnedQuestion(admin, made.id, {
+      name: "Zebra vault",
+      query: { ...inSql("select * from vault_rows"), datasourceId: vault },
+    });
+    copy = await seller.client.ok(dashboardRoutes.copy, {
+      params: { id: made.id },
+      body: {
+        revision: whole.dashboard.revision,
+        name: "Herd again",
+        collectionId: ids.salesTeam,
+      },
+    });
+    const all = await admin.ok(dashboardRoutes.get, { params: { id: copy.id } });
+    hidden = all.questions.filter((question) => question.name.startsWith("Zebra"));
+    expect(hidden).toHaveLength(2);
+  });
+
+  const told = async (name: string, args: Record<string, unknown>) => {
+    const answer = await seller.agent.callTool({ name, arguments: args });
+    const text = JSON.stringify(structured(answer));
+    if (answer.isError) throw new Error(`${name} refused the seller's agent: ${text}`);
+    return text;
+  };
+
+  /** Everything that lists content to the seller, as they and their agent read it. */
+  async function lists(): Promise<Record<string, string>> {
+    const { client } = seller;
+    const { ids } = world;
+    const items = (id: string) =>
+      client.ok(collectionRoutes.items, { params: { id }, query: { limit: 100 } });
+    const answers = {
+      "the collection it is in": await items(ids.salesTeam),
+      "their own items": await items(seller.personal),
+      "the dashboard": await client.ok(dashboardRoutes.get, { params: { id: copy.id } }),
+      "search by its name": await client.ok(searchRoutes.search, { query: { q: "Zebra" } }),
+      "search without words": await client.ok(searchRoutes.search, { query: { limit: 100 } }),
+      "recent items": await client.ok(searchRoutes.recents, {}),
+      "questions to build on": await client.ok(metadataRoutes.questions, {
+        params: { id: ids.source },
+        query: { limit: 100 },
+      }),
+    };
+    return {
+      ...Object.fromEntries(
+        Object.entries(answers).map(([where, answer]) => [where, JSON.stringify(answer)]),
+      ),
+      "an agent's search by its name": await told("find_content", { words: "Zebra" }),
+      "an agent's list": await told("find_content", { limit: 25 }),
+      "an agent's read of the dashboard": await told("read_dashboard", { dashboardId: copy.id }),
+      "an agent's data sources": await told("list_data_sources", {}),
+      "an agent's tables": await told("list_tables", { dataSourceId: ids.source }),
+    };
+  }
+
+  it("is in no list, whether or not its row tells what it reads", async () => {
+    const { db } = world.server.services;
+    const rows = () =>
+      db
+        .select({ name: questions.name, depth: questions.depth, maker: questions.createdBy })
+        .from(questions)
+        .where(eq(questions.dashboardId, copy.id));
+    // They try to open both, which is what recent items are written from.
+    for (const { id } of hidden) {
+      await seller.client.fails(questionRoutes.get, { params: { id } }, "forbidden");
     }
+    const states: [string, () => Promise<unknown>, number | null][] = [
+      ["as copied", async () => {}, 0],
+      [
+        "before what it reads is worked out",
+        () => db.update(questions).set({ depth: null }).where(eq(questions.dashboardId, copy.id)),
+        null,
+      ],
+      [
+        "after it is",
+        async () => {
+          for (const source of [world.ids.source, vault]) await repairDepths(db, source);
+        },
+        0,
+      ],
+    ];
+    for (const [state, reach, depth] of states) {
+      await reach();
+      const stored = await rows();
+      expect(stored, state).toHaveLength(3);
+      for (const row of stored) expect(row, state).toMatchObject({ depth, maker: seller.userId });
+
+      const answers = await lists();
+      const where = Object.keys(answers).filter((each) => HIDDEN.test(answers[each] ?? ""));
+      expect({ state, where }).toEqual({ state, where: [] });
+      // The lists are the ones the copy is in.
+      for (const each of [
+        "the collection it is in",
+        "search without words",
+        "recent items",
+        "an agent's list",
+      ]) {
+        expect(answers[each], `${state}: ${each}`).toContain("Herd again");
+      }
+      expect(answers["the dashboard"], state).toContain("Orders here");
+    }
+    // Nor is the data source of the one in SQL there for them.
+    await seller.client.fails(
+      metadataRoutes.questions,
+      { params: { id: vault }, query: {} },
+      "not-found",
+    );
+  });
+
+  it("keeps its versions from them, though they are the author of the first", async () => {
+    const { client, agent } = seller;
+    const { admin } = world;
+    // A second version of each, by someone who may see them, so there is one to restore over.
+    const read = documentOf(await admin.ok(dashboardRoutes.get, { params: { id: copy.id } }));
+    const changed = await admin.ok(dashboardRoutes.save, {
+      params: { id: copy.id },
+      body: {
+        ...read,
+        questions: read.questions?.map((question) => ({ ...question, description: "Counted." })),
+      },
+    });
+    for (const { id, name } of hidden) {
+      const target = { kind: "question" as const, id };
+      const first = await admin.ok(historyRoutes.get, { params: { ...target, version: 1 } });
+      expect(first).toMatchObject({ by: { id: seller.userId }, question: { name } });
+
+      const answers = {
+        list: outcome(await client.call(historyRoutes.list, { params: target, query: {} })),
+        first: outcome(
+          await client.call(historyRoutes.get, { params: { ...target, version: 1 } }),
+        ),
+        second: outcome(
+          await client.call(historyRoutes.get, { params: { ...target, version: 2 } }),
+        ),
+        restore: outcome(
+          await client.call(questionRoutes.restoreVersion, {
+            params: { id },
+            body: { version: 1, revision: 2 },
+          }),
+        ),
+        agentList: await asked(agent, "read_history", target),
+        agentFirst: await asked(agent, "read_version", { ...target, revision: 1 }),
+      };
+      expect({ name, ...answers }).toEqual({
+        name,
+        list: "not-found",
+        first: "not-found",
+        second: "not-found",
+        restore: "not-found",
+        agentList: "not-found",
+        agentFirst: "not-found",
+      });
+    }
+
+    // The dashboard's own history tells them of its changes, and nothing of those two.
+    const board = { kind: "dashboard" as const, id: copy.id };
+    const past = [
+      JSON.stringify(await client.ok(historyRoutes.list, { params: board, query: {} })),
+      await told("read_history", board),
+    ];
+    for (const version of [1, changed.revision]) {
+      const whole = JSON.stringify(
+        await client.ok(historyRoutes.get, { params: { ...board, version } }),
+      );
+      expect(whole).toContain("Orders here");
+      past.push(whole, await told("read_version", { ...board, revision: version }));
+    }
+    for (const each of past) expect(each).not.toMatch(HIDDEN);
+    const refused = await client.fails(
+      dashboardRoutes.restoreVersion,
+      { params: { id: copy.id }, body: { version: 1, revision: changed.revision } },
+      "not-found",
+    );
+    expect(JSON.stringify(refused)).not.toMatch(HIDDEN);
+    expect(await admin.ok(dashboardRoutes.get, { params: { id: copy.id } })).toEqual(changed);
   });
 });
