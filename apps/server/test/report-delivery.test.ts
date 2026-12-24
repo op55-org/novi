@@ -34,12 +34,12 @@ import { writeInstanceSettings } from "../src/services/settings.ts";
 import { reportMessage } from "../src/subscriptions/message.ts";
 import { type PictureRequest, Pictures } from "../src/subscriptions/pictures.ts";
 import { dueSubscriptions } from "../src/subscriptions/schedule.ts";
-import { buildSampleWorld } from "./support/sample-world.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
 import { changePerson } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
 
 async function setup() {
-  const world = await buildSampleWorld();
+  const world = await sampleWorld();
   const {
     server,
     clients: { admin, analyst, viewer },

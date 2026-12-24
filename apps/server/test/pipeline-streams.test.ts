@@ -14,8 +14,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { type MemoryHold, MemoryRefusal, ResultMemory } from "../src/pipeline/memory.ts";
 import { bytePieces, eventLine, PIECE_BYTES, QUEUE_BYTES } from "../src/pipeline/stream.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
 import {
-  buildSampleWorld,
   rawRequest,
   rawRunEvents,
   runError,
@@ -84,7 +84,7 @@ async function readUntil(
 describe("identical statements, with one place per person", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({
+    world = await sampleWorld({
       runLimits: { perUser: 1, queueWaitMs: 300, heartbeatMs: 50, maxWaiters: 25 },
     });
   });
@@ -190,7 +190,7 @@ describe("identical statements, with one place per person", () => {
 describe("a client that does not read", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({ runLimits: { stallMs: 500, heartbeatMs: 50 } });
+    world = await sampleWorld({ runLimits: { stallMs: 500, heartbeatMs: 50 } });
   });
   afterAll(() => world?.stop());
 
@@ -292,7 +292,7 @@ describe("a client that does not read", () => {
 describe("the bound on results the server holds", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({
+    world = await sampleWorld({
       runLimits: {
         maxResultBytes: 400_000,
         heldResultBytes: 400_000,
@@ -715,7 +715,7 @@ describe("the bound on results the server holds", () => {
 describe("a fresh run", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld();
+    world = await sampleWorld();
     await world.server.services.db
       .update(dataSources)
       .set({ cacheTtlSeconds: 600 })

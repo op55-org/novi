@@ -20,7 +20,7 @@ import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
 import { createApp, type NoviApp } from "../../src/app.ts";
 import { loadConfig } from "../../src/config.ts";
-import { type DatabaseHandle, openEmbeddedDatabase } from "../../src/db/database.ts";
+import type { DatabaseHandle } from "../../src/db/database.ts";
 import { collections, dashboards, questions } from "../../src/db/schema.ts";
 import type { EngineDefinition } from "../../src/engines.ts";
 import { ensureSetupLink } from "../../src/identity/accounts.ts";
@@ -30,10 +30,11 @@ import type { Clock } from "../../src/platform/clock.ts";
 import { memoryLogger } from "../../src/platform/logger.ts";
 import { createPasswordHasher, type PasswordHasher } from "../../src/platform/passwords.ts";
 import { createSecretBox } from "../../src/platform/secret-box.ts";
+import { type TestDatabase, testDatabase } from "./embedded.ts";
 import { createFakeDriver, type FakeState, fakeState, permissiveContext } from "./fake-driver.ts";
 
 /**
- * A server over an in-memory PGlite for route tests, with a clock tests
+ * A server over a PGlite in memory (`embedded.ts`) for route tests, with a clock tests
  * move, cheap password hashing, a fake driver, and every response checked
  * against its contract.
  */
@@ -73,6 +74,16 @@ export interface TestServer extends NoviApp {
     admin: TestClient,
     input: { email: string; name: string; groupIds?: string[] },
   ): Promise<TestClient>;
+  /**
+   * Keeps what its database holds now, and returns what starts a server
+   * like it over a database of its own with that, as often as it is
+   * called, its clock where this one's is now. People stay signed in
+   * (`TestClient.at`); a fake engine's tables are not copied. For a server
+   * whose database is its own.
+   */
+  copies(): Promise<
+    (changes?: Pick<TestServerOptions, "runLimits" | "tools">) => Promise<TestServer>
+  >;
   stop(): Promise<void>;
 }
 
@@ -97,7 +108,16 @@ export interface TestServerOptions {
 }
 
 export async function createTestServer(options: TestServerOptions = {}): Promise<TestServer> {
-  const database = options.database ?? (await openEmbeddedDatabase(null));
+  const own = options.database ? null : await testDatabase();
+  return serverOver(options, options.database ?? (own as TestDatabase), own);
+}
+
+/** A server over `database`, which is `own` where it is the server's own. */
+async function serverOver(
+  options: TestServerOptions,
+  database: DatabaseHandle,
+  own: TestDatabase | null,
+): Promise<TestServer> {
   await database.migrate();
   const config = loadConfig({
     NOVI_SITE_URL: ORIGIN,
@@ -149,6 +169,15 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
       await client.ok(authRoutes.completeLink, { body: { token, password: "a good password" } });
       return client;
     },
+    async copies() {
+      if (own === null) throw new Error("A server over a database it was given is not copied.");
+      const open = await own.copies();
+      const at = clock.now();
+      return async (changes = {}) => {
+        const copy = await open();
+        return serverOver({ ...options, ...changes, clock: manualClock(at) }, copy, copy);
+      };
+    },
     async stop() {
       await novi.close();
       await database.close();
@@ -192,6 +221,14 @@ export class TestClient {
   constructor(novi: Pick<NoviApp, "app">, options: ClientOptions = {}) {
     this.#novi = novi;
     this.#options = options;
+  }
+
+  /** Its person signed in at another server over the same people: a copy of its own (`TestServer.copies`). */
+  at(novi: Pick<NoviApp, "app">): TestClient {
+    const client = new TestClient(novi, this.#options);
+    client.cookie = this.cookie;
+    client.password = this.password;
+    return client;
   }
 
   async call<R extends RouteContract>(

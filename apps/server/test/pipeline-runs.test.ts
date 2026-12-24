@@ -19,8 +19,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { HOOK_POINTS, type HookPoint, type RunHook } from "../src/pipeline/pipeline.ts";
+import { sampleWorld } from "./support/sample-copies.ts";
 import {
-  buildSampleWorld,
   rawRequest,
   runError,
   runEvents,
@@ -52,7 +52,7 @@ const byKey = (events: RunEvent[], key: string) =>
 describe("with the server's own limits", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld();
+    world = await sampleWorld();
   });
   afterAll(() => world?.stop());
   const sql = (text: string, ...params: (string | number)[]) =>
@@ -760,7 +760,7 @@ describe("with the server's own limits", () => {
 describe("the cache", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld();
+    world = await sampleWorld();
     await world.server.services.db
       .update(dataSources)
       .set({ cacheTtlSeconds: 60 })
@@ -860,7 +860,7 @@ describe("the cache", () => {
 describe("with low limits", () => {
   let world: SampleWorld;
   beforeAll(async () => {
-    world = await buildSampleWorld({
+    world = await sampleWorld({
       runLimits: {
         maxResultBytes: 20_000,
         timeoutMs: 1_500,
