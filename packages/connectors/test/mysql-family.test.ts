@@ -458,26 +458,43 @@ describe("reading MySQL's rows in batches", () => {
     expect(connection.pauses).toBeGreaterThan(10);
   });
 
-  it("reads ahead at most READ_AHEAD_ROWS rows however small, and takes each at once", async () => {
+  it("reads ahead at most READ_AHEAD_ROWS rows however small", async () => {
     // One digit a row, as a column of zeros and ones arrives: four bytes to Novi.
     const { queue, connection } = statement(200_000, 0, (n) => [String(n % 2)]);
     await until(() => connection.paused, "the connection is paused");
     expect(connection.sent).toBe(READ_AHEAD_ROWS + 1);
     const meter = new ByteMeter(undefined);
     let read = 0;
-    let longest = 0;
-    const took = await processorMs(async () => {
-      for (;;) {
-        const batch = await readRows(queue, 2000, meter);
-        read += batch.rows.length;
-        longest = Math.max(longest, queue.length);
-        if (batch.done) break;
-      }
-    });
+    for (;;) {
+      const batch = await readRows(queue, 2000, meter);
+      read += batch.rows.length;
+      expect(queue.length).toBeLessThanOrEqual(READ_AHEAD_ROWS + 1);
+      if (batch.done) break;
+    }
     expect(read).toBe(200_000);
-    expect(longest).toBeLessThanOrEqual(READ_AHEAD_ROWS + 1);
-    // Taking a row does not move the rows behind it.
-    expect(took).toBeLessThan(2000);
+  });
+
+  it("takes a row without moving the rows read ahead behind it", async () => {
+    /** What reading 100,000 rows costs where `ahead` of them are read ahead: the least of three. */
+    const cost = async (width: number, ahead: (rows: number) => void) => {
+      const value = "x".repeat(width);
+      let least = Number.POSITIVE_INFINITY;
+      for (let round = 0; round < 3; round++) {
+        const { queue, connection } = statement(100_000, 0, () => [value]);
+        await until(() => connection.paused, "the connection is paused");
+        ahead(queue.length);
+        const took = await processorMs(async () => {
+          const meter = new ByteMeter(undefined);
+          while (!(await readRows(queue, 2000, meter)).done);
+        });
+        least = Math.min(least, took);
+      }
+      return least;
+    };
+    const many = await cost(1, (rows) => expect(rows).toBeGreaterThan(8_000));
+    const few = await cost(100, (rows) => expect(rows).toBeLessThan(700));
+    // A third of the few's, whose rows are longer; twice it, were the many moved for each.
+    expect(many / few).toBeLessThan(1);
   });
 
   it("ends a batch at about BATCH_BYTES, whatever its row count", async () => {
