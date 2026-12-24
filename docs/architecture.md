@@ -5114,7 +5114,7 @@ How each visualization draws a missing measure:
 | Heatmap | An empty cell |
 | Radar | No vertex: the outline breaks |
 | Histogram | A row with no number is in no bin, counted; a bin of the query with no height has no bar, counted; a row's height, where a measure is chosen for rows binned here, of none or below zero is counted. Bins start at the smallest bin's edge, aligned to the binning's origin |
-| Box plot | Not in its box's spread, counted |
+| Box plot, violin | Not in its group's spread, counted |
 | Candlestick | No candle without all four prices, or with an open or close outside its low and high, counted |
 | Waterfall | No step, counted; the total is carried past it. A step with no time or number is counted too; one with no name is the empty group's step. The last step as the closing balance needs no amount: it draws the total so far |
 | Number, progress, gauge | "–"; rows after the first, which is the one shown, are counted |
@@ -5157,7 +5157,7 @@ wrong, under every setting a person can set ([Tests](extending.md#tests)).
 | Numbers | Number, trend, gauge, progress |
 | Time and comparison | Line, area, bar, row, combo (bars, lines and areas), waterfall |
 | Part of a whole | Pie and donut, funnel, treemap, sunburst |
-| Distribution and relation | Scatter and bubble, histogram, box plot, heatmap |
+| Distribution and relation | Scatter and bubble, histogram, box plot, violin, heatmap |
 | Flow and other | Sankey, radar, candlestick, map of points |
 
 **A waterfall** carries a running total along the steps of one grouping
@@ -5177,6 +5177,16 @@ chosen. A step's tooltip reads it in Novi's words, as its column writes
 them: its amount and the total
 after it ("+480 · total 480"), a balance or a total the total alone. A
 click on a step stands for its row.
+
+**A violin** shows the shape of a number's values for each value of a
+grouping, from rows: wide where many rows lie, over a smooth estimate of
+their density (Herceg's, by R's `nrd0` rule). It ends at the group's
+least and greatest value, so it never shows amounts no row has. It is
+offered wherever a box plot is, ranked under it, and lower still where no
+grouping gives its values twenty rows each on average; it is never chosen
+of itself. Settings: the median and quartiles drawn inside, and whether
+each is as wide as the others or by its number of rows. A click stands
+for the group.
 
 **A heatmap's colors** run evenly from its lowest value to its highest,
 or, where a person chooses "Color scale: Logarithmic", by the values'

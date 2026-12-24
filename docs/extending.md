@@ -623,7 +623,8 @@ funnels, treemaps, sunbursts, gauges, candles, waterfalls, and heatmaps
 of up to 4,096 cells, and tiles, tables, and pivots. What it knows of a
 kind of Herceg mark is registered once, in `MARK_KINDS`
 (`test/read.ts`): read, or why not (a box plot's quartiles need
-Herceg's method; a Sankey's flows, a radar's spokes, and a map's
+Herceg's method; a violin's outline is an estimate its own test holds to
+one worked out apart; a Sankey's flows, a radar's spokes, and a map's
 projection are not measured). A chart drawing a kind of mark not
 registered fails, whichever chart it is; a chart adds nothing to the
 list. Marks not read still have their rows accounted for and their
@@ -652,17 +653,18 @@ order, clips its bars unsaid, or draws a mark it does not declare; one
 whose axis names A's bar B, B's C, and C's A; one whose legend swaps two
 series' names; one that hands Herceg 100 for 100.4; one that doubles its
 values and says a row is cut off, or only with its value axis hidden; a
-heatmap, a box plot, a Sankey, a radar, and a map that double theirs;
-bars of Cost under Revenue; a heatmap colored by another column, or
-handing Herceg another table than it declares, or with a color scale
-past its values; value labels and tooltips of 999; an axis that names A,
-B, C as X, Y, Z; a line that runs A, C, B; a line whose issues blame
-the wrong column for the row Herceg leaves out; points drawn as diamonds
-and in every symbol; a table whose order and bars whose Show values
-change nothing; clicks that stand for nothing, or all for one team;
-pairs over each other, or in one stack; a heatmap that averages a cell
-and a radar that shows a spoke's last row of a sum; a pivot that adds up
-a measure that does not; and a line that drops its legend on a phone.
+heatmap, a box plot, a violin, a Sankey, a radar, and a map that double
+theirs; bars of Cost under Revenue; a heatmap colored by another
+column, or handing Herceg another table than it declares, or with a
+color scale past its values; value labels and tooltips of 999; an axis
+that names A, B, C as X, Y, Z; a line that runs A, C, B; a line whose
+issues blame the wrong column for the row Herceg leaves out; points
+drawn as diamonds and in every symbol; a table whose order and bars
+whose Show values change nothing; clicks that stand for nothing, or all
+for one team; pairs over each other, or in one stack; a heatmap that
+averages a cell and a radar that shows a spoke's last row of a sum; a
+pivot that adds up a measure that does not; and a line that drops its
+legend on a phone.
 
 A visualization registered from outside the package runs the suite in one
 line, as `test/extending.test.ts` does:

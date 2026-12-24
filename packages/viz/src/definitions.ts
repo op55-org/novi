@@ -22,6 +22,7 @@ import { sunburst } from "./visualizations/sunburst/definition.ts";
 import { table } from "./visualizations/table/definition.ts";
 import { treemap } from "./visualizations/treemap/definition.ts";
 import { trend } from "./visualizations/trend/definition.ts";
+import { violin } from "./visualizations/violin/definition.ts";
 import { waterfall } from "./visualizations/waterfall/definition.ts";
 
 /**
@@ -51,6 +52,7 @@ const BUILTIN: readonly VisualizationDefinition[] = [
   scatter,
   histogram,
   boxplot,
+  violin,
   heatmap,
   sankey,
   radar,

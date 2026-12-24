@@ -602,8 +602,9 @@ function itemsOf({ spec, table }: DataMark): Item[] | undefined {
         (row) => !own(color) || finite(table, color, row),
       );
     }
-    case "boxplot": {
-      // A box counts the rows with a value of what it measures.
+    case "boxplot":
+    case "violin": {
+      // A box, or a violin, counts the rows with a value of what it measures.
       const measured = fieldOf(spec, "y");
       return groupedItems(
         table,
@@ -984,8 +985,9 @@ function valueFieldsOf(spec: Spec): string[] {
     case "heatmap":
       return fieldsOf(spec, "color");
     case "boxplot":
+    case "violin":
     case "histogram":
-      // A box's statistics and a bin's count are no row's value.
+      // A box's statistics, a violin's density, and a bin's count are no row's value.
       return [];
     case "pie":
     case "funnel":

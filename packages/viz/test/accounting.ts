@@ -258,7 +258,8 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (weight !== undefined) each((row) => amount(table, weight, row));
       break;
     }
-    case "boxplot": {
+    case "boxplot":
+    case "violin": {
       const x = fieldOf(spec, "x");
       const y = fieldOf(spec, "y");
       if (x !== undefined) each((row) => placed(table, x, row));

@@ -437,6 +437,7 @@ describe("the reviewer's charts made to be wrong", () => {
   const unread: [string, () => ResultSet][] = [
     ["heatmap", fixtures.ordersByWeekdayAndHour],
     ["boxplot", () => fixtures.rawOrders(200)],
+    ["violin", () => fixtures.rawOrders(200)],
     ["sankey", fixtures.ordersByChannelAndCategory],
     ["radar", fixtures.revenueByCategoryAndYear],
     ["map", fixtures.customersByCity],
@@ -1702,6 +1703,7 @@ describe("value axes of whole numbers made to tick between them", () => {
     { id: "waterfall", result: steps, settings: {}, axis: "y" },
     { id: "histogram", result: quantities, settings: { x: "quantity" }, axis: "y" },
     { id: "boxplot", result: pairs, settings: { x: "team", y: "items" }, axis: "y" },
+    { id: "violin", result: pairs, settings: { x: "team", y: "items" }, axis: "y" },
     { id: "scatter", result: pairs, settings: { x: "orders", y: "items" }, axis: "x" },
     { id: "candlestick", result: prices, settings: {}, axis: "y" },
   ];

@@ -113,7 +113,7 @@ function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
     const side = spec.orient === "y";
     const field = fieldOf(spec, side ? "y" : "x");
     if (field !== undefined && categorical(field)) out.push({ field, side });
-  } else if (type === "heatmap" || type === "boxplot") {
+  } else if (type === "heatmap" || type === "boxplot" || type === "violin") {
     const x = fieldOf(spec, "x");
     const y = fieldOf(spec, "y");
     if (x !== undefined && categorical(x)) out.push({ field: x, side: false });
@@ -657,7 +657,7 @@ export function tooltipFaults(
 /**
  * Faults of the titles of marks whose words the suite has no model of
  * (treemaps, sunbursts, Sankey diagrams, gauges, radars, candles, box
- * plots, histograms): below its heading, each line names its item in
+ * plots, violins, histograms): below its heading, each line names its item in
  * names the rows and the settings give (a field's, a value's, a series'
  * title) and places it (a bin's range), and writes numbers the rows say: a
  * value of a field the mark reads, a total of the rows of a group, a path,
@@ -696,7 +696,9 @@ function titleNumberFaults(
       if (typeof title === "string" && title.trim() !== "") names.add(title);
     }
   }
-  const reckoned = marks.some(({ spec }) => ["boxplot", "histogram"].includes(String(spec.type)));
+  const reckoned = marks.some(({ spec }) =>
+    ["boxplot", "violin", "histogram"].includes(String(spec.type)),
+  );
   for (const { spec } of marks) {
     for (const end of [spec.min, spec.max]) if (typeof end === "number") ends.push(end);
     const fields = [...channelFields(spec), ...fieldsOf(spec, "weight")].filter((field) => {

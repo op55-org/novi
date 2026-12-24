@@ -32,6 +32,7 @@ function valueAxesOf(
       return [{ side: "left", fields: [weight ?? "rows"] }];
     }
     case "boxplot":
+    case "violin":
     case "waterfall":
       return [{ side: "left", fields: fieldsOf(spec, "y") }];
     case "candlestick":
