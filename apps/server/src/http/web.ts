@@ -11,8 +11,10 @@ import type { AppEnv } from "./router.ts";
 /**
  * Serving the built web app from the same origin as the API. Files under
  * `assets/` have content hashes in their names and are cached for a year;
- * the build's other files are served by their exact names; every other
- * path gets the page, `index.html`, so the app's own router handles it
+ * the build's other files are served by their exact names, each in the
+ * compressed form the build left beside it (`.br`, `.gz`) where the
+ * browser takes it (`apps/web/precompress.ts`); every other path gets the
+ * page, `index.html`, so the app's own router handles it
  * (the single-page fallback), but for paths that are never pages
  * (`NOT_PAGES`), which answer what their routes say or a plain `404`: a
  * client following discovery under `/.well-known/`, or calling under the
@@ -78,7 +80,7 @@ export function mountWebApp(
   { frameSites, baseMap }: PageSettings,
 ): boolean {
   if (dist === null || !existsSync(join(dist, "index.html"))) return false;
-  const files = serveStatic<AppEnv>({ root: dist });
+  const files = serveStatic<AppEnv>({ root: dist, precompressed: true });
 
   app.use("/assets/*", async (c, next) => {
     await next();
