@@ -135,7 +135,8 @@ async function measure(url) {
     for (const [who, subject] of readers) {
       for (const [what, q] of WORDS) {
         // A checker of its own for each part, as each request has: it reads the grants again.
-        const part = (cursor) => searchTables(services, accessFor(services, subject), { q, cursor });
+        const part = (cursor) =>
+          searchTables(services, accessFor(services, subject), { q, cursor });
         const first = await timed(() => part());
         const cursor = first.last.nextCursor;
         const next = cursor === null ? null : await timed(() => part(cursor));
