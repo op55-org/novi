@@ -348,6 +348,35 @@ describe("Snowflake's exact numbers", () => {
     expect(refusal(call("+", [col("price"), col("vendor_id")]), priced(null))).toBeUndefined();
   });
 
+  it("choose among numbers of different places as one type that keeps them all", () => {
+    const [price, vendor] = ['t0."price"', 't0."vendor_id"'];
+    const choice = (tables: ReturnType<typeof relations>) =>
+      written(call("coalesce", [col("vendor_id"), col("price")]), tables);
+    expect(choice(priced(PRICE))).toContain(
+      `COALESCE(CAST(${vendor} AS NUMBER(38, 10)), CAST(${price} AS NUMBER(38, 10)))`,
+    );
+    expect(choice(priced("DECFLOAT(38)"))).toContain(
+      `COALESCE(CAST(${vendor} AS DECFLOAT), CAST(${price} AS DECFLOAT))`,
+    );
+    // Alike, or a double among them: chosen as they are.
+    expect(choice(priced("NUMBER(38,2)"))).toContain(`COALESCE(${vendor}, ${price})`);
+    const either = call("case", [call(">", [col("id"), lit(1)]), col("vendor_id"), col("price")]);
+    expect(written(either, priced(PRICE))).toContain(
+      `THEN CAST(${vendor} AS NUMBER(38, 10)) ELSE CAST(${price} AS NUMBER(38, 10)) END)`,
+    );
+  });
+
+  it("round a double as its 15 digits, whatever their places, in one type", () => {
+    const { text } = compiled("events", {
+      custom: [{ name: "v", expr: call("round", [col("amount"), lit(2)]) }],
+      fields: [{ type: "custom", name: "v" } as never],
+    });
+    // Rounded to any number of places from none to 18, and kept in 18.
+    for (let places = 0; places <= 18; places++) {
+      expect(text).toContain(`, ${places}) AS NUMBER(38, 18))`);
+    }
+  });
+
   it("compute in DECFLOAT what is kept in it", () => {
     expect(written(times(col("price"), col("price")), priced("DECFLOAT(38)"))).toContain(
       '(t0."price" * t0."price")',

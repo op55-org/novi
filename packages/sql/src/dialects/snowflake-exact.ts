@@ -150,11 +150,48 @@ const keeping =
   (context) =>
     widest(writer(context), values(context));
 
-/** A case's values: those after its conditions, and the last where it stands alone. */
-const caseValues = (context: CallContext): Compiled[] =>
-  context.args.filter(
-    (_, index) => index % 2 === 1 || (index === context.args.length - 1 && index % 2 === 0),
-  );
+/** Whether an argument of a case is one of its values: one after a condition, or the last where it stands alone. */
+const caseValue = (index: number, args: readonly Compiled[]): boolean =>
+  index % 2 === 1 || index === args.length - 1;
+
+/**
+ * A writer that chooses among values. Which type a choice among exact
+ * numbers of different places has is not documented, and one of too few
+ * would drop digits, so each is cast to the most places of any: a value the
+ * type does not hold then fails.
+ */
+const choosing =
+  (
+    writer: FunctionWriter,
+    chosen: (index: number, args: readonly Compiled[]) => boolean = () => true,
+  ): FunctionWriter =>
+  (context) => {
+    const { args } = context;
+    const values = args.filter((_, index) => chosen(index, args));
+    const type = commonType(values);
+    const written = writer(
+      type === undefined
+        ? context
+        : {
+            ...context,
+            args: args.map((arg, index) =>
+              chosen(index, args) ? { ...arg, sql: sql`CAST(${arg.sql} AS ${raw(type)})` } : arg,
+            ),
+          },
+    );
+    return widest(written, values);
+  };
+
+/** The type exact numbers of different places are cast to before one is chosen; undefined where they need none. */
+function commonType(values: readonly Compiled[]): string | undefined {
+  const typed = values.filter((value) => value.literal?.value !== null);
+  if (typed.some((value) => value.type !== "integer" && value.type !== "decimal")) return undefined;
+  if (typed.some(isDecfloat)) return typed.every(isDecfloat) ? undefined : "DECFLOAT";
+  const places = typed.map(placesOf);
+  if (new Set(places).size < 2 || places.some((each) => each === undefined)) return undefined;
+  const most = Math.max(...places.map((each) => each ?? 0));
+  return `NUMBER(${MOST_DIGITS}, ${Math.min(most, MOST_PLACES)})`;
+}
 
 /** The writers of the functions whose result is an exact number with places to keep track of. */
 export function exactWriters(
@@ -166,10 +203,12 @@ export function exactWriters(
   const whole =
     (writer: FunctionWriter): FunctionWriter =>
     (context) => {
-      const written = writer(context);
-      return context.args.some(isDecfloat)
-        ? { ...written, databaseType: COMPUTED_DECFLOAT }
-        : withPlaces(written, 0);
+      const [value] = context.args as [Compiled];
+      if (isDecfloat(value)) return { ...writer(context), databaseType: COMPUTED_DECFLOAT };
+      // A number without places is its own floor.
+      const { type } = context.call;
+      const itself = value.type !== "float" && placesOf(value) === 0;
+      return withPlaces(itself ? { sql: value.sql, type } : writer(context), 0);
     };
   return {
     "+": sum("+"),
@@ -189,8 +228,8 @@ export function exactWriters(
       const kept = Math.max(0, roundDigits(context));
       return withPlaces(written, places === undefined ? kept : Math.min(places, kept));
     },
-    coalesce: keeping(writers.coalesce),
-    case: keeping(writers.case, caseValues),
+    coalesce: choosing(writers.coalesce),
+    case: choosing(writers.case, caseValue),
     bin: keeping(writers.bin, (context) => context.args.slice(0, 1)),
   };
 }
