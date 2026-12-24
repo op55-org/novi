@@ -30,6 +30,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # configure-pages reads the site's settings, and turns nothing on.
       pages: read
     steps:
       - uses: actions/checkout@v6
@@ -41,6 +42,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       # Dead links, commands and settings that are gone, and a reference that is out of date.
       - run: pnpm --filter @novi/docs test
+      # Its base_path is the path the site is served under: empty at the root of a host.
       - id: pages
         uses: actions/configure-pages@v5
       - run: pnpm docs:build
