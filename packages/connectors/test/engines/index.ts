@@ -8,6 +8,7 @@ import { MYSQL } from "./mysql.ts";
 import { POSTGRES } from "./postgres.ts";
 import { REDSHIFT } from "./redshift.ts";
 import { SQLITE } from "./sqlite.ts";
+import { SQLSERVER } from "./sqlserver.ts";
 
 /**
  * The live engines the server registers, as the conformance suite runs on
@@ -22,6 +23,7 @@ export const REGISTERED: readonly ConformanceDescriptor[] = [
   MYSQL,
   REDSHIFT,
   INFLUXDB,
+  SQLSERVER,
 ];
 
 /** Engines written in the tests from the package's entry point alone (`test/example/`). */
