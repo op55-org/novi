@@ -5,6 +5,11 @@ import { Hono } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { publicSettings, warnClosedLinks } from "./access/public-links.ts";
+import {
+  type AppDocumentOptions,
+  createAppDocuments,
+} from "./agents/authorization/documents.ts";
+import { mountAuthorization } from "./agents/authorization/endpoints.ts";
 import { builtinTools } from "./agents/builtin.ts";
 import { mountMcp } from "./agents/mcp.ts";
 import { createToolRegistry, type ToolRegistry } from "./agents/registry.ts";
@@ -66,6 +71,8 @@ export interface AppDependencies {
   channels?: ChannelRegistry;
   /** The tools agents may call; Novi's own (`builtinTools()`) when absent. */
   tools?: ToolRegistry;
+  /** Where the documents apps are identified by may be read beside public addresses (tests). */
+  appDocuments?: Pick<AppDocumentOptions, "loopback" | "lookup">;
   /** The built web app to serve; nothing is served when null or missing. */
   webDist?: string | null;
   /** Check each response against its contract (tests). */
@@ -193,6 +200,13 @@ export function createApp(deps: AppDependencies): NoviApp {
     signIn,
     channels: deps.channels ?? builtinChannels(deps.config.allowedHosts),
     tools: deps.tools ?? createToolRegistry(builtinTools()),
+    appDocuments: createAppDocuments({
+      ...deps.appDocuments,
+      allowedHosts: deps.config.allowedHosts,
+      site: deps.config.site.origin,
+      clock,
+      logger: deps.logger,
+    }),
     membership,
     ready: async () =>
       stopping ? { ok: false as const, reason: "This server is stopping." } : deps.ready(),
@@ -238,7 +252,7 @@ export function createApp(deps: AppDependencies): NoviApp {
     }
     await next();
   });
-  for (const path of ["/mcp", "/auth/*", "/unsubscribe"]) {
+  for (const path of ["/mcp", "/oauth/*", "/auth/*", "/unsubscribe"]) {
     app.use(path, async (c, next) => {
       const needs = services.schema.needs();
       if (needs !== null) return c.text(olderServerMessage(needs), 503);
@@ -255,6 +269,7 @@ export function createApp(deps: AppDependencies): NoviApp {
   });
   // Before the web app, whose pages answer every other path.
   const mcp = mountMcp(app, services);
+  mountAuthorization(app, services);
   mountSignInCallback(app, services);
   mountWebApp(app, deps.webDist ?? null, {
     frameSites: async () => (await publicSettings(services.db)).origins,

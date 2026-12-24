@@ -88,6 +88,8 @@ export const tokenPolicySchema = z.strictObject({
   results: z.enum(["metadata", "rows"]),
   tokenDefaultDays: z.number().int(),
   tokenMaxDays: z.number().int(),
+  /** Whether an app can connect by its person signing in, given the endpoint's address alone. */
+  signingIn: z.boolean(),
 });
 export type TokenPolicy = z.infer<typeof tokenPolicySchema>;
 
@@ -162,8 +164,6 @@ export type AgentSettingChange = z.infer<typeof agentSettingChangeSchema>;
 export const agentSettingsReadSchema = z.strictObject({
   settings: agentSettingsSchema,
   revision: z.number().int().min(0),
-  /** The address an agent connects to: this installation's endpoint. */
-  endpoint: z.string(),
   /**
    * Whether apps can connect by signing in at the address people open Novi
    * at: it is `https`, or this computer's own (`NOVI_SITE_URL`).

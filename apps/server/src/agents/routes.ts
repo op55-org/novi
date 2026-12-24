@@ -1,9 +1,16 @@
-import { type AccessToken, agentAdminRoutes, draftRoutes, tokenRoutes } from "@novi/core";
+import {
+  type AccessToken,
+  type AgentSettingsRead,
+  agentAdminRoutes,
+  agentAppAdminRoutes,
+  draftRoutes,
+  tokenRoutes,
+} from "@novi/core";
 import { and, eq, getTableColumns, gt, isNull, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import { cursorSeal, judgedPart, type KeyPart, readKeyed } from "../db/pages.ts";
-import { accessTokens, collections, dataSources, users } from "../db/schema.ts";
+import { accessTokens, agentClients, collections, dataSources, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import {
@@ -11,33 +18,51 @@ import {
   pruneAccessTokens,
   revokeAccessToken,
   storedScopes,
+  type TokenRow,
   tokensOf,
 } from "../identity/access-tokens.ts";
 import { audit } from "../services/audit.ts";
 import type { Services } from "../services.ts";
+import { signingInPossible } from "./addresses.ts";
+import {
+  pruneApps,
+  registerByHand,
+  registeredApps,
+  removeRegistered,
+} from "./authorization/apps.ts";
+import { pruneCodes } from "./authorization/codes.ts";
+import { policyOf, registerConnect } from "./authorization/connect.ts";
 import { pruneUsage } from "./budgets.ts";
 import { discardDraft, listDrafts, pruneDrafts, readDraft } from "./drafts.ts";
 import { readAgentSettings, readAgentSettingsAt, writeAgentSettings } from "./settings.ts";
 
 /**
  * The routes people and administrators manage agents with: a person's
- * tokens, everyone's for an administrator, the settings, and the drafts
- * agents leave, which the person's page opens. All are the app's own routes
+ * tokens and the apps they connected, everyone's for an administrator, the
+ * settings, the apps registered by hand, the question an app that asks to
+ * connect puts to a person, and the drafts agents leave, which the person's
+ * page opens. All are the app's own routes
  * and take the session cookie alone; the tools are served at `/mcp`.
  */
 
-type TokenRow = typeof accessTokens.$inferSelect;
+/** What describing tokens needs beside their rows. */
+interface Described {
+  sources: Map<string, string>;
+  collections: Map<string, string>;
+  /** The client each token belongs to. */
+  clients: Map<string, Pick<typeof agentClients.$inferSelect, "kind" | "address">>;
+}
 
 /**
- * The names of the data sources and collections tokens are limited to. A
- * person sees only the names they may still see; an administrator (no
- * checker) sees every one.
+ * The names of the data sources and collections tokens are limited to, and
+ * the clients they belong to. A person sees only the names they may still
+ * see; an administrator (no checker) sees every one.
  */
 async function namesOf(
   services: Pick<Services, "db">,
   rows: readonly TokenRow[],
   checker: AccessChecker | null,
-): Promise<{ sources: Map<string, string>; collections: Map<string, string> }> {
+): Promise<Described> {
   const sourceIds = [...new Set(rows.flatMap((row) => row.datasourceIds ?? []))];
   const collectionIds = [...new Set(rows.flatMap((row) => row.collectionIds ?? []))];
   const sourceRows =
@@ -54,6 +79,14 @@ async function namesOf(
           .select({ id: collections.id, name: collections.name })
           .from(collections)
           .where(inIds(collections.id, collectionIds));
+  const clientIds = [...new Set(rows.map((row) => row.clientId))];
+  const clientRows =
+    clientIds.length === 0
+      ? []
+      : await services.db
+          .select({ id: agentClients.id, kind: agentClients.kind, address: agentClients.address })
+          .from(agentClients)
+          .where(inIds(agentClients.id, clientIds));
   const sources = new Map<string, string>();
   for (const row of sourceRows) {
     if (!checker || (await checker.hasAnyDataAccess(row.id))) sources.set(row.id, row.name);
@@ -65,18 +98,27 @@ async function namesOf(
   for (const row of collectionRows) {
     if (!levels || contentAllows(levels.get(row.id) ?? "none", "view")) named.set(row.id, row.name);
   }
-  return { sources, collections: named };
+  return {
+    sources,
+    collections: named,
+    clients: new Map(clientRows.map((row) => [row.id, row])),
+  };
 }
 
 /** A token as the API describes it. */
 function describeToken(
   row: TokenRow,
-  names: { sources: Map<string, string>; collections: Map<string, string> },
+  names: Described,
   owner?: { id: string; name: string },
 ): AccessToken {
+  const client = names.clients.get(row.clientId);
   return {
     id: row.id,
     name: row.name,
+    app:
+      client === undefined || client.kind === "personal"
+        ? null
+        : { kind: client.kind, address: client.address, sentTo: row.sentTo ?? "" },
     scopes: storedScopes(row),
     dataSources:
       row.datasourceIds === null
@@ -96,17 +138,14 @@ function describeToken(
 }
 
 export function registerAgents(router: Router, services: Services): void {
+  registerConnect(router, services);
+
   router.route(tokenRoutes.list, async ({ subject }) => {
     const settings = await readAgentSettings(services.db);
     const rows = await tokensOf(services.db, subject.userId);
     const names = await namesOf(services, rows, accessFor(services, subject));
     return {
-      policy: {
-        enabled: settings.enabled,
-        results: settings.results,
-        tokenDefaultDays: settings.tokenDefaultDays,
-        tokenMaxDays: settings.tokenMaxDays,
-      },
+      policy: policyOf(services, settings),
       tokens: rows.map((row) => describeToken(row, names)),
     };
   });
@@ -123,7 +162,13 @@ export function registerAgents(router: Router, services: Services): void {
     return describeToken(row, await namesOf(services, [row], accessFor(services, subject)));
   });
 
-  router.route(agentAdminRoutes.settings, async () => readAgentSettingsAt(services.db));
+  const { site } = services.config;
+  const settingsRead = async (): Promise<AgentSettingsRead> => ({
+    ...(await readAgentSettingsAt(services.db)),
+    signingIn: signingInPossible(site),
+  });
+
+  router.route(agentAdminRoutes.settings, settingsRead);
 
   router.route(agentAdminRoutes.updateSettings, async ({ subject, actor, body }) => {
     await transaction(services.db, async (tx) => {
@@ -138,7 +183,18 @@ export function registerAgents(router: Router, services: Services): void {
         details: { changed },
       });
     });
-    return readAgentSettingsAt(services.db);
+    return settingsRead();
+  });
+
+  router.route(agentAppAdminRoutes.list, async () => ({ apps: await registeredApps(services) }));
+
+  router.route(agentAppAdminRoutes.create, async ({ actor, body }) =>
+    registerByHand(services, actor, body),
+  );
+
+  router.route(agentAppAdminRoutes.remove, async ({ actor, params }) => {
+    await removeRegistered(services, actor, params.id);
+    return { ok: true as const };
   });
 
   router.route(agentAdminRoutes.tokens, async ({ subject, query }) => {
@@ -213,6 +269,8 @@ export function registerAgents(router: Router, services: Services): void {
     "agents-prune",
     async () => {
       await pruneAccessTokens(services);
+      await pruneCodes(services);
+      await pruneApps(services);
       await pruneDrafts(services);
       await pruneUsage(services);
     },

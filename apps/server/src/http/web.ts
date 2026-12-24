@@ -55,10 +55,10 @@ async function topFiles(dist: string): Promise<Set<string>> {
 
 /**
  * Paths no page is at: the API, the agents' endpoint and what is under it,
- * and the well-known locations of discovery (RFC 8615), which answer what
- * a route there says, or `404`.
+ * what apps call to connect to it, and the well-known locations of
+ * discovery (RFC 8615), which answer what a route there says, or `404`.
  */
-const NOT_PAGES = /^\/(api|mcp|\.well-known)(\/|$)/;
+const NOT_PAGES = /^\/(api|mcp|oauth|\.well-known)(\/|$)/;
 
 /** Whether a path is one the page may answer. */
 export const isPagePath = (path: string): boolean => !NOT_PAGES.test(path);

@@ -1,4 +1,5 @@
 import type { AgentScope } from "@novi/core";
+import type { AGENT_CLIENT_KINDS } from "../db/schema.ts";
 
 /**
  * An agent acting for a person: the identity it has under that person's
@@ -14,7 +15,7 @@ export interface Invocation {
   /** The token the agent came with. */
   tokenId: string;
   /** The client the token belongs to; `name` is what the client last called itself, if anything. */
-  client: { id: string; kind: "personal"; name: string | null };
+  client: { id: string; kind: (typeof AGENT_CLIENT_KINDS)[number]; name: string | null };
   /** What the person allowed it, `content:read` always among them. */
   scopes: ReadonlySet<AgentScope>;
   /** The data sources it may read; null for every one the person may. */

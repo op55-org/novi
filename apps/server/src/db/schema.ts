@@ -1,4 +1,5 @@
 import {
+  APP_KINDS,
   admissionSchema,
   attributeMappingSchema,
   cardOverridesSchema,
@@ -1257,13 +1258,13 @@ export const queryExecutionInputs = pgTable(
 // Agents
 // ---------------------------------------------------------------------------
 
-export const AGENT_CLIENT_KINDS = ["personal"] as const;
+export const AGENT_CLIENT_KINDS = ["personal", ...APP_KINDS] as const;
 
 /**
  * A client agents connect through. Every token belongs to one. `personal`
- * is the one built-in client every personal access token belongs to;
- * clients registered through an authorization flow are planned as kinds of
- * their own.
+ * is the one built-in client every personal access token belongs to; the
+ * others are apps people connect by signing in, by how each became known
+ * (`core`'s `APP_KINDS`).
  */
 export const agentClients = pgTable(
   "agent_clients",
@@ -1271,15 +1272,45 @@ export const agentClients = pgTable(
     id: uuid("id").primaryKey(),
     kind: text("kind", { enum: AGENT_CLIENT_KINDS }).notNull(),
     name: text("name").notNull(),
+    /** The address of the document that identifies a `document` app; null for every other kind. */
+    address: text("address").unique("agent_clients_address_key"),
+    /**
+     * The addresses a person may be sent back to. Null for `personal`, and
+     * for `document`, whose document says them each time.
+     */
+    redirectUris: text("redirect_uris").array(),
+    /** SHA-256 of a registered app's secret, as hex; null for an app without one. */
+    secretHash: text("secret_hash"),
+    /** Whether it asked for refresh tokens. Null for `personal` and `document`, as above. */
+    refreshes: boolean("refreshes"),
     createdAt: createdAt(),
+    /** The administrator who registered it. */
+    createdBy: uuid("created_by").references(() => users.id, { onDelete: "set null" }),
   },
-  (t) => [check("agent_clients_kind_check", sql`${t.kind} in (${oneOf(AGENT_CLIENT_KINDS)})`)],
+  (t) => [
+    index("agent_clients_kind_idx").on(t.kind, t.createdAt),
+    check("agent_clients_kind_check", sql`${t.kind} in (${oneOf(AGENT_CLIENT_KINDS)})`),
+    check("agent_clients_address_check", sql`(${t.kind} = 'document') = (${t.address} is not null)`),
+    check(
+      "agent_clients_registration_check",
+      sql`(${t.kind} in ('dynamic', 'registered')) = (${t.redirectUris} is not null) and (${t.redirectUris} is null) = (${t.refreshes} is null)`,
+    ),
+    check(
+      "agent_clients_secret_check",
+      sql`${t.secretHash} is null or ${t.kind} = 'registered'`,
+    ),
+  ],
 );
 
 /**
  * A token an agent comes with: whose it is, what it may do, and what it is
  * limited to. Only its hash is kept. Nothing about the person's access is
  * copied here: each request reads the person as they are then.
+ *
+ * What an app holds that its person allowed is one row too, for as long as
+ * it is connected. Its access token and its refresh token are replaced in
+ * the row at every refresh, so there is never a second live one, and the
+ * budgets, drafts, and audit events that name the row go on naming it.
  */
 export const accessTokens = pgTable(
   "access_tokens",
@@ -1294,6 +1325,20 @@ export const accessTokens = pgTable(
     name: text("name").notNull(),
     /** SHA-256 of the token's text, as hex. */
     tokenHash: text("token_hash").notNull().unique("access_tokens_token_hash_key"),
+    /** The address of the endpoint an app's token is for, and is refused elsewhere; null for a personal one. */
+    resource: text("resource"),
+    /** The host an app's person was sent back to when they allowed it; null for a personal one. */
+    sentTo: text("sent_to"),
+    /**
+     * When the access token whose hash this is ends, for an app that
+     * refreshes it; the row's own end is `expiresAt`. Null when it lives as
+     * long as the row.
+     */
+    secretExpiresAt: at("secret_expires_at"),
+    /** SHA-256 of the part of an app's refresh token that stays the same, which finds the row. */
+    refreshFamilyHash: text("refresh_family_hash").unique("access_tokens_refresh_family_hash_key"),
+    /** SHA-256 of the part that changes at every use: any other, with the same family, is spent. */
+    refreshHash: text("refresh_hash"),
     /** `core`'s agent scopes, in their order. */
     scopes: text("scopes").array().notNull(),
     /** The data sources it may read; null for every one the person may. Never empty. */
@@ -1312,10 +1357,64 @@ export const accessTokens = pgTable(
   (t) => [
     index("access_tokens_user_idx").on(t.userId, t.createdAt),
     index("access_tokens_created_idx").on(t.createdAt, t.id),
+    index("access_tokens_client_idx").on(t.clientId),
+    check("access_tokens_app_check", sql`(${t.resource} is null) = (${t.sentTo} is null)`),
+    check(
+      "access_tokens_refresh_check",
+      sql`(${t.refreshFamilyHash} is null) = (${t.refreshHash} is null) and (${t.refreshHash} is null) = (${t.secretExpiresAt} is null) and (${t.refreshHash} is null or ${t.resource} is not null)`,
+    ),
     check(
       "access_tokens_limits_check",
       sql`coalesce(cardinality(${t.datasourceIds}), 1) > 0 and coalesce(cardinality(${t.collectionIds}), 1) > 0`,
     ),
+  ],
+);
+
+/**
+ * An authorization code: what an app is handed when a person allows it, to
+ * trade for its token. Bound to everything the person answered, single use,
+ * and gone in a minute; kept for a day after, so a second use of one is
+ * known and an answer cannot be given twice. Timed on the database's clock.
+ */
+export const agentCodes = pgTable(
+  "agent_codes",
+  {
+    id: uuid("id").primaryKey(),
+    /** SHA-256 of the code's text, as hex. */
+    codeHash: text("code_hash").notNull().unique("agent_codes_code_hash_key"),
+    /** The question the person answered: one question is allowed once. */
+    questionId: uuid("question_id").notNull().unique("agent_codes_question_id_key"),
+    clientId: uuid("client_id")
+      .notNull()
+      .references(() => agentClients.id, { onDelete: "cascade" }),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    /** What the app called itself on the page the person answered. */
+    name: text("name").notNull(),
+    /** The address the code was sent to, exactly. */
+    redirectUri: text("redirect_uri").notNull(),
+    /** The PKCE challenge (S256). */
+    challenge: text("challenge").notNull(),
+    resource: text("resource").notNull(),
+    scopes: text("scopes").array().notNull(),
+    datasourceIds: uuid("datasource_ids").array(),
+    collectionIds: uuid("collection_ids").array(),
+    /** How long the app stays connected, in days, from when the code is traded. */
+    days: integer("days").notNull(),
+    /** Whether the app is given a refresh token. */
+    refreshes: boolean("refreshes").notNull(),
+    createdAt: createdAt(),
+    expiresAt: at("expires_at").notNull(),
+    redeemedAt: at("redeemed_at"),
+    /** What it was traded for. */
+    tokenId: uuid("token_id").references(() => accessTokens.id, { onDelete: "set null" }),
+  },
+  (t) => [
+    index("agent_codes_user_idx").on(t.userId),
+    index("agent_codes_client_idx").on(t.clientId),
+    index("agent_codes_created_idx").on(t.createdAt),
+    index("agent_codes_token_idx").on(t.tokenId),
   ],
 );
 

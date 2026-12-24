@@ -42,7 +42,7 @@ function answer(bytes: string) {
     if (body !== "0\r\n\r\n") return;
   } else if (Buffer.byteLength(body) !== Number(/^content-length: (\d+)$/im.exec(head)?.[1]))
     return;
-  if (/^www-authenticate: Bearer resource_metadata="[^"]+"$/im.test(head))
+  if (/^www-authenticate: Bearer resource_metadata="[^"]+"(?:, scope="[^"]+")?$/im.test(head))
     return `${status} bearer`;
   if (status === "401" && !/^x-body-read: false$/im.test(head)) return "read before refusing";
   const json = JSON.parse(body);
