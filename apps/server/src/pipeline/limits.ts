@@ -8,7 +8,7 @@ import {
   noneByClass,
   type Places,
   type SourceDemand,
-  WORK_CLASSES,
+  total,
   type WorkClass,
 } from "./shares.ts";
 import { cancelled, watchWait } from "./waits.ts";
@@ -307,7 +307,7 @@ export class RunGate {
     const [, id, workClass] = key.split(":");
     const source = this.#sources.get(id ?? "");
     if (!source) return 0;
-    if (workClass === undefined) return totalOf(source.running);
+    if (workClass === undefined) return total(source.running);
     return source.running[workClass as WorkClass] ?? 0;
   }
 
@@ -763,12 +763,6 @@ type GateLimits = Pick<
   RunLimits,
   "perUser" | "maintenancePerSource" | "queueWaitMs" | "queueLength" | "userQueueLength"
 >;
-
-function totalOf(counts: ByClass): number {
-  let sum = 0;
-  for (const workClass of WORK_CLASSES) sum += counts[workClass];
-  return sum;
-}
 
 function queueOf(queues: Map<string, Waiter[]>, key: string): Waiter[] {
   let queue = queues.get(key);
