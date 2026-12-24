@@ -943,7 +943,9 @@ export function heldToSuite(
     for (const settings of [...settingsToTry(implementation, id, result, stats, first), ...own]) {
       held.tried.push(settings);
       run.tried.push(settings);
-      const seen = examine(implementation, id, result, settings, stats);
+      const seen =
+        (none && unchanged(implementation, id, result, settings, stats, none)) ??
+        examine(implementation, id, result, settings, stats);
       // The first tried is none: what each other setting moves is seen against it.
       none ??= seen;
       run.none = none;
@@ -962,6 +964,41 @@ export function heldToSuite(
     unmovedControls(implementation.panel, [...moved, ...unseen]).map((path) => unmovedFault(path)),
   );
   return held;
+}
+
+/**
+ * What a setting shows that gives only what is drawn without it (a
+ * choice's default, chosen): the drawing with none, read already, where it
+ * draws the same, its functions the same by their text. Undefined where it
+ * gives anything else, or draws another way, and is to be read itself.
+ */
+function unchanged(
+  implementation: VisualizationImplementation,
+  id: string,
+  result: ResultSet,
+  settings: StoredSettings,
+  stats: ResultStats,
+  none: Seen,
+): Seen | undefined {
+  const resolved = record(none.drawn?.settings);
+  if (none.drawn === undefined || resolved === undefined) return undefined;
+  if (!Object.entries(settings).every(([key, value]) => same(value, resolved[key]))) {
+    return undefined;
+  }
+  try {
+    const drawn = drawWith(implementation, id, result, settings, staticContext(), stats);
+    return asText(drawn) === asText(none.drawn) ? none : undefined;
+  } catch {
+    // Its failure is reported where it is read.
+    return undefined;
+  }
+}
+
+/** A drawing whole, as text: its functions by theirs. */
+function asText(drawn: Drawn): string {
+  return JSON.stringify(drawn, (_, value: unknown) =>
+    typeof value === "function" ? String(value) : value,
+  );
 }
 
 /** The suite's words for a control no setting moves. */
@@ -1103,7 +1140,10 @@ export function describeEveryVisualization(
         expect([...said].filter((source) => !known.has(source))).toEqual([]);
         expect(said.size).toBeGreaterThan(part === undefined ? 20 : 0);
       });
+    }
 
+    // One part draws them for the whole suite.
+    if (only === undefined && (part === undefined || part === 0)) {
       it("draws every result as its automatic choice", async () => {
         const failures: string[] = [];
         for (const { name, result } of results) {
