@@ -88,6 +88,9 @@ const IDLE: RunSnapshot = {
   finishedAt: null,
 };
 
+/** What a snapshot says once no run is under way. */
+const ENDED = { busy: false, startedAt: null, phase: null } as const;
+
 function urlOf(request: RunRequest): string {
   return request.kind === "question"
     ? routeUrl(runRoutes.question.path, { id: request.questionId })
@@ -155,9 +158,7 @@ export class QuestionRunner {
         run: { status: "failed", error },
         answers: null,
         ...(this.refused(request) ? { result: null, finishedAt: null } : {}),
-        busy: false,
-        startedAt: null,
-        phase: null,
+        ...ENDED,
       });
     };
     runStream(urlOf(request), runBody(request, fresh), {
@@ -175,9 +176,7 @@ export class QuestionRunner {
             result: event.result,
             answers: other ? null : request,
             finishedAt: Date.now(),
-            busy: false,
-            startedAt: null,
-            phase: null,
+            ...ENDED,
           });
           if (other && event.revision !== undefined) this.onOtherRevision?.(event.revision);
         } else if (event.type === "error") {
@@ -200,17 +199,7 @@ export class QuestionRunner {
 
   /** Stops the run under way; the result before it, if any, stays on screen. */
   cancel(): void {
-    if (!this.#controller) return;
-    this.#controller.abort();
-    this.#controller = null;
-    const previous = this.#snapshot.result;
-    this.#set({
-      run: previous ? { status: "done", result: previous } : null,
-      busy: false,
-      startedAt: null,
-      phase: null,
-      cancelled: true,
-    });
+    this.#end({ cancelled: true });
   }
 
   /**
@@ -219,15 +208,18 @@ export class QuestionRunner {
    * answers. Unlike `cancel`, nothing says the person stopped it.
    */
   abandon(): void {
+    this.#end({});
+  }
+
+  #end(told: Partial<RunSnapshot>): void {
     if (!this.#controller) return;
     this.#controller.abort();
     this.#controller = null;
     const previous = this.#snapshot.result;
     this.#set({
       run: previous ? { status: "done", result: previous } : null,
-      busy: false,
-      startedAt: null,
-      phase: null,
+      ...ENDED,
+      ...told,
     });
   }
 
