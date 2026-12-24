@@ -36,8 +36,10 @@ export interface FormProps {
   serverFolders?: readonly string[] | undefined;
 }
 
+type ChoiceValue = string | number | boolean;
+
 /** A choice's options as the strings selects and radio buttons hold. */
-const token = (value: string | number | boolean) => JSON.stringify(value);
+const token = (value: ChoiceValue) => JSON.stringify(value);
 
 /** Choices with up to this many options show as radio buttons; longer ones as a select. */
 const RADIO_LIMIT = 4;
@@ -197,155 +199,103 @@ function FormControlField({
     !control.required &&
     control.kind !== "toggle" &&
     !("default" in control && control.default !== undefined);
+  if (control.kind === "toggle") {
+    return (
+      <Switch
+        checked={value === true}
+        onCheckedChange={onChange}
+        disabled={disabled}
+        description={control.help}
+      >
+        {control.label}
+      </Switch>
+    );
+  }
+  const said = {
+    help: helpOf(control, serverFolders),
+    error,
+    optional,
+  };
+  const text = typeof value === "string" ? value : "";
+  let input: ReactNode;
   switch (control.kind) {
-    case "toggle":
-      return (
-        <Switch
-          checked={value === true}
-          onCheckedChange={onChange}
-          disabled={disabled}
-          description={control.help}
-        >
-          {control.label}
-        </Switch>
-      );
     case "choice": {
-      const options = control.options.map((option) => ({
-        value: token(option.value),
-        label: option.label,
-        description: option.help,
-      }));
-      const current =
-        value === undefined || value === null ? null : token(value as string | number | boolean);
-      const choose = (picked: string) => {
-        const option = control.options.find((candidate) => token(candidate.value) === picked);
-        if (option) onChange(option.value);
+      const choice = {
+        value: value === undefined || value === null ? null : token(value as ChoiceValue),
+        onValueChange: (picked: string) => {
+          const option = control.options.find((candidate) => token(candidate.value) === picked);
+          if (option) onChange(option.value);
+        },
+        options: control.options.map((option) => ({
+          value: token(option.value),
+          label: option.label,
+          description: option.help,
+        })),
+        disabled,
       };
       if (control.options.length <= RADIO_LIMIT) {
-        return (
-          <RadioGroup
-            legend={control.label}
-            help={control.help}
-            error={error}
-            optional={optional}
-            value={current}
-            onValueChange={choose}
-            options={options}
-            disabled={disabled}
-          />
-        );
+        return <RadioGroup legend={control.label} {...said} {...choice} />;
       }
-      return (
-        <Field
-          id={id}
-          label={control.label}
-          help={control.help}
-          error={error}
-          optional={optional}
-          required={control.required}
-        >
-          <Select
-            value={current}
-            onValueChange={choose}
-            options={options}
-            disabled={disabled}
-            placeholder={t("Choose…")}
-          />
-        </Field>
-      );
+      input = <Select {...choice} placeholder={t("Choose…")} />;
+      break;
     }
     case "listed":
-      return (
-        <Field
-          id={id}
-          label={control.label}
-          help={control.help}
-          error={error}
-          optional={optional}
-          required={control.required}
-        >
-          <ListedSetting
-            control={control}
-            value={typeof value === "string" ? value : ""}
-            ask={choices}
-            disabled={disabled}
-            onChange={onChange}
-          />
-        </Field>
+      input = (
+        <ListedSetting
+          control={control}
+          value={text}
+          ask={choices}
+          disabled={disabled}
+          onChange={onChange}
+        />
       );
+      break;
     case "number":
-      return (
-        <Field
-          id={id}
-          label={control.label}
-          help={control.help}
-          error={error}
-          optional={optional}
-          required={control.required}
-        >
-          <NumberField
-            value={typeof value === "number" ? value : null}
-            onValueChange={(next) => onChange(next === null ? undefined : next)}
-            min={control.min}
-            max={control.max}
-            integer={control.integer}
-            placeholder={control.placeholder}
-            disabled={disabled}
-          />
-        </Field>
+      input = (
+        <NumberField
+          value={typeof value === "number" ? value : null}
+          onValueChange={(next) => onChange(next === null ? undefined : next)}
+          min={control.min}
+          max={control.max}
+          integer={control.integer}
+          placeholder={control.placeholder}
+          disabled={disabled}
+        />
       );
+      break;
     case "secret":
-      return (
-        <Field
+      input = (
+        <SecretInput
           id={id}
           label={control.label}
-          help={control.help}
-          error={error}
-          optional={optional}
-          required={control.required}
-        >
-          <SecretInput
-            id={id}
-            label={control.label}
-            multiline={control.multiline === true}
-            value={value}
-            stored={stored}
-            required={control.required === true}
-            disabled={disabled}
-            onChange={onChange}
-          />
-        </Field>
+          multiline={control.multiline === true}
+          value={value}
+          stored={stored}
+          required={control.required === true}
+          disabled={disabled}
+          onChange={onChange}
+        />
       );
-    default:
-      return (
-        <Field
-          id={id}
-          label={control.label}
-          help={helpOf(control, serverFolders)}
-          error={error}
-          optional={optional}
-          required={control.required}
-        >
-          {control.multiline ? (
-            <TextArea
-              value={typeof value === "string" ? value : ""}
-              onChange={(event) => onChange(event.target.value)}
-              placeholder={control.placeholder}
-              disabled={disabled}
-            />
-          ) : (
-            <TextField
-              value={typeof value === "string" ? value : ""}
-              onChange={(event) => onChange(event.target.value)}
-              placeholder={control.placeholder}
-              disabled={disabled}
-              autoComplete="off"
-              spellCheck={false}
-            />
-          )}
-        </Field>
+      break;
+    default: {
+      const typed = {
+        value: text,
+        onChange: (event: { target: { value: string } }) => onChange(event.target.value),
+        placeholder: control.placeholder,
+        disabled,
+      };
+      input = control.multiline ? (
+        <TextArea {...typed} />
+      ) : (
+        <TextField {...typed} autoComplete="off" spellCheck={false} />
       );
+    }
   }
+  return (
+    <Field id={id} label={control.label} {...said} required={control.required}>
+      {input}
+    </Field>
+  );
 }
 
 interface SecretInputProps {
@@ -420,25 +370,16 @@ function SecretInput({
       </div>
     );
   }
-  const text = typeof value === "string" ? value : "";
+  const typed = {
+    value: typeof value === "string" ? value : "",
+    onChange: (event: { target: { value: string } }) => onChange(event.target.value),
+    disabled,
+    placeholder: stored ? t("Enter the new value") : undefined,
+  };
   const input = multiline ? (
-    <TextArea
-      value={text}
-      onChange={(event) => onChange(event.target.value)}
-      disabled={disabled}
-      code
-      autoComplete="off"
-      placeholder={stored ? t("Enter the new value") : undefined}
-    />
+    <TextArea {...typed} code autoComplete="off" />
   ) : (
-    <TextField
-      type="password"
-      value={text}
-      onChange={(event) => onChange(event.target.value)}
-      disabled={disabled}
-      autoComplete="new-password"
-      placeholder={stored ? t("Enter the new value") : undefined}
-    />
+    <TextField {...typed} type="password" autoComplete="new-password" />
   );
   if (!stored) return input;
   return (
