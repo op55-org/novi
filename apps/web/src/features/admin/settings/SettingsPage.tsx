@@ -13,9 +13,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useMemo, useState } from "react";
 import { apiQuery, authStatusQuery, call, isForbidden } from "../../../api/index.ts";
-import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
-import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { sameValue } from "../../../app/drafts.ts";
+import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
 import { locale, t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -173,80 +172,41 @@ function keptProblem(kept: Kept, least: number): string | undefined {
   return undefined;
 }
 
-/**
- * The settings as a form. While it holds changes it keeps the read it was
- * started from, and saving names that read's revision: when someone else
- * changed the settings since, the server refuses, and the person chooses
- * whose changes to keep.
- */
+/** The settings as a form (`useSavedForm`). */
 function SettingsForm({ saved }: { saved: SettingsRead }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"save">();
-  const saving = once.isPending("save");
-  const [base, setBase] = useState(saved);
-  const [draft, setDraft] = useState(() => fieldsOf(saved));
+  const form = useSavedForm<SettingsRead, Draft>({
+    read: saved,
+    queryKey: apiQuery(settingsRoutes.get).queryKey,
+    fields: fieldsOf,
+    changed: (base, draft) => Object.keys(changesOf(base, draft)).length > 0,
+    rebase: rebaseSettings,
+    send: (from, draft, signal) =>
+      call(
+        settingsRoutes.update,
+        { body: { revision: from.revision, ...changesOf(from, draft) } },
+        { signal },
+      ),
+    readAgain: (signal) => call(settingsRoutes.get, undefined, { signal }),
+    onSaved: (next, from) => {
+      // The site's name is in every page's title, read from the sign-in status.
+      queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
+        status ? { ...status, siteName: next.siteName } : status,
+      );
+      toast({
+        tone: "success",
+        title: sameValue(from.baseMap, next.baseMap)
+          ? t("Saved")
+          : t("Saved. Reload the page to use the new map settings."),
+      });
+    },
+  });
+  const { base, draft, setDraft, dirty, error } = form;
   const [attempts, setAttempts] = useState(0);
   const tried = attempts > 0;
-  const [error, setError] = useState<unknown>(null);
-  const [theirs, setTheirs] = useState<SettingsRead | null>(null);
   const zones = useMemo(() => timeZoneOptions(base.reportTimeZone), [base.reportTimeZone]);
   const weekdays = useMemo(() => weekdayOptions(), []);
-  const changes = changesOf(base, draft);
-  const dirty = Object.keys(changes).length > 0;
-  if (!dirty && !saving && saved !== base) {
-    setBase(saved);
-    setDraft((current) => rebaseSettings(base, current, saved));
-  }
-
-  const key = apiQuery(settingsRoutes.get).queryKey;
-  /** Puts an answer in the page's cache and gives the cached copy. */
-  const cache = (read: SettingsRead) => {
-    queryClient.setQueryData(key, read);
-    return queryClient.getQueryData(key) ?? read;
-  };
-  const moveTo = (from: SettingsRead, next: SettingsRead) => {
-    setBase(next);
-    setDraft((current) => rebaseSettings(from, current, next));
-  };
-  const save = (from: SettingsRead, sent: Draft) =>
-    once.run("save", async () => {
-      setError(null);
-      const signal = leaving();
-      try {
-        const next = await call(
-          settingsRoutes.update,
-          { body: { revision: from.revision, ...changesOf(from, sent) } },
-          { signal },
-        );
-        // The site's name is in every page's title, read from the sign-in status.
-        queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
-          status ? { ...status, siteName: next.siteName } : status,
-        );
-        // What was sent is saved; what changed since it was sent stays a change.
-        const now = cache(next);
-        setBase(now);
-        setDraft((current) => keepFieldChangesSince(sent, current, fieldsOf(now)));
-        toast({
-          tone: "success",
-          title: sameValue(from.baseMap, next.baseMap)
-            ? t("Saved")
-            : t("Saved. Reload the page to use the new map settings."),
-        });
-      } catch (caught) {
-        if (isAbort(caught)) return;
-        if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(settingsRoutes.get, undefined, { signal }).catch(() => null);
-          if (signal.aborted) return;
-          if (now) {
-            setTheirs(cache(now));
-            return;
-          }
-        }
-        setError(caught);
-      }
-    });
   const server =
     isNoviError(error) && error.code === "invalid-request"
       ? serverFieldErrors(error.details, "body")
@@ -262,7 +222,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
     setAttempts((count) => count + 1);
     if (draft.siteName.trim() === "" || runsProblem || auditProblem || !dirty) return;
     if (draft.map.enabled && !baseMapSchema.safeParse(mapOf(draft.map)).success) return;
-    void save(base, draft);
+    form.save();
   };
   /** Days kept, with "Keep everything". */
   const kept = (
@@ -325,7 +285,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
         draft={draft.map}
         change={(map) => {
           setDraft({ ...draft, map });
-          if (server.baseMap) setError(null);
+          if (server.baseMap) form.clearError();
         }}
         attempts={attempts}
         errors={isNoviError(error) ? serverFieldErrors(error.details, "body.baseMap") : {}}
@@ -339,26 +299,14 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
         error={error !== null && Object.keys(server).length === 0 && !nameError ? error : null}
       />
       <div className="settings-form__actions">
-        <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
+        <Button type="submit" variant="primary" loading={form.saving} disabled={!dirty}>
           {t("Save changes")}
         </Button>
       </div>
-      <ConflictDialog
-        open={theirs !== null}
-        title={t("Someone else changed the settings")}
-        onClose={() => setTheirs(null)}
-        onTakeTheirs={() => {
-          if (!theirs) return;
-          setBase(theirs);
-          setDraft(fieldsOf(theirs));
-        }}
-        onKeepMine={() => {
-          if (theirs) moveTo(base, theirs);
-        }}
-      />
-      <LeaveGuard
-        unsaved={() => dirty}
-        description={t("Your changes to the settings will be lost.")}
+      <SavedFormDialogs
+        form={form}
+        conflict={t("Someone else changed the settings")}
+        leaving={t("Your changes to the settings will be lost.")}
       />
     </form>
   );

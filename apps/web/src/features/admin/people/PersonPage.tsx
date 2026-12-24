@@ -12,9 +12,8 @@ import { useParams } from "@tanstack/react-router";
 import { Ellipsis, Plus, Unlink, X } from "lucide-react";
 import { type FormEvent, type ReactNode, useId, useRef, useState } from "react";
 import { call, isForbidden, isNotFound, useMe } from "../../../api/index.ts";
-import { keepFieldChangesSince } from "../../../app/drafts.ts";
-import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
+import { useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { formatRelative, joinNames } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -240,96 +239,53 @@ function useDisconnect(person: UserDetail) {
   return { entries, dialog };
 }
 
+/** What is wrong with the attributes a draft holds, by row; a provider's names cannot be taken. */
+function rowErrorsOf(base: UserDetail, draft: PersonDraft): Map<string, string> {
+  const given = new Map(
+    Object.entries(base.providedAttributes).map(([name, from]) => [name, from.providerName]),
+  );
+  return attributeErrors(draft.attributes, given);
+}
+
 /**
  * A person's name, email, whether they administer Novi, their groups, and
  * their attributes, saved together in one request that succeeds or fails
  * whole. Being an administrator is offered neither for oneself nor for the
  * last administrator.
- *
- * The form keeps the read of the person it was started from while it holds
- * changes; without changes it follows newer reads. Saving names that read's
- * revision: when someone else changed the person since, the server refuses,
- * and the person chooses whose changes to keep. What is saved is what was
- * sent; changes made while it was on its way stay changes, and leaving ends
- * a save not answered yet.
  */
 function PersonForm({ person, groups }: { person: UserDetail; groups: readonly GroupDetail[] }) {
   const me = useMe();
   const queryClient = useQueryClient();
   const toast = useToast();
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"save">();
-  const saving = once.isPending("save");
-  const [base, setBase] = useState(person);
-  const [draft, setDraft] = useState(() => draftOf(person));
+  const form = useSavedForm<UserDetail, PersonDraft>({
+    read: person,
+    queryKey: personQuery(person.id).queryKey,
+    fields: draftOf,
+    // An attribute without a name or a value yet is an edit too, though it is not sent.
+    changed: (base, draft) =>
+      hasChanges(changesOf(base, draft)) || rowErrorsOf(base, draft).size > 0,
+    rebase: rebaseDraft,
+    send: (from, draft, signal) =>
+      call(
+        userRoutes.update,
+        {
+          params: { id: person.id },
+          body: { revision: from.revision, ...changesOf(from, draft) },
+        },
+        { signal },
+      ),
+    readAgain: (signal) => call(userRoutes.get, { params: { id: person.id } }, { signal }),
+    onSaved: () => toast({ tone: "success", title: t("Saved") }),
+    onAnswered: () => void invalidatePeople(queryClient),
+  });
+  const { base, draft, dirty, error } = form;
+  const change = (next: Partial<PersonDraft>) =>
+    form.setDraft((current) => ({ ...current, ...next }));
   const [tried, setTried] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [theirs, setTheirs] = useState<UserDetail | null>(null);
-  const change = (next: Partial<PersonDraft>) => setDraft((current) => ({ ...current, ...next }));
-
   const changes = changesOf(base, draft);
-  const given = new Map(
-    Object.entries(base.providedAttributes).map(([name, from]) => [name, from.providerName]),
-  );
-  const rowErrors = attributeErrors(draft.attributes, given);
-  // An attribute without a name or a value yet is an edit too, though it is not sent.
-  const dirty = hasChanges(changes) || rowErrors.size > 0;
-  if (!dirty && !saving && person !== base) {
-    setBase(person);
-    setDraft((current) => rebaseDraft(base, current, person));
-  }
+  const rowErrors = rowErrorsOf(base, draft);
   const nameMissing = draft.name.trim() === "";
   const emailMissing = draft.email.trim() === "";
-
-  const key = personQuery(person.id).queryKey;
-  /** Puts an answer in the page's cache and gives the cached copy. */
-  const cache = (read: UserDetail) => {
-    queryClient.setQueryData(key, read);
-    return queryClient.getQueryData(key) ?? read;
-  };
-  /** Moves the draft from `from` onto a newer read, keeping what it changed. */
-  const moveTo = (from: UserDetail, next: UserDetail) => {
-    setBase(next);
-    setDraft((current) => rebaseDraft(from, current, next));
-  };
-
-  const save = (from: UserDetail, sent: PersonDraft) =>
-    once.run("save", async () => {
-      setError(null);
-      const signal = leaving();
-      try {
-        const saved = await call(
-          userRoutes.update,
-          {
-            params: { id: person.id },
-            body: { revision: from.revision, ...changesOf(from, sent) },
-          },
-          { signal },
-        );
-        // What was sent is saved; what changed since it was sent stays a change.
-        const now = cache(saved);
-        setBase(now);
-        setDraft((current) => keepFieldChangesSince(sent, current, draftOf(now)));
-        toast({ tone: "success", title: t("Saved") });
-      } catch (caught) {
-        if (isAbort(caught)) return;
-        // A conflict is someone else's save when the person is at a newer revision now;
-        // otherwise it is about this change (an email in use, the last administrator).
-        if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(userRoutes.get, { params: { id: person.id } }, { signal }).catch(
-            () => null,
-          );
-          if (signal.aborted) return;
-          if (now && now.revision !== from.revision) {
-            setTheirs(cache(now));
-            return;
-          }
-        }
-        setError(caught);
-      } finally {
-        if (!signal.aborted) void invalidatePeople(queryClient);
-      }
-    });
 
   const server =
     isNoviError(error) && error.code === "invalid-request"
@@ -349,7 +305,7 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
     event.preventDefault();
     setTried(true);
     if (nameMissing || emailMissing || rowErrors.size > 0 || !dirty) return;
-    void save(base, draft);
+    form.save();
   };
 
   const self = person.id === me.user.id;
@@ -406,26 +362,14 @@ function PersonForm({ person, groups }: { person: UserDetail; groups: readonly G
       <GivenAttributes person={base} />
       <DialogError error={shownError} />
       <div className="people-form__actions">
-        <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
+        <Button type="submit" variant="primary" loading={form.saving} disabled={!dirty}>
           {t("Save changes")}
         </Button>
       </div>
-      <ConflictDialog
-        open={theirs !== null}
-        title={t("Someone else changed {name}", { name: person.name })}
-        onClose={() => setTheirs(null)}
-        onTakeTheirs={() => {
-          if (!theirs) return;
-          setBase(theirs);
-          setDraft(draftOf(theirs));
-        }}
-        onKeepMine={() => {
-          if (theirs) moveTo(base, theirs);
-        }}
-      />
-      <LeaveGuard
-        unsaved={() => dirty}
-        description={t("Your changes to {name} will be lost.", { name: person.name })}
+      <SavedFormDialogs
+        form={form}
+        conflict={t("Someone else changed {name}", { name: person.name })}
+        leaving={t("Your changes to {name} will be lost.", { name: person.name })}
       />
     </form>
   );

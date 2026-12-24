@@ -11,9 +11,8 @@ import {
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, isForbidden, useListParts } from "../../../api/index.ts";
-import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
-import { LeaveGuard } from "../../../app/LeaveGuard.tsx";
-import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { sameValue } from "../../../app/drafts.ts";
+import { SavedFormDialogs, useSavedForm } from "../../../app/savedForm.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -101,65 +100,32 @@ function complete(held: HeldSettings): held is AgentSettings {
   return numbers.every((value) => value !== null);
 }
 
-/**
- * The settings as a form. While it holds changes it keeps the read it was
- * started from, and saving names that read's revision: when someone else
- * changed them since, the server refuses, and the person chooses whose
- * changes to keep.
- */
+/** The settings as a form (`useSavedForm`). */
 function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
   const queryClient = useQueryClient();
   const toast = useToast();
-  const leaving = useLeaveSignal();
-  const once = useOneAtATime<"save">();
-  const saving = once.isPending("save");
-  const [base, setBase] = useState(saved);
-  const [draft, setDraft] = useState<HeldSettings>(saved.settings);
+  const form = useSavedForm<AgentSettingsRead, HeldSettings>({
+    read: saved,
+    queryKey: apiQuery(agentAdminRoutes.settings).queryKey,
+    fields: (read) => read.settings,
+    changed: (base, draft) => !sameValue(draft, base.settings),
+    // A draft with a change is kept whole: every setting is sent, those not changed here too.
+    rebase: (from, draft, next) => (sameValue(draft, from.settings) ? next.settings : draft),
+    // Only a draft with every number is saved (`submit`).
+    send: (from, draft, signal) =>
+      call(
+        agentAdminRoutes.updateSettings,
+        { body: { revision: from.revision, settings: draft as AgentSettings } },
+        { signal },
+      ),
+    readAgain: (signal) => call(agentAdminRoutes.settings, undefined, { signal }),
+    onSaved: () => {
+      void queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
+      toast({ tone: "success", title: t("Saved") });
+    },
+  });
+  const { draft, setDraft, dirty, error } = form;
   const [tried, setTried] = useState(false);
-  const [error, setError] = useState<unknown>(null);
-  const [theirs, setTheirs] = useState<AgentSettingsRead | null>(null);
-  const dirty = !sameValue(draft, base.settings);
-  if (!dirty && !saving && saved !== base) {
-    setBase(saved);
-    setDraft(saved.settings);
-  }
-
-  const key = apiQuery(agentAdminRoutes.settings).queryKey;
-  const cache = (read: AgentSettingsRead) => {
-    queryClient.setQueryData(key, read);
-    return queryClient.getQueryData(key) ?? read;
-  };
-  const save = (from: AgentSettingsRead, sent: AgentSettings) =>
-    once.run("save", async () => {
-      setError(null);
-      const signal = leaving();
-      try {
-        const next = await call(
-          agentAdminRoutes.updateSettings,
-          { body: { revision: from.revision, settings: sent } },
-          { signal },
-        );
-        const now = cache(next);
-        setBase(now);
-        // What was sent is saved; what changed since it was sent stays a change.
-        setDraft((current) => keepFieldChangesSince<HeldSettings>(sent, current, now.settings));
-        void queryClient.invalidateQueries({ queryKey: apiKey(agentAdminRoutes.tokens) });
-        toast({ tone: "success", title: t("Saved") });
-      } catch (caught) {
-        if (isAbort(caught)) return;
-        if (isNoviError(caught) && caught.code === "conflict") {
-          const now = await call(agentAdminRoutes.settings, undefined, { signal }).catch(
-            () => null,
-          );
-          if (signal.aborted) return;
-          if (now) {
-            setTheirs(cache(now));
-            return;
-          }
-        }
-        setError(caught);
-      }
-    });
 
   const server =
     isNoviError(error) && error.code === "invalid-request"
@@ -177,7 +143,7 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
     event.preventDefault();
     setTried(true);
     if (!dirty || !complete(draft) || longest) return;
-    void save(base, draft);
+    form.save();
   };
 
   const budget = (whose: "tokenBudget" | "personBudget", legend: string) => {
@@ -315,26 +281,14 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
       </AdvancedOptions>
       <DialogError error={error !== null && Object.keys(server).length === 0 ? error : null} />
       <div className="agents-form__actions">
-        <Button type="submit" variant="primary" loading={saving} disabled={!dirty}>
+        <Button type="submit" variant="primary" loading={form.saving} disabled={!dirty}>
           {t("Save changes")}
         </Button>
       </div>
-      <ConflictDialog
-        open={theirs !== null}
-        title={t("Someone else changed the settings")}
-        onClose={() => setTheirs(null)}
-        onTakeTheirs={() => {
-          if (!theirs) return;
-          setBase(theirs);
-          setDraft(theirs.settings);
-        }}
-        onKeepMine={() => {
-          if (theirs) setBase(theirs);
-        }}
-      />
-      <LeaveGuard
-        unsaved={() => dirty}
-        description={t("Your changes to the settings will be lost.")}
+      <SavedFormDialogs
+        form={form}
+        conflict={t("Someone else changed the settings")}
+        leaving={t("Your changes to the settings will be lost.")}
       />
     </form>
   );
