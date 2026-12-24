@@ -223,7 +223,9 @@ stairs, and Novi turns a cell of a table into a point.
 - A sidebar 232 px wide with words beside every icon; it collapses to icons
   on narrow windows and hides on phones behind a menu button.
 - **New** is the one filled button in the sidebar: a question, a SQL query,
-  a dashboard, or a collection.
+  a dashboard, or a collection. What is made from a collection's page, from
+  there, the sidebar, or the palette, is offered to be saved in it when the
+  person may add to it, and in their own collection otherwise.
 - The header holds the trail back (breadcrumbs) and search. A trail shows
   only when it has somewhere to go back to: a page one level down shows
   none, since its title already says where you are. Page actions sit at

@@ -52,16 +52,18 @@ export function Shell() {
   // Where something new goes by default: the collection being viewed, if the
   // person may add to it, else their own.
   const viewing = matchRoute({ to: "/collection/$id", fuzzy: false });
-  const defaultPlace = useCallback(() => {
-    if (viewing) {
-      const id = collectionIdFromParam(viewing.id);
-      const collection = queryClient.getQueryData(
-        apiQuery(collectionRoutes.get, { params: { id } }).queryKey,
-      );
-      if (collection?.actions.edit) return id;
-    }
-    return me.user.personalCollectionId;
-  }, [viewing, queryClient, me]);
+  const viewedPlace = useCallback(() => {
+    if (!viewing) return undefined;
+    const id = collectionIdFromParam(viewing.id);
+    const collection = queryClient.getQueryData(
+      apiQuery(collectionRoutes.get, { params: { id } }).queryKey,
+    );
+    return collection?.actions.edit ? id : undefined;
+  }, [viewing, queryClient]);
+  const defaultPlace = useCallback(
+    () => viewedPlace() ?? me.user.personalCollectionId,
+    [viewedPlace, me],
+  );
 
   const value = useMemo<ShellContextValue>(
     () => ({
@@ -78,8 +80,13 @@ export function Shell() {
         setCreating({ kind: "collection", in: parentId ?? defaultPlace() }),
       newDashboard: (collectionId) =>
         setCreating({ kind: "dashboard", in: collectionId ?? defaultPlace() }),
+      newQuestion: ({ mode, q, collectionId } = {}) =>
+        void navigate({
+          to: "/question/new",
+          search: { mode, q, collection: collectionId ?? viewedPlace() },
+        }),
     }),
-    [crumbsTarget, narrow, phone, defaultPlace, navigate, uploadStart],
+    [crumbsTarget, narrow, phone, defaultPlace, viewedPlace, navigate, uploadStart],
   );
 
   // A new page: close the drawer, and move focus to the page so assistive

@@ -267,7 +267,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                   {
                     label: t("Question"),
                     icon: <ChartColumnBig aria-hidden />,
-                    onSelect: () => void navigate({ to: "/question/new", search: {} }),
+                    onSelect: () => shell.newQuestion({ collectionId: collection.id }),
                   },
                   ...(sql
                     ? [
@@ -275,7 +275,7 @@ function CollectionHeader({ collection, name }: { collection: Collection; name: 
                           label: t("SQL query"),
                           icon: <SquareCode aria-hidden />,
                           onSelect: () =>
-                            void navigate({ to: "/question/new", search: { mode: "sql" } }),
+                            shell.newQuestion({ mode: "sql", collectionId: collection.id }),
                         },
                       ]
                     : []),

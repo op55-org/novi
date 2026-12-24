@@ -16,7 +16,7 @@ import {
   Trash2,
   UserRound,
 } from "lucide-react";
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
 import { call, searchWords, useMe } from "../../api/index.ts";
 import { collectionParam, itemIcon, itemKind } from "../../features/collections/items.tsx";
 import { rememberTable } from "../../features/questions/recent.ts";
@@ -122,7 +122,7 @@ export function SearchPalette({
         group: create,
         label: t("New question"),
         icon: <ChartColumnBig aria-hidden />,
-        run: () => void navigate({ to: "/question/new", search: {} }),
+        run: () => shell.newQuestion(),
       },
       ...(sql
         ? [
@@ -131,7 +131,7 @@ export function SearchPalette({
               group: create,
               label: t("New SQL query"),
               icon: <SquareCode aria-hidden />,
-              run: () => void navigate({ to: "/question/new", search: { mode: "sql" } }),
+              run: () => shell.newQuestion({ mode: "sql" }),
             },
           ]
         : []),
@@ -174,6 +174,10 @@ export function SearchPalette({
     return list;
   }, [navigate, me, shell, sql]);
 
+  // The shell's commands change with the page beneath; the searches stay the same, so what was
+  // found is not looked for again.
+  const start = useRef(shell.newQuestion);
+  start.current = shell.newQuestion;
   const searches = useMemo<CommandSearch[]>(
     () => [
       async (text, signal) => {
@@ -224,10 +228,7 @@ export function SearchPalette({
               schema: table.schema,
               table: table.name,
             });
-            void navigate({
-              to: "/question/new",
-              search: newQuestionSearch(table.datasourceId, table),
-            });
+            start.current(newQuestionSearch(table.datasourceId, table));
           },
         }));
       },

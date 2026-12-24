@@ -161,12 +161,19 @@ const newQuestionRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "question/new",
   validateSearch: (
-    search: { mode?: "sql"; q?: string; dashboard?: string; owned?: string } & SearchSchemaInput,
+    search: {
+      mode?: "sql";
+      q?: string;
+      dashboard?: string;
+      owned?: string;
+      collection?: string;
+    } & SearchSchemaInput,
   ) => ({
     mode: search.mode === "sql" ? ("sql" as const) : undefined,
     q: draftSearch(search.q),
     dashboard: idSearch(search.dashboard),
     owned: search.dashboard === undefined ? undefined : idSearch(search.owned),
+    collection: idSearch(search.collection),
   }),
   component: lazyRouteComponent(() => import("../features/questions/index.tsx"), "NewQuestionPage"),
 });

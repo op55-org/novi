@@ -13,10 +13,17 @@ import { buildsQuestions, newQuestionSearch, queryableTables } from "./start.ts"
  * person may build on, searchable, the ones they used recently first (each
  * checked against what the server says of it now), each with its
  * description, then the saved questions they may build on.
- * `forDashboard` is the dashboard the question is built for, kept in the
- * address of the question that follows.
+ * `forDashboard` is the dashboard the question is built for, and
+ * `startedIn` the collection it was started in, both kept in the address of
+ * the question that follows.
  */
-export function DataPicker({ forDashboard }: { forDashboard?: string | undefined } = {}) {
+export function DataPicker({
+  forDashboard,
+  startedIn,
+}: {
+  forDashboard?: string | undefined;
+  startedIn?: string | undefined;
+} = {}) {
   const navigate = useNavigate();
   const me = useMe();
   const datasources = useDatasources();
@@ -99,6 +106,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
               search: {
                 ...newQuestionSearch(option.datasourceId, { questionId: option.question.id }),
                 dashboard: forDashboard,
+                collection: startedIn,
               },
             });
             return;
@@ -113,6 +121,7 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
             search: {
               ...newQuestionSearch(option.datasourceId, option.table),
               dashboard: forDashboard,
+              collection: startedIn,
             },
           });
         }}

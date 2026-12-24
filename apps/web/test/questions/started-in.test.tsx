@@ -1,0 +1,120 @@
+import { screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { forgetRecentTables } from "../../src/features/questions/recent.ts";
+import { pickCollection } from "../pick.ts";
+import { useBoxes } from "../visualization/harness.tsx";
+import { COLLECTION_ID, FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion } from "./harness.tsx";
+
+/**
+ * A question started in a collection offers to be saved there, whatever
+ * data is chosen for it on the way; the collection is only offered to
+ * someone who may add to it, since an address can name any.
+ */
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  forgetRecentTables();
+});
+
+const IN_SALES = `/question/new?collection=${OTHER_COLLECTION_ID}`;
+
+/** Starts a question on Orders and opens its save dialog; gives the dialog. */
+async function toSave(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(await screen.findByRole("option", { name: /^Orders/ }));
+  await screen.findByRole("button", { name: "Data: Orders" });
+  await user.click(await screen.findByRole("button", { name: "Save" }));
+  return screen.findByRole("dialog", { name: "Save question" });
+}
+
+const place = (dialog: HTMLElement) =>
+  within(dialog).getByRole("button", { name: /Where it goes/ });
+
+describe("a question started in a collection", () => {
+  useBoxes(1200, 800);
+
+  it("offers to save there, and is saved there", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    const tab = openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() => expect(place(dialog).textContent).toContain("Sales"));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(OTHER_COLLECTION_ID);
+    // The saved question's own address says nothing of where it was started.
+    await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+    expect(tab.router.state.location.search).not.toHaveProperty("collection");
+  });
+
+  it("still offers it after starting over with other data", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    const tab = openQuestion(api, IN_SALES);
+    await user.click(await screen.findByRole("option", { name: /^Customers/ }));
+    await user.click(await screen.findByRole("button", { name: "Data: Customers" }));
+    await user.click(await screen.findByRole("button", { name: "Start over with other data" }));
+    await screen.findByRole("heading", { name: "New question" });
+    expect(tab.router.state.location.search).toMatchObject({ collection: OTHER_COLLECTION_ID });
+    const dialog = await toSave(user);
+    await waitFor(() => expect(place(dialog).textContent).toContain("Sales"));
+  });
+
+  it("takes another collection the person picks", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() => expect(place(dialog).textContent).toContain("Sales"));
+    await user.click(place(dialog));
+    await pickCollection(user, ["My items"]);
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
+  });
+
+  it("keeps what was typed when the server says late that the person may add there", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    const held = api.wire.hold("GET", new RegExp(`/collections/${OTHER_COLLECTION_ID}$`));
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    const name = within(dialog).getByRole("textbox", { name: "Name" });
+    await user.clear(name);
+    await user.type(name, "Every order");
+    await user.type(within(dialog).getByRole("textbox", { name: /^Description/ }), "All of them");
+    expect(place(dialog).textContent).not.toContain("Sales");
+    held.release();
+    await waitFor(() => expect(place(dialog).textContent).toContain("Sales"));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]).toMatchObject({
+      name: "Every order",
+      description: "All of them",
+      collectionId: OTHER_COLLECTION_ID,
+    });
+  });
+
+  it.each([
+    "the person may only look at",
+    "that is not there for them",
+  ])("offers the person's own in place of a collection %s", async (which) => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    api.collections = api.collections.flatMap((node) => {
+      if (node.id !== OTHER_COLLECTION_ID) return [node];
+      return which === "that is not there for them" ? [] : [{ ...node, canEdit: false }];
+    });
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() =>
+      expect(
+        api.callsTo("GET", new RegExp(`/collections/${OTHER_COLLECTION_ID}$`)),
+      ).not.toHaveLength(0),
+    );
+    expect(place(dialog).textContent).toContain("My items");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
+  });
+});

@@ -542,7 +542,13 @@ export function SourceEditor({ close }: { close: () => void }) {
           variant="quiet"
           onClick={() => {
             close();
-            void navigate({ to: "/question/new", search: {} });
+            void navigate({
+              to: "/question/new",
+              // Other data for the same question: it goes where it was started.
+              search: ({ collection }: Record<string, unknown>) => ({
+                collection: typeof collection === "string" ? collection : undefined,
+              }),
+            });
           }}
         >
           {t("Start over with other data")}

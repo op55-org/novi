@@ -11,6 +11,16 @@ export interface ShellContextValue {
   /** Opens the dialog that makes a collection, placed in `parentId` when given. */
   newCollection: (parentId?: string) => void;
   newDashboard: (collectionId?: string) => void;
+  /**
+   * Opens a new question, in SQL or on the data `q` names when given, to
+   * be saved in `collectionId`: the collection being viewed by default, if
+   * the person may add to it.
+   */
+  newQuestion: (start?: {
+    mode?: "sql" | undefined;
+    q?: string | undefined;
+    collectionId?: string | undefined;
+  }) => void;
   /** Whether the sidebar shows icons only. */
   collapsed: boolean;
 }

@@ -11,7 +11,12 @@ import { ENGINES } from "../admin/engines.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
 import { DATASOURCE, datasource, ordersQuery, patternLanguage } from "./fixtures.tsx";
-import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
+import {
+  FakeQuestionApi,
+  OTHER_COLLECTION_ID,
+  openQuestion,
+  savedQuestion,
+} from "./harness.tsx";
 
 /**
  * Writing SQL on the question page, as a person does it: the editor, Run,
@@ -643,6 +648,25 @@ describe("a new SQL query", () => {
       tags: [{ name: "status", kind: "value", type: "text" }],
     });
     await waitFor(() => expect(tab.router.state.location.pathname).toMatch(/^\/question\/0193b/));
+  });
+});
+
+describe("a SQL query started in a collection", () => {
+  useBoxes(1200, 800);
+
+  it("is offered to be saved there", async () => {
+    const api = shop();
+    openQuestion(api, `${NEW_SQL}&collection=${OTHER_COLLECTION_ID}`);
+    const user = userEvent.setup();
+    type(await sqlEditor(), "SELECT id FROM orders");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    const dialog = await screen.findByRole("dialog", { name: "Save question" });
+    const place = within(dialog).getByRole("button", { name: /Where it goes/ });
+    await waitFor(() => expect(place.textContent).toContain("Sales"));
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Order ids");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(OTHER_COLLECTION_ID);
   });
 });
 

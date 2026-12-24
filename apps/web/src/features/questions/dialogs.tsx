@@ -86,17 +86,19 @@ export function SaveDialog({
   const save = useSubmit();
   const [name, setName] = useState(suggestedName);
   const [description, setDescription] = useState("");
-  const [collection, setCollection] = useState<string | null>(null);
+  // What the person chose; until then, the place it is offered, which may be told late.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const collection = chosen ?? collectionId ?? me.user.personalCollectionId;
   const [tried, setTried] = useState(false);
 
   useEffect(() => {
     if (open) {
       setName(suggestedName.slice(0, 255));
       setDescription("");
-      setCollection(collectionId ?? me.user.personalCollectionId);
+      setChosen(null);
       setTried(false);
     }
-  }, [open, suggestedName, collectionId, me.user.personalCollectionId]);
+  }, [open, suggestedName]);
 
   const close = () => {
     save.end();
@@ -104,12 +106,10 @@ export function SaveDialog({
   };
 
   const nameError = tried && name.trim() === "" ? t("A name is needed.") : undefined;
-  const collectionError =
-    tried && collection === null ? t("Choose where the question goes.") : undefined;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "" || collection === null) return;
+    if (name.trim() === "") return;
     const sent = draft;
     const body = {
       name: name.trim(),
@@ -169,8 +169,8 @@ export function SaveDialog({
             rows={2}
           />
         </Field>
-        <Field label={t("Where it goes")} error={collectionError} required>
-          <CollectionPicker value={collection} onValueChange={setCollection} />
+        <Field label={t("Where it goes")} required>
+          <CollectionPicker value={collection} onValueChange={setChosen} />
         </Field>
         <DialogError error={save.error ? withWhoCanChange(save.error) : null} />
         <DialogFooter>

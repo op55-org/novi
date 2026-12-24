@@ -154,6 +154,11 @@ export interface QuestionEditorProps {
    * saved with the dashboard.
    */
   forDashboard?: string | undefined;
+  /**
+   * The collection a new question was started in, as the address names it:
+   * saving offers it, if the person may add to it.
+   */
+  startedIn?: string | undefined;
   /** The question of the dashboard's own being changed, as the dashboard's draft has it. */
   owned?: OwnedQuestion | undefined;
 }
@@ -193,7 +198,13 @@ const isTyping = (target: EventTarget | null) =>
  * reload, back, and forward bring it back; leaving a saved question with
  * unsaved changes asks first. What the person may do comes from the API.
  */
-export function QuestionEditor({ initial, question, forDashboard, owned }: QuestionEditorProps) {
+export function QuestionEditor({
+  initial,
+  question,
+  forDashboard,
+  startedIn,
+  owned,
+}: QuestionEditorProps) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -432,10 +443,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     (next: StructuredQuery) => {
       void navigate({
         to: "/question/new",
-        search: { q: draftAddress(keep, draftOf(next)), dashboard: forDashboard },
+        search: {
+          q: draftAddress(keep, draftOf(next)),
+          dashboard: forDashboard,
+          collection: startedIn,
+        },
       });
     },
-    [navigate, forDashboard, keep],
+    [navigate, forDashboard, startedIn, keep],
   );
 
   // -- Running --
@@ -881,6 +896,14 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
     ...apiQuery(collectionRoutes.get, { params: { id: question?.collectionId ?? "" } }),
     enabled: question?.collectionId != null,
   });
+  // The address only names where a new question was started: the server says whether the person
+  // may add to it, and anywhere else it is offered to their own.
+  const started = useQuery({
+    ...apiQuery(collectionRoutes.get, { params: { id: startedIn ?? "" } }),
+    enabled: question === null && startedIn !== undefined,
+  });
+  const startedPlace =
+    !started.isError && started.data?.actions.edit ? started.data.id : undefined;
   // How many questions are built on this one, asked when the person is about to trash it.
   const dependents = useQuery({
     ...apiQuery(questionRoutes.dependents, { params: { id: question?.id ?? "" } }),
@@ -1281,7 +1304,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
               ? t("{name} (copy)", { name: question.name })
               : suggestedName
           }
-          collectionId={question?.collectionId ?? present.proposed?.collectionId ?? null}
+          collectionId={
+            question?.collectionId ?? present.proposed?.collectionId ?? startedPlace ?? null
+          }
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created, sent) => {
             toast({ title: t("Saved"), tone: "success" });
@@ -1370,6 +1395,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
                         visualization: present.visualization,
                       }),
                       dashboard: forDashboard,
+                      collection: startedIn,
                     },
                   });
                 }

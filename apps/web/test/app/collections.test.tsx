@@ -37,6 +37,58 @@ async function newCollection(user: ReturnType<typeof userEvent.setup>, tab: Tab)
   return screen.findByRole("dialog", { name: "New collection" });
 }
 
+describe("a question started from a collection's page", () => {
+  /** Chooses New, then Question, in the sidebar (the first New) or on the page. */
+  async function start(
+    user: ReturnType<typeof userEvent.setup>,
+    tab: Tab,
+    from: "sidebar" | "page",
+  ) {
+    const buttons = tab.page().getAllByRole("button", { name: "New" });
+    await user.click(buttons[from === "sidebar" ? 0 : 1] as HTMLElement);
+    await user.click(await screen.findByRole("menuitem", { name: "Question" }));
+    await waitFor(() => expect(tab.path()).toBe("/question/new"));
+    return (tab.app.location().search as { collection?: string }).collection;
+  }
+
+  it.each([
+    "page",
+    "sidebar",
+  ] as const)("remembers the collection, from New in the %s", async (from) => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    expect(await start(user, tab, from)).toBe(sales);
+  });
+
+  it("remembers it from the palette", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    await user.keyboard("{Control>}k{/Control}");
+    await user.click(await screen.findByRole("option", { name: "New question" }));
+    await waitFor(() => expect(tab.path()).toBe("/question/new"));
+    expect(tab.app.location().search).toMatchObject({ collection: sales });
+  });
+
+  it("names none for a collection the person may only look at, or away from any", async () => {
+    const user = userEvent.setup();
+    const { api, ana, sales } = office();
+    api.grant(ana.id, sales, "view");
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    expect(tab.page().getAllByRole("button", { name: "New" })).toHaveLength(1);
+    expect(await start(user, tab, "sidebar")).toBeUndefined();
+    tab.view.unmount();
+
+    const home = openTab(api, "/");
+    await home.page().findByRole("heading", { name: "Hello, Ana" });
+    expect(await start(user, home, "sidebar")).toBeUndefined();
+  });
+});
+
 describe("a dialog the person walked away from", () => {
   it("does not act on what it asked for, and says in a line what was made", async () => {
     const user = userEvent.setup();

@@ -73,7 +73,7 @@ function useAddressedDraft(q: string | undefined): {
 
 /** `/question/new`: what data, then the question; or the draft the address names. */
 export function NewQuestionPage() {
-  const { q, mode, dashboard, owned } = newRoute.useSearch();
+  const { q, mode, dashboard, owned, collection } = newRoute.useSearch();
   const { read, editing } = useAddressedDraft(q);
   const keep = useKeptWork();
   // The dashboard's draft, kept while a question is built for it: while it is held in memory
@@ -92,7 +92,12 @@ export function NewQuestionPage() {
       return <BrokenLink message={read.error} />;
     }
     return (
-      <NewSqlQuery forDashboard={dashboard} editing={editing} owned={ownedQuestion ?? undefined} />
+      <NewSqlQuery
+        forDashboard={dashboard}
+        startedIn={collection}
+        editing={editing}
+        owned={ownedQuestion ?? undefined}
+      />
     );
   }
   if (editing === undefined) {
@@ -101,7 +106,7 @@ export function NewQuestionPage() {
     return (
       <Page title={t("New question")}>
         <PageHeader title={t("New question")} actions={unkept ? <UnkeptLine /> : undefined} />
-        <DataPicker forDashboard={dashboard} />
+        <DataPicker forDashboard={dashboard} startedIn={collection} />
       </Page>
     );
   }
@@ -113,6 +118,7 @@ export function NewQuestionPage() {
       initial={editing}
       question={null}
       forDashboard={dashboard}
+      startedIn={collection}
       owned={ownedQuestion ?? undefined}
     />
   );
@@ -246,10 +252,12 @@ function BrokenLink({ message }: { message: string }) {
  */
 function NewSqlQuery({
   forDashboard,
+  startedIn,
   editing,
   owned,
 }: {
   forDashboard: string | undefined;
+  startedIn: string | undefined;
   editing: QuestionDraft | undefined;
   owned: OwnedQuestion | undefined;
 }) {
@@ -311,6 +319,7 @@ function NewSqlQuery({
       initial={initial}
       question={null}
       forDashboard={forDashboard}
+      startedIn={startedIn}
       owned={owned}
     />
   );

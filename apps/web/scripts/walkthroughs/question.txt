@@ -321,6 +321,19 @@
   wait=600
   shot=33-back-with-the-draft
 
+# A question started in a collection is offered to be saved there.
+/collection/root
+  expect=role=heading[name="Our analytics"]
+  click=role=main >> role=button[name="New" s]
+  click=role=menuitem[name="Question" s]
+  click=role=option[name="Orders"]
+  expect=css=.viz-grid
+  click=role=button[name="Save" s]
+  expect=role=dialog[name="Save question"] >> text=Our analytics
+  shot=34-offered-its-collection
+  click=role=dialog[name="Save question"] >> role=button[name="Cancel"]
+  expect-none=role=dialog[name="Save question"]
+
 # Browse data, and a table found by its name there and in the palette,
 # which starts a question on it.
 /browse
