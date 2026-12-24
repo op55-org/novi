@@ -217,6 +217,18 @@ describe("a link to this site", () => {
     expect(policy).toContain("form-action 'self'");
     expect(page.headers.get("cache-control")).toBe("no-store");
   });
+
+  it("keeps the window an app opened it in, and no other page of Novi's does", async () => {
+    const opener = async (path: string) =>
+      (await get(server, path)).headers.get("cross-origin-opener-policy");
+    const { query } = requestOf(await sharedApp());
+    for (const path of [`/oauth/authorize?${query}`, "/connect", "/auth/oidc/callback?state=x"]) {
+      expect(await opener(path), path).toBe("unsafe-none");
+    }
+    for (const path of ["/", "/account", "/connect/x", "/auth/sign-in", "/api/v1/me"]) {
+      expect(await opener(path), path).toBe("same-origin");
+    }
+  });
 });
 
 describe("a person's answer they did not give", () => {

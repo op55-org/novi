@@ -6566,6 +6566,10 @@ person may do (`access/agent-scopes.ts`).
   Declining keeps nothing and tells the app (`access_denied`).
 - Every answer names Novi (`iss`) and the app's `state`, so an app that
   knows two installations cannot take one's answer for the other's.
+- An app may ask in a window it opened. The authorization endpoint, the
+  page, and a provider's callback are therefore the three paths that say
+  `Cross-Origin-Opener-Policy: unsafe-none`; every other says `same-origin`,
+  which would part that window from the app. None of them can be framed.
 
 **The code** (`agent_codes`) is for one app, address, challenge, resource,
 and set of choices, once, within 60 seconds on the database's clock. It is

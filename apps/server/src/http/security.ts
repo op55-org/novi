@@ -62,6 +62,17 @@ export function contentSecurityPolicy(
   }).join("; ");
 }
 
+/**
+ * The way an app's person takes through Novi, often in a window the app
+ * opened: the authorization endpoint, the page that asks them, and the end
+ * of a sign-in through a provider on the way. A response that says
+ * `Cross-Origin-Opener-Policy: same-origin` parts such a window from the
+ * app for good, so the app takes it for closed and never hears the answer.
+ * These say `unsafe-none`: the app keeps a window it can close or send
+ * elsewhere, and reads nothing of what is in it.
+ */
+const IN_AN_APPS_WINDOW = /^\/(?:oauth\/authorize|connect|auth\/[^/]+\/callback)$/;
+
 /** The security headers of every response, the content security policy among them. */
 export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
   const others = secureHeaders({
@@ -72,6 +83,9 @@ export function securityHeaders(config: Config): MiddlewareHandler<AppEnv> {
   });
   return async (c, next) => {
     await others(c, next);
+    if (IN_AN_APPS_WINDOW.test(c.req.path)) {
+      c.res.headers.set("Cross-Origin-Opener-Policy", "unsafe-none");
+    }
     // Written after the handler, which is what makes a page's nonce.
     const sites = c.get("frameSites");
     if (c.req.path === "/public" || c.req.path.startsWith("/api/v1/public/")) {
