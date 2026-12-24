@@ -20,8 +20,8 @@ import {
   type RouteContract,
   type RouteInput,
   runRoutes,
-  searchRoutes,
   type SubscriptionSpec,
+  searchRoutes,
   subscriptionRoutes,
 } from "@novi/core";
 import { eq } from "drizzle-orm";
@@ -668,9 +668,7 @@ describe("a copied question its copier may not see", () => {
 
       const answers = {
         list: outcome(await client.call(historyRoutes.list, { params: target, query: {} })),
-        first: outcome(
-          await client.call(historyRoutes.get, { params: { ...target, version: 1 } }),
-        ),
+        first: outcome(await client.call(historyRoutes.get, { params: { ...target, version: 1 } })),
         second: outcome(
           await client.call(historyRoutes.get, { params: { ...target, version: 2 } }),
         ),

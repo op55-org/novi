@@ -182,9 +182,7 @@ export function usePlaceActions(dashboard: PlacedDashboard): {
               ),
             )
           }
-          onMoved={() =>
-            toast({ tone: "success", title: t("Moved “{name}”", { name: of.name }) })
-          }
+          onMoved={() => toast({ tone: "success", title: t("Moved “{name}”", { name: of.name }) })}
         />
       ),
     };

@@ -34,8 +34,7 @@ let world: World;
  */
 let original: Dashboard;
 
-const read = (client: TestClient, id: string) =>
-  client.ok(dashboardRoutes.get, { params: { id } });
+const read = (client: TestClient, id: string) => client.ok(dashboardRoutes.get, { params: { id } });
 const copyOf = (
   client: TestClient,
   dashboard: Pick<Dashboard, "id" | "revision">,

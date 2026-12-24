@@ -2048,9 +2048,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         entries={[
           { label: subscribe.label, onSelect: () => setSubscribing(true) },
           showHistory,
-          ...(place.entries.length > 0
-            ? [{ kind: "separator" as const }, ...place.entries]
-            : []),
+          ...(place.entries.length > 0 ? [{ kind: "separator" as const }, ...place.entries] : []),
           { kind: "separator" },
           { kind: "label", label: t("Refresh automatically") },
           {

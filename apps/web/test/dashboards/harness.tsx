@@ -1237,10 +1237,7 @@ export class FakeDashboardApi {
     if (action === "restore")
       return archived ? null : new NoviError("conflict", "This dashboard is not in the trash.");
     return archived
-      ? new NoviError(
-          "conflict",
-          "This dashboard is in the trash. Restore it before changing it.",
-        )
+      ? new NoviError("conflict", "This dashboard is in the trash. Restore it before changing it.")
       : null;
   }
 
