@@ -4,6 +4,7 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
+  colorbar,
   contour,
   heatmap,
   hexbin,
@@ -266,6 +267,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
       ...baseOptions(input, settings),
       fields: [...input.fields, ...drawn.rules],
       marks: drawn.marks,
+      ...(settings.shape === "contours" ? { guides: [levelsKey(input, value)] } : {}),
       x: {
         ...axisTitle(settings.xTitle, context),
         ...(xFormat ? { format: xFormat } : {}),
@@ -319,6 +321,31 @@ const AMOUNT_TEXT = `${MARK}amount text`;
 function range(from: number, to: number, write: (value: number) => string): string {
   const [low, high] = [write(from), write(to)];
   return low === high ? `${from} – ${to}` : `${low} – ${high}`;
+}
+
+/** What contours are of. */
+const smoothedLabel = (input: BuildInput<DensitySettings>, value: VizColumn | undefined): string =>
+  wordsOf(input.context)("{name}, smoothed", { name: amountLabel(input, value) });
+
+/** Pixels high a drawing is at least for its key to have a title over it. */
+const TITLED_HEIGHT = 220;
+
+/**
+ * The key of the contours: their colors in one bar, its ends and levels
+ * under it. A legend names each band apart, in as many rows as a small
+ * card has for the drawing itself.
+ */
+function levelsKey(input: BuildInput<DensitySettings>, value: VizColumn | undefined) {
+  const format = value && valueAxisFormat([value], input.settings.columns, input.stats);
+  return colorbar({
+    scale: { mark: "contours", channel: "color" },
+    place: { side: "top" },
+    length: Math.min(240, Math.round(input.context.width * 0.6)),
+    thickness: 8,
+    labels: { overlap: "hide" },
+    ...(format ? { format } : {}),
+    ...(input.context.height >= TITLED_HEIGHT ? { title: smoothedLabel(input, value) } : {}),
+  });
 }
 
 /** An end of the ramp so far off that every amount drawn takes the color at its start. */
@@ -424,7 +451,7 @@ function squares(
               colorDomain: [lowest / 2, levels.at(-1) ?? 1] as const,
             }
           : {}),
-        label: wordsOf(context)("{name}, smoothed", { name: label }),
+        label: smoothedLabel(input, value),
         pick: false,
         inspect: false,
       }),

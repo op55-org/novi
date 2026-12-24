@@ -5208,7 +5208,7 @@ measure of them adds up to, as cells colored by their amount.
   cell wide and folded back at the first and last cells, at round levels.
   The cells stay under them in the faintest color, so a row too far from
   the others for a contour is still seen, and it is the cells the pointer
-  reads and clicks.
+  reads and clicks. One bar keys the levels.
 - Colors run from nothing to the largest amount, or by logarithms from the
   least, as a heatmap's do.
 
