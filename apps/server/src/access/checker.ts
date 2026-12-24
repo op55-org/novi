@@ -454,6 +454,36 @@ export class AccessChecker {
   }
 
   /**
+   * Reads together the data grants of several data sources that are about
+   * to be asked about one by one; `dataGrants` then answers from them.
+   */
+  async loadDataGrants(datasourceIds: readonly string[]): Promise<void> {
+    if (this.isAdmin) return;
+    const missing = [...new Set(datasourceIds)].filter(
+      (id) => this.#withinSources(id) && !this.#dataGrants.has(id),
+    );
+    const groupIds = [...this.#groupIds];
+    if (missing.length === 0 || groupIds.length === 0) return;
+    const rows = await this.#services.db
+      .select()
+      .from(dataGrants)
+      .where(and(inIds(dataGrants.datasourceId, missing), inIds(dataGrants.groupId, groupIds)));
+    this.#keepDataGrants(missing, rows);
+  }
+
+  /** Keeps the grants of whole data sources, for those not read yet: `rows` holds every one of theirs. */
+  #keepDataGrants(
+    datasourceIds: readonly string[],
+    rows: readonly (typeof dataGrants.$inferSelect)[],
+  ): void {
+    const read = new Map<string, DataGrant[]>(datasourceIds.map((id) => [id, []]));
+    for (const row of rows) read.get(row.datasourceId)?.push(toDataGrant(row));
+    for (const [id, grants] of read) {
+      if (!this.#dataGrants.has(id)) this.#dataGrants.set(id, Promise.resolve(grants));
+    }
+  }
+
+  /**
    * What a list's statement needs to decide which collections the subject
    * has `need` on (`statements.ts`, `collectionAllows`): each collection
    * carrying a grant of their groups, with whether they have it there as
@@ -566,6 +596,7 @@ export class AccessChecker {
     const sources = [...new Set(rows.map((row) => row.datasourceId))].filter((id) =>
       this.#withinSources(id),
     );
+    this.#keepDataGrants(sources, rows);
     const tableIds = [...new Set(rows.flatMap((row) => (row.tableId ? [row.tableId] : [])))];
     const granted =
       tableIds.length === 0

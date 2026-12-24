@@ -1,5 +1,7 @@
 import {
   collectionRoutes,
+  datasourceRoutes,
+  EVERYONE_GROUP_ID,
   metadataRoutes,
   nameSortKey,
   newId,
@@ -11,7 +13,7 @@ import {
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { namedReads } from "../src/db/question-reads.ts";
-import { contentGrants, questions, tables } from "../src/db/schema.ts";
+import { contentGrants, dataGrants, dataSources, questions, tables } from "../src/db/schema.ts";
 import {
   type Counted,
   type CountedDatabase,
@@ -262,5 +264,40 @@ describe("several questions read together", () => {
         },
       },
     ]);
+  });
+});
+
+describe("many data sources", () => {
+  it("cost a list the grants of all of them in one statement, not one each", async () => {
+    const db = world.server.services.db;
+    const [shop] = await db.select().from(dataSources).where(eq(dataSources.id, world.ids.source));
+    if (!shop) throw new Error("No data source to copy.");
+    const others = Array.from({ length: 20 }, (_, index) => ({
+      ...shop,
+      id: newId(),
+      name: `Shop ${index + 1}`,
+    }));
+    await db.insert(dataSources).values(others);
+    // Everyone reads all of them but the last two.
+    await db.insert(dataGrants).values(
+      others.slice(0, 18).map(({ id }) => ({
+        id: newId(),
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: id,
+        scope: "source" as const,
+        level: "view" as const,
+      })),
+    );
+    const listed = await counted.measure(() => world.viewer.ok(datasourceRoutes.list, {}));
+    expect(listed.value.datasources.map((source) => source.name).toSorted()).toEqual(
+      ["Shop", ...others.slice(0, 18).map((source) => source.name)].toSorted(),
+    );
+    expect(read(listed, "data_grants")).toBe(1);
+
+    const found = await counted.measure(() =>
+      world.viewer.ok(searchRoutes.search, { query: { q: "ledger", limit: 5 } }),
+    );
+    expect(found.value.items).toHaveLength(5);
+    expect(read(found, "data_grants")).toBe(1);
   });
 });
