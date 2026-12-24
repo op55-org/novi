@@ -2,7 +2,7 @@
 
 | You have | You want | Do |
 | --- | --- | --- |
-| A question you built | To see its SQL | **More**, then **View the SQL**. |
+| A question you built | To see its SQL | **More**, then **View the SQL**. Values are listed apart, as they are sent. |
 | A question you built | To go on in SQL | **View the SQL**, then **Edit as SQL**. It opens as a new question, and the two are apart from then on. |
 | A question in SQL | To group and filter it without SQL | Save and run it, then [start a question from it](../questions/questions-on-questions.md). |
 

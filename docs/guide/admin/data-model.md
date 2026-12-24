@@ -20,7 +20,9 @@ all its fields. To keep data from someone, use
 [Permissions](permissions.md).
 
 **Edited** marks what you changed. **Put back** returns it to what the
-database says. A sync never overwrites an edit.
+database says. A sync never overwrites an edit. If someone changed the same
+field meanwhile, your edit stays beside theirs: **Save my change**, or
+**Keep what was saved**.
 
 ## Links between tables
 

@@ -7010,38 +7010,7 @@ startup.
   change at run time are in the application database. `NOVI_SITE_URL` is
   the one source of the public origin: for cookies, redirects, and the
   cross-site check.
-
-| Variable | Default | Holds |
-| --- | --- | --- |
-| `NOVI_PORT`, `NOVI_HOST` | `3000`, `localhost` | Where the server listens (`0.0.0.0` in a container). |
-| `NOVI_SITE_URL` | `http://localhost:<port>` | The origin people open, without a path. HTTPS makes cookies `Secure`. |
-| `NOVI_DATA_DIR` | `./.novi` | Embedded mode's database, lock, and key file. |
-| `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
-| `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
-| `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |
-| `NOVI_TRUSTED_PROXIES` | | Comma-separated addresses or networks whose `X-Forwarded-For` is believed. |
-| `NOVI_SESSION_IDLE_DAYS`, `NOVI_SESSION_MAX_DAYS` | `7`, `30` | Session lifetimes. |
-| `NOVI_SIGN_IN_LOOPBACK_HTTP` | `false` | `true` lets a sign-in provider be reached over plain `http` at a loopback address (a provider on the same machine, for trying and testing). |
-| `NOVI_SYNC_DIR` | `<NOVI_DATA_DIR>/synced` | Where synced sources keep their copies and uploaded files. Several servers must share it. |
-| `NOVI_UPLOAD_FILE_MB`, `NOVI_UPLOAD_TOTAL_GB`, `NOVI_UPLOAD_COLUMNS` | 200, 10, 2,000 | [Upload limits](running.md#uploaded-files) for one file, all files with the published copy, and columns in one file. |
-| `NOVI_BASE_MAP_LOOPBACK_HTTP` | none | Loopback hosts and ports allowed for a tile stand-in on the viewer's machine. See [running.md](running.md#who-may-reach-what). |
-| `NOVI_SYNC_LOOPBACK_HTTP` | none | The places on this machine (`127.0.0.1:3241`, separated by commas) a synced source's service may be at, over plain `http` too (a stand-in, for trying and testing); the server warns at every start that it is set. Other private addresses still need `NOVI_ALLOWED_HOSTS`. See [running.md](running.md#who-may-reach-what). |
-| `NOVI_SYNC_SERVER_CREDENTIALS` | `false` | `true` lets a synced source's form choose to sign in as the server itself (its cloud role, or its environment's credentials); the server warns at every start that it is set. See [running.md](running.md#who-may-reach-what). |
-| `NOVI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, or `error`. Logs are JSON lines. |
-| `NOVI_QUERY_TIMEOUT_SECONDS` | `300` | The time limit of one run. |
-| `NOVI_QUERY_MAX_RESULT_MB` | `64` | The size limit of one result. |
-| `NOVI_QUERY_CACHE_MB` | `128` | Each server's memory for cached results; `0` turns the cache off. |
-| `NOVI_QUERY_SHARED_CACHE_MB` | `1024` | PostgreSQL mode: cached results kept in the application database for every server, as stored (compressed and sealed); between tidies it may hold about a quarter more per server writing. |
-| `NOVI_STOP_NOT_READY_SECONDS` | `2` in PostgreSQL mode, `0` in embedded mode | How long a stopping server answers not ready, still serving, before it stops. |
-| `NOVI_DOWNLOAD_MAX_ROWS` | `1000000` | The most rows a download writes. |
-| `NOVI_DOWNLOAD_TIMEOUT_SECONDS` | `1800` | How long a download may take, from its start to its client's reading of its last byte. |
-| `NOVI_TABLE_MAX_SKIP_ROWS` | `100000` | The most rows a window may skip from its place. Each list's scrollbar grows by at most one such jump past the furthest place read. A place also counts at most as many rows alike before it, so a window's statement skips at most twice this. See [Large tables](#large-tables). |
-| `NOVI_VALUES_TIMEOUT_SECONDS` | `10` | How long listing a filter's values may take; past it the list is incomplete and the widget a search box. |
-| `NOVI_QUERY_HELD_RESULTS_MB` | four times `NOVI_QUERY_MAX_RESULT_MB` | Results the server holds at once, across sources and requests, counted as they grow, running statements' included; one person holds at most half, or their only result where that is larger (keep it at least twice `NOVI_QUERY_MAX_RESULT_MB` for the half to hold). It does not bound how many statements run at once. |
-| `NOVI_COMBINE_MAX_VALUES` | `100000` | The values (rows times columns) all inputs of one question over several data sources may hand to the step that combines them, together; past it the run is refused. At most `5000000`. |
-| `NOVI_COMBINE_AT_ONCE` | `2` | Combining steps each server runs at once. |
-| `NOVI_COMBINE_MEMORY_MB` | `256` | The memory one combining step may use, beside the results the server holds: `NOVI_COMBINE_AT_ONCE` times this at most. |
-
+  [Environment variables](guide/reference/settings.md) lists every one.
 - **Migrations** run at startup under an advisory lock, or as a separate
   `migrate` step, all of them in one transaction: one that fails leaves
   the database as it was, and the error names the migration. A database

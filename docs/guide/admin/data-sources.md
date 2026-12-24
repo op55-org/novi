@@ -49,7 +49,7 @@ yet, **Connect anyway** saves the settings all the same.
 New tables and columns appear at the next sync. **Sync now** does it at
 once. The page says when the last one ran and, if it failed, why. A table
 that is gone from the database is no longer offered; questions on it fail
-until it is back.
+until it is back. The first sync ends before its tables appear.
 
 ## Synced sources
 
@@ -57,6 +57,12 @@ Azure DevOps Boards and Amazon DynamoDB cannot answer questions as a
 database does, so Novi keeps a copy and asks that. An answer is as fresh as
 the last sync, and says so: "Data as of". **Start the copy over**, in the
 source's menu, reads everything again.
+
+## When a kind is missing
+
+**This server cannot connect to** a kind means the engine is not on the
+server any more. Its settings cannot be changed and its questions do not
+run until whoever runs Novi adds it back.
 
 ## Remove one
 

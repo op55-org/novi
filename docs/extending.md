@@ -6,9 +6,11 @@ that prove it works.
 
 - [Adding a chart type](#adding-a-chart-type)
 - [Adding a data source engine](#adding-a-data-source-engine)
+- [Adding a synced source](#adding-a-synced-source)
 - [Adding a sign-in provider](#adding-a-sign-in-provider)
 - [Adding a channel](#adding-a-channel)
 - [Adding a tool for agents](#adding-a-tool-for-agents)
+- [Checking a web fake against the server](#checking-a-web-fake-against-the-server)
 
 ## Adding a chart type
 
@@ -1254,7 +1256,7 @@ covers. What most often needs care:
   it from each data source's languages in `GET /api/v1/datasources`
   (`SourceLanguage.syntax`). No reader names an engine.
 - **Errors** (`mapError`): codes for timeouts, cancellation, missing
-  objects, and refused access. The server does not call it yet: what
+  objects, and refused access. The server does not call it: what
   people read is the driver's translation, so an error the dialect can
   cause (Redshift's rule for medians) is explained by the driver too.
 - **No infinity inside a statement** (`finite`, `overflow`, `divide`):
@@ -1490,7 +1492,7 @@ Things to settle for a language, as InfluxQL did:
 | What only reads | Statements the driver lets through (`SELECT`, `SHOW`), with the server the second lock |
 | Built on | Never: only SQL is embedded in SQL |
 
-**What the contract cannot say yet (planned).** Two kinds of language
+**What the contract cannot say.** Two kinds of language
 need the contract extended, not only a new page:
 
 - A language whose request has parts outside its text, as PromQL's range
@@ -2082,7 +2084,7 @@ What every kind must hold to:
 
 A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
 one that reads each request (a trusted proxy header) a
-`PerRequestProvider`; their routes are planned.
+`PerRequestProvider`; the server has no route for either.
 
 ### Tests
 

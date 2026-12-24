@@ -21,7 +21,8 @@ visualization**.
 | **Legend** | Place it above, below, or beside, or leave it out. |
 
 Measures of very different sizes get separate axes by themselves, where
-the largest value of one is at least ten times the other's. If an axis does
+the largest value of one is at least ten times the other's. Once you choose
+an **Axis** for one, those without a choice go on the left. If an axis does
 not fit, a notice under the chart says so.
 
 ## Tables
@@ -44,7 +45,8 @@ Totals count the ones left out too, so filter to bring those into view.
 
 A cell with no records is blank. So is one whose value cannot be worked
 out from parts, such as an average of averages. **Missing values** writes
-a word where there are records but no value.
+a word where there are records but no value. With text, or yes and no, in
+its cells, a pivot shows only the rows the question returned.
 
 ## Others
 
@@ -64,5 +66,5 @@ a word where there are records but no value.
 Drag to pan. Hold Control, or Command on a Mac, and scroll to zoom; the
 wheel alone scrolls the page. With the keyboard, focus the map: **+** and
 **−** zoom, Shift with an arrow pans, and **0** goes back to the start.
-With points further than 80° north or south, and in downloaded pictures,
-the map shows country outlines instead.
+With points further than 80° north or south, in downloaded pictures, and
+when the service does not answer, the map shows country outlines instead.

@@ -14,7 +14,7 @@ is planned and in what order.
 | --- | --- |
 | Data sources | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, Amazon Redshift, and InfluxDB 3 (SQL and InfluxQL). Azure DevOps Boards and Amazon DynamoDB as synced sources: Novi keeps a copy and queries it like any table. |
 | Questions | A question is built as a sentence: a table, filters, summaries, groupings, joins, columns by formula, questions built on other questions. A join may read another data source's table or saved question; Novi combines the two on its server, under a cap on what goes in. Or written in SQL, with variables. |
-| Charts | Table, pivot, number, trend, progress, gauge, line, area, bar, row, combined, waterfall, scatter, histogram, box plot, candlestick, heat map, pie, funnel, radar, Sankey, sunburst, treemap, and map. A click on a chart opens the rows behind it. |
+| Charts | Table, pivot, number, trend, progress, gauge, line, area, bar, row, combo, waterfall, scatter, histogram, box plot, candlestick, heatmap, pie, funnel, radar, Sankey, sunburst, treemap, and map. A click on a chart opens the rows behind it. |
 | Dashboards | Cards on a grid with tabs, text, and filters wired to cards. A click on a card sets a filter; a dashboard can refresh by itself. |
 | Access | People, groups, and collections. Access to content by collection and to data by table, with row policies that say which rows a group may read. Sign-in by password or OpenID Connect. |
 | Agents | An MCP endpoint (`/mcp`) with personal access tokens. An agent reads what its person may read, and what it makes arrives as a draft the person opens and saves. |
@@ -35,6 +35,10 @@ first administrator. It keeps everything in one folder and comes with a
 sample data source. [Running Novi](docs/running.md) covers
 Docker, PostgreSQL as the application database, single sign-on, proxies,
 upgrades, and backups.
+
+[The guide](docs/guide/README.md) is for the people who then use it: asking
+questions, dashboards, SQL, and administering Novi. `pnpm docs:build` makes
+it and the other documents into a site.
 
 ## Work on it
 

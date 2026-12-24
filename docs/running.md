@@ -2,7 +2,8 @@
 
 How to start Novi, keep it running, and move it to a new version.
 [Architecture: Deployment](architecture.md#deployment) describes the two
-modes and lists every setting.
+modes, and [Environment variables](guide/reference/settings.md) lists every
+setting the server reads.
 
 - [Try it](#try-it)
 - [The first administrator](#the-first-administrator)
@@ -12,6 +13,8 @@ modes and lists every setting.
 - [Connecting data sources](#connecting-data-sources)
 - [Single sign-on](#single-sign-on)
 - [Email and subscriptions](#email-and-subscriptions)
+- [Public links](#public-links)
+- [Agents](#agents)
 - [Behind a proxy](#behind-a-proxy)
 - [New versions](#new-versions)
 - [Backups](#backups)
@@ -284,7 +287,7 @@ as it was given, never the address a name resolved to.
 
 ### Street map services
 
-Use a separate host name for the [tile service](guide-notes.md#street-maps).
+Use a separate host name for the [tile service](guide/admin/settings.md#street-maps).
 Give a DNS name for a service on IPv6. Browsers reject IPv6 literals in
 the page's image policy.
 
@@ -833,7 +836,7 @@ Redshift's PostgreSQL protocol.
 | CA certificate (PEM) (advanced) | | Only for a connection through a proxy that presents its own certificate. |
 | Connections at most (advanced) | 4 | How many statements Novi runs on Redshift at once. Each takes a slot in a WLM queue. With manual workload management the default queue has five slots, so four leave one to others; automatic workload management decides how many run at once itself. |
 
-Signing in with AWS IAM instead of a password is planned.
+Novi signs in with a password, not with AWS IAM.
 
 **A user that can only read.** For a schema named `sales` (Redshift wants
 a password of 8 to 64 characters with an uppercase letter, a lowercase
@@ -941,7 +944,7 @@ InfluxDB 3 Core and Enterprise, over their HTTP query API
 (`/api/v3/query_sql`, and `/api/v3/query_influxql` for InfluxQL), on port
 8181 unless the server was started with another. Tested against InfluxDB 3 Core 3.12.3. InfluxDB 1 and 2, and
 InfluxDB Cloud (Serverless, Dedicated, Clustered), which answer SQL over
-Arrow Flight only, are not supported yet.
+Arrow Flight only, are not supported.
 
 | Setting | Default | Means |
 | --- | --- | --- |
@@ -1566,6 +1569,18 @@ checks and who gets in.
 
 Signing out of Novi does not sign anyone out of the provider.
 
+The client secret is not shown again once saved. Leave it alone to keep
+it, or choose **Replace** to enter another.
+
+What the provider says of a person can decide more, at each sign-in
+through it:
+
+| Setting | Does |
+| --- | --- |
+| **Require a claim** | Lets in only people whose token holds a value: `hd` with your domain, at Google. |
+| **Groups from claims** | Puts people in a group while a claim holds a value (`groups` holding `sales`), and takes them out when it does not. They cannot be removed from it in Novi. Groups an administrator gave are kept. The last administrator is not taken out of Administrators. |
+| **Attributes from claims** | Sets a person's attribute from a claim, and removes it when the claim is gone. [Row policies](guide/admin/permissions.md#limit-the-rows) read attributes, so this decides which rows they see. |
+
 ### What an administrator relies on
 
 - **Removing someone at the provider takes effect at their next sign-in
@@ -1982,7 +1997,7 @@ claude mcp add --transport http novi https://novi.example.com/mcp \
 | Drafts | An agent with **Save drafts** answers with a link; opening it shows the question or dashboard as unsaved changes, for the person to look over and save. A person may have 100 drafts they have not opened; a draft nobody opens for 30 days is removed. |
 
 Clients that only sign in with OAuth, and cannot send a header, cannot
-connect yet.
+connect.
 
 ## Behind a proxy
 
@@ -2056,13 +2071,13 @@ includes neither the job's contents nor a statement or its values.
 ## New versions
 
 **Check links after upgrading.** The stored links and questions stay as
-saved. Novi checks each link when it is read. In **Administration → Data
+saved. Novi checks each link when it is read. In **Admin → Data
 model**, open each source, clear the search and schema filter, and go
 through the whole table list, including further pages. Open each table
 marked **Links to fix** and expand every field marked **Check link**.
 The field names its target and says whether a table or column is missing
 or the stored values cannot be matched exactly. Repoint it or clear it,
-including a link declared by the database. See [Points to](guide-notes.md).
+including a link declared by the database. See [Links between tables](guide/admin/data-model.md#links-between-tables).
 
 A question that follows an unusable link stops with a message. Run it
 again after correcting the link. For a join added in the builder, choose

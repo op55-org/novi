@@ -11,6 +11,7 @@ who, what, and when. Only administrators see it.
 
 It covers people, groups, permissions, sign-in, data sources, collections,
 questions, dashboards, public links, subscriptions, agents, and settings.
-It does not list each question someone ran.
+It does not list each question someone ran. In a name, a character that
+hides or reorders text is shown as �.
 
 How far back it goes is a [setting](settings.md): two years unless changed.
