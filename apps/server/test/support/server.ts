@@ -14,6 +14,7 @@ import {
   routeUrl,
   userRoutes,
 } from "@novi/core";
+import type { FunctionRegistry } from "@novi/query";
 import { postgres } from "@novi/sql";
 import { eq } from "drizzle-orm";
 import { expect } from "vitest";
@@ -92,6 +93,8 @@ export interface TestServerOptions {
   signIn?: SignInRegistry;
   /** The tools agents may call; Novi's own when absent. */
   tools?: ToolRegistry;
+  /** The functions questions may call; Novi's own when absent. */
+  functions?: FunctionRegistry;
   /** The clock; one of its own, set by hand, when absent. */
   clock?: ManualClock;
 }
@@ -122,6 +125,7 @@ export async function createTestServer(options: TestServerOptions = {}): Promise
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.signIn ? { signIn: options.signIn } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
+    ...(options.functions ? { functions: options.functions } : {}),
   });
 
   const server: TestServer = {

@@ -29,6 +29,7 @@ import {
   runRoutes,
   type StructuredQuery,
 } from "@novi/core";
+import type { FunctionRegistry } from "@novi/query";
 import { sqlite } from "@novi/sql";
 import { expect } from "vitest";
 import type { ToolRegistry } from "../../src/agents/registry.ts";
@@ -126,7 +127,11 @@ export type CardName =
 export const CLOCK_START = new Date("2026-03-02T09:00:00Z");
 
 export async function buildSampleWorld(
-  options: { runLimits?: Partial<RunLimits>; tools?: ToolRegistry } = {},
+  options: {
+    runLimits?: Partial<RunLimits>;
+    tools?: ToolRegistry;
+    functions?: FunctionRegistry;
+  } = {},
 ): Promise<SampleWorld> {
   const dir = mkdtempSync(join(tmpdir(), "novi-pipeline-"));
   const path = join(dir, "sample.sqlite");
@@ -136,6 +141,7 @@ export async function buildSampleWorld(
     engines: [{ driver: sqliteDriver(), dialect: sqlite }],
     ...(options.runLimits ? { runLimits: options.runLimits } : {}),
     ...(options.tools ? { tools: options.tools } : {}),
+    ...(options.functions ? { functions: options.functions } : {}),
   });
   const admin = await server.setupAdmin();
 
