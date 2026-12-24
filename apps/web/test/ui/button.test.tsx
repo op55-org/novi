@@ -8,13 +8,16 @@ import { Button } from "../../src/ui/Button.tsx";
 
 /**
  * The selectors of the button's styles that answer the pointer or a press,
- * as written. Each takes `data-force` too, which stands for both here.
+ * each on one line, as the tests' DOM reads them. Each takes `data-force`
+ * too, which stands for both here.
  */
 const answers = [
   ...readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../src/ui/Button.css"), "utf8")
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .matchAll(/([^{}]+)\{/g),
-].flatMap(([, selector = ""]) => (/:hover|:active/.test(selector) ? [selector.trim()] : []));
+].flatMap(([, selector = ""]) =>
+  /:hover|:active/.test(selector) ? [selector.trim().replace(/\s+/g, " ")] : [],
+);
 
 /** A form with one field and a submit button, counting what it sends. */
 function form(loading: boolean) {
