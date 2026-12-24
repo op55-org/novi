@@ -1,4 +1,4 @@
-import type { Json } from "@novi/core";
+import { isJsonObject, type Json } from "@novi/core";
 import type { StoredSettings } from "@novi/viz";
 
 /**
@@ -12,14 +12,11 @@ export type SettingPath = readonly string[];
 
 type JsonObject = { [key: string]: Json };
 
-const isObject = (value: Json | undefined): value is JsonObject =>
-  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
-
 /** The stored value at a path; undefined where nothing is stored. */
 export function storedAt(settings: StoredSettings, path: SettingPath): Json | undefined {
   let value: Json | undefined = settings as JsonObject;
   for (const key of path) {
-    if (!isObject(value)) return undefined;
+    if (!isJsonObject(value)) return undefined;
     value = value[key];
   }
   return value;
@@ -36,7 +33,7 @@ export function setAt(settings: StoredSettings, path: SettingPath, value: Json):
   if (key === undefined) return settings;
   if (rest.length === 0) return { ...settings, [key]: value };
   const inner = settings[key];
-  return { ...settings, [key]: setAt(isObject(inner) ? inner : {}, rest, value) as JsonObject };
+  return { ...settings, [key]: setAt(isJsonObject(inner) ? inner : {}, rest, value) as JsonObject };
 }
 
 /**
@@ -52,7 +49,7 @@ export function removeAt(settings: StoredSettings, path: SettingPath): StoredSet
     return copy;
   }
   const inner = copy[key];
-  if (!isObject(inner)) return settings;
+  if (!isJsonObject(inner)) return settings;
   const next = removeAt(inner, rest);
   if (next === inner) return settings;
   if (Object.keys(next).length === 0) delete copy[key];

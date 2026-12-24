@@ -1,4 +1,4 @@
-import type { Json, ResultColumn } from "@novi/core";
+import { isJsonObject, type Json, type ResultColumn } from "@novi/core";
 import { family } from "@novi/viz";
 import { Plus, X } from "lucide-react";
 import { type ReactNode, useId } from "react";
@@ -61,11 +61,8 @@ function timeExample(pattern: string): string {
   return examples[pattern] ?? pattern;
 }
 
-const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
-  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
-
 function numberStyle(format: Json | undefined): NumberStyle {
-  if (!isObject(format)) return "auto";
+  if (!isJsonObject(format)) return "auto";
   if ("duration" in format) return "duration";
   if (format.style === "currency") return "currency";
   if (format.style === "percent") return "percent";
@@ -76,7 +73,7 @@ function numberStyle(format: Json | undefined): NumberStyle {
 
 /** The Intl options a style writes, keeping the digits and grouping chosen. */
 function numberFormat(style: NumberStyle, previous: Json | undefined): Json | undefined {
-  const old = isObject(previous) ? previous : {};
+  const old = isJsonObject(previous) ? previous : {};
   const digits: Display =
     typeof old.maximumFractionDigits === "number"
       ? {
@@ -118,7 +115,7 @@ export interface FormatSettingProps {
 
 export function FormatSetting({ label, help, path, column, context }: FormatSettingProps) {
   const stored = storedAt(context.stored, path);
-  const display: Display = isObject(stored) ? stored : {};
+  const display: Display = isJsonObject(stored) ? stored : {};
   const kind = family(column);
 
   /** Changes keys of the display; a key given undefined goes, and an empty display goes too. */
@@ -172,7 +169,7 @@ type Update = (patch: { [key: string]: Json | undefined }) => void;
 function NumberFormat({ display, update }: { display: Display; update: Update }) {
   const format = display.format;
   const style = numberStyle(format);
-  const options = isObject(format) ? format : {};
+  const options = isJsonObject(format) ? format : {};
   const styles: { value: NumberStyle; label: string }[] = [
     { value: "auto", label: t("Automatic") },
     { value: "number", label: t("Number") },
@@ -293,7 +290,7 @@ function durationLabel(unit: (typeof DURATION_UNITS)[number]): string {
 
 function TimeFormat({ display, update }: { display: Display; update: Update }) {
   const format = display.format;
-  const pattern = isObject(format) && typeof format.time === "string" ? format.time : "auto";
+  const pattern = isJsonObject(format) && typeof format.time === "string" ? format.time : "auto";
   const options = [
     { value: "auto", label: t("Automatic") },
     ...TIME_PATTERNS.map((value) => ({ value, label: timeExample(value) })),
@@ -325,11 +322,11 @@ interface Step {
 
 /** Colors by value: a base color, and from each value up, another. */
 function Thresholds({ display, update }: { display: Display; update: Update }) {
-  const thresholds = isObject(display.thresholds) ? display.thresholds : null;
+  const thresholds = isJsonObject(display.thresholds) ? display.thresholds : null;
   const base = typeof thresholds?.base === "string" ? thresholds.base : null;
   const steps: Step[] = Array.isArray(thresholds?.steps)
     ? thresholds.steps.flatMap((step): Step[] =>
-        isObject(step) && typeof step.color === "string"
+        isJsonObject(step) && typeof step.color === "string"
           ? [{ value: typeof step.value === "number" ? step.value : null, color: step.color }]
           : [],
       )

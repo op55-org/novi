@@ -3,6 +3,10 @@ import { z } from "zod";
 /** Any JSON value. Used for settings and options whose shape another schema owns. */
 export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
 
+/** Whether a value is a JSON object: not a list, not null. */
+export const isJsonObject = (value: Json | undefined): value is { [key: string]: Json } =>
+  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
+
 export const jsonSchema: z.ZodType<Json> = z.lazy(() =>
   z.union([
     z.string(),

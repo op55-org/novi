@@ -1,5 +1,4 @@
-import type { Field, FieldDisplay, Json } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { type Field, type FieldDisplay, isJsonObject, type Json, typeFamily } from "@novi/core";
 import { useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { InlineTextField, NumberField, Select } from "../../../ui/index.ts";
@@ -13,13 +12,10 @@ import { InlineTextField, NumberField, Select } from "../../../ui/index.ts";
 
 type Display = { [key: string]: Json };
 
-const isObject = (value: Json | undefined): value is { [key: string]: Json } =>
-  value !== null && value !== undefined && typeof value === "object" && !Array.isArray(value);
-
 type NumberStyle = "auto" | "number" | "currency" | "percent" | "compact";
 
 function numberStyle(format: Json | undefined): NumberStyle {
-  if (!isObject(format)) return "auto";
+  if (!isJsonObject(format)) return "auto";
   if (format.style === "currency") return "currency";
   if (format.style === "percent") return "percent";
   if (format.notation === "compact") return "compact";
@@ -75,7 +71,7 @@ export function FieldDisplayEditor({
 
   const isTime = typeFamily(field.baseType) === "temporal" || field.temporalStorage !== null;
   if (isTime) {
-    const pattern = isObject(format) && typeof format.time === "string" ? format.time : "auto";
+    const pattern = isJsonObject(format) && typeof format.time === "string" ? format.time : "auto";
     const options = [{ value: "auto", label: t("Automatic") }, ...timePatterns()];
     if (pattern !== "auto" && !options.some((option) => option.value === pattern)) {
       options.push({ value: pattern, label: pattern });
@@ -98,7 +94,7 @@ export function FieldDisplayEditor({
   }
 
   const style = numberStyle(format);
-  const options = isObject(format) ? format : {};
+  const options = isJsonObject(format) ? format : {};
   const decimals =
     typeof options.maximumFractionDigits === "number" ? options.maximumFractionDigits : null;
   const write = (nextStyle: NumberStyle) => {
