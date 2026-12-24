@@ -4001,27 +4001,38 @@ same decision that opens a table's reading uses the drawing's
 `reading.allowed`. The pivot takes the answer's refusal for `limited`,
 `language` and `several-sources` in the same words. It can read on for
 `no-order` and `unsortable` because its own groups have an order, provided
-the chosen axes and measures can be read. Text and yes-or-no measures
-keep the pivot local, with an explanation beside the cut. Editing a
+the chosen axes and measures can be read. Editing a
 card, a card out of date, a public link and a mailed report all use the
 bounded answer. A window is unavailable through an agent's tools.
 
 The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
-appearance. Whole numbers and exact decimals on the axes use their
-digits as labels so neighbouring keys stay distinct. Named aggregates
-can give a number or a time. A cell holding several different values
-of a non-additive measure is blank where the local pivot says "Several
-values". Only a present cell without a value uses the measure’s missing
-text. The pivot says what differs once. The grid says how many
-keys across are shown when it leaves any out and, with total columns,
-that totals include them all.
+appearance: numbers and times by value, no before yes, and text by its
+bytes (below). Whole numbers and exact decimals on the axes use their
+digits as labels so neighbouring keys stay distinct. The pivot says both
+once.
+
+A cell of a measure that does not add up holds the one value of its
+records: a number, a time, a text, or yes or no, which are labels of the
+grid written as the same column is in the local pivot. It says "Several
+values" where they differ. A present cell without a value uses the
+measure’s missing text, and a combination no record has is empty. The
+grid says how many keys across are shown when it leaves any out and,
+with total columns, that totals include them all.
+
+The grid takes an aggregate's exact digits for every value of an answer
+or for none, where the database sends them a column at a time. So once
+one amount of a measure needs digits, every amount of it carries them.
+The totals repeat in every window: where a later page is the first to need
+digits, the reading ends once and the next has them from the start.
 
 The page keeps the pivot's sort with its axes and measures as it keeps
 a table's view. A heading sorts the groups in the database. A row label
 or a cell in a total column stands for the key down. A shared cell stands
 for both keys. A cell of one record stands for its measure with its
 groupings in a summary. An absent cell or totals row offers no drill.
+What a cell shows is read from its column (`column.pivot`: the key across
+and the measure), never from the column's id.
 The grid can copy a loaded cell. Novi offers no separate pivot export.
 Downloading still gives the question's rows in the question's order.
 
@@ -4307,22 +4318,39 @@ drawn as missing values. Its rows take no clicks, and a menu a click
 opened on them closes. A draft with unsaved changes keeps the revision
 it was started from through all of this.
 
-A live pivot holds its headings, counts and totals. Before drawing
-a page it checks that the groups end where counted, that no group
-lies beyond that end and, whenever the statement groups the whole
-answer, that group and record counts still match the opening. With
-all headings present the cell counts must add up to each group’s
-record count. With omitted headings the sum may be smaller. A
-contradiction ends the reading and asks for Refresh. An update that
-preserves these counts can still change a measure, exchange keys or
-move a group in the sort between windows. A continuation narrowed by
-the key down cannot see changes outside its range. Novi holds no
-transaction or grouped copy across live windows.
+A live pivot holds its headings, counts and totals, and checks every
+part of its reading against them (`remote-pivot.ts` in `packages/viz`).
+The counts are of records, never of a measure's values: a record without
+a value is still under its heading. A contradiction ends the reading and
+asks for Refresh.
 
-If records still fall under no heading on a fresh answer with every
-heading shown, the page draws the bounded pivot from that answer’s
-first rows and names the field it could not read exactly. The card and
-Expand share this decision for the same answer, axes and measures.
+| Part | What must hold |
+| --- | --- |
+| Totals row | Each heading has a record at least. The records under the headings are at most the answer's, less one for each heading left out, and exactly the answer's where none is. |
+| Every page | The groups end where counted and none lies beyond. In each group the records under the headings are at most its own, and exactly its own where every heading is shown. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the totals counted there. |
+| A page whose statement groups the whole answer | Its counts of groups and records are the opening's. |
+
+The headings and the totals come from two statements, so the first check
+finds a heading that came, went, or was replaced between them. A
+continuation narrowed by the key down carries no counts of the whole
+answer, and is held by the room the others leave.
+
+What the counts leave room for is not found: a measure changed under the
+same keys, a record added while the groups off the page may still have
+fewer than they had, one added as another goes, or a group moved in the
+sort between two windows. Novi holds no transaction or grouped copy
+across live windows.
+
+A key the database groups by and does not find again (a `real` of
+PostgreSQL's, sent as its shortest digits) has no records under its
+heading on any reading. So where the reading that retried a loss of
+records loses some in its turn, the page draws the bounded pivot from that
+answer’s first rows and says which field cannot be read exactly. A
+reading that drew what its view asked for is healthy, and clears an
+earlier answer's loss: on a table that keeps changing each loss offers
+Refresh. The card and Expand share one session (`pivotSession`), which
+tells the page's kept view (`KeptView`) what became of each answer's
+reading, once for both.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
@@ -4499,8 +4527,8 @@ gives the server's message and Retry, as for other failed queries.
 - `across` groups by the across key and takes the first keys in order.
   Missing is a key of its own on either axis and sorts last.
 - `totals` counts records and distinct keys on each axis, including missing. For a
-  totals row it computes the measures for each key across. The grand
-  total includes every key, even those past the bound.
+  totals row it counts the records and computes the measures for each key
+  across. The grand total includes every key, even those past the bound.
 - `pivot` counts the records of each group down and those under each
   heading, and aggregates the values matching each bound key. The row
   total includes every record in the group. Where the statement groups
@@ -4513,12 +4541,27 @@ The inputs are the values of the answer. Text groups by its exact bytes,
 times by epoch millisecond, exact decimals by value before projecting
 their digits. A sum adds the non-missing values. The named aggregate
 `only` projects the conditional input once, groups its minimum and
-maximum and compares them in their own type. It returns the common value
+maximum and compares them in their own type: text by its bytes, so texts
+a collation finds equal are several, and yes and no as 1 and 0, since not
+every engine orders them. It returns the common value
 where they agree and a separate flag where they differ. No totals are
 asked when a measure does not add up. A cell sort puts values in the
 chosen order, then several values, then missing, then absent (zero
 records). The place holds the rank and value of each such sort and the
 key down that settles ties.
+
+Text on either axis, and text a cell is sorted by, is in the order of its
+bytes in UTF-8, which is that of its code points, on every engine
+(`Dialect.textBytes`, `Dialect.groupedText`). A column's collation can put
+two different texts at one place, or change with a server's libraries, and
+the headings, the digest that seals them, and the place each page
+continues from need one order that tells every two texts apart. It is
+neither the collation's order nor UTF-16's, so the source declares text in
+the database's order and the grid never sorts it.
+
+A statement past an engine's size or number of parameters is refused in
+words of the pivot, whichever part it reads: the compiler is told what the
+statement is for (`CompileOptions.reads`).
 
 The server seals the axes, measures, totals options, heading order,
 bound and exact ordered keys into the reading. If a limit cuts the list
@@ -4529,9 +4572,13 @@ a sort by the key down reads a block ahead. A cell or total sort waits
 for a block to come into view or receive focus. Refresh starts over
 with the headings and totals.
 
-The page keeps one byte per cell in up to 32 blocks. Two bits hold
-membership capped at two for clicks. Six flag disagreements, one per
-measure. The grid holds the values. If a place is too long the grid
+The grid holds the values. What it has no place for is whether a cell
+stands for one record, which a click opens. The model
+(`ReadingPivotModel`) keeps that beside each block of the grid's, a byte a
+cell, and lets it go when the grid lets the block go. The grid keeps 16
+blocks by how near they are to the rows in view, besides those in view,
+focused or drawn, so there are as many of these: 32 KiB for a block of
+512 rows by 64 headings. If a place is too long the grid
 shows the rows through that place and the footer gives the reason.
 A grid revision has a fixed length. If a later block reaches a stop,
 the source keeps that block while the grid takes the shorter length
@@ -5096,7 +5143,7 @@ worse than no chart.
 | A missing measure | Never zero (below). |
 | A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
-| Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
+| Rows sharing a pivot's cell, of a measure that does not add up | The cell says "Several values". A local pivot also counts them ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
 | A place near a pole | Drawn. Beyond 80° from the equator the map uses Equal Earth with country outlines. A regional view without tiles also needs room for its whole margin inside that band to use Mercator. The view fits the points drawn and never collapses. |
 | Rows past an end a person set for a value axis (a chart's, a scatter's), or for a dial | Drawn to the edge and cut off, or not drawn where a mark has no length (a point), and counted in the same words everywhere ("go past the ends set for the axis"; a dial's ends are its own: "set for the dial"). An end left open comes from what is drawn: the stacks' extents for a stack, the values above zero on a logarithmic axis. An end the scale cannot have (zero or below on a logarithmic axis, ends that do not rise) is not used, and the chart says so beside it. |

@@ -73,12 +73,13 @@ the screen they belong to.
   to sort every row. Refresh picks up changes, including new columns
   across a pivot. The line under it says when it was opened.
 - A pivot that reads on shows up to 64 values across in database order.
-  Totals include all values, even those left out. They appear only when
-  every measure adds up. For other measures a cell with several values
-  stays blank even if you set a missing text such as “No rate”. That
-  text appears when the cell has records but no rate. A cell without
-  records is blank. Filter to see a smaller set. Text or yes and no in
-  the cells keeps the pivot to the rows the question returned.
+  Database order puts capitals before small letters and letters with
+  accents after z. Totals include all values, even those left out. They
+  appear only when every measure adds up. A cell of another measure (a
+  rate, a name, a yes or no) says “Several values” where its records
+  differ. A missing text you set, such as “No rate”, appears when the
+  cell has records but no rate. A cell without records is blank. Filter
+  to see a smaller set.
 - Download gives the rows of the question. To copy one pivot cell, focus
   it and press Ctrl+C (Command+C on a Mac).
 - Joins, custom columns, and filters written as expressions are read in the
