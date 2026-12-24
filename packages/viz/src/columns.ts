@@ -61,10 +61,6 @@ export const isMeasure = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
 export const isTimeDimension = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
   isDimension(column) && isTemporal(column);
 
-/** A dimension holding names: text, booleans, or values people read as names. */
-export const isCategoryDimension = (column: Pick<QueryColumn, "role"> & Typed): boolean =>
-  isDimension(column) && (family(column) === "string" || family(column) === "boolean");
-
 /** A number grouped into bins of a width. */
 export const isBinned = (column: Pick<QueryColumn, "binning">): boolean =>
   column.binning !== undefined;
@@ -105,14 +101,6 @@ const NOT_ADDITIVE = new Set([
   "score",
   "postal-code",
 ]);
-
-/** The columns of a result that a predicate accepts, in result order. */
-export function columnsWhere<C extends VizColumn>(
-  columns: readonly C[],
-  accept: (column: C) => boolean,
-): C[] {
-  return columns.filter(accept);
-}
 
 /** A column by name. */
 export function columnNamed<C extends VizColumn>(

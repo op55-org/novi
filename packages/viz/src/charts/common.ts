@@ -70,11 +70,6 @@ export function valueNames(rules: readonly FieldRule[], field: string): (value: 
   return (value) => display.text(value);
 }
 
-/** A field's numbers as a plain array view; NaN for missing values. */
-export function numbersOf(table: HercegTable, field: string): ArrayLike<number> {
-  return table.numbers(field);
-}
-
 /**
  * What a chart's options start from: theme, time zone, locale, fields, and
  * the person's description. `drawWith` ends the description with what the
@@ -296,12 +291,6 @@ export function niceCeil(value: number): number {
     if (step * power >= value) return step * power;
   }
   return 10 * power;
-}
-
-/** The measure's values are all zero or more. */
-export function nonNegative(stats: ResultStats, column: string): boolean {
-  const { min } = statsOf(stats, column);
-  return min === null || (typeof min === "number" && min >= 0);
 }
 
 /** The format the rules give a column, for tiles that write values outside a chart. */
