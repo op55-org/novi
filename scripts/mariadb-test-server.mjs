@@ -1,11 +1,11 @@
-// A real MariaDB server for the tests that run SQL on it, a global setup of
-// the suites `startedFor` names (engine-test-servers.mjs). It starts
-// `mariadbd` from the installation in NOVI_TEST_MARIADB (or
-// tmp/engines/mariadb of this checkout, or of the main checkout when this
-// one is a worktree of it) on a port of its own, with a new data directory
-// under this checkout's `tmp/` and the time zone tables loaded, hands the
-// tests an administrator's address, and stops it by its process id and
-// deletes the directory when they end.
+// A real MariaDB server for the tests that run SQL on it (`startedFor`),
+// started by engine-test-servers.mjs. It starts `mariadbd` from the
+// installation in NOVI_TEST_MARIADB (or tmp/engines/mariadb of this
+// checkout, or of the main checkout when this one is a worktree of it) on a
+// port of its own, with a new data directory under this checkout's `tmp/`
+// and the time zone tables loaded, hands the tests an administrator's
+// address, and stops it by its process id and deletes the directory when
+// they end.
 //
 // An installation is a folder holding `bin/mariadbd` (or `sbin/mariadbd`),
 // `mariadb-install-db` (in `scripts/` or `bin/`), `bin/mariadb`, and
@@ -281,7 +281,7 @@ let running;
 /** The drivers' and the compiler's tests, and the server's that put engines side by side. */
 export const startedFor = ["packages/sql", "packages/connectors", "apps/server:engines"];
 
-/** Vitest's global setup: provides `mariadb` to the tests. */
+/** Starts it, and provides `mariadb` to the tests. */
 export async function setup(project) {
   const base = process.env.NOVI_TEST_MARIADB || defaultInstallation();
   const found = existsSync(base) ? programs(base) : null;

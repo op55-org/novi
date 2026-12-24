@@ -1,5 +1,4 @@
 import { configDefaults, defineConfig } from "vitest/config";
-import { testServers } from "../../scripts/engine-test-servers.mjs";
 
 /** The tests that put several engines side by side: their servers start only when one of them runs. */
 const ENGINES = [
@@ -13,7 +12,7 @@ export default defineConfig({
     // Each test file starts its own in-memory PGlite and migrates it. Real servers started for
     // the run, when their programs are here: each script says where it looks for them and
     // what the server's tests need it for.
-    globalSetup: await testServers("apps/server"),
+    globalSetup: ["../../scripts/engine-test-servers.mjs"],
     testTimeout: 30_000,
     hookTimeout: 60_000,
     projects: [
@@ -28,7 +27,7 @@ export default defineConfig({
         test: {
           name: "engines",
           include: ENGINES,
-          globalSetup: await testServers("apps/server:engines"),
+          globalSetup: ["../../scripts/engine-test-servers.mjs"],
         },
       },
     ],

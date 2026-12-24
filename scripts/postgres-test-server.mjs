@@ -1,9 +1,9 @@
-// A real PostgreSQL server for the tests that run on one, a global setup of
-// the suites `startedFor` names (engine-test-servers.mjs). It makes a
-// scratch cluster with `initdb` in a new folder under this checkout's
-// `tmp/`, starts `postgres` on a free port of the loopback address, hands
-// the tests an administrator's address, and when they end stops the server
-// by its process id and deletes the folder.
+// A real PostgreSQL server for the tests that run on one (`startedFor`),
+// started by engine-test-servers.mjs. It makes a scratch cluster with
+// `initdb` in a new folder under this checkout's `tmp/`, starts `postgres`
+// on a free port of the loopback address, hands the tests an administrator's
+// address, and when they end stops the server by its process id and deletes
+// the folder.
 //
 // The programs are looked for in NOVI_TEST_POSTGRES (an installation, or its
 // `bin` folder), else in Homebrew's postgresql@17 and postgresql@16, Debian's
@@ -412,7 +412,7 @@ let running;
 /** The drivers' and the compiler's tests, and the server's of several servers and real sessions. */
 export const startedFor = ["packages/sql", "packages/connectors", "apps/server"];
 
-/** Vitest's global setup: provides `postgres` to the tests. */
+/** Starts it, and provides `postgres` to the tests. */
 export async function setup(project) {
   const named = process.env.NOVI_TEST_POSTGRES_URL;
   if (named) {

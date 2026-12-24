@@ -1863,13 +1863,13 @@ Redshift runs on a cluster named by `NOVI_TEST_REDSHIFT_URL`
 ([Connecting Redshift](running.md#amazon-redshift)), and otherwise on
 PGlite with stand-ins; its conformance suite is skipped without one.
 
-Each script is a global setup of Vitest's: it provides the server's
-address to the tests, or why there is none, and stops what it started. It
-says which suites it is started for (`export const startedFor`), and the
-packages' configurations ask for a suite's servers
-(`scripts/engine-test-servers.mjs`) without naming one:
+Each script provides the server's address to the tests, or why there is
+none (`setup`), and stops what it started (`teardown`). It says which tests
+it is started for (`export const startedFor`); the packages' Vitest
+configurations name one global setup, `scripts/engine-test-servers.mjs`,
+which starts each script for those:
 
-| Suite | Is |
+| `startedFor` | The tests |
 | --- | --- |
 | `packages/connectors`, `packages/sql` | The drivers' and the compiler's tests |
 | `apps/server` | The server's tests |

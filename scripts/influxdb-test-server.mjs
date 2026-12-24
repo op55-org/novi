@@ -1,11 +1,11 @@
-// A real InfluxDB 3 Core server for the tests that run statements on it, a
-// global setup of the suites `startedFor` names (engine-test-servers.mjs).
-// It starts `influxdb3 serve` from the binary in NOVI_TEST_INFLUXDB (or
-// tmp/engines/influxdb3 of this checkout, or of the main checkout when this
-// one is a worktree of it) on a port of its own between 8191 and 8199, with
-// its data in a folder under this checkout's `tmp/` and an admin token made
-// for the run, hands the tests its address and token, and stops it by its
-// process id and deletes the folder when they end.
+// A real InfluxDB 3 Core server for the tests that run statements on it
+// (`startedFor`), started by engine-test-servers.mjs. It starts `influxdb3
+// serve` from the binary in NOVI_TEST_INFLUXDB (or tmp/engines/influxdb3 of
+// this checkout, or of the main checkout when this one is a worktree of it)
+// on a port of its own between 8191 and 8199, with its data in a folder
+// under this checkout's `tmp/` and an admin token made for the run, hands
+// the tests its address and token, and stops it by its process id and
+// deletes the folder when they end.
 //
 // Without the binary, tests are given the reason instead and skip.
 import { execFileSync, spawn } from "node:child_process";
@@ -157,7 +157,7 @@ export async function provideServer(project, key, extra = []) {
   return started;
 }
 
-/** Vitest's global setup: provides `influxdb` to the tests. */
+/** Starts it, and provides `influxdb` to the tests. */
 export async function setup(project) {
   running = await provideServer(project, "influxdb");
 }

@@ -13,7 +13,7 @@ let running;
 /** The compiler's tests of the files a question reads. */
 export const startedFor = ["packages/sql"];
 
-/** Vitest's global setup: provides `influxdbFiles` to the tests. */
+/** Starts it, and provides `influxdbFiles` to the tests. */
 export async function setup(project) {
   running = await provideServer(project, "influxdbFiles", [
     "--query-file-limit",
