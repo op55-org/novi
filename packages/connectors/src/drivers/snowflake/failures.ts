@@ -1,0 +1,279 @@
+import type http from "node:http";
+import { NoviError } from "@novi/core";
+import {
+  type DatabasePosition,
+  databaseDetails,
+  errorField,
+  messageOf,
+  multipleStatements,
+  networkMessage,
+  queryFailed,
+  unavailable,
+} from "../../errors.ts";
+import { MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { stoppedError } from "../../run-control.ts";
+
+/**
+ * What Snowflake refuses, in words for the person who can put it right. The
+ * SQL API answers with an HTTP status and, in its body, an error code of
+ * Snowflake's own ("Response codes",
+ * docs.snowflake.com/en/developer-guide/sql-api/reference; the sign-in's
+ * codes are in user-guide/key-pair-auth-troubleshooting).
+ */
+
+/** A small answer of the API: how a statement stands, or an error. */
+export interface Status {
+  /** The HTTP status. */
+  status: number;
+  code: string | null;
+  sqlState: string | null;
+  message: string;
+  statementHandle: string | null;
+  /** The bytes of the whole body, where only its head was kept. */
+  bytes?: number;
+}
+
+/** An answer other than the one asked for. */
+export class ServerError extends Error {
+  readonly answer: Status;
+  constructor(answer: Status) {
+    super(answer.message);
+    this.answer = answer;
+  }
+}
+
+const text = (value: unknown, key: string): string | null => {
+  const found = errorField(value, key);
+  return found === undefined ? null : String(found);
+};
+
+/** A field of JSON whose end was not kept. */
+const cutField = (body: string, key: string): string | null =>
+  new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{1,100})"`).exec(body)?.[1] ?? null;
+
+/** Reads a small answer to its end, at most `MESSAGE_BYTES` of it kept. */
+export async function readStatus(response: http.IncomingMessage): Promise<Status> {
+  const status = response.statusCode ?? 0;
+  const head = await readMessage(response as AsyncIterable<Buffer>);
+  const body = head.text();
+  let value: unknown;
+  try {
+    value = JSON.parse(body);
+  } catch {
+    // Cut, or no JSON (a proxy's page): its codes are found where they can be.
+    return {
+      status,
+      code: cutField(body, "code"),
+      sqlState: cutField(body, "sqlState"),
+      message: body.trim(),
+      statementHandle: cutField(body, "statementHandle"),
+      ...(head.bytes > MESSAGE_BYTES ? { bytes: head.bytes } : {}),
+    };
+  }
+  return {
+    status,
+    code: text(value, "code"),
+    sqlState: text(value, "sqlState"),
+    message: text(value, "message") ?? "",
+    statementHandle: text(value, "statementHandle"),
+  };
+}
+
+/** What an error names of the data source's settings. */
+export interface Named {
+  host: string;
+  /** Host and port, as requests go to them. */
+  where: string;
+  user: string;
+  role: string | undefined;
+  warehouse: string | undefined;
+  /** Texts no message may hold. */
+  secrets: readonly (string | undefined)[];
+}
+
+/** Why Snowflake refused the sign-in, by its code. */
+function signInRefused(code: string | null, about: Named): string | undefined {
+  switch (code) {
+    case "394300":
+      return `Snowflake knows no user named ${about.user}. Check the user's login name (LOGIN_NAME in DESCRIBE USER), and the account.`;
+    case "394301":
+    case "394302":
+    case "394303":
+      return "Snowflake refused the time of the sign-in. Set the clock of Novi's server right.";
+    case "394304":
+    case "394306":
+      return `The private key does not match a public key ${about.user} has in Snowflake. Give the user the public key made from this one, or paste the private key that belongs to it.`;
+    case "394307":
+      return "The account identifier is not the one of the account at this host. Check it.";
+    case "390422":
+      return "A network policy in Snowflake does not let Novi's server in. Ask a Snowflake administrator to allow the server's address.";
+    default:
+      return undefined;
+  }
+}
+
+/**
+ * The place an error of the SQL compiler names (`error line 2 at position
+ * 7`): lines count from 1, and characters of a line from 0.
+ */
+function placeOf(message: string, statement: string): DatabasePosition | undefined {
+  const match = /\bline (\d{1,9}) at position (\d{1,9})\b/.exec(message);
+  if (match === null) return undefined;
+  const before = statement.split("\n").slice(0, Number(match[1]) - 1);
+  const start = before.reduce((sum, line) => sum + [...line].length + 1, 0);
+  return { at: start + Number(match[2]) + 1, unit: "character" };
+}
+
+/** What went wrong with a statement, told by Snowflake's code or, where that is not documented, its words. */
+type Trouble =
+  | "cancelled"
+  | "timeout"
+  | "no-warehouse"
+  | "no-credits"
+  | "missing"
+  | "not-allowed"
+  | "several";
+const TROUBLES: readonly { trouble: Trouble; codes: readonly string[]; words: RegExp }[] = [
+  { trouble: "cancelled", codes: ["000604"], words: /^SQL execution cancell?ed\b/i },
+  { trouble: "timeout", codes: ["000630"], words: /reached its (statement|warehouse) timeout/i },
+  { trouble: "no-warehouse", codes: ["000606"], words: /\bNo active warehouse selected\b/i },
+  { trouble: "no-credits", codes: ["090073"], words: /\bresource monitor\b/i },
+  { trouble: "missing", codes: ["002003", "002043"], words: /does not exist or not authorized/i },
+  { trouble: "not-allowed", codes: ["003001"], words: /\bInsufficient privileges\b/i },
+  { trouble: "several", codes: ["000008"], words: /^Actual statement count \d+ did not match/i },
+];
+
+/** A code decides before any words do: words may be quoted from the statement. */
+const troubleOf = (answer: Status): Trouble | undefined =>
+  (
+    TROUBLES.find((each) => answer.code !== null && each.codes.includes(answer.code)) ??
+    TROUBLES.find((each) => each.words.test(answer.message.slice(0, 300)))
+  )?.trouble;
+
+/** A refusal as a `NoviError`; `statement` is what was run, for the place an error names in it. */
+export function serverFailure(answer: Status, about: Named, statement = ""): NoviError {
+  const { status } = answer;
+  const { secrets } = about;
+  const code = answer.code ?? undefined;
+  const details = databaseDetails(answer.message, { secrets, code, bytes: answer.bytes });
+  const failed = (message: string) => new NoviError("query-failed", message, { details });
+  const down = (message: string) => new NoviError("datasource-unavailable", message, { details });
+  const signIn = signInRefused(answer.code, about);
+  if (signIn !== undefined) return down(signIn);
+  const role = about.role === undefined ? "the user's default role" : `the role ${about.role}`;
+  switch (troubleOf(answer)) {
+    case "cancelled":
+      return new NoviError(
+        "query-cancelled",
+        "This query was cancelled in Snowflake. Run the question again.",
+      );
+    case "timeout":
+      return stoppedError("timeout");
+    case "no-warehouse":
+      return down(
+        about.warehouse === undefined
+          ? "Snowflake has no warehouse to run this query with. Name one in the data source's settings."
+          : `Snowflake could not use the warehouse ${about.warehouse}. Check its name, that ${role} has USAGE on it, and that it is running or resumes by itself.`,
+      );
+    case "no-credits":
+      return down(
+        "The warehouse has used the credits its resource monitor allows. Ask a Snowflake administrator to raise the limit, or wait until its next period.",
+      );
+    case "missing":
+      return failed(
+        `A table, schema, or database in this query does not exist, or ${role} may not use it. Check its name; a name made in quotes has to be written in quotes.`,
+      );
+    case "not-allowed":
+      return failed(
+        `${capital(role)} may not do this in Snowflake. Ask a Snowflake administrator to let it read what the query names.`,
+      );
+    case "several":
+      return multipleStatements();
+    default:
+      break;
+  }
+  switch (status) {
+    case 401:
+      return down(
+        "Snowflake refused the sign-in. Check the account, the user, and the private key, and that the user has the public key made from it.",
+      );
+    case 403:
+      return down(
+        "Snowflake refused the request. Check that the account lets this user use the SQL API.",
+      );
+    case 404:
+    case 405:
+    case 415:
+      return down(
+        `${about.host} does not answer as Snowflake's SQL API. Check the account identifier.`,
+      );
+    case 429:
+    case 503:
+    case 504:
+      return down("Snowflake is too busy to take this query. Try again in a moment.");
+    case 500:
+    case 502:
+      return down("Snowflake could not answer. Try again in a moment.");
+    case 422:
+      return queryFailed(answer.message, {
+        secrets,
+        code,
+        bytes: answer.bytes,
+        position: placeOf(answer.message, statement),
+      });
+    case 408:
+      return stoppedError("timeout");
+    case 400:
+      return failed(
+        "Snowflake could not read this query's request. Use fewer values in its filters, or ask an administrator to look at the error.",
+      );
+    default:
+      // A redirect among them, which is never followed.
+      return down(
+        `${about.host} answered in a way Snowflake's SQL API does not (HTTP ${status}). Check the account identifier, and whether a proxy is in between.`,
+      );
+  }
+}
+
+const capital = (words: string): string => words.charAt(0).toUpperCase() + words.slice(1);
+
+/** Why the certificate of `host` was refused; undefined for any other failure. */
+function certificateRefused(error: unknown, host: string): string | undefined {
+  const code = errorField(error, "code");
+  switch (code) {
+    case "DEPTH_ZERO_SELF_SIGNED_CERT":
+    case "SELF_SIGNED_CERT_IN_CHAIN":
+    case "UNABLE_TO_VERIFY_LEAF_SIGNATURE":
+    case "UNABLE_TO_GET_ISSUER_CERT":
+    case "UNABLE_TO_GET_ISSUER_CERT_LOCALLY":
+      return `The certificate of ${host} is not signed by an authority Novi trusts, as happens behind a proxy that opens encrypted connections. Paste the certificate of the proxy's authority (CA certificate, under advanced options).`;
+    case "ERR_TLS_CERT_ALTNAME_INVALID":
+      return `The certificate at ${host} is for another host. Check the account identifier.`;
+    case "CERT_HAS_EXPIRED":
+      return `The certificate of ${host} has expired. Check the clock of Novi's server, and any proxy in between.`;
+    default:
+      return typeof code === "string" && /^(ERR_SSL_|EPROTO)/.test(code)
+        ? `${host} did not answer over an encrypted connection. Check any proxy in between.`
+        : undefined;
+  }
+}
+
+/** Whether a request failed on the way, so that sending it again may pass. */
+export function lostOnTheWay(error: unknown): boolean {
+  const code = errorField(error, "code");
+  return (
+    code === "ECONNRESET" ||
+    code === "EPIPE" ||
+    code === "ETIMEDOUT" ||
+    /socket hang up/i.test(messageOf(error))
+  );
+}
+
+/** A failure to reach Snowflake, or to read its answer, as a `NoviError`. */
+export function requestFailure(error: unknown, about: Named): NoviError {
+  const certificate = certificateRefused(error, about.host);
+  if (certificate !== undefined) return unavailable(certificate);
+  const network = networkMessage(error, about.where);
+  if (network !== undefined) return unavailable(network);
+  return unavailable(`Novi could not use Snowflake: ${messageOf(error)}`, about.secrets);
+}

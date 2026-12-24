@@ -12,6 +12,7 @@ import {
   postgresDriver,
   redshiftDriver,
   type SyncedKind,
+  snowflakeDriver,
   sqliteDriver,
   syncedDriver,
   uploadedFiles,
@@ -28,6 +29,7 @@ import {
   type NativeLanguage,
   postgres,
   redshift,
+  snowflake,
   sqlite,
   sqlLanguage,
 } from "@novi/sql";
@@ -259,6 +261,7 @@ export function builtinEngines(): EngineDefinition[] {
       dialect: influxdb,
       languages: [sqlLanguage(influxdb), influxql],
     },
+    { driver: snowflakeDriver(), dialect: snowflake },
     ...builtinSyncedKinds().map(syncedEngine),
   ];
 }

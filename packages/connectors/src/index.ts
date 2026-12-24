@@ -24,6 +24,7 @@ export { mariadbDriver } from "./drivers/mariadb/driver.ts";
 export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
+export { type SnowflakeOptions, snowflakeDriver } from "./drivers/snowflake/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
 export {

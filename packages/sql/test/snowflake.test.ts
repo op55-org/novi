@@ -291,7 +291,7 @@ describe("Snowflake's exact numbers", () => {
   const written = (expr: Expr, tables: ReturnType<typeof relations>) => {
     const attempt = product(expr, tables);
     if (!attempt.ok) throw new Error(attempt.diagnostics.map((each) => each.message).join(" "));
-    return attempt.compiled.request.text;
+    return attempt.request.text;
   };
   const refusal = (expr: Expr, tables: ReturnType<typeof relations>) => {
     const attempt = product(expr, tables);
