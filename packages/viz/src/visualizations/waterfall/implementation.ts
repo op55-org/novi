@@ -332,7 +332,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? "0";
     const closed = closing === undefined ? Number.NaN : (amounts[closing] ?? Number.NaN);
-    if (given && closing !== undefined && kept.length > 1 && carried !== digits(closed)) {
+    if (given && kept.length > 1 && carried !== digits(closed)) {
       issues.add("unbalanced", x.name, 1, {
         words: {
           step: valueNames(fields, x.name)(dictionary[codes[closing] ?? -1] ?? ""),
