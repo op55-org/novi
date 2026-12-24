@@ -1,6 +1,5 @@
 import { bucketEnd, SERIES_SETTINGS_KEY } from "@novi/core";
 import {
-  axis,
   type ChartConfig,
   type ChartMark,
   category,
@@ -15,16 +14,14 @@ import type { FieldRule } from "herceg/fields";
 import {
   baseOptions,
   categoryValues,
-  legendDepth,
-  type LegendOption,
   legendOption,
-  legendWidth,
   requireColumn,
   timeAxisFormat,
   valueNames,
   withNames,
   withSeriesTitles,
 } from "../../charts/common.ts";
+import { besidePlot, NAME_FONT, NAME_HEIGHT, namedLines, plotRoom } from "../../charts/room.ts";
 import { colorScale, inkOver } from "../../colors.ts";
 import {
   columnNamed,
@@ -231,12 +228,9 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     // How many lines fit the drawing, beside its lanes' names and legend.
     const everyRow = spans.bars.map((bar) => bar.row);
     const everyName = namesOf(colorsOf(everyRow));
-    const plot = plotRoom(
-      context,
-      spans.lanes.map(laneName),
-      legendOption(settings.legend, everyName, context),
-      everyName,
-    );
+    const plot = plotRoom(context, spans.lanes.map(laneName), {
+      legend: { option: legendOption(settings.legend, everyName, context), names: everyName },
+    });
     const most = Math.max(1, Math.floor(plot.height / LINE_HEIGHT));
     const rough = scaleOf(spans.bars, plot.width);
     const lanes = placeBars(
@@ -272,18 +266,30 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
         [UNTIL]: time(until),
       },
     );
-    // Each lane's name stands at the middle of its lines.
-    const lines = lanes.lines.flatMap(({ lane: at, count }) =>
-      Array.from({ length: count }, (_, line) => ({
+    // Each lane's name stands at the middle of its lines, where it is clear
+    // of the last one written.
+    const lineCount = lanes.lines.reduce((sum, { count }) => sum + count, 0);
+    const spacing = plot.height / Math.max(1, lineCount + BAND_GAP);
+    let above = 0;
+    let lastNamed = Number.NEGATIVE_INFINITY;
+    const lines = lanes.lines.flatMap(({ lane: at, count }) => {
+      const middle = Math.floor((count - 1) / 2);
+      const clear = (above + middle - lastNamed) * spacing >= NAME_HEIGHT;
+      if (clear) lastNamed = above + middle;
+      above += count;
+      return Array.from({ length: count }, (_, line) => ({
         key: lineOf({ lane: at, line }),
-        text: line === Math.floor((count - 1) / 2) ? laneName(spans.lanes[at] ?? "") : "",
-      })),
-    );
+        text:
+          clear && line === middle
+            ? besidePlot(laneName(spans.lanes[at] ?? ""), context.width)
+            : "",
+      }));
+    });
     fields = [
       ...fields,
       {
         match: LINE,
-        label: labelOf(fields, lane),
+        label: labelOf(input.fields, lane),
         mappings: lines.map(({ key, text }) => ({ value: key, text })),
       } satisfies FieldRule,
       { match: UNTIL, label: labelOf(fields, end) },
@@ -312,10 +318,10 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     };
     // Lanes of several lines are set apart by a line between them.
     if (lanes.lines.some(({ count }) => count > 1) && lanes.lines.length > 1) {
-      let above = 0;
+      let past = 0;
       const between = lanes.lines.slice(0, -1).map(({ count }) => {
-        above += count;
-        return 1 - (above + BAND_GAP / 2) / (lines.length + BAND_GAP);
+        past += count;
+        return 1 - (past + BAND_GAP / 2) / (lines.length + BAND_GAP);
       });
       annotate(
         "between lanes",
@@ -442,8 +448,10 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
         ...(drawn.length > 0 ? { domain: [scale.from, scale.to] } : {}),
       },
       y: { domain: lines.map(({ key }) => key) },
-      // A lane's name is kept or left out whole, its other lines being blank.
-      guides: [axis({ scale: "y", labels: { overlap: "hide" } })],
+      ...namedLines(
+        lines.map(({ text }) => text),
+        plot.height,
+      ),
     };
     const dimensions = [lane, ...(color ? [color] : []), ...(label ? [label] : []), start, end]
       .filter(isDimension)
@@ -492,7 +500,6 @@ const HEAD = 8;
 /** CSS pixels a bar is thick at least to hold a name, and from its ends to the name. */
 const NAMED_THICKNESS = 14;
 const NAME_INSET = 6;
-const NAME_FONT = "12px sans-serif";
 
 /** An hour in milliseconds: what the axis spans where every bar is one moment. */
 const HOUR = 3_600_000;
@@ -623,32 +630,6 @@ function untilOf(
     });
   }
   return until;
-}
-
-/** CSS pixels around a plot: the drawing's padding, and the time axis under it. */
-const PADDING = 16;
-const AXIS = 20;
-const LEGEND_GAP = 8;
-
-/**
- * The room the bars have, estimated before Herceg lays the drawing out:
- * beside the lanes' names, which take a third of the width at most, and
- * the legend.
- */
-function plotRoom(
-  { width, height }: Pick<VizContext, "width" | "height">,
-  lanes: readonly string[],
-  legend: LegendOption,
-  names: readonly string[],
-): { width: number; height: number } {
-  const longest = lanes.reduce((most, name) => Math.max(most, estimateText(name, NAME_FONT)), 0);
-  const beside = legend !== false && legend.place.side === "right" ? legendWidth(names) : 0;
-  const above =
-    legend !== false && legend.place.side !== "right" ? legendDepth(names, width) + LEGEND_GAP : 0;
-  return {
-    width: Math.max(1, width - PADDING - Math.min(longest + 8, width * 0.3) - beside),
-    height: Math.max(1, height - PADDING - AXIS - above),
-  };
 }
 
 /** Writes a name on a bar as its column writes its values; nothing for a row with none. */

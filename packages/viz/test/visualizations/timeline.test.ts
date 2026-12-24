@@ -1,8 +1,10 @@
 import { type ResultSet, zonedToEpoch } from "@novi/core";
+import { estimateText } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../../src/fixtures.ts";
 import {
   type ChartDrawing,
+  chartToSVG,
   clickedValues,
   noticeTexts,
   resultStats,
@@ -65,9 +67,11 @@ async function seen(
   settings: StoredSettings = {},
   context: Partial<VizContext> = {},
 ): Promise<Seen> {
-  const drawn = await draw("timeline", result, settings, { ...staticContext(), ...context });
+  const own = { ...staticContext(), ...context };
+  const drawn = await draw("timeline", result, settings, own);
   if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
-  const read = readDrawing(render(drawn.drawing, result));
+  const { width, height } = own;
+  const read = readDrawing(chartToSVG(drawn.drawing, { width, height }));
   const info = drawn.drawing.marks.bars;
   if (info === undefined) throw new Error("no bars");
   const named = info.table.fields().includes("task") ? "task" : "team";
@@ -295,6 +299,48 @@ describe("what a timeline says", () => {
     );
     expect(middle(bar(drawn, "Whose"))).toBeGreaterThan(middle(bar(drawn, "Theirs")));
     expect(drawn.read.labels.map((label) => label.text)).toContain("(empty)");
+  });
+});
+
+describe("the names of a timeline's lanes", () => {
+  const lanes = (read: DrawingRead) => {
+    const plot = read.plots[0];
+    if (plot === undefined) throw new Error("no plot");
+    return read.labels.filter((label) => label.x < plot.x0 && label.y > plot.y0);
+  };
+
+  it("are written whole where they have room, the widest among them, on a small card too", async () => {
+    const { read } = await seen(siteWork(), {}, { width: 240, height: 160 });
+    const written = lanes(read);
+    expect(written.map((label) => label.text)).toEqual(["Design", "Data", "Web", "Operations"]);
+    // Each ends at its x: none starts before the drawing does.
+    for (const { x, text } of written) {
+      expect(x - estimateText(text, "12px sans-serif"), text).toBeGreaterThanOrEqual(0);
+    }
+  });
+
+  it("are shortened where they are longer than their room, each in its own lane", async () => {
+    const result = tasks([
+      ["A", "A team with a name of many words, the first", 1, 5],
+      ["B", "A team with a name of many words, the second", 2, 6],
+    ]);
+    const { read } = await seen(result, { lane: "team", label: "task" });
+    const written = lanes(read).map((label) => label.text);
+    expect(written).toHaveLength(2);
+    for (const text of written) expect(text).toMatch(/^A team with .*…$/);
+  });
+
+  it("are numbers as their column writes them", async () => {
+    const result = fixtures.makeResult(
+      [{ name: "shift", displayName: "Shift", baseType: "integer", kind: "breakout" }, STARTED, ENDED],
+      [
+        [2000, noon(2), noon(6)],
+        [1000, noon(1), noon(4)],
+        [null, noon(3), noon(5)],
+      ],
+    );
+    const { read } = await seen(result);
+    expect(lanes(read).map((label) => label.text)).toEqual(["2000", "1000", "(empty)"]);
   });
 });
 

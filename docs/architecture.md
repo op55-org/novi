@@ -5207,7 +5207,7 @@ a service, shifts of a person.
 | Part | Is |
 | --- | --- |
 | Starts, ends | Two times of the result. Unless chosen, the two whose names say so ("Opened at", "Closed at"), else the earlier and the later by their values. An end that is a date or a period holds until that is over: a bar that ends on the 9th covers the 9th. |
-| Lanes | A grouping other than a time, its groups in the result's order. A lane takes as many lines as its overlapping bars need (each bar on the first line free when it starts), with a line between lanes where one takes several. |
+| Lanes | A grouping other than a time, its groups in the result's order. A lane takes as many lines as its overlapping bars need (each bar on the first line free when it starts), with a line between lanes where one takes several. Its name is written beside it where it is clear of the last one written, shortened past three tenths of the drawing's width. |
 | Color by, names on bars | Further groupings, both optional. A name is written on a bar it fits, in the ink that reads on its color; the tooltip names every bar, with its times as the result holds them. |
 | Room | A line is at least 7 pixels high, a bar 3 wide, so a moment is seen. Every lane has one line before any has a second; the bars past the lines that fit are left out and counted. |
 | A click | Stands for its row, by its groupings and its times; for the first and last time of a group, by the group and its start. |

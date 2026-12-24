@@ -386,8 +386,9 @@ function byCountry(): { name: string; result: ResultSet }[] {
  * pickers can choose among. Some overlap in their team, two touch, and one
  * is a moment; then with what can go wrong (a row with no start, two with
  * no end, one that ends before it starts, no team, no state); more teams
- * than have room; the first and last time of each team; and days in New
- * York across its clock change, each end the whole of its day.
+ * than have room; the first and last time of each team; days in New York
+ * across its clock change, each end the whole of its day; and lanes that
+ * are numbers, one row with none.
  */
 function spans(): { name: string; result: ResultSet }[] {
   const team = GROUPINGS.name.spec;
@@ -474,6 +475,22 @@ function spans(): { name: string; result: ResultSet }[] {
           ["Build", "B", day(7), day(12)],
         ],
         { timeZone: "America/New_York" },
+      ),
+    },
+    {
+      name: "tasks from a start to an end, by the number of their shift",
+      result: makeResult(
+        [
+          { name: "shift", displayName: "Shift", baseType: "integer", kind: "breakout" },
+          column("started_at", "Started at"),
+          column("ended_at", "Ended at"),
+        ],
+        [
+          [2, at(2), at(6)],
+          [1, at(1), at(4)],
+          [null, at(3), at(5)],
+          [1, at(5), at(9)],
+        ],
       ),
     },
     { name: "tasks from a start to an end, no rows", result: makeResult(specs, []) },
