@@ -5,6 +5,7 @@ import {
   type AttributeValue as SdkValue,
 } from "@aws-sdk/client-dynamodb";
 import { type Json, NoviError } from "@novi/core";
+import { sleepFor } from "../../fetch.ts";
 import type { PullBatch, PullEnd } from "../../types.ts";
 import { awsError } from "./aws.ts";
 import type { Item, ItemColumns } from "./items.ts";
@@ -70,25 +71,6 @@ export function planScan(ceiling: number, items: number, bytes: number): ScanPla
     Math.min(MAX_SEGMENTS, Math.ceil(ceiling / 500), Math.ceil(bytes / (16 * 1024 * 1024))),
   );
   return { segments, pageItems, ceiling };
-}
-
-/** Waits `ms`, ending early with the signal's reason when it aborts. */
-function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason);
-      return;
-    }
-    const timer = setTimeout(() => {
-      signal.removeEventListener("abort", onAbort);
-      resolve();
-    }, ms);
-    const onAbort = () => {
-      clearTimeout(timer);
-      reject(signal.reason);
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-  });
 }
 
 /** Read units spent beyond what the ceiling allows by now: a page waits while there are any. */

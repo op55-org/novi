@@ -61,7 +61,7 @@ const DEFAULT_MAX_BYTES = 64 * 1024 * 1024;
 const MAX_SENDS = 4;
 
 /** Waits `ms`, ending early with the signal's reason when it aborts. */
-function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
+export function sleepFor(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal.aborted) {
       reject(signal.reason);
