@@ -40,7 +40,7 @@ export function changedSettings(
   after: Read,
   yours: FormValue,
 ): (string | ConflictChange)[] {
-  return formControls(spec).flatMap(({ key, kind, label }) => {
+  return formControls(spec).flatMap(({ key, kind, label }): (string | ConflictChange)[] => {
     if (kind === "secret") {
       // A secret is never sent back: only whether one is stored can differ.
       return before.secrets[key]?.set === after.secrets[key]?.set ? [] : [label];
