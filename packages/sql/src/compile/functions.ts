@@ -559,6 +559,14 @@ const guardedExp = (value: Sql): Sql =>
   sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} <= -745.1332191019412 THEN 0.0 WHEN ${value} < -744.04 THEN ${raw("4.9406564584124654e-324")} ELSE EXP(${value}) END)`;
 
 /**
+ * `exp` as `guardedExp`, for an engine that holds no subnormal double: zero
+ * where the result is below the smallest normal double, whose logarithm is
+ * -708.3964185322641.
+ */
+export const normalExp = (value: Sql): Sql =>
+  sql`(CASE WHEN ${value} > 709.782712893384 THEN NULL WHEN ${value} < -708.3964185322641 THEN 0.0 ELSE EXP(${value}) END)`;
+
+/**
  * `power`, with arguments out of its domain made missing before the engine
  * sees them, so none raises an error (PostgreSQL would, even inside a CASE
  * branch it folds while planning). Where the engine fails a double past its
@@ -567,9 +575,11 @@ const guardedExp = (value: Sql): Sql =>
  * `ln` (the engine's) of the base, decides that wherever it is more than
  * 10^-9 from either edge, with no step that can leave the range; within
  * that of an edge, the power is computed as `h × h` from its square root
- * `h`, which is far from both, and decided on that product.
+ * `h`, which is far from both, and decided on that product. On an engine
+ * that holds no `subnormal` double, a power whose logarithm is below the
+ * smallest normal double's is zero.
  */
-export function powerWriter(ln: string): FunctionWriter {
+export function powerWriter(ln: string, subnormal = true): FunctionWriter {
   return (context) => {
     const [base, exponent] = context.args as [Compiled, Compiled];
     const b = base.sql;
@@ -591,8 +601,12 @@ export function powerWriter(ln: string): FunctionWriter {
     const high = sql`(CASE WHEN ABS((${root} * 0.5) * ${root}) >= ${raw(String(2 ** 1023))} THEN NULL ELSE ${square} END)`;
     const scaled = sql`(${root} * ${raw(String(2 ** 600))})`;
     const low = sql`(CASE WHEN ${scaled} * ${scaled} <= ${raw(String(2 ** 125))} THEN 0.0 ELSE ${square} END)`;
+    const zero = subnormal
+      ? sql`WHEN ${below("-745.1332191029412")} THEN 0.0`
+      : sql`WHEN ${below("-708.3964185322641")} THEN 0.0`;
+    const nearZero = subnormal ? sql`WHEN ${below("-745.1332191009412")} THEN ${low} ` : raw("");
     return typed(
-      sql`(CASE WHEN ${past("709.782712894384")} THEN NULL WHEN ${below("-745.1332191029412")} THEN 0.0 WHEN ${past("709.782712892384")} THEN ${high} WHEN ${below("-745.1332191009412")} THEN ${low} ELSE ${power} END)`,
+      sql`(CASE WHEN ${past("709.782712894384")} THEN NULL ${zero} WHEN ${past("709.782712892384")} THEN ${high} ${nearZero}ELSE ${power} END)`,
       "float",
     );
   };
