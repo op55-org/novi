@@ -34,27 +34,15 @@ export async function takeRequest(
   settings: AgentSettings,
   who: { tokenId: string; userId: string },
 ): Promise<RequestRefused | null> {
-  const limits: [RequestRefused["whose"], RateLimit, string][] = [
-    [
-      "token",
-      {
-        name: "agent-requests-token",
-        max: settings.requestsPerMinute.token,
-        windowMs: REQUEST_WINDOW_MS,
-      },
-      who.tokenId,
-    ],
-    [
-      "person",
-      {
-        name: "agent-requests-person",
-        max: settings.requestsPerMinute.person,
-        windowMs: REQUEST_WINDOW_MS,
-      },
-      who.userId,
-    ],
-  ];
-  for (const [whose, limit, subject] of limits) {
+  for (const [whose, subject] of [
+    ["token", who.tokenId],
+    ["person", who.userId],
+  ] as const) {
+    const limit: RateLimit = {
+      name: `agent-requests-${whose}`,
+      max: settings.requestsPerMinute[whose],
+      windowMs: REQUEST_WINDOW_MS,
+    };
     try {
       await takeAttempt(services, limit, subject);
     } catch (error) {
