@@ -120,9 +120,9 @@ export function useCardQuestions(
 /**
  * One question with its metadata, through the queries the page caches:
  * for a question about to be placed on the dashboard, which is not among
- * its cards yet; `functions` are the app's (`useFunctions`). Rejects when the question cannot be had; `failed` says
- * why its metadata could not be (it is then undefined, and nothing can be
- * read from it).
+ * its cards yet; `functions` are the app's (`useFunctions`). Rejects when
+ * the question cannot be had; `failed` says why its metadata could not be
+ * (it is then undefined, and nothing can be read from it).
  */
 export async function fetchCardQuestion(
   queryClient: QueryClient,

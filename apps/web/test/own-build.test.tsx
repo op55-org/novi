@@ -76,10 +76,10 @@ describe("a build's web app", () => {
     const imports: string[] = [];
     for (const file of await readdir(folder)) {
       const text = await readFile(`${folder}${file}`, "utf8");
-      for (const match of text.matchAll(/ from "([^"]+)"/g)) imports.push(match[1] ?? "");
+      for (const match of text.matchAll(/(?:from|import) "([^"]+)"/g)) imports.push(match[1] ?? "");
     }
     const novi = imports.filter((name) => /^(@novi\/|\.)/.test(name));
-    const allowed = /^(@novi\/(core|query|viz|web\/app|web\/public)|\.\/[a-z]+\.ts)$/;
+    const allowed = /^(@novi\/(core|query|viz|web\/(app|no-eval|public))|\.\/[a-z]+\.ts)$/;
     expect(novi.filter((name) => !allowed.test(name))).toEqual([]);
     expect(novi).toEqual(expect.arrayContaining(["@novi/web/app", "@novi/web/public"]));
   });

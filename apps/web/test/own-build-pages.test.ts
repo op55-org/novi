@@ -44,6 +44,13 @@ describe("the pages of a build's web app", () => {
     }
   });
 
+  it("start with what keeps zod from trying to compile, which the server's policy forbids", async () => {
+    for (const entry of ["main.tsx", "public.tsx"]) {
+      const text = await readFile(join(BUILD, entry), "utf8");
+      expect(/^import .*$/m.exec(text)?.[0]).toBe('import "@novi/web/no-eval";');
+    }
+  });
+
   it("are built into what the server serves, its charts among them", async () => {
     // What the pages load beside their scripts, and the mark the server puts a nonce at.
     expect(await readdir(dist)).toEqual(

@@ -74,8 +74,8 @@ variables Novi's own entry point does ([Running Novi](running.md)).
   each section says which.
 - **What the packages export is what a build may use**: `@novi/server`,
   `@novi/core`, `@novi/query`, `@novi/sql`, `@novi/connectors`,
-  `@novi/viz`, and `@novi/web/app` and `@novi/web/public`. A file inside a
-  package may change without notice.
+  `@novi/viz`, and `@novi/web/app`, `@novi/web/public`, and
+  `@novi/web/no-eval`. A file inside a package may change without notice.
 
 ### The web app of a build
 
@@ -102,6 +102,8 @@ export default [...builtinVisualizations(), dotPlot];
 
 <!-- held by apps/web/test/own-build/main.tsx -->
 ```tsx
+// Before anything that builds a schema: the pages forbid what zod would try.
+import "@novi/web/no-eval";
 import { BUILTIN_FUNCTIONS, createFunctionRegistry } from "@novi/query";
 import { createVisualizationRegistry } from "@novi/viz";
 import { startApp } from "@novi/web/app";
@@ -116,6 +118,8 @@ startApp({
 
 <!-- held by apps/web/test/own-build/public.tsx -->
 ```tsx
+// Before anything that builds a schema: the pages forbid what zod would try.
+import "@novi/web/no-eval";
 import { createVisualizationRegistry } from "@novi/viz";
 import { startPublicPage } from "@novi/web/public";
 import visualizations from "./visualizations.ts";
