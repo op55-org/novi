@@ -1,14 +1,17 @@
 import {
   type ActivityEvent,
   ADMIN_GROUP_ID,
+  type AgentSettings,
   type AttributeValue,
   activityRoutes,
+  agentAdminRoutes,
   type CollectionNode,
   type ContentGrant,
   checkGrantTables,
   compareSortKeys,
   type DataGrant,
   type DatasourceSummary,
+  DEFAULT_AGENT_SETTINGS,
   DEFAULT_INSTANCE_SETTINGS,
   EVERYONE_GROUP_ID,
   explainTableAccess,
@@ -123,6 +126,10 @@ export class FakePeopleNovi {
   ];
   settings: InstanceSettings = { ...DEFAULT_INSTANCE_SETTINGS };
   settingsRevision = 0;
+  agents: { settings: AgentSettings; revision: number } = {
+    settings: DEFAULT_AGENT_SETTINGS,
+    revision: 0,
+  };
   /** One-time links made so far. */
   links = 0;
   /** Whether single sign-on is required: no invitations and no one-time links. */
@@ -175,6 +182,14 @@ export class FakePeopleNovi {
   changeSettings(changes: Partial<InstanceSettings>): void {
     this.settings = { ...this.settings, ...changes };
     this.settingsRevision++;
+  }
+
+  /** Someone else changes the settings for agents, as a save from another window does. */
+  changeAgents(changes: Partial<AgentSettings>): void {
+    this.agents = {
+      settings: { ...this.agents.settings, ...changes },
+      revision: this.agents.revision + 1,
+    };
   }
 
   /** A group by name, made when missing. */
@@ -888,6 +903,28 @@ export class FakePeopleNovi {
       }
       this.changeSettings(changes as Partial<InstanceSettings>);
       return ok({ ...this.settings, revision: this.settingsRevision, limits: LIMITS });
+    }
+    if (route === "GET /api/v1/agents/tokens") return ok({ tokens: [], nextCursor: null });
+    if (route === "GET /api/v1/agents/settings") return ok(this.agents);
+    if (route === "PUT /api/v1/agents/settings") {
+      const parsed = agentAdminRoutes.updateSettings.body?.safeParse(body);
+      if (!parsed?.success) {
+        return refuse(400, "invalid-request", "The request is not valid.", {
+          issues: parsed?.error.issues.map((issue) => ({
+            path: ["body", ...issue.path].join("."),
+            message: issue.message,
+          })),
+        });
+      }
+      if (parsed.data.revision !== this.agents.revision) {
+        return refuse(
+          409,
+          "conflict",
+          "Someone changed the settings while you were editing. Reload them and make your changes again.",
+        );
+      }
+      this.changeAgents(parsed.data.settings);
+      return ok(this.agents);
     }
     return refuse(404, "not-found", `The fake has no ${route}.`);
   }

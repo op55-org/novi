@@ -159,6 +159,31 @@ describe("a draft keeps the revision it was started from", () => {
     expect(field("Site name").value).toBe("Novi");
     expect(screen.getByRole("combobox", { name: "Weeks start on" }).textContent).toBe("Sunday");
   });
+
+  it("puts a changed setting on top of what someone else changed, and saves only that", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    await user.clear(await screen.findByRole("textbox", { name: "Site name" }));
+    await user.type(field("Site name"), "Adriatic BI");
+    api.changeSettings({ weekStart: 0 });
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    const conflict = await screen.findByRole("dialog", {
+      name: "Someone else changed the settings",
+    });
+    await user.click(
+      within(conflict).getByRole("button", { name: "Keep my changes on top of theirs" }),
+    );
+    expect(field("Site name").value).toBe("Adriatic BI");
+    expect(screen.getByRole("combobox", { name: "Weeks start on" }).textContent).toBe("Sunday");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(api.settings.siteName).toBe("Adriatic BI"));
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 1,
+      siteName: "Adriatic BI",
+    });
+    expect(api.settings.weekStart).toBe(0);
+  });
 });
 
 describe("Escape drops an edit", () => {
