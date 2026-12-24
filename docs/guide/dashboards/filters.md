@@ -23,11 +23,13 @@ A filter sits above the cards and narrows every card it is connected to.
 
 | Setting | Means |
 | --- | --- |
+| **Name** | What it is called above the cards. |
 | **Condition** | How it compares: is, is not, contains, between, and more, by the kind of filter. |
 | **Several values** | People may choose more than one. |
 | **Default** | What it holds when the dashboard opens. |
 | **Required** | It always has a value. Without one, its cards wait and say so. |
 | **Questions** | The column it filters on each card. |
+| **Move earlier**, **Move later** | Its place among the filters. |
 
 **No matching column** beside a question means nothing in it fits the
 filter. That card shows the same whatever is chosen.

@@ -8,8 +8,9 @@ Neither gives the other.
 
 ## Data
 
-Choose a **Data source**. Each group has a sentence, "Analysts **can build
-questions** on Shop", and the words in the middle are the choice:
+Choose a **Data source**, where there is more than one. Each group has a
+sentence, "Analysts **can build questions** on Shop", and the words in the
+middle are the choice:
 
 | Choice | Lets the group |
 | --- | --- |
