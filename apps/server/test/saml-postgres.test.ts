@@ -55,7 +55,12 @@ describe.skipIf(POSTGRES_URL === null)(TITLE, () => {
     for (let round = 0; round < 10; round++) {
       world.idp.approveAs(samlPerson(`race-${round}`, { email: `race-${round}@example.com` }));
       const { fields } = formIn((await world.browser().visit(world.idp.startUrl)).body);
-      const browsers = [world.browser(), world.browser(other), world.browser(), world.browser(other)];
+      const browsers = [
+        world.browser(),
+        world.browser(other),
+        world.browser(),
+        world.browser(other),
+      ];
       const visits = await Promise.all(browsers.map((browser) => browser.post(CALLBACK, fields)));
       const signedIn = browsers.filter(
         (browser) => browser.cookies("__Host-novi_session").length > 0,

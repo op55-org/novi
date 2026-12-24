@@ -150,9 +150,7 @@ export function assertionXml(said: Said): string {
   const values = Object.entries(said.attributes).map(
     ([name, value]) =>
       `<saml:Attribute${attributes({ Name: name })}>${(typeof value === "string" ? [value] : value)
-        .map(
-          (one) => `<saml:AttributeValue${type}>${escapeText(one)}</saml:AttributeValue>`,
-        )
+        .map((one) => `<saml:AttributeValue${type}>${escapeText(one)}</saml:AttributeValue>`)
         .join("")}</saml:Attribute>`,
   );
   return [
@@ -256,7 +254,9 @@ function valueOf(text: string, { key, signature }: Signing): Buffer {
     case `${DSIG}hmac-sha1`:
     case `${MORE}hmac-sha256`: {
       const known = createPublicKey(privateKey).export({ type: "spki", format: "pem" });
-      return createHmac(signature.endsWith("sha1") ? "sha1" : "sha256", known).update(data).digest();
+      return createHmac(signature.endsWith("sha1") ? "sha1" : "sha256", known)
+        .update(data)
+        .digest();
     }
     default:
       return Buffer.from("none");

@@ -124,8 +124,7 @@ export interface SamlOptions {
 const invalid = (field: string, message: string) =>
   new NoviError("invalid-request", message, { details: { field } });
 
-const textIn = (value: Json | undefined): string =>
-  typeof value === "string" ? value.trim() : "";
+const textIn = (value: Json | undefined): string => (typeof value === "string" ? value.trim() : "");
 
 /** An address of the provider's, held to where Novi and its people may be sent. */
 function readAddress(

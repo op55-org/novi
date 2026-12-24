@@ -41,10 +41,7 @@
         "value": "https://novi.example.com/auth/oidc/callback"
       }
     ],
-    "identifies": [
-      "issuer",
-      "clientId"
-    ]
+    "identifies": ["issuer", "clientId"]
   },
   {
     "type": "saml",
@@ -82,9 +79,7 @@
               "required": true,
               "visibleWhen": {
                 "key": "source",
-                "in": [
-                  "address"
-                ]
+                "in": ["address"]
               }
             },
             {
@@ -96,9 +91,7 @@
               "required": true,
               "visibleWhen": {
                 "key": "source",
-                "in": [
-                  "document"
-                ]
+                "in": ["document"]
               }
             },
             {
@@ -109,9 +102,7 @@
               "required": true,
               "visibleWhen": {
                 "key": "source",
-                "in": [
-                  "entered"
-                ]
+                "in": ["entered"]
               }
             },
             {
@@ -121,9 +112,7 @@
               "required": true,
               "visibleWhen": {
                 "key": "source",
-                "in": [
-                  "entered"
-                ]
+                "in": ["entered"]
               }
             },
             {
@@ -136,9 +125,7 @@
               "required": true,
               "visibleWhen": {
                 "key": "source",
-                "in": [
-                  "entered"
-                ]
+                "in": ["entered"]
               }
             },
             {
@@ -182,9 +169,6 @@
         "value": "https://novi.example.com/auth/saml/metadata"
       }
     ],
-    "identifies": [
-      "issuer",
-      "subjectAttribute"
-    ]
+    "identifies": ["issuer", "subjectAttribute"]
   }
 ]

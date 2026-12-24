@@ -158,7 +158,8 @@ describe("believes", () => {
     ],
     [
       "times ahead by less than the allowance",
-      (kit) => kit.genuine({ notBefore: seconds(40), ...confirmedBy(kit, { notBefore: seconds(40) }) }),
+      (kit) =>
+        kit.genuine({ notBefore: seconds(40), ...confirmedBy(kit, { notBefore: seconds(40) }) }),
     ],
   ];
 
@@ -216,7 +217,10 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
     [
       "a response edited around an assertion whose own signature holds",
       "signature",
-      (kit) => kit.genuine({}, "both").replace("<samlp:Status>", "<samlp:Extensions></samlp:Extensions><samlp:Status>"),
+      (kit) =>
+        kit
+          .genuine({}, "both")
+          .replace("<samlp:Status>", "<samlp:Extensions></samlp:Extensions><samlp:Status>"),
     ],
     [
       "an assertion signed by a forger in a response the provider signed",
@@ -356,10 +360,7 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
         return responseXml(
           said,
           withSignature(assertion, signatureOver(references, kit.signing())),
-        ).replace(
-          "<samlp:Status>",
-          `<samlp:Extensions>${other}</samlp:Extensions><samlp:Status>`,
-        );
+        ).replace("<samlp:Status>", `<samlp:Extensions>${other}</samlp:Extensions><samlp:Status>`);
       },
     ],
     [
@@ -578,11 +579,7 @@ describe("refuses a document it does not read:", () => {
       "one with an entity at an address",
       "doctype",
       (kit) =>
-        withType(
-          kit,
-          `<!DOCTYPE r [<!ENTITY who SYSTEM "${world.idp.metadataUrl}">]>`,
-          "&who;",
-        ),
+        withType(kit, `<!DOCTYPE r [<!ENTITY who SYSTEM "${world.idp.metadataUrl}">]>`, "&who;"),
     ],
     [
       "one with an entity in a file",
@@ -609,11 +606,7 @@ describe("refuses a document it does not read:", () => {
       "malformed",
       (kit) => kit.genuine().replace(">victim<", ">&who;<"),
     ],
-    [
-      "one with a processing instruction in it",
-      "doctype",
-      (kit) => extended(kit, "<?run this?>"),
-    ],
+    ["one with a processing instruction in it", "doctype", (kit) => extended(kit, "<?run this?>")],
     ["one too long", "too-large", (kit) => extended(kit, "x".repeat(260_000))],
     ["one too deep", "too-large", (kit) => extended(kit, deep(2_000))],
     ["one of too many tags", "too-large", (kit) => extended(kit, "<a/>".repeat(21_000))],
@@ -636,16 +629,8 @@ describe("refuses a document it does not read:", () => {
       (kit) => kit.genuine().replace("</samlp:Response>", ""),
     ],
     ["one with more after its end", "malformed", (kit) => `${kit.genuine()}<more></more>`],
-    [
-      "one that is no response",
-      "malformed",
-      (kit) => assertionXml(kit.said()),
-    ],
-    [
-      "one of another version of SAML",
-      "malformed",
-      (kit) => kit.genuine({ version: "1.1" }),
-    ],
+    ["one that is no response", "malformed", (kit) => assertionXml(kit.said())],
+    ["one of another version of SAML", "malformed", (kit) => kit.genuine({ version: "1.1" })],
   ]);
 
   it("one that is not text, or not base64", async () => {
@@ -815,18 +800,13 @@ describe("refuses an answer that is not for this sign-in:", () => {
       "condition",
       (kit) => kit.genuine({ conditions: '<x:Only xmlns:x="urn:x"></x:Only>' }),
     ],
-    [
-      "that says no one signed in",
-      "no-sign-in",
-      (kit) => kit.genuine({ signedIn: false }),
-    ],
+    ["that says no one signed in", "no-sign-in", (kit) => kit.genuine({ signedIn: false })],
     ["that names no one", "no-subject", (kit) => kit.genuine({ nameId: null })],
     ["that names no one, blankly", "no-subject", (kit) => kit.genuine({ nameId: " " })],
     [
       "whose name ID is another each time",
       "transient-subject",
-      (kit) =>
-        kit.genuine({ nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient" }),
+      (kit) => kit.genuine({ nameIdFormat: "urn:oasis:names:tc:SAML:2.0:nameid-format:transient" }),
     ],
     [
       "that is encrypted",
@@ -845,7 +825,8 @@ describe("refuses an answer that is not for this sign-in:", () => {
     [
       "that is a request",
       "malformed",
-      () => `<samlp:AuthnRequest xmlns:samlp="${SAMLP}" ID="_a" Version="2.0"></samlp:AuthnRequest>`,
+      () =>
+        `<samlp:AuthnRequest xmlns:samlp="${SAMLP}" ID="_a" Version="2.0"></samlp:AuthnRequest>`,
     ],
   ]);
 });

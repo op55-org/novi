@@ -87,11 +87,7 @@ export class Browser {
     }
   }
 
-  async #request(
-    path: string,
-    init: RequestInit,
-    postedFromElsewhere = false,
-  ): Promise<Response> {
+  async #request(path: string, init: RequestInit, postedFromElsewhere = false): Promise<Response> {
     const headers = new Headers(init.headers);
     const cookie = this.cookieHeader(new URL(path, this.#origin).pathname, postedFromElsewhere);
     if (cookie) headers.set("cookie", cookie);

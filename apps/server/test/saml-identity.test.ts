@@ -100,7 +100,10 @@ describe("the names providers use", () => {
       });
       expect(await accountOf(who)).toMatchObject({ email: "work@example.com", name: "Nick" });
       // Named and not sent, it is not looked for under another name.
-      const without = samlPerson("named-2", { email: "home@example.com", WORKMAIL: "x@example.com" });
+      const without = samlPerson("named-2", {
+        email: "home@example.com",
+        WORKMAIL: "x@example.com",
+      });
       expect(await world.signIn(without)).toMatchObject({ signedIn: false });
     } finally {
       await world.change({ settings: settings({}) });

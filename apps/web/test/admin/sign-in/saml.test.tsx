@@ -127,9 +127,7 @@ describe("a SAML provider's page", () => {
       },
     });
     openApp(`/admin/sign-in/${acme.id}`, api);
-    await user.click(
-      await screen.findByRole("radio", { name: "Read its metadata at an address" }),
-    );
+    await user.click(await screen.findByRole("radio", { name: "Read its metadata at an address" }));
     await user.type(field(/^Metadata address/), SAML_METADATA.address);
     const held = api.wire.hold("PATCH", /sign-in-providers\//);
     await user.click(screen.getByRole("button", { name: "Save changes" }));

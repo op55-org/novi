@@ -10,13 +10,7 @@ import {
 } from "@novi/core";
 import * as client from "openid-client";
 import type { Services } from "../../services.ts";
-import {
-  mayReach,
-  namesLoopback,
-  type Outbound,
-  outboundCause,
-  outboundFor,
-} from "../outbound.ts";
+import { mayReach, namesLoopback, type Outbound, outboundCause, outboundFor } from "../outbound.ts";
 import {
   type ExternalIdentity,
   type RedirectProvider,

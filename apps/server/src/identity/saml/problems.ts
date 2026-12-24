@@ -29,7 +29,8 @@ export const SAML_PROBLEMS = {
     "The assertion was sent to another address. Check that the assertion consumer service address is registered at the provider exactly as shown.",
   request: "The assertion does not answer this sign-in's request.",
   time: "The assertion has expired or is not valid yet. Check the server's clock and the provider's.",
-  condition: "The assertion holds a condition Novi does not know, so it cannot tell whether it holds.",
+  condition:
+    "The assertion holds a condition Novi does not know, so it cannot tell whether it holds.",
   "no-sign-in": "The assertion does not say that anyone signed in.",
   "no-subject":
     "The assertion does not say who signed in: it has no name ID, or lacks the identifier attribute set here.",

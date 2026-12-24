@@ -96,9 +96,7 @@ describe("signing in", () => {
       callback: CALLBACK,
       destination: world.idp.signOnUrl,
     });
-    expect(asked.xml).toContain(
-      'ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"',
-    );
+    expect(asked.xml).toContain('ProtocolBinding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-POST"');
     // Neither is the other: who reads one from a log does not have both.
     expect(asked.id).toMatch(/^_[A-Za-z0-9_-]{43}$/);
     expect(asked.relayState).toMatch(/^[A-Za-z0-9_-]{43}$/);

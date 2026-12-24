@@ -9,7 +9,7 @@ import {
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
-import { Browser } from "./support/browser.ts";
+import type { Browser } from "./support/browser.ts";
 import {
   CALLBACK,
   ENTITY_ID,
@@ -485,50 +485,55 @@ describe("a trial", () => {
 
 describe("who may see and change it", () => {
   const settings = () => entered();
-  const calls: [name: string, (client: TestClient) => Promise<{ status: number; body: unknown }>][] =
+  const calls: [
+    name: string,
+    (client: TestClient) => Promise<{ status: number; body: unknown }>,
+  ][] = [
+    ["kinds", (client) => client.call(signInProviderRoutes.kinds, {})],
     [
-      ["kinds", (client) => client.call(signInProviderRoutes.kinds, {})],
-      ["check", (client) => client.call(signInProviderRoutes.check, { body: { type: "saml", settings: settings() } })],
-      [
-        "create",
-        (client) =>
-          client.call(signInProviderRoutes.create, {
-            body: {
-              type: "saml",
-              slug: `access-${++made}`,
-              name: "Made in a test",
-              settings: settings(),
-              admission: DEFAULT_ADMISSION,
-            },
-          }),
-      ],
-      [
-        "get",
-        (client) =>
-          client.call(signInProviderRoutes.get, { params: { id: world.provider.id } }),
-      ],
-      [
-        "update",
-        (client) =>
-          client.call(signInProviderRoutes.update, {
-            params: { id: world.provider.id },
-            body: { revision: 1_000_000, settings: settings() },
-          }),
-      ],
-      [
-        "start a trial",
-        (client) =>
-          client.call(signInProviderRoutes.startTrial, { params: { id: world.provider.id } }),
-      ],
-      [
-        "complete a trial",
-        (client) =>
-          client.call(signInProviderRoutes.completeTrial, {
-            params: { id: world.provider.id },
-            body: { response: "state=nothing" },
-          }),
-      ],
-    ];
+      "check",
+      (client) =>
+        client.call(signInProviderRoutes.check, { body: { type: "saml", settings: settings() } }),
+    ],
+    [
+      "create",
+      (client) =>
+        client.call(signInProviderRoutes.create, {
+          body: {
+            type: "saml",
+            slug: `access-${++made}`,
+            name: "Made in a test",
+            settings: settings(),
+            admission: DEFAULT_ADMISSION,
+          },
+        }),
+    ],
+    [
+      "get",
+      (client) => client.call(signInProviderRoutes.get, { params: { id: world.provider.id } }),
+    ],
+    [
+      "update",
+      (client) =>
+        client.call(signInProviderRoutes.update, {
+          params: { id: world.provider.id },
+          body: { revision: 1_000_000, settings: settings() },
+        }),
+    ],
+    [
+      "start a trial",
+      (client) =>
+        client.call(signInProviderRoutes.startTrial, { params: { id: world.provider.id } }),
+    ],
+    [
+      "complete a trial",
+      (client) =>
+        client.call(signInProviderRoutes.completeTrial, {
+          params: { id: world.provider.id },
+          body: { response: "state=nothing" },
+        }),
+    ],
+  ];
   let person: TestClient;
   beforeAll(async () => {
     person = await world.server.addUser(world.admin, {
@@ -544,7 +549,6 @@ describe("who may see and change it", () => {
     expect(codeOf(await call(person))).toBe("forbidden");
     expect(codeOf(await call(world.admin))).toBe(name === "update" ? "conflict" : "allowed");
   });
-
 });
 
 describe("a provider removed", () => {

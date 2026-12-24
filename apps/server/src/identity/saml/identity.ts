@@ -23,7 +23,13 @@ const CLAIMS = "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/";
 
 /** The names common providers give each by default, compared without case: the first there is wins. */
 const USUAL = {
-  email: ["email", "mail", "emailaddress", `${CLAIMS}emailaddress`, "urn:oid:0.9.2342.19200300.100.1.3"],
+  email: [
+    "email",
+    "mail",
+    "emailaddress",
+    `${CLAIMS}emailaddress`,
+    "urn:oid:0.9.2342.19200300.100.1.3",
+  ],
   name: [
     "displayname",
     "http://schemas.microsoft.com/identity/claims/displayname",

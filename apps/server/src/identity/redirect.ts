@@ -192,13 +192,10 @@ export async function beginAttempt(
 
 /** Sets the cookie that binds an attempt begun here to this browser. */
 export function bindAttempt(c: Context<AppEnv>, services: Services, begun: Begun): void {
-  setBindingCookie(
-    c,
-    services.config,
-    begun.state,
-    begun.binding,
-    { maxAgeSeconds: Math.floor(ATTEMPT_LIFETIME_MS / 1000), crossSitePost: begun.posted },
-  );
+  setBindingCookie(c, services.config, begun.state, begun.binding, {
+    maxAgeSeconds: Math.floor(ATTEMPT_LIFETIME_MS / 1000),
+    crossSitePost: begun.posted,
+  });
 }
 
 type TransactionRow = typeof signInTransactions.$inferSelect;
