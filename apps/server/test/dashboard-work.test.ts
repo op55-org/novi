@@ -180,18 +180,19 @@ describe("what a dashboard asks of the application database", () => {
             values: { source: "targets" },
           },
         ],
-        cards: document.cards.map((card) =>
-          card.kind === "question"
-            ? {
-                ...card,
-                wiring: [
-                  {
-                    parameterId: "region",
-                    target: { type: "column", stage: 0, column: col("region") },
-                  },
-                ],
-              }
-            : card,
+        cards: document.cards.map(
+          (card): CardInput =>
+            card.kind === "question"
+              ? {
+                  ...card,
+                  wiring: [
+                    {
+                      parameterId: "region",
+                      target: { type: "column", stage: 0, column: col("region") },
+                    },
+                  ],
+                }
+              : card,
         ),
       },
     });

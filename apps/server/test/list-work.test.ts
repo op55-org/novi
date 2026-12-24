@@ -334,7 +334,13 @@ describe("what one person may do with each table", () => {
     const before = await explain();
     expect(before.value.tables.length).toBeGreaterThan(MANY);
 
-    const teams = Array.from({ length: 40 }, (_, n) => ({ id: newId(), name: `Team ${n}` }));
+    const at = world.server.clock.now();
+    const teams = Array.from({ length: 40 }, (_, n) => ({
+      id: newId(),
+      name: `Team ${n}`,
+      createdAt: at,
+      updatedAt: at,
+    }));
     await db.insert(groups).values(teams);
     await db.insert(dataGrants).values(
       teams.map(({ id }) => ({
