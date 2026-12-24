@@ -244,6 +244,11 @@ export interface Engine {
    */
   standIn?: string | undefined;
   /**
+   * On a stand-in that takes names differing only in case for one, though
+   * the engine tells them apart, why: the case that needs two is skipped.
+   */
+  oneCase?: string | undefined;
+  /**
    * Whether its statements run in this process (an embedded engine, or one
    * standing in), so their work is this process's processor time; else on
    * a server, timed by the clock.

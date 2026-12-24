@@ -33,12 +33,13 @@
  */
 export const STAND_INS = [
   "CREATE MACRO convert_timezone(source, target, reading) AS timezone(target, timezone(source, reading))",
-  `CREATE MACRO dateadd(part, n, moment) AS (CASE part
-     WHEN 'second' THEN moment + to_seconds(CAST(n AS BIGINT))
-     WHEN 'minute' THEN moment + to_minutes(CAST(n AS BIGINT))
-     WHEN 'hour' THEN moment + to_hours(CAST(n AS BIGINT))
-     WHEN 'day' THEN moment + to_days(CAST(n AS INTEGER))
-     WHEN 'month' THEN moment + to_months(CAST(n AS INTEGER))
+  // Each argument is written once: a macro copies them, and moves in zones nest.
+  `CREATE MACRO dateadd(part, n, moment) AS moment + CAST(n AS BIGINT) * (CASE part
+     WHEN 'second' THEN INTERVAL 1 SECOND
+     WHEN 'minute' THEN INTERVAL 1 MINUTE
+     WHEN 'hour' THEN INTERVAL 1 HOUR
+     WHEN 'day' THEN INTERVAL 1 DAY
+     WHEN 'month' THEN INTERVAL 1 MONTH
    END)`,
   `CREATE MACRO to_timestamp_ntz(value) AS make_timestamp(CAST(value AS BIGINT) * 1000000),
      (value, form) AS (CASE WHEN TRY_CAST(form AS INTEGER) IS NOT NULL
@@ -130,6 +131,8 @@ export function typeOnDuckdb(type: string): string {
 /** A Snowflake statement as DuckDB parses it: its types, and the syntax stand-ins above. */
 export function onDuckdb(text: string): string {
   return typeOnDuckdb(withExactRemainders(withoutDecfloat(text)))
+    // DuckDB adds a number to a name a subquery repeats, and not at the top.
+    .replace(/^SELECT \* FROM (\(\n[\s\S]*\n\)) AS \S+ LIMIT 0$/, "$1 LIMIT 0")
     .replaceAll("COLLATE(", "novi_uncollated(")
     .replace(/\bSUBSTR\(/g, "novi_substr(")
     .replaceAll("CURRENT_TIMESTAMP()", "now()")

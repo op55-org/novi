@@ -308,8 +308,12 @@ forEachEngine(({ engines, descriptor, it }) => {
       expect(await check(engine, moved)).not.toBeNull();
     }
   });
-  it("distinguishes names differing only by case", async () => {
+  it("distinguishes names differing only by case", async (context) => {
     for (const engine of engines) {
+      if (engine.oneCase !== undefined) {
+        context.skip(engine.oneCase);
+        return;
+      }
       const text = `SELECT 10 AS ${q("x")}, 20 AS ${q("X")}`;
       const names = await engine.names(text);
       const { request, native } = built(dialect, text, names, {

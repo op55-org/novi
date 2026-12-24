@@ -91,6 +91,7 @@ async function open(): Promise<Engine> {
     dialect: snowflake,
     descriptor: SNOWFLAKE,
     standIn: address === "" ? STAND_IN : undefined,
+    oneCase: address === "" ? "DuckDB, standing in, ignores the case of quoted names" : undefined,
     inProcess: address === "",
     async create(table, columns, rows) {
       const name = qualified(OWN_SCHEMA, table);
@@ -210,6 +211,21 @@ export const SNOWFLAKE: EngineDescriptor = {
   orderedTable: { lacking: NO_KEYS },
   plan: { lacking: "Snowflake's plan is read on an account; the stand-in's is DuckDB's own" },
   differences: {
+    costs: {
+      "first rows by a double kept in order": {
+        aim: 1.6,
+        why: "no order is kept: every row is sorted, by the double read as finite",
+      },
+      "a wall-clock time moved a day": {
+        aim: 20,
+        text: 50,
+        why: "its zones' conversions are written out from UTC alone, and are ICU's on the stand-in, each costing several plain moves",
+      },
+      "a wall-clock time moved 5 times": {
+        refused: /too deeply for Snowflake/,
+        why: "its planner may copy each move into each of its uses: the dialect refuses a statement past a size",
+      },
+    },
     roundsShown: {
       significant: 15,
       why: "Snowflake says a double may not round as expected, so the dialect rounds its 15 significant digits",
