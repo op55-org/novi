@@ -25,14 +25,13 @@ import type { WorkerData } from "../support/snowflake-worker.ts";
 /** The parameters the Snowflake dialect declares (`@novi/sql`'s `snowflake.session`). */
 export const DIALECT_SETTINGS = { timezone: "UTC" };
 
-const PEM = {
-  publicKeyEncoding: { type: "spki", format: "pem" },
-  privateKeyEncoding: { type: "pkcs8", format: "pem" },
-} as const;
-
 /** A key pair as an administrator makes one, in PEM. */
 export const keyPair = (bits = 2048) =>
-  generateKeyPairSync("rsa", { modulusLength: bits, ...PEM });
+  generateKeyPairSync("rsa", {
+    modulusLength: bits,
+    publicKeyEncoding: { type: "spki", format: "pem" },
+    privateKeyEncoding: { type: "pkcs8", format: "pem" },
+  });
 
 /** The type each kind of parameter is cast to, as the dialect binds it. */
 const CASTS: Partial<Record<ParamKind, string>> = {
@@ -87,6 +86,9 @@ const COMMON = {
   declaresKeys: true,
   rowPastRoom: "engine",
   confirmsStops: true,
+  engineLimit: {
+    lacking: "Snowflake has no function that says the time limit a statement was submitted with",
+  },
   failsAfterReading: { lacking: "The SQL API does not say what a statement read" },
 } satisfies Partial<Engine>;
 
@@ -143,7 +145,6 @@ async function startOnStandIn(): Promise<Engine> {
     driver: snowflakeDriver({ origin }),
     config,
     context: context(),
-    engineLimit: `SELECT 'the time limit' AS "what"`,
     running: async (runId) => {
       const running = await new Promise<boolean>((resolve) => {
         const ask = Math.random();
@@ -333,9 +334,6 @@ async function startOnAccount(address: string): Promise<Engine | Lacking> {
     },
     config,
     context: context(),
-    engineLimit: {
-      lacking: "Snowflake has no function that says the time limit a statement was submitted with",
-    },
     running: async (runId) => {
       const connection = await driver.connect(settings, context());
       try {

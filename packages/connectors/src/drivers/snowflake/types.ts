@@ -86,8 +86,7 @@ export const resultTypeName = (column: ApiColumn): string =>
   });
 
 /** The type of a table's column. */
-export const catalogTypeName = (column: CatalogType): string =>
-  typeName(column.dataType, column);
+export const catalogTypeName = (column: CatalogType): string => typeName(column.dataType, column);
 
 /** Types whose values are JSON as text, or text shaped like it. */
 const NESTED = new Set([

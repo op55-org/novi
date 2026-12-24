@@ -34,7 +34,11 @@ import { DIALECT_SETTINGS, keyPair } from "./engines/snowflake.ts";
 import { contextFor } from "./support/languages.ts";
 import { localhostLookup } from "./support/loopback.ts";
 import { RecordingRoom } from "./support/room.ts";
-import { catalogAnswer, type FixtureCatalog, type FixtureTable } from "./support/snowflake-fixture.ts";
+import {
+  catalogAnswer,
+  type FixtureCatalog,
+  type FixtureTable,
+} from "./support/snowflake-fixture.ts";
 import {
   type Arrived,
   type Cell,
@@ -112,7 +116,12 @@ const run = (
     { runId: nextId(), signal: new AbortController().signal, timeoutMs: 20_000, ...options },
   );
 
-const LIMITS = { maxRows: 1_000_000, maxBytes: 100_000_000, timeZone: "UTC", sourceTimeZone: "UTC" };
+const LIMITS = {
+  maxRows: 1_000_000,
+  maxBytes: 100_000_000,
+  timeZone: "UTC",
+  sourceTimeZone: "UTC",
+};
 
 /** The rows of a run as `collect` keeps them. */
 async function rowsOf(handle: RunHandle): Promise<unknown[][]> {
@@ -207,7 +216,11 @@ describe("Snowflake's types", () => {
 
   it("are read from the text the API writes, exactly", () => {
     const cases: [string, string, unknown][] = [
-      ["NUMBER(38,0)", "99999999999999999999999999999999999999", "99999999999999999999999999999999999999"],
+      [
+        "NUMBER(38,0)",
+        "99999999999999999999999999999999999999",
+        "99999999999999999999999999999999999999",
+      ],
       ["NUMBER(12,2)", "-0.10", "-0.10"],
       ["DECFLOAT(38)", "1.5E+100", "1.5E+100"],
       ["FLOAT", "0.30000000000000004", 0.30000000000000004],
@@ -344,7 +357,10 @@ describe("signing in to Snowflake", () => {
       } catch (thrown) {
         error = thrown;
       }
-      expect(error).toMatchObject({ code: "invalid-request", message: expect.stringMatching(message) });
+      expect(error).toMatchObject({
+        code: "invalid-request",
+        message: expect.stringMatching(message),
+      });
       expect(String(error)).not.toContain(pem.split("\n")[1] ?? pem);
     }
   });
@@ -898,13 +914,7 @@ describe("what Snowflake refuses", () => {
       "datasource-unavailable",
       /used the credits its resource monitor allows/,
     ],
-    [
-      "000604",
-      "57014",
-      "SQL execution canceled",
-      "query-cancelled",
-      /cancelled in Snowflake/,
-    ],
+    ["000604", "57014", "SQL execution canceled", "query-cancelled", /cancelled in Snowflake/],
     [
       "000630",
       "57014",
@@ -1080,7 +1090,10 @@ describe("reaching Snowflake", () => {
         ],
         { stdio: "ignore" },
       );
-      return { cert: readFileSync(at("cert.pem"), "utf8"), key: readFileSync(at("key.pem"), "utf8") };
+      return {
+        cert: readFileSync(at("cert.pem"), "utf8"),
+        key: readFileSync(at("key.pem"), "utf8"),
+      };
     } catch {
       return null;
     } finally {
@@ -1174,7 +1187,7 @@ describe("listing Snowflake's tables", () => {
   );
   const CATALOG: FixtureCatalog = {
     database: "SHOP",
-    schemas: ["BIG", "EMPTY", "it's \"odd\"", "SALES"],
+    schemas: ["BIG", "EMPTY", 'it\'s "odd"', "SALES"],
     tables: [
       ...many,
       table("SALES", "ORDERS", {
@@ -1193,7 +1206,7 @@ describe("listing Snowflake's tables", () => {
       table("SALES", "SEEN", { type: "VIEW" }),
       table("SALES", "KEPT", { type: "MATERIALIZED VIEW" }),
       table("SALES", "OUTSIDE", { type: "EXTERNAL TABLE" }),
-      table("it's \"odd\"", "x"),
+      table('it\'s "odd"', "x"),
     ],
   };
   const service = (more: Partial<StandInOptions> = {}, catalog = CATALOG) =>
@@ -1221,7 +1234,7 @@ describe("listing Snowflake's tables", () => {
       "SALES.ORDERS",
       "SALES.OUTSIDE",
       "SALES.SEEN",
-      "it's \"odd\".x",
+      'it\'s "odd".x',
     ]);
     // Keys are asked for once a schema that holds tables, and never of one that holds none.
     const shown = started.statements
@@ -1246,7 +1259,7 @@ describe("listing Snowflake's tables", () => {
     expect(names(after).slice(0, 3)).toEqual(["BIG.T0248", "BIG.T0249", "SALES.KEPT"]);
     // A table that is gone since still marks the place.
     const past = await listed(connection, { after: { schema: "SALES", name: "SEEN" } });
-    expect(names(past)).toEqual(["it's \"odd\".x"]);
+    expect(names(past)).toEqual(['it\'s "odd".x']);
     const chosen = await listed(connection, { schemas: ["SALES", "EMPTY", "NOWHERE"] });
     expect(names(chosen)).toHaveLength(5);
   });
@@ -1255,7 +1268,9 @@ describe("listing Snowflake's tables", () => {
     const pages = await listed(await connect(await service()), { schemas: ["SALES"] });
     const byName = new Map(pages.flat().map((each) => [each.name, each]));
     const orders = byName.get("ORDERS");
-    expect(orders?.columns.map(({ name, databaseType, baseType }) => [name, databaseType, baseType])).toEqual([
+    expect(
+      orders?.columns.map(({ name, databaseType, baseType }) => [name, databaseType, baseType]),
+    ).toEqual([
       ["ID", "NUMBER(38,0)", "integer"],
       ["REGION", "VARCHAR(16) COLLATE 'en-ci'", "string"],
       ["TOTAL", "NUMBER(12,2)", "decimal"],
@@ -1283,14 +1298,18 @@ describe("listing Snowflake's tables", () => {
       primaryKey: true,
       declaredPrimaryKey: false,
     });
-    expect(
-      ["SEEN", "KEPT", "OUTSIDE"].map((name) => byName.get(name)?.kind),
-    ).toEqual(["view", "materialized-view", "external"]);
+    expect(["SEEN", "KEPT", "OUTSIDE"].map((name) => byName.get(name)?.kind)).toEqual([
+      "view",
+      "materialized-view",
+      "external",
+    ]);
   });
 
   it("leaves out the keys of a schema with more than Snowflake shows, or that it may not ask for", async () => {
     const wide = table("SALES", "WIDE", {
-      primaryKey: Array.from({ length: SHOWN_ROWS }, (_, index) => (index === 0 ? "ID" : `K${index}`)),
+      primaryKey: Array.from({ length: SHOWN_ROWS }, (_, index) =>
+        index === 0 ? "ID" : `K${index}`,
+      ),
     });
     const cut = await listed(
       await connect(await service({}, { ...CATALOG, schemas: ["SALES"], tables: [wide] })),

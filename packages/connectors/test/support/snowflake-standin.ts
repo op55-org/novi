@@ -158,7 +158,7 @@ const BINDING_TYPES = new Set([
   "TIMESTAMP_NTZ",
 ]);
 /** The session parameters the API takes, and what each is in JSON. */
-const PARAMETERS: Record<string, "string" | "number" | "boolean"> = {
+const PARAMETERS: Record<string, string> = {
   binary_output_format: "string",
   client_result_chunk_size: "number",
   date_output_format: "string",
@@ -246,9 +246,7 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
     const seconds = now() / 1000;
     if (exp - iat > 3600 || Math.abs(seconds - iat) > 60) throw refuse("394302", "issue time");
     if (exp <= seconds) throw refuse("394303", "expired");
-    const key = options.publicKeys.find(
-      (each) => issuer === `${subject}.${fingerprintOf(each)}`,
-    );
+    const key = options.publicKeys.find((each) => issuer === `${subject}.${fingerprintOf(each)}`);
     if (key === undefined) throw refuse("394304", "public key fingerprint");
     const signed = Buffer.from(`${head}.${body}`);
     if (!verify("RSA-SHA256", signed, key, Buffer.from(signature, "base64url"))) {
@@ -280,8 +278,8 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
       }
     }
     for (const [name, value] of Object.entries(parameters as object)) {
-      // biome-ignore lint/suspicious/useValidTypeof: the table holds the names of types.
-      if (PARAMETERS[name] === undefined || typeof value !== PARAMETERS[name]) {
+      const type: string = typeof value;
+      if (PARAMETERS[name] !== type) {
         throw invalid(`Unsupported parameter ${name}.`);
       }
     }
@@ -330,7 +328,9 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
         given !== undefined && (all === undefined || all.includes(given)) ? given : null;
       return {
         columns: ["version", "warehouse", "database"].map((name) => ({ name, type: "TEXT" })),
-        rows: [["9.40.1", may(submitted.warehouse, warehouses), may(submitted.database, databases)]],
+        rows: [
+          ["9.40.1", may(submitted.warehouse, warehouses), may(submitted.database, databases)],
+        ],
       };
     }
     return (

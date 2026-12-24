@@ -331,10 +331,6 @@ export function fixtureScript(database: string): Script {
         ),
       };
     }
-    const limit = /^SELECT 'the time limit' AS /.test(statement);
-    if (limit) {
-      return { columns: [whole("MS")], rows: [[String((submitted.timeout ?? 0) * 1000)]] };
-    }
     const one = /^SELECT (\d+)(?: AS (\w+))?$/.exec(statement);
     if (one !== null) {
       return { columns: [whole((one[2] ?? "1").toUpperCase(), 1)], rows: [[one[1] ?? null]] };

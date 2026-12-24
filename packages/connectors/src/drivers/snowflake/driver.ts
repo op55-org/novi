@@ -446,9 +446,7 @@ class SnowflakeConnection implements Connection {
     const { text } = request;
     const params = request.params as SqlParam[];
     checkSession(this.#context.session);
-    checkReads(
-      checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: READS }),
-    );
+    checkReads(checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: READS }));
     const label = runLabel(options.runId);
     const { maxRows } = options;
     const control = new RunControl(options);

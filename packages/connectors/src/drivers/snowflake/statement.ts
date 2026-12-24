@@ -32,7 +32,8 @@ const UNCONFIRMED =
 export interface Submission {
   text: string;
   params: readonly SqlParam[];
-  database: string;
+  /** Absent only while the form asks what there is to choose from. */
+  database: string | undefined;
   warehouse: string | undefined;
   role: string | undefined;
   /** The session's parameters for this statement, by name. */
@@ -116,7 +117,7 @@ export class Statement {
         body: {
           statement: text,
           timeout: Math.min(MOST_SECONDS, Math.max(1, Math.ceil(limitMs / 1000))),
-          database,
+          ...(database === undefined ? {} : { database }),
           ...(warehouse === undefined ? {} : { warehouse }),
           ...(role === undefined ? {} : { role }),
           ...(params.length === 0

@@ -4,12 +4,7 @@ import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
 import { COMPLETE, cutBy } from "../../run-control.ts";
 import type { RunEnd } from "../../types.ts";
-import {
-  AnswerReader,
-  type Description,
-  endedEarly,
-  unreadableAnswer,
-} from "./answer.ts";
+import { AnswerReader, type Description, endedEarly, unreadableAnswer } from "./answer.ts";
 import { bodyOf } from "./api.ts";
 import type { Statement } from "./statement.ts";
 
