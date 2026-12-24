@@ -6896,7 +6896,8 @@ Every response carries one (`apps/server/src/http/security.ts`).
   it) is shown by one component, `Failure`: what a drawing throws or
   reports is held by the boundary around it (`DrawBoundary`), and a
   published page passes `visitor`, which leaves out everything an error
-  holds.
+  holds. Nor does it write one to the visitor's console, where React
+  puts what a boundary caught (`publicRoot`).
 - Results are kept out of React state: Herceg tables are cached by run id,
   a dashboard's cards each read their own run from the page's runner, and
   cards are memoized so layout changes do not redraw charts. While a card

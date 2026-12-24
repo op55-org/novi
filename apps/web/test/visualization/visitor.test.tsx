@@ -11,8 +11,10 @@ import {
 import * as fixtures from "@novi/viz/fixtures";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { custom, line } from "herceg";
+import { createRoot, type Root } from "react-dom/client";
 import { describe, expect, it } from "vitest";
 import { rankedList } from "../../src/features/dev/rankedList.ts";
+import { publicRoot } from "../../src/features/public/root.ts";
 import {
   DrawBoundary,
   type ReportFailure,
@@ -171,6 +173,41 @@ describe("a drawing that fails", () => {
       });
     }
   });
+});
+
+describe("the browser's console", () => {
+  useBoxes();
+  const written = useConsoleRecorder();
+
+  /** What is written there while a card fails in a page of its own, drawn in the root given. */
+  async function whileFailing(make: (element: Element) => Root, visitor: boolean, way: string) {
+    const page = document.body.appendChild(document.createElement("div"));
+    const root = make(page);
+    try {
+      const { broken } = WAYS[way] ?? {};
+      if (broken === undefined) throw new Error(`No way ${way}`);
+      await act(async () => root.render(cards(broken, visitor, many())));
+      await within(page).findByRole("alert");
+      return written.messages.join("\n");
+    } finally {
+      act(() => root.unmount());
+      page.remove();
+    }
+  }
+
+  it.each(Object.entries(WAYS))(
+    "of a visitor holds nothing of what was thrown: %s",
+    async (way, { holds }) => {
+      expect(await whileFailing(publicRoot, true, way)).not.toContain(holds);
+    },
+  );
+
+  it.each(["a chart Herceg refuses", "drawing a table"])(
+    "of whoever is signed in holds it: %s",
+    async (way) => {
+      expect(await whileFailing(createRoot, false, way)).toContain("internal_margin");
+    },
+  );
 });
 
 describe("a trend whose line fails", () => {
