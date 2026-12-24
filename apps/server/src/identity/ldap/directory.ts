@@ -84,17 +84,19 @@ async function found(
 
 /** What a search that failed is told as, for a base an administrator entered. */
 function searchProblem(error: unknown, base: string): unknown {
-  switch (resultCode(error)) {
+  const code = resultCode(error);
+  if (code === null) return error;
+  switch (code) {
     case CODES.noSuchObject:
       return misconfigured(`Novi found nothing at ${base}, or its account may not see it.`);
     case CODES.insufficientAccess:
-      return misconfigured(`Novi's account may not search ${base}.`);
+      return misconfigured(`The directory does not let Novi search ${base}.`);
     case CODES.referral:
       return misconfigured(
         `The directory sends Novi to another server for ${base}, which Novi does not follow. Enter that server instead.`,
       );
     default:
-      return error;
+      return notNow(code) ?? error;
   }
 }
 
@@ -162,7 +164,7 @@ export async function bindAccount(
   }
 }
 
-/** A result that says something of the directory, whoever asks and with whatever password. */
+/** A result that says something of the directory, whoever asks and whatever for. */
 function notNow(code: number): SignInError | null {
   switch (code) {
     case CODES.busy:

@@ -1,0 +1,659 @@
+import {
+  authRoutes,
+  type FormValue,
+  meRoutes,
+  signInProviderRoutes,
+} from "@novi/core";
+import { sql } from "drizzle-orm";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { rowsOf } from "../src/db/database.ts";
+import { Browser } from "./support/browser.ts";
+import { makeCertificate } from "./support/certificate.ts";
+import {
+  entryOf,
+  GROUPS,
+  type LdapWorld,
+  ldapWorld,
+  ownAddress,
+  PEOPLE,
+  SERVICE,
+} from "./support/ldap.ts";
+import {
+  type DirectoryMisbehaviour,
+  SECRET_TEXT,
+  type SentFilter,
+  startTestDirectory,
+} from "./support/ldap-directory.ts";
+import { type CallResult, ORIGIN, type TestClient } from "./support/server.ts";
+import { elapse } from "./support/time.ts";
+
+/**
+ * The ways a sign-in through a directory is abused, each refused, against
+ * the stand-in (`support/ldap-directory.ts`): text typed that means
+ * something to a directory, passwords a directory takes for none, asking
+ * who has an account, guessing passwords or locking people out, standing
+ * between Novi and the directory, being sent elsewhere, and reading
+ * secrets out of what Novi writes.
+ */
+
+/** What an equality on `uid` was asked for, in a search as it arrived. */
+function askedFor(filter: SentFilter | undefined): Buffer {
+  if (filter && "or" in filter && filter.or.length === 1) {
+    const [only] = filter.or;
+    if (only && "equal" in only && only.equal[0] === "uid") return only.equal[1];
+  }
+  throw new Error(`Not a search for one name: ${JSON.stringify(filter)}`);
+}
+
+const ada = entryOf("ada", "ada's password");
+const bo = entryOf("bo", "bo's password");
+const twins = [
+  { ...entryOf("twin", "twin password"), dn: `uid=twin,ou=one,${PEOPLE}` },
+  { ...entryOf("twin", "twin password"), dn: `uid=twin,ou=two,${PEOPLE}` },
+];
+
+let world: LdapWorld;
+beforeAll(async () => {
+  world = await ldapWorld({ entries: [ada, bo, ...twins] });
+});
+afterAll(() => world.stop());
+afterEach(() => {
+  world.directory.reset();
+});
+
+describe("a name typed", () => {
+  const written = [
+    "*",
+    "ad*",
+    "ada*)(uid=*",
+    "*)(objectClass=*",
+    "ada)(|(uid=*",
+    "\\2a",
+    "\\",
+    "(",
+    ")",
+    "&(uid=ada)",
+    "ada,ou=people",
+    "uid=ada",
+    "a+b=c",
+    '"ada"',
+    "<ada>",
+    "#61",
+    ";ada",
+    "a/b",
+    "ädä ❤ 李",
+    "💡",
+  ];
+  it.each(written)("is searched for as it is: %s", async (name) => {
+    expect(await world.signIn(name, "x")).toMatchObject({ status: 401, code: "unauthenticated" });
+    expect(world.directory.searches).toHaveLength(1);
+    expect(askedFor(world.directory.searches[0]?.filter)).toEqual(Buffer.from(name, "utf8"));
+    // No one's password was tried: the one bind after Novi's own is to a name nobody has.
+    expect(world.directory.failures.size).toBe(0);
+  });
+
+  it("signs in someone whose name is made of all of them", async () => {
+    const name = 'o\'(b)*\\2a,=+"<>;# é';
+    const other = await ldapWorld({
+      entries: [ada, entryOf(name, "their password", { mail: ["odd@example.com"] })],
+    });
+    try {
+      const { browser, status } = await other.signIn(name, "their password");
+      expect(status).toBe(200);
+      expect((await browser.ok(meRoutes.get, {})).user.name).toBe(`${name} of the directory`);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it.each([
+    ["a NUL", "ada\0"],
+    ["a NUL and more", "ada\0)(uid=*"],
+    ["a line's end", "a\nda"],
+    ["half a character", "ada\ud800"],
+    ["what stands for text not in UTF-8", "ada�"],
+  ])("with %s is no one's, and never sent", async (_name, name) => {
+    expect(await world.signIn(name, "ada's password")).toMatchObject({ status: 401 });
+    const asked = askedFor(world.directory.searches[0]?.filter).toString("utf8");
+    expect(asked).toMatch(/^[\w-]{24}$/);
+    expect(world.directory.binds.map(({ dn }) => dn)).not.toContain(ada.dn);
+  });
+
+  it("that is not text in UTF-8 as it arrives is no one's", async () => {
+    const answer = await world.server.app.request(
+      authRoutes.signInThrough.path.replace(":id", world.provider.id),
+      {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: ORIGIN, "x-novi-request": "1" },
+        body: Buffer.concat([
+          Buffer.from('{"name":"ada'),
+          Buffer.from([0xff, 0xc0, 0x80]),
+          Buffer.from(`","password":"ada's password"}`),
+        ]),
+      },
+      { incoming: { socket: { remoteAddress: ownAddress() } } },
+    );
+    expect([400, 401]).toContain(answer.status);
+    expect(world.directory.binds.map(({ dn }) => dn)).not.toContain(ada.dn);
+  });
+
+  it("is never made part of a distinguished name", async () => {
+    await world.signIn(`ada,${PEOPLE}`, "x");
+    await world.signIn("nobody", "x");
+    const [first, second] = world.directory.binds.filter(({ dn }) => dn !== SERVICE.dn);
+    for (const bind of [first, second]) expect(bind?.dn).toMatch(/^cn=[\w-]{24},ou=people,/);
+    expect(first?.dn).not.toBe(second?.dn);
+  });
+});
+
+describe("a password a directory could take for none", () => {
+  const empty: [string, string][] = [
+    ["empty", ""],
+    ["a space", " "],
+    ["blanks", " \t\n　"],
+    ["a soft hyphen", "­"],
+    ["characters that show nothing", "​⁠﻿͏"],
+    ["a NUL", "\0"],
+    ["one ended by a NUL", "ada's password\0"],
+    ["half a character", "\ud83d"],
+  ];
+
+  it.each(empty)(
+    "is refused before the directory is asked anything: %s",
+    async (_name, password) => {
+      // This directory answers a bind without a password as success, for anyone.
+      world.directory.misbehave = { emptyPasswords: true };
+      const answer = await world.signIn("ada", password);
+      expect(answer).toMatchObject({ status: 400, code: "invalid-request" });
+      expect(answer.browser.cookies("novi_session")).toEqual([]);
+      const tried = await world.admin.call(signInProviderRoutes.tryHere, {
+        params: { id: world.provider.id },
+        body: { name: "ada", password },
+      });
+      expect(tried.status).toBe(400);
+      expect(world.directory.connections).toBe(0);
+    },
+  );
+
+  it("is not all a directory answers success to: an entry given without its name signs no one in", async () => {
+    // A bind without a name is anonymous, and a success, whatever password comes with it.
+    world.directory.misbehave = { nameless: true };
+    const { status, browser } = await world.signIn("ada", "wrong");
+    expect(status).toBe(401);
+    expect(browser.cookies("novi_session")).toEqual([]);
+    expect(world.directory.binds.map(({ dn }) => dn)).not.toContain("");
+  });
+
+  it("is refused as Novi's own password at the directory", async () => {
+    const answer = await world.admin.call(signInProviderRoutes.update, {
+      params: { id: world.provider.id },
+      body: {
+        revision: world.provider.revision,
+        settings: { ...world.provider.settings, bindPassword: null },
+      },
+    });
+    expect(answer.status).toBe(400);
+  });
+});
+
+describe("no such person, two of them, and a wrong password", () => {
+  const ways: [string, string, string][] = [
+    ["nobody", "nobody", "x"],
+    ["two people", "twin", "twin password"],
+    ["a wrong password", "ada", "x"],
+  ];
+
+  it("have one answer, and ask the directory for as much", async () => {
+    const answers = [];
+    for (const [, name, password] of ways) {
+      world.directory.reset();
+      const { status, code, message } = await world.signIn(name, password);
+      answers.push({ status, code, message });
+      expect(world.directory.connections).toBe(1);
+      expect(world.directory.searches).toHaveLength(1);
+      expect(world.directory.binds).toHaveLength(2);
+      expect(world.directory.binds[0]?.dn).toBe(SERVICE.dn);
+    }
+    expect(answers[0]).toMatchObject({ status: 401, code: "unauthenticated" });
+    expect(answers).toEqual(ways.map(() => answers[0]));
+  });
+
+  it("answer no sooner than the longest of them usually takes", async () => {
+    const round = 400;
+    const timed = await ldapWorld({
+      entries: [ada, bo, ...twins],
+      ldap: { refusalTakesMs: round },
+    });
+    try {
+      for (const [, name, password] of ways) {
+        const started = performance.now();
+        await timed.signIn(name, password);
+        // Timers may fire a little early by this clock.
+        expect(performance.now() - started, name).toBeGreaterThan(round - 5);
+      }
+    } finally {
+      await timed.stop();
+    }
+  });
+
+  it("are told apart to an administrator who tries, and in no log", async () => {
+    const said = [];
+    for (const [, name, password] of ways) {
+      const answer = await world.try(name, password);
+      said.push(answer.status === "failed" ? [answer.failure, answer.said] : null);
+      await world.signIn(name, password);
+    }
+    expect(said).toEqual([
+      ["refused", expect.stringMatching(/none does/)],
+      ["refused", expect.stringMatching(/More than one entry/)],
+      ["refused", expect.stringMatching(/did not take the password/)],
+    ]);
+    const written = JSON.stringify(world.server.logs.lines);
+    expect(written).not.toMatch(/none does|More than one entry|did not take the password/);
+  });
+});
+
+describe("guessing", () => {
+  it("sends on a few wrong passwords in a row for one person, however their name is typed, and locks no one out of the directory", async () => {
+    const other = await ldapWorld({
+      entries: [ada, bo],
+      settings: { loginAttributes: "uid, mail", wrongPasswords: 4 },
+    });
+    try {
+      other.directory.lockAfter = 5;
+      const typed = ["ada", "ADA", "ada@example.com", " ada", "Ada@example.com", "aDa", "ada "];
+      const answers = [];
+      for (const name of typed) answers.push(await other.signIn(name, "wrong"));
+      expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(4);
+      // Even the right one is not tried now, and nothing says that it was not.
+      answers.push(await other.signIn("ada", "ada's password"));
+      expect(new Set(answers.map(({ status, message }) => `${status} ${message}`)).size).toBe(1);
+      expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(4);
+      // Someone else is not held back.
+      expect((await other.signIn("bo", "bo's password")).status).toBe(200);
+      // The wait is from the last one tried.
+      await elapse(other.server, 29 * 60_000);
+      expect((await other.signIn("ada", "ada's password")).status).toBe(401);
+      await elapse(other.server, 2 * 60_000);
+      expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+      // A right one begins the count again.
+      for (let round = 0; round < 4; round++) await other.signIn("ada", "wrong");
+      expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(4);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("is noted once in the activity log, by the person's account when they have one", async () => {
+    const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
+    try {
+      const { browser } = await other.signIn("ada", "ada's password");
+      const { user } = await browser.ok(meRoutes.get, {});
+      for (let round = 0; round < 4; round++) await other.signIn("ada", "wrong");
+      const noted = rowsOf(
+        await other.server.services.db.execute(
+          sql`select entity_id from audit_events where action = 'user.sign-in-limited'`,
+        ),
+      );
+      expect(noted).toEqual([{ entity_id: user.id }]);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("is held to ten for one name from one address, as Novi's own passwords are", async () => {
+    const browser = new Browser(world.server, { ip: ownAddress() });
+    for (let round = 0; round < 10; round++) {
+      expect((await world.signIn("nobody", "x", browser)).status).toBe(401);
+    }
+    expect((await world.signIn("nobody", "x", browser)).code).toBe("rate-limited");
+    // However it is written: blanks, letter case, and characters that show nothing make no other name.
+    expect((await world.signIn(" NO­BODY ", "x", browser)).code).toBe("rate-limited");
+    expect((await world.signIn("someone else", "x", browser)).status).toBe(401);
+  });
+
+  it("shares one count for an address with Novi's own passwords", async () => {
+    const browser = new Browser(world.server, { ip: ownAddress() });
+    for (let round = 0; round < 25; round++) await world.signIn(`name ${round}`, "x", browser);
+    const own = (round: number) =>
+      browser.fails(authRoutes.signIn, {
+        body: { email: `name${round}@example.com`, password: "x" },
+      });
+    for (let round = 0; round < 25; round++) {
+      expect((await own(round)).code).toBe("unauthenticated");
+    }
+    expect((await own(25)).code).toBe("rate-limited");
+    expect((await world.signIn("ada", "ada's password", browser)).code).toBe("rate-limited");
+  });
+
+  it("is not counted while the directory does not answer", async () => {
+    const browser = new Browser(world.server, { ip: ownAddress() });
+    world.directory.misbehave = { searchCode: 52 };
+    for (let round = 0; round < 12; round++) {
+      expect((await world.signIn("ada", "ada's password", browser)).status).toBe(503);
+    }
+    world.directory.misbehave = {};
+    expect((await world.signIn("ada", "ada's password", browser)).status).toBe(200);
+  });
+});
+
+describe("the connection", () => {
+  const own = makeCertificate(["IP:127.0.0.1", "DNS:localhost"]);
+  const secure = (security: "tls" | "starttls", certificate = own, settings: FormValue = {}) =>
+    ldapWorld({
+      entries: [ada],
+      directory: { security, certificate },
+      settings: { security, caCertificate: certificate.cert, ...settings },
+    });
+
+  it("is encrypted unless an administrator says otherwise", async () => {
+    const made = await world.admin.ok(signInProviderRoutes.create, {
+      body: {
+        type: "ldap",
+        slug: "ldap-unsaid",
+        name: "Unsaid",
+        settings: { ...world.provider.settings, security: null, bindPassword: "x" },
+      },
+    });
+    expect(made.settings.security).toBe("tls");
+  });
+
+  it.each(["tls", "starttls"] as const)(
+    "by %s: sends nothing before the certificate is checked, and everything after it encrypted",
+    async (security) => {
+      const other = await secure(security);
+      try {
+        expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+        expect(other.directory.binds.map(({ encrypted }) => encrypted)).toEqual([true, true]);
+        expect(other.directory.searches.map(({ encrypted }) => encrypted)).toEqual([true]);
+        const clear = Buffer.concat(other.directory.clear).toString("latin1");
+        expect(clear).not.toContain("password");
+        expect(clear).not.toContain(SERVICE.dn);
+      } finally {
+        await other.stop();
+      }
+    },
+  );
+
+  const expired = ["-not_before", "20200101000000Z", "-not_after", "20200102000000Z"];
+  const refused: [string, () => { cert: string; key: string }, FormValue, RegExp][] = [
+    ["signed by no authority known here", () => own, { caCertificate: "" }, /could not verify/],
+    ["for another name", () => makeCertificate(["DNS:other.example.com"]), {}, /for another name/],
+    ["that has expired", () => makeCertificate(["IP:127.0.0.1"], expired), {}, /has expired/],
+  ];
+  describe.each(["tls", "starttls"] as const)("by %s", (security) => {
+    it.each(refused)("refuses a certificate %s", async (_name, certificate, settings, said) => {
+      const other = await secure(security, certificate(), settings);
+      try {
+        expect((await other.signIn("ada", "ada's password")).status).toBe(503);
+        expect(await other.try("ada", "ada's password")).toMatchObject({
+          failure: "unreachable",
+          said: expect.stringMatching(said),
+        });
+        expect(other.directory.binds).toEqual([]);
+      } finally {
+        await other.stop();
+      }
+    });
+  });
+
+  it("sends nothing to a directory that does not upgrade it", async () => {
+    const other = await secure("starttls");
+    try {
+      other.directory.misbehave = { noStartTls: true };
+      expect((await other.signIn("ada", "ada's password")).status).toBe(503);
+      expect(other.directory.binds).toEqual([]);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("believes nothing said in the clear before it is upgraded", async () => {
+    const other = await secure("starttls");
+    try {
+      other.directory.misbehave = { injects: true };
+      expect((await other.signIn("ada", "wrong")).status).not.toBe(200);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("goes only where the operator lets Novi go", async () => {
+    const fenced = await ldapWorld({
+      entries: [ada],
+      env: { NOVI_ALLOWED_HOSTS: "10.0.0.0/8" },
+    });
+    try {
+      expect((await fenced.signIn("ada", "ada's password")).status).toBe(503);
+      expect(await fenced.try("ada", "ada's password")).toMatchObject({
+        failure: "unreachable",
+        said: expect.stringMatching(/NOVI_ALLOWED_HOSTS/),
+      });
+      expect(fenced.directory.connections).toBe(0);
+    } finally {
+      await fenced.stop();
+    }
+  });
+
+  it("goes to no address Novi never reaches, nor to this machine by another name", async () => {
+    const asked: string[] = [];
+    const other = await ldapWorld({
+      entries: [ada],
+      settings: { host: "ldap.example.com" },
+      ldap: {
+        async lookup(host) {
+          asked.push(host);
+          // The second answer is another: an address looked up twice could be two.
+          return [{ address: asked.length === 1 ? "169.254.169.254" : "127.0.0.1", family: 4 }];
+        },
+      },
+    });
+    try {
+      for (const said of [/does not let Novi reach|does not connect/, /leads to this machine/]) {
+        expect(await other.try("ada", "ada's password")).toMatchObject({
+          failure: "unreachable",
+          said: expect.stringMatching(said),
+        });
+      }
+      expect(asked).toEqual(["ldap.example.com", "ldap.example.com"]);
+      expect(other.directory.connections).toBe(0);
+    } finally {
+      await other.stop();
+    }
+  });
+});
+
+describe("a directory that sends Novi elsewhere", () => {
+  it.each(["search", "bind", "beside"] as const)("is not followed: %s", async (where) => {
+    const elsewhere = await startTestDirectory({ entries: [ada], anonymous: true });
+    try {
+      world.directory.misbehave = {
+        referral: { to: `ldap://127.0.0.1:${elsewhere.port}/${PEOPLE}`, for: where },
+      };
+      const { status } = await world.signIn("ada", "ada's password");
+      // Beside the entries it is only passed over; in place of an answer there is none.
+      expect(status).toBe({ search: 503, bind: 401, beside: 200 }[where]);
+      expect(elsewhere.connections).toBe(0);
+    } finally {
+      await elsewhere.close();
+    }
+  });
+});
+
+describe("a directory that is down or broken", () => {
+  const ways: [string, DirectoryMisbehaviour][] = [
+    ["takes a bind and says nothing", { silentOn: "bind" }],
+    ["takes a search and says nothing", { silentOn: "search" }],
+    ["answers slowly", { delayMs: 2000 }],
+    ["closes in the middle of a bind's answer", { breaksOn: "bind" }],
+    ["closes in the middle of a search's answer", { breaksOn: "search" }],
+    ["answers without end", { endless: true }],
+    ["answers with something else", { garbage: true }],
+    ["says it is unavailable", { searchCode: 52 }],
+    ["says it is busy when asked to bind", { bindCode: 51 }],
+  ];
+  it.each(ways)("fails plainly, for itself alone: one that %s", async (_name, misbehave) => {
+    world.directory.misbehave = misbehave;
+    const failing = world.signIn("ada", "ada's password");
+    // The other way in goes on meanwhile.
+    const own = new Browser(world.server, { ip: ownAddress() });
+    const password = await own.call(authRoutes.signIn, {
+      body: { email: "admin@example.com", password: "correct horse" },
+    });
+    expect(password.status).toBe(200);
+    const { status, message, browser } = await failing;
+    expect(status).toBe(503);
+    expect(message).toMatch(/Acme/);
+    expect(message).not.toContain(SECRET_TEXT);
+    expect(browser.cookies("novi_session")).toEqual([]);
+    // Nothing is left waiting on it.
+    await vi.waitFor(() => expect(world.directory.open()).toBe(0));
+  });
+});
+
+describe("what is written down", () => {
+  it("holds no password, and nothing the directory said", async () => {
+    const secrets = {
+      service: "service-secret-9d1c",
+      person: "person-secret-4b7e",
+      wrong: "wrong-secret-77aa",
+      claim: "claim-value-51f0",
+    };
+    const watched = await ldapWorld({
+      entries: [entryOf("quinn", secrets.person, { department: [secrets.claim] })],
+      directory: { service: { dn: SERVICE.dn, password: secrets.service } },
+      settings: { bindPassword: secrets.service },
+      attributeMappings: [{ claim: "department", attribute: "department" }],
+    });
+    try {
+      const answers: unknown[] = [];
+      const ask = async (password: string) => {
+        answers.push(await watched.signIn("quinn", password));
+        const tried = await watched.try("quinn", password);
+        answers.push(tried.status === "failed" ? tried : null);
+      };
+      for (const misbehave of [
+        {},
+        { silentOn: "bind" as const },
+        { breaksOn: "search" as const },
+        { garbage: true },
+        { searchCode: 1 },
+        { bindCode: 53 },
+      ]) {
+        watched.directory.misbehave = misbehave;
+        await ask(secrets.person);
+        await ask(secrets.wrong);
+      }
+      watched.directory.misbehave = {};
+      const shown = [
+        await watched.admin.ok(signInProviderRoutes.get, { params: { id: watched.provider.id } }),
+        await watched.admin.ok(signInProviderRoutes.list, {}),
+        await watched.admin.ok(signInProviderRoutes.check, {
+          body: {
+            type: "ldap",
+            settings: { ...watched.provider.settings, bindPassword: secrets.wrong },
+          },
+        }),
+      ];
+      expect(watched.provider.secrets).toEqual({ bindPassword: { set: true } });
+
+      const db = watched.server.services.db;
+      const kept = JSON.stringify({
+        logs: watched.server.logs.lines,
+        audit: rowsOf(await db.execute(sql`select * from audit_events`)),
+        providers: rowsOf(await db.execute(sql`select * from sign_in_providers`)),
+        limits: rowsOf(await db.execute(sql`select * from rate_limits`)),
+        users: rowsOf(await db.execute(sql`select * from users`)),
+        identities: rowsOf(await db.execute(sql`select * from identities`)),
+        sessions: rowsOf(await db.execute(sql`select * from sessions`)),
+      });
+      for (const text of [secrets.service, secrets.person, secrets.wrong, SECRET_TEXT]) {
+        expect(kept).not.toContain(text);
+        expect(JSON.stringify([answers, shown])).not.toContain(text);
+      }
+      // What a mapping took from a claim is on the person, and nowhere in the logs.
+      expect(JSON.stringify(watched.server.logs.lines)).not.toContain(secrets.claim);
+      expect(JSON.stringify(watched.server.logs.lines)).not.toContain("quinn");
+    } finally {
+      await watched.stop();
+    }
+  });
+});
+
+describe("who may use it", () => {
+  type Who = "admin" | "person" | "nobody";
+  type Call = (client: TestClient, id: string) => Promise<CallResult>;
+  let clients: Record<Who, () => TestClient>;
+  const ids = { on: "", off: "", none: "00000000-0000-7000-8000-00000000dead" };
+  beforeAll(async () => {
+    const person = await world.server.addUser(world.admin, {
+      email: "plain@example.com",
+      name: "Plain",
+    });
+    clients = {
+      admin: () => world.admin,
+      person: () => person,
+      nobody: () => world.server.client({ ip: ownAddress() }),
+    };
+    const made = await world.admin.ok(signInProviderRoutes.create, {
+      body: {
+        type: "ldap",
+        slug: "ldap-off",
+        name: "Off",
+        settings: { ...world.provider.settings, bindPassword: SERVICE.password },
+      },
+    });
+    ids.on = world.provider.id;
+    ids.off = made.id;
+  });
+
+  const typed = { name: "ada", password: "ada's password" };
+  const tryIt: Call = (client, id) =>
+    client.call(signInProviderRoutes.tryHere, { params: { id }, body: typed });
+  const signIn: Call = (client, id) =>
+    client.call(authRoutes.signInThrough, { params: { id }, body: typed });
+  const goOn: Call = (client, id) => client.call(authRoutes.continueThrough, { params: { id } });
+  const goThere: Call = (client, id) =>
+    client.call(authRoutes.startProvider, { params: { id }, body: {} });
+
+  const cases: [string, Who, keyof typeof ids, Call, string][] = [
+    ["try it", "admin", "on", tryIt, "allowed"],
+    ["try it", "person", "on", tryIt, "forbidden"],
+    ["try it", "nobody", "on", tryIt, "unauthenticated"],
+    ["try one that is off", "admin", "off", tryIt, "allowed"],
+    ["try one that is off", "person", "off", tryIt, "forbidden"],
+    ["try none", "admin", "none", tryIt, "not-found"],
+    ["sign in", "nobody", "on", signIn, "allowed"],
+    ["sign in at one that is off", "nobody", "off", signIn, "not-found"],
+    ["sign in at one that is off", "admin", "off", signIn, "not-found"],
+    ["sign in at none", "nobody", "none", signIn, "not-found"],
+    ["go on as whoever the request names", "nobody", "on", goOn, "not-found"],
+    ["be sent away to it", "nobody", "on", goThere, "not-found"],
+  ];
+  it.each(cases)("%s, as %s", async (_what, who, which, call, expected) => {
+    const answer = await call(clients[who](), ids[which]);
+    const code = (answer.body as { error?: { code: string } }).error?.code ?? "allowed";
+    expect(code).toBe(expected);
+  });
+
+  it("only from Novi's own pages", async () => {
+    const elsewhere = await world.server
+      .client()
+      .call(
+        authRoutes.signInThrough,
+        { params: { id: world.provider.id }, body: typed },
+        { origin: "https://elsewhere.example" },
+      );
+    expect(elsewhere.status).toBe(403);
+    expect(world.directory.connections).toBe(0);
+  });
+
+  it("only by people under the search base", async () => {
+    world.directory.entries.push({
+      dn: `cn=service,${GROUPS}`,
+      password: "a group's password",
+      attributes: { uid: ["service"], entryUUID: ["id-of-service"] },
+    });
+    expect((await world.signIn("service", "a group's password")).status).toBe(401);
+  });
+});

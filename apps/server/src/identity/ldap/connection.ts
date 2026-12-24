@@ -39,6 +39,9 @@ export interface ConnectionLimits {
   lookup?: HostLookup | undefined;
 }
 
+/** How far a connection got before it failed. */
+type Stage = "connecting" | "securing" | "asking";
+
 type Place = Pick<LdapSettings, "host" | "security" | "port" | "caCertificate">;
 
 /** A directory that cannot be used as it is set up, in words for the administrator. */
@@ -63,6 +66,7 @@ export async function withDirectory<T>(
   const timer = setTimeout(() => deadline.abort(), limits.timeoutMs);
   let socket: Socket | undefined;
   let client: Client | undefined;
+  let stage: Stage = "connecting";
   let received = 0;
   const count = (chunk: Buffer) => {
     received += chunk.length;
@@ -78,7 +82,9 @@ export async function withDirectory<T>(
     );
     // An error with nobody asking anything (the time limit, after the answer) is no one's.
     socket.on("error", () => {});
+    if (place.security !== "plain") stage = "securing";
     client = await opened(socket, place, count);
+    stage = "asking";
     return await use(client);
   } catch (error) {
     if (error instanceof SignInError) throw error;
@@ -91,7 +97,7 @@ export async function withDirectory<T>(
         `${place.host} did not answer within ${seconds} second${seconds === 1 ? "" : "s"}.`,
       );
     }
-    throw connectionProblem(error, place, socket);
+    throw connectionProblem(error, place, stage, socket?.destroyed === true);
   } finally {
     await client?.unbind().catch(() => {});
     clearTimeout(timer);
@@ -162,7 +168,12 @@ function encrypted(socket: Socket, options: ConnectionOptions): Promise<TLSSocke
 const unreachable = (said: string) => new SignInError("unreachable", null, said);
 
 /** What a connection that failed is told as. Reads codes, never repeats a message. */
-function connectionProblem(error: unknown, place: Place, socket: Socket | undefined): SignInError {
+function connectionProblem(
+  error: unknown,
+  place: Place,
+  stage: Stage,
+  closed: boolean,
+): SignInError {
   const { host } = place;
   const outbound = outboundCause(error);
   if (outbound) return unreachable(outbound.message);
@@ -183,17 +194,18 @@ function connectionProblem(error: unknown, place: Place, socket: Socket | undefi
       `Novi could not verify the certificate of ${host}. If your own authority signed it, paste that authority's certificate under CA certificate.`,
     );
   }
-  if (/^ERR_(SSL|TLS)|EPROTO/.test(code)) {
+  if (stage === "securing") {
+    // Most directories close a connection that speaks TLS where they do not.
     return unreachable(
       `${host} did not answer with TLS on port ${portOf(place)}. Check the port and the connection security.`,
     );
   }
-  if (socket === undefined) {
+  if (stage === "connecting") {
     return unreachable(
       `Novi could not connect to ${host} on port ${portOf(place)}. Check the server and the port, and that Novi's server may reach them.`,
     );
   }
-  return socket.destroyed
+  return closed
     ? unreachable(`The connection to ${host} broke.`)
     : misconfigured(`${host} did not answer as a directory does.`);
 }

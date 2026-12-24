@@ -207,16 +207,21 @@ describe("saving", () => {
     world.provider = on;
   });
 
-  it("offers each kind with its form and the one address to register", async () => {
+  it("offers each kind with its form, and the one address to register where it sends people away", async () => {
     const { kinds } = await world.admin.ok(signInProviderRoutes.kinds, {});
-    expect(kinds).toEqual([
-      expect.objectContaining({
-        type: "oidc",
-        slug: "oidc-2",
-        callbackUrl: `${ORIGIN}/auth/oidc-2/callback`,
-      }),
-    ]);
-    const keys = kinds[0]?.form.sections.flatMap((section) => section.controls.map((c) => c.key));
+    const oidc = kinds.find((kind) => kind.type === "oidc");
+    expect(oidc).toMatchObject({
+      shape: "redirect",
+      slug: "oidc-2",
+      callbackUrl: `${ORIGIN}/auth/oidc-2/callback`,
+    });
+    for (const { shape, slug, callbackUrl } of kinds) {
+      expect(callbackUrl).toBe(shape === "redirect" ? `${ORIGIN}/auth/${slug}/callback` : null);
+    }
+    expect(new Set(kinds.map((kind) => kind.shape))).toEqual(
+      new Set(["redirect", "credentials", "per-request"]),
+    );
+    const keys = oidc?.form.sections.flatMap((section) => section.controls.map((c) => c.key));
     expect(keys).toEqual(["issuer", "clientId", "clientSecret", "scopes"]);
     const taken = await world.admin.call(signInProviderRoutes.create, {
       body: {
@@ -540,6 +545,11 @@ describe("who may use the administrator's routes", () => {
       (client) => client.call(signInProviderRoutes.startTrial, { params: { id: id() } }),
     ],
     [
+      "try here",
+      (client) =>
+        client.call(signInProviderRoutes.tryHere, { params: { id: id() }, body: { name: "x" } }),
+    ],
+    [
       "complete a trial",
       (client) =>
         client.call(signInProviderRoutes.completeTrial, {
@@ -675,7 +685,7 @@ describe("a second provider beside the first", () => {
       const made = await world.admin.ok(signInProviderRoutes.create, {
         body: {
           type: "oidc",
-          slug: kinds[0]?.slug ?? "",
+          slug: kinds.find((kind) => kind.type === "oidc")?.slug ?? "",
           name: "Beta",
           settings: { issuer: second.issuer, clientId: "second", clientSecret: "two" },
           admission: { ...DEFAULT_ADMISSION, newPeople: "anyone" },
