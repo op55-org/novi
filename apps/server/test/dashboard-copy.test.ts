@@ -487,9 +487,9 @@ describe("who may copy a dashboard, and where to", () => {
         continue;
       }
       const [status, code, names] = answer;
-      const { error } = result.body as { error: { code: string; details?: object } };
-      expect({ what, status: result.status, code: error.code }).toEqual({ what, status, code });
-      expect(error.details ?? {}, what).toEqual(names === "place" ? { collectionId: into } : {});
+      const { error } = result.body as { error?: { code: string; details?: object } };
+      expect({ what, status: result.status, code: error?.code }).toEqual({ what, status, code });
+      expect(error?.details ?? {}, what).toEqual(names === "place" ? { collectionId: into } : {});
       expect(after, what).toEqual(before);
     }
   });
