@@ -1,4 +1,4 @@
-import type { Expr, ResultColumn, StructuredQuery, TimeUnit } from "@novi/core";
+import type { Expr, ResultColumn, StructuredQuery, TableMetadata, TimeUnit } from "@novi/core";
 import { call, col, lit, shiftBucket } from "@novi/core";
 import { outputColumns, resolve, sentence, withUnitsTaken } from "@novi/query";
 import { screen, waitFor, within } from "@testing-library/react";
@@ -9,7 +9,14 @@ import { type QuestionMetadata, questionMetadata } from "../../src/features/ques
 import { sentenceText } from "../../src/features/questions/naming.ts";
 import { resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { datasource, metadata, orders, ordersQuery, renderSentence } from "./fixtures.tsx";
+import {
+  customers,
+  datasource,
+  metadata,
+  orders,
+  ordersQuery,
+  renderSentence,
+} from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, savedQuestion, withDraft } from "./harness.tsx";
 
 /**
@@ -127,7 +134,7 @@ describe("choosing how a time is grouped", () => {
   });
 });
 
-describe("a question built on others, not all of which the page reads", () => {
+describe("a question built on others", () => {
   useBoxes(1200, 800);
   const MARCH_ORDERS = "0193b000-0000-7000-8000-00000000c001";
   const THEIRS = "0193b000-0000-7000-8000-00000000c002";
@@ -137,30 +144,60 @@ describe("a question built on others, not all of which the page reads", () => {
     stages: stages.length > 0 ? stages : [{}],
   });
   const count = { name: "count", expr: call("count", []) };
+  const resultColumns = outputColumns(resolve(ordersQuery(), metadata.provider));
 
-  it("says no unit in the editor until the answer says the one the run took", async () => {
+  /** An API of the questions named, whose runs know them and `known`, the table as the server has it. */
+  const saved = (questions: Record<string, StructuredQuery>, known: TableMetadata) => {
     const api = new FakeQuestionApi();
-    const resultColumns = outputColumns(resolve(ordersQuery(), metadata.provider));
-    const save = (id: string, name: string, query: StructuredQuery) =>
-      api.questions.set(id, { ...savedQuestion(id, name, query), resultColumns });
-    const inMarch: StructuredQuery = { ...ordersQuery(), stages: [{ filters: [MARCH] }] };
-    save(MARCH_ORDERS, "March's orders", inMarch);
-    save(THEIRS, "Theirs", on(MARCH_ORDERS));
-    // The server reads every question: the one two steps down holds the time to March.
-    api.answer = answers(
-      questionMetadata(datasource, [orders], {
-        [MARCH_ORDERS]: { name: "March's orders", columns: resultColumns, query: inMarch },
-        [THEIRS]: { name: "Theirs", columns: resultColumns, query: on(MARCH_ORDERS) },
-      }),
+    api.tables = [known, customers];
+    for (const [id, query] of Object.entries(questions)) {
+      api.questions.set(id, { ...savedQuestion(id, "Theirs", query), resultColumns });
+    }
+    const infos = Object.entries(questions).map(
+      ([id, query]) => [id, { name: "Theirs", columns: resultColumns, query }] as const,
     );
-    open(api, on(THEIRS, { aggregations: [count] }));
-
-    const user = userEvent.setup();
+    api.answer = answers(questionMetadata(datasource, api.tables, Object.fromEntries(infos)));
+    return api;
+  };
+  /** Opens the units of the time grouping being added; gives the row that leaves it to Novi. */
+  const automaticRow = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.click(await screen.findByRole("button", { name: "Add a grouping" }));
     const adding = await screen.findByRole("dialog", { name: "Group by" });
     await user.click(within(adding).getByRole("option", { name: /^Created at/ }));
-    // The page does not read that question, so it does not say "Month", which it would guess.
-    const offered = within(adding).getByRole("option", { name: /^Automatic/ });
+    return within(adding).getByRole("option", { name: /^Automatic/ });
+  };
+
+  it("says the unit that fits what the questions under it hold, however far down", async () => {
+    const inMarch: StructuredQuery = { ...ordersQuery(), stages: [{ filters: [MARCH] }] };
+    const api = saved({ [MARCH_ORDERS]: inMarch, [THEIRS]: on(MARCH_ORDERS) }, orders);
+    open(api, on(THEIRS, { aggregations: [count] }));
+    expect((await automaticRow(userEvent.setup())).textContent).toBe("AutomaticSuggestedDay");
+  });
+
+  it("says no unit in the editor until the answer does, where the page lacks what decides it", async () => {
+    // The table was read whole and goes on for March: its profile alone decides, and it is the
+    // saved question that reads the table.
+    const wholeMarch: TableMetadata = {
+      ...orders,
+      fields: orders.fields.map((field) =>
+        field.name === "created_at" && field.fingerprint
+          ? {
+              ...field,
+              fingerprint: {
+                ...field.fingerprint,
+                min: day("2026-03-01"),
+                max: day("2026-03-31"),
+                complete: true,
+              },
+            }
+          : field,
+      ),
+    };
+    const api = saved({ [THEIRS]: ordersQuery() }, wholeMarch);
+    open(api, on(THEIRS, { aggregations: [count] }));
+    const user = userEvent.setup();
+    const offered = await automaticRow(user);
+    // Not "Month", which it would guess.
     expect(offered.textContent).toBe("AutomaticSuggested");
     await user.click(offered);
     await user.click(

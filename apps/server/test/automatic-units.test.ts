@@ -24,7 +24,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkQuery } from "../src/agents/tools/check-query.ts";
 import { queueSync } from "../src/datasources/sync.ts";
 import { fields, tables } from "../src/db/schema.ts";
-import { connect, makeToken, structured } from "./support/agents.ts";
+import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
 import {
   buildSampleWorld,
@@ -96,8 +96,11 @@ const save = async (name: string, query: Query) =>
     })
   ).id;
 
-/** Has a column's profile say it goes on for `days` from its first; gives what puts the profile back. */
-async function profiledOver(table: string, column: string, days: number) {
+/**
+ * Has a column's profile say, of the whole table, that its times go on for
+ * `days` from `first`; gives what puts the profile back.
+ */
+async function profiledOver(table: string, column: string, first: string, days: number) {
   const { db } = world.server.services;
   const [field] = await db
     .select({ id: fields.id, fingerprint: fields.fingerprint })
@@ -110,14 +113,13 @@ async function profiledOver(table: string, column: string, days: number) {
         eq(fields.name, column),
       ),
     );
-  if (!field?.fingerprint?.complete || field.fingerprint.min === null) {
-    throw new Error(`The profile of ${table}.${column} is not of the whole table.`);
-  }
+  if (!field?.fingerprint) throw new Error(`${table}.${column} has no profile.`);
   const { fingerprint } = field;
   const say = async (next: Fingerprint) => {
     await db.update(fields).set({ fingerprint: next }).where(eq(fields.id, field.id));
   };
-  await say({ ...fingerprint, max: field.fingerprint.min + days * 86_400_000 });
+  const min = Date.parse(first);
+  await say({ ...fingerprint, min, max: min + days * 86_400_000, complete: true });
   return () => say(fingerprint);
 }
 
@@ -227,7 +229,7 @@ describe("the unit a run takes", () => {
     expect(second.more).toBe(true);
 
     // The profile now says the visits go on for three years, which are by month.
-    const undo = await profiledOver("visits", "created_at", 3 * 365);
+    const undo = await profiledOver("visits", "created_at", "2026-01-01", 3 * 365);
     try {
       const refused = (await read(second.next, second.reading.token)).find(
         (event) => event.type === "error",
@@ -243,7 +245,7 @@ describe("the unit a run takes", () => {
       ...overOrders(automatic(col("signup_date"))),
       source: world.table("customers").source,
     };
-    const undo = await profiledOver("customers", "signup_date", 30);
+    const undo = await profiledOver("customers", "signup_date", "2026-01-01", 30);
     const { admin, regional } = world.clients;
     const unitFor = async (client: TestClient) =>
       cut(await runResult(client, runRoutes.adHoc, { body: { query: signups } }))[0];
@@ -399,6 +401,7 @@ describe("a question built on a saved one", () => {
 describe("an agent", () => {
   it("may leave the unit to Novi, and is told the one it came to", async () => {
     const { admin } = world.clients;
+    await turnOnAgents(admin);
     const token = await makeToken(admin, ["data:read"]);
     const client = await connect(world.server, token.secret);
     try {
@@ -482,12 +485,15 @@ describe("over several data sources", () => {
   });
 
   it("a number of bins divides the range the question's filters hold", async () => {
-    const filters = [call("between", [col("total"), lit(0), lit(100)])];
-    const bins = (options: Record<string, number>) =>
+    const bins = (options: Record<string, number>, ...filters: Expr[]) =>
       runCombined(withTiers(call("bin", [col("total")], options), filters));
-    const answer = await bins({ count: 10 });
-    expect(answer.columns[0]?.binning).toEqual({ width: 10, origin: 0 });
-    expect(rowsOf(answer)).toEqual(rowsOf(await bins({ width: 10 })));
+    // The totals go from 1 to 20.25, as a profile of the whole table says.
+    const whole = await bins({ count: 10 });
+    expect(whole.columns[0]?.binning).toEqual({ width: 2, origin: 0 });
+    const upToTen = call("between", [col("total"), lit(0), lit(10)]);
+    const answer = await bins({ count: 10 }, upToTen);
+    expect(answer.columns[0]?.binning).toEqual({ width: 1, origin: 1 });
+    expect(rowsOf(answer)).toEqual(rowsOf(await bins({ width: 1, origin: 1 }, upToTen)));
     expect(answer.rowCount).toBeGreaterThan(1);
   });
 });
