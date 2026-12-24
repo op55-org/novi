@@ -99,6 +99,10 @@
 // shot; the link works once, so later runs leave it out.
 //
 // Console errors and page errors are printed, so a broken page is noticed.
+// A step that fails leaves the page as it was then: a picture of the window
+// (<route>-failed-<size>-<theme>.png) and its roles and names, which is what
+// a role= selector looks among (the same name, .aria.yml). The failure says
+// which step it was and names both.
 // A content security policy violation fails the run, with or without
 // --strict: each is printed with its directive and what the browser blocked,
 // recorded from before the page's own scripts run.
@@ -664,6 +668,40 @@ async function signInAs(context, base, email, password) {
     throw new Error(`Signing in failed: ${response.status()} ${await response.text()}`);
 }
 
+/** How long each thing kept of a page whose step failed may take, in milliseconds. */
+const KEEP_TIMEOUT = 10_000;
+
+/**
+ * Keeps what the page is as a step fails, a picture of the window and the
+ * roles and names on it, at `files` with an ending each; resolves with the
+ * failure to end with, which says `step` (in words) and names both. What a
+ * password field holds is not written.
+ */
+async function failureOf(page, error, step, files) {
+  const said = [error instanceof Error ? error.message.trimEnd() : String(error), step];
+  const keep = async (what, path, write) => {
+    try {
+      await write(path);
+      said.push(`${what}: ${path}`);
+    } catch (fault) {
+      const why = fault instanceof Error ? fault.message.split("\n")[0] : fault;
+      said.push(`${what}: not kept (${why})`);
+    }
+  };
+  await keep("The page then", `${files}.png`, (path) =>
+    page.screenshot({ path, timeout: KEEP_TIMEOUT }),
+  );
+  await keep("Its roles and names", `${files}.aria.yml`, async (path) => {
+    let tree = await page.locator("body").ariaSnapshot({ timeout: KEEP_TIMEOUT });
+    const secrets = await page
+      .locator('input[type="password"]')
+      .evaluateAll((fields) => fields.map((field) => field.value));
+    for (const secret of secrets) if (secret !== "") tree = tree.replaceAll(secret, "(hidden)");
+    writeFileSync(path, `${tree}\n`);
+  });
+  return new Error(said.join("\n"), { cause: error });
+}
+
 async function main() {
   const options = parseArgs(process.argv.slice(2));
   mkdirSync(options.out, { recursive: true });
@@ -729,20 +767,36 @@ async function main() {
             writeFileSync(path, `${await target.ariaSnapshot()}\n`);
             console.log(path);
           };
-          const element = await runSteps(page, steps, {
+          // The step under way, counted from 1: said by its number and as it was written, before
+          // variables, which may be a password, are filled in.
+          let at = 0;
+          const inTurn = (function* () {
+            for (const step of steps) {
+              at++;
+              yield step;
+            }
+          })();
+          const failed = async (error) => {
+            const step = `At step ${at} of ${steps.length} of ${route} (${size}, ${theme}): ${written.split("|")[at]}`;
+            const files = join(options.out, `${slug(route)}-failed-${size}-${theme}`);
+            throw await failureOf(page, error, step, files);
+          };
+          const element = await runSteps(page, inTurn, {
             base,
             shoot,
             tree,
             expected,
             out: options.out,
-          });
+          }).catch(failed);
           await page.unrouteAll({ behavior: "ignoreErrors" });
           expected.length = 0;
           if (steps.some((step) => step.startsWith("shot=")) && !element) continue;
           const name = `${fileName(written)}-${size}-${theme}.png`;
           const path = join(options.out, name);
-          if (element) await shootElement(page, element, path);
-          else await page.screenshot({ path, fullPage: options.fullPage });
+          if (element) {
+            at = steps.lastIndexOf(`element=${element}`) + 1;
+            await shootElement(page, element, path).catch(failed);
+          } else await page.screenshot({ path, fullPage: options.fullPage });
           console.log(`${join(options.out, name)}`);
         }
         await context.close();
