@@ -454,9 +454,9 @@ export class QueryCompiler {
       );
     }
     const alias = this.statement.alias();
-    const path =
+    const schema =
       table.schema === null ? [] : schemaPath(table.schema, this.statement.dialect.syntax);
-    const name = join([...path, table.table].map(ident), ".");
+    const name = join([...schema, table.table].map(ident), ".");
     const policy = this.options.rowPolicy?.({ schema: table.schema, table: table.table });
     if (policy === undefined) return { sql: sql`${name} AS ${raw(alias)}`, alias };
 
