@@ -1241,8 +1241,10 @@ covers. What most often needs care:
   one place (a `LIMIT` on a distributed engine) costs more than it saves.
 - **Native text** (`syntax`, a `NativeSyntax` in `packages/core`): how
   the language writes strings (each quote, and whether a backslash escapes
-  in it), escape strings (`E'…'`), quoted names (`"`, `` ` ``, `[ ]`, and
-  whether a backslash escapes in them), dollar quoting, its own
+  in it), escape strings (`E'…'`), raw strings (`r'…'`, where nothing
+  escapes: `rawStrings`), quoted names (`"`, `` ` ``, `[ ]`, and
+  whether a backslash escapes in them), whether its schemas are kept in
+  catalogs, so a table's name has three parts (`catalogs`), dollar quoting, its own
   placeholders, comments (`--` and whether it needs a space after it, `#`,
   nested `/* */`, and comments the server runs, `/*! … */`), and what its
   text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is

@@ -1895,7 +1895,8 @@ folder's path knowing that it shows.
 link-local and cloud metadata addresses, checked on the resolved address.
 An operator may list the hosts and networks sources may use
 (`NOVI_ALLOWED_HOSTS`). Requests over HTTP (a sign-in provider's, a synced
-source's service's) go through one module, `packages/connectors/src/outbound.ts`,
+source's service's, those to the storage a data source's service leaves
+its results in) go through one module, `packages/connectors/src/outbound.ts`,
 which states each caller's rules in one table: what it reaches by default,
 what the operator adds, where plain `http` may go, and whether answers are
 decompressed and waits honoured. Each reaches this machine only by
