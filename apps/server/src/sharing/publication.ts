@@ -14,7 +14,10 @@ import {
   tagParameter,
 } from "@novi/core";
 import {
+  choiceLabels,
+  columnHint,
   compareVersions,
+  generatedName,
   type HistoryNames,
   hasValue,
   linkDestinations,
@@ -31,9 +34,10 @@ import type { QuestionRow } from "../content/items.ts";
 import { querySentence } from "../content/query-sentence.ts";
 import { authorizeQueryChange } from "../content/questions.ts";
 import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
-import { knownColumns, type StoredColumns } from "../db/result-columns.ts";
+import type { StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { availableColumns } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
 import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
@@ -100,6 +104,16 @@ function choiceNames(fields?: ChoiceFields) {
   return labels.map((label, i) => (repeated.has(label) ? `${label} · ${items[i]?.card}` : label));
 }
 
+// Approval and comparisons use the actual output names. A builder
+// can inherit machine keys from SQL, which have no place in the review.
+function reviewLabels(snapshot: Publication["questions"][number]["snapshot"], outputs: string[]) {
+  if (snapshot.query.type === "native" || !outputs.some(generatedName)) return outputs;
+  const labels = choiceLabels(snapshot.resultColumns);
+  return outputs.map((name) =>
+    generatedName(name) ? (labels.get(name) ?? columnHint(name) ?? "Missing column") : name,
+  );
+}
+
 /** Compare questions once each, including those reached only through another question. */
 export function reviewQueries(
   before: Publication | undefined,
@@ -151,7 +165,7 @@ export function reviewQueries(
         name: snapshot.name,
         text,
         native: snapshot.query.type === "native",
-        outputs: after.version === 2 ? (after.outputs[id] ?? []) : [],
+        outputs: after.version === 2 ? reviewLabels(snapshot, after.outputs[id] ?? []) : [],
       };
     }),
   };
@@ -202,12 +216,16 @@ export function reviewQueries(
         changes.push(`“${title}” returns distinct column names`);
       }
       if (!outputs.length) changes.push(`“${title}” cannot show any columns`);
-      else if (!previous) changes.push(`Shows ${title} · ${outputs.join(", ")}`);
+      else if (!previous)
+        changes.push(`Shows ${title} · ${reviewLabels(q.snapshot, outputs).join(", ")}`);
       else if (added.length)
         changes.push(
-          `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title} · ${added.join(", ")}`,
+          `Shows ${added.length === 1 ? "a column" : "columns"} added to ${title} · ${reviewLabels(q.snapshot, added).join(", ")}`,
         );
-      if (removed.length) changes.push(`Stops showing columns of ${title} · ${removed.join(", ")}`);
+      if (removed.length)
+        changes.push(
+          `Stops showing columns of ${title} · ${reviewLabels(old?.snapshot ?? q.snapshot, removed).join(", ")}`,
+        );
     }
     const difference = old && compareVersions(old.snapshot, q.snapshot, names);
     for (const word of difference?.changes ?? [])
@@ -298,7 +316,7 @@ export async function publication(
       for (const { datasourceId, schema, table, column } of fields)
         record(datasourceId, schema, table, column);
       if (!fields.length && target.type === "column")
-        record(graph.root.query.datasourceId, target.column.name);
+        record(graph.root.query.datasourceId, columnHint(target.column.name) ?? "Missing column");
     }
     choices.set(parameter.id, names);
   }
@@ -308,9 +326,7 @@ export async function publication(
     resolved: SourceGraph["root"]["resolved"],
   ) => {
     if (questions.has(q.id)) return;
-    const columns: QueryColumn[] = resolved
-      ? outputColumns(resolved)
-      : knownColumns(q.resultColumns);
+    const columns: QueryColumn[] = resolved ? outputColumns(resolved) : availableColumns(q);
     if (q.query.type === "native" && native !== "list") {
       reviewKeys.set(q.id, q.resultColumns);
       const query = q.query;

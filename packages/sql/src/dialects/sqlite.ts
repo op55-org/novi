@@ -419,7 +419,18 @@ export const sqlite: Dialect = {
         : checked;
     },
     key: asciiName,
-    synthetic: (name) => /:[0-9]+$/.test(name),
+    // A duplicate of x or x:2 can take x:1. After several duplicates
+    // the suffix is random, so reserve that whole family.
+    shadowed(keys) {
+      const seen = new Set<string>();
+      const families = new Set<string>();
+      const base = (key: string) => key.replace(/:[0-9]*$/, "");
+      for (const key of keys) {
+        if (seen.has(key)) families.add(base(key));
+        seen.add(key);
+      }
+      return new Set(keys.filter((key) => key !== base(key) && families.has(base(key))));
+    },
     describe: describeSelect,
   },
   // SQLite has no type for times: a column declared DATETIME or TIMESTAMP holds ISO text, read

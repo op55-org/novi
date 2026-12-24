@@ -75,7 +75,7 @@ async function observe(
   services: Services,
   subject: UserSubject,
   query: NativeQuery,
-  reviewKeys: StoredColumns,
+  reviewKeys: { id: string; columns: StoredColumns },
   signal: AbortSignal,
   values: ParameterValues,
 ): Promise<Observation> {
@@ -138,7 +138,14 @@ export async function withOutputs<T>(
     const observed: NativeOutputs = new Map();
     for (const [id, { query, name, keys }] of error.queries) {
       signal.throwIfAborted();
-      const result = await observe(services, subject, query, keys, signal, values?.[id] ?? {});
+      const result = await observe(
+        services,
+        subject,
+        query,
+        { id, columns: keys },
+        signal,
+        values?.[id] ?? {},
+      );
       if (result.kind === "interrupted") throw result.error;
       if (result.kind === "failed")
         throw new NoviError(

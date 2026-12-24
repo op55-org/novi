@@ -13,6 +13,7 @@ import type {
 import { foreignKeyOf, tableColumn, underlyingColumn } from "./columns.ts";
 import { columnLabel, foreignKeyLabel, humanize } from "./display.ts";
 import { joinColumn, type KeyColumn, keyField, keyMatch } from "./keys.ts";
+import { joinedName } from "./names.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedQuery, ResolvedStage, ScopeColumn } from "./resolved.ts";
 
@@ -183,7 +184,7 @@ function entry(column: ScopeColumn, metadata?: MetadataProvider, combined = fals
       ref: column.ref,
       ...(metadata ? { stored: joinColumn(column, metadata, combined) } : {}),
       name: column.name,
-      displayName: column.displayName,
+      displayName: column.choiceLabel ?? column.displayName,
       label: columnLabel(column),
       baseType: column.baseType,
       semanticType: column.semanticType,
@@ -267,7 +268,7 @@ function viaGroups(
           relation,
           { kind: "via", path: [key.name] },
           { type: "column", name: info.name, via: [key.name] },
-          `${key.name}__${info.name}`,
+          joinedName(key.name, info.name),
           prefix,
         ),
       ),

@@ -1,6 +1,6 @@
 import { DatabaseSync, type StatementColumnMetadata } from "node:sqlite";
 import { NoviError, SQL_LANGUAGE, SQLITE_FUNCTIONS } from "@novi/core/engine";
-import { ByteMeter } from "../../batch-bytes.ts";
+import { ByteMeter, isOversize } from "../../batch-bytes.ts";
 import { errorField, notReadOnly, queryFailed, unavailable } from "../../errors.ts";
 import { serveDriver } from "../../host/serve.ts";
 import { BatchStream, COMPLETE, RunControl, stoppedError } from "../../run-control.ts";
@@ -14,7 +14,7 @@ import type {
 } from "../../types.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { inferredType, sqliteColumnType } from "./types.ts";
+import { sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -301,6 +301,7 @@ function open(path: string, context: ConnectContext): Connection {
         // A scalar can throw before the stream owns the cursor. SQLite
         // keeps the read snapshot until the iterator has been reset.
         let first: DriverValue[][];
+        let columns: RunColumn[];
         try {
           first = read();
           // A reprepare between the two prepares or on the first step can
@@ -310,15 +311,17 @@ function open(path: string, context: ConnectContext): Connection {
               "conflict",
               "The SQLite file’s tables changed. Run the question again.",
             );
+          columns = resultColumns(metadata);
+          checkNumbers(columns, first);
         } catch (error) {
           cursor.return?.();
           throw error;
         }
-        const columns = resultColumns(metadata, first);
         const batches = new BatchStream(
           {
             async read() {
               const rows = read();
+              checkNumbers(columns, rows);
               return rows.length ? rows : COMPLETE;
             },
             async release() {
@@ -341,15 +344,35 @@ function open(path: string, context: ConnectContext): Connection {
   };
 }
 
-// Keep the callbacks that capture the first rows out of the cursor's closure.
-function resultColumns(metadata: StatementColumnMetadata[], first: DriverValue[][]): RunColumn[] {
-  return metadata.map((column, index) => ({
+// A compound SELECT can even return text under a declared integer
+// name. Check the same values before either collector or file writer sees them.
+function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
+  // A byte cut can leave actual values in the other cells of the last
+  // row. None of that row is part of the answer.
+  const end = rows.length - (rows.at(-1)?.some(isOversize) ? 1 : 0);
+  for (const [index, column] of columns.entries()) {
+    const type = column.baseType;
+    if (type !== "integer" && type !== "float" && type !== "decimal") continue;
+    const expected = type === "decimal" ? "float" : type;
+    for (let i = 0; i < end; i++) {
+      const value = rows[i]?.[index] ?? null;
+      if (SQLITE_FUNCTIONS.mismatch(value, expected) !== null)
+        throw new NoviError(
+          "invalid-query",
+          `“${column.name}” contains a value that does not fit its numeric type. Check the values or convert the column to text in the SQL question.`,
+        );
+    }
+  }
+}
+
+// The first batch can end anywhere. Only a declaration is a promise
+// that a later batch must keep.
+function resultColumns(metadata: StatementColumnMetadata[]): RunColumn[] {
+  return metadata.map((column) => ({
     name: column.name,
     databaseType: column.type ?? "",
-    baseType:
-      column.type === null
-        ? inferredType(first.map((row) => row[index] ?? null))
-        : sqliteColumnType(column.type).baseType,
+    baseType: sqliteColumnType(column.type).baseType,
+    ...(column.type === null ? { inferFromValues: true as const } : {}),
   }));
 }
 

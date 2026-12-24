@@ -10,6 +10,7 @@ import type {
   TextDeparture,
 } from "@novi/core";
 import { mapExpr } from "@novi/core";
+import { joinedName } from "./names.ts";
 import type {
   ResolvedExpr,
   ResolvedJoin,
@@ -711,10 +712,9 @@ class Planner {
     const first = reads.first;
     if (first === undefined) return node;
     if (node.join !== undefined && first.aliases.has(node.join)) {
-      return { type: "column", name: `${node.join}__${node.name}` };
+      return { type: "column", name: joinedName(node.join, node.name) };
     }
-    if (node.via !== undefined)
-      return { type: "column", name: [...node.via, node.name].join("__") };
+    if (node.via !== undefined) return { type: "column", name: joinedName(...node.via, node.name) };
     return node;
   }
 

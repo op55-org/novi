@@ -1,7 +1,7 @@
 import { copyFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { EngineInterrupted, EngineRestarted } from "@novi/connectors";
+import { BATCH_BYTES, EngineInterrupted, EngineRestarted } from "@novi/connectors";
 import {
   call,
   col,
@@ -19,6 +19,7 @@ import {
   buildSampleWorld,
   rawRequest,
   runError,
+  runEvents,
   runResult,
   type SampleWorld,
 } from "./support/sample-world.ts";
@@ -474,6 +475,191 @@ describe("a view changed under saved SQL", () => {
     expect((await get(sql)).resultColumns[0]?.baseType).toBe("string");
   });
 
+  describe("whole numbers on screen and in both file formats", () => {
+    const read = async (id: string) => {
+      const { revision } = await get(id);
+      const events = await runEvents(world.clients.viewer, runRoutes.question, ask(id));
+      const result = events.find((event) => event.type === "result")?.result;
+      const error = events.find((event) => event.type === "error")?.error;
+      const file = async (format: "csv" | "jsonl") => {
+        const response = await rawRequest(
+          world.server,
+          world.clients.viewer,
+          runRoutes.downloadQuestion,
+          {
+            params: { id },
+            body: { revision, format },
+          },
+        );
+        return [response.status, await response.text()];
+      };
+      return {
+        rows: result && resultRows(result),
+        error,
+        csv: await file("csv"),
+        jsonl: await file("jsonl"),
+      };
+    };
+    const build = async (sql = "SELECT orders FROM activity") => {
+      const id = await save("Charges", world.native(sql));
+      await runResult(world.clients.viewer, runRoutes.question, ask(id));
+      const line = await save("Line", {
+        ...world.table("orders"),
+        source: on(id),
+        stages: [{ fields: [col("orders")] }],
+      });
+      return { id, line, sum: await total(id) };
+    };
+    const refuse = async (id: string, code = "invalid-query") => {
+      const actual = await read(id);
+      expect.soft(actual.rows).toBeUndefined();
+      expect.soft(actual.error?.code).toBe(code);
+      for (const response of [actual.csv, actual.jsonl]) {
+        expect.soft(response[0]).toBe(422);
+        expect.soft(response[1]).toContain(`"code":"${code}"`);
+      }
+    };
+
+    it("keeps the largest signed integer exact and refuses an overflowing sum", async () => {
+      const max = "9223372036854775807";
+      replace(`SELECT ${max} AS orders`);
+      const { id, line, sum } = await build();
+      for (const question of [id, line, sum]) {
+        const label = question === sum ? "Total orders" : "orders";
+        expect(await read(question)).toEqual({
+          rows: [{ [question === sum ? "total" : "orders"]: max }],
+          error: undefined,
+          csv: [200, `${label}\r\n${max}\r\n`],
+          jsonl: [200, `{"${label}":${max}}\n`],
+        });
+      }
+      replace(`SELECT 120 AS orders UNION ALL SELECT ${max}`);
+      await refuse(sum, "query-failed");
+    });
+
+    it.each([
+      ["9007199254740991.0", "2.0", "9007199254740993"],
+      ["9223372036854775807", "0.0", "9223372036854775807"],
+      ["9223372036854775807", "-1.0", "9223372036854775806"],
+    ])("adds whole values %s and %s without rounding the total", async (a, b, expected) => {
+      const { sum } = await build(`SELECT ${a} AS orders UNION ALL SELECT ${b}`);
+      expect(await read(sum)).toEqual({
+        rows: [{ total: expected }],
+        error: undefined,
+        csv: [200, `Total orders\r\n${expected}\r\n`],
+        jsonl: [200, `{"Total orders":${expected}}\n`],
+      });
+    });
+
+    it.each([
+      [1, "0.5"],
+      [2000, "0.5"],
+      [2001, "0.5"],
+      [5, "'n/a'"],
+      [2001, "'n/a'"],
+      [2001, "'0008'"],
+    ] as const)("reads row %i holding %s the same on screen and in a file", async (at, literal) => {
+      const limits = world.server.services.pipeline.limits;
+      const saved = limits.maxResultBytes;
+      try {
+        for (const cut of [false, true]) {
+          const count = cut ? 6 : 2001;
+          const row = Math.min(at, count);
+          const mixed = literal !== "0.5";
+          const value = mixed ? literal.slice(1, -1) : 0.5;
+          const { id, sum } = await build("SELECT 1 AS orders");
+          const sql = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${count})
+            SELECT CASE WHEN i=${row} THEN ${literal} ELSE 1 END AS orders FROM n
+            ${cut ? "UNION ALL SELECT 1" : ""}`;
+          await update(id, world.native(sql));
+          limits.maxResultBytes = cut ? (mixed ? 27 : 44) : saved;
+          const page = await runResult(world.clients.viewer, runRoutes.question, ask(id));
+          limits.maxResultBytes = saved;
+          expect(page.truncated).toBe(cut);
+          expect(page.columns[0]?.baseType).toBe(mixed ? "unknown" : "float");
+          const values = Array.from({ length: count }, (_, i) => (i + 1 === row ? value : 1));
+          expect(resultRows(page)).toEqual(values.map((v) => ({ orders: mixed ? String(v) : v })));
+          // The files and the aggregate read the entire input, including rows past a page cut.
+          const all = [...values.map(String), ...(cut ? ["1"] : [])];
+          if (mixed) await refuse(sum);
+          else {
+            const expected = all.length - 0.5;
+            expect(await read(sum)).toEqual({
+              rows: [{ total: expected }],
+              error: undefined,
+              csv: [200, `Total orders\r\n${expected}\r\n`],
+              jsonl: [200, `{"Total orders":${expected}}\n`],
+            });
+          }
+          const actual = await read(id);
+          expect(actual.csv).toEqual([200, `orders\r\n${all.join("\r\n")}\r\n`]);
+          expect(actual.jsonl).toEqual([
+            200,
+            all
+              .map((v, i) => `{"orders":${mixed && i + 1 === row ? JSON.stringify(v) : v}}\n`)
+              .join(""),
+          ]);
+        }
+      } finally {
+        limits.maxResultBytes = saved;
+      }
+    });
+
+    it("reads a fraction beyond a batch filled by the first row alone", async () => {
+      const sql = `SELECT 1 AS orders, printf('%${BATCH_BYTES}s', 'x') AS note UNION ALL SELECT 0.5, 'end'`;
+      const { id, sum } = await build(sql);
+      const result = await read(id);
+      const pad = "x".padStart(BATCH_BYTES);
+      expect(result.rows).toEqual([
+        { orders: 1, note: pad },
+        { orders: 0.5, note: "end" },
+      ]);
+      expect(result.csv).toEqual([200, `orders,note\r\n1,${pad}\r\n0.5,end\r\n`]);
+      expect(result.jsonl).toEqual([
+        200,
+        `{"orders":1,"note":"${pad}"}\n{"orders":0.5,"note":"end"}\n`,
+      ]);
+      expect(await read(sum)).toEqual({
+        rows: [{ total: 1.5 }],
+        error: undefined,
+        csv: [200, "Total orders\r\n1.5\r\n"],
+        jsonl: [200, '{"Total orders":1.5}\n'],
+      });
+    });
+
+    it.each(["9223372036854775808", "'0008'", "'180 units'"])(
+      "refuses %s in a whole-number column before reading or adding it",
+      async (value) => {
+        const db = new DatabaseSync(world.samplePath);
+        try {
+          db.exec(
+            "CREATE TABLE charges (rid INTEGER, orders INTEGER, extra); INSERT INTO charges VALUES (1,120,NULL),(2,180,180)",
+          );
+          // A compound SELECT keeps the first column's declared type.
+          // A view around it can lose that declaration.
+          const compound = value.startsWith("'");
+          const { id, line, sum } = await build(
+            compound
+              ? "SELECT orders FROM charges WHERE rid=1 UNION ALL SELECT extra AS orders FROM charges WHERE rid=2"
+              : "SELECT orders FROM charges",
+          );
+          expect((await read(sum)).rows).toEqual([{ total: 300 }]);
+          if (compound) db.exec(`UPDATE charges SET extra=${value} WHERE rid=2`);
+          else {
+            db.exec(`UPDATE charges SET orders=${value} WHERE rid=2`);
+            expect(
+              db.prepare("SELECT typeof(orders) AS kind FROM charges WHERE rid=2").get()?.kind,
+            ).toBe("real");
+          }
+          for (const question of [id, line, sum]) await refuse(question);
+        } finally {
+          db.exec("DROP TABLE IF EXISTS charges");
+          db.close();
+        }
+      },
+    );
+  });
+
   it("refuses text in a declared numeric SQL column before a sum can count its leading digits", async () => {
     const db = new DatabaseSync(world.samplePath);
     try {
@@ -528,18 +714,22 @@ describe("a view changed under saved SQL", () => {
     }
   });
 
-  it("refuses a late change of kind, including a value beyond the first batch", async () => {
-    replace(
-      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
-    );
+  it("checks a saved type beyond the first batch until the SQL itself runs again", async () => {
+    replace("SELECT 120 AS orders");
     const sql = await save("Mixed orders", world.native("SELECT * FROM activity"));
     await run(sql);
     const built = await total(sql);
+    replace(
+      "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2001) SELECT CASE WHEN i=2001 THEN '0008' ELSE i END AS orders FROM n",
+    );
     expect(await runError(world.clients.viewer, runRoutes.question, ask(built))).toEqual({
       code: "invalid-query",
       details: { questionId: sql },
       message: expect.stringMatching(/Mixed orders.*orders.*now text.*whole number/),
     });
+    const current = await runResult(world.clients.viewer, runRoutes.question, ask(sql));
+    expect(current.columns[0]?.baseType).toBe("unknown");
+    expect(resultRows(current).at(-1)).toEqual({ orders: "0008" });
   });
   it("replays each checked batch once, in order, with the exact values", async () => {
     const sql = await save(

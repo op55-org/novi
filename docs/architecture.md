@@ -1037,29 +1037,69 @@ A native question's columns are known only from running it: a run of the
 saved question with no values for its tags stores them, for the revision of
 the query it ran, when they differ from those stored. Each keeps the exact
 name the driver reported (`reportedName`), even a blank or a duplicate,
-beside its unique name in Novi. A single reported name keeps its own
-spelling. Blank and repeated outputs get internal names derived from
-their place and a digest of the ordered names. Their display labels
-stay readable. A real name shaped like an internal name
-(`__novi_` and 64 hexadecimal digits) gets a separate key. A saved
-pair such as `id` and `id_2` for two outputs called `id` keeps working
-by place while the ordered names and the SQL hold. A changed layout
-or a SQL edit retires keys that depended on position. Even if a real
-`id_2` appears later it gets a separate key and keeps its display label.
-Affected references show as missing in the builder. Run the SQL question,
-give the outputs distinct aliases and select them again.
+beside its unique name in Novi. A single nonblank name can keep its spelling
+while it stays single. The spelling must match exactly and be unique
+under the database's identifier rules. Novi cannot detect another expression taking
+over a name that stays single through every observation. A blank or a
+repeated name gets a key for its position. A saved pair such as `id`
+and `id_2` for two outputs called `id` can keep those keys while the
+layout and SQL hold. Without a recorded label even a matching
+`column_2` in second place could stand for a blank. Run the SQL
+question and choose that column again.
 
-Retired names stay reserved for the life of the question. Each costs a
-digest on its first remembered column. While the columns are unknown,
-`result_columns` holds only a version and the digests. Editing, restoring
-and rerunning preserve these reservations. A public copy cannot reassign
-one either. Reclaiming a name would require checking every saved reference,
-including cards, filters, reports, public copies and restorable revisions,
-against concurrent edits.
+A key retires when its output disappears, its name becomes ambiguous,
+or its position matters and the layout or SQL changes. A name that
+comes back gets a fresh key even if the same output survived. A SQL
+edit hides the columns until the next run, keeping candidates for
+single names privately. On a move or restore across sources, the
+issuing dialect determines which old outputs relied on position.
+Uncertain positions end with the move. The question carries
+its reservations across edits, restores and changes between SQL and
+the builder. Builders must give a conflicting output another name.
+Public copies respect the live question's reservations too. Removing
+a field in the builder reserves its name. Only a directly selected,
+unchanged table field can reclaim it, identified by its data source,
+schema, table and column. A SQL label or calculated field cannot. A
+run that sees an output disappear under an unchanged builder query
+retires its key unconditionally.
 
-Changing the SQL clears its columns. A question built on one whose
-columns are unknown asks the person to run the SQL first. Clients never
-write columns. A structured question's stored columns are `describe()`'s,
+The builder and chart pickers distinguish matching labels by position
+in the full result (for example, “amount, 2nd”). Public link review
+shows the labels of a builder's issued keys while approval compares
+the keys themselves. A generated key can carry a short hint for
+the missing label. A key without one reads as “Missing column”.
+Even when exactly one matching label remains, the person chooses
+whether to use that output. Printing and reopening a formula cannot
+make that choice. Files keep their own [column labels](#results).
+An identifier composed for a join or foreign key must fit a later
+column reference. Beyond 255 UTF-16 units it uses a 128-bit digest
+of the full path and a short display hint. The planner and the
+builder compose the same key.
+
+When a chart is saved from a draft or copied to a new question,
+the first run checks each issued key in its settings against the
+SQL question, including the source, the ordered output names and
+the selected place. A digest keyed by the server binds those parts
+to the issuing question and generation. Only an exact match carries
+the choice across. With a different layout, an unverifiable key or
+conflicting choices, the person must choose again. Edits and restores
+use the question's existing history.
+
+The version 3 `result_columns` document keeps one generation number
+for all keys issued in this question's namespace. A run issuing keys
+advances it once. Ordinary names and keys outside that namespace cost
+one SHA-256 digest each for the life of the question and a second
+digest for a restorable table field. The bound is 4,096 names
+(up to 512 KiB of hex plus JSON punctuation). On overflow the
+question records the layout and the reservation of every ordinary
+name in a single write. SQL can still issue fresh keys. To use
+the builder then, save a new question. Comparing a layout takes work
+linear in the columns and the reserved digests, using a map for lookups.
+
+A saved layout that contains a reserved key is withheld as a whole,
+since removing one column could shift another column's position.
+A question built on one whose columns are unknown asks the person to
+run the SQL first. Clients never write columns. A structured question's stored columns are `describe()`'s,
 refreshed the same way when a sync changed its tables. Runs never read
 them.
 
@@ -1074,8 +1114,8 @@ in descriptions. The choice depends only on the SQL and identifiers.
 The combining engine sees only loaded inputs. No SQL text from a
 question runs where the combining engine's input names are in scope.
 
-A question built on SQL selects just the outputs it reads, including
-those used by filters, joins, groups and sorts. The compiler quotes each
+A question built on SQL reads the outputs used by the projection,
+filters, joins, groups and sorts. The compiler quotes each single
 reported name and normally qualifies it (`d0."orders" AS c0`). SQLite
 can take an unknown quoted word alone as text. ClickHouse can take a
 qualified reference as a column whose name contains the dot, so it reads
@@ -1102,16 +1142,20 @@ even unused duplicates can prevent the engine from reading the rows.
 - A used name must appear exactly once, with its spelling and with no
   other name the dialect reads as that one. Other outputs can move,
   appear, disappear or change kind. Where duplicate outputs would make
-  the subquery fail (MariaDB and MySQL), or the engine could create a
-  name that shadows a requested one (SQLite and DuckDB), the compiler
-  gives the common table expression a column list in the order just
-  described. Only the positions found by name get the requested aliases.
+  the subquery fail (MariaDB and MySQL), or the engine could give a
+  duplicate a requested name (SQLite and DuckDB), Novi refuses the
+  named read before the data statement and asks for distinct aliases.
+  An unrelated duplicate on an engine that accepts it costs no check
+  beyond the two descriptions.
 - For columns saved without `reportedName`, the description must match
   all the saved display labels in order. The statement reads a unique
   label by name even then. This check writes nothing back.
 - A used blank or repeated name requires all the names in the same order
-  and an engine that can read them by place. InfluxDB reports duplicates when describing SQL but
-  cannot read two values by the same key in one result row.
+  and an engine that can read them by place. In a mixed read the
+  compiler projects the single names explicitly, then the subquery's
+  whole output with `*`. Only the blanks and repeats are addressed in
+  that tail by position. InfluxDB reports duplicates when describing
+  SQL but cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
   can SQLite's declared integer spellings. Other differences in a
@@ -1123,7 +1167,22 @@ even unused duplicates can prevent the engine from reading the rows.
   declared numeric can hold text. For both, a scalar checks each value
   the outer query uses before the engine can coerce it. Missing values
   pass. Whole numbers can stand for floating-point numbers, and a
-  decimal column may store whole or floating-point numbers.
+  decimal column may store whole or floating-point numbers. The driver
+  checks declared numeric columns in every batch. A whole number stored
+  as a real passes to a whole-number sum as an integer, keeping the sum
+  exact through 64 bits or refusing overflow. A real
+  outside the safe integer range cannot stand for a whole number,
+  even when it has no fractional part. Convert mixed values to text in
+  SQL to keep them as written.
+- For an undeclared expression, the driver reports no fixed kind.
+  The collector infers it from all retained non-null values as they
+  arrive, excluding every cell of a row cut by a limit. A fraction
+  widens whole numbers to floating point when the numbers fit. Mixed
+  kinds, including a fraction alongside a wide integer, travel as text
+  of unknown kind. A direct file writes each value by its own kind.
+  A builder checks against the kind saved from the SQL question's
+  answer, even when it reads past that answer's limit. A mixed column
+  cannot supply a numeric sum. Convert the values in SQL first.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
@@ -2562,7 +2621,8 @@ Whatever the operation, the run goes through one pipeline of fixed phases:
 5. **Compile** with the source's dialect. The compiler asks for each
    table's policy where the table is read, and refuses a table that was
    not authorized.
-6. **Look up the cache**, under a key of the source, its settings
+6. **Look up the cache**, under a key of the result validation and
+   collection rules' version, the source, its settings
    version, and its metadata generation (raised, in the database, by any
    sync or metadata edit that changes its tables or fields, so a cached
    `SELECT *` is not served after its table changed), the statement and
@@ -3064,6 +3124,8 @@ particular order, `someRows` ([Results](#results)).
 as running the same question, card, or query is. Most stream directly
 from the driver. When a final SQL column check is needed, batches wait
 encrypted in a private temporary file, unlinked before its first write.
+If unlinking fails, the download is refused before writing any values
+and the server tries to remove the empty file again after closing it.
 Each batch is bound to the download and its place in the file. Only
 after the check passes are the batches read back, one at a time. The
 download holds its place until the file closes, including on refusal,

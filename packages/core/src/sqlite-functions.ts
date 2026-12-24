@@ -1,3 +1,4 @@
+import { valueKind } from "./value-kind.ts";
 import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
 
 /**
@@ -12,13 +13,13 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  *
  * Like the zone clock, the functions are made by a factory whose code uses
  * nothing from outside its own body but JavaScript's built-ins and the zone
- * clock it is given, so a driver can run the very same code in a worker
+ * clock and value classifier it is given, so a driver can run the very same code in a worker
  * thread from source text (`sqliteFunctionsSource`). Keep it so: no imports,
  * helpers, or module-level values inside the factory.
  *
  * | Function | Gives |
  * | --- | --- |
- * | `novi_checked(value, expected, source, index)` | A SQL output unchanged. A change of kind fails the query before any implicit conversion. |
+ * | `novi_checked(value, expected, source, index)` | A SQL output, with whole numbers passed on as integers. A change of kind fails the query before any implicit conversion. |
  * | `novi_to_zone(epochMs, zone)` | The wall-clock time in `zone` at an instant, as `YYYY-MM-DD HH:MM:SS.sss` (`formatLocal`). |
  * | `novi_from_zone(text, zone)` | The instant at which `zone`'s clock reads `text` (`parseTime`); text with an offset is that instant. |
  * | `novi_move_local(epochMs, amount, unit, zone)` | The instant `epochMs` moved by `amount` whole `'day'`s or `'month'`s on `zone`'s clock, the reading it lands on read as `novi_from_zone` reads it: what `novi_from_zone(strftime(…, novi_to_zone(epochMs, zone), '+amount days'), zone)` gives (months with `'floor'`), in one call. |
@@ -44,15 +45,17 @@ export interface SqliteAggregate {
 /** SQLite's session functions and the type check shared with the driver. */
 export interface SqliteFunctions {
   /** The kind of one non-null value of an expression without a declared type. */
-  valueType: (value: unknown) => "integer" | "float" | "string" | "binary" | "unknown";
+  valueType: typeof valueKind;
+  /** A conflicting kind before an operator, a result or a file can coerce the value. */
+  mismatch: (value: unknown, expected: unknown) => ReturnType<SqliteFunctions["valueType"]> | null;
   /** Scalar functions, registered with `database.function(name, options, fn)`. */
   scalar: Record<string, (...args: never[]) => unknown>;
   /** Aggregates, registered with `database.aggregate(name, { ...options, ...aggregate })`. */
   aggregate: Record<string, SqliteAggregate>;
 }
 
-/** Makes the functions. Self-contained apart from `clock`: see the module comment. */
-export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
+/** Makes the functions. Self-contained apart from its arguments, as described above. */
+export function sqliteFunctions(clock: ZoneClock, valueType = valueKind): SqliteFunctions {
   // Where Unicode simple case folding differs from the simple lowercase
   // mapping: these fold to another letter's lowercase. `İ` folds to itself,
   // so it is kept apart from `i` with a noncharacter.
@@ -195,23 +198,24 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
   const variance = moments();
   const deviation = moments();
 
-  const valueType: SqliteFunctions["valueType"] = (value) => {
-    if (typeof value === "bigint") return "integer";
-    if (typeof value === "number") return Number.isInteger(value) ? "integer" : "float";
-    if (typeof value === "string") return "string";
-    if (typeof value === "object" && value !== null && "byteLength" in value) return "binary";
-    return "unknown";
+  const mismatch: SqliteFunctions["mismatch"] = (value, expected) => {
+    if (value === null) return null;
+    const kind = valueType(value);
+    if (kind === expected || (expected === "float" && kind === "integer")) return null;
+    return kind;
   };
 
   return {
     valueType,
+    mismatch,
     scalar: {
       // Check the actual value of an expression or numeric column before
       // SQLite can turn text into a number or a fractional value into a key.
       novi_checked(value: unknown, expected: unknown, source: unknown, index: unknown): unknown {
-        if (value === null) return null;
-        const kind = valueType(value);
-        if (kind === expected || (expected === "float" && kind === "integer")) return value;
+        const kind = mismatch(value, expected);
+        // Even one integral REAL switches SUM to floating-point arithmetic.
+        if (kind === null)
+          return expected === "integer" && typeof value === "number" ? BigInt(value) : value;
         throw Object.assign(new Error("The kind of a SQL column changed."), {
           nativeType: kind,
           nativeSource: Number(source),
@@ -331,7 +335,7 @@ export function sqliteFunctions(clock: ZoneClock): SqliteFunctions {
  * imported (a worker thread made from source text).
  */
 export function sqliteFunctionsSource(): string {
-  return `(${sqliteFunctions.toString()})(${zoneClockSource()})`;
+  return `(${sqliteFunctions.toString()})(${zoneClockSource()}, ${valueKind.toString()})`;
 }
 
 /** The functions a SQLite connection needs, made in this thread. */

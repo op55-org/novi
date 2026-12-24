@@ -832,8 +832,8 @@ export interface NativeColumns {
   ) => Sql;
   /** Names with the same key cannot be told apart, even quoted. */
   key(name: string): string;
-  /** Names the engine might invent while making a subquery's names unique. */
-  synthetic?: (name: string) => boolean;
+  /** Output keys that subquery renaming can assign to a different column. Receives folded keys. */
+  shadowed?: (keys: readonly string[]) => ReadonlySet<string>;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */
