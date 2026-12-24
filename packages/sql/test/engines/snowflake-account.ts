@@ -56,7 +56,8 @@ export function snowflakeAccount(
   const fingerprint = createHash("sha256")
     .update(createPublicKey(key).export({ type: "spki", format: "der" }))
     .digest("base64");
-  const subject = `${account.replaceAll(".", "-")}.${decodeURIComponent(at.username)}`.toUpperCase();
+  const subject =
+    `${account.replaceAll(".", "-")}.${decodeURIComponent(at.username)}`.toUpperCase();
   const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString("base64url");
   const token = () => {
     const now = Math.floor(Date.now() / 1000);
@@ -69,7 +70,10 @@ export function snowflakeAccount(
     return `${body}.${sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
   };
   const host = `https://${account.toLowerCase().replaceAll("_", "-")}.snowflakecomputing.com`;
-  const send = async (path: string, body?: unknown): Promise<{ status: number; answer: Answer }> => {
+  const send = async (
+    path: string,
+    body?: unknown,
+  ): Promise<{ status: number; answer: Answer }> => {
     const response = await fetch(`${host}${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: {

@@ -1,4 +1,4 @@
-import { snowflake, type SqlParam } from "../../src/index.ts";
+import { type SqlParam, snowflake } from "../../src/index.ts";
 import { OWN_SCHEMA, qualified, quote, UUIDS } from "./common.ts";
 import {
   decimal,
@@ -144,7 +144,13 @@ export const SNOWFLAKE: EngineDescriptor = {
       ["integer", "integer", "NUMBER(10,0)", "NUMBER(38, 0)"],
       ["decimal", null, "DECFLOAT(38)"],
       ["string", "text", "VARCHAR(16777216)", "VARCHAR(20)"],
-      ["string", null, "VARCHAR COLLATE 'en-ci'", "VARCHAR(20) COLLATE 'de'", "INTERVAL DAY TO SECOND"],
+      [
+        "string",
+        null,
+        "VARCHAR COLLATE 'en-ci'",
+        "VARCHAR(20) COLLATE 'de'",
+        "INTERVAL DAY TO SECOND",
+      ],
       ["datetime", "TIMESTAMP_NTZ(9)", "TIMESTAMP_NTZ(3)", "TIMESTAMP_NTZ"],
       ["datetime", "TIMESTAMP_LTZ(9)", "TIMESTAMP_TZ(9)", "TIMESTAMP_LTZ(3)"],
       ["json", null, "VARIANT", "OBJECT", "ARRAY"],

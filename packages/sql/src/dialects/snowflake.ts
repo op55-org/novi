@@ -92,7 +92,6 @@ const double = (value: Sql): Sql => sql`CAST(${value} AS FLOAT)`;
 /** How times are written as text and read from it, so no parameter of the session decides. */
 const DAY = raw("'YYYY-MM-DD'");
 const READING = raw("'YYYY-MM-DD HH24:MI:SS.FF3'");
-const INSTANT = raw("'YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM'");
 /** As Snowflake shows an instant unless told otherwise. */
 const INSTANT_SHOWN = raw("'YYYY-MM-DD HH24:MI:SS.FF3 TZHTZM'");
 
@@ -485,9 +484,7 @@ export const snowflake: Dialect = {
       return sql`DATEADD('day', - ${back}, DATE_TRUNC('day', ${local}))`;
     },
     part: (local, part) =>
-      part === "dow"
-        ? sql`(${isoDay(local)} % 7)`
-        : sql`DATE_PART(${word(PARTS, part)}, ${local})`,
+      part === "dow" ? sql`(${isoDay(local)} % 7)` : sql`DATE_PART(${word(PARTS, part)}, ${local})`,
     addLocal: (local, amount, unit) =>
       sql`DATEADD(${word(ADD_UNITS, unit)}, ${whole(amount)}, ${local})`,
     addMinutes: (instant, minutes) => sql`DATEADD('minute', ${whole(minutes)}, ${instant})`,

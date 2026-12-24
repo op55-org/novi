@@ -1,6 +1,6 @@
 import type { ColumnInfo, Expr, Stage } from "@novi/core";
 import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
-import { lex, resolve } from "@novi/query";
+import { lex, resolve, sqlName } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { compile, snowflake, tryCompile } from "../src/index.ts";
 import { SNOWFLAKE } from "./engines/snowflake.ts";
@@ -255,6 +255,22 @@ describe("Snowflake statements", () => {
     expect(() => snowflake.quoteIdentifier("a\u0000b")).toThrow(/cannot be written/);
   });
 
+  it("offer a name Snowflake reserves in quotes, and a plain one in capitals bare", () => {
+    // docs.snowflake.com/en/sql-reference/reserved-keywords, but the words only SHOW refuses.
+    const reserved =
+      "ALL ALTER AND ANY AS BETWEEN BY CASE CAST CHECK COLUMN CONNECT CONSTRAINT CREATE CROSS " +
+      "CURRENT CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER DATABASE DELETE DISTINCT " +
+      "DROP ELSE EXISTS FALSE FOLLOWING FOR FROM FULL GRANT GROUP HAVING ILIKE IN INCREMENT INNER " +
+      "INSERT INTERSECT INTO IS JOIN LATERAL LEFT LIKE LOCALTIME LOCALTIMESTAMP MINUS NATURAL NOT " +
+      "NULL OF ON OR ORDER QUALIFY REGEXP REVOKE RIGHT RLIKE ROW ROWS SAMPLE SCHEMA SELECT SET " +
+      "SOME START TABLE TABLESAMPLE THEN TO TRIGGER TRUE TRY_CAST UNION UNIQUE UPDATE USING " +
+      "VALUES WHEN WHENEVER WHERE WINDOW WITH";
+    const words = reserved.split(" ");
+    expect(words.filter((word) => sqlName(word, snowflake.syntax) !== `"${word}"`)).toEqual([]);
+    expect(sqlName("CREATED_AT", snowflake.syntax)).toBe("CREATED_AT");
+    expect(sqlName("created_at", snowflake.syntax)).toBe('"created_at"');
+  });
+
   it("find Snowflake's strings, names, and placeholders in native text", () => {
     const { tokens } = lex(
       `select 'it\\'s {{x}}', $$ {{y}} ' $$, payload:city, ? from "T {{w}}" /* {{v}} */ where z = {{z}}`,
@@ -314,7 +330,10 @@ describe("Snowflake's exact numbers", () => {
       'CAST((CAST(t0."price" AS DECFLOAT) * CAST(t0."price" AS DECFLOAT)) AS NUMBER(38, 20))',
     );
     // Places of what the dialect computed are counted too.
-    const text = written(times(call("+", [col("price"), col("vendor_id")]), col("price")), priced(PRICE));
+    const text = written(
+      times(call("+", [col("price"), col("vendor_id")]), col("price")),
+      priced(PRICE),
+    );
     expect(text).toContain("AS NUMBER(38, 20))");
   });
 
@@ -379,9 +398,9 @@ describe("Snowflake errors", () => {
   };
 
   it("say what stopped a run, by the SQLSTATE the service sends", () => {
-    expect(
-      mapped({ code: "000604", sqlState: "57014", message: "SQL execution canceled" }),
-    ).toBe("query-cancelled");
+    expect(mapped({ code: "000604", sqlState: "57014", message: "SQL execution canceled" })).toBe(
+      "query-cancelled",
+    );
     expect(
       mapped({
         code: "000630",

@@ -30,13 +30,13 @@
  * not document.
  */
 export const STAND_INS = [
-  "CREATE MACRO convert_timezone(source, target, at) AS timezone(target, timezone(source, at))",
-  `CREATE MACRO dateadd(part, n, at) AS (CASE part
-     WHEN 'second' THEN at + to_seconds(CAST(n AS BIGINT))
-     WHEN 'minute' THEN at + to_minutes(CAST(n AS BIGINT))
-     WHEN 'hour' THEN at + to_hours(CAST(n AS BIGINT))
-     WHEN 'day' THEN at + to_days(CAST(n AS INTEGER))
-     WHEN 'month' THEN at + to_months(CAST(n AS INTEGER))
+  "CREATE MACRO convert_timezone(source, target, reading) AS timezone(target, timezone(source, reading))",
+  `CREATE MACRO dateadd(part, n, moment) AS (CASE part
+     WHEN 'second' THEN moment + to_seconds(CAST(n AS BIGINT))
+     WHEN 'minute' THEN moment + to_minutes(CAST(n AS BIGINT))
+     WHEN 'hour' THEN moment + to_hours(CAST(n AS BIGINT))
+     WHEN 'day' THEN moment + to_days(CAST(n AS INTEGER))
+     WHEN 'month' THEN moment + to_months(CAST(n AS INTEGER))
    END)`,
   `CREATE MACRO to_timestamp_ntz(value) AS make_timestamp(CAST(value AS BIGINT) * 1000000),
      (value, form) AS (CASE WHEN TRY_CAST(form AS INTEGER) IS NOT NULL
@@ -48,10 +48,10 @@ export const STAND_INS = [
   "CREATE MACRO try_to_timestamp_ntz(value, form) AS TRY_CAST(value AS TIMESTAMP)",
   "CREATE MACRO to_date(value, form) AS CAST(value AS DATE)",
   "CREATE MACRO try_to_date(value, form) AS TRY_CAST(value AS DATE)",
-  `CREATE MACRO to_char(at, form) AS (CASE form
-     WHEN 'YYYY-MM-DD' THEN strftime(at, '%Y-%m-%d')
-     WHEN 'YYYY-MM-DD HH24:MI:SS.FF3' THEN strftime(at, '%Y-%m-%d %H:%M:%S.%g')
-     WHEN 'YYYY-MM-DD HH24:MI:SS.FF3 TZHTZM' THEN strftime(at, '%Y-%m-%d %H:%M:%S.%g') || ' +0000'
+  `CREATE MACRO to_char(moment, form) AS (CASE form
+     WHEN 'YYYY-MM-DD' THEN strftime(moment, '%Y-%m-%d')
+     WHEN 'YYYY-MM-DD HH24:MI:SS.FF3' THEN strftime(moment, '%Y-%m-%d %H:%M:%S.%g')
+     WHEN 'YYYY-MM-DD HH24:MI:SS.FF3 TZHTZM' THEN strftime(moment, '%Y-%m-%d %H:%M:%S.%g') || ' +0000'
    END)`,
   "CREATE MACRO to_double(value) AS CAST(value AS DOUBLE)",
   "CREATE MACRO try_to_double(value) AS TRY_CAST(value AS DOUBLE)",
