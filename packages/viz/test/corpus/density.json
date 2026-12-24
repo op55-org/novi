@@ -1,0 +1,1724 @@
+{
+  "visualization": "density",
+  "documents": [
+    {
+      "name": "none",
+      "stored": { "type": "density", "settings": {} },
+      "account": {
+        "type": "density",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "cells": {
+              "click": "(a function)",
+              "dimensions": ["total_bins", "discount_bins"],
+              "measures": ["count"],
+              "members": [
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9],
+                [10],
+                [11],
+                [12],
+                [13],
+                [14],
+                [15],
+                [16],
+                [17],
+                [18],
+                [19],
+                [20],
+                [21],
+                [22],
+                [23],
+                [24],
+                [25],
+                [26],
+                [27],
+                [28],
+                [29],
+                [30],
+                [31],
+                [32],
+                [33],
+                [34],
+                [35],
+                [36],
+                [37],
+                [38],
+                [39],
+                [40],
+                [41],
+                [42],
+                [43],
+                [44],
+                [45],
+                [46],
+                [47],
+                [48],
+                [49],
+                [50],
+                [51],
+                [52],
+                [53],
+                [54],
+                [55],
+                [56],
+                [57],
+                [58],
+                [59],
+                [60],
+                [61],
+                [62],
+                [63],
+                [64],
+                [65],
+                [66],
+                [67],
+                [68],
+                [69],
+                [70],
+                [71],
+                [72],
+                [73],
+                [74],
+                [75],
+                [76],
+                [77],
+                [78],
+                [79],
+                [80],
+                [81],
+                [82],
+                [83],
+                [84],
+                [85],
+                [86],
+                [87],
+                [88],
+                [89],
+                [90],
+                [91],
+                [92],
+                [93],
+                [94],
+                [95],
+                [96],
+                [97],
+                [98],
+                [99],
+                [100],
+                [101],
+                [102],
+                [103],
+                [104],
+                [105],
+                [106],
+                [107],
+                [108],
+                [109],
+                [110],
+                [111],
+                [112],
+                [113],
+                [114],
+                [115],
+                [116],
+                [117],
+                [118],
+                [119],
+                [120],
+                [121],
+                [122]
+              ],
+              "table": {
+                "rows": 123,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                  },
+                  "discount_bins": {
+                    "kind": "number",
+                    "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                  },
+                  "x end": {
+                    "kind": "number",
+                    "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                  },
+                  "x text": {
+                    "kind": "category",
+                    "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                  },
+                  "y end": {
+                    "kind": "number",
+                    "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                  },
+                  "y text": {
+                    "kind": "category",
+                    "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: $20 bins",
+                "match": "total_bins"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount: $4 bins",
+                "match": "discount_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorDomain": [0, 864],
+                  "id": "cells",
+                  "label": "Count",
+                  "tooltip": {
+                    "content": [{ "field": "y text" }, "\n", { "field": "amount text" }],
+                    "heading": [{ "field": "x text" }]
+                  },
+                  "type": "heatmap",
+                  "x1": "total_bins",
+                  "x2": "x end",
+                  "y1": "discount_bins",
+                  "y2": "y end"
+                },
+                "table": {
+                  "rows": 123,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                    },
+                    "discount_bins": {
+                      "kind": "number",
+                      "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                    },
+                    "x end": {
+                      "kind": "number",
+                      "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                    },
+                    "x text": {
+                      "kind": "category",
+                      "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                    },
+                    "y end": {
+                      "kind": "number",
+                      "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                    },
+                    "y text": {
+                      "kind": "category",
+                      "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: $20 bins" },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Discount: $4 bins" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "shape \"squares\"",
+      "stored": { "type": "density", "settings": { "shape": "squares" } },
+      "account": {
+        "type": "density",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "cells": {
+              "click": "(a function)",
+              "dimensions": ["total_bins", "discount_bins"],
+              "measures": ["count"],
+              "members": [
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9],
+                [10],
+                [11],
+                [12],
+                [13],
+                [14],
+                [15],
+                [16],
+                [17],
+                [18],
+                [19],
+                [20],
+                [21],
+                [22],
+                [23],
+                [24],
+                [25],
+                [26],
+                [27],
+                [28],
+                [29],
+                [30],
+                [31],
+                [32],
+                [33],
+                [34],
+                [35],
+                [36],
+                [37],
+                [38],
+                [39],
+                [40],
+                [41],
+                [42],
+                [43],
+                [44],
+                [45],
+                [46],
+                [47],
+                [48],
+                [49],
+                [50],
+                [51],
+                [52],
+                [53],
+                [54],
+                [55],
+                [56],
+                [57],
+                [58],
+                [59],
+                [60],
+                [61],
+                [62],
+                [63],
+                [64],
+                [65],
+                [66],
+                [67],
+                [68],
+                [69],
+                [70],
+                [71],
+                [72],
+                [73],
+                [74],
+                [75],
+                [76],
+                [77],
+                [78],
+                [79],
+                [80],
+                [81],
+                [82],
+                [83],
+                [84],
+                [85],
+                [86],
+                [87],
+                [88],
+                [89],
+                [90],
+                [91],
+                [92],
+                [93],
+                [94],
+                [95],
+                [96],
+                [97],
+                [98],
+                [99],
+                [100],
+                [101],
+                [102],
+                [103],
+                [104],
+                [105],
+                [106],
+                [107],
+                [108],
+                [109],
+                [110],
+                [111],
+                [112],
+                [113],
+                [114],
+                [115],
+                [116],
+                [117],
+                [118],
+                [119],
+                [120],
+                [121],
+                [122]
+              ],
+              "table": {
+                "rows": 123,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                  },
+                  "discount_bins": {
+                    "kind": "number",
+                    "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                  },
+                  "x end": {
+                    "kind": "number",
+                    "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                  },
+                  "x text": {
+                    "kind": "category",
+                    "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                  },
+                  "y end": {
+                    "kind": "number",
+                    "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                  },
+                  "y text": {
+                    "kind": "category",
+                    "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: $20 bins",
+                "match": "total_bins"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount: $4 bins",
+                "match": "discount_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorDomain": [0, 864],
+                  "id": "cells",
+                  "label": "Count",
+                  "tooltip": {
+                    "content": [{ "field": "y text" }, "\n", { "field": "amount text" }],
+                    "heading": [{ "field": "x text" }]
+                  },
+                  "type": "heatmap",
+                  "x1": "total_bins",
+                  "x2": "x end",
+                  "y1": "discount_bins",
+                  "y2": "y end"
+                },
+                "table": {
+                  "rows": 123,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                    },
+                    "discount_bins": {
+                      "kind": "number",
+                      "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                    },
+                    "x end": {
+                      "kind": "number",
+                      "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                    },
+                    "x text": {
+                      "kind": "category",
+                      "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                    },
+                    "y end": {
+                      "kind": "number",
+                      "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                    },
+                    "y text": {
+                      "kind": "category",
+                      "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: $20 bins" },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Discount: $4 bins" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "shape \"hexagons\"",
+      "stored": { "type": "density", "settings": { "shape": "hexagons" } },
+      "account": {
+        "type": "density",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "cells": {
+              "click": "(a function)",
+              "dimensions": ["total_bins", "discount_bins"],
+              "measures": ["count"],
+              "members": [
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9],
+                [10],
+                [11],
+                [12],
+                [13],
+                [14],
+                [15],
+                [16],
+                [17],
+                [18],
+                [19],
+                [20],
+                [21],
+                [22],
+                [23],
+                [24],
+                [25],
+                [26],
+                [27],
+                [28],
+                [29],
+                [30],
+                [31],
+                [32],
+                [33],
+                [34],
+                [35],
+                [36],
+                [37],
+                [38],
+                [39],
+                [40],
+                [41],
+                [42],
+                [43],
+                [44],
+                [45],
+                [46],
+                [47],
+                [48],
+                [49],
+                [50],
+                [51],
+                [52],
+                [53],
+                [54],
+                [55],
+                [56],
+                [57],
+                [58],
+                [59],
+                [60],
+                [61],
+                [62],
+                [63],
+                [64],
+                [65],
+                [66],
+                [67],
+                [68],
+                [69],
+                [70],
+                [71],
+                [72],
+                [73],
+                [74],
+                [75],
+                [76],
+                [77],
+                [78],
+                [79],
+                [80],
+                [81],
+                [82],
+                [83],
+                [84],
+                [85],
+                [86],
+                [87],
+                [88],
+                [89],
+                [90],
+                [91],
+                [92],
+                [93],
+                [94],
+                [95],
+                [96],
+                [97],
+                [98],
+                [99],
+                [100],
+                [101],
+                [102],
+                [103],
+                [104],
+                [105],
+                [106],
+                [107],
+                [108],
+                [109],
+                [110],
+                [111],
+                [112],
+                [113],
+                [114],
+                [115],
+                [116],
+                [117],
+                [118],
+                [119],
+                [120],
+                [121],
+                [122]
+              ],
+              "table": {
+                "rows": 123,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                  },
+                  "discount_bins": {
+                    "kind": "number",
+                    "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                  },
+                  "x end": {
+                    "kind": "number",
+                    "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                  },
+                  "x text": {
+                    "kind": "category",
+                    "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                  },
+                  "y end": {
+                    "kind": "number",
+                    "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                  },
+                  "y text": {
+                    "kind": "category",
+                    "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "description": "Hexagons need rows; the question's bins are drawn as squares.",
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: $20 bins",
+                "match": "total_bins"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount: $4 bins",
+                "match": "discount_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorDomain": [0, 864],
+                  "id": "cells",
+                  "label": "Count",
+                  "tooltip": {
+                    "content": [{ "field": "y text" }, "\n", { "field": "amount text" }],
+                    "heading": [{ "field": "x text" }]
+                  },
+                  "type": "heatmap",
+                  "x1": "total_bins",
+                  "x2": "x end",
+                  "y1": "discount_bins",
+                  "y2": "y end"
+                },
+                "table": {
+                  "rows": 123,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                    },
+                    "discount_bins": {
+                      "kind": "number",
+                      "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                    },
+                    "x end": {
+                      "kind": "number",
+                      "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                    },
+                    "x text": {
+                      "kind": "category",
+                      "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                    },
+                    "y end": {
+                      "kind": "number",
+                      "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                    },
+                    "y text": {
+                      "kind": "category",
+                      "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: $20 bins" },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Discount: $4 bins" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": ["Hexagons need rows; the question's bins are drawn as squares."],
+        "setAside": ["shape: Hexagons need rows; the question's bins are drawn as squares."]
+      }
+    },
+    {
+      "name": "shape \"contours\"",
+      "stored": { "type": "density", "settings": { "shape": "contours" } },
+      "account": {
+        "type": "density",
+        "drawing": {
+          "annotations": ["contours"],
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "cells": {
+              "click": "(a function)",
+              "dimensions": ["total_bins", "discount_bins"],
+              "measures": ["count"],
+              "members": [
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9],
+                [10],
+                [11],
+                [12],
+                [13],
+                [14],
+                [15],
+                [16],
+                [17],
+                [18],
+                [19],
+                [20],
+                [21],
+                [22],
+                [23],
+                [24],
+                [25],
+                [26],
+                [27],
+                [28],
+                [29],
+                [30],
+                [31],
+                [32],
+                [33],
+                [34],
+                [35],
+                [36],
+                [37],
+                [38],
+                [39],
+                [40],
+                [41],
+                [42],
+                [43],
+                [44],
+                [45],
+                [46],
+                [47],
+                [48],
+                [49],
+                [50],
+                [51],
+                [52],
+                [53],
+                [54],
+                [55],
+                [56],
+                [57],
+                [58],
+                [59],
+                [60],
+                [61],
+                [62],
+                [63],
+                [64],
+                [65],
+                [66],
+                [67],
+                [68],
+                [69],
+                [70],
+                [71],
+                [72],
+                [73],
+                [74],
+                [75],
+                [76],
+                [77],
+                [78],
+                [79],
+                [80],
+                [81],
+                [82],
+                [83],
+                [84],
+                [85],
+                [86],
+                [87],
+                [88],
+                [89],
+                [90],
+                [91],
+                [92],
+                [93],
+                [94],
+                [95],
+                [96],
+                [97],
+                [98],
+                [99],
+                [100],
+                [101],
+                [102],
+                [103],
+                [104],
+                [105],
+                [106],
+                [107],
+                [108],
+                [109],
+                [110],
+                [111],
+                [112],
+                [113],
+                [114],
+                [115],
+                [116],
+                [117],
+                [118],
+                [119],
+                [120],
+                [121],
+                [122]
+              ],
+              "table": {
+                "rows": 123,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                  },
+                  "discount_bins": {
+                    "kind": "number",
+                    "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                  },
+                  "x end": {
+                    "kind": "number",
+                    "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                  },
+                  "x text": {
+                    "kind": "category",
+                    "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                  },
+                  "y end": {
+                    "kind": "number",
+                    "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                  },
+                  "y text": {
+                    "kind": "category",
+                    "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: $20 bins",
+                "match": "total_bins"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount: $4 bins",
+                "match": "discount_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "guides": [
+              {
+                "labels": { "overlap": "hide" },
+                "length": 240,
+                "place": { "side": "top" },
+                "scale": { "channel": "color", "mark": "contours" },
+                "thickness": 8,
+                "title": "Count, smoothed",
+                "type": "colorbar"
+              }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorDomain": [0, 1.7976931348623157e308],
+                  "id": "cells",
+                  "label": "Count",
+                  "legend": false,
+                  "tooltip": {
+                    "content": [{ "field": "y text" }, "\n", { "field": "amount text" }],
+                    "heading": [{ "field": "x text" }]
+                  },
+                  "type": "heatmap",
+                  "x1": "total_bins",
+                  "x2": "x end",
+                  "y1": "discount_bins",
+                  "y2": "y end"
+                },
+                "table": {
+                  "rows": 123,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                    },
+                    "discount_bins": {
+                      "kind": "number",
+                      "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                    },
+                    "x end": {
+                      "kind": "number",
+                      "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                    },
+                    "x text": {
+                      "kind": "category",
+                      "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                    },
+                    "y end": {
+                      "kind": "number",
+                      "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                    },
+                    "y text": {
+                      "kind": "category",
+                      "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "color": "value",
+                  "id": "contours",
+                  "inspect": false,
+                  "label": "Count, smoothed",
+                  "pick": false,
+                  "thresholds": [50, 100, 150, 200, 250, 300, 350, 400],
+                  "type": "contour",
+                  "variant": "bands",
+                  "x": "x",
+                  "y": "y"
+                },
+                "table": {
+                  "rows": 1617,
+                  "fields": {
+                    "value": {
+                      "kind": "number",
+                      "values": "f7aaaa98188dda420f832c852e012ec5236d63798ad6c8cd74498194333058dc"
+                    },
+                    "x": {
+                      "kind": "number",
+                      "values": "12c39fb7ae70dadee63d159a0afc64ffbd279f3bb09cea6dc6d988b992e735a5"
+                    },
+                    "y": {
+                      "kind": "number",
+                      "values": "11edd1641b945bc563981e50ed086dacab909ee4d0ad0e0842095ec8a460b71d"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: $20 bins" },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Discount: $4 bins" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"linear\"",
+      "stored": { "type": "density", "settings": { "colorScale": "linear" } },
+      "account": {
+        "type": "density",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "cells": {
+              "click": "(a function)",
+              "dimensions": ["total_bins", "discount_bins"],
+              "measures": ["count"],
+              "members": [
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9],
+                [10],
+                [11],
+                [12],
+                [13],
+                [14],
+                [15],
+                [16],
+                [17],
+                [18],
+                [19],
+                [20],
+                [21],
+                [22],
+                [23],
+                [24],
+                [25],
+                [26],
+                [27],
+                [28],
+                [29],
+                [30],
+                [31],
+                [32],
+                [33],
+                [34],
+                [35],
+                [36],
+                [37],
+                [38],
+                [39],
+                [40],
+                [41],
+                [42],
+                [43],
+                [44],
+                [45],
+                [46],
+                [47],
+                [48],
+                [49],
+                [50],
+                [51],
+                [52],
+                [53],
+                [54],
+                [55],
+                [56],
+                [57],
+                [58],
+                [59],
+                [60],
+                [61],
+                [62],
+                [63],
+                [64],
+                [65],
+                [66],
+                [67],
+                [68],
+                [69],
+                [70],
+                [71],
+                [72],
+                [73],
+                [74],
+                [75],
+                [76],
+                [77],
+                [78],
+                [79],
+                [80],
+                [81],
+                [82],
+                [83],
+                [84],
+                [85],
+                [86],
+                [87],
+                [88],
+                [89],
+                [90],
+                [91],
+                [92],
+                [93],
+                [94],
+                [95],
+                [96],
+                [97],
+                [98],
+                [99],
+                [100],
+                [101],
+                [102],
+                [103],
+                [104],
+                [105],
+                [106],
+                [107],
+                [108],
+                [109],
+                [110],
+                [111],
+                [112],
+                [113],
+                [114],
+                [115],
+                [116],
+                [117],
+                [118],
+                [119],
+                [120],
+                [121],
+                [122]
+              ],
+              "table": {
+                "rows": 123,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                  },
+                  "discount_bins": {
+                    "kind": "number",
+                    "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                  },
+                  "x end": {
+                    "kind": "number",
+                    "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                  },
+                  "x text": {
+                    "kind": "category",
+                    "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                  },
+                  "y end": {
+                    "kind": "number",
+                    "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                  },
+                  "y text": {
+                    "kind": "category",
+                    "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: $20 bins",
+                "match": "total_bins"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount: $4 bins",
+                "match": "discount_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorDomain": [0, 864],
+                  "id": "cells",
+                  "label": "Count",
+                  "tooltip": {
+                    "content": [{ "field": "y text" }, "\n", { "field": "amount text" }],
+                    "heading": [{ "field": "x text" }]
+                  },
+                  "type": "heatmap",
+                  "x1": "total_bins",
+                  "x2": "x end",
+                  "y1": "discount_bins",
+                  "y2": "y end"
+                },
+                "table": {
+                  "rows": 123,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                    },
+                    "discount_bins": {
+                      "kind": "number",
+                      "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                    },
+                    "x end": {
+                      "kind": "number",
+                      "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                    },
+                    "x text": {
+                      "kind": "category",
+                      "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                    },
+                    "y end": {
+                      "kind": "number",
+                      "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                    },
+                    "y text": {
+                      "kind": "category",
+                      "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: $20 bins" },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Discount: $4 bins" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    },
+    {
+      "name": "colorScale \"log\"",
+      "stored": { "type": "density", "settings": { "colorScale": "log" } },
+      "account": {
+        "type": "density",
+        "drawing": {
+          "issues": [],
+          "kind": "chart",
+          "marks": {
+            "cells": {
+              "click": "(a function)",
+              "dimensions": ["total_bins", "discount_bins"],
+              "measures": ["count"],
+              "members": [
+                [0],
+                [1],
+                [2],
+                [3],
+                [4],
+                [5],
+                [6],
+                [7],
+                [8],
+                [9],
+                [10],
+                [11],
+                [12],
+                [13],
+                [14],
+                [15],
+                [16],
+                [17],
+                [18],
+                [19],
+                [20],
+                [21],
+                [22],
+                [23],
+                [24],
+                [25],
+                [26],
+                [27],
+                [28],
+                [29],
+                [30],
+                [31],
+                [32],
+                [33],
+                [34],
+                [35],
+                [36],
+                [37],
+                [38],
+                [39],
+                [40],
+                [41],
+                [42],
+                [43],
+                [44],
+                [45],
+                [46],
+                [47],
+                [48],
+                [49],
+                [50],
+                [51],
+                [52],
+                [53],
+                [54],
+                [55],
+                [56],
+                [57],
+                [58],
+                [59],
+                [60],
+                [61],
+                [62],
+                [63],
+                [64],
+                [65],
+                [66],
+                [67],
+                [68],
+                [69],
+                [70],
+                [71],
+                [72],
+                [73],
+                [74],
+                [75],
+                [76],
+                [77],
+                [78],
+                [79],
+                [80],
+                [81],
+                [82],
+                [83],
+                [84],
+                [85],
+                [86],
+                [87],
+                [88],
+                [89],
+                [90],
+                [91],
+                [92],
+                [93],
+                [94],
+                [95],
+                [96],
+                [97],
+                [98],
+                [99],
+                [100],
+                [101],
+                [102],
+                [103],
+                [104],
+                [105],
+                [106],
+                [107],
+                [108],
+                [109],
+                [110],
+                [111],
+                [112],
+                [113],
+                [114],
+                [115],
+                [116],
+                [117],
+                [118],
+                [119],
+                [120],
+                [121],
+                [122]
+              ],
+              "table": {
+                "rows": 123,
+                "fields": {
+                  "count": {
+                    "kind": "number",
+                    "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                  },
+                  "discount_bins": {
+                    "kind": "number",
+                    "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                  },
+                  "total_bins": {
+                    "kind": "number",
+                    "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                  },
+                  "amount text": {
+                    "kind": "category",
+                    "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                  },
+                  "x end": {
+                    "kind": "number",
+                    "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                  },
+                  "x text": {
+                    "kind": "category",
+                    "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                  },
+                  "y end": {
+                    "kind": "number",
+                    "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                  },
+                  "y text": {
+                    "kind": "category",
+                    "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                  }
+                }
+              }
+            }
+          },
+          "options": {
+            "animation": false,
+            "fields": [
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Total: $20 bins",
+                "match": "total_bins"
+              },
+              {
+                "format": { "maximumFractionDigits": 2, "minimumFractionDigits": 2 },
+                "label": "Discount: $4 bins",
+                "match": "discount_bins"
+              },
+              { "label": "Count", "match": "count" },
+              { "expectMissing": true, "match": "count" }
+            ],
+            "locale": "en-US",
+            "marks": [
+              {
+                "mark": {
+                  "color": "count",
+                  "colorType": "log",
+                  "id": "cells",
+                  "label": "Count",
+                  "tooltip": {
+                    "content": [{ "field": "y text" }, "\n", { "field": "amount text" }],
+                    "heading": [{ "field": "x text" }]
+                  },
+                  "type": "heatmap",
+                  "x1": "total_bins",
+                  "x2": "x end",
+                  "y1": "discount_bins",
+                  "y2": "y end"
+                },
+                "table": {
+                  "rows": 123,
+                  "fields": {
+                    "count": {
+                      "kind": "number",
+                      "values": "d7119ae3f3e11ba2b6ee2d541a829cefd1a92b4ae2989c4ea2216747be5b40c1"
+                    },
+                    "discount_bins": {
+                      "kind": "number",
+                      "values": "d74f06f22b65e40f0fca790436aa35cef3a407b2d9c16a1a9732a946f709d161"
+                    },
+                    "total_bins": {
+                      "kind": "number",
+                      "values": "64d2f82cd4db3c13faa536f84ed73f08afe55b90a6eea333b1a73a766f453ae1"
+                    },
+                    "amount text": {
+                      "kind": "category",
+                      "values": "b381949a5fc73719d893dbe75a773f9fc94c97d3cc7bcb497882a7245dfe2419"
+                    },
+                    "x end": {
+                      "kind": "number",
+                      "values": "0643a88f87055e2bf6943de7b4a2a5878cdf9cb9d387c7345fec34a5ff1227ec"
+                    },
+                    "x text": {
+                      "kind": "category",
+                      "values": "4c4e04535cbdd8770cfa4b16a259d564883344ff31abbddd204faa4a93d12356"
+                    },
+                    "y end": {
+                      "kind": "number",
+                      "values": "2813a3ea6d63ea9a806b366d54295a9984b89f637997b4b4dba4c65a1245b3ec"
+                    },
+                    "y text": {
+                      "kind": "category",
+                      "values": "7f656fb095f90205c3d8c81bfa2babbad9d7b54be95abcc67c41bfd05ff59b81"
+                    }
+                  }
+                }
+              }
+            ],
+            "theme": {
+              "extends": "light",
+              "style": {
+                "crosshair": { "stroke": "#7f9195" },
+                "text": {
+                  "font": "\"Atkinson Hyperlegible Next Variable\", \"Atkinson Hyperlegible Next\", system-ui, -apple-system, \"Segoe UI\", sans-serif"
+                },
+                "title": { "fontSize": 16, "fontWeight": 650 },
+                "tooltip": { "fill": "#ffffff", "stroke": "#d8dfde" }
+              },
+              "tokens": {
+                "axis": "#d8dfde",
+                "background": "#ffffff",
+                "grid": "#d8dfde",
+                "muted": "#51666b",
+                "text": "#10262b"
+              }
+            },
+            "timeZone": "UTC",
+            "x": { "format": { "maximumFractionDigits": 2 }, "title": "Total: $20 bins" },
+            "y": { "format": { "maximumFractionDigits": 2 }, "title": "Discount: $4 bins" }
+          },
+          "series": [],
+          "truncated": false
+        },
+        "notices": [],
+        "setAside": []
+      }
+    }
+  ]
+}
