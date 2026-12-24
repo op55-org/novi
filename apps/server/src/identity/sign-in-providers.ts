@@ -118,9 +118,22 @@ export async function findProvider(executor: Executor, id: string): Promise<Prov
   return row ?? null;
 }
 
+const noProvider = () => new NoviError("not-found", "There is no such sign-in provider.");
+
 async function loadProvider(executor: Executor, id: string): Promise<ProviderRow> {
   const row = await findProvider(executor, id);
-  if (!row) throw new NoviError("not-found", "There is no such sign-in provider.");
+  if (!row) throw noProvider();
+  return row;
+}
+
+/** A provider's row, locked for a change to it. */
+async function lockProvider(executor: Executor, id: string): Promise<ProviderRow> {
+  const [row] = await executor
+    .select()
+    .from(signInProviders)
+    .where(eq(signInProviders.id, id))
+    .for("update");
+  if (!row) throw noProvider();
   return row;
 }
 
@@ -374,12 +387,7 @@ export async function updateProvider(
       ? null
       : await readForm(services, implementation, changes.settings, openSecrets(services, read));
   return transaction(services.db, async (tx) => {
-    const [current] = await tx
-      .select()
-      .from(signInProviders)
-      .where(eq(signInProviders.id, id))
-      .for("update");
-    if (!current) throw new NoviError("not-found", "There is no such sign-in provider.");
+    const current = await lockProvider(tx, id);
     if (current.revision !== changes.revision) {
       throw new NoviError(
         "conflict",
@@ -403,7 +411,8 @@ export async function updateProvider(
     await tx
       .update(signInProviders)
       .set({
-        ...(changes.name !== undefined ? { name: changes.name } : {}),
+        // A value left out leaves its column as it is.
+        name: changes.name,
         ...(form !== null
           ? { settings: form.settings, secret: sealSecrets(services, id, form.secrets) }
           : {}),
@@ -416,7 +425,7 @@ export async function updateProvider(
         ...(changes.attributeMappings !== undefined
           ? { attributeMappings: { version: 1 as const, mappings: changes.attributeMappings } }
           : {}),
-        ...(changes.sessionHours !== undefined ? { sessionHours: changes.sessionHours } : {}),
+        sessionHours: changes.sessionHours,
         revision: current.revision + 1,
         updatedAt: now,
       })
@@ -493,17 +502,6 @@ async function assertNotLastRequired(executor: Executor, id: string, verb: strin
       `Single sign-on is required and this is the only provider enabled, so it cannot be ${verb}. Stop requiring single sign-on first.`,
     );
   }
-}
-
-/** A provider's row, locked for a change that turns it off or removes it. */
-async function lockProvider(executor: Executor, id: string): Promise<ProviderRow> {
-  const [row] = await executor
-    .select()
-    .from(signInProviders)
-    .where(eq(signInProviders.id, id))
-    .for("update");
-  if (!row) throw new NoviError("not-found", "There is no such sign-in provider.");
-  return row;
 }
 
 /**

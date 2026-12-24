@@ -413,6 +413,8 @@ export async function updateDatasource(
   },
 ): Promise<DatasourceDetail> {
   const { settingsVersion: basedOn, revision: readAt, ...fields } = changes;
+  // What is written as it was sent; a value left out leaves its column as it is.
+  const { settings: _settings, schemas: _schemas, ...columns } = fields;
   const changesProperties = PROPERTIES.some((key) => fields[key] !== undefined);
   let lifetimeChanged = false;
   const update = async (tx: Executor) => {
@@ -483,18 +485,7 @@ export async function updateDatasource(
       await tx
         .update(dataSources)
         .set({
-          ...(fields.name !== undefined ? { name: fields.name } : {}),
-          ...(fields.description !== undefined ? { description: fields.description } : {}),
-          ...(fields.timeZone !== undefined ? { timeZone: fields.timeZone } : {}),
-          ...(fields.syncIntervalMinutes !== undefined
-            ? { syncIntervalMinutes: fields.syncIntervalMinutes }
-            : {}),
-          ...(fields.copyLimitGb !== undefined ? { copyLimitGb: fields.copyLimitGb } : {}),
-          ...(fields.profiling !== undefined ? { profiling: fields.profiling } : {}),
-          ...(fields.statementLimit !== undefined ? { statementLimit: fields.statementLimit } : {}),
-          ...(fields.cacheTtlSeconds !== undefined
-            ? { cacheTtlSeconds: fields.cacheTtlSeconds }
-            : {}),
+          ...columns,
           ...(schemasChanged ? { schemas: fields.schemas ?? null } : {}),
           // A round reads one database through one choice of schemas: a change to either ends
           // the round under way, whose pass then records nothing more (`sync.ts`), and the
