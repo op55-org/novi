@@ -149,7 +149,8 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
 
       // It gives its token up where the metadata says, and its next call has to begin again.
       const metadata = kept.discovered?.authorizationServerMetadata;
-      const revoked = await post(server, new URL(metadata?.revocation_endpoint ?? "").pathname, {
+      const where = metadata && "revocation_endpoint" in metadata && metadata.revocation_endpoint;
+      const revoked = await post(server, new URL(String(where)).pathname, {
         token: kept.held?.refresh_token,
         client_id: kept.info?.client_id,
         client_secret: kept.info?.client_secret,

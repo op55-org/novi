@@ -1,6 +1,7 @@
 import {
   agentAdminRoutes,
   DEFAULT_AGENT_SETTINGS,
+  type Json,
   MAX_TOKENS_PER_PERSON,
   personalTokenPattern,
   tokenRoutes,
@@ -60,7 +61,7 @@ describe("the settings", () => {
     const chosen = { ...DEFAULT_AGENT_SETTINGS, enabled: true, rowsPerCall: 7 };
     const { apps: _ways, ...second } = chosen;
     const { requestsPerMinute: _left, ...first } = second;
-    const stored = async (value: { version: number; settings: Record<string, unknown> }) => {
+    const stored = async (value: Json) => {
       await server.services.db
         .insert(settings)
         .values({ key: "agents", value, updatedAt: new Date(), updatedBy: null })

@@ -160,7 +160,7 @@ export function registerConnect(router: Router, services: Services): void {
       throw outOfDate();
     }
     const { asked } = found;
-    const answer =
+    const answer: Record<string, string> =
       body.allow === null
         ? { error: "access_denied", error_description: "The person declined." }
         : { code: await allow(services, actor, settings, ticket, asked, body.allow) };
