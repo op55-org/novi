@@ -235,12 +235,7 @@ export async function resolveSources(
     );
     nodes.set(id, node);
     heights.set(id, height);
-    columns.set(id, {
-      name: row.name,
-      columns: node.columns,
-      datasourceId: row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
+    columns.set(id, questionColumns(node));
     planned.set(id, {
       datasourceId: row.query.datasourceId,
       name: row.name,
@@ -476,13 +471,15 @@ export function graphErrors(
  */
 export function graphColumns(graph: SourceGraph): Map<string, QuestionColumns> {
   const columns = new Map<string, QuestionColumns>();
-  for (const [id, node] of graph.questions) {
-    columns.set(id, {
-      name: node.row.name,
-      columns: node.columns,
-      datasourceId: node.row.query.datasourceId,
-      ...(node.combined ? { combined: true } : {}),
-    });
-  }
+  for (const [id, node] of graph.questions) columns.set(id, questionColumns(node));
   return columns;
 }
+
+/** A question of a graph as what reads it knows it. */
+const questionColumns = (node: QuestionNode): QuestionColumns => ({
+  name: node.row.name,
+  columns: node.columns,
+  datasourceId: node.row.query.datasourceId,
+  query: node.row.query,
+  ...(node.combined ? { combined: true } : {}),
+});

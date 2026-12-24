@@ -48,6 +48,7 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  followsFilters,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -65,6 +66,7 @@ import {
   type WindowQuery,
   windowQuery,
   windowResolveOptions,
+  withUnitsTaken,
 } from "@novi/query";
 import {
   type ChangedKind,
@@ -138,7 +140,7 @@ import {
   type RunView,
 } from "./hooks.ts";
 import { type MemoryPerson, MemoryRefusal } from "./memory.ts";
-import { type QuestionColumns, readKey } from "./metadata.ts";
+import { readKey } from "./metadata.ts";
 import { generatedName, nativeNames } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
@@ -174,7 +176,7 @@ import {
 import { type Attempt, readied, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
-import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
+import { graphColumns, graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
 import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
@@ -187,7 +189,7 @@ import { inOwnWords } from "./words.ts";
  * | load | Loads the saved question (checking `view` on its collection) or takes the client's query; finds the data source, its driver and dialect, a native query's language, and the time zones; binds parameter values |
  * | resolve | Expands the questions it is built on and resolves every structured query in it (`sources.ts`) |
  * | authorize | Decides access to every table and question it reads (`authorize.ts`) |
- * | prepare | Applies row policies with the person's attributes, turns relative dates into ranges with one "now", caps the rows |
+ * | prepare | Applies row policies with the person's attributes, gives each automatic grouping the unit of time that fits the period it shows, turns relative dates into ranges with one "now", caps the rows |
  * | plan | For a question that reads several data sources: splits it into inputs, each of one source, and the rest that combines them (`combine.ts`) |
  * | compile | Writes the statement with the source's dialect, or a native query's text in its language; row policies go where each table is read |
  * | cache | Looks the statement up where results are kept, if the source allows caching |
@@ -1266,12 +1268,15 @@ async function prepare(context: RunContext): Promise<void> {
   const now = runNow(context);
   const policies = tablePolicies(context, access);
 
+  // What is compiled, and described with the answer, names each unit of time. The units come from
+  // the question with its relative periods still relative: how long one is, which does not change
+  // as the clock moves, and so neither does its unit.
   // One "now" for the whole request; the function truncates it to each unit.
-  const relative = (query: StructuredQuery) =>
-    resolveRelativeTimes(query, now, zones.report, zones.weekStart);
+  const prepared = (resolved: ResolvedQuery) =>
+    resolveRelativeTimes(withUnitsTaken(resolved), now, zones.report, zones.weekStart);
   const nested = new Map<string, StructuredQuery>();
   for (const [id, node] of graph.questions) {
-    if (node.row.query.type === "structured") nested.set(id, relative(node.row.query));
+    if (node.resolved !== null) nested.set(id, prepared(node.resolved));
   }
 
   const limits = env.services.pipeline.limits;
@@ -1295,7 +1300,7 @@ async function prepare(context: RunContext): Promise<void> {
   if (window !== undefined)
     maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
 
-  let root: Query = bound.query.type === "structured" ? relative(bound.query) : bound.query;
+  let root: Query = graph.root.resolved === null ? bound.query : prepared(graph.root.resolved);
   // Over one data source a listing runs as it is; over several it is planned (`planCombined`).
   if (spec.listing && root.type === "structured" && !graph.combined) {
     root = listingQuery(root, spec.listing);
@@ -1363,10 +1368,9 @@ async function compileStatement(context: RunContext): Promise<void> {
   }
 
   const dialect = need(context.dialect, "load");
-  const columns = new Map<string, QuestionColumns>();
+  const columns = graphColumns(graph);
   const nested: Record<string, NestedQuestion> = {};
   for (const [id, node] of graph.questions) {
-    columns.set(id, { name: node.row.name, columns: node.columns });
     const query = prepared.questions.get(id);
     if (node.row.query.type === "native") {
       // Only SQL is embedded in SQL: a question in another of the engine's languages is not built on.
@@ -1566,8 +1570,13 @@ function compileWindow(
     viewEngine(dialect),
   );
   // The reading the window belongs to: its first window begins it. A reading gone on from was
-  // checked when it was opened (`openWindowReading`).
+  // checked when it was opened (`openWindowReading`), but for its columns: a profile made since may
+  // give a question another unit of time or other bins, whose groups do not go on from these.
   const now = services.clock.now().getTime();
+  const described = digestOf(columns);
+  if (context.reading !== null && (context.reading.columns ?? described) !== described) {
+    throw expired();
+  }
   context.reading ??= {
     id: newId(now),
     startedAt: now,
@@ -1579,7 +1588,7 @@ function compileWindow(
       resolvedRoot === null
         ? null
         : wholeTableEstimate(resolvedRoot, (table) => tableAccessOf(context, table)),
-    columns: resolvedRoot === null ? digestOf(columns) : null,
+    columns: described,
     policies: policiesDigest(prepared.policies),
   };
   const reading = context.reading;
@@ -3200,6 +3209,9 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
+  // Nor with a dashboard's filters, where the units and bins the question leaves to Novi follow them.
+  const resolved = context.graph?.root.resolved;
+  if (resolved && (context.bound?.filters.size ?? 0) > 0 && followsFilters(resolved)) return;
   const columns = withReservations(
     result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
     context.retiredNames ?? reservations(question.resultColumns),

@@ -162,7 +162,7 @@ function withOptional(
   return column;
 }
 
-/** The description of a grouping. */
+/** The description of a grouping; an automatic one's by the unit it takes. */
 export function describeBreakout(named: ResolvedNamed): QueryColumn {
   const column = underlyingColumn(named.expr);
   const { unit, binning } = unitAndBinning(named.expr);
@@ -171,7 +171,7 @@ export function describeBreakout(named: ResolvedNamed): QueryColumn {
   return withOptional(
     {
       name: named.name,
-      displayName: named.displayName ?? exprText(named.expr),
+      displayName: named.displayName ?? exprText(named.expr, { quote: true, taken: true }),
       baseType: named.expr.type,
       kind: "breakout",
       role: "dimension",

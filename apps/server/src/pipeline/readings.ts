@@ -70,7 +70,7 @@ export interface Reading {
   asOf: number | null;
   /** The engine's estimate of the answer's rows; null where it has none. */
   estimate: number | null;
-  /** For a query written in SQL: a digest of its columns as its first window took them. */
+  /** A digest of the answer's columns as its first window took them. */
   columns: string | null;
   /**
    * A digest of the row policies its first window applied, with the

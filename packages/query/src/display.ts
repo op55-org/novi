@@ -189,6 +189,11 @@ export interface TextOptions {
   quote?: boolean | undefined;
   /** The unit a time constant stands for, when compared with a truncated time. */
   unit?: TimeUnit | undefined;
+  /**
+   * An automatic grouping by the unit it takes ("Created at: Month"), as a
+   * result's column is named, not as it was asked ("Created at: Automatic").
+   */
+  taken?: boolean | undefined;
 }
 
 /** What stands for a blank at either end of a value shown, so one typed by accident is seen. */
@@ -253,8 +258,8 @@ function callText(call: ResolvedCall, options: TextOptions): string {
   // A call missing arguments it needs reads with blanks where they go.
   const { min } = arity(call.fn);
   while (args.length < min) args.push(PLACEHOLDER);
-  // A unit left to Novi reads as it was asked: what it comes to is the answer's to say.
-  const given = call.automatic ? { ...call.options, unit: AUTOMATIC_UNIT } : call.options;
+  const asked = call.automatic && !options.taken;
+  const given = asked ? { ...call.options, unit: AUTOMATIC_UNIT } : call.options;
   if (call.fn.format) return call.fn.format(args, given);
   return `${call.fn.displayName}(${args.join(", ")})`;
 }

@@ -8,6 +8,7 @@ import {
   exprText,
   fittingRange,
   fittingUnit,
+  followsFilters,
   type Held,
   type KnownTimes,
   knownRange,
@@ -16,6 +17,7 @@ import {
   type ResolveOptions,
   resolve,
   unitsTaken,
+  withBinsTaken,
   withUnitsTaken,
 } from "../src/index.ts";
 import { metadata, orders, ordersQuery, people, products, QUESTION, vendors } from "./fixtures.ts";
@@ -244,9 +246,14 @@ describe("an automatic grouping in a question", () => {
     const query = byAutomatic({ filters: [inMarch] });
     expect(querySchema.safeParse(query).success).toBe(true);
     const [column] = columnsOf(query, metadata);
-    expect(column).toMatchObject({ name: "at", baseType: "datetime", unit: "day" });
+    expect(column).toMatchObject({
+      name: "at",
+      displayName: "Created at: Day",
+      baseType: "datetime",
+      unit: "day",
+    });
     const [grouping] = resolve(query, metadata).stages[0]?.breakouts ?? [];
-    // Its words are what was asked; the question keeps them too.
+    // The question's own words are what was asked, and it is left as it is.
     expect(grouping && exprText(grouping.expr)).toBe("Created at: Automatic");
     expect(resolve(query, metadata).query).toBe(query);
   });
@@ -345,12 +352,7 @@ describe("an automatic grouping in a question", () => {
       { name: "at", expr: call("time-bucket", [col("created_at")], { unit: "day" }) },
     ]);
     expect(query.stages[0]?.breakouts).toEqual([{ name: "at", expr: auto() }]);
-    // Its column is then named for the unit it is in.
-    expect(columnsOf(run, metadata)[0]).toMatchObject({
-      name: "at",
-      displayName: "Created at: Day",
-      unit: "day",
-    });
+    expect(columnsOf(run, metadata)).toEqual(columnsOf(query, metadata));
     const plain = ordersQuery({ aggregations: [count] });
     expect(withUnitsTaken(resolve(plain, metadata))).toBe(plain);
   });
@@ -418,6 +420,18 @@ describe("a number of bins in a question", () => {
     });
   });
 
+  it("is written by the width it comes to for a run that cuts rows of no known range", () => {
+    const query = bins({}, "total");
+    const cut = withBinsTaken(resolve(query, metadata));
+    expect(cut.stages[0]?.breakouts?.[0]).toEqual({
+      name: "b",
+      expr: call("bin", [col("total")], { width: 50, origin: 0 }),
+    });
+    expect(binning(cut).binning).toEqual(binning(query).binning);
+    const plain = ordersQuery({ breakouts: [{ name: "at", expr: auto() }] });
+    expect(withBinsTaken(resolve(plain, metadata))).toBe(plain);
+  });
+
   it("says so where only a sample is known, and refuses where nothing is", () => {
     const sampled = metadataFrom([
       {
@@ -439,6 +453,22 @@ describe("a number of bins in a question", () => {
       codes: [["invalid-option", "error"]],
       binning: undefined,
     });
+  });
+});
+
+describe("a question whose columns follow its filters", () => {
+  it("is one that leaves a unit or the width of its bins to Novi", () => {
+    const follows = (breakout: Expr, custom: Stage["custom"] = []) =>
+      followsFilters(
+        resolve(ordersQuery({ custom, breakouts: [{ name: "b", expr: breakout }] }), metadata),
+      );
+    const tens = call("bin", [col("total")], { count: 10 });
+    expect(follows(auto())).toBe(true);
+    expect(follows(tens)).toBe(true);
+    expect(follows(custom("tens"), [{ name: "tens", expr: tens }])).toBe(true);
+    expect(follows(call("time-bucket", [col("created_at")], { unit: "day" }))).toBe(false);
+    expect(follows(call("bin", [col("total")], { width: 10 }))).toBe(false);
+    expect(follows(col("total"))).toBe(false);
   });
 });
 

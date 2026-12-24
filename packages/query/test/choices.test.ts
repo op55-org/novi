@@ -1,9 +1,8 @@
-import { call, col } from "@novi/core";
+import { call, col, lit } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   addAggregation,
   addBreakout,
-  defaultTimeUnit,
   type EditContext,
   groupingsFor,
   measureExpr,
@@ -12,11 +11,11 @@ import {
   resolve,
   resultSort,
   sortByColumns,
+  unitNow,
 } from "../src/index.ts";
 import { DATASOURCE, metadata, ordersQuery } from "./fixtures.ts";
 
 const context: EditContext = { metadata };
-const DAY = 24 * 60 * 60 * 1000;
 
 describe("measuresFor", () => {
   it("lists Count of rows, then the common summaries of one column, then the rest", () => {
@@ -66,13 +65,10 @@ describe("measuresFor", () => {
 });
 
 describe("groupingsFor", () => {
-  it("groups a time by units, preferring one that fits its range", () => {
-    const choices = groupingsFor({
-      ref: col("created_at"),
-      baseType: "datetime",
-      fingerprint: { min: 0, max: 3 * 365 * DAY },
-    });
+  it("groups a time by the unit that fits the period shown, or one a person names", () => {
+    const choices = groupingsFor({ ref: col("created_at"), baseType: "datetime" });
     expect(choices.map((choice) => choice.label)).toEqual([
+      "Automatic",
       "Hour",
       "Day",
       "Week",
@@ -80,9 +76,16 @@ describe("groupingsFor", () => {
       "Quarter",
       "Year",
     ]);
-    expect(choices.find((choice) => choice.preferred)?.expr).toEqual(
-      call("time-bucket", [col("created_at")], { unit: "month" }),
-    );
+    expect(choices.filter((choice) => choice.preferred).map((choice) => choice.expr)).toEqual([
+      call("time-bucket", [col("created_at")], { unit: "auto" }),
+    ]);
+    // A date has no hours to group by.
+    expect(
+      groupingsFor({ ref: col("signed_up"), baseType: "date" }).map((choice) => choice.label),
+    ).toEqual(["Automatic", "Day", "Week", "Month", "Quarter", "Year"]);
+    const query = addBreakout(ordersQuery(), 0, choices[0]!.expr, context).query;
+    expect(query.stages[0]?.breakouts?.[0]?.name).toBe("created_at_auto");
+    expect(resolve(query, metadata).diagnostics).toEqual([]);
   });
 
   it("groups a number by its values first, or in bins", () => {
@@ -108,15 +111,33 @@ describe("groupingsFor", () => {
       { kind: "value", label: "", expr: col("status"), preferred: true },
     ]);
   });
+});
 
-  it("picks a unit from the range, and a month without one", () => {
-    expect(defaultTimeUnit(null)).toBe("month");
-    expect(defaultTimeUnit({ min: 0, max: DAY })).toBe("hour");
-    expect(defaultTimeUnit({ min: 0, max: DAY }, true)).toBe("day");
-    expect(defaultTimeUnit({ min: 0, max: 30 * DAY })).toBe("day");
-    expect(defaultTimeUnit({ min: 0, max: 200 * DAY })).toBe("week");
-    expect(defaultTimeUnit({ min: 0, max: 20 * 365 * DAY })).toBe("quarter");
-    expect(defaultTimeUnit({ min: 0, max: 80 * 365 * DAY })).toBe("year");
+describe("unitNow", () => {
+  const automatic = call("time-bucket", [col("created_at")], { unit: "auto" });
+  const month = call("time-bucket", [col("created_at")], { unit: "month" });
+  const inMarch = call("time-range", [
+    col("created_at"),
+    lit("2026-03-01", "date"),
+    lit("2026-04-01", "date"),
+  ]);
+
+  it("says what an automatic grouping would take in the question as it stands", () => {
+    const march = ordersQuery({
+      filters: [inMarch],
+      breakouts: [{ name: "at", expr: month }],
+    });
+    // Added to the step's groupings, or in the place of one of them.
+    expect(unitNow(ordersQuery({ filters: [inMarch] }), { stage: 0 }, automatic, metadata)).toBe(
+      "day",
+    );
+    expect(unitNow(march, { stage: 0, index: 0 }, automatic, metadata)).toBe("day");
+    expect(unitNow(ordersQuery(), { stage: 0 }, automatic, metadata)).toBe("month");
+  });
+
+  it("has nothing to say of a unit a person named, or of a step there is not", () => {
+    expect(unitNow(ordersQuery(), { stage: 0 }, month, metadata)).toBeUndefined();
+    expect(unitNow(ordersQuery(), { stage: 3 }, automatic, metadata)).toBeUndefined();
   });
 });
 

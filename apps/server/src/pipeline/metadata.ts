@@ -1,5 +1,6 @@
 import type {
   MetadataProvider,
+  Query,
   QueryColumn,
   RelationInfo,
   StructuredQuery,
@@ -144,6 +145,8 @@ export interface QuestionColumns {
   datasourceId?: string | undefined;
   /** Whether it reads more than one data source. */
   combined?: boolean | undefined;
+  /** What it asks (`QuestionInfo.query`). */
+  query?: Query | undefined;
 }
 
 /**

@@ -577,7 +577,12 @@ function checkCase(seed: number): boolean {
   const shape = (of: ResolvedQuery) => ({
     problems: of.diagnostics.map(({ path, code }) => [path, code]),
     columns: of.stages.map((each) =>
-      each.outputs.map(({ name, column }) => [name, column.baseType, column.unit]),
+      each.outputs.map(({ name, column }) => [
+        name,
+        column.displayName,
+        column.baseType,
+        column.unit,
+      ]),
     ),
   });
   expect(shape(written), `seed ${seed}: withUnitsTaken`).toEqual(shape(resolved));

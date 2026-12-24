@@ -1,8 +1,11 @@
-import type { BaseType, Expr, Fingerprint, TimeUnit } from "@novi/core";
-import { call } from "@novi/core";
+import type { BaseType, Expr, MetadataProvider, StructuredQuery, TimeUnit } from "@novi/core";
+import { AUTOMATIC_UNIT, call } from "@novi/core";
+import { automaticUnit } from "./automatic.ts";
 import { builtinFunctions } from "./functions/index.ts";
-import { UNIT_WORDS } from "./functions/time.ts";
+import { unitWord } from "./functions/time.ts";
 import { functionsFor, type ListingOptions } from "./listing.ts";
+import { outputNames, uniqueName } from "./names.ts";
+import { type ResolveOptions, resolve } from "./resolve.ts";
 import { familyOf } from "./types.ts";
 
 /**
@@ -92,8 +95,6 @@ export interface GroupingColumn {
   baseType: BaseType;
   /** A key or a reference to one is grouped by its values only: its numbers name rows, they do not measure. */
   semanticType?: string | null | undefined;
-  /** The field's profile, when known: its range picks the default unit of time. */
-  fingerprint?: Pick<Fingerprint, "min" | "max"> | null | undefined;
 }
 
 const DATE_UNITS: readonly TimeUnit[] = ["day", "week", "month", "quarter", "year"];
@@ -101,11 +102,11 @@ const BIN_COUNTS = [10, 50, 100] as const;
 
 /**
  * The ways the builder offers to group by a column. A date or a time is
- * grouped by a unit of time (day, week, month, quarter, year; and hour for
- * a time), the one giving a chart-sized number of points over the field's
- * range preferred; a number by its values or in 10, 50, or 100 bins; a key
- * and any other column by its values. Units and bins are offered only
- * where the data source can compute them (`supports`).
+ * grouped by the unit that fits the period shown (`automatic.ts`),
+ * preferred, or by one a person names (day, week, month, quarter, year;
+ * and hour for a time); a number by its values or in 10, 50, or 100 bins;
+ * a key and any other column by its values. Units and bins are offered
+ * only where the data source can compute them (`supports`).
  */
 export function groupingsFor(
   column: GroupingColumn,
@@ -114,14 +115,12 @@ export function groupingsFor(
   const family = familyOf(column.baseType);
   const supported = (name: string) => !options.supports || options.supports.has(name);
   if (family === "temporal" && supported("time-bucket")) {
-    const units: TimeUnit[] =
-      column.baseType === "date" ? [...DATE_UNITS] : ["hour", ...DATE_UNITS];
-    const preferred = defaultTimeUnit(column.fingerprint, column.baseType === "date");
-    return units.map((unit) => ({
+    const hours: TimeUnit[] = column.baseType === "date" ? [] : ["hour"];
+    return [AUTOMATIC_UNIT, ...hours, ...DATE_UNITS].map((unit) => ({
       kind: "time",
-      label: UNIT_WORDS[unit].adjective,
+      label: unitWord(unit),
       expr: call("time-bucket", [column.ref], { unit }),
-      preferred: unit === preferred,
+      preferred: unit === AUTOMATIC_UNIT,
     }));
   }
   const key = column.semanticType === "key" || column.semanticType === "foreign-key";
@@ -139,25 +138,27 @@ export function groupingsFor(
   return [{ kind: "value", label: "", expr: column.ref, preferred: true }];
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /**
- * The unit of time that gives a chart-sized number of points (tens, not
- * thousands) over a field's range, from its profile; a month when the
- * range is not known.
+ * The unit an automatic grouping by `expr` takes in a step of the question
+ * as it stands: in the place of the grouping at `index`, or added to the
+ * step's. Undefined where `expr` is not one, or there is no such step.
  */
-export function defaultTimeUnit(
-  range: Pick<Fingerprint, "min" | "max"> | null | undefined,
-  datesOnly = false,
-): TimeUnit {
-  const min = range?.min;
-  const max = range?.max;
-  if (typeof min !== "number" || typeof max !== "number" || !(max >= min)) return "month";
-  const days = (max - min) / DAY_MS;
-  if (days <= 3 && !datesOnly) return "hour";
-  if (days <= 62) return "day";
-  if (days <= 366) return "week";
-  if (days <= 366 * 8) return "month";
-  if (days <= 366 * 30) return "quarter";
-  return "year";
+export function unitNow(
+  query: StructuredQuery,
+  at: { stage: number; index?: number | undefined },
+  expr: Expr,
+  metadata: MetadataProvider,
+  options?: ResolveOptions,
+): TimeUnit | undefined {
+  const step = query.stages[at.stage];
+  if (step === undefined) return undefined;
+  const breakouts = [...(step.breakouts ?? [])];
+  const index = at.index ?? breakouts.length;
+  const name = breakouts[index]?.name ?? uniqueName("automatic", outputNames(step));
+  breakouts[index] = { name, expr };
+  const stages = query.stages.map((stage, s) => (s === at.stage ? { ...step, breakouts } : stage));
+  const grouping = resolve({ ...query, stages }, metadata, options).stages[at.stage]?.breakouts[
+    index
+  ];
+  return grouping && automaticUnit(grouping.expr);
 }

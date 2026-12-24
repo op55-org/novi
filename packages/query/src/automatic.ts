@@ -186,48 +186,78 @@ export function automaticUnit(expr: ResolvedExpr): TimeUnit | undefined {
   return expr.kind === "call" && expr.automatic ? (expr.options.unit as TimeUnit) : undefined;
 }
 
+/**
+ * Whether a question leaves a unit of time or the width of its bins to
+ * Novi, so that what its columns are follows the period or the range its
+ * filters hold it to.
+ */
+export function followsFilters(resolved: ResolvedQuery): boolean {
+  const follows = (expr: ResolvedExpr): boolean =>
+    expr.kind === "custom"
+      ? follows(expr.definition)
+      : expr.kind === "call" &&
+        (expr.automatic === true || (expr.fn.name === "bin" && expr.options.count !== undefined));
+  return resolved.stages.some((stage) => stage.breakouts.some(({ expr }) => follows(expr)));
+}
+
 /** A grouping's place in a question. */
 export interface GroupingPlace {
   stage: number;
   index: number;
 }
 
-/** `expr`, an automatic grouping, with the unit it takes written in it. */
-export const withUnit = (expr: Expr, unit: TimeUnit): Expr =>
-  expr.type === "call" ? { ...expr, options: { ...expr.options, unit } } : expr;
-
 /** Whether a grouping of a query leaves its unit to Novi. */
 export const isAutomatic = (expr: Expr): boolean =>
   expr.type === "call" && expr.fn === "time-bucket" && expr.options?.unit === AUTOMATIC_UNIT;
 
-/**
- * The question with each automatic grouping given the unit it takes, by
- * `unitAt` where that says one: what a run compiles, so its statement, its
- * columns, and all that reads them hold units alone. The question itself
- * where it has no automatic grouping.
- */
-export function withUnitsTaken(
+/** A resolved question with its groupings changed as `change` says; itself where that changes none. */
+function withGroupings(
   resolved: ResolvedQuery,
-  unitAt: (place: GroupingPlace) => TimeUnit | undefined = () => undefined,
+  change: (expr: Expr, grouping: ResolvedExpr, place: GroupingPlace) => Expr,
 ): StructuredQuery {
   const { query } = resolved;
   let changed = false;
   const stages = query.stages.map((stage, s) => {
-    if (!stage.breakouts?.some((named) => isAutomatic(named.expr))) return stage;
-    changed = true;
-    return {
-      ...stage,
-      breakouts: stage.breakouts.map((named, index) => {
-        const grouping = resolved.stages[s]?.breakouts[index]?.expr;
-        const unit = grouping && (unitAt({ stage: s, index }) ?? automaticUnit(grouping));
-        return isAutomatic(named.expr) && unit
-          ? { ...named, expr: withUnit(named.expr, unit) }
-          : named;
-      }),
-    };
+    const breakouts = stage.breakouts?.map((named, index) => {
+      const grouping = resolved.stages[s]?.breakouts[index]?.expr;
+      const expr = grouping ? change(named.expr, grouping, { stage: s, index }) : named.expr;
+      if (expr === named.expr) return named;
+      changed = true;
+      return { ...named, expr };
+    });
+    return breakouts ? { ...stage, breakouts } : stage;
   });
   return changed ? { ...query, stages } : query;
 }
+
+/**
+ * The question with each automatic grouping given the unit it takes, by
+ * `unitAt` where that says one: what a run compiles, so its statement, its
+ * columns, and all that reads them hold units alone.
+ */
+export const withUnitsTaken = (
+  resolved: ResolvedQuery,
+  unitAt: (place: GroupingPlace) => TimeUnit | undefined = () => undefined,
+): StructuredQuery =>
+  withGroupings(resolved, (expr, grouping, place) => {
+    const unit = automaticUnit(grouping);
+    return unit !== undefined && expr.type === "call"
+      ? { ...expr, options: { ...expr.options, unit: unitAt(place) ?? unit } }
+      : expr;
+  });
+
+/**
+ * The question with each grouping in a number of bins given the width they
+ * come to: for a run that cuts them where the table's column is no longer
+ * at hand, over rows read from several data sources.
+ */
+export const withBinsTaken = (resolved: ResolvedQuery): StructuredQuery =>
+  withGroupings(resolved, (expr, grouping) => {
+    const binning = grouping.kind === "call" ? grouping.binning : undefined;
+    return binning && expr.type === "call"
+      ? { ...expr, options: { width: binning.width, origin: binning.origin } }
+      : expr;
+  });
 
 /**
  * The units an answer's columns say its automatic groupings took, by where
