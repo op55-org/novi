@@ -58,6 +58,7 @@ import { PHONE, useMediaQuery } from "../../app/media.ts";
 import { ConflictDialog } from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
+import { useFunctions } from "../../functions.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
@@ -238,6 +239,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const queryClient = useQueryClient();
   const toast = useToast();
   const registry = useVisualizationRegistry();
+  const functions = useFunctions();
   const phone = useMediaQuery(PHONE);
   const search = useSearch({ strict: false }) as DashboardSearch;
 
@@ -645,7 +647,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const addQuestion = async (item: Pick<Item, "id">, replacing?: string) => {
     let added: Awaited<ReturnType<typeof fetchCardQuestion>>;
     try {
-      added = await fetchCardQuestion(queryClient, item.id);
+      added = await fetchCardQuestion(queryClient, item.id, functions);
     } catch (error) {
       toast({
         title: t("Novi could not add that question"),
@@ -664,7 +666,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
    */
   const addQuestions = async (items: readonly Pick<Item, "id" | "name">[]) => {
     const read = await Promise.allSettled(
-      items.map((item) => fetchCardQuestion(queryClient, item.id)),
+      items.map((item) => fetchCardQuestion(queryClient, item.id, functions)),
     );
     const merge = `add-${newId()}`;
     let first: string | undefined;
@@ -746,7 +748,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         wiredCards.map(async (card) => {
           const entry =
             cardQuestions.byId.get(card.questionId) ??
-            (await fetchCardQuestion(queryClient, card.questionId).catch(() => undefined));
+            (await fetchCardQuestion(queryClient, card.questionId, functions).catch(() => undefined));
           return entry ? [{ entry, wiring: card.wiring }] : [];
         }),
       )
@@ -819,6 +821,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     const added = await withMetadata(
       queryClient,
       draftQuestion(owned, dashboard, returned.resultColumns),
+      functions,
     );
     const shown: ShownQuestion = {
       available: true,
@@ -1116,7 +1119,11 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     if (
       canExplore(entry) &&
       query.type === "structured" &&
-      canDrill(query, { clicked: values, metadata: entry.metadata.provider })
+      canDrill(query, {
+        clicked: values,
+        metadata: entry.metadata.provider,
+        options: { functions: entry.metadata.functions },
+      })
     )
       return true;
     const wiring = wiringOf(cardId);
@@ -1168,6 +1175,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       );
       if (applied.query.type === "structured" && applied.diagnostics.length === 0) {
         found = drills(applied.query, event.values, entry.metadata.provider, {
+          functions: entry.metadata.functions,
           timeZone: answered?.timeZone,
         });
       }

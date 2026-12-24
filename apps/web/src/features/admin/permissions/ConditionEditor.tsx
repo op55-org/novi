@@ -3,12 +3,14 @@ import {
   buildFilter,
   columnType,
   type FilterInput,
+  type FunctionRegistry,
   familyOf,
   type OperatorChoice,
   operatorsFor,
   readFilterExpr,
 } from "@novi/query";
 import { type FormEvent, type ReactNode, useId, useState } from "react";
+import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, DateField, Select, TextField } from "../../../ui/index.ts";
 import {
@@ -52,6 +54,7 @@ type Reading =
 export function readCondition(
   condition: Expr,
   relation: RelationInfo,
+  functions: FunctionRegistry,
 ): { column: string; reading: Reading } | undefined {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
@@ -65,7 +68,7 @@ export function readCondition(
   if (subject?.type !== "column") return undefined;
   const column = relation.columns.find((each) => each.name === subject.name);
   if (!column) return undefined;
-  const read = readFilterExpr(condition, columnType(column));
+  const read = readFilterExpr(condition, columnType(column), { functions });
   return read.kind === "operator"
     ? {
         column: subject.name,
@@ -119,7 +122,8 @@ export interface ConditionEditorProps {
 /** A column, then the comparison for it. */
 export function ConditionEditor(props: ConditionEditorProps) {
   const { relation, condition } = props;
-  const read = condition ? readCondition(condition, relation) : undefined;
+  const functions = useFunctions();
+  const read = condition ? readCondition(condition, relation, functions) : undefined;
   const [column, setColumn] = useState<string | null>(read?.column ?? null);
   if (condition && !read) {
     return (
@@ -163,7 +167,8 @@ function Comparison({
   const info = relation.columns.find((each) => each.name === column);
   const type = info ? columnType(info) : "unknown";
   const family = familyOf(type);
-  const operators = operatorsFor(type);
+  const functions = useFunctions();
+  const operators = operatorsFor(type, { functions });
   const comparesAttributes = family !== "temporal" && family !== "boolean";
   const [operator, setOperator] = useState(
     reading?.kind === "attribute"
@@ -188,7 +193,7 @@ function Comparison({
           args: [ref, { type: "attribute", name: attribute.trim() }],
         }
     : input
-      ? buildFilter({ ref, baseType: type }, operator, input)
+      ? buildFilter({ ref, baseType: type }, operator, input, { functions })
       : null;
   const error = built && "error" in built ? built.error : null;
   const submit = (event: FormEvent) => {

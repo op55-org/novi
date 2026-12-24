@@ -177,7 +177,10 @@ export function ResultArea({
     const { query: asked, timeZone: zone } = latestAnswer.current;
     if (!drill || !known || asked?.type !== "structured") return;
     // A bucket is filtered as the zone the answer was cut in reads it.
-    const found = drills(asked, event.values, known.provider, { timeZone: zone });
+    const found = drills(asked, event.values, known.provider, {
+      functions: known.functions,
+      timeZone: zone,
+    });
     const returnTo = menuReturn(event.cause);
     const opened: MenuState = { drills: found, anchor: event.anchor, returnTo };
     setMenu(opened);
@@ -193,7 +196,11 @@ export function ResultArea({
     return (
       asked !== undefined &&
       known !== undefined &&
-      canDrill(asked, { clicked: values, metadata: known.provider })
+      canDrill(asked, {
+        clicked: values,
+        metadata: known.provider,
+        options: { functions: known.functions },
+      })
     );
   }, []);
   const onRetry = useCallback(() => runner.retry(), [runner]);
@@ -219,7 +226,10 @@ export function ResultArea({
   // SQL says its own order, which the headers cannot change.
   const drawn = current || answered === undefined ? query : answered;
   const sorted = useMemo(
-    () => (drawn.type === "structured" && metadata ? resultSort(drawn, metadata.provider) : []),
+    () =>
+      drawn.type === "structured" && metadata
+        ? resultSort(drawn, metadata.provider, { functions: metadata.functions })
+        : [],
     [drawn, metadata],
   );
   const truncated = result?.truncated === true;
@@ -260,7 +270,10 @@ export function ResultArea({
             const known = latest.current.metadata;
             if (known) {
               latest.current.onEdit?.((edited) =>
-                sortByColumns(edited, next, { metadata: known.provider }),
+                sortByColumns(edited, next, {
+                  metadata: known.provider,
+                  functions: known.functions,
+                }),
               );
             }
           },
@@ -273,7 +286,9 @@ export function ResultArea({
     () =>
       query.type === "structured" &&
       metadata &&
-      sentence(query, metadata.provider).some((part) => part.kind === "filter") ? (
+      sentence(query, metadata.provider, { functions: metadata.functions }).some(
+        (part) => part.kind === "filter",
+      ) ? (
         <EmptyFilters
           query={query}
           metadata={metadata}
@@ -512,7 +527,8 @@ function EmptyFilters({
   /** The zone the answer was given in: the report's, where its days start. */
   timeZone: string | undefined;
 }) {
-  const filters = sentence(query, metadata.provider, { timeZone }).filter(
+  const { provider, functions } = metadata;
+  const filters = sentence(query, provider, { functions, timeZone }).filter(
     (part) => part.kind === "filter",
   );
   return (
@@ -531,7 +547,7 @@ function EmptyFilters({
                   type="button"
                   aria-label={t("Remove the filter {filter}", { filter: part.text })}
                   onClick={() =>
-                    onEdit((current) => removePart(current, ref, { metadata: metadata.provider }))
+                    onEdit((current) => removePart(current, ref, { metadata: provider, functions }))
                   }
                 >
                   <X aria-hidden />

@@ -43,7 +43,7 @@ export function draftColumns(
   metadata: QuestionMetadata | undefined,
 ): QueryColumn[] {
   return draft.query.type === "structured" && metadata
-    ? describeQuery(draft.query, metadata.provider)
+    ? describeQuery(draft.query, metadata.provider, { functions: metadata.functions })
     : [];
 }
 

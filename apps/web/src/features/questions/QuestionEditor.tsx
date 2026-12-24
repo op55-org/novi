@@ -423,7 +423,10 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const problems = useMemo(
     () =>
       structured && metadata
-        ? resolve(structured, metadata.provider, { supports: metadata.supports }).diagnostics
+        ? resolve(structured, metadata.provider, {
+            functions: metadata.functions,
+            supports: metadata.supports,
+          }).diagnostics
         : native && language
           ? templateTags(native.text, language.syntax).diagnostics
           : [],
@@ -487,7 +490,11 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
   const parts = useMemo(
     () =>
       structured && metadata
-        ? sentence(structured, metadata.provider, { supports: metadata.supports, timeZone })
+        ? sentence(structured, metadata.provider, {
+            functions: metadata.functions,
+            supports: metadata.supports,
+            timeZone,
+          })
         : [],
     [structured, metadata, timeZone],
   );

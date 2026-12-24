@@ -10,7 +10,7 @@ import {
   questionRoutes,
   type StructuredQuery,
 } from "@novi/core";
-import { requiredMetadata } from "@novi/query";
+import { type FunctionRegistry, requiredMetadata } from "@novi/query";
 import { type QueryClient, useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { apiQuery } from "../../api/index.ts";
@@ -120,22 +120,24 @@ export function useCardQuestions(
 /**
  * One question with its metadata, through the queries the page caches:
  * for a question about to be placed on the dashboard, which is not among
- * its cards yet. Rejects when the question cannot be had; `failed` says
+ * its cards yet; `functions` are the app's (`useFunctions`). Rejects when the question cannot be had; `failed` says
  * why its metadata could not be (it is then undefined, and nothing can be
  * read from it).
  */
 export async function fetchCardQuestion(
   queryClient: QueryClient,
   id: string,
+  functions: FunctionRegistry,
 ): Promise<CardQuestion & { failed?: unknown }> {
   const question = await queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id } }));
-  return withMetadata(queryClient, question);
+  return withMetadata(queryClient, question, functions);
 }
 
 /** A question with the metadata of its data source, read through the page's cache. */
 export async function withMetadata(
   queryClient: QueryClient,
   question: Question,
+  functions: FunctionRegistry,
 ): Promise<CardQuestion & { failed?: unknown }> {
   if (question.query.type !== "structured") return { question, metadata: undefined };
   const query = question.query;
@@ -156,7 +158,10 @@ export async function withMetadata(
     const plan = await readQuestionTables(queryClient, query, (id) => columns[id]);
     const listed = datasources.datasources;
     const datasource = listed.find((entry) => entry.id === question.datasourceId);
-    return { question, metadata: questionMetadata(datasource, plan.held, columns, listed) };
+    return {
+      question,
+      metadata: questionMetadata(datasource, plan.held, columns, listed, functions),
+    };
   } catch (failed) {
     return { question, metadata: undefined, failed };
   }

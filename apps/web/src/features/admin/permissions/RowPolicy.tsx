@@ -1,5 +1,6 @@
 import type { Expr, Field, RelationInfo } from "@novi/core";
-import { filterText, resolveTableExpression } from "@novi/query";
+import { type FunctionRegistry, filterText, resolveTableExpression } from "@novi/query";
+import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
 import { ConditionEditor, readAttributeCondition } from "./ConditionEditor.tsx";
@@ -25,7 +26,11 @@ export function policyOf(conditions: readonly Expr[]): Expr | undefined {
 }
 
 /** A condition in words: "Region is the person's region", "Status is Paid". */
-export function conditionText(condition: Expr, relation: RelationInfo): string {
+export function conditionText(
+  condition: Expr,
+  relation: RelationInfo,
+  functions: FunctionRegistry,
+): string {
   const attribute = readAttributeCondition(condition);
   if (attribute) {
     const name = attribute.column;
@@ -37,7 +42,7 @@ export function conditionText(condition: Expr, relation: RelationInfo): string {
           attribute: attribute.name,
         });
   }
-  return filterText(resolveTableExpression(condition, relation).expr);
+  return filterText(resolveTableExpression(condition, relation, { functions }).expr);
 }
 
 export interface RowPolicyProps {
@@ -61,6 +66,7 @@ export function RowPolicy({
   attributes,
   onChange,
 }: RowPolicyProps) {
+  const functions = useFunctions();
   const conditions = conditionsOf(policy);
   const replace = (index: number, next: Expr | null) => {
     const list = [...conditions];
@@ -93,7 +99,7 @@ export function RowPolicy({
     <p className="perm-policy">
       <span>{t("only rows where")}</span>{" "}
       {conditions.map((condition, index) => {
-        const text = conditionText(condition, relation);
+        const text = conditionText(condition, relation, functions);
         return (
           <span key={`${index}:${text}`}>
             {index > 0 ? <span> {t("and")} </span> : null}

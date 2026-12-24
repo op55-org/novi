@@ -11,7 +11,11 @@ import {
   visitorRoutes,
 } from "@novi/core";
 import { parameterFilter } from "@novi/query";
-import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
+import {
+  builtinVisualizations,
+  createVisualizationRegistry,
+  type VisualizationRegistry,
+} from "@novi/viz";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { type ApiClient, createApiClient } from "../../api/client.ts";
@@ -34,7 +38,14 @@ import { Visualization } from "../visualization/Visualization.tsx";
 type Question = Extract<PublicPage["cards"][number], { kind: "question" }>;
 
 /** One isolated client per fragment. The token is never in a URL, a query key or persistent storage. */
-export function PublicView({ token }: { token: string }) {
+export function PublicView({
+  token,
+  visualizations,
+}: {
+  token: string;
+  /** The visualizations its cards are drawn with; the built-in ones when absent. */
+  visualizations?: VisualizationRegistry | undefined;
+}) {
   const [closed, setClosed] = useState(false);
   const [reading, setReading] = useState({ number: 0, automatic: false, blocked: false });
   const reload = () =>
@@ -52,7 +63,9 @@ export function PublicView({ token }: { token: string }) {
         },
       }),
   );
-  const [registry] = useState(() => createVisualizationRegistry(builtinVisualizations()));
+  const [registry] = useState(
+    () => visualizations ?? createVisualizationRegistry(builtinVisualizations()),
+  );
   const [api] = useState(() => {
     const visitor = createApiClient({
       fetch: async (url, init) => {

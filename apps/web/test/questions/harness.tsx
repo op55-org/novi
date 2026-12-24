@@ -18,6 +18,7 @@ import type {
 } from "@novi/core";
 import { idSchema, NoviError, querySchema, questionRoutes, viewSortSchema } from "@novi/core";
 import {
+  builtinFunctions,
   compareVersions,
   extraStatement,
   hasErrors,
@@ -169,6 +170,8 @@ export class FakeQuestionApi {
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
   datasource: DatasourceSummary = datasource;
+  /** The functions this server's questions may call. */
+  functions = builtinFunctions();
   /** Other data sources the person may use, each with its tables; none of their questions. */
   others: { source: DatasourceSummary; tables: TableMetadata[] }[] = [];
   collections: CollectionNode[] = [
@@ -551,7 +554,10 @@ export class FakeQuestionApi {
           : "You do not have access to the data this reads. Ask an administrator for access.",
       );
     }
-    const diagnostics = resolve(query, known.provider, { supports: known.supports }).diagnostics;
+    const diagnostics = resolve(query, known.provider, {
+      functions: this.functions,
+      supports: known.supports,
+    }).diagnostics;
     if (hasErrors(diagnostics)) {
       return refuse(
         400,
@@ -1137,6 +1143,7 @@ export function openQuestion(
     }),
     retry: false,
     visualizations: registry,
+    functions: api.functions,
   });
   onTestFinished(() => app.close());
   const view = render(<NoviApp app={app} />);

@@ -13,7 +13,14 @@ import {
   type TableMetadata,
   toRelationInfo,
 } from "@novi/core";
-import { type EditContext, requiredMetadata, type SourceTableRef, tablesToRead } from "@novi/query";
+import {
+  builtinFunctions,
+  type EditContext,
+  type FunctionRegistry,
+  requiredMetadata,
+  type SourceTableRef,
+  tablesToRead,
+} from "@novi/query";
 import { type QueryClient, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import {
@@ -27,6 +34,7 @@ import {
   tableKey,
   useTables,
 } from "../../api/index.ts";
+import { useFunctions } from "../../functions.tsx";
 
 /**
  * What the query library needs to know about a question's data, from the
@@ -46,6 +54,8 @@ export interface QuestionMetadata {
   ): Field | undefined;
   /** A table of the question's data source. */
   table(ref: { schema: string | null; table: string }): TableMetadata | undefined;
+  /** The functions questions may call: what every call of the query library about it is given. */
+  functions: FunctionRegistry;
   /**
    * The functions the data source's engine can run, as its description
    * says; undefined when it does not say. What the builder offers and
@@ -93,14 +103,16 @@ function otherSources(
 /**
  * Builds the page's metadata from the API's answers: `tables` of the
  * question's data source and of others (each says its own), the saved
- * questions it reads (each saying its data source), and `listed`, the data
- * sources the person may use, which name the others.
+ * questions it reads (each saying its data source), `listed`, the data
+ * sources the person may use, which name the others, and the functions the
+ * app knows (`useFunctions`).
  */
 export function questionMetadata(
   datasource: DatasourceSummary | undefined,
   tables: readonly TableMetadata[],
   questions: Readonly<Record<string, QuestionInfo>>,
   listed: readonly { id: string; name: string }[] = [],
+  functions: FunctionRegistry = builtinFunctions(),
 ): QuestionMetadata {
   const own = datasource?.id;
   // Without its data source, every table is taken for the question's own, as it reads them.
@@ -134,6 +146,7 @@ export function questionMetadata(
     datasource,
     tables,
     table,
+    functions,
     supports: datasource?.functions ? new Set(datasource.functions) : undefined,
     field: (origin) => {
       // A field names its data source only where it is not the question's own.
@@ -427,6 +440,7 @@ export function useMetadataReadings(
   queries: ReadonlyMap<string, Query>,
 ): ReadonlyMap<string, MetadataReading> {
   const client = useQueryClient();
+  const functions = useFunctions();
   const datasources = useDatasources();
   const dependencies = new Map([...queries].map(([key, query]) => [key, inputsOf(client, query)]));
   const ids = [...new Set([...dependencies.values()].flat())].sort();
@@ -510,10 +524,10 @@ export function useMetadataReadings(
       )
         continue;
       const datasource = listed.find((source) => source.id === queries.get(key)?.datasourceId);
-      result.set(key, questionMetadata(datasource, plan.held, sources, listed));
+      result.set(key, questionMetadata(datasource, plan.held, sources, listed, functions));
     }
     return result;
-  }, [queries, sources, entriesKey, datasources.data, datasources.isError]);
+  }, [queries, sources, entriesKey, datasources.data, datasources.isError, functions]);
 
   const readings = new Map<string, MetadataReading>();
   for (const key of queries.keys()) {

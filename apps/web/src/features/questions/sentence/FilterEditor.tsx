@@ -47,8 +47,8 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
     [env.query, stage, env.metadata, env.context],
   );
   const reading = useMemo(
-    () => (at ? readFilter(env.query, at, env.metadata.provider) : undefined),
-    [at, env.query, env.metadata],
+    () => (at ? readFilter(env.query, at, env.metadata.provider, env.context) : undefined),
+    [at, env.query, env.metadata, env.context],
   );
   const readColumn =
     reading?.kind === "operator"
@@ -77,7 +77,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
     const choices = columnChoices(groups, {
       include: (entry) =>
         entry.ref.type !== "output" &&
-        operatorsFor(entry.baseType, { supports: env.metadata.supports }).length > 0,
+        operatorsFor(entry.baseType, env.context).length > 0,
     });
     return (
       <ChoiceList
@@ -96,11 +96,10 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   // show (matching case, say) stays as it was.
   const editing = readColumn === column && reading?.kind === "operator";
   const original = editing && at ? (partAt(env.query, at) as Expr | undefined) : undefined;
-  const listing = { supports: env.metadata.supports };
   const build: ColumnFilterProps["build"] = (target, operator, input) =>
     original
-      ? editFilter(original, target, operator, input, listing)
-      : buildFilter(target, operator, input, listing);
+      ? editFilter(original, target, operator, input, env.context)
+      : buildFilter(target, operator, input, env.context);
 
   return (
     <>
@@ -136,9 +135,7 @@ function ColumnFilter(props: ColumnFilterProps) {
   return (
     <OperatorForm
       {...props}
-      operators={featuredFirst(
-        operatorsFor(props.column.baseType, { supports: env.metadata.supports }),
-      )}
+      operators={featuredFirst(operatorsFor(props.column.baseType, env.context))}
     />
   );
 }
@@ -352,7 +349,7 @@ function BooleanFilter(props: ColumnFilterProps) {
       !(props.reading.operator === "=" && props.reading.input.editor === "one"),
   );
   const ref = props.column.ref.type === "output" ? null : props.column.ref;
-  const operators = operatorsFor(props.column.baseType, { supports: env.metadata.supports });
+  const operators = operatorsFor(props.column.baseType, env.context);
   if (more || !ref || !operators.some((choice) => choice.fn === "=")) {
     return <OperatorForm {...props} operators={operators} />;
   }
@@ -414,7 +411,7 @@ function TimeFilter(props: ColumnFilterProps) {
   const { column, reading, onApply, applyLabel, build } = props;
   const env = useSentenceEnvironment();
   const ref = column.ref.type === "output" ? null : column.ref;
-  const operators = operatorsFor(column.baseType, { supports: env.metadata.supports });
+  const operators = operatorsFor(column.baseType, env.context);
   const relative = operators.find((choice) => choice.editor === "relative");
   const between = operators.find((choice) => choice.fn === "between");
   const atLeast = operators.find((choice) => choice.fn === ">=");

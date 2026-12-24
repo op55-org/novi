@@ -83,7 +83,8 @@ export function targetsFor(
   }
   if (!metadata) return [];
   const steps = query.stages.length;
-  return filterTargets(query, metadata.provider, type).map((entry) => ({
+  const { provider, functions } = metadata;
+  return filterTargets(query, provider, type, { functions }).map((entry) => ({
     target: { type: "column", stage: entry.stage, column: entry.column },
     label:
       steps > 1 && entry.stage > 0

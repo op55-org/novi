@@ -148,7 +148,12 @@ export function QuestionSentence({
   problemId,
 }: QuestionSentenceProps) {
   const parts = useMemo(
-    () => sentence(query, metadata.provider, { supports: metadata.supports, timeZone }),
+    () =>
+      sentence(query, metadata.provider, {
+        functions: metadata.functions,
+        supports: metadata.supports,
+        timeZone,
+      }),
     [query, metadata, timeZone],
   );
   const root = useRef<HTMLDivElement>(null);
@@ -166,6 +171,7 @@ export function QuestionSentence({
     const context: EditContext = {
       metadata: metadata.provider,
       buildableOnly: true,
+      functions: metadata.functions,
       supports: metadata.supports,
     };
     const questions = (given: EditContext) => (id: string) => given.metadata.question(id);
