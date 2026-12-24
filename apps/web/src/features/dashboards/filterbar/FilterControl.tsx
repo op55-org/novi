@@ -5,7 +5,7 @@ import {
   type ParameterValue,
   type DateRange as RangeValue,
 } from "@novi/core";
-import { hasValue } from "@novi/query";
+import { filterOptions, hasValue } from "@novi/query";
 import { type FormEvent, useId, useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import { Button, DateField, TextField } from "../../../ui/index.ts";
@@ -50,7 +50,7 @@ export function FilterControl(props: FilterControlProps) {
     case "date":
       return <DayControl {...props} />;
     case "number":
-      return (props.parameter.operator ?? "equals") === "equals" ? (
+      return filterOptions(props.parameter).list ? (
         <ListControl {...props} />
       ) : (
         <NumberControl {...props} />
@@ -96,8 +96,7 @@ function ListControl({
   applyLabel = t("Apply"),
 }: FilterControlProps) {
   const [chosen, setChosen] = useState<ChosenValue[]>(listOf(value));
-  const operator = parameter.operator ?? "equals";
-  const listed = operator === "equals" || operator === "not-equals";
+  const listed = filterOptions(parameter).list;
   const numeric = parameter.type === "number";
   const submit = (event: FormEvent) => {
     event.preventDefault();

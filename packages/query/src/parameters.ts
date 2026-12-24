@@ -12,8 +12,9 @@ import type {
   ParameterValues,
   Query,
   StructuredQuery,
+  TemplateTag,
 } from "@novi/core";
-import { call, dateRangeSchema, parameterOperator, typeFamily } from "@novi/core";
+import { call, dateRangeSchema, NoviError, parameterOperator, typeFamily } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
 import { buildFilter } from "./filters.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
@@ -96,6 +97,33 @@ export interface ParameterWiring {
   target: ParameterTarget;
 }
 
+/** SQL value tags only receive a value. A field filter also supplies the comparison. */
+export function tagFits(parameter: ParameterSpec, tag: TemplateTag): boolean {
+  if (parameter.type !== tag.type) return false;
+  if (tag.kind !== "field-filter") return true;
+  const comparison = (p: ParameterSpec) =>
+    p.type === "date-range" && p.operator === "equals" ? "between" : parameterOperator(p);
+  return comparison(parameter) === comparison(tag);
+}
+
+/** Which settings the filter's comparison can offer. Text can also take several typed patterns. */
+export function filterOptions(parameter: ParameterSpec) {
+  const operator = parameterOperator(parameter);
+  const list =
+    (parameter.type === "text" && (operator === "equals" || operator === "not-equals")) ||
+    (parameter.type === "number" && operator === "equals");
+  return { list, several: list || parameter.type === "text" };
+}
+
+/** Leave out settings that do not apply to the control shown to the reader. */
+export function controlParameter(parameter: Parameter): Parameter {
+  const { list, several } = filterOptions(parameter);
+  const result = { ...parameter };
+  if (!list) delete result.values;
+  if (!several) delete result.multiple;
+  return result;
+}
+
 export interface AppliedParameters {
   query: Query;
   /**
@@ -160,12 +188,19 @@ export function applyParameters(
         );
         continue;
       }
-      if (!query.tags.some((tag) => tag.name === target.name)) {
+      const tag = query.tags.find((tag) => tag.name === target.name);
+      if (!tag) {
         diagnostics.push(
           problem(
             path,
             `${parameter.name} is wired to the variable {{${target.name}}}, which the question does not have.`,
           ),
+        );
+        continue;
+      }
+      if (!tagFits(parameter, tag)) {
+        diagnostics.push(
+          problem(path, `Match the type and comparison of ${parameter.name} to {{${tag.name}}}.`),
         );
         continue;
       }
@@ -214,6 +249,31 @@ export function hasValue(value: ParameterValue | undefined): boolean {
   if (typeof value === "string") return value.trim() !== "";
   if (Array.isArray(value)) return value.length > 0;
   return true;
+}
+
+/** A SQL review needs exactly the requested variables, by question. Missing
+ * values ask for input before a stale set of keys can be accepted. */
+export function reviewValuesError(
+  reviewInputs: { id: string; name: string; parameters: Parameter[] }[],
+  values: Record<string, ParameterValues> | undefined,
+) {
+  const needed = new Map(reviewInputs.map(({ id, parameters }) => [id, parameters]));
+  for (const [id, parameters] of needed) {
+    const supplied = values?.[id];
+    if (
+      !supplied ||
+      parameters.some((p) => !Object.hasOwn(supplied, p.id) || !hasValue(supplied[p.id]))
+    )
+      return new NoviError("invalid-request", "Choose values to review the SQL.", {
+        details: { reviewInputs },
+      });
+  }
+  for (const [id, supplied] of Object.entries(values ?? {})) {
+    const parameters = needed.get(id);
+    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
+      return new NoviError("conflict", "The variables changed. Review the page again.");
+  }
+  return null;
 }
 
 /** What a parameter needs to make a filter. */

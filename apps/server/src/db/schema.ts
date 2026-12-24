@@ -1595,6 +1595,8 @@ const uploadPlan = z.strictObject({
   version: z.literal(1),
   choices: fileChoicesSchema,
   reading: fileReadingSchema.optional(),
+  /** Destination order when the file's own positions differ. */
+  columnOrder: z.array(z.string().max(255)).min(1).max(2000).optional(),
   rowsRead: z.int().nonnegative().optional(),
   token: z.uuid().optional(),
   groups: z.array(z.string()).optional(),

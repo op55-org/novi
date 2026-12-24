@@ -6,6 +6,8 @@ import type {
   ParameterTarget,
   Query,
 } from "@novi/core";
+import { exprText, humanize } from "./display.ts";
+import { filterOptions } from "./parameters.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 import { lex } from "./template.ts";
 
@@ -38,10 +40,10 @@ function trace(question?: Question) {
     if (expr.kind === "custom") return fields(query, stage, expr.definition);
     if (expr.kind === "call") {
       const unique = new Map<string, InputField>();
-      const values = expr.fn.valueArguments;
-      const returned = values === "all" ? "all" : values?.(expr);
+      const values = expr.fn.valueArguments ?? "all";
+      const returned = typeof values === "function" ? new Set(values(expr)) : values;
       for (const [index, arg] of expr.args.entries()) {
-        const pass = returned === "all" || !!returned?.includes(index);
+        const pass = returned === "all" || (returned !== "none" && returned.has(index));
         for (const field of fields(query, stage, arg)) collect(unique, field, pass);
       }
       return [...unique.values()];
@@ -135,6 +137,12 @@ export function rowFields(query: ResolvedQuery, question?: Question) {
   return [...used.values()];
 }
 
+function targetValue(stage?: ResolvedStage) {
+  const filter = stage?.filters.at(-1);
+  // The artificial not-null test is not part of the listed value.
+  return filter?.kind === "call" && filter.fn.name === "not-null" ? filter.args[0] : undefined;
+}
+
 /** Trace the one target added by withFilterTargets, including a column
  * the question does not select and a calculation made before grouping. */
 export function choiceFields(
@@ -143,20 +151,55 @@ export function choiceFields(
   question?: Question,
 ) {
   const stage = query.stages[target.stage];
-  const filter = stage?.filters.at(-1);
-  // The artificial not-null test is not part of the listed value.
-  const value =
-    filter?.kind === "call" && filter.fn.name === "not-null" ? filter.args[0] : undefined;
+  const value = targetValue(stage);
   return stage && value ? trace(question)(query, stage, value) : [];
+}
+
+const segment = (name: string) => (/[."→·]|^\s|\s$/u.test(name) ? JSON.stringify(name) : name);
+
+/** A readable field path that preserves the boundaries of its names. */
+export function fieldPath({
+  schema,
+  table,
+  column,
+}: Pick<InputField, "schema" | "table" | "column">) {
+  return [...(schema === null ? [] : [schema]), table, column].map(segment).join(".");
+}
+
+/** Where a single wire lands. Only direct fields can be identified by their
+ * physical path alone. Keep the role of a join, a saved output or a calculation. */
+export function filterDestination(target: ParameterTarget, query?: ResolvedQuery | null) {
+  if (target.type === "tag") return { label: `{{${target.name}}}`, direct: true };
+  const stage = query?.stages[target.stage];
+  const value = targetValue(stage);
+  const step = (query?.stages.length ?? 1) > 1 ? `Step ${target.stage + 1} · ` : "";
+  const ref = target.column;
+  if (value?.kind === "custom")
+    return { label: `${step}${exprText(value)} (${exprText(value.definition)})`, direct: false };
+  if (!stage || value?.kind !== "column")
+    return { label: step + humanize(ref.name), direct: false };
+  const { from, displayName, name } = value.column;
+  const relation =
+    from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
+  const path: string[] = [];
+  if (from.kind === "via") path.push(`via ${from.path.map(segment).join(" → ")}`);
+  else {
+    if (from.kind === "join") path.push(segment(from.alias));
+    if (relation?.type === "question") path.push(segment(relation.name));
+  }
+  const sameLabel = stage.inputColumns.some(
+    (c) => c.name !== name && c.displayName === displayName,
+  );
+  path.push(sameLabel ? `${displayName} (${segment(name)})` : displayName);
+  return {
+    label: step + path.join(" → "),
+    direct: !step && path.length === 1 && relation?.type === "table",
+  };
 }
 
 /** Only target-backed controls that list values request a field from the source. */
 export function listsTargets(parameter: Parameter) {
-  return (
-    parameter.values?.source === "targets" &&
-    parameter.type !== "date" &&
-    parameter.type !== "date-range"
-  );
+  return parameter.values?.source === "targets" && filterOptions(parameter).list;
 }
 
 /** A list reads one stage of a builder, or the field bound to a SQL filter.

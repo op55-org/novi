@@ -9,7 +9,7 @@ import type {
   Tab,
 } from "@novi/core";
 import { newId } from "@novi/core";
-import { sameExpr } from "@novi/query";
+import { controlParameter, sameExpr } from "@novi/query";
 import { type DashboardDraft, type DraftCard, draftOf, sameDraft } from "./document.ts";
 import {
   type Box,
@@ -639,7 +639,7 @@ function cleanOverrides(overrides: CardOverrides): CardOverrides {
 
 /** A parameter without settings given as nothing. */
 function cleanParameter(parameter: Parameter): Parameter {
-  const next: Parameter = { ...parameter };
+  const next = controlParameter(parameter);
   if (next.default === undefined || next.default === null) delete next.default;
   if (!next.multiple) delete next.multiple;
   if (!next.required) delete next.required;

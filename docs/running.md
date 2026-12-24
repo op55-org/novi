@@ -1089,8 +1089,9 @@ build questions separately on **Uploaded files**. See
 [how a file becomes a table](architecture.md#uploaded-files).
 
 Check who can see the rows before replacing or appending. Anyone with
-a listed public link may see new rows. Check the names before replacing
-a file. Approval follows the name.
+a listed public link may see results from the file. Check the names before replacing
+a file. Approval follows the name. Reordering the file alone keeps the
+table's column order, including for SQL that reads columns by position.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches
@@ -1098,17 +1099,20 @@ a file. Approval follows the name.
   use them under a different name, and a filter can offer them as choices
   even on a page that shows only IDs. If the question still needs
   another missing column, the values can appear when it returns.
-- A minimum, maximum, branch or fallback can show a field’s values.
+- A calculation can reveal part or all of a field. A sum over one row
+  can show the original number. A text change can keep a name readable.
   A count, condition, match or sort can use a field without showing it.
   For example, counting trips by city can show the city and use the
   trip number only for the count.
 - Check possible SQL uses too. A file preview can only promise privacy
   when no approved output or filter can show those values.
-- Removing columns can leave a link with fewer columns or prevent a
-  question from answering at all. Check the affected questions and
+- Removing an input can stop a question even if that field never appeared
+  in its output. For example, a count of cities needs the city column.
+  A link can also lose columns from its results. Check the affected questions and
   filters before removing a table, too.
 
-Link managers see address references and output names. Other senders
+Link managers can expand calculations and renamed outputs for each
+address. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 
@@ -1119,7 +1123,8 @@ the file, its audience is a possibility. Any column change can stop SQL
 from answering. Even an added column can make a name ambiguous in a
 join, change one side of a union, or repeat an approved name when
 `SELECT *` expands alongside an alias. File previews flag matching and
-removed names without running SQL. Use **Show all** to check the names you
+removed names without running SQL. A list shows up to six names or a
+count. Use **Show all** to check the names you
 can see. For long lists, use **Next** and **Previous** to read 20 at a
 time. Check the SQL in **Share**. If a reader changes, preview the file
 again before confirming.
@@ -1878,10 +1883,11 @@ and messages.
    Open **What this link shows** to check every destination, column and
    question, including the SQL and questions used as sources. Check this
    even when taking over a link without changes. Check each filter’s kind,
-   comparison, defaults and affected cards. Check whether a value is
+   comparison, defaults and where it applies on each card. A SQL field
+   filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
-   fields that supply them. Matching field names include the source and,
-   if needed, the card. For SQL, check the text and each variable’s field, type,
+   fields that supply them. Look for the calculation or join path beside a
+   field and the source or card when names match. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change

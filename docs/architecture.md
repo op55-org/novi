@@ -330,9 +330,13 @@ until an administrator reviews and publishes each one again.
   destinations, output names, queries, sources and visitor controls.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
-  affected cards and either the fixed choices or the fields that supply
-  them. Keep distinct fields by source, schema, table and column. Qualify
-  matching paths with the data source and, if needed, the card title.
+  and each card with the column, step, join path, saved output or SQL
+  variable it filters. Number cards with matching titles by position.
+  Show fixed choices or their sources separately. Keep distinct fields by
+  source, schema, table, column and role. Quote dotted path segments and
+  identify calculated lists by their expression. Name a field as a source
+  of choices only if the expression can return its values. Qualify matching
+  paths with the data source and, if needed, the card.
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
@@ -342,8 +346,9 @@ until an administrator reviews and publishes each one again.
   the transaction. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
   filters. Show the administrator every review value, including each item
-  of a multiple selection, and bind them into the seal. They are neither
-  saved nor used as visitor defaults.
+  of a multiple selection, and bind them into the seal. Check the exact
+  keys by question and require each value. An empty list cannot satisfy a
+  required input. Review values are neither saved nor used as visitor defaults.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
@@ -1255,7 +1260,14 @@ does not fit is an error the person sees, never an empty result. A parameter is 
 each card by a *target*: a column in the input scope of one stage of a
 structured query (it becomes a filter in that stage, so a date filter on a
 question grouped by month goes where the date still exists), or a template
-tag of a native one.
+tag of a native one. A SQL field filter must agree with the dashboard
+on the comparison as well as the type. The editor marks a mismatch and
+keeps the wire so changing the comparison back restores the selection.
+A value tag only takes the value.
+The widget, settings and review use the same rule for lists and multiple
+selection. Number comparisons other than equality take typed bounds.
+Text patterns can take several typed values without listing field values.
+Range boundaries in a repeated local hour include the UTC offset.
 
 Values are sent by parameter id:
 
@@ -2562,15 +2574,20 @@ rows keeps the schema.
   answer, including an empty projection, questions that lose outputs,
   and filters that stop applying. Trace each approved output's expression
   through joins, stages and saved questions to the fields it reads.
-  A function declares which arguments can supply its result unchanged.
-  A minimum, maximum, branch or fallback can return an input value.
+  Treat each argument as a possible source of visible values, even
+  through arithmetic or text changes, unless the function rules it out.
+  Literal conditions and fallbacks can rule out a branch. Keep its
+  dependencies when checking whether the question still works.
   Counts, conditions, matches, sorting and filtering use inputs without
   exposing those fields as outputs. Keep those uses distinct even when
   a calculation is the source of a filter's choices.
   Trace a filter's choices through the same target as the visitor's list,
   even when the field does not appear in the answer. A fixed list reads
-  no field. Link managers see references, output names and losses per
-  address. Other senders see counts and the file's own column names.
+  no field. Separate missing inputs from lost outputs and the audience
+  of linked results from the audience of rows. Link managers see references
+  and losses per address. For a calculation or a renamed output, show
+  the whole mapping, including a matching name on a self-join.
+  Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names
   separately from the summary. Confirmation covers every page.
@@ -2598,10 +2615,10 @@ rows keeps the schema.
   access intact. Field settings and keys are named when they lose the
   fields they refer to, and a key when the column at either end stays
   and holds another kind of value. A sender sees names only for uses
-  they may read and a count for the rest. The screen names six of each
-  kind and counts the others until "Show all" is chosen, so a table that
-  hundreds of questions use still shows its decision without scrolling;
-  what is confirmed is every use the server named.
+  they may read and a count for the rest. Each summary list shows up to
+  six names or a count. Reader lists always start with a count. "Show all"
+  includes the names available to the sender, twenty per page. Confirmation
+  covers every use the server named.
 - Publication changes no saved query or dashboard wiring. Their revision
   histories record edits to those documents and have no entry for a file
   replacement.
@@ -2616,11 +2633,15 @@ holds the collection tree lock against concurrent content edits, even
 for a replacement that only adds columns. A failed upload keeps its
 decision with the revisions of the content, sources, access rules, people
 and addresses it depended on. A status request checks current management
-access and compares those revisions and the UTC day. It resolves the
-impact again only on a change, then stores that reading for other servers.
+access and compares the decision version, those revisions and the UTC day.
+It resolves the impact again only on a change, then stores that reading
+for other servers.
 Appends require matching names and types in any order, including the number
 of decimal places. A mismatch prevents adding rows and leaves the schema
-alone. Renaming keeps the physical identity for saved questions. Reusing
+alone. A replacement with the same named columns and types keeps the
+table's order. The confirmed file retains that order separately from its
+input positions. Every rebuild reads each file into those columns by name.
+Renaming keeps the physical identity for saved questions. Reusing
 a removed table's display name gives a different table neither its grants
 nor its questions.
 
