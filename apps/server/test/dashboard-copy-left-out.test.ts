@@ -18,12 +18,12 @@ import {
   runRoutes,
   searchRoutes,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, notExists } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { auditEvents, dashboardCards, questions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
-import { addOwnedQuestion } from "./support/dashboards.ts";
-import { runEvents } from "./support/sample-world.ts";
+import { addOwnedQuestion, documentOf } from "./support/dashboards.ts";
+import { runError, runEvents } from "./support/sample-world.ts";
 import { changePerson, makeGroup, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -324,6 +324,87 @@ describe("a copy holds what its copier may see", () => {
       .from(questions)
       .where(eq(questions.createdBy, rita));
     expect([...new Set(theirs.map((row) => row.name))]).toEqual(["Orders here"]);
+  });
+
+  it("misses no question of the dashboard: one that no card shows is in the trash", async () => {
+    const { admin, server } = world;
+    const db = server.services.db;
+    const made = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Pay, narrowed", collectionId: original.collectionId },
+    });
+    const base = await addOwnedQuestion(admin, made.id, {
+      name: "Every salary",
+      query: world.table("salaries"),
+    });
+    const { id: built, dashboard } = await addOwnedQuestion(admin, made.id, {
+      name: "The high ones",
+      query: {
+        ...world.table("salaries"),
+        source: { type: "question", questionId: base.id },
+        stages: [{ filters: [call(">", [col("amount"), lit(60_000)])] }],
+      },
+    });
+    const document = documentOf(dashboard);
+    const cards = document.cards.filter((card) => card.id !== base.cardId);
+
+    // Kept with no card to show it, it is refused; taken off with its card, it goes to the trash.
+    const refused = await admin.fails(
+      dashboardRoutes.save,
+      { params: { id: made.id }, body: { ...document, cards } },
+      "invalid-request",
+    );
+    expect(refused.message).toBe(
+      "The question “Every salary” belongs to the dashboard but no card shows it.",
+    );
+    const saved = await admin.ok(dashboardRoutes.save, {
+      params: { id: made.id },
+      body: {
+        ...document,
+        cards,
+        questions: document.questions?.filter((question) => question.id !== base.id),
+      },
+    });
+    const [trashed] = await db.select().from(questions).where(eq(questions.id, base.id));
+    expect(trashed?.archivedAt).toBeInstanceOf(Date);
+
+    // What was built on it runs on neither dashboard, and says why to who may see it.
+    const { dashboard: copy, leftOut } = await copyBy("una", saved);
+    expect(leftOut).toBe(0);
+    const [copied, ...others] = await stored(copy.id);
+    expect({ name: copied?.name, others }).toEqual({ name: "The high ones", others: [] });
+    for (const id of [built, copied?.id ?? ""]) {
+      const why = await runError(copiers.una, runRoutes.question, { params: { id }, body: {} });
+      expect(why).toMatchObject({
+        code: "conflict",
+        message: "This question reads “Every salary”, which is in the trash.",
+      });
+    }
+    // Someone who may see the data and not the Board room is no nearer to it by the copy.
+    expect(await opens(pat, built)).toBe(404);
+    expect(await opens(pat, copied?.id ?? "")).toBe(403);
+
+    // So of every dashboard here, saved or copied, each question it has is on one of its cards.
+    const uncarded = await db
+      .select({ name: questions.name })
+      .from(questions)
+      .where(
+        and(
+          isNotNull(questions.dashboardId),
+          isNull(questions.archivedAt),
+          notExists(
+            db
+              .select({ id: dashboardCards.id })
+              .from(dashboardCards)
+              .where(
+                and(
+                  eq(dashboardCards.questionId, questions.id),
+                  eq(dashboardCards.dashboardId, questions.dashboardId),
+                ),
+              ),
+          ),
+        ),
+      );
+    expect(uncarded).toEqual([]);
   });
 
   it("decides by what they may see when it is made, not when they read the page", async () => {

@@ -154,7 +154,11 @@ interface Copied {
  * What a copy by the person `decide` is for holds of a dashboard: all but
  * the questions that belong to it and that they may not see, and the cards
  * that show one. A question built on another reads what that one reads, so
- * one that comes along is never built on one left out.
+ * one that comes along is never built on one left out. One it is built on
+ * that no card shows is in the trash: a save of the dashboard refuses to
+ * keep such a question, and puts it there with its last card
+ * (`writeDocument` in `content/dashboards.ts`). The copy's question then
+ * names it as the first one's does, and neither runs.
  */
 async function copiedBy(
   services: Services,
