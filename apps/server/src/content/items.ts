@@ -131,12 +131,41 @@ export async function visibleItems(
   return (await visibleEntries(services, checker, rows)).map((entry) => entry.item);
 }
 
-/** Each visible item with the facts its actions were decided on. */
+/** An item with the facts its actions were decided on. */
+interface Entry {
+  item: Item;
+  facts: ContentFacts;
+}
+
+/** A row as listings show it: what every kind has, and the `place` and drawing its kind has. */
+function entryOf(
+  type: ItemType,
+  row: Pick<DashboardRow, "id" | "name" | "description" | "revision" | "updatedAt">,
+  facts: ContentFacts,
+  place: Pick<Item, "collectionId" | "dashboardId" | "display">,
+): Entry {
+  return {
+    facts,
+    item: {
+      type,
+      id: row.id,
+      name: row.name,
+      description: row.description,
+      ...place,
+      archived: isTrashed(facts.trash),
+      updatedAt: row.updatedAt.toISOString(),
+      revision: row.revision,
+      actions: actionsOf(facts),
+    },
+  };
+}
+
+/** Each item the subject may see. */
 async function visibleEntries(
   services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: ListedRows,
-): Promise<{ item: Item; facts: ContentFacts }[]> {
+): Promise<Entry[]> {
   const collectionRows = rows.collections ?? [];
   const dashboardRows = rows.dashboards ?? [];
   const questionRows = rows.questions ?? [];
@@ -151,46 +180,28 @@ async function visibleEntries(
     ...questionRows.flatMap((row) => placeOf(row) ?? []),
   ]);
 
-  const items: { item: Item; facts: ContentFacts }[] = [];
+  const entries: Entry[] = [];
   for (const row of collectionRows) {
     const facts = await collectionFacts(checker, row.id);
     if (!contentAllows(facts.level, "view")) continue;
-    items.push({
-      facts,
-      item: {
-        type: "collection",
-        id: row.id,
-        name: row.name,
-        description: row.description,
+    entries.push(
+      entryOf("collection", row, facts, {
         collectionId: row.parentId,
         dashboardId: null,
         display: null,
-        archived: isTrashed(facts.trash),
-        updatedAt: row.updatedAt.toISOString(),
-        revision: row.revision,
-        actions: actionsOf(facts),
-      },
-    });
+      }),
+    );
   }
   for (const row of dashboardRows) {
     const facts = await dashboardFacts(checker, row);
     if (!contentAllows(facts.level, "view")) continue;
-    items.push({
-      facts,
-      item: {
-        type: "dashboard",
-        id: row.id,
-        name: row.name,
-        description: row.description,
+    entries.push(
+      entryOf("dashboard", row, facts, {
         collectionId: row.collectionId,
         dashboardId: null,
         display: null,
-        archived: isTrashed(facts.trash),
-        updatedAt: row.updatedAt.toISOString(),
-        revision: row.revision,
-        actions: actionsOf(facts),
-      },
-    });
+      }),
+    );
   }
   for (const row of questionRows) {
     const owner = row.dashboardId ? owners.get(row.dashboardId) : null;
@@ -202,24 +213,10 @@ async function visibleEntries(
       continue;
     }
     if (!canSeeData(await queryAccess(services, checker, query.data))) continue;
-    items.push({
-      facts,
-      item: {
-        type: "question",
-        id: row.id,
-        name: row.name,
-        description: row.description,
-        collectionId: row.collectionId,
-        dashboardId: row.dashboardId,
-        display: row.display,
-        archived: isTrashed(facts.trash),
-        updatedAt: row.updatedAt.toISOString(),
-        revision: row.revision,
-        actions: actionsOf(facts),
-      },
-    });
+    const { collectionId, dashboardId, display } = row;
+    entries.push(entryOf("question", row, facts, { collectionId, dashboardId, display }));
   }
-  return items;
+  return entries;
 }
 
 /**
@@ -230,7 +227,7 @@ export async function judgeRows(
   services: Pick<Services, "db" | "logger">,
   checker: AccessChecker,
   rows: readonly ListedRow[],
-  keep: (entry: { item: Item; facts: ContentFacts }) => boolean = () => true,
+  keep: (entry: Entry) => boolean = () => true,
 ): Promise<(Item | null)[]> {
   const of = <T extends ListedRow["type"]>(type: T) =>
     rows.flatMap((each) => (each.type === type ? [each.row] : [])) as Extract<
