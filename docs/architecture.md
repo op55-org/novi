@@ -1381,7 +1381,9 @@ such tables for both directions.
 ## Time
 
 - Every run has one **report time zone**: the query's, else the data
-  source's, else the instance's (UTC by default), and one **week start**.
+  source's, else the instance's (UTC by default), and one **week start**:
+  the query's, else the instance's (Monday by default). A result says both
+  (`ResultSet.timeZone`, `weekStart`).
 - Truncation ("by month") and relative periods ("previous 30 days") are
   computed on that zone's calendar. The server turns relative periods into
   half-open ranges of instants before compiling, truncating "now" to the
@@ -4959,8 +4961,7 @@ says how.
   tick. Every tick stands at a bucket's start, going no finer than the
   unit (`ticks: { finest }`, a person's format too), weeks too: the
   chart's weeks start on the weekday its first bucket starts on, in
-  the result's zone (Herceg's `weekStart`, `weekStartOf`), since the
-  result does not say the day the data source or the run sets.
+  the result's zone (Herceg's `weekStart`, `weekStartOf`).
   `test/time-axis.test.ts` holds weeks from three days, at two widths,
   across a clock change, and quarters.
 - **A value written on a mark reads as its tooltip writes it.** Values

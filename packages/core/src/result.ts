@@ -6,6 +6,7 @@ import {
   fieldDisplaySchema,
   semanticTypeSchema,
   timeUnitSchema,
+  weekStartSchema,
 } from "./types.ts";
 
 /** The version of the result documents this release writes. */
@@ -138,6 +139,12 @@ export const resultSetSchema = z.object({
   runId: z.string(),
   /** The zone times were truncated in and dates stand in. Charts and tables write times in it. */
   timeZone: z.string(),
+  /**
+   * The day weeks started on in this run: the query's own, else the
+   * installation's. A chart that lays days out in weeks starts them on it.
+   * Absent in a result nobody ran (an example), where weeks start on Monday.
+   */
+  weekStart: weekStartSchema.optional(),
   columns: z.array(resultColumnSchema),
   data: z.array(columnDataSchema),
   rowCount: z.number().int().min(0),

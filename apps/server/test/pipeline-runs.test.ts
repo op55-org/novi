@@ -13,6 +13,9 @@ import {
   resultRows,
   runRoutes,
   type StructuredQuery,
+  settingsRoutes,
+  type WeekStart,
+  zonedParts,
 } from "@novi/core";
 import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -366,6 +369,44 @@ describe("with the server's own limits", () => {
         ),
       );
       expect(got).toHaveLength(7);
+    });
+
+    it("say the day their weeks start on: the installation's, or the query's own", async () => {
+      const weeks = async (weekStart?: WeekStart) => {
+        const query: StructuredQuery = {
+          ...world.table("orders"),
+          options: weekStart === undefined ? {} : { weekStart },
+          stages: [
+            {
+              breakouts: [
+                {
+                  name: "week",
+                  expr: call("time-bucket", [col("created_at")], { unit: "week" }),
+                },
+              ],
+              aggregations: [{ name: "count", expr: call("count", []) }],
+            },
+          ],
+        };
+        const result = await runResult(world.clients.builder, runRoutes.adHoc, { body: { query } });
+        const starts = resultRows(result).flatMap((row) =>
+          row.week === null ? [] : [zonedParts(Number(row.week), result.timeZone).weekday],
+        );
+        return { said: result.weekStart, starts: [...new Set(starts)] };
+      };
+      expect(await weeks()).toEqual({ said: 1, starts: [1] });
+      expect(await weeks(6)).toEqual({ said: 6, starts: [6] });
+      const change = async (weekStart: WeekStart) => {
+        const { revision } = await world.clients.admin.ok(settingsRoutes.get, {});
+        await world.clients.admin.ok(settingsRoutes.update, { body: { revision, weekStart } });
+      };
+      await change(0);
+      try {
+        // Asked again, it is not answered by the weeks kept from before.
+        expect(await weeks()).toEqual({ said: 0, starts: [0] });
+      } finally {
+        await change(1);
+      }
     });
 
     it("compare times with a day as that whole day in the report zone", async () => {

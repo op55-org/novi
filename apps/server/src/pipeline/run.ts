@@ -2787,6 +2787,7 @@ async function normalize(context: RunContext): Promise<void> {
     version: RESULT_VERSION,
     runId: context.runId,
     timeZone: zones.report,
+    weekStart: zones.weekStart,
     columns,
     data: collected.columns.map((column) => column.data),
     rowCount: collected.rowCount,
