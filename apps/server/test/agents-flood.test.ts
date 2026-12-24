@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { meRoutes } from "@novi/core";
 import { count, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -133,17 +134,18 @@ for (const kind of CLUSTER_DATABASES) {
       expect(others).toBeGreaterThan(0);
 
       // What refusing one costs, of each kind: its token and the counters are read, and that is all.
+      // Its own statements alone: the server's heartbeats and other work of its own go on meanwhile.
       if (kind === "pglite") {
-        const sentNow: string[] = [];
+        const request = new AsyncLocalStorage<string[]>();
         cluster.servers[0]?.stage.hold((text) => {
-          sentNow.push(text);
+          request.getStore()?.push(text);
           return false;
         });
         for (const name of names) {
-          sentNow.length = 0;
-          const answer = await send(kinds[name]());
+          const statements: string[] = [];
+          const answer = await request.run(statements, () => send(kinds[name]()));
           expect({ name, status: answer.status }).toEqual({ name, status: 429 });
-          expect({ name, sent: sentNow.map((text) => text.slice(0, 6)) }).toEqual({
+          expect({ name, sent: statements.map((text) => text.slice(0, 6)) }).toEqual({
             name,
             sent: ["select", "select"],
           });

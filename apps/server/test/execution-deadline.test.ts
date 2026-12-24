@@ -29,26 +29,38 @@ describe("a run that joins another's execution while it waits for a place", () =
       runLimits: { timeoutMs: LIMIT, queueWaitMs: 60_000, perUser: 50 },
     });
     const on = cluster;
-    const executions = on.servers[0]?.novi.services.pipeline.executions;
-    if (!executions) throw new Error("No server.");
-    const blocker = opening();
+    const pipeline = on.servers[0]?.novi.services.pipeline;
+    if (!pipeline) throw new Error("No server.");
+    const { executions, gate } = pipeline;
+    const inLine = (runs: number) =>
+      waitFor(() => gate.waiting(`source:${on.datasourceId}`) === runs, `${runs} runs in line`);
+    const turns = [opening(), opening(), opening(), opening()];
     const shared = opening();
-    on.source.hold = (text) => (text.includes("blocker") ? blocker.promise : shared.promise);
+    on.source.hold = (text) =>
+      turns.find((_, n) => text.includes(`turn ${n}`))?.promise ?? shared.promise;
 
-    // The source's one place is taken.
-    const first = run(on, 0, "analyst", on.native("select 'blocker' as n"));
-    await waitFor(() => on.source.running === 1);
-    // A run waits for it, and another joins that run's execution while it waits.
+    // The source's one place is taken, and three runs more wait for it in turn.
+    const ahead: ReturnType<typeof run>[] = [];
+    for (const n of turns.keys()) {
+      ahead.push(run(on, 0, "analyst", on.native(`select 'turn ${n}' as n`)));
+      if (n === 0) await waitFor(() => on.source.running === 1);
+      else await inLine(n);
+    }
+    // A run waits behind them, and another joins that run's execution while it waits.
     const starter = run(on, 0, "analyst", on.byRegion());
-    await waitFor(() => executions.waiters === 2);
+    await inLine(turns.length);
     const joiner = run(on, 0, "admin", on.byRegion());
-    await waitFor(() => executions.waiters === 3);
-    // They wait most of their time for the place; with the tenth of it the statement then takes,
-    // more than all of it. A machine that stalls has nine tenths to do it in.
-    await sleep(LIMIT * 0.95);
-    blocker.open();
-    expect((await first).error).toBeNull();
-    await waitFor(() => on.source.running === 1);
+    await waitFor(() => executions.waiters === turns.length + 2);
+    // Together the four take more than a run's whole time, each no more than a third of its own:
+    // a machine that stalls has the rest.
+    for (const [n, turn] of turns.entries()) {
+      await waitFor(() => on.source.received.some((each) => each.text.includes(`turn ${n}`)));
+      await sleep(LIMIT * 0.3);
+      turn.open();
+      expect((await ahead[n])?.error).toBeNull();
+    }
+    await waitFor(() => on.source.received.length === turns.length + 1);
+    // Long enough for a time that was not moved to run out.
     await sleep(LIMIT * 0.1);
     shared.open();
 
@@ -58,6 +70,6 @@ describe("a run that joins another's execution while it waits for a place", () =
     if (!started.result || !joined.result) throw new Error("No result.");
     expect(resultRows(joined.result)).toEqual(resultRows(started.result));
     // One statement answered both.
-    expect(on.source.received.filter((each) => !each.text.includes("blocker"))).toHaveLength(1);
+    expect(on.source.received).toHaveLength(turns.length + 1);
   });
 });
