@@ -110,11 +110,6 @@ export class AdvisoryLocks {
     });
   }
 
-  /** Whether some transaction or test holds the lock on `key`. */
-  isHeld(key: string): boolean {
-    return this.#held.has(key);
-  }
-
   #releaser(key: string): () => void {
     let released = false;
     return () => {

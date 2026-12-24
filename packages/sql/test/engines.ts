@@ -55,28 +55,6 @@ export async function openInstance(instance: EngineInstance): Promise<Engine | L
   return isLacking(opened) ? opened : withFixtures(opened);
 }
 
-/**
- * Opens every engine registered for tests with the fixture data, and says
- * which could not start here. For a test that compares engines with each
- * other; a test of each engine's own answers runs in `forEachEngine`.
- */
-export async function openAll(): Promise<{ engines: Engine[]; lacking: Map<string, string> }> {
-  const instances = DESCRIPTORS.flatMap((descriptor) => descriptor.instances);
-  const opened = await Promise.all(instances.map((instance) => openInstance(instance)));
-  const engines: Engine[] = [];
-  const lacking = new Map<string, string>();
-  opened.forEach((each, index) => {
-    if (isLacking(each)) lacking.set(instances[index]?.name ?? "", each.lacking);
-    else engines.push(each);
-  });
-  return { engines, lacking };
-}
-
-/** `openAll`'s engines. */
-export async function openEngines(): Promise<Engine[]> {
-  return (await openAll()).engines;
-}
-
 /** A case of a test: `it`, given its context, which may skip it saying why. */
 export type Case = (name: string, fn: (context: TestContext) => unknown, timeout?: number) => void;
 

@@ -42,8 +42,3 @@ export function throughFetch(context: SyncedContext): SyncedContext {
     fetch: (url, request) => allowed.run(true, () => context.fetch(url, request)),
   };
 }
-
-/** Runs `work` with connections allowed: a test's own setup, never a kind's code. */
-export function withNetwork<T>(work: () => Promise<T>): Promise<T> {
-  return allowed.run(true, work);
-}
