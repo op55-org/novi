@@ -1688,13 +1688,15 @@ The fixture is the same everywhere, in the engine's `schema`:
 
 The rest of `Engine` is the means for each check, or the reason it
 cannot be observed: `param` (its placeholder), `slowQuery`, `manyRows`,
-`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit),
+`wideRows`, `denseRows`, `engineLimit` (how to read its own time limit,
+or why a statement cannot),
 `comments`, `wideDecimals`, `createdAt` (how `orders.created_at` is
 stored), `declaresKeys`, `typesDemo` and `listing` (for a fixture of
 another shape), `failures` (settings that fail, with the code and words
 the message must hold), `stopWithinMs`, `confirmsStops`,
 `failsAfterReading` (a statement that reads and then fails, for what a
-run read), and `running` (how far a run has got, as the engine says apart
+run read), `readIn` (that the engine counts a read in bytes and says no
+rows), and `running` (how far a run has got, as the engine says apart
 from the driver: its process list).
 
 ### The suites and how to run them

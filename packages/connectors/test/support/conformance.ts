@@ -124,7 +124,9 @@ export interface Engine {
   denseRows(count: number): string;
   /**
    * A statement that returns the engine's own time limit for the statement
-   * running it, in milliseconds; or why there is none.
+   * running it, in milliseconds; or why there is none, or why a statement
+   * cannot read it (`capabilities.limits.time` says which): then the engine's
+   * own tests check that the driver sets it.
    */
   engineLimit: string | Lacking;
   /** The schema the fixture's tables are in; null where the engine has none. */
@@ -190,6 +192,12 @@ export interface Engine {
    * say, and the suite holds the driver to reporting nothing.
    */
   failsAfterReading: string | Lacking;
+  /**
+   * What the engine counts a statement's read in, where it says it: `rows`
+   * and bytes, or `bytes` alone, as an engine that keeps columns apart and
+   * bills by them does (`RunRead.rows` is then null). `rows` when absent.
+   */
+  readIn?: "rows" | "bytes";
   /**
    * How far a statement of the run `runId` has got while it runs in the
    * engine, as the engine says apart from the driver (its process list):
@@ -1388,11 +1396,14 @@ export function describeConformance(
     });
 
     it("sets the engine's own time limit a little above the run's, where it has one", async (context) => {
-      expect(!isLacking(engine.engineLimit)).toBe(engine.driver.capabilities.limits.time);
+      const limited = engine.driver.capabilities.limits.time;
       if (isLacking(engine.engineLimit)) {
-        context.skip(engine.engineLimit.lacking);
+        if (limited) {
+          await notObserved(context, "the engine's own time limit", engine.engineLimit);
+        } else context.skip(engine.engineLimit.lacking);
         return;
       }
+      expect(limited).toBe(true);
       const result = await rowsOf(await run(connection, engine.engineLimit, [], [], 10_000));
       const limit = Number(at(result.columns[0]?.data, 0));
       expect(limit).toBeGreaterThan(10_000);
@@ -1503,9 +1514,13 @@ export function describeConformance(
         await notObserved(context, "what a statement read, however it ends", failing);
         return;
       }
+      const inBytes = engine.readIn === "bytes";
+      /** What a statement read, in what its engine counts. */
+      const counted = (read: RunRead | undefined) => (inBytes ? read?.bytes : read?.rows);
       const read = await totals(whole);
-      expect(read?.rows).toBeGreaterThan(0);
+      expect(counted(read)).toBeGreaterThan(0);
       expect(read?.bytes).toBeGreaterThan(0);
+      if (inBytes) expect(read?.rows).toBeNull();
       if (!engine.driver.capabilities.billsByRead) expect(read?.billedBytes).toBeNull();
       // A statement that fails after reading.
       const failed = reads();
@@ -1521,7 +1536,7 @@ export function describeConformance(
         })(),
       );
       expect(error.code).toBe("query-failed");
-      expect((await totals(failed))?.rows).toBeGreaterThan(0);
+      expect(counted(await totals(failed))).toBeGreaterThan(0);
       // A statement cancelled while its rows arrive.
       const controller = new AbortController();
       const cancelled = reads();
@@ -1534,7 +1549,7 @@ export function describeConformance(
           for await (const _ of endlessHandle.batches) controller.abort();
         })(),
       ).rejects.toMatchObject({ code: "query-cancelled" });
-      expect((await totals(cancelled))?.rows).toBeGreaterThan(0);
+      expect(counted(await totals(cancelled))).toBeGreaterThan(0);
     });
 
     it("ends runs in flight when it is closed", async () => {
