@@ -370,9 +370,13 @@ forEachEngine(({ engines, it }) => {
      * The most moves of a chain an engine computes: each move reads the one
      * before several times, so where the planner merges the subqueries the
      * moves are computed in (`Dialect.mergesSubqueries`), each level copies
-     * the one before into each use, and past three the statement is refused.
+     * the one before into each use, and past three the statement is refused,
+     * or past fewer where the engine's descriptor says why.
      */
-    const most = (engine: Engine) => (engine.dialect.mergesSubqueries === true ? 3 : 10);
+    const most = (engine: Engine) =>
+      engine.dialect.mergesSubqueries === true
+        ? (engine.descriptor.differences.longestMove?.moves ?? 3)
+        : 10;
 
     it("grows a chain of moved times by a step each, in text and in values", (context) => {
       for (const engine of engines) {
