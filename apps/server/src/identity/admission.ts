@@ -314,6 +314,15 @@ export async function applyPlan(
   let userId: string;
   let changed = false;
   const actor = (id: string) => ({ subject: { type: "user" as const, userId: id }, request });
+  const connect = (userId: string) =>
+    tx.insert(identities).values({
+      id: newId(now.getTime()),
+      userId,
+      providerId: provider.id,
+      subject: identity.subject,
+      createdAt: now,
+      lastSignInAt: now,
+    });
   if (plan.account.kind === "created") {
     ({ userId } = await insertUser(services, tx, {
       email: plan.account.email,
@@ -322,14 +331,7 @@ export async function applyPlan(
       passwordHash: null,
       grantedBy: null,
     }));
-    await tx.insert(identities).values({
-      id: newId(now.getTime()),
-      userId,
-      providerId: provider.id,
-      subject: identity.subject,
-      createdAt: now,
-      lastSignInAt: now,
-    });
+    await connect(userId);
     await audit(services, tx, actor(userId), {
       action: "user.admit",
       entityType: "user",
@@ -339,14 +341,7 @@ export async function applyPlan(
   } else {
     userId = plan.account.user.id;
     if (plan.account.kind === "joined") {
-      await tx.insert(identities).values({
-        id: newId(now.getTime()),
-        userId,
-        providerId: provider.id,
-        subject: identity.subject,
-        createdAt: now,
-        lastSignInAt: now,
-      });
+      await connect(userId);
       changed = true;
       await audit(services, tx, actor(userId), {
         action: "identity.join",
