@@ -11,7 +11,7 @@ import { sleep } from "./support/waiting.ts";
  * One token flooding the endpoint, as the security review did: tool calls
  * once its budget is spent, lists of tools, and batches, many at a time.
  * Past its requests a minute every request is refused before anything else
- * is done for it, on two reads and no write; a batch is refused whole; a
+ * is done for it, on three reads and no write; a batch is refused whole; a
  * spent budget's refusals are recorded once; and other people are answered
  * meanwhile. On PGlite, where a server's statements are seen, and on
  * PostgreSQL.
@@ -28,6 +28,9 @@ const call = (id: number) => ({
   params: { name: "list_data_sources", arguments: {} },
 });
 const list = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
+
+/** The table a statement reads first, or the statement where it does anything but read. */
+const readsOf = (text: string) => /^select .*? from "(\w+)"/s.exec(text)?.[1] ?? text;
 
 for (const kind of CLUSTER_DATABASES) {
   describe(`one token flooding the endpoint, on ${kind}`, () => {
@@ -133,7 +136,8 @@ for (const kind of CLUSTER_DATABASES) {
       expect(after.limits - before.limits).toBeLessThanOrEqual(3);
       expect(others).toBeGreaterThan(0);
 
-      // What refusing one costs, of each kind: its token and the counters are read, and that is all.
+      // What refusing one costs, of each kind: whether agents may connect is read, its token, and
+      // the token's count, and that is all.
       // Its own statements alone: the server's heartbeats and other work of its own go on meanwhile.
       if (kind === "pglite") {
         const request = new AsyncLocalStorage<string[]>();
@@ -145,9 +149,9 @@ for (const kind of CLUSTER_DATABASES) {
           const statements: string[] = [];
           const answer = await request.run(statements, () => send(kinds[name]()));
           expect({ name, status: answer.status }).toEqual({ name, status: 429 });
-          expect({ name, sent: statements.map((text) => text.slice(0, 6)) }).toEqual({
+          expect({ name, sent: statements.map(readsOf) }).toEqual({
             name,
-            sent: ["select", "select"],
+            sent: ["settings", "access_tokens", "rate_limits"],
           });
         }
       }
