@@ -25,6 +25,7 @@ export { mysqlDriver } from "./drivers/mysql/driver.ts";
 export { postgresDriver } from "./drivers/postgres/driver.ts";
 export { redshiftDriver } from "./drivers/redshift/driver.ts";
 export { sqliteDriver } from "./drivers/sqlite/driver.ts";
+export { type SqlServerDriverOptions, sqlserverDriver } from "./drivers/sqlserver/driver.ts";
 export { executionFailure, readExecutionFailure } from "./errors.ts";
 export {
   type HoldOptions,
