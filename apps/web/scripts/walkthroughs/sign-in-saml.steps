@@ -1,0 +1,88 @@
+# Single sign-on through a SAML provider, walked through against a running
+# server and the test provider scripts/walkthroughs.mjs starts for it
+# (apps/server's test/support/saml-serve.ts, which prints where its metadata
+# is and where people start there). The server must allow plain http to a
+# loopback provider (NOVI_SIGN_IN_LOOPBACK_HTTP=true). It adds a provider
+# and a person, so it runs once per installation.
+
+# Adding one: what to register at the provider first, its settings read
+# from its metadata, checked, and shown once it is added, turned off.
+/admin/sign-in
+  click=role=link[name="Add a provider"]
+  click=role=link[name="SAML"]
+  expect=role=textbox[name="Assertion consumer service address"]
+  expect=role=textbox[name="Entity ID, and metadata address"]
+  shot=01-new
+  fill=role=textbox[name=/^Name/]::Acme SAML
+  fill=role=textbox[name=/^Metadata address/]::${NOVI_WALKTHROUGH_SAML_METADATA}
+  click=role=button[name="Check"]
+  expect=text=Novi can use this provider
+  shot=02-checked
+  click=role=button[name="Add provider"]
+  expect=role=heading[name="Acme SAML"]
+  expect=role=textbox[name=/^Signing certificates/]
+  shot=03-added
+# Who gets in: anyone it signs in gets an account, and someone who has one
+# joins it by their address, which the provider vouches for: SAML has no
+# word for whether an address is verified.
+  click=role=radio[name="Anyone Acme SAML signs in"]
+  click=role=switch[name=/People who have an account here sign in to it/]
+  click=role=switch[name=/Addresses at these domains are Acme SAML's own/]
+  fill=role=textbox[name="Domains"]::example.com
+  press=Enter
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+  shot=04-rules
+# Trying it: the provider's page, then who it said signed in, every
+# attribute, and what Novi would do.
+  click=role=button[name="Try it"]
+  expect=text=Sign in to the test provider
+  click=role=link[name="Ada Admin"]
+  expect=text=/by its address, and sign them in/
+  expect=text=NameID
+  scroll=role=button[name="Actions for groups"]
+  shot=05-trial
+  click=role=button[name="Turn on"]
+  expect=role=button[name="Turn off"]
+
+# Someone new signs in through it from Novi, and gets an account.
+/account
+  click=role=button[name="Sign out"]
+  click=role=button[name="Continue with Acme SAML"]
+  expect=text=Sign in to the test provider
+  click=role=link[name="Cy Vale"]
+  expect=role=heading[name=/^Hello/]
+  goto=/account
+  expect=text=Acme SAML
+  shot=06-cy-account
+# Started at the provider, it is refused until an administrator allows it,
+# and says where to start.
+  click=role=button[name="Sign out"]
+  expect=role=button[name="Continue with Acme SAML"]
+  eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_SAML_START}"))
+  expect=text=Sign in to the test provider
+  click=role=link[name="Cy Vale"]
+  expect=role=alert >> text=Signing in starts here, not at Acme SAML.
+  shot=07-started-elsewhere
+
+# Ada signs in through it to her own account, joined by her address, and
+# allows it; then it signs Cy in from there.
+  click=role=button[name="Continue with Acme SAML"]
+  click=role=link[name="Ada Admin"]
+  expect=role=heading[name=/^Hello/]
+  goto=/admin/sign-in
+  click=role=link[name="Acme SAML"]
+  click=role=button[name="Advanced options"]
+  click=role=switch[name=/People can start at the provider/]
+  click=role=button[name="Save changes"]
+  expect=role=button[name="Save changes"][disabled]
+  shot=08-starts-there
+  goto=/account
+  click=role=button[name="Sign out"]
+  expect=role=button[name="Continue with Acme SAML"]
+  eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_SAML_START}"))
+  click=role=link[name="Cy Vale"]
+  expect=role=heading[name=/^Hello/]
+  goto=/account
+  expect=text=Acme SAML
+  shot=09-signed-in-from-there

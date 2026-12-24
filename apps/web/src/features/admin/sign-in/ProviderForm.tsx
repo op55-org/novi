@@ -256,7 +256,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
       void invalidateSignIn(queryClient);
       if (!attempt.current()) return;
       queryClient.setQueryData(providerQuery(provider.id).queryKey, provider);
-      // The answer is to what was sent: changes made since stay changes, on top of it.
+      // The answer is to what was sent: changes made since stay changes, on top of what was made of it.
       setHeld((current) => {
         const next = draftOf(spec, provider);
         return {
@@ -264,7 +264,7 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
           draft:
             current.draft === snapshot.draft
               ? next
-              : rebaseDraft(draftOf(spec, from), current.draft, next),
+              : rebaseDraft(snapshot.draft, current.draft, next),
         };
       });
       setTried(false);

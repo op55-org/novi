@@ -13,8 +13,17 @@
               "placeholder": "https://login.example.com",
               "required": true
             },
-            { "kind": "text", "key": "clientId", "label": "Client ID", "required": true },
-            { "kind": "secret", "key": "clientSecret", "label": "Client secret" },
+            {
+              "kind": "text",
+              "key": "clientId",
+              "label": "Client ID",
+              "required": true
+            },
+            {
+              "kind": "secret",
+              "key": "clientSecret",
+              "label": "Client secret"
+            },
             {
               "kind": "text",
               "key": "scopes",
@@ -27,8 +36,154 @@
       ]
     },
     "registration": [
-      { "label": "Callback address", "value": "https://novi.example.com/auth/oidc/callback" }
+      {
+        "label": "Callback address",
+        "value": "https://novi.example.com/auth/oidc/callback"
+      }
     ],
-    "identifies": ["issuer", "clientId"]
+    "identifies": [
+      "issuer",
+      "clientId"
+    ]
+  },
+  {
+    "type": "saml",
+    "displayName": "SAML",
+    "form": {
+      "sections": [
+        {
+          "controls": [
+            {
+              "kind": "choice",
+              "key": "source",
+              "label": "Provider's settings",
+              "options": [
+                {
+                  "value": "address",
+                  "label": "Read its metadata at an address"
+                },
+                {
+                  "value": "document",
+                  "label": "Read its metadata, pasted"
+                },
+                {
+                  "value": "entered",
+                  "label": "As entered here"
+                }
+              ],
+              "default": "address",
+              "required": true
+            },
+            {
+              "kind": "text",
+              "key": "metadataUrl",
+              "label": "Metadata address",
+              "placeholder": "https://login.example.com/metadata",
+              "required": true,
+              "visibleWhen": {
+                "key": "source",
+                "in": [
+                  "address"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "key": "metadata",
+              "label": "Metadata",
+              "placeholder": "<EntityDescriptor …",
+              "multiline": true,
+              "required": true,
+              "visibleWhen": {
+                "key": "source",
+                "in": [
+                  "document"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "key": "signOnUrl",
+              "label": "Sign-on address",
+              "placeholder": "https://login.example.com/sso",
+              "required": true,
+              "visibleWhen": {
+                "key": "source",
+                "in": [
+                  "entered"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "key": "issuer",
+              "label": "Issuer",
+              "required": true,
+              "visibleWhen": {
+                "key": "source",
+                "in": [
+                  "entered"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "key": "certificates",
+              "label": "Signing certificates",
+              "placeholder": "-----BEGIN CERTIFICATE-----",
+              "multiline": true,
+              "required": true,
+              "visibleWhen": {
+                "key": "source",
+                "in": [
+                  "entered"
+                ]
+              }
+            },
+            {
+              "kind": "text",
+              "key": "emailAttribute",
+              "label": "Email attribute",
+              "advanced": true
+            },
+            {
+              "kind": "text",
+              "key": "nameAttribute",
+              "label": "Name attribute",
+              "advanced": true
+            },
+            {
+              "kind": "text",
+              "key": "subjectAttribute",
+              "label": "Identifier attribute",
+              "help": "The name ID when empty. It must never change for a person.",
+              "advanced": true
+            },
+            {
+              "kind": "toggle",
+              "key": "startsThere",
+              "label": "People can start at the provider",
+              "help": "Anyone who can sign in there can then make another person's browser sign in as them.",
+              "default": false,
+              "advanced": true
+            }
+          ]
+        }
+      ]
+    },
+    "registration": [
+      {
+        "label": "Assertion consumer service address",
+        "value": "https://novi.example.com/auth/saml/callback"
+      },
+      {
+        "label": "Entity ID, and metadata address",
+        "value": "https://novi.example.com/auth/saml/metadata"
+      }
+    ],
+    "identifies": [
+      "issuer",
+      "subjectAttribute"
+    ]
   }
 ]

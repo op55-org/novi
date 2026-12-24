@@ -42,7 +42,7 @@ const START_TIMEOUT_MS = 60 * 1000;
  * those whose work one builds on; `prepare` is run first, signed in as the
  * administrator, and the variables it prints are given to the steps;
  * `serve` is a program started before that and kept running until the
- * walkthrough ends (the sign-in walkthrough's test provider), given the
+ * walkthrough ends (a sign-in walkthrough's test provider), given the
  * server's address, whose printed variables are given to the preparation
  * and the steps once it prints `ready`, or which prints `skip` and why when what it
  * serves is not on this machine (a database server's binary), so the
@@ -229,6 +229,13 @@ const WALKTHROUGHS = [
     viewportOnly: true,
     serve: { cwd: SERVER, script: "test/support/oidc-serve.ts" },
     prepare: { script: "sign-in-prepare.mjs" },
+  },
+  {
+    name: "sign-in-saml",
+    script: "sign-in-saml.steps",
+    sizes: "desktop",
+    viewportOnly: true,
+    serve: { cwd: SERVER, script: "test/support/saml-serve.ts" },
   },
   ...["laptop", "phone"].map((size) => ({
     name: size === "laptop" ? "history" : "history-phone",
@@ -418,7 +425,7 @@ async function startServer(dataDir, log) {
         .flatMap((tiles) => [`127.0.0.1:${tiles}`, `localhost:${tiles}`])
         .join(","),
       NOVI_SITE_URL: base,
-      // The sign-in walkthrough's test provider listens on a loopback address over plain http.
+      // The sign-in walkthroughs' test providers listen on a loopback address over plain http.
       NOVI_SIGN_IN_LOOPBACK_HTTP: "true",
       // So do the synced-source walkthroughs' stand-ins (Azure DevOps, DynamoDB), on ports from 3241 to 3249.
       NOVI_SYNC_LOOPBACK_HTTP: Array.from(

@@ -63,8 +63,69 @@ interface Refused {
   message: string;
 }
 
+const textIn = (value: FormValue[string] | undefined): string =>
+  typeof value === "string" ? value.trim() : "";
+
+export const CERTIFICATE =
+  "-----BEGIN CERTIFICATE-----\nTUlJQyBvZiB0aGUgdGVzdHM=\n-----END CERTIFICATE-----";
+export const NEXT_CERTIFICATE =
+  "-----BEGIN CERTIFICATE-----\nTUlJQyBvZiB0aGUgbmV4dCB5ZWFy\n-----END CERTIFICATE-----";
+
+/** The one SAML provider there is to read: where its metadata is, and what that says. */
+export const SAML_METADATA = {
+  address: "https://login.example.com/metadata",
+  document: '<EntityDescriptor entityID="https://login.example.com/saml">…</EntityDescriptor>',
+  says: {
+    signOnUrl: "https://login.example.com/sso",
+    issuer: "https://login.example.com/saml",
+    certificates: CERTIFICATE,
+  },
+};
+
+/** SAML's settings: read from metadata or as entered, and kept as if entered. */
+function tidySaml(settings: FormValue): FormValue | Refused {
+  let read: FormValue;
+  if (settings.source === "address") {
+    if (textIn(settings.metadataUrl) !== SAML_METADATA.address) {
+      return {
+        field: "metadataUrl",
+        message: "login.example.com answered 404 at this address, not with metadata.",
+      };
+    }
+    read = SAML_METADATA.says;
+  } else if (settings.source === "document") {
+    if (textIn(settings.metadata) !== SAML_METADATA.document) {
+      return { field: "metadata", message: "This is not SAML metadata." };
+    }
+    read = SAML_METADATA.says;
+  } else {
+    read = {
+      signOnUrl: textIn(settings.signOnUrl),
+      issuer: textIn(settings.issuer),
+      certificates: textIn(settings.certificates),
+    };
+    if (!textIn(read.signOnUrl).startsWith("https://")) {
+      return { field: "signOnUrl", message: "The sign-on address starts with https://." };
+    }
+    if (read.issuer === "") return { field: "issuer", message: "Enter the provider's entity ID." };
+    if (!textIn(read.certificates).startsWith("-----BEGIN CERTIFICATE-----")) {
+      return { field: "certificates", message: "This is not a certificate Novi can read." };
+    }
+  }
+  const names = ["emailAttribute", "nameAttribute", "subjectAttribute"]
+    .map((key) => [key, textIn(settings[key])] as const)
+    .filter(([, name]) => name !== "");
+  return {
+    source: "entered",
+    ...read,
+    ...Object.fromEntries(names),
+    startsThere: settings.startsThere === true,
+  };
+}
+
 /** What each kind makes of the settings it is given, as its `normalize` does; as they are when absent. */
 const TIDIES: Record<string, (settings: FormValue) => FormValue | Refused> = {
+  saml: tidySaml,
   oidc: (settings) =>
     typeof settings.issuer === "string" && settings.issuer.startsWith("https://")
       ? settings
@@ -154,7 +215,7 @@ export class FakeSignInNovi {
     const provider: StoredProvider = {
       id: newId(),
       type: "oidc",
-      slug: this.nextSlug("oidc"),
+      slug: this.nextSlug(changes.type ?? "oidc"),
       enabled: false,
       settings: {
         issuer: "https://login.example.com",

@@ -12,6 +12,7 @@
   expect=text=No sign-in providers yet
   shot=01-none
   click=role=link[name="Add a provider"]
+  click=role=link[name="OpenID Connect"]
   expect=role=textbox[name="Callback address"]
   shot=02-new
   fill=role=textbox[name=/^Name/]::Acme ID
