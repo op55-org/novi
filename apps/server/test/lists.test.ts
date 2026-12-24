@@ -537,9 +537,20 @@ describe("the tables a picker offers, and tables read by name", () => {
     },
   );
 
-  // Every source at once: events is the other one's, which Everyone may only see.
+  // Every source at once: the other one has the same tables and events, and Everyone may only see
+  // them. Customers is hidden in the first one's data model alone.
   const found: { who: Who; tables: string[] }[] = [
-    { who: "admin", tables: ["warehouse.events", "public.orders", "hr.salaries"] },
+    {
+      who: "admin",
+      tables: [
+        "warehouse.events",
+        "public.customers",
+        "public.orders",
+        "public.orders",
+        "hr.salaries",
+        "hr.salaries",
+      ],
+    },
     { who: "analyst", tables: ["public.orders", "hr.salaries"] },
     { who: "seller", tables: ["public.orders"] },
     { who: "viewer", tables: [] },
@@ -554,8 +565,10 @@ describe("the tables a picker offers, and tables read by name", () => {
         });
         return { items: part.tables, nextCursor: part.nextCursor };
       });
-      // Names that start with the words come first; customers, hidden in the data model, never.
+      // Names that start with the words come first, then the others by name.
       expect(items.map(named)).toEqual(tables);
+      expect(new Set(items.map((table) => table.id)).size).toBe(tables.length);
+      expect(items.some((table) => table.id === world.ids.customers)).toBe(false);
       expect(sizes.reduce((sum, size) => sum + size, 0)).toBe(tables.length);
       expect(sizes.slice(0, -1).every((size) => size === 1)).toBe(true);
     },
