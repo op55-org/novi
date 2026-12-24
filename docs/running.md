@@ -91,6 +91,10 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
 | `NOVI_TRUSTED_PROXIES` | Optional: the proxy in front of Novi. |
 | `NOVI_PUBLISH` | Where Novi is published: `127.0.0.1:3000` by default, for a proxy on the same machine. |
 
+- The compose file hands these and `NOVI_LOG_LEVEL` to Novi. Any
+  [other setting](guide/reference/settings.md) goes under the `novi`
+  service's `environment` in `deploy/compose.yaml`; in `deploy/.env` alone
+  it does nothing.
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
   Novi refuses sign-in and every change from any other origin, so a wrong
   value shows as "sign-in does not work".
@@ -148,6 +152,27 @@ admin form does not show (`PATCH /api/v1/datasources/:id`):
 | --- | --- | --- |
 | `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
 | `cacheTtlSeconds` | None | How long a result is kept and served again. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
+
+The API answers an administrator who signed in, not a token. With a
+password, and `account.json` holding
+`{"email": "ada@example.com", "password": "…"}`:
+
+```sh
+site=https://bi.example.com
+source=...    # the end of the data source's address under Admin, Data sources
+curl -c novi.cookies -H "Origin: $site" -H "X-Novi-Request: 1" \
+  -H "Content-Type: application/json" -d @account.json "$site/api/v1/auth/sign-in"
+curl -b novi.cookies "$site/api/v1/datasources/$source"    # shows its "revision"
+curl -b novi.cookies -H "Origin: $site" -H "X-Novi-Request: 1" \
+  -H "Content-Type: application/json" -X PATCH \
+  -d '{"revision": 1, "statementLimit": 5, "cacheTtlSeconds": 3600}' \
+  "$site/api/v1/datasources/$source"
+rm novi.cookies account.json
+```
+
+`revision` is the one the second command shows; it grows with every
+change, and a change based on an earlier one is refused. `null` puts a
+setting back to its default.
 
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
@@ -2297,8 +2322,15 @@ aws ecs describe-tasks --cluster <Cluster> --tasks "$task" \
   settings make CloudFormation create a new, empty instance. Review the
   change set before applying one that touches it, and restore from a
   snapshot rather than letting it be replaced.
-- **Files.** Servers on Fargate have no shared disk: file data sources
-  other than the sample need a shared file system mounted at the same path
-  on every server.
+- **Files.** Servers on Fargate have no shared disk, and what one writes
+  goes when it is replaced. The template mounts nothing. File data sources
+  other than the sample, [uploaded files](#uploaded-files), and synced
+  sources ([Azure DevOps Boards](#azure-devops-boards),
+  [Amazon DynamoDB](#amazon-dynamodb)) need a shared file system mounted at
+  the same path on every server, and `NOVI_SYNC_DIR` set to a folder on it.
+- **Settings.** The template passes the site's address, the database, the
+  secret key, the allowed hosts, the trusted proxies, and the log level. Any
+  [other setting](guide/reference/settings.md) goes in the container's
+  `Environment` in the template.
 - Treat the template as a starting point and review it against your
   account's own rules before relying on it.

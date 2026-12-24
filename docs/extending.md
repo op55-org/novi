@@ -17,7 +17,9 @@ that prove it works.
 A chart type is a **visualization**: a definition the picker reads at once,
 and an implementation loaded when the visualization is first used. The web
 app, the settings panel, the states, clicks, and exports know a
-visualization from the registry alone; nothing else names it.
+visualization from the registry alone; nothing else names it. Public pages
+and emailed reports draw the built-in ones only: each makes a registry of
+its own.
 
 ### The files to write
 
@@ -1773,7 +1775,10 @@ there, as the charts' example is:
   (`packages/connectors/src/index.ts`), one of its dialect
   (`packages/sql/src/dialects/index.ts`), one entry in `builtinEngines()`,
   one line registering each of its two test descriptors, and the fixtures
-  `pnpm fixtures` writes. Nothing else names it.
+  `pnpm fixtures` writes.
+- An engine tested on a server of its own: the script that starts it, named
+  in the `vitest.config.ts` of `packages/connectors`, `packages/sql`, and
+  `apps/server`, and its walkthrough's entry in `scripts/walkthroughs.mjs`.
 - The sample data source is a SQLite file, and its module names SQLite
   (`apps/server/src/datasources/sample.ts`): the sample is that module's
   own, not something an engine provides.
@@ -2110,10 +2115,10 @@ one that reads each request (a trusted proxy header) a
 ## Adding a channel
 
 Write a module under `apps/server/src/channels/` implementing `Channel`
-from `registry.ts`. Add one entry to `builtinChannels`. A build or test can
-also pass a registry to `createApp`. Use a stable id and a name people
-will recognize. Shared forms, settings, subscriptions and workers read
-the registry.
+from `registry.ts`. Add one entry to `builtinChannels`. A test can also pass
+a registry to `createApp`; a build of its own cannot, since `startNovi`
+takes engines alone. Use a stable id and a name people will recognize.
+Shared forms, settings, subscriptions and workers read the registry.
 
 - Declare a core `FormSpec`. Use secret controls for credentials. Include
   every field capable of changing the destination or account in
@@ -2165,8 +2170,9 @@ names it. Read [Agents](architecture.md#agents) first.
 | `apps/server/src/agents/builtin.ts` | One entry in `builtinTools()`. |
 | `apps/server/test/agents-*.test.ts` | Its rows in the access table, and its own tests. |
 
-A build of its own registers on the registry it passes to `createApp`
-(`tools`) instead; `agents-tools.test.ts` does so with `who_am_i`:
+A test registers on the registry it passes to `createApp` (`tools`)
+instead, as `agents-tools.test.ts` does with `who_am_i`. A build of its own
+cannot, since `startNovi` takes engines alone.
 
 ```ts
 const whoAmI = defineTool({
