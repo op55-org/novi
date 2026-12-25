@@ -412,7 +412,7 @@ describe("a request's address", () => {
       expect(line).toMatchObject({
         status: 404,
         requestId: expect.any(String),
-        path: "(not shown: it holds a character that cannot be saved)",
+        path: "(not shown: it holds text that cannot be saved)",
       });
       expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
       const visitor = server.client();

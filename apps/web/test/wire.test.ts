@@ -56,6 +56,39 @@ describe("a request to the fake server", () => {
     expect(half).toMatchObject({ error: { details: { issues: [{ path: "body.name" }] } } });
   });
 
+  it("is refused by its place, as the server refuses it, when its address is not text", async () => {
+    const message = "The address holds text that is not UTF-8. Send it as UTF-8.";
+    for (const [address, path] of [
+      ["/api/v1/users/x%ED%A0%80", "params.id"],
+      ["/api/v1/groups/%ff", "params.id"],
+      ["/api/v1/users?q=a%ED%A0%80", "query.q"],
+      ["/api/v1/users?q=a&%C3=b", "query"],
+      [`/api/v1/fields/${newId()}/values?search=caf%E9`, "query.search"],
+    ] as const) {
+      const method = address.includes("/groups/") ? "DELETE" : "GET";
+      expect(await refusal(readRequest(address, { method })), address).toEqual({
+        status: 400,
+        error: {
+          code: "invalid-request",
+          message: `The request is not valid: ${message} (${path}).`,
+          details: { issues: [{ path, message }] },
+        },
+      });
+    }
+  });
+
+  it("reads percent signs and characters of several bytes in an address as they were written", () => {
+    for (const [written, text] of [
+      ["100%25ED%25A0", "100%ED%A0"],
+      ["caf%C3%A9+%F0%9F%98%80", "café 😀"],
+      ["100%", "100%"],
+    ] as const) {
+      const request = readRequest(`/api/v1/users?q=${written}`);
+      if (request instanceof Response) throw new Error(`Refused ${written}.`);
+      expect(request.url.searchParams.get("q")).toBe(text);
+    }
+  });
+
   it("is read when the text can be saved, or is not saved", () => {
     const query = { search: "a\0" };
     for (const request of [

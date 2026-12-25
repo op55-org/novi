@@ -300,8 +300,13 @@ it and a new route, field, or tool has it:
   `details.issues` ("body.description") and what to do. It never repeats
   the text, and the text is not logged: a request's path that holds some
   is left out of the log.
-- A request whose bytes are not UTF-8 is refused as such. Read leniently,
-  they would become U+FFFD before anything could tell.
+- A request whose bytes are not UTF-8 is refused as such: a body by its one
+  reader (`http/body.ts`), an address before its path or query is decoded
+  (`addressProblem` in `core`), by the parameter that holds them. Read
+  leniently, they would become U+FFFD, or stay as escapes, before anything
+  could tell.
+- The web app's fake server asks the same two functions, so a test of the
+  app meets what the server answers.
 - Only what comes in is judged. What is stored is never held to it on its
   way out.
 

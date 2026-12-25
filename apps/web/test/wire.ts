@@ -59,10 +59,21 @@ const checked = Object.entries(core)
     path: new RegExp(`^${route.path.replace(/:(\w+)/g, "(?<$1>[^/]+)")}$`),
   }));
 
+/** The refusal of text, by its path, as the server's router words it. */
+function refused(problems: readonly core.TextProblem[], where?: string): Response {
+  const issues = problems.map((problem) => ({
+    path: [...(where === undefined ? [] : [where]), ...problem.path].join("."),
+    message: problem.message,
+  }));
+  const message = `The request is not valid: ${issues[0]?.message} (${issues[0]?.path}).`;
+  return Response.json(refuse(400, "invalid-request", message, { issues }).body, { status: 400 });
+}
+
 /**
  * Parse before a gate, interruption or stream can consume the request, as
- * the server's router does: text its database cannot hold is refused first,
- * by its path, whatever the contract says.
+ * the server's router does: an address that is not text, and text its
+ * database cannot hold, are refused first, by their path, whatever the
+ * contract says.
  */
 export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
   const url = new URL(String(input), "http://novi.test");
@@ -81,8 +92,10 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
     } catch {
       return invalid();
     }
+    const notText = core.addressProblem(url.pathname, route.query ? url.search : "", route.path);
+    if (notText !== null) return refused([notText]);
     const segments = Object.fromEntries(
-      Object.entries(match.groups ?? {}).map(([name, text]) => [name, decodeURIComponent(text)]),
+      Object.entries(match.groups ?? {}).map(([name, text]) => [name, core.decodeAddress(text)]),
     );
     const params = route.params?.safeParse(segments);
     const values = Object.fromEntries(
@@ -97,15 +110,8 @@ export function readRequest(input: RequestInfo | URL, init?: RequestInit) {
       ["body", route.body, body],
     ] as const;
     for (const [part, schema, value] of sent) {
-      const issues = (schema ? core.textProblems(value, schema) : []).map((problem) => ({
-        path: [part, ...problem.path].join("."),
-        message: problem.message,
-      }));
-      const [first] = issues;
-      if (first === undefined) continue;
-      const message = `The request is not valid: ${first.message} (${first.path}).`;
-      const refused = refuse(400, "invalid-request", message, { issues });
-      return Response.json(refused.body, { status: refused.status });
+      const problems = schema ? core.textProblems(value, schema) : [];
+      if (problems.length > 0) return refused(problems, part);
     }
     const query = route.query?.safeParse(values);
     const parsed = route.body?.safeParse(body);

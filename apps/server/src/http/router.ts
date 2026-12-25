@@ -25,8 +25,8 @@ import {
   checkBodyLength,
   checkUnusedBody,
   declaredLength,
-  NOT_UTF8,
 } from "./body.ts";
+import { loggedPath } from "./logged-path.ts";
 
 /**
  * Mounting route contracts. A contract from `@novi/core/api` says a
@@ -35,8 +35,8 @@ import {
  * enforces its `access` (a route for signed-in people checks the session
  * before reading the body) and parses params, query, and body with the
  * contract's schemas, refusing first any text Novi's database cannot hold
- * (`textProblems` in `@novi/core`): no contract and no route says that of
- * itself. With `validateResponses` on (tests) it checks the answer too.
+ * and any address that is not text (`textProblems` and `addressProblem` in
+ * `@novi/core`): no contract and no route says that of itself. With `validateResponses` on (tests) it checks the answer too.
  * Public routes take bodies of at most `PUBLIC_BODY_LIMIT_BYTES`.
  */
 
@@ -124,7 +124,7 @@ function guardedStream(response: Response, c: Context<AppEnv>, services: Service
         } catch (error) {
           services.logger.warn("A streamed answer ended before it was complete.", {
             requestId: c.get("request")?.requestId,
-            path: c.req.path,
+            path: loggedPath(c.req),
             error,
           });
           const outgoing = nodeOutgoing(c.env);
@@ -155,13 +155,17 @@ function nodeOutgoing(env: unknown): { destroy(): void } | null {
   return typeof destroy === "function" ? { destroy: () => destroy.call(outgoing) } : null;
 }
 
-/** Turns what is wrong, by path, into the `invalid-request` error clients show beside each field. */
+/**
+ * Turns what is wrong, by path, into the `invalid-request` error clients
+ * show beside each field. `where` is the part of the request the paths are
+ * in, when they do not say it.
+ */
 export function invalidRequest(
   problems: readonly { path: readonly PropertyKey[]; message: string }[],
-  where: string,
+  where?: string,
 ): NoviError {
   const issues = problems.slice(0, 20).map((problem) => ({
-    path: [where, ...problem.path.map(String)].join("."),
+    path: [...(where === undefined ? [] : [where]), ...problem.path.map(String)].join("."),
     message: problem.message,
   }));
   const first = issues[0];
@@ -183,29 +187,10 @@ function parse<T extends z.ZodType>(schema: T, value: unknown, where: string): z
   return result.data;
 }
 
-/** Percent-encoded bytes, together: UTF-8 writes no part of a character as anything else. */
-const ENCODED = /(?:%[0-9a-f]{2})+/gi;
-
-/**
- * Refuses a query string whose percent-encoded bytes are not UTF-8: read
- * as text, each would become U+FFFD, which is not what was sent.
- */
-function checkEncoding(search: string): void {
-  for (const [bytes] of search.matchAll(ENCODED)) {
-    try {
-      decodeURIComponent(bytes);
-    } catch {
-      throw new NoviError("invalid-request", NOT_UTF8);
-    }
-  }
-}
-
 /** The query string as an object: one value as a string, repeated keys as a list. */
-function queryObject(address: string): Record<string, string | string[]> {
+function queryObject(query: URLSearchParams): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
-  const url = new URL(address);
-  checkEncoding(url.search);
-  for (const [key, value] of url.searchParams) {
+  for (const [key, value] of query) {
     const existing = out[key];
     out[key] =
       existing === undefined
@@ -284,9 +269,15 @@ async function parseInput<R extends RouteContract>(
   ) {
     await checkUnusedBody(c, limit);
   }
+  // Before any of it is decoded: what bytes that are not text would become was not sent.
+  const url = new URL(c.req.url);
+  const notText = addressProblem(url.pathname, contract.query ? url.search : "", contract.path);
+  if (notText !== null) throw invalidRequest([notText]);
   return {
     params: contract.params ? parse(contract.params, c.req.param(), "params") : undefined,
-    query: contract.query ? parse(contract.query, queryObject(c.req.url), "query") : undefined,
+    query: contract.query
+      ? parse(contract.query, queryObject(url.searchParams), "query")
+      : undefined,
     body: contract.body ? parse(contract.body, await readJson(c, limit), "body") : undefined,
   } as RouteRequest<R>;
 }

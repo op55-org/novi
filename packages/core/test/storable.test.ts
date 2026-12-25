@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
 import {
+  addressProblem,
   authRoutes,
   call,
   col,
+  decodeAddress,
   type Expr,
   isStorable,
   lit,
@@ -108,6 +110,53 @@ describe("the text of a request that cannot be saved", () => {
     expect(problem?.path).toEqual(Array.from({ length: 512 }, () => 0));
     const wide = Array.from({ length: 100_000 }, (_, at) => ({ at: at === 99_999 ? NUL : "" }));
     expect(places(wide)).toEqual(["99999.at"]);
+  });
+});
+
+describe("an address", () => {
+  it("is read as text, or not at all", () => {
+    for (const [written, text] of [
+      ["", ""],
+      ["plain", "plain"],
+      ["caf%C3%A9 %f0%9f%98%80", "café 😀"],
+      ["100%25", "100%"],
+      ["%25ED%25A0%2580", "%ED%A0%80"],
+      ["%2500", "%00"],
+      ["a%00b", "a\0b"],
+      // A percent sign that begins no escape is itself.
+      ["100%", "100%"],
+      ["%zz%4", "%zz%4"],
+    ] as const)
+      expect(decodeAddress(written), written).toBe(text);
+    for (const written of [
+      "x%ED%A0%80",
+      "%ED%BE%80",
+      "%ff",
+      "caf%E9",
+      "%F0%9F%98",
+      "%C0%80",
+      "%80%C3%A9",
+      "%F4%90%80%80",
+    ])
+      expect(decodeAddress(written), written).toBeNull();
+  });
+
+  it("is told by the place that is not text, never by what it holds", () => {
+    const route = "/api/v1/dashboards/:id/parameters/:parameterId/values";
+    const at = (pathname: string, search = "") => addressProblem(pathname, search, route)?.path;
+    expect(at("/api/v1/dashboards/a/parameters/b/values", "?q=1&r=%F0%9F%98%80")).toBeUndefined();
+    expect(at("/api/v1/dashboards/%ff/parameters/%ff/values")).toEqual(["params", "id"]);
+    expect(at("/api/v1/dashboards/a/parameters/x%ED%A0%80/values")).toEqual([
+      "params",
+      "parameterId",
+    ]);
+    expect(at("/api/v1/%ff/a/parameters/b/values")).toEqual(["path"]);
+    expect(at("/api/v1/dashboards/a/parameters/b/values", "?q=1&s%20t=%ff")).toEqual([
+      "query",
+      "s t",
+    ]);
+    for (const search of ["?%ff=1", "?a%00=%ff", "?=%ff", "?%ff"])
+      expect(at("/api/v1/dashboards/a/parameters/b/values", search), search).toEqual(["query"]);
   });
 });
 

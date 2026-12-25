@@ -23,8 +23,8 @@ export class BodyTooLarge extends NoviError {
   }
 }
 
-/** What a request is told whose text is not UTF-8, which JSON and addresses are written in. */
-export const NOT_UTF8 = "The request holds text that is not UTF-8. Send it as UTF-8.";
+/** What a request is told whose body is not UTF-8, which JSON is written in. */
+const NOT_UTF8 = "The request holds text that is not UTF-8. Send it as UTF-8.";
 
 /** A body whose bytes are not text. The agents' protocol calls it a parse error. */
 export class BodyNotText extends NoviError {

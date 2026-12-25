@@ -222,3 +222,57 @@ export function textProblems(value: unknown, schema?: z.ZodType): TextProblem[] 
   }
   return problems;
 }
+
+/** What a request is told whose address does not hold text. */
+const ADDRESS_NOT_TEXT = "The address holds text that is not UTF-8. Send it as UTF-8.";
+
+/** Percent-encoded bytes, together: UTF-8 writes no part of a character as anything else. */
+const ENCODED = /(?:%[0-9a-f]{2})+/gi;
+
+/**
+ * A part of an address with its percent-encoded bytes read as text; null
+ * when they are not UTF-8. Every reader of an address asks this first:
+ * decoders differ in what they make of such bytes (U+FFFD, the escapes as
+ * written, an error), and none of it is what was sent. A percent sign that
+ * begins no escape is itself, as browsers and the router read it.
+ */
+export function decodeAddress(part: string): string | null {
+  let isText = true;
+  const text = part.replace(ENCODED, (bytes) => {
+    try {
+      return decodeURIComponent(bytes);
+    } catch {
+      isText = false;
+      return "";
+    }
+  });
+  return isText ? text : null;
+}
+
+/**
+ * The first place of a request's address that does not hold text
+ * (`decodeAddress`), or null. `pathname` and `search` are the address's as
+ * sent, `route` the path of its contract, which names the path's
+ * parameters.
+ */
+export function addressProblem(
+  pathname: string,
+  search: string,
+  route: string,
+): TextProblem | null {
+  const named = route.split("/");
+  for (const [index, segment] of pathname.split("/").entries()) {
+    if (decodeAddress(segment) !== null) continue;
+    const name = named[index];
+    const path = name?.startsWith(":") ? ["params", name.slice(1)] : ["path"];
+    return { path, message: ADDRESS_NOT_TEXT };
+  }
+  for (const pair of search.replace(/^\?/, "").split("&")) {
+    if (decodeAddress(pair) !== null) continue;
+    // A name that cannot be told is not: the query is.
+    const name = decodeAddress(pair.split("=", 1)[0] ?? "") ?? "";
+    const path = name === "" || !isStorable(name) ? ["query"] : ["query", name];
+    return { path, message: ADDRESS_NOT_TEXT };
+  }
+  return null;
+}

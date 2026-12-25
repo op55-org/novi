@@ -13,6 +13,7 @@ import {
   newId,
   questionRoutes,
   ROOT_COLLECTION_ID,
+  routeUrl,
   type StructuredQuery,
 } from "@novi/core";
 import { sql } from "drizzle-orm";
@@ -226,17 +227,19 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
       expect(JSON.stringify(key)).not.toContain(MARK);
     });
 
-    it("refuses bytes that are not UTF-8 where they would become other text", async () => {
-      const ask = (path: string, init: RequestInit = {}) =>
-        server.app.request(path, {
-          ...init,
-          headers: {
-            cookie: admin.cookie ?? "",
-            origin: ORIGIN,
-            "x-novi-request": "1",
-            "content-type": "application/json",
-          },
-        });
+    /** A request written by hand, for what no client of ours would send. */
+    const ask = (path: string, init: RequestInit = {}) =>
+      server.app.request(path, {
+        ...init,
+        headers: {
+          cookie: admin.cookie ?? "",
+          origin: ORIGIN,
+          "x-novi-request": "1",
+          "content-type": "application/json",
+        },
+      });
+
+    it("refuses a body whose bytes are not UTF-8, which would become other text", async () => {
       const latin1 = Buffer.from(`{"name":"Caf\xe9","description":"${MARK}"}`, "latin1");
       const halfway = Buffer.from('{"name":"Café"}', "utf8").subarray(0, 13);
       for (const sent of [latin1, halfway, Buffer.from([0x22, 0xed, 0xa0, 0x80, 0x22])]) {
@@ -249,20 +252,69 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
           },
         });
       }
-      for (const [search, status] of [
-        ["q=%FF", 400],
-        ["q=caf%E9", 400],
-        ["q=%ED%A0%80", 400],
-        ["%FF=a", 400],
-        ["q=caf%C3%A9+%F0%9F%98%80", 200],
-        ["q=100%25", 200],
-        // Not an encoding at all: read as it is written, as every browser does.
-        ["q=100%", 200],
-      ] as const) {
-        const response = await ask(`/api/v1/users?${search}`);
-        expect(response.status, search).toBe(status);
+    });
+
+    it("refuses an address whose bytes are not UTF-8, by its place, and logs none of it", async () => {
+      const wrong: string[] = [];
+      const places = ROWS.filter((row) => row.part !== "body" && !row.route.startsWith("visitor"));
+      expect(places.length).toBeGreaterThan(100);
+      for (const { route, part, path } of places) {
+        const contract = CONTRACTS.get(route);
+        const name = path.split(".")[1] ?? "";
+        if (!contract) throw new Error(`No route ${route}.`);
+        const params = Object.fromEntries(
+          [...contract.path.matchAll(/:(\w+)/g)].map(([, each]) => [
+            each as string,
+            each === name && part === "params"
+              ? MARK
+              : (choicesOf(contract.params, each as string)[0] ?? newId()),
+          ]),
+        );
+        // Half a pair as three bytes, a byte alone, and a character cut short.
+        for (const bytes of ["%ED%A0%80", "%ff", "%C3%A9%F0%9F%98"]) {
+          const address = routeUrl(contract.path, params);
+          const sent =
+            part === "params"
+              ? address.replace(MARK, `${MARK}${bytes}`)
+              : `${address}?${name}=${MARK}${bytes}`;
+          const response = await ask(sent, {
+            method: contract.method,
+            ...(contract.body ? { body: "{}" } : {}),
+          });
+          const answer = await response.text();
+          const issues = `"issues":[{"path":"${path}","message":"The address holds text that is not UTF-8. Send it as UTF-8."}]`;
+          if (response.status !== 400 || !answer.includes(issues) || answer.includes(MARK))
+            wrong.push(`${route} ${path} ${bytes}: ${response.status} ${answer.slice(0, 200)}`);
+        }
       }
+      expect(wrong).toEqual([]);
+      // Nor where nothing answers, or where the app's page does.
+      for (const path of [`/api/v1/no-such/${MARK}%ED%A0%80`, `/questions/${MARK}%ff`])
+        await ask(path);
+      expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
       expect(failures()).toEqual([]);
+    }, 120_000);
+
+    it("reads an address that is text as it was written, percent signs and all", async () => {
+      const found = async (search: string) => {
+        const response = await ask(`/api/v1/users?${search}`);
+        expect(response.status, search).toBe(200);
+        return ((await response.json()) as { users: { name: string }[] }).users.length;
+      };
+      await server.addUser(admin, { email: "cafe@example.com", name: "Café 😀 100%ED" });
+      expect(await found("q=Caf%C3%A9+%F0%9F%98%80")).toBe(1);
+      expect(await found("q=100%25ED")).toBe(1);
+      // Not an escape at all: itself, as every browser reads it.
+      expect(await found("q=100%")).toBe(1);
+      // An escaped percent sign begins no escape, whatever follows it.
+      for (const path of ["/api/v1/users/x%25ED%25A0%2580", "/api/v1/users/caf%C3%A9%25"]) {
+        const response = await ask(path);
+        const body = (await response.json()) as ErrorBody;
+        expect(response.status, path).toBe(400);
+        expect(JSON.stringify(body), path).not.toContain("not UTF-8");
+        expect(server.logs.lines.at(-1)).toMatchObject({ status: 400 });
+      }
+      expect(JSON.stringify(server.logs.lines.slice(-2))).toContain("café%25");
     });
 
     it("tells a password that no one can have what a wrong one is told", async () => {
