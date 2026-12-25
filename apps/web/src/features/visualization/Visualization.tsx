@@ -44,6 +44,7 @@ import type {
   VisualizationRendered,
   VisualizationRun,
 } from "./contracts.ts";
+import { DrawBoundary } from "./drawing/DrawBoundary.tsx";
 import type { DrawOutcome } from "./drawing/index.tsx";
 import { Failure } from "./Failure.tsx";
 import { VisualizationIcon } from "./icons.tsx";
@@ -51,6 +52,7 @@ import { keptView, orderKey, pivotViewShape } from "./keptView.ts";
 import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "./registry.tsx";
 import { VisualizationSkeleton } from "./Skeleton.tsx";
+import { useSignedIn } from "./signedIn.tsx";
 import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
 export interface VisualizationProps {
@@ -142,7 +144,31 @@ export interface VisualizationProps {
  * and shared, and a change of layout around this component (same props)
  * does not draw again.
  */
-export const Visualization = memo(function Visualization({
+export const Visualization = memo(function Visualization(props: VisualizationProps) {
+  const registry = useVisualizationRegistry();
+  const { run, type, settings, version, showTable, className } = props;
+  const result = run.status === "failed" ? undefined : run.result;
+  // What a failure is of: with another answer, type, or settings it is tried again.
+  const asked = useMemo(
+    () => ({}),
+    [registry, run.status, result, type, settings, version, showTable],
+  );
+  return (
+    <DrawBoundary
+      guarding={asked}
+      frame={(failure) => (
+        <div className={cx("viz", className)}>
+          <div className="viz__body">{failure}</div>
+        </div>
+      )}
+    >
+      {() => <Chosen {...props} />}
+    </DrawBoundary>
+  );
+});
+
+/** The visualization inside its guard: a definition is code that can throw as it is asked whether it fits. */
+function Chosen({
   run,
   type,
   settings,
@@ -164,6 +190,7 @@ export const Visualization = memo(function Visualization({
   className,
 }: VisualizationProps) {
   const registry = useVisualizationRegistry();
+  const signedIn = useSignedIn();
   const noticeId = useId();
   const resources = useContext(VizResourcesContext);
   const address = resources.baseMap?.tiles;
@@ -518,7 +545,9 @@ export const Visualization = memo(function Visualization({
           <div className="viz-state">
             <EmptyState
               size="compact"
-              title={outcome.reason}
+              title={
+                signedIn ? outcome.reason : t("This chart cannot be drawn from the latest results")
+              }
               action={
                 onEditSettings ? (
                   <Button onClick={onEditSettings}>{t("Choose again")}</Button>
@@ -596,7 +625,7 @@ export const Visualization = memo(function Visualization({
       <Notices id={noticeId} notices={notices} onDownload={onDownload} />
     </div>
   );
-});
+}
 
 const EMPTY: StoredSettings = {};
 
@@ -732,7 +761,11 @@ function Notices({
   );
 }
 
-/** A visualization that cannot draw this result: why, and one click to one that can. */
+/**
+ * A visualization that cannot draw this result: why, in its definition's
+ * words, for whoever is signed in and can change it, and one click to one
+ * that can.
+ */
 function Misfit({
   name,
   reason,
@@ -747,12 +780,13 @@ function Misfit({
   stored: boolean;
   onChoose: (type: string) => void;
 }) {
+  const signedIn = useSignedIn();
   return (
     <div className="viz-state">
       <EmptyState
         size="compact"
         title={t("{name} does not fit these results", { name: t(name) })}
-        description={t(reason)}
+        description={signedIn ? t(reason) : undefined}
         action={
           alternative ? (
             <Button

@@ -6898,13 +6898,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
-  Whatever fails (the run, loading the code, making the drawing, painting
-  it) is shown by one component, `Failure`: what a drawing throws or
-  reports is held by the boundary around it (`DrawBoundary`). It says
+  Whatever fails (the run, choosing what draws it, loading the code,
+  making the drawing, painting it) is shown by one component, `Failure`:
+  what a definition throws as it is asked whether it fits, and what a
+  drawing throws or reports, is held by the boundary around each
+  (`DrawBoundary`), so the cards beside it stand. It says
   what an error holds only under a root that says whoever is looking is
   signed in (`SignedInProvider`, beside the registry): the app's does, and
   a published page's, or one that says nothing, reads what failed and what
-  to do. Nor is an error written to a visitor's console, where React puts
+  to do. The same holds where a visualization does not fit or was saved
+  with a column that is gone: why is a definition's words, or a column's
+  name, and is said to whoever is signed in. Nor is an error written to a visitor's console, where React puts
   what a boundary caught (`publicRoot`).
 - Results are kept out of React state: Herceg tables are cached by run id,
   a dashboard's cards each read their own run from the page's runner, and
