@@ -346,9 +346,12 @@ describe("a question's description", () => {
         const { api, tab, user, text } = await failedOnce(original);
         await user.clear(text);
         if (original !== null) await user.keyboard(original);
-        await user.tab();
-        await waitFor(() => expect(screen.queryByText("Not now. Try again.")).toBeNull());
+        // At once, with the keyboard still in the field: there is nothing left to try again.
+        expect(document.activeElement).toBe(text);
+        expect(screen.queryByText("Not now. Try again.")).toBeNull();
         expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+        expect(text.getAttribute("aria-invalid")).not.toBe("true");
+        await user.tab();
         expect(shown()?.value).toBe(original ?? undefined);
         tab.unmount();
         await reloaded(api);

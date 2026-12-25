@@ -179,4 +179,32 @@ describe("InlineTextField", () => {
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(sent).toEqual(["Sales"]);
   });
+
+  it("drops a failure at once when what is typed is what is saved, and does not bring it back", async () => {
+    const user = userEvent.setup();
+    function Comparing() {
+      const [draft, setDraft] = useState("Orders");
+      return (
+        <InlineTextField
+          aria-label="Name"
+          value={draft}
+          changed={draft !== "Orders"}
+          onChange={setDraft}
+          onSave={() => Promise.reject(new Error("The server could not be reached."))}
+          onDrop={() => setDraft("Orders")}
+        />
+      );
+    }
+    render(<Comparing />);
+    const input = screen.getByRole("textbox", { name: "Name" });
+    await user.type(input, "!{Enter}");
+    await screen.findByText("The server could not be reached.");
+    await user.keyboard("{Backspace}");
+    expect(document.activeElement).toBe(input);
+    expect(screen.queryByText("The server could not be reached.")).toBeNull();
+    // What is typed next has not failed.
+    await user.keyboard("?");
+    expect(screen.queryByText("The server could not be reached.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
 });
