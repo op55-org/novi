@@ -163,11 +163,14 @@ describe("apps nobody connects", () => {
     expect(await jobs.runDue()).toBeGreaterThan(0);
   };
 
-  it("are kept to a number, a day, and no longer, and those connected are not among them", async () => {
+  it("are kept to a number, a day, and no longer, and those once connected are not among them", async () => {
     const { db } = own.services;
     const held = await connectApp(own, boss);
     // Allowed today, and its code not traded: someone is connecting it.
     const allowed = await codeFor(own, boss, await registerApp(own));
+    // Connected once, and disconnected: remembered, for whoever may allow it again.
+    const ended = await connectApp(own, boss);
+    await post(own, "/oauth/revoke", { client_id: ended.clientId, token: ended.access });
     // As many strangers as there is room for but one, from as many addresses as it takes.
     const now = own.clock.now();
     await db.insert(agentClients).values(
@@ -193,14 +196,16 @@ describe("apps nobody connects", () => {
     // Nothing goes before its day is over.
     own.clock.advance(UNUSED_APP_MS - 1);
     await pruned();
-    expect(await dynamic()).toBe(MAX_UNUSED_REGISTRATIONS + 2);
+    expect(await dynamic()).toBe(MAX_UNUSED_REGISTRATIONS + 3);
     own.clock.advance(2);
     await pruned();
     const left = await db
       .select({ id: agentClients.id })
       .from(agentClients)
       .where(eq(agentClients.kind, "dynamic"));
-    expect(left.map((row) => row.id).sort()).toEqual([held.clientId, allowed.clientId].sort());
+    expect(left.map((row) => row.id).sort()).toEqual(
+      [held.clientId, ended.clientId, allowed.clientId].sort(),
+    );
     expect((await register(own)).status).toBe(201);
     expect(await db.$count(agentClients, eq(agentClients.kind, "registered"))).toBe(1);
   });

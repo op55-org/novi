@@ -31,9 +31,10 @@ import { type AppClaim, claimedName, usableAddresses, wantsRefresh } from "./met
  * | `dynamic` | A row from its registration. |
  * | `registered` | A row until an administrator removes it. |
  *
- * A row of the first two goes once nobody has had the app connected for a
- * day (`pruneApps`). Connected means a token of it lives: one that ended
- * is history, which goes with the app.
+ * A row of the first two goes by itself (`pruneApps`): a day after it was
+ * made, where nobody ever had the app connected; and thirty days after the
+ * last connection through it ended, where someone had. Connected means a
+ * token of it lives: one that ended is history, which goes with the app.
  */
 
 /** An app as a request to connect names it. */
@@ -85,8 +86,16 @@ export const REGISTRATIONS_PER_ADDRESS: RateLimit = {
  */
 export const MAX_UNUSED_REGISTRATIONS = 2_000;
 
-/** How long an app that nobody registered by hand is kept while nobody has it connected. */
+/** How long an app that nobody registered by hand is kept while nobody ever had it connected. */
 export const UNUSED_APP_MS = 24 * 60 * 60_000;
+
+/**
+ * How long such an app is remembered after the last connection through it
+ * ended, so that its person can allow it again: an app that registered
+ * itself goes on using the identifier it was given. It is remembered by its
+ * ended tokens, which are kept as long (`ENDED_TOKEN_MS`).
+ */
+export const REMEMBERED_APP_MS = 30 * 24 * 60 * 60_000;
 
 /** Serializes registrations while they are counted, across servers; an arbitrary constant. */
 const REGISTRATION_LOCK = 7_366_840_147;
@@ -223,9 +232,15 @@ const allowedTo = (executor: Executor) =>
       .where(eq(agentCodes.clientId, agentClients.id)),
   );
 
-/** Whether nobody has had an app connected since `at`, nor is connecting it. */
-const unusedSince = (executor: Executor, at: Date) =>
-  and(not(connectedSince(executor, at)), not(allowedTo(executor)));
+/** The row an app has, when it has one: a document's app is looked for by its address. */
+export async function rowIdOf(executor: Executor, app: App): Promise<string | null> {
+  if (app.id !== null || app.address === null) return app.id;
+  const [row] = await executor
+    .select({ id: agentClients.id })
+    .from(agentClients)
+    .where(eq(agentClients.address, app.address));
+  return row?.id ?? null;
+}
 
 /** An app's registration of itself refused, by the protocol's code (RFC 7591, 3.2.2). */
 export interface RegistrationRefused {
@@ -266,7 +281,14 @@ export async function registerItself(
     const [held] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(agentClients)
-      .where(and(eq(agentClients.kind, "dynamic"), unusedSince(tx, now)));
+      .where(
+        and(
+          eq(agentClients.kind, "dynamic"),
+          // One whose connection ended is remembered, and is no stranger's row.
+          not(connectedSince(tx, new Date(now.getTime() - REMEMBERED_APP_MS))),
+          not(allowedTo(tx)),
+        ),
+      );
     if (Number(held?.count ?? 0) >= MAX_UNUSED_REGISTRATIONS) return true;
     await tx.insert(agentClients).values({
       id,
@@ -288,14 +310,16 @@ export async function registerItself(
 }
 
 /**
- * Deletes the apps nobody registered by hand that nobody has had connected
- * for a day, with what is left of their ended tokens. Run by the pruning
- * job. An app is held before it is judged: one someone is allowing
+ * Deletes the apps nobody registered by hand that nobody ever had
+ * connected, a day after they were made (`UNUSED_APP_MS`), and those whose
+ * last connection ended thirty days ago (`REMEMBERED_APP_MS`), with what is
+ * left of their ended tokens. Run by the pruning job. An app is held before
+ * it is judged: one someone is allowing
  * at this moment is passed over, and whoever allows it after finds it gone
  * (`keepApp`), so no code is given for an app that goes with it.
  */
 export async function pruneApps(services: Pick<Services, "db" | "clock">): Promise<void> {
-  const cutoff = new Date(services.clock.now().getTime() - UNUSED_APP_MS);
+  const now = services.clock.now().getTime();
   await transaction(services.db, async (tx) => {
     const held = await tx
       .select({ id: agentClients.id })
@@ -303,14 +327,22 @@ export async function pruneApps(services: Pick<Services, "db" | "clock">): Promi
       .where(
         and(
           inTexts(agentClients.kind, ["document", "dynamic"]),
-          lt(agentClients.createdAt, cutoff),
+          lt(agentClients.createdAt, new Date(now - UNUSED_APP_MS)),
         ),
       )
       .for("update", { skipLocked: true });
     if (held.length === 0) return;
     const ids = held.map((row) => row.id);
     // Judged by a statement of its own, which sees every code written before they were held.
-    await tx.delete(agentClients).where(and(inIds(agentClients.id, ids), unusedSince(tx, cutoff)));
+    await tx
+      .delete(agentClients)
+      .where(
+        and(
+          inIds(agentClients.id, ids),
+          not(connectedSince(tx, new Date(now - REMEMBERED_APP_MS))),
+          not(allowedTo(tx)),
+        ),
+      );
   });
 }
 

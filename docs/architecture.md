@@ -6543,14 +6543,21 @@ The product calls such a client an app.
 | Kind | Known by | Bounds |
 | --- | --- | --- |
 | `document` | The `https` address of a document that describes it (a client ID metadata document), which is its identifier. Novi reads the document through the outbound module, as a caller of its own kind: public addresses alone, even where the operator names a private one; the address that was checked; no redirect; 5 seconds; 5 KB. | 30 reads per address in 15 minutes, by signed-in people only. Kept in memory as long as it allows, from a minute to an hour. Every failure is told in the same words. |
-| `dynamic` | Registering itself. Given no secret, whatever it asks for. | 100 per address a day; 2,000 that nobody has connected, over the installation. |
+| `dynamic` | Registering itself. Given no secret, whatever it asks for. | 100 per address a day; 2,000 that nobody has had connected in the last 30 days, over the installation. |
 | `registered` | An administrator, by hand; with a secret if they choose. | 100. Kept until an administrator removes it. |
 
-An app is connected while someone has a live token through it. One of the
-first two kinds that nobody has had connected for a day, and that no code
-is waiting for, is deleted by the hourly job, with its ended tokens.
-Known by a document, it is known again the next time someone allows it;
-registered by itself, it has to register again. Activity goes on naming it.
+An app is connected while someone has a live token through it. The hourly
+job deletes those of the first two kinds nobody uses (`pruneApps`), with
+their ended tokens, but none that a code is waiting for:
+
+| The app | Is kept |
+| --- | --- |
+| Nobody ever had it connected | A day (`UNUSED_APP_MS`) |
+| Someone had it connected | 30 days after its last connection ended (`REMEMBERED_APP_MS`), so they can allow it again as it is |
+
+After that, one known by a document is known again the next time someone
+allows it, and one that registered itself has to register again. Activity
+goes on naming it.
 
 An administrator turns either of the first two off; the apps known that
 way are then refused, and connect again when it is on. What an app says of

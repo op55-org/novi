@@ -612,9 +612,12 @@ export function clientName(name: unknown, version: unknown): string | null {
   return suffix === "" ? base : `${base} ${suffix}`;
 }
 
-/** Deletes tokens that expired or were revoked more than 30 days ago. Run by the pruning job. */
+/** How long a token is kept once it expired or was revoked. */
+export const ENDED_TOKEN_MS = 30 * DAY_MS;
+
+/** Deletes tokens that expired or were revoked `ENDED_TOKEN_MS` ago. Run by the pruning job. */
 export async function pruneAccessTokens(services: Pick<Services, "db" | "clock">): Promise<void> {
-  const cutoff = new Date(services.clock.now().getTime() - 30 * DAY_MS);
+  const cutoff = new Date(services.clock.now().getTime() - ENDED_TOKEN_MS);
   await services.db
     .delete(accessTokens)
     .where(or(lt(accessTokens.expiresAt, cutoff), lt(accessTokens.revokedAt, cutoff)));

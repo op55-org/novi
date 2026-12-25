@@ -2,13 +2,14 @@ import { gzipSync } from "node:zlib";
 import { activityRoutes, connectRoutes, tokenRoutes } from "@novi/core";
 import { eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DOCUMENTS_PER_ADDRESS } from "../src/agents/authorization/apps.ts";
+import { DOCUMENTS_PER_ADDRESS, REMEMBERED_APP_MS } from "../src/agents/authorization/apps.ts";
 import {
   DOCUMENT_BYTES,
   DOCUMENT_TIMEOUT_MS,
   isDocumentAddress,
 } from "../src/agents/authorization/documents.ts";
 import { accessTokens, agentClients, agentCodes, rateLimits } from "../src/db/schema.ts";
+import { ENDED_TOKEN_MS } from "../src/identity/access-tokens.ts";
 import { changeAgentSettings, turnOnAgents } from "./support/agents.ts";
 import {
   allow,
@@ -390,7 +391,36 @@ describe("a document that changes", () => {
 });
 
 describe("an app nobody is connected through any more", () => {
-  it("is kept for a day, however it became known, and named in Activity after", async () => {
+  it("is remembered no longer than the ended tokens it is remembered by", () => {
+    expect(REMEMBERED_APP_MS).toBe(30 * DAY_MS);
+    expect(REMEMBERED_APP_MS).toBeLessThanOrEqual(ENDED_TOKEN_MS);
+  });
+
+  it("is itself again when its person allows it, and starts its thirty days anew", async () => {
+    const own = await createConnectServer();
+    try {
+      const boss = await own.setupAdmin();
+      await turnOnAgents(boss);
+      const { db } = own.services;
+      const held = await connectApp(own, boss);
+      const known = () => db.$count(agentClients, eq(agentClients.id, held.clientId));
+      for (let time = 0; time < 2; time++) {
+        const { tokens } = await boss.ok(tokenRoutes.list, {});
+        await boss.ok(tokenRoutes.revoke, { params: { id: tokens[0]?.id ?? "" } });
+        own.clock.advance(REMEMBERED_APP_MS - 1);
+        await db.update(agentCodes).set({ createdAt: new Date(Date.now() - 2 * DAY_MS) });
+        await own.services.jobs.enqueue(db, { kind: "agents-prune" });
+        expect(await own.services.jobs.runDue()).toBeGreaterThan(0);
+        expect(await known()).toBe(1);
+        // The identifier it registered under still opens the page, which it could not make again.
+        if (time === 0) await connectApp(own, boss, { clientId: held.clientId });
+      }
+    } finally {
+      await own.stop();
+    }
+  });
+
+  it("is remembered for thirty days, however it became known, and named in Activity after", async () => {
     const own = await createConnectServer({ appDocuments: site.options });
     try {
       const boss = await own.setupAdmin();
@@ -426,7 +456,7 @@ describe("an app nobody is connected through any more", () => {
         for (const [name, days] of [
           ["ended at once", 30],
           ["ended later", 30],
-          ["runs out", 30],
+          ["runs out", 7],
           ["stays", 90],
         ] as const) {
           await connected(`${name}, by ${how}`, days, document);
@@ -439,17 +469,26 @@ describe("an app nobody is connected through any more", () => {
       expect(await leftAfter(0.5)).toEqual(
         both("ended at once", "ended later", "runs out", "stays"),
       );
-      expect(await leftAfter(1)).toEqual(both("ended later", "runs out", "stays"));
-      // A day from when it ended, not from when the app became known.
       for (const each of both("ended later")) await disconnect(each);
-      expect(await leftAfter(0.5)).toEqual(both("ended later", "runs out", "stays"));
+      // Day 29.5, then 30.5: thirty days from when it ended, not from when the app became known.
+      expect(await leftAfter(27.5)).toEqual(
+        both("ended at once", "ended later", "runs out", "stays"),
+      );
+      expect(await leftAfter(1)).toEqual(both("ended later", "runs out", "stays"));
+      // Nobody ever connected these: a day is all they have.
+      await registerApp(own, { client_name: "never connected" });
       const { events } = await boss.ok(activityRoutes.list, { query: { kind: "token.revoke" } });
+        ["never connected", ...both("ended at once", "ended later", "runs out", "stays")].sort(),
+      );
+      // Day 2.
+      expect(await leftAfter(1.5)).toEqual(
       expect(events.map((event) => event.entity?.name)).toEqual(
         expect.arrayContaining(both("ended at once", "ended later")),
       );
-      expect(await leftAfter(1)).toEqual(both("runs out", "stays"));
-      // Day 32: what was let run out on day 30 goes too, and nothing is left of what went.
-      expect(await leftAfter(29)).toEqual(both("stays"));
+      // Day 32.5; then 37.5, thirty days after some were let run out on the seventh.
+      expect(await leftAfter(2)).toEqual(both("runs out", "stays"));
+      expect(await leftAfter(5)).toEqual(both("stays"));
+      // Nothing is left of what went.
       expect(await db.$count(accessTokens)).toBe(2);
     } finally {
       await own.stop();

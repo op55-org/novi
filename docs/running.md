@@ -2014,6 +2014,7 @@ request.
 
 What an app holds until then depends on whether it renews its access,
 which it says when it makes itself known. One registered by hand is taken
+| How long Novi knows an app nobody registered by hand | A day, when nobody ever connected it. 30 days after its last connection ended, when someone did: until then they can connect it again as it is, and after that an app that registered itself has to do so again. |
 to.
 
 | App | Holds | If a copy of it is taken |
