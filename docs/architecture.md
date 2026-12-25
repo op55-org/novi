@@ -5268,6 +5268,9 @@ thing.
   by the end it is at in all of them, or by both ends where they are one
   link's. Where neither says exactly them (links from it and to it, or one
   of its own that is not drawn), it names nothing.
+- Herceg names at most fifty things, the largest where they are sized, and
+  fewer in larger networks (forty of eighty), and leaves out a name that
+  would cover a thing or another name. The tooltip names every one.
 - Things stand by their links, around a circle, or in layers from start to
   end. It zooms where it is drawn at 360 by 220 pixels or more. A swipe over
   a card's scrolls the page, and moves the network where it is drawn 400
