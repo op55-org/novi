@@ -1511,6 +1511,65 @@ describe("what Databricks repeats of a credential", () => {
   }, 20_000);
 });
 
+describe("the stand-in for Databricks", () => {
+  /** What it says against a statement sent through the driver, which sends any as it is given. */
+  const against = async (text: string, params: SqlParam[] = [], kinds: ParamKind[] = []) => {
+    const connection = await connect();
+    const error = await failure(connection.run(sql(text, params, kinds), options()));
+    expect(standin.statements).toEqual([]);
+    return { error, broken: standin.broken.splice(0) };
+  };
+
+  it("takes a statement only with every parameter it names, once, and no other", async () => {
+    expect((await against("SELECT :p1")).broken).toEqual([":p1 is bound to nothing."]);
+    expect((await against("SELECT :p1, :p2", ["a"])).broken).toEqual([":p2 is bound to nothing."]);
+    // What only looks like one: in strings, names, comments, and paths into a value, and a cast.
+    const none = "SELECT ':p1', \":p1\", r'\\', `:p1`, doc:p1, x::INT -- :p1\n/* :p1 */ FROM t";
+    expect((await against(none, ["a"])).broken).toEqual([":p1 is not in the text."]);
+    expect((await rowsOf(await connect(), none)).rows).toEqual([[1]]);
+    const twice = await connect();
+    await collect(await twice.run(sql("SELECT :p1, :p1", ["a"]), options()), LIMITS);
+  });
+
+  it("takes only a value its type has", async () => {
+    const cases: [ParamKind, SqlParam, boolean][] = [
+      ["integer", "9223372036854775807", true],
+      ["integer", "-9223372036854775808", true],
+      ["integer", "9223372036854775808", false],
+      ["integer", "1.0", false],
+      ["number", 1.7976931348623157e308, true],
+      ["number", "1e309", false],
+      ["number", Number.NaN, false],
+      ["boolean", "yes", false],
+      ["date", "2024-02-29", true],
+      ["date", "2026-02-30", false],
+      ["date", "2026-13-01", false],
+      ["local", "2026-02-28 23:59:59.5", true],
+      ["local", "2026-02-28 24:00:00", false],
+      ["instant", "2026-04-30T00:00:00.000Z", true],
+      ["instant", "2026-04-31T00:00:00.000Z", false],
+      ["instant", "2026-04-30 00:00:00", false],
+    ];
+    for (const [kind, value, taken] of cases) {
+      standin.statements.length = 0;
+      const connection = await connect();
+      const run = connection.run(sql("SELECT :p1", [value], [kind]), options());
+      if (taken) await collect(await run, LIMITS);
+      else await failure(run);
+      const said = `${kind} ${value}`;
+      expect({ said, sent: standin.statements.length }).toEqual({ said, sent: taken ? 1 : 0 });
+      expect(standin.broken.splice(0), said).toHaveLength(taken ? 0 : 1);
+    }
+  });
+
+  it("takes no statement longer than the API does", async () => {
+    const text = `SELECT '${"x".repeat(16 * 1024 * 1024)}'`;
+    const { error, broken } = await against(text);
+    expect(broken).toEqual(["A statement of more than 16 MiB."]);
+    expect(error.code).toBe("query-failed");
+  }, 30_000);
+});
+
 /** What a statement was sent with, beside its text and its values. */
 const SENT: Omit<SentStatement, "text" | "parameters"> = {
   id: "",

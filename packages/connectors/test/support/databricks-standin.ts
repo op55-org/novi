@@ -94,15 +94,48 @@ interface Refusal {
   message: string;
 }
 
-const TYPES: Readonly<Record<string, RegExp>> = {
-  STRING: /^[\s\S]*$/,
-  BIGINT: /^[+-]?\d{1,19}$/,
-  DOUBLE: /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i,
-  BOOLEAN: /^(?:true|false)$/,
-  DATE: /^\d{4}-\d{2}-\d{2}$/,
-  TIMESTAMP: /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/,
-  TIMESTAMP_NTZ: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?$/,
+/** Whether text of this form names a day there is, and a time of it. */
+const inCalendar =
+  (form: RegExp) =>
+  (text: string): boolean => {
+    const [, year = "", month = "", day = "", hour = "0", minute = "0", second = "0"] =
+      form.exec(text) ?? [];
+    if (day === "") return false;
+    const date = new Date(0);
+    date.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
+    return (
+      date.getUTCMonth() === Number(month) - 1 &&
+      date.getUTCDate() === Number(day) &&
+      Number(hour) < 24 &&
+      Number(minute) < 60 &&
+      Number(second) < 60
+    );
+  };
+
+/** Whether text is a value of a type a parameter may have: written as one, and one there is. */
+const TYPES: Readonly<Record<string, (text: string) => boolean>> = {
+  STRING: () => true,
+  BIGINT: (text) =>
+    /^[+-]?\d{1,40}$/.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text),
+  DOUBLE: (text) =>
+    /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(text) && Number.isFinite(Number(text)),
+  BOOLEAN: (text) => /^(?:true|false)$/.test(text),
+  DATE: inCalendar(/^(\d{4})-(\d{2})-(\d{2})$/),
+  TIMESTAMP: inCalendar(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})\.\d{3}Z$/),
+  TIMESTAMP_NTZ: inCalendar(/^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.\d+)?$/),
 };
+
+/** The most a statement's text may be ("`statement`"). */
+const MOST_TEXT = 16 * 1024 * 1024;
+
+/**
+ * What may hold a `:` that begins no parameter (comments, strings, names,
+ * a cast, and a path into a value), and the parameters a text names.
+ */
+const LEXEMES =
+  /\/\*[\s\S]*?\*\/|--[^\n]*|(?<!\w)r'[^']*'|(?<!\w)r"[^"]*"|'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:``|[^`])*`|::|(?<![\w\])"'`]):([A-Za-z_]\w*)/gi;
+const namedIn = (text: string): Set<string> =>
+  new Set([...text.matchAll(LEXEMES)].flatMap(([, name]) => name ?? []));
 
 const FIELDS = new Set([
   "statement",
@@ -406,6 +439,7 @@ export class DatabricksStandin {
     if (unknown.length > 0) return wrong(`Unknown fields: ${unknown.join(", ")}`);
     const { statement, warehouse_id, disposition, format, wait_timeout } = sent;
     if (typeof statement !== "string" || statement.trim() === "") return wrong("No statement.");
+    if (Buffer.byteLength(statement) > MOST_TEXT) return wrong("A statement of more than 16 MiB.");
     if (warehouse_id !== WAREHOUSE) {
       return this.#refuse({
         status: 404,
@@ -425,15 +459,20 @@ export class DatabricksStandin {
       }
     }
     const parameters = (sent.parameters ?? []) as SentStatement["parameters"];
+    const named = namedIn(statement);
+    const bound = new Set<string>();
     for (const { name, type = "STRING", value, ...more } of parameters) {
       if (Object.keys(more).length > 0) return wrong("A parameter with other fields.");
-      if (!new RegExp(`:${name}\\b`).test(statement)) return wrong(`:${name} is not in the text.`);
-      const form = TYPES[type];
-      if (form === undefined) return wrong(`No type ${type}.`);
-      if (value != null && (typeof value !== "string" || !form.test(value))) {
+      if (!named.has(name)) return wrong(`:${name} is not in the text.`);
+      if (bound.has(name)) return wrong(`:${name} is bound twice.`);
+      bound.add(name);
+      const holds = TYPES[type];
+      if (holds === undefined) return wrong(`No type ${type}.`);
+      if (value != null && (typeof value !== "string" || !holds(value))) {
         return wrong(`${JSON.stringify(value)} is no ${type}.`);
       }
     }
+    for (const name of named) if (!bound.has(name)) return wrong(`:${name} is bound to nothing.`);
     const id = `01ef${String(this.statements.length + 1).padStart(4, "0")}-5124-1922`;
     const taken: SentStatement = {
       id,
