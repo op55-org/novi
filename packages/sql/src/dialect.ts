@@ -145,6 +145,19 @@ export interface ListSubject {
   databaseType?: string | undefined;
 }
 
+/** What the values of a column are (`Dialect.readKinds`). */
+export const VALUE_KINDS = ["text", "number", "binary"] as const;
+export type ValueKind = (typeof VALUE_KINDS)[number];
+
+/** A table as a listing gives it, for `Dialect.readKinds`. */
+export interface KindsTable {
+  schema: string | null;
+  name: string;
+  kind: string;
+  /** The columns the engine keeps it sorted by, in order; empty where it has none. */
+  sortKey: readonly string[];
+}
+
 /** An expression written for a dialect, with what the compiler knows of its value. */
 export interface Compiled {
   /** An unconverted column carried through a subquery solely for a join. */
@@ -652,6 +665,17 @@ export interface Dialect extends RenderTarget {
    * (DataFusion: `SELECT CAST(t2.c0 AS VARCHAR) AS c0 … ORDER BY t2.c0`).
    */
   orderByInputs: "select" | "subquery";
+  /**
+   * For an engine whose catalog can name a type that says nothing of a
+   * column's values (`IntrospectedColumn.typeAssumed`): a select that tells
+   * what `columns` hold from the first `rows` rows of `table`. It gives one
+   * row, with an output for each of `columns` in their order: `text` where
+   * any value is text that is not blank, `number` where the others are
+   * numbers, `binary` where they are nothing but binary, and missing where
+   * no value tells. Which rows are the first does not depend on the table's
+   * indexes. It binds nothing, so its text stands by itself.
+   */
+  readKinds?: ((table: KindsTable, columns: readonly string[], rows: number) => Sql) | undefined;
   /**
    * A table's column offered as text whose stored type does not behave as
    * text in every operation (an enum sorts by its declaration, an address

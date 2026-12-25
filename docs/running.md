@@ -563,8 +563,8 @@ alone, and for a flag, a date or a time anywhere, a value that cannot be
 read as its column's type is shown as missing, and the result says so.
 
 A type name that says nothing of its values, such as `STRING`, `UUID` or
-`EURO`, is no declaration. In a table, a sync types the column by what its
-first 10,000 rows hold:
+`EURO`, is no declaration. A sync types such a column of a table or a view
+by what its first 10,000 rows hold:
 
 | The rows hold | The column is |
 | --- | --- |
@@ -573,12 +573,18 @@ first 10,000 rows hold:
 | Nothing but binary values | Binary |
 | Nothing | What the last sync made of it; a number at first |
 
-Text that comes only after those rows is shown as missing. When a column
-turns from a number to text, a question that adds it up is refused until
-it is changed.
-
-A view is not read: its column is typed as the table's column it shows, a
-`UNION`'s as the one its first `SELECT` shows.
+- A column's kind is read from every row's values, those a row policy
+  hides from someone included.
+- A table's rows are read in the order SQLite keeps them, so an index
+  changes nothing. A view is read as it gives its rows.
+- Each table is read by one statement with a limit of 30 seconds, as
+  upkeep: it takes one of the data source's statements, never the last. A
+  source limited to one statement at a time is not read.
+- A column that cannot be read keeps the type it had, or its
+  declaration's, and the sync's status names the table.
+- Text that comes only after those rows is shown as missing.
+- When a column turns from a number to text, a question that adds it up is
+  refused until it is changed.
 
 ### DuckDB
 

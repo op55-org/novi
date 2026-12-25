@@ -66,7 +66,11 @@ export function syncWords(
           sync.lastSyncedAt === null
             ? t("Synced")
             : t("Synced {when}", { when: when(sync.lastSyncedAt) }),
-        detail: tableCount === undefined ? null : tableWords(tableCount, schemas),
+        // What it could not read of some tables is said after how many it read.
+        detail:
+          [tableCount === undefined ? null : tableWords(tableCount, schemas), sync.lastError]
+            .filter(Boolean)
+            .join(". ") || null,
       };
     case "incomplete":
       // Its time ran out or it was stopped: the server's next pass goes on with it.

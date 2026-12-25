@@ -981,10 +981,11 @@ In short:
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
   not unique is `sortKey`.
-- **A type read from values says when there were none**: a driver whose
-  engine's declared type tells nothing may look at a bounded number of
-  rows, and sets `typeAssumed` on a column that held no value. A sync then
-  keeps the type it knew.
+- **A listing reads no rows.** Where the engine's catalog can name a type
+  that says nothing of a column's values, the driver sets `typeAssumed` on
+  the column and declares `resumesListing`, and the dialect declares the
+  statement that tells what the values are (`Dialect.readKinds`). The sync
+  runs it through the pipeline, as upkeep, before it records the table.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`

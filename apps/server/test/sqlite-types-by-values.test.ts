@@ -9,7 +9,10 @@ import {
   runRoutes,
   type Stage,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { syncDatasource } from "../src/datasources/sync.ts";
+import { queryExecutions } from "../src/db/schema.ts";
 import { buildSampleWorld, runError, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
@@ -27,7 +30,8 @@ beforeAll(async () => {
   shop.exec(`CREATE TABLE things (id UUID, name STRING, price EURO, doc JSON, raw UUID, later STRING);
     INSERT INTO things VALUES ('f00d-1', 'Lamp', 1.5, '{"a":1}', x'0102', NULL),
       ('f00d-2', '7', '', NULL, NULL, NULL), ('f00d-3', 'Lamp', 2, NULL, NULL, NULL);
-    CREATE VIEW listed AS SELECT name AS label, price FROM things`);
+    CREATE VIEW listed AS SELECT name AS label, price FROM things;
+    CREATE VIEW parted AS SELECT price FROM things UNION ALL SELECT name FROM things`);
   await sync();
 }, 120_000);
 afterAll(async () => {
@@ -35,13 +39,29 @@ afterAll(async () => {
   await world?.stop();
 });
 
-async function sync() {
-  await world.clients.admin.ok(datasourceRoutes.sync, { params: { id: world.ids.source } });
+async function sync(id = world.ids.source) {
+  await world.clients.admin.ok(datasourceRoutes.sync, { params: { id } });
   await world.server.services.jobs.runDue();
 }
+/** The same file connected again, as an administrator limits it. */
+async function another(limits: { maxConnections?: number; statementLimit?: number }) {
+  const { maxConnections = 2, statementLimit } = limits;
+  const { id } = await world.clients.admin.ok(datasourceRoutes.create, {
+    body: {
+      name: "Another",
+      engine: "sqlite",
+      settings: { path: world.samplePath, maxConnections },
+      access: "none",
+      ...(statementLimit === undefined ? {} : { statementLimit }),
+    },
+  });
+  return id;
+}
+const synced = async (id: string) =>
+  (await world.clients.admin.ok(datasourceRoutes.get, { params: { id } })).sync;
 /** Each field of a table and its type, as the data model has them. */
-async function types(table: string) {
-  const found = (await tablesWithFields(world.clients.admin, world.ids.source)).find(
+async function types(table: string, id = world.ids.source) {
+  const found = (await tablesWithFields(world.clients.admin, id)).find(
     (each) => each.name === table,
   );
   return Object.fromEntries((found?.fields ?? []).map((field) => [field.name, field.baseType]));
@@ -114,9 +134,10 @@ it("shows, lists and filters text under a type name that says nothing of it", as
   }
 });
 
-it("reads a view's column by the table's it shows", async () => {
+it("reads a view's column by what the view shows, in every part of it", async () => {
   expect(await types("listed")).toEqual({ label: "string", price: "decimal" });
   expect(await choices("listed", "label")).toEqual(["7", "Lamp"]);
+  expect(await types("parted")).toEqual({ price: "string" });
 });
 
 it("keeps adding up numbers over blank cells, and says a sum needs a number once there is text", async () => {
@@ -156,4 +177,70 @@ it("keeps the type it knew while a table has no values, and reads it once there 
   shop.exec("INSERT INTO things SELECT * FROM aside; UPDATE things SET later = 4");
   await sync();
   expect((await types("things")).later).toBe("decimal");
+});
+
+it("reads the values as upkeep of the source, on the one connection it has", async () => {
+  const id = await another({ maxConnections: 1 });
+  await world.server.services.jobs.runDue();
+  expect(await types("things", id)).toMatchObject({
+    id: "string",
+    raw: "binary",
+    price: "decimal",
+  });
+  expect(await synced(id)).toMatchObject({ status: "ok", lastError: null });
+  const runs = await world.server.services.db
+    .select({ context: queryExecutions.context, userId: queryExecutions.userId })
+    .from(queryExecutions)
+    .where(eq(queryExecutions.datasourceId, id));
+  // The table and the two views, besides what the profile read.
+  expect(runs.length).toBeGreaterThanOrEqual(3);
+  for (const run of runs) expect(run).toEqual({ context: "profile", userId: null });
+});
+
+it("reads no values of a source that runs no upkeep, and says so", async () => {
+  const id = await another({ statementLimit: 1 });
+  await world.server.services.jobs.runDue();
+  expect(await types("things", id)).toMatchObject({ id: "decimal", name: "decimal" });
+  const { status, lastError } = await synced(id);
+  expect(status).toBe("ok");
+  expect(lastError).toMatch(
+    /^Novi could not read the values of some columns of 3 tables \(“listed”, “parted”, “things”\)/,
+  );
+  expect(lastError).toMatch(/runs one statement at a time.*An administrator can let it run more/);
+});
+
+it("records only tables it has typed when its time runs out, and goes on after them", async () => {
+  const id = await another({});
+  const { services } = world.server;
+  const seen: string[] = [];
+  for (let pass = 0; pass < 100; pass++) {
+    await syncDatasource(services, id, { limits: { budgetMs: 0 } });
+    const { status } = await synced(id);
+    for (const table of await tablesWithFields(world.clients.admin, id)) {
+      if (seen.includes(table.name)) continue;
+      seen.push(table.name);
+      if (table.name === "things")
+        expect(await types("things", id)).toMatchObject({ id: "string" });
+      if (table.name === "parted") expect(await types("parted", id)).toEqual({ price: "string" });
+    }
+    if (status === "ok") break;
+    expect(status).toBe("incomplete");
+  }
+  expect(seen.filter((name) => ["listed", "parted", "things"].includes(name))).toHaveLength(3);
+  expect((await synced(id)).status).toBe("ok");
+});
+
+it("leaves the one column it cannot read as declared, and says of which table", async () => {
+  shop.exec(`CREATE TABLE parsed (id UUID, doc TEXT);
+    INSERT INTO parsed VALUES ('a-1', 'not JSON');
+    ALTER TABLE parsed ADD COLUMN size STRING AS (json_extract(doc, '$.size')) VIRTUAL`);
+  await sync();
+  expect(await types("parsed")).toEqual({ id: "string", doc: "string", size: "decimal" });
+  expect(await synced(world.ids.source)).toMatchObject({
+    status: "ok",
+    lastError: expect.stringMatching(/could not read the values of some columns of “parsed”/),
+  });
+  shop.exec("DROP TABLE parsed");
+  await sync();
+  expect((await synced(world.ids.source)).lastError).toBeNull();
 });

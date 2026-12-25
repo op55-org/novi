@@ -396,9 +396,12 @@ export interface IntrospectedColumn {
   exactGrouping?: ColumnInfo["exactGrouping"];
   baseType: BaseType;
   /**
-   * Set where the driver reads the type from the column's values and found
-   * none: `baseType` is then what it takes such a column for. A sync keeps
-   * the type it knew while the column is declared as it was.
+   * Set where the type the database names says nothing of the column's
+   * values: `baseType` is then what the engine takes such a column for. A
+   * listing reads no rows, so it says no more; the sync reads what the
+   * column holds with the statement the dialect declares
+   * (`Dialect.readKinds`). It closes the listing meanwhile and goes on after
+   * the page, so a driver that sets this declares `resumesListing`.
    */
   typeAssumed?: true;
   /** For temporal columns, how the time is stored. */

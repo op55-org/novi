@@ -2,7 +2,7 @@ import type { TimeUnit } from "@novi/core";
 import { formatLocal, parseIsoText, RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
 import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
-import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
+import { ident, join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
   describeSelect,
@@ -343,6 +343,21 @@ export const sqlite: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
+  readKinds(table, columns, rows) {
+    // The greatest of its values' ranks is what the column holds. The whole of a text says
+    // whether it is blank.
+    const kinds = columns.map((name) => {
+      const column = ident(name);
+      return sql`CASE MAX(CASE TYPEOF(${column}) WHEN 'null' THEN 0 WHEN 'blob' THEN 1 WHEN 'text' THEN CASE WHEN TRIM(${column}) = '' THEN 0 ELSE 3 END ELSE 2 END) WHEN 3 THEN 'text' WHEN 2 THEN 'number' WHEN 1 THEN 'binary' END`;
+    });
+    // A table is read in the order it is kept in, whichever index holds all its columns. A
+    // view has no order but its own.
+    const order =
+      table.kind === "view"
+        ? sql``
+        : sql` ORDER BY ${table.sortKey.length ? join(table.sortKey.map(ident), ", ") : raw("rowid")}`;
+    return sql`SELECT ${join(kinds, ", ")} FROM (SELECT ${join(columns.map(ident), ", ")} FROM ${ident(table.name)}${order} LIMIT ${raw(String(rows))})`;
+  },
   // 9e999 is infinity to SQLite. It stores not a number as missing, and
   // arithmetic that would make one gives missing.
   storedRead: (column, stored) =>

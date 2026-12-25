@@ -1,7 +1,8 @@
+import { DatabaseSync } from "node:sqlite";
 import { call, col, custom, lit, metadataFrom, type Stage } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it as plainIt } from "vitest";
-import { compile, sqlite, tryCompile } from "../src/index.ts";
+import { compile, render, sqlite, tryCompile } from "../src/index.ts";
 import { SQLITE } from "./engines/sqlite.ts";
 import { forEachDialect, forEachEngine } from "./engines.ts";
 import { DATASOURCE, nativeTable, relations, tableQuery } from "./fixtures.ts";
@@ -55,6 +56,59 @@ forEachEngine(
   },
   { of: [SQLITE] },
 );
+
+describe("what SQLite's columns hold", () => {
+  const read = (
+    db: DatabaseSync,
+    name: string,
+    columns: string[],
+    { rows = 10_000, kind = "table", sortKey = [] as string[] } = {},
+  ) => {
+    const statement = sqlite.readKinds?.({ schema: null, name, kind, sortKey }, columns, rows);
+    if (!statement) throw Error("SQLite reads kinds");
+    const { text, params } = render(statement, sqlite);
+    expect(params).toEqual([]);
+    return Object.values(db.prepare(text).get() ?? {});
+  };
+
+  plainIt("is told by every value, a text by the whole of it", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE things (words STRING, "a ""price""" EURO, raw UUID, both UUID, none STRING,
+        blank STRING, late STRING, zero STRING);
+      INSERT INTO things VALUES ('Lamp', 1.5, x'01', x'01', NULL, '', NULL, NULL),
+        (7, '', NULL, 7, NULL, '   ', printf('%104s', 'Lamp'), char(0) || 'Lamp')`);
+    const columns = ["words", 'a "price"', "raw", "both", "none", "blank", "late", "zero"];
+    expect(read(db, "things", columns)).toEqual([
+      "text",
+      "number",
+      "binary",
+      "number",
+      null,
+      null,
+      "text",
+      "text",
+    ]);
+    db.exec("DELETE FROM things");
+    expect(read(db, "things", ["words"])).toEqual([null]);
+  });
+
+  plainIt("is told by the same first rows whatever indexes there are", () => {
+    const db = new DatabaseSync(":memory:");
+    db.exec(`CREATE TABLE things (name STRING); INSERT INTO things VALUES (1), (2), ('x');
+      CREATE TABLE kept (id STRING, name STRING, PRIMARY KEY (id)) WITHOUT ROWID;
+      INSERT INTO kept VALUES (1, 1), (2, 2), (3, 'x');
+      CREATE VIEW both AS SELECT name FROM things WHERE name < 2 UNION ALL SELECT 'x'`);
+    const kinds = () => [
+      ...[2, 3].map((rows) => read(db, "things", ["name"], { rows })[0]),
+      ...[2, 3].map((rows) => read(db, "kept", ["name"], { rows, sortKey: ["id"] })[0]),
+    ];
+    expect(kinds()).toEqual(["number", "text", "number", "text"]);
+    db.exec("CREATE INDEX t ON things (name DESC); CREATE INDEX k ON kept (name DESC); ANALYZE");
+    expect(kinds()).toEqual(["number", "text", "number", "text"]);
+    // A view is told by what it shows, every part of it.
+    expect(read(db, "both", ["name"], { kind: "view" })).toEqual(["text"]);
+  });
+});
 
 describe("SQLite's exact numbers", () => {
   plainIt("are bound as written, or refused naming the limit", () => {

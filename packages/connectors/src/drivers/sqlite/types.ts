@@ -50,10 +50,3 @@ export function declaresKind(declared: string): boolean {
  */
 export const saysNothing = (declared: string): boolean =>
   sqliteColumnType(declared).baseType !== "unknown" && !declaresKind(declared);
-
-/** The type of a column found to hold text, or nothing but binary values. Numbers keep the declared one. */
-export function heldType(held: string | undefined): ReturnType<typeof sqliteColumnType> | null {
-  if (held === "text") return { baseType: "string", temporalStorage: null };
-  if (held === "binary") return { baseType: "binary", temporalStorage: null };
-  return null;
-}

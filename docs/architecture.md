@@ -2116,6 +2116,16 @@ After a source is added, and on a schedule, Novi:
      nothing more, the source waits for a sync, and the next one reads
      every table through the connection as it now is. A pass still running
      after its sync finished records nothing either.
+   - A listing reads no rows. Where a column's type is told only by its
+     values (`typeAssumed`: a SQLite column declared `STRING`), the sync
+     reads them before it records the table, with a statement the dialect
+     declares (`Dialect.readKinds`) that gives kinds and no values. It is a
+     run through the [pipeline](#running-a-query) like a profile's sample:
+     the system's, as maintenance, over the first 10,000 rows, at most 30
+     seconds a table, within the pass's time. Where a statement fails, each
+     column is read by itself. A column that could not be read keeps the
+     type it had, or its declaration's, and the sync says of which tables.
+     A row policy does not change a column's type: it is the table's.
    - The admin screens follow a sync through every pass the server will
      continue, saying how many tables and schemas it has read, until it
      ends; one that stopped and will not go on says why and what to do.
@@ -3235,7 +3245,7 @@ classes, and each takes places within the limit:
 | --- | --- | --- |
 | Questions | Everything people see in the app: questions, cards, value lists, refreshes of kept results | The whole limit |
 | Downloads | Files of every row | The limit less the places kept for questions: a quarter of it, at least one (none for a limit of one) |
-| Maintenance | Profiling | One statement, within what downloads may hold; never the last place, so a source limited to one statement is not profiled |
+| Maintenance | Profiling, and a sync's reading of values that tell a column's type | One statement, within what downloads may hold; never the last place, so a source limited to one statement is not profiled |
 
 A run whose class has no room waits while runs of other classes behind it
 go ahead when theirs has. A source at its limit refuses with "This data

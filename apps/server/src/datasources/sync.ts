@@ -1,4 +1,9 @@
-import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
+import type {
+  Connection,
+  IntrospectedColumn,
+  IntrospectedTable,
+  IntrospectOptions,
+} from "@novi/connectors";
 import {
   baseTypeSchema,
   type FieldEdit,
@@ -15,6 +20,7 @@ import { transaction } from "../db/transactions.ts";
 import { queueProfile } from "../pipeline/profile.ts";
 import type { Services } from "../services.ts";
 import { finishPublishedFiles } from "../uploads/copy.ts";
+import { addUntyped, asksKinds, readPageKinds, untypedWords } from "./kinds.ts";
 import { advanceMetadataGeneration } from "./metadata.ts";
 import { humanize, inferSemanticType } from "./naming.ts";
 
@@ -56,6 +62,11 @@ import { humanize, inferSemanticType } from "./naming.ts";
  *   the tables of a synced source's copy are read only while the sync that
  *   published it holds its claim, checked first in each transaction that
  *   writes, so a server whose sync was taken over records nothing.
+ * - **A column typed by its values** (`IntrospectedColumn.typeAssumed`) is
+ *   read before its table is recorded (`kinds.ts`), within the pass's time:
+ *   a pass that runs out records the tables it has read, and the next goes
+ *   on after them. A column that could not be read keeps its type, and the
+ *   sync says which table it is of.
  * - **Each page is one transaction** that holds the source's row first,
  *   as every change to its tables and fields does (`holdSource`), and reads
  *   what it writes after, so an administrator's edit committed at any
@@ -260,7 +271,7 @@ function applyColumns(
         }
       : null;
     const prior = byName.get(column.name);
-    // No value told the driver this type, so the one read when there were some stands.
+    // No value told this type, so the one read when there were some stands.
     const known = baseTypeSchema.safeParse(prior?.baseType);
     const baseType =
       column.typeAssumed && prior?.databaseType === column.databaseType && known.success
@@ -413,6 +424,33 @@ async function retireUnread(
   return gone.length > 0;
 }
 
+/**
+ * A source's listing, page by page. A page with columns to be typed by their
+ * values is given once its listing is closed, so that reading them never
+ * waits for a connection the listing holds, and the listing goes on after it.
+ */
+async function* listed(
+  connection: Connection,
+  options: IntrospectOptions,
+  resumes: boolean,
+): AsyncGenerator<IntrospectedTable[]> {
+  let from = options;
+  for (;;) {
+    let asking: IntrospectedTable[] = [];
+    for await (const page of connection.introspect(from)) {
+      if (resumes && page.some(asksKinds)) {
+        asking = page;
+        break;
+      }
+      yield page;
+    }
+    const last = asking.at(-1);
+    if (!last) return;
+    yield asking;
+    from = { ...options, after: { schema: last.schema, name: last.name } };
+  }
+}
+
 /** What an administrator reads about a sync that stopped before it read every table. */
 function stoppedMessage(stoppedBy: SyncProgress["stoppedBy"], error: unknown): string {
   switch (stoppedBy) {
@@ -497,7 +535,8 @@ export async function syncDatasource(
   if (!source) return; // Deleted since the job was queued.
   const { round, schemas: chosen } = source;
   const files = services.syncedKinds.get(source.engine)?.managedFiles;
-  const resumes = services.engines.get(source.engine)?.driver.capabilities.resumesListing === true;
+  const engine = services.engines.get(source.engine);
+  const resumes = engine?.driver.capabilities.resumesListing === true;
   const tooOld =
     source.startedAt !== null && begun.getTime() - source.startedAt.getTime() >= SYNC_ROUND_MS;
   const until = Date.now() + budgetMs;
@@ -518,6 +557,9 @@ export async function syncDatasource(
     resumesAt === null ? null : { schema: resumesAt.schema };
   let stoppedBy: SyncProgress["stoppedBy"] | null = null;
   let failure: unknown = null;
+  /** The tables of the round with a column whose values could not be read, and why, where the source said. */
+  let untyped = before?.untyped;
+  let refused: string | null = null;
   /** Set when a write found the round over: nothing more is recorded. */
   let ended = false;
   const roundEnded = () => {
@@ -531,17 +573,22 @@ export async function syncDatasource(
     schemas: passedBefore + passed.size,
     through,
     stoppedBy: why,
+    ...(untyped ? { untyped } : {}),
   });
 
   let pool: Awaited<ReturnType<Services["connections"]["lease"]>> | null = null;
   try {
     if (tooOld) throw new RoundTooOld();
     pool = await services.connections.lease(datasourceId);
-    const listing = pool.connection.introspect({
-      ...(chosen !== null ? { schemas: chosen } : {}),
-      ...(resumesAt === null ? {} : { after: resumesAt }),
-      ...(signal ? { signal } : {}),
-    });
+    const listing = listed(
+      pool.connection,
+      {
+        ...(chosen !== null ? { schemas: chosen } : {}),
+        ...(resumesAt === null ? {} : { after: resumesAt }),
+        ...(signal ? { signal } : {}),
+      },
+      resumes,
+    );
     let timeUp = false;
     for await (const batch of listing) {
       // Out of time, and the listing goes on: this pass ends here. (A listing that ends instead is complete.)
@@ -550,10 +597,19 @@ export async function syncDatasource(
         break;
       }
       // A driver that does not filter by schema is filtered here.
-      const page =
+      const chosenOf =
         chosen === null
           ? batch
           : batch.filter((table) => table.schema !== null && chosen.includes(table.schema));
+      const kinds = await readPageKinds(services, datasourceId, engine?.dialect, chosenOf, {
+        until,
+        signal,
+      });
+      const page = kinds.tables;
+      // Time ran out among its tables: the rest are the next pass's.
+      const cut = page.length < chosenOf.length;
+      untyped = addUntyped(untyped, kinds.untyped);
+      refused = kinds.refused ?? refused;
       const finished: (string | null)[] = [];
       for (const table of page) {
         if (current !== null && current.schema !== table.schema && !passed.has(current.schema)) {
@@ -562,10 +618,10 @@ export async function syncDatasource(
         }
         current = { schema: table.schema };
       }
-      const last = batch.at(-1);
-      const listed = last ? { schema: last.schema, name: last.name } : through;
+      const last = (cut ? page : batch).at(-1);
+      const reached = last ? { schema: last.schema, name: last.name } : through;
       const now = services.clock.now();
-      const progress = { ...progressNow(before?.stoppedBy ?? "time-limit"), through: listed };
+      const progress = { ...progressNow(before?.stoppedBy ?? "time-limit"), through: reached };
       const applied = await transaction(services.db, async (tx) => {
         if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return null;
         const result = await applyPage(
@@ -596,9 +652,13 @@ export async function syncDatasource(
       }
       read += applied;
       gained += applied;
-      through = listed;
+      through = reached;
       if (signal?.aborted) {
         stoppedBy = "stopped";
+        break;
+      }
+      if (cut) {
+        stoppedBy = "time-limit";
         break;
       }
       if (applied > 0 && Date.now() >= until) timeUp = true;
@@ -624,7 +684,7 @@ export async function syncDatasource(
         .set({
           syncStatus: "ok",
           lastSyncedAt: now,
-          lastSyncError: null,
+          lastSyncError: untyped ? untypedWords(untyped, refused) : null,
           syncProgress: null,
           // The round is over: a pass of it still running elsewhere records nothing more.
           syncRound: round + 1,
