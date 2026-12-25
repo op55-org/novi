@@ -46,11 +46,11 @@ const LONG_STEP =
   "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < 1000000000000) SELECT count(*) AS n FROM c";
 
 /**
- * Rounds of 100 ms a stopped SQLite run has to give back its places: the two
- * seconds its engine's process has to answer the stop, and what it then
- * takes to end that process. Short of a grace twice as long.
+ * Rounds of 100 ms a stopped SQLite run has to give back its places. Its
+ * process is ended, not asked: in one long step it could not answer. So this
+ * is short of the two seconds a process that is asked is given.
  */
-const WITHIN_GRACE = 35;
+const ENDED_AT_ONCE = 15;
 
 type Row = Record<string, string | number | null>;
 
@@ -324,7 +324,7 @@ describe("with the server's own limits", () => {
       });
       const { gate, stops } = world.server.services.pipeline;
       await waitFor(async () => gate.running(`user:${adminId}`) === 0);
-      expect(rounds()).toBeLessThan(WITHIN_GRACE);
+      expect(rounds()).toBeLessThan(ENDED_AT_ONCE);
       expect(gate.running(`source:${world.ids.source}`)).toBe(0);
       expect(stops.open).toBe(0);
       expect(stops.sent).toBeGreaterThan(0);
@@ -905,7 +905,7 @@ describe("with low limits", () => {
     expect(events.filter((event) => event.type === "heartbeat").length).toBeGreaterThan(3);
     const { gate } = world.server.services.pipeline;
     await waitFor(async () => gate.running(`source:${world.ids.source}`) === 0);
-    expect(rounds()).toBeLessThan(WITHIN_GRACE);
+    expect(rounds()).toBeLessThan(ENDED_AT_ONCE);
   });
 
   it("holds the whole run to its time limit, not only the database's part", async () => {
