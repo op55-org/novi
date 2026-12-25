@@ -1,4 +1,6 @@
 import type { BaseType } from "@novi/core";
+import type { ResolvedExpr } from "../resolved.ts";
+import { mixedTypes, typeRefusal, valueIs } from "../type-words.ts";
 import { commonType, familyOf } from "../types.ts";
 import { commonOf, define, firstType, options, param } from "./define.ts";
 import type { CallInfo, FunctionDef } from "./registry.ts";
@@ -231,15 +233,17 @@ function checkCase(call: CallInfo): string | undefined {
   for (let index = 0; index < pairs; index++) {
     const condition = call.args[index * 2];
     if (condition && condition.type !== "boolean" && condition.type !== "unknown") {
-      return `Value ${index * 2 + 1} of a case is where a condition goes: write a comparison there, such as [Status] = "paid".`;
+      return `Value ${index * 2 + 1} of a case is where a condition goes, and ${valueIs(condition)}: write a comparison there, such as [Status] = "paid".`;
     }
   }
   let type: BaseType = "unknown";
+  let first: ResolvedExpr | undefined;
   for (const index of caseValues(call)) {
-    const next = commonType(type, call.args[index]?.type ?? "unknown");
-    if (next === undefined) {
-      return "A case gives values of one kind: write a number for each, or text for each, or a time for each.";
-    }
+    const value = call.args[index];
+    if (value === undefined) continue;
+    const next = commonType(type, value.type);
+    if (next === undefined) return mixedTypes("Case", first ?? value, value);
+    if (type === "unknown") first = value;
     type = next;
   }
   return undefined;
@@ -299,11 +303,11 @@ export const CAST_FUNCTIONS: FunctionDef[] = [
       "A number, or text read as a number; missing when the text is not one. Text is read when it is digits with an optional point (or a point and digits), an optional sign before them, an optional exponent of at most three digits after (`e-5`), and spaces, tabs, or line breaks around; a number beyond the range of a double is missing.",
     params: [param("value", "any")],
     returns: "float",
-    check: (call) => {
-      const family = familyOf(call.args[0]?.type ?? "unknown");
-      return family === "any" || family === "string" || family === "number"
+    check: ({ args: [value] }) => {
+      const family = familyOf(value?.type ?? "unknown");
+      return !value || family === "any" || family === "string" || family === "number"
         ? undefined
-        : "As a number reads text or numbers only: give it a column of text or of numbers.";
+        : typeRefusal("As a number", "text or a number", value);
     },
     format: ([a]) => `${a} as a number`,
   }),

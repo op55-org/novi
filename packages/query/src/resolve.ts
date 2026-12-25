@@ -54,6 +54,7 @@ import type {
   StageOutput,
   ViaJoin,
 } from "./resolved.ts";
+import { mixedTypes, typeRefusal } from "./type-words.ts";
 import { commonType, familyOf, literalProblem, literalType, ordered } from "./types.ts";
 
 export interface ResolveOptions {
@@ -1003,8 +1004,9 @@ class Resolver {
       );
       return;
     }
-    // The first argument and those of `same` parameters must have one type.
+    // The first argument and those of `same` parameters must have one type: the first known.
     let same: ResolvedExpr["type"] = args[0]?.type ?? "unknown";
+    let first = args[0];
     args.forEach((arg, index) => {
       const param = paramAt(fn, index);
       if (!param) return;
@@ -1019,15 +1021,16 @@ class Resolver {
       if (param.type === "same") {
         const common = commonType(same, arg.type);
         if (common === undefined) {
-          this.report(argPath, "type-mismatch", `${fn.displayName} needs values of one type.`);
+          this.report(argPath, "type-mismatch", mixedTypes(fn.displayName, first ?? arg, arg));
           return;
         }
+        if (same === "unknown") first = arg;
         same = common;
         return;
       }
-      const problem = typeProblem(param.type, arg);
-      if (problem) {
-        this.report(argPath, "type-mismatch", `${fn.displayName} needs ${problem}.`);
+      const need = unmetNeed(param.type, arg);
+      if (need) {
+        this.report(argPath, "type-mismatch", typeRefusal(fn.displayName, need, arg));
       }
     });
     const problem = fn.check?.({ args, options });
@@ -1124,8 +1127,8 @@ function returnType(fn: FunctionDef, call: CallInfo): ResolvedExpr["type"] {
   return rule;
 }
 
-/** What an argument of the given type needs, or undefined when it fits. */
-function typeProblem(type: string, arg: ResolvedExpr): string | undefined {
+/** What a parameter of the given type needs that the argument is not, or undefined when it fits. */
+function unmetNeed(type: string, arg: ResolvedExpr): string | undefined {
   const family = familyOf(arg.type);
   if (family === "any") return undefined;
   switch (type) {
