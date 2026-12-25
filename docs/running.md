@@ -1077,8 +1077,10 @@ pnpm --filter @novi/sql test            # the compiler's suites
 pnpm --filter @novi/connectors test     # the driver's conformance suite
 ```
 
-Each run works in a dataset of its own (`novi_test_<process id>`,
-`novi_conformance_<process id>`) and drops it at the end. Every statement
+Each run works in datasets of its own, `novi_test_` and a random name, made
+only where there is none by it and dropped by the run that made them, also
+when making its tables failed. The tables of a run that was killed expire
+within a day, and its empty dataset can be dropped by hand. Every statement
 reads tables of a few rows, billed at 10 MB for each table, and each is
 allowed a gigabyte at most.
 

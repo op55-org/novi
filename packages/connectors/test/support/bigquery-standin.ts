@@ -12,7 +12,8 @@ import type { AddressInfo, Socket } from "node:net";
  * A stand-in for BigQuery's REST API and Google's sign-in, answering in the
  * shapes the reference gives (`docs.cloud.google.com/bigquery/docs/reference/rest`,
  * and "Using OAuth 2.0 for Server to Server Applications"). It runs no SQL:
- * a test says what each statement answers. Nothing here has been checked
+ * a test says what each statement answers, but for those that make and drop
+ * a dataset, which it does. Nothing here has been checked
  * against the real service; what only that can settle is listed in
  * `docs/running.md` ("Google BigQuery").
  *
@@ -549,6 +550,22 @@ export class BigqueryStandIn {
     return answer;
   }
 
+  /** Makes a dataset where there is none by its name, or drops one, as a statement says. */
+  #schemaStatement(project: string, text: Json | undefined): Answer | undefined {
+    const [, verb, name = ""] = /^(CREATE|DROP) SCHEMA `(\w+)`/.exec(String(text)) ?? [];
+    if (verb === undefined) return undefined;
+    const datasets = this.projects[project] ?? {};
+    const there = datasets[name] !== undefined;
+    if (verb === "CREATE") {
+      if (there) throw new Refusal(409, "duplicate", `Already Exists: Dataset ${project}:${name}`);
+      datasets[name] = { tables: {} };
+    } else {
+      if (!there) throw new Refusal(404, "notFound", `Not found: Dataset ${project}:${name}`);
+      delete datasets[name];
+    }
+    return { statementType: `${verb}_SCHEMA` };
+  }
+
   #query(seen: Seen, project: string): JsonObject {
     const body = JSON.parse(seen.body) as JsonObject;
     for (const [name, value] of Object.entries(body)) {
@@ -566,7 +583,7 @@ export class BigqueryStandIn {
         throw invalid(`Label ${name}:${String(value)} has invalid characters.`);
       }
     }
-    const answer = this.#answerTo(body.query);
+    const answer = this.#schemaStatement(project, body.query) ?? this.#answerTo(body.query);
     const most = Number(maximumBytesBilled);
     if ((answer.bytesBilled ?? 0) > most) {
       throw new Refusal(

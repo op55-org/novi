@@ -1,14 +1,14 @@
 import { generateKeyPairSync } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { readServiceAccount, tokenRequest } from "../../src/drivers/bigquery/auth.ts";
 import { bigqueryDriver, type ConnectContextOptions } from "../../src/index.ts";
 import type { ConformanceDescriptor, Engine } from "../support/conformance.ts";
+import { datasetName, openAccount, type TestAccount } from "../support/bigquery-account.ts";
 import { contextFor } from "../support/languages.ts";
 
 /**
  * BigQuery's part in the drivers' tests: the conformance suite in the
  * project of the service account whose key `NOVI_TEST_BIGQUERY_KEY` names (a
- * path to its JSON file), in a dataset of this process's own, kept in
+ * path to its JSON file), in a dataset of this run's own, kept in
  * `NOVI_TEST_BIGQUERY_LOCATION` (`US` unless it says). With no key, its cases
  * are skipped and say so; BigQuery's own tests run on a stand-in
  * (`bigquery.test.ts`).
@@ -36,7 +36,20 @@ export const BIGQUERY: ConformanceDescriptor = {
               "No BigQuery account: set NOVI_TEST_BIGQUERY_KEY to the path of a service account's key that may create datasets",
           };
         }
-        return startAccount(await readFile(path, "utf8"));
+        const account = openAccount({
+          key: await readFile(path, "utf8"),
+          location: process.env.NOVI_TEST_BIGQUERY_LOCATION || "US",
+        });
+        const dataset = datasetName();
+        return account
+          .inDataset(dataset, async () => {
+            for (const text of fixture(dataset)) await account.run(text);
+            return engineIn(account, dataset);
+          })
+          .catch(async (error: unknown) => {
+            await account.close();
+            throw error;
+          });
       },
     },
   ],
@@ -78,35 +91,6 @@ const fixture = (d: string): string[] => [
   `INSERT INTO ${d}.types_demo (id) VALUES (2)`,
 ];
 
-/** Statements that make and drop the fixture, which the driver refuses to run. */
-function administrator(key: string, location: string): (text: string) => Promise<void> {
-  const account = readServiceAccount(key);
-  let token: string | undefined;
-  return async (text) => {
-    if (token === undefined) {
-      const answer = await fetch(`https://${account.token.host}${account.token.path}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded" },
-        body: tokenRequest(account, "jobs"),
-      });
-      if (!answer.ok) throw new Error(`Google refused the test account's key: ${answer.status}.`);
-      token = ((await answer.json()) as { access_token: string }).access_token;
-    }
-    const answer = await fetch(
-      `https://bigquery.googleapis.com/bigquery/v2/projects/${account.project}/queries`,
-      {
-        method: "POST",
-        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ query: text, useLegacySql: false, location, timeoutMs: 60_000 }),
-      },
-    );
-    const said = (await answer.json()) as { jobComplete?: boolean; error?: { message: string } };
-    if (said.jobComplete !== true) {
-      throw new Error(`${text}: ${said.error?.message ?? "not done in a minute"}`);
-    }
-  };
-}
-
 /** `count` copies of the fixture's ten digits side by side: ten to that many rows. */
 const digits = (count: number): string =>
   Array.from({ length: count }, (_, place) => `digits AS p${place}`).join(", ");
@@ -118,20 +102,16 @@ function numbers(count: number): string {
   return `(SELECT ${value.join(" + ")} + 1 AS g FROM ${digits(places)}) AS numbers WHERE g <= ${count}`;
 }
 
-async function startAccount(key: string): Promise<Engine> {
-  const location = process.env.NOVI_TEST_BIGQUERY_LOCATION || "US";
-  const dataset = `novi_conformance_${process.pid}`;
-  const run = administrator(key, location);
-  await run(`DROP SCHEMA IF EXISTS ${dataset} CASCADE`);
-  await run(`CREATE SCHEMA ${dataset}`);
-  for (const text of fixture(dataset)) await run(text);
+/** The engine as the suite tests it, over the fixture in `dataset`. */
+function engineIn(account: TestAccount, dataset: string): Engine {
+  const { key, location } = account;
   const config = { key, location, dataset, maxGigabytes: 1, maxConnections: 1 };
   const contextWith = (options: ConnectContextOptions = {}) =>
     contextFor("bigquery", { session: { settings: DIALECT_SETTINGS }, ...options });
   // A text BigQuery answered in the last day is answered from what it kept,
   // which reads nothing: each is made another by its number.
   let statements = 0;
-  const once = (text: string) => `/* ${process.pid}.${++statements} */ ${text}`;
+  const once = (text: string) => `/* ${dataset}.${++statements} */ ${text}`;
   // The key of an account Google knows, made here and so not one it takes.
   const stranger = JSON.stringify({
     ...(JSON.parse(key) as Record<string, unknown>),
@@ -230,6 +210,6 @@ async function startAccount(key: string): Promise<Engine> {
         message: /key/,
       },
     ],
-    stop: () => run(`DROP SCHEMA IF EXISTS ${dataset} CASCADE`),
+    stop: () => account.close(),
   };
 }

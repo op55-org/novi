@@ -1,6 +1,7 @@
+import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import type { TestAccount } from "../../../connectors/test/support/bigquery-account.ts";
 import { bigquery, type SqlParam } from "../../src/index.ts";
-import { type Account, openAccount } from "./bigquery-account.ts";
-import { OWN_SCHEMA } from "./common.ts";
 import {
   decimal,
   type Engine,
@@ -11,15 +12,18 @@ import {
   type Lacking,
 } from "./descriptor.ts";
 
+/** The dataset of this run's tables: a name no other run has, on this machine or another. */
+const DATASET = `novi_test_${randomUUID().replaceAll("-", "")}`;
+
 const quote = bigquery.quoteIdentifier;
-const qualified = (table: string): string => `${quote(OWN_SCHEMA)}.${quote(table)}`;
+const qualified = (table: string): string => `${quote(DATASET)}.${quote(table)}`;
 
 /**
  * Makes `table` with every row in one statement: the rows are one JSON
  * value, each cell read back as text and cast to its column's type.
  */
 async function createWith(
-  account: Account,
+  account: TestAccount,
   table: string,
   columns: readonly [string, string][],
   rows: readonly SqlParam[][],
@@ -44,18 +48,27 @@ async function createWith(
   );
 }
 
-/** BigQuery, in a dataset of this process's own that is dropped when it closes. */
+/** BigQuery, in a dataset of this run's own that is dropped when it closes. */
 async function open(): Promise<Engine | Lacking> {
-  const account = await openAccount();
-  if (account === null) {
+  const path = process.env.NOVI_TEST_BIGQUERY_KEY;
+  if (path === undefined || path === "") {
     return {
       lacking:
         "No BigQuery account: set NOVI_TEST_BIGQUERY_KEY to the path of a service account's key that may create datasets.",
     };
   }
-  const drop = () => account.run(`DROP SCHEMA IF EXISTS ${quote(OWN_SCHEMA)} CASCADE`);
-  await drop();
-  await account.run(`CREATE SCHEMA ${quote(OWN_SCHEMA)}`);
+  // The drivers' own client, so a value is sent and read here as people's questions send and read it.
+  const { openAccount } = await import("../../../connectors/test/support/bigquery-account.ts");
+  const account = openAccount({
+    key: await readFile(path, "utf8"),
+    location: process.env.NOVI_TEST_BIGQUERY_LOCATION || "US",
+  });
+  await account
+    .inDataset(DATASET, async () => undefined)
+    .catch(async (error: unknown) => {
+      await account.close();
+      throw error;
+    });
   return {
     id: "bigquery",
     name: "bigquery",
@@ -65,9 +78,7 @@ async function open(): Promise<Engine | Lacking> {
     create: (table, columns, rows) => createWith(account, table, columns, rows),
     names: async (text, params = []) => (await account.run(text, params)).names,
     raw: async (text, params, kinds) => (await account.run(text, params, kinds)).rows,
-    close: async () => {
-      await drop();
-    },
+    close: () => account.close(),
   };
 }
 
@@ -89,12 +100,12 @@ export const BIGQUERY: EngineDescriptor = {
   id: "bigquery",
   dialect: bigquery,
   languages: [bigquery],
-  schema: OWN_SCHEMA,
+  schema: DATASET,
   instances: [{ name: "bigquery", open }],
   keys: {
     catalog: (engine, table) =>
       engine.raw(
-        `SELECT column_name, data_type FROM ${quote(OWN_SCHEMA)}.INFORMATION_SCHEMA.COLUMNS WHERE table_name = @p1`,
+        `SELECT column_name, data_type FROM ${quote(DATASET)}.INFORMATION_SCHEMA.COLUMNS WHERE table_name = @p1`,
         [table],
         ["text"],
       ),

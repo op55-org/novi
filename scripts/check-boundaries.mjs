@@ -19,6 +19,13 @@ const ALLOWED = {
   "apps/web": ["@novi/core", "@novi/query", "@novi/viz"],
 };
 
+/**
+ * What a package's tests may read, by path, of a package its code may not
+ * import: the drivers' client for an engine only an account can run, so
+ * that the compiler's tests send and read values as people's questions do.
+ */
+const TESTS_READ = { "packages/sql": ["packages/connectors/test/support"] };
+
 /** Packages that must run in a browser: no Node built-ins. */
 const ISOMORPHIC = ["packages/core", "packages/query", "packages/viz"];
 
@@ -58,6 +65,9 @@ for (const [pkg, allowed] of Object.entries(ALLOWED)) {
         }
       } else if (specifier.startsWith(".")) {
         const target = resolve(dirname(file), specifier);
+        const inTests = relative(dir, file).startsWith("test/");
+        const shared = inTests ? (TESTS_READ[pkg] ?? []) : [];
+        if (shared.some((path) => target.startsWith(`${join(root, path)}/`))) continue;
         if (!target.startsWith(`${dir}/`) && target !== dir) {
           problems.push(`${where}, a file outside ${pkg}; import the package by name.`);
         }

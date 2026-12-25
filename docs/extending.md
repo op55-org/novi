@@ -1732,6 +1732,9 @@ BigQuery's suites run in the project of the service account whose key
 ([Connecting BigQuery](running.md#google-bigquery)); without it they are
 skipped, its SQL is tested as text, and its driver runs on a stand-in for its
 REST API that the tests write (`packages/connectors/test/support/bigquery-standin.ts`).
+Both suites reach the account through `packages/connectors/test/support/bigquery-account.ts`,
+which signs in, sends, and reads through the driver's own code: `pnpm boundaries`
+lets the compiler's tests read that folder, and nothing else of the drivers'.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |
