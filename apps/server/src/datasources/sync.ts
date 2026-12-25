@@ -260,6 +260,7 @@ function applyColumns(
       foreignKey: reference !== undefined,
     });
     const found = {
+      ...(column.exactGrouping ? { exactGrouping: column.exactGrouping } : {}),
       description: column.description,
       temporalStorage: column.temporalStorage,
       foreignKey: reference ? { ...reference.references, enforced: reference.enforced } : null,
@@ -305,7 +306,11 @@ function applyColumns(
       "temporalStorage",
       "foreignKey",
     ]);
-    if (differs.some(([key]) => shape.has(key))) changed = true;
+    if (
+      prior.found.exactGrouping !== found.exactGrouping ||
+      differs.some(([key]) => shape.has(key))
+    )
+      changed = true;
     pending.push(() =>
       tx
         .update(fields)

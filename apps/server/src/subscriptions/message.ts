@@ -1,4 +1,5 @@
 import {
+  isNoviError,
   NoviError,
   type Parameter,
   REPORT_LIMITS,
@@ -13,6 +14,7 @@ import { reportSubject } from "../access/subscriptions.ts";
 import type { Sending } from "../channels/registry.ts";
 import { getDashboard } from "../content/dashboards.ts";
 import { getQuestion } from "../content/questions.ts";
+import { momentaryFailure } from "../db/errors.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { subscriptionCsv } from "../pipeline/download.ts";
 import { wiringOf } from "../pipeline/operations.ts";
@@ -41,7 +43,9 @@ export interface Report {
 type Fault = "definition" | "query" | "drawing";
 type Reading =
   | { kind: "read"; report: Report; access: ReportAccess; faults: Set<Fault> }
-  | { kind: "denied" | Fault; report: null };
+  | { kind: "denied"; report: null }
+  /** Nothing could be read, with every fault met on the way, whichever came first. */
+  | { kind: "failed"; report: null; faults: Set<Fault> };
 
 function reason(error: unknown): "denied" | Fault {
   if (error instanceof NoviError) {
@@ -60,7 +64,11 @@ function reason(error: unknown): "denied" | Fault {
   return "query";
 }
 
-/** Only fixed kinds leave a reading. Cancellation belongs to the sending as a whole. */
+/**
+ * Only fixed kinds leave a reading. Cancellation belongs to the sending as
+ * a whole, and so does a passing fault of the application database, which
+ * says nothing of the item or of the person: both are thrown.
+ */
 export async function reportMessage(
   services: Services,
   person: UserSubject,
@@ -73,10 +81,17 @@ export async function reportMessage(
   attachments = new Map<string, Buffer>(),
   budget?: Sending["budget"],
 ): Promise<Reading> {
+  const faults = new Set<Fault>();
+  const failed = (fault: Fault) => {
+    faults.add(fault);
+    return { kind: "failed", report: null, faults } as const;
+  };
+  const passOn = (error: unknown) => {
+    signal.throwIfAborted();
+    if (momentaryFailure(error)) throw error;
+  };
   try {
     const access = new ReportAccess();
-    const faults = new Set<Fault>();
-    const broken = { kind: "definition", report: null } as const;
     const missing = (parameters: Parameter[]) =>
       Object.keys(spec.parameters).some((id) => !parameters.some((p) => p.id === id));
     // Opening the item alone grants no runs. Freeze the revisions from its visible cards before reading any rows.
@@ -105,11 +120,21 @@ export async function reportMessage(
       full = part.kind === "omitted" || (!!fits && !fits(part));
       parts.push(full ? { kind: "omitted" } : part);
     };
+    /** Something after the part that did not fit is left out with it. */
+    const leaveRest = () => {
+      parts[parts.length - 1] = { kind: "omitted", rest: true };
+    };
     const say = (text: string) => add({ kind: "text", text });
     const title = (text: string) => add({ kind: "heading", text });
     const zone = (await readInstanceSettings(services.db)).reportTimeZone;
     let success = 0,
       attempts = 0;
+    let parameters: Parameter[] = [];
+    /** The filter of the item a refusal is about: named alone, as the refusal's own words may name what it reads. */
+    const filterOf = (error: unknown) =>
+      isNoviError(error) && error.code === "invalid-query"
+        ? parameters.find((parameter) => parameter.id === error.details?.parameterId)
+        : undefined;
     const answer = async (
       env: RunEnvironment,
       name: string,
@@ -130,7 +155,9 @@ export async function reportMessage(
           const part = held.result.rowCount
             ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
             : null;
-          if (part?.kind !== "picture" && spec.item.kind === "dashboard") title(name);
+          // A picture and a chart told as a table carry the chart's own title, the card's in its absence.
+          const named = part?.kind === "picture" || (part?.kind === "table" && !!part.title);
+          if (!named && spec.item.kind === "dashboard") title(name);
           if (part) add(part);
           else say("No rows match.");
           success++;
@@ -143,7 +170,7 @@ export async function reportMessage(
           held.release();
         }
       } catch (error) {
-        signal.throwIfAborted();
+        passOn(error);
         const kind = reason(error);
         if (kind === "denied") {
           say("This question is unavailable.");
@@ -151,26 +178,32 @@ export async function reportMessage(
         }
         faults.add(kind);
         title(name);
-        say("This question could not run. Open it in Novi to try again.");
+        const filter = filterOf(error);
+        say(
+          filter
+            ? `The filter “${filter.name}” could not be applied to this question, so it did not run. The dashboard's owner can mend it.`
+            : "This question could not run. Open it in Novi to try again.",
+        );
       }
     };
-    let name: string, parameters: Parameter[];
+    let name: string;
 
     if (spec.item.kind === "question") {
       const q = await getQuestion(services, checker, subject, spec.item.id, { remember: false });
-      if (q.archived || spec.tabId !== null) return broken;
+      if (q.archived || spec.tabId !== null) return failed("definition");
       name = q.name;
       parameters = q.query.type === "native" ? q.query.tags.map((tag) => tagParameter(tag)) : [];
-      if (missing(parameters)) return broken;
+      if (missing(parameters)) return failed("definition");
       const env = forQuestions([[q.id, q.revision]]);
       await answer(env, q.name, q.id, q.visualization);
-      if (success && spec.csv && !full) {
+      if (spec.csv && full) leaveRest();
+      else if (success && spec.csv) {
         try {
           const content = await subscriptionCsv(env, q.id, spec.parameters, attachments);
           if (content) add({ kind: "csv", content });
           else say("The CSV exceeds 5 MB. Download the rows in Novi.");
         } catch (error) {
-          signal.throwIfAborted();
+          passOn(error);
           const kind = reason(error);
           if (kind !== "denied") faults.add(kind);
           say("The CSV could not be attached. Download the rows in Novi.");
@@ -178,10 +211,10 @@ export async function reportMessage(
       }
     } else {
       const d = await getDashboard(services, checker, subject, spec.item.id, { remember: false });
-      if (d.archived || missing(d.parameters)) return broken;
+      if (d.archived || missing(d.parameters)) return failed("definition");
       access.dashboard = d.revision;
       const tab = d.tabs.find((t) => t.id === spec.tabId);
-      if (d.tabs.length ? !tab : spec.tabId !== null) return broken;
+      if (d.tabs.length ? !tab : spec.tabId !== null) return failed("definition");
       name = tab ? `${d.name} — ${tab.name}` : d.name;
 
       parameters = d.parameters;
@@ -198,7 +231,10 @@ export async function reportMessage(
         ),
       );
       for (const c of cards) {
-        if (full) break;
+        if (full) {
+          leaveRest();
+          break;
+        }
         signal.throwIfAborted();
         if (c.kind === "question") {
           if (!c.question.available) {
@@ -220,8 +256,11 @@ export async function reportMessage(
         else say(c.text);
       }
     }
-    if (!success && attempts) return { kind: [...faults][0] ?? "denied", report: null };
-    if (!parts.length) return broken;
+    if (!success && attempts)
+      return faults.size
+        ? { kind: "failed", report: null, faults }
+        : { kind: "denied", report: null };
+    if (!parts.length) return failed("definition");
     const filters = parameters.flatMap((p) => {
       const v = Object.hasOwn(spec.parameters, p.id) ? spec.parameters[p.id] : p.default;
       if (v == null) return [];
@@ -237,7 +276,8 @@ export async function reportMessage(
       report: messageContent({ name, title: subjectLine, owner, open: url.href, parts }),
     };
   } catch (error) {
-    signal.throwIfAborted();
-    return { kind: reason(error), report: null };
+    passOn(error);
+    const kind = reason(error);
+    return kind === "denied" ? { kind, report: null } : failed(kind);
   }
 }

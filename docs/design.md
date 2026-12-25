@@ -70,7 +70,7 @@ winter: limestone, deep bay water, and the yellow of mimosa in bloom.
 | `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
 | `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the ball of the logo |
 | `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
-| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action) |
+| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action), and its focus ring |
 | `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
 | `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
 
@@ -191,6 +191,8 @@ stairs, and Novi turns a cell of a table into a point.
   and zoom. An action that needs the screen it was offered on goes when
   the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
+- **A name edited in place** reads as a title: one too long for its line
+  ends in an ellipsis, and shows from its start while nobody types in it.
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -272,8 +274,10 @@ A question is shown, and edited, as a sentence of parts:
 - Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
   the prompts fold into Add, the sentence is set at title size, and a
   sentence longer than three lines shows them, fading, with **Show all**.
-- **Data from another table** is a table or a saved question of the same
-  data source. Through a foreign key the pair is the key's and the join
+- **Data from another table** is a table or a saved question, of the same
+  data source or of another
+  ([Questions over several data sources](architecture.md#questions-over-several-data-sources)).
+  Through a foreign key the pair is the key's and the join
   is added at once; otherwise a column of each is paired, the second
   offered by the first's type. Which rows stay is asked in words: "Every
   row of Orders" (the default), "Only rows that match in both", and
@@ -296,9 +300,10 @@ A question is shown, and edited, as a sentence of parts:
 - **Saved questions** are offered beside tables wherever data is chosen.
   One in SQL whose columns are not known until it runs says so, and opens
   to be run first.
-- **View the SQL** shows what the sentence compiles to. Planned: **Convert
-  to SQL** turns the question into a SQL question; that cannot be turned
-  back.
+- **View the SQL** shows what the sentence compiles to. **Edit as SQL**,
+  beside it for whoever may write SQL on that data source, opens a new SQL
+  question of the statement; it no longer follows the sentence, and the
+  dialog says so.
 
 ## Dashboards
 
@@ -530,7 +535,10 @@ from before the refusal is out of date and cannot be used.
 
 When a saved question supplies columns for another, a failed read says
 why and offers Retry in the editor or the affected card’s menu. Other
-cards keep their own choices.
+cards keep their own choices. A lost column reads as missing with its
+label when known. If two choices share a label, the editor includes
+their positions in the source (“amount, 1st” and “amount, 2nd”). Even
+a single matching choice needs the person to select it.
 
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
@@ -551,21 +559,27 @@ more, a count ("4 more") that opens them all.
 ## Accessibility
 
 - Everything works from the keyboard, with a visible focus ring (2 px
-  mimosa over a 2 px surface gap).
+  mimosa, or `--on-ink-accent` on a toast, over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
-  patterns; popovers return focus to what opened them.
+  patterns; popovers and dialogs return focus to what opened them. When
+  that is gone (its row was removed), focus goes to the dialog still open
+  over the page, or else to the page's main area.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),
   expanded while their popup is open, and naming that popup then. The
   search inside a combobox's popup is a combobox of its own, named apart.
-  Holding a select’s scroll arrow only scrolls. A key or second touch
-  during the hold cannot turn its release into a choice.
+  Holding a select’s scroll arrow only scrolls. Each press ends on its
+  own release or cancellation, even outside the list. A key, second touch
+  or closing and reopening the list cannot turn the hold into a choice.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
+- Escape closes the dialog on top from the moment it is shown, whatever
+  opened it. A toast that shows meanwhile stays; Escape puts it away once
+  no dialog is open.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

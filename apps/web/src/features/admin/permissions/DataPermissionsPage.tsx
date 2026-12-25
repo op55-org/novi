@@ -160,8 +160,7 @@ function DataGrantsEditor({
     queryKey: apiQuery(permissionRoutes.data, { params: { id: source.id } }).queryKey,
     keyOf: dataKey,
     read: (signal) => call(permissionRoutes.data, { params: { id: source.id } }, { signal }),
-    replace: (body, signal) =>
-      call(permissionRoutes.replaceData, { params: { id: source.id }, body }, { signal }),
+    replace: (body) => call(permissionRoutes.replaceData, { params: { id: source.id }, body }),
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
@@ -322,10 +321,7 @@ function DataGrantsEditor({
       <DraftBar
         changes={changeWords}
         subject={t("the permissions on {source}", { source: source.name })}
-        onSave={async () => {
-          await draft.save();
-          toast({ tone: "success", title: t("Saved") });
-        }}
+        onSave={draft.save}
         onDiscard={() => {
           const undo = draft.discard();
           toast({

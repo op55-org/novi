@@ -129,6 +129,8 @@ export const REDSHIFT: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "redshift", open }],
   keys: {
+    blankCalendar: ["290000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     catalog: catalogTypes,
     spellings: [
       ["integer", "integer", "int2", "int4", "int8"],

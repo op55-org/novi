@@ -89,10 +89,12 @@ export type ViewAggregateFunction = z.infer<typeof viewAggregateFunctionSchema>;
  * What an aggregate computes, over the rows of a group or of the whole
  * answer: how many rows (`rows`), or a function of a column of the result
  * (`count` its values that are not missing; `sum` and `avg` of numbers;
- * `min` and `max` of numbers and times; in a pivot, `only` the sole
- * distinct non-missing number or time, missing otherwise). The query library says which
- * columns each function takes: on a summarized question, a sum only of a
- * column whose values add up (`ResultColumn.additive`).
+ * `min` and `max` of numbers and times; in a pivot, `only` the one value
+ * its records hold, of any type a view sorts, missing where they hold none
+ * or several, which a column beside it tells apart, `pivotColumns.several`).
+ * The query library says which columns each function takes: on a summarized
+ * question, a sum only of a column whose values add up
+ * (`ResultColumn.additive`).
  *
  * Planned: `{ kind: "measure", name }`, an aggregation of the question's
  * own by its name (an average, a distinct count), computed again from the
@@ -260,6 +262,7 @@ export const pivotColumns = {
   members: "__members",
   /** Whether the non-missing inputs disagree. */
   several: (key: number, measure: number) => `__s${key}_${measure}`,
+  /** Records under a heading, whatever their measures: this group's, or beside a totals row every one. */
   count: (key: number) => `__n${key}`,
   cell: (key: number, measure: number) => `__c${key}_${measure}`,
   total: (measure: number) => `__t${measure}`,
@@ -284,6 +287,7 @@ export function viewAggregates(
     case "avg":
       return NUMBERS.has(column.baseType);
     case "only":
+      return SORTABLE.has(column.baseType);
     case "min":
     case "max":
       return (

@@ -7,7 +7,7 @@ import { createNoviApp, NoviApp } from "../../../src/app/create.tsx";
 import { goAway } from "../../../src/features/auth/away.ts";
 import { changedRows } from "../../conflict.ts";
 import { toastSaying } from "../../toast.ts";
-import { openApp } from "../harness.tsx";
+import { openApp, refuse } from "../harness.tsx";
 import { ADMIN_ID, FakeSignInNovi, SALES_ID } from "./fake.ts";
 
 /**
@@ -194,26 +194,40 @@ describe("a provider's page", () => {
     expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
   });
 
-  it("asks before the page is left during a save, and reads the list again when it was made", async () => {
-    const user = userEvent.setup();
-    const api = new FakeSignInNovi();
-    const okta = api.addProvider({ name: "Okta" });
-    const app = openApp(`/admin/sign-in/${okta.id}`, api);
-    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), " A");
-    const held = api.wire.hold("PATCH", /sign-in-providers\//);
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(held.count()).toBe(1));
-    act(() => void app.router.navigate({ to: "/admin/sign-in" }));
-    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
-    await user.click(within(leave).getByRole("button", { name: "Leave" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/sign-in"));
-    const lists = () => api.callsTo("GET", /^\/api\/v1\/sign-in-providers$/).length;
-    await waitFor(() => expect(lists()).toBeGreaterThan(0));
-    const before = lists();
-    held.end();
-    await waitFor(() => expect(lists()).toBeGreaterThan(before));
-    expect(screen.queryByText(toastSaying("Saved"))).toBeNull();
-  });
+  it.each([
+    ["made", "Saved Okta A"],
+    ["refused", "Novi could not save Okta"],
+  ])(
+    "asks before the page is left during a save, and says there that it was %s",
+    async (end, says) => {
+      const user = userEvent.setup();
+      const api = new FakeSignInNovi();
+      const okta = api.addProvider({ name: "Okta" });
+      const app = openApp(`/admin/sign-in/${okta.id}`, api);
+      await user.type(await screen.findByRole("textbox", { name: /^Name/ }), " A");
+      if (end === "refused") {
+        api.wire.interrupt("PATCH", /sign-in-providers\//, () =>
+          refuse(403, "forbidden", "Only administrators can do this."),
+        );
+      }
+      const held = api.wire.hold("PATCH", /sign-in-providers\//);
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(held.count()).toBe(1));
+      act(() => void app.router.navigate({ to: "/admin/sign-in" }));
+      const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+      await user.click(within(leave).getByRole("button", { name: "Leave" }));
+      await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/sign-in"));
+      held.end();
+      expect(await screen.findByText(toastSaying(says))).toBeTruthy();
+      // The list they went to has it, though it was read before the answer.
+      if (end === "made") expect(await screen.findByRole("link", { name: /Okta A/ })).toBeTruthy();
+      else expect(screen.getByText("Only administrators can do this.")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Open" }));
+      await waitFor(() =>
+        expect(app.router.state.location.pathname).toBe(`/admin/sign-in/${okta.id}`),
+      );
+    },
+  );
 
   /** The form of a new provider named Okta, whose adding waits for its answer. */
   async function adding() {
@@ -242,8 +256,11 @@ describe("a provider's page", () => {
     });
     await user.click(within(leave).getByRole("button", { name: "Leave" }));
     await screen.findByRole("heading", { name: "Groups", level: 1 });
-    await waitFor(() => expect(api.providers.size).toBe(1));
+    expect(await screen.findByText(toastSaying("Added Okta"))).toBeTruthy();
     expect(app.router.state.location.pathname).toBe("/admin/groups");
+    const [made] = [...api.providers.keys()];
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/admin/sign-in/${made}`));
   });
 
   it("keeps what was changed while a provider was being added, to be saved to it", async () => {

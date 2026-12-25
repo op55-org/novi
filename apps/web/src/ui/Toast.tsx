@@ -14,6 +14,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n/index.ts";
+import { escapeUpperDialog } from "./escape.ts";
 import { useFullScreenElement } from "./floating.tsx";
 
 export interface ToastOptions {
@@ -261,7 +262,8 @@ export function useToast(): (options: ToastOptions) => void {
 /**
  * Brief messages at the bottom of the window that confirm an action or say
  * it failed, with an action such as Undo. Screen readers announce them;
- * F8 moves focus to them. They stay while hovered or focused, and show in
+ * F8 moves focus to them, and Escape puts the latest away, unless a dialog
+ * is open to take it. They stay while hovered or focused, and show in
  * what is shown full screen while something is. Without a `toaster`, the
  * provider keeps its own.
  */
@@ -295,6 +297,10 @@ export function ToastProvider({ toaster, children }: { toaster?: Toaster; childr
               data-tone={tone}
               open={item.open}
               onOpenChange={(open) => (open ? undefined : store.close(item.id))}
+              // Over a dialog, Escape is the dialog's; the toast stays to be read.
+              onEscapeKeyDown={(event) => {
+                if (escapeUpperDialog(document)) event.preventDefault();
+              }}
               duration={item.action || tone === "error" ? 8000 : 5000}
               type={tone === "error" ? "foreground" : "background"}
             >

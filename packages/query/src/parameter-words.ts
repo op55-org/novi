@@ -1,4 +1,6 @@
 import {
+  clockChangesNear,
+  decimalDigits,
   formatDay,
   isDateOnly,
   numberValue,
@@ -112,7 +114,12 @@ export function dayWords(text: string, locale = "en"): string {
  * part as every filter's time is (`finestTimeParts`): "Dec 5, 2026, 1:45 PM",
  * "Dec 5, 2026, 1:45:30.250 PM".
  */
-function instantWords(epochMs: number, timeZone: string, locale: string): string {
+function instantWords(
+  epochMs: number,
+  timeZone: string,
+  locale: string,
+  repeated: boolean,
+): string {
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "short",
@@ -120,6 +127,7 @@ function instantWords(epochMs: number, timeZone: string, locale: string): string
     hour: "numeric",
     minute: "2-digit",
     ...finestTimeParts(epochMs, timeZone),
+    ...(repeated ? { timeZoneName: "longOffset" as const } : {}),
     timeZone,
   }).format(new Date(epochMs));
 }
@@ -141,9 +149,14 @@ export function rangeWords(
   const words = (text: string | null, day: string | null): string | null => {
     if (text === null || day === null) return null;
     const instant = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
-    if (instant === null || startOf(instant, "day", timeZone) === instant)
-      return dayWords(day, locale);
-    return instantWords(instant, timeZone, locale);
+    if (instant === null) return dayWords(day, locale);
+    // A backward change repeats the stretch on both sides of the transition.
+    const repeated = clockChangesNear(instant, timeZone).some(
+      ({ at, before, after }) =>
+        instant >= at - (before - after) && instant < at + (before - after),
+    );
+    if (!repeated && startOf(instant, "day", timeZone) === instant) return dayWords(day, locale);
+    return instantWords(instant, timeZone, locale, repeated);
   };
   const first = words(from, days.from);
   const last = words(to, days.to);
@@ -184,8 +197,11 @@ export function valueWords(
     if (parameter.type === "boolean")
       return item === true ? t("Yes") : item === false ? t("No") : "";
     if (parameter.type === "date" && typeof item === "string") return dayWords(item, locale);
+    const read = parameter.type === "number" ? numberValue(item) : undefined;
+    // A number is said in digits rather than with an exponent, unless they are too many.
+    if (typeof read === "number") return decimalDigits(read) ?? String(read);
     // Text shows its blanks at either end, so one typed by accident is seen.
-    return typeof item === "string" ? markBlanks(item) : String(numberValue(String(item)) ?? item);
+    return markBlanks(String(read ?? item));
   };
   const list = Array.isArray(read) ? read : [read];
   const first = words(list[0] ?? "");

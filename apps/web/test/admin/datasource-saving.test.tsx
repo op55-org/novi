@@ -145,9 +145,13 @@ describe("a change someone else saved first", () => {
 });
 
 describe("connecting", () => {
-  it("creates nothing when the person leaves while the test is on its way", async () => {
+  it.each([
+    ["once the page they chose is shown", "shown"],
+    ["before the page they chose is shown", "asked for"],
+  ])("creates nothing when the person left and its test passes %s", async (_when, by) => {
     const user = userEvent.setup();
     const api = new FakeNovi();
+    api.test = () => ok({ version: "SQLite 3.50" });
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources\/test$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
@@ -158,12 +162,19 @@ describe("connecting", () => {
     await user.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(tests(api)).toHaveLength(1));
 
-    // Leave for the list of sources, and say yes to leaving.
+    // Leave for the groups, and say yes to leaving.
     act(() => {
-      void app.router.navigate({ to: "/admin/datasources" });
+      void app.router.navigate({ to: "/admin/groups" });
     });
-    await user.click(await screen.findByRole("button", { name: "Leave" }));
-    await screen.findByRole("heading", { name: "Data sources", level: 1 });
+    const leave = await screen.findByRole("button", { name: "Leave" });
+    if (by === "asked for") {
+      const stop = app.router.history.subscribe(() => {
+        stop();
+        held.end();
+      });
+    }
+    await user.click(leave);
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
 
     held.end();
     await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
@@ -207,9 +218,7 @@ describe("a save on its way", () => {
   const names = () => screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement;
 
   /** The form of a new SQLite source named Shop, whose connecting waits for its answer. */
-  async function connecting() {
-    const user = userEvent.setup();
-    const api = new FakeNovi();
+  async function connecting(user = userEvent.setup(), api = new FakeNovi()) {
     const held = api.wire.hold("POST", /^\/api\/v1\/datasources$/);
     const app = openApp("/admin/datasources/new?engine=sqlite", api);
     await user.type(await screen.findByRole("textbox", { name: "Name" }), "Shop");
@@ -222,16 +231,53 @@ describe("a save on its way", () => {
     return { user, api, app, held };
   }
 
-  it("is asked about before the page is left, and what it made is said afterwards", async () => {
+  it.each([
+    ["once the page they chose is shown", "shown"],
+    ["before the page they chose is shown", "asked for"],
+  ])("is asked about before the page is left, and what it made is said, %s", async (_when, by) => {
     const { user, api, app, held } = await connecting();
     act(() => void app.router.navigate({ to: "/admin/groups" }));
     const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
     expect(leave.textContent).toContain("The save you sent may still finish.");
+    if (by === "asked for") {
+      const stop = app.router.history.subscribe(() => {
+        stop();
+        held.end();
+      });
+    }
     await user.click(within(leave).getByRole("button", { name: "Leave" }));
-    await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/groups"));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
     held.end();
     expect(await screen.findByText(toastSaying("Connected “Shop”"))).toBeTruthy();
     expect(created(api)).toHaveLength(1);
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+  });
+
+  it.each([
+    {
+      how: "refused",
+      answer: refuse(409, "conflict", "A data source has this name already."),
+      says: "A data source has this name already.",
+    },
+    {
+      how: "an answer that refuses nothing",
+      answer: refuse(503, "unavailable", "Try again in a moment."),
+      says: "Try again in a moment. It may have been saved all the same.",
+    },
+  ])("that failed is said where the person went: $how", async ({ answer, says }) => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    api.wire.interrupt("POST", /^\/api\/v1\/datasources$/, () => answer);
+    const { app, held } = await connecting(user, api);
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    held.end();
+    expect(await screen.findByText(toastSaying("Novi could not connect “Shop”"))).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
+    // What was typed went with the page: there is nothing to go back to.
+    expect(screen.queryByRole("button", { name: "Open" })).toBeNull();
     expect(app.router.state.location.pathname).toBe("/admin/groups");
   });
 

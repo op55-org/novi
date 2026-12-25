@@ -10,6 +10,7 @@ import {
   newId,
   type OwnedQuestion,
   type Parameter,
+  type ParameterKind,
   type ParameterValue,
   parameterIssue,
   type Question,
@@ -67,7 +68,13 @@ import {
 import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog, LeaveDialog, useLeaveSignal, useSaveMutation } from "../../app/saving.tsx";
+import {
+  ConflictDialog,
+  LeaveDialog,
+  useLeaveSignal,
+  useSaveMutation,
+  useSayEnded,
+} from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
@@ -264,8 +271,6 @@ interface SentDashboard {
   draft: DashboardDraft;
   revision: number;
   fromDraft: string | null;
-  /** Where the first save makes the dashboard; undefined for one there is. */
-  creatingIn: string | undefined;
 }
 
 /** Why the page saves no more: what it holds is only there to copy. */
@@ -281,13 +286,11 @@ interface DashboardViewProps {
       actions: Pick<Dashboard["actions"], "edit" | "move" | "trash" | "restore">;
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */
-  creating?: DashboardDraft;
+  creating?: DashboardDraft & { creatingIn: string };
 }
 
 /** A dashboard and its editor, including the first save from a draft. */
 export function DashboardView({ dashboard, creating }: DashboardViewProps) {
-  /** The collection the first save makes the dashboard in; undefined for one there is. */
-  const [creatingIn, setCreatingIn] = useState(creating ? dashboard.collectionId : undefined);
   const leaving = useLeaveSignal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -329,6 +332,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   });
   const [history, setHistory] = useState(false);
   const draft = state.present;
+  const { creatingIn } = draft;
 
   // -- Questions on their way to the dashboard (`placing.ts`) --
   const named = (key: "add" | "built"): string | null => {
@@ -636,7 +640,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     refused?.refusals.filter((each) =>
       asRefused(
         each,
-        { draft: refused.sent.draft, collectionId: refused.sent.creatingIn },
+        { draft: refused.sent.draft, collectionId: refused.sent.draft.creatingIn },
         { draft, collectionId: creatingIn },
       ),
     ) ?? [];
@@ -665,25 +669,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     withResolver: true,
   });
 
-  const undo = useCallback(() => dispatch({ type: "undo" }), []);
-  const redo = useCallback(() => dispatch({ type: "redo" }), []);
-  useEffect(() => {
-    if (!editing || history) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
-      const key = event.key.toLowerCase();
-      if (key === "z" && !event.shiftKey) {
-        event.preventDefault();
-        undo();
-      } else if ((key === "z" && event.shiftKey) || key === "y") {
-        event.preventDefault();
-        redo();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, history, undo, redo]);
-
   // A new card is scrolled to and focused once it is on the page.
   useEffect(() => {
     if (!focusCard) return;
@@ -711,12 +696,12 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   }, [focusCard, editing, phone]);
 
   const targetsByCard = useCallback(
-    (type: Parameter["type"]): Map<string, readonly TargetChoice[]> => {
+    (parameter: ParameterKind): Map<string, readonly TargetChoice[]> => {
       const map = new Map<string, readonly TargetChoice[]>();
       for (const card of draft.cards) {
         if (card.kind !== "question" || !card.question.available) continue;
         const entry = cardQuestions.byId.get(card.questionId);
-        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, type));
+        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, parameter));
       }
       return map;
     },
@@ -742,7 +727,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
   const addFilter = (type: Parameter["type"]) => {
-    const targets = targetsByCard(type);
+    const targets = targetsByCard({ type });
     const taken = new Map(
       questionCards.map((card) => [
         card.id,
@@ -1082,7 +1067,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     const saving = kept?.saving;
     return (
       stashEdit(keep, dashboard.id, {
-        creatingIn,
         revision: kept && saving ? kept.revision : current.revision,
         base: current.saved,
         draft: current.present,
@@ -1099,7 +1083,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   const keepForQuestion = (): boolean => {
     if (save.isPending || arrivalWaits || finished) return false;
     const kept = stashEdit(keep, dashboard.id, {
-      creatingIn,
       revision: state.revision,
       base: state.saved,
       draft: state.present,
@@ -1211,7 +1194,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
   const keepSaving = (saving: "sent" | "asked", sent: SentDashboard) =>
     stashEdit(keep, dashboard.id, {
-      creatingIn: sent.creatingIn,
       revision: sent.revision,
       base: latestState.current.saved,
       draft: saving === "sent" ? sent.draft : latestState.current.present,
@@ -1255,16 +1237,18 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     if (handedOver.current) handOver(handedOver.current);
   }, [state.present, placing.waiting]);
 
+  const say = useSayEnded();
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
   const save = useSaveMutation({
     target: dashboard.id,
     mutationFn: (sent: SentDashboard) => {
       keepSaving("sent", sent);
-      if (sent.creatingIn) {
+      const { creatingIn } = sent.draft;
+      if (creatingIn) {
         return call(dashboardRoutes.create, {
           body: {
             ...newDocument(sent.draft),
-            collectionId: sent.creatingIn,
+            collectionId: creatingIn,
             draftId: dashboard.id,
           },
         });
@@ -1312,6 +1296,21 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       setPanel(null);
       toast({ title: t("Saved"), tone: "success" });
     },
+    onLeft: (end, sent) => {
+      const { name, creatingIn } = sent.draft;
+      const open = (id: string) =>
+        void navigate({ to: "/dashboard/$id", params: { id }, search: {} });
+      say(
+        {
+          saved: () =>
+            creatingIn ? t("Created “{name}”", { name }) : t("Saved “{name}”", { name }),
+          open: (saved) => open(saved.id),
+          failed: t("Novi could not save “{name}”", { name }),
+          ...(creatingIn ? {} : { back: () => open(dashboard.id) }),
+        },
+        end,
+      );
+    },
     onError: (error, sent) => {
       // The agent's draft this save names was saved already, as another dashboard: nothing was
       // saved, and there is nothing of someone else's to merge with.
@@ -1354,7 +1353,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         // A filter the draft no longer has (one taken off) has no settings to say it in.
         if (part.kind === "filter") return now.parameters.some((each) => each.id === part.id);
         // Only a dashboard being made is asked where it goes.
-        return part.kind !== "place" || sent.creatingIn !== undefined;
+        return part.kind !== "place" || sent.draft.creatingIn !== undefined;
       });
       const filters = said.flatMap(({ part, message }) =>
         part.kind === "filter" ? [[part.id, message] as const] : [],
@@ -1372,6 +1371,35 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       });
     },
   });
+
+  // While the first save makes the dashboard, a step to another place waits: only the name and
+  // description would follow it.
+  const mayStep = (to: DashboardDraft | undefined) =>
+    to !== undefined && (to.creatingIn === creatingIn || !save.isPending);
+  const undoes = mayStep(state.past.at(-1));
+  const redoes = mayStep(state.future.at(-1));
+  const undo = useCallback(() => {
+    if (undoes) dispatch({ type: "undo" });
+  }, [undoes]);
+  const redo = useCallback(() => {
+    if (redoes) dispatch({ type: "redo" });
+  }, [redoes]);
+  useEffect(() => {
+    if (!editing || history) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, history, undo, redo]);
 
   const latestDashboard = async (): Promise<Dashboard> => {
     const key = apiKey(dashboardRoutes.get, { params: { id: dashboard.id } });
@@ -1428,7 +1456,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     wiring.flatMap((wire) => {
       const parameter = parametersById.get(wire.parameterId);
       if (!parameter) return [];
-      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
+      const choice = targetsFor(entry.question, entry.metadata, parameter).find(
         (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
       );
       return [{ parameter, field: choice?.field }];
@@ -2017,14 +2045,14 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         label={t("Undo")}
         shortcut={isMac() ? "⌘Z" : "Ctrl Z"}
         icon={<Undo2 />}
-        disabled={state.past.length === 0}
+        disabled={!undoes}
         onClick={undo}
       />
       <IconButton
         label={t("Redo")}
         shortcut={isMac() ? "⇧⌘Z" : "Ctrl Y"}
         icon={<Redo2 />}
-        disabled={state.future.length === 0}
+        disabled={!redoes}
         onClick={redo}
       />
       <Menu
@@ -2053,7 +2081,6 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
             draft: state.present,
             revision: state.revision,
             fromDraft: state.fromDraft,
-            creatingIn,
           });
         }}
       >
@@ -2247,6 +2274,12 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                     onFocus={() => {
                       nameAtFocus.current = draft.name;
                     }}
+                    // The router scrolls what a page draws to where the page before it had what
+                    // stood there. After a first save that is this field's end, and with no one
+                    // typing in it, the ellipsis there shows nothing of a long name.
+                    onScroll={({ currentTarget: field }) => {
+                      if (field !== document.activeElement) field.scrollLeft = 0;
+                    }}
                     onKeyDown={(event) => {
                       if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
                       event.preventDefault();
@@ -2433,7 +2466,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 parameters={draft.parameters}
                 saved={savedIds.has(panelFilter.id)}
                 cards={questionCards}
-                targets={targetsByCard(panelFilter.type)}
+                targets={targetsByCard(panelFilter)}
                 failures={cardFailures}
                 onRetry={() => cardQuestions.retry()}
                 error={saveErrors.get(panelFilter.id)}
@@ -2505,8 +2538,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
           }}
           onStart={({ name, description, collectionId }) => {
             setStarting(false);
-            dispatch({ type: "describe", name, description });
-            setCreatingIn(collectionId);
+            dispatch({ type: "describe", name, description, creatingIn: collectionId });
           }}
         />
       ) : null}

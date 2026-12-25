@@ -30,6 +30,11 @@ function describe(channel: Channel, row?: Config): ChannelSettings {
     secrets: Object.keys(row?.settings.secrets ?? {}),
   };
 }
+/** A field by the name its channel's own form gives it. */
+function labelOf({ form }: Channel, key: string) {
+  const controls = form.sections.flatMap((section) => section.controls);
+  return controls.find((control) => control.key === key)?.label ?? key;
+}
 function open(
   services: Services,
   channel: Channel,
@@ -45,7 +50,7 @@ function open(
     if (channel.resetOn.some((key) => value[key] !== row.settings.value[key]))
       throw new NoviError(
         "invalid-request",
-        "The connection changed. Enter the password again or clear it.",
+        `The connection changed. Enter “${labelOf(channel, field)}” again or clear it.`,
       );
     value[field] = services.secrets.open(sealed, { entity: "channel", id: channel.id, field });
   }

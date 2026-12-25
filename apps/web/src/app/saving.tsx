@@ -1,6 +1,6 @@
 import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { RUN_KEY } from "../api/index.ts";
+import { isRefusal, RUN_KEY } from "../api/index.ts";
 import { locale, t } from "../i18n/index.ts";
 import {
   Button,
@@ -9,6 +9,8 @@ import {
   DialogError,
   DialogFooter,
   type DialogProps,
+  errorMessage,
+  useToast,
 } from "../ui/index.ts";
 
 /**
@@ -17,8 +19,9 @@ import {
  * way does nothing. What it acts on, ids and fields alike, is what the
  * screen held when the person acted. Leaving the thing it acts on drops
  * work waiting to be sent, including offline saves; writes already sent may
- * finish, and whoever leaves is told so. When someone else saved first,
- * the person chooses between their changes and the other ones.
+ * finish: whoever leaves is told so (`LeaveDialog`), and then how it ended
+ * (`useSayEnded`). When someone else saved first, the person chooses
+ * between their changes and the other ones.
  */
 
 /** The reason requests are aborted with when their screen goes away. */
@@ -70,6 +73,54 @@ function readAgain(queryClient: QueryClient, refetchType: "active" | "none") {
   });
 }
 
+/** How a save ended: what it answered, or why it did not. */
+export type SaveEnd<Result> = { result: Result } | { error: unknown };
+
+/** How the end of a save is said to someone who left while it was on its way. */
+export interface EndWords<Result> {
+  /** What was made or changed: "Saved “Sales”". */
+  saved: (result: Result) => string;
+  /** Goes to it. */
+  open?: (result: Result) => void;
+  /** What was not: "Novi could not save “Sales”". */
+  failed: string;
+  /** Goes back to where it can be done again; left out where nothing is there to go back to. */
+  back?: () => void;
+}
+
+/**
+ * Says how a save ended to someone who left while it was on its way, on
+ * the page they went to: that it was made, with a way to it, or why it was
+ * not. A failure that is no refusal of the server's (a lost connection)
+ * can come after the save was made, and says so.
+ */
+export function useSayEnded(): <Result>(words: EndWords<Result>, end: SaveEnd<Result>) => void {
+  const toast = useToast();
+  return useCallback(
+    <Result,>(words: EndWords<Result>, end: SaveEnd<Result>) => {
+      if ("result" in end) {
+        const { open } = words;
+        toast({
+          tone: "success",
+          title: words.saved(end.result),
+          ...(open ? { action: { label: t("Open"), onAction: () => open(end.result) } } : {}),
+        });
+        return;
+      }
+      const reason = errorMessage(end.error);
+      toast({
+        tone: "error",
+        title: words.failed,
+        description: isRefusal(end.error)
+          ? reason
+          : t("{reason} It may have been saved all the same.", { reason }),
+        ...(words.back ? { action: { label: t("Open"), onAction: words.back } } : {}),
+      });
+    },
+    [toast],
+  );
+}
+
 /** A save, and what follows its answer (see `useSaveMutation`). */
 export interface SaveOptions<Result, Input> {
   /**
@@ -81,6 +132,12 @@ export interface SaveOptions<Result, Input> {
   mutationFn: (input: Input) => Promise<Result>;
   onSuccess?: (result: Result, input: Input) => unknown;
   onError?: (error: Error, input: Input) => unknown;
+  /**
+   * How it ended, where neither of those is told: the target left the
+   * screen after the save was sent. For a page that says a save may still
+   * finish (`useSayEnded`).
+   */
+  onLeft?: (end: SaveEnd<Result>, input: Input) => void;
 }
 
 /** A save as a person asked for it: everything it does, as the screen had it then. */
@@ -118,7 +175,7 @@ export interface Save<Result, Input> {
  * reconnection, sends what was asked for then. It ends when its target
  * leaves the screen: not sent yet, it never is; sent already, it can still
  * be made, so its answer does nothing here but have what the app holds read
- * again. What it shows (`isPending`, `error`) is of the thing on screen alone.
+ * again, and tell `onLeft`. What it shows (`isPending`, `error`) is of the thing on screen alone.
  */
 export function useSaveMutation<Result, Input = void>(
   options: SaveOptions<Result, Input>,
@@ -135,11 +192,16 @@ export function useSaveMutation<Result, Input = void>(
       signal.throwIfAborted();
       return mutationFn(input);
     },
-    onSuccess: (result, { onSuccess, input, signal }) =>
-      signal.aborted ? readAgain(queryClient, "active") : onSuccess?.(result, input),
-    onError: (error, { onError, input, signal }) => {
+    onSuccess: (result, { onSuccess, onLeft, input, signal }) => {
+      if (!signal.aborted) return onSuccess?.(result, input);
+      readAgain(queryClient, "active");
+      onLeft?.({ result }, input);
+    },
+    onError: (error, { onError, onLeft, input, signal }) => {
       if (isAbort(error)) return;
-      return signal.aborted ? readAgain(queryClient, "active") : onError?.(error, input);
+      if (!signal.aborted) return onError?.(error, input);
+      readAgain(queryClient, "active");
+      onLeft?.({ error }, input);
     },
   });
   const asked = mutation.variables;
@@ -306,6 +368,79 @@ export function useSubmit(): Submit {
     [attempts, leaving],
   );
   return { run, busy, error, end };
+}
+
+/** What follows the end of a form's save (see `useFormSave`). */
+export interface FormSaveEnds<Result> {
+  /**
+   * Takes the answer into the form and what the app holds. It runs
+   * wherever the person is by then, so it goes nowhere and says nothing.
+   */
+  take: (result: Result) => void;
+  /** After `take`, while the person is still there: says it, or goes to what was made. */
+  saved: (result: Result) => void;
+  /**
+   * Why it was not saved, while the person is still there: the form shows
+   * it, or asks about someone else's save, reading that with `signal`,
+   * which leaving aborts. The save is on its way until this is done.
+   */
+  failed: (error: unknown, signal: AbortSignal) => void | Promise<void>;
+  /** How either is said where the person went, once they left. */
+  left: EndWords<Result>;
+}
+
+/** The saves of a form on a page of its own (see `useFormSave`). */
+export interface FormSave {
+  /** Sends a save, unless one of this form's is on its way. */
+  run: <Result>(send: () => Promise<Result>, ends: FormSaveEnds<Result>) => Promise<void>;
+  /** Whether one is on its way. */
+  saving: boolean;
+  /**
+   * The person chose to leave (`LeaveDialog`'s `onLeave`): the page can
+   * stay on screen while the one they chose loads, and its save's answer
+   * must not bring them back.
+   */
+  leave: () => void;
+}
+
+/**
+ * The saves of a form that has a page of its own, one at a time. A save
+ * sent is never stopped: whoever leaves while it is on its way is told by
+ * the page they went to how it ended.
+ */
+export function useFormSave(): FormSave {
+  const say = useSayEnded();
+  const { signal: leaving, end: leave } = useStay(null);
+  // The ref decides at once, before the screen draws again; the state draws it.
+  const running = useRef(false);
+  const [saving, setSaving] = useState(false);
+  const run = useCallback(
+    async <Result,>(send: () => Promise<Result>, ends: FormSaveEnds<Result>) => {
+      const signal = leaving();
+      if (signal.aborted || running.current) return;
+      running.current = true;
+      setSaving(true);
+      try {
+        const end: SaveEnd<Result> = await send().then(
+          (result) => ({ result }),
+          (error: unknown) => ({ error }),
+        );
+        if ("result" in end) ends.take(end.result);
+        else if (isAbort(end.error)) return;
+        if (!signal.aborted) {
+          if ("result" in end) return ends.saved(end.result);
+          await ends.failed(end.error, signal);
+        }
+        // They left before the answer, or while the form was still finding out why it failed.
+        if (signal.aborted) say(ends.left, end);
+      } finally {
+        running.current = false;
+        setSaving(false);
+      }
+    },
+    [leaving, say],
+  );
+  return { run, saving, leave };
 }
 
 /** Whether an error is a request ended on purpose (the screen went away), not a failure. */

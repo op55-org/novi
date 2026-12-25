@@ -12,13 +12,15 @@ import type {
   ParameterValues,
   Query,
   StructuredQuery,
+  TemplateTag,
 } from "@novi/core";
 import {
   call,
   dateRangeSchema,
+  NoviError,
   type ParameterKind,
+  parameterComparison,
   parameterCount,
-  parameterItem,
   parameterLimit,
   parameterOperator,
   readParameterValue,
@@ -106,6 +108,80 @@ export interface ParameterWiring {
   target: ParameterTarget;
 }
 
+/** What a SQL variable takes: one that is a value has no comparison, and takes as many as it says. */
+const tagKind = ({ kind, type, operator, multiple }: TemplateTag): ParameterKind =>
+  kind === "field-filter" ? { type, operator, multiple } : { type, multiple };
+
+/**
+ * How a filter and a SQL variable disagree; null when the filter can be
+ * wired to it. A variable takes values of its type alone. A field filter
+ * compares by itself, so the comparison is one both make (a period's two
+ * names are one). Neither takes more values than it says, and a filter that
+ * may ask for more does not fit.
+ */
+export function tagMismatch(
+  parameter: ParameterKind,
+  tag: TemplateTag,
+): "type" | "comparison" | "count" | null {
+  if (parameter.type !== tag.type) return "type";
+  if (tag.kind === "field-filter" && parameter.type !== "date-range") {
+    if (parameterOperator(parameter) !== parameterOperator(tag)) return "comparison";
+  }
+  return parameterLimit(parameter) > parameterLimit(tagKind(tag)) ? "count" : null;
+}
+
+/**
+ * Why a run cannot give a SQL variable a filter's value, for whoever reads
+ * the card; null when it can. Without a value nothing is compared. A filter
+ * that may ask for several, wired before to a variable that takes one,
+ * still gives it one.
+ */
+function valueRefusal(parameter: Parameter, tag: TemplateTag, value: ParameterValue) {
+  const mismatch = hasValue(value) ? tagMismatch(parameter, tag) : null;
+  if (mismatch === null) return null;
+  const mend = "or ask the dashboard's owner to mend it.";
+  if (mismatch !== "count") {
+    return `The filter “${parameter.name}” does not fit this card, so the card did not run. Clear the filter to see the card, ${mend}`;
+  }
+  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)).length : 1;
+  return given <= parameterLimit(tagKind(tag))
+    ? null
+    : `This card takes one value of the filter “${parameter.name}”, so it did not run. Choose one to see the card, ${mend}`;
+}
+
+/**
+ * Which of a filter's settings its comparison uses, for every screen and
+ * the server:
+ *
+ * - `list` is its fixed choices, which restrict what may be chosen whatever
+ *   the comparison.
+ * - `targets` is whether it lists the values of the fields it filters. With
+ *   neither, a value is typed.
+ * - `several` is whether it can take several values.
+ *
+ * The last two are `PARAMETER_COMPARISONS`' to say, as is what the
+ * condition a value makes can take (`parameterFilter`), so no setting is
+ * left out that the condition uses, and none kept that it refuses.
+ */
+export function filterOptions(parameter: ParameterKind & Pick<Parameter, "values">) {
+  const { values } = parameter;
+  const comparison = parameterComparison(parameter);
+  return {
+    list: values?.source === "list" ? values.options : undefined,
+    targets: values?.source === "targets" && comparison?.lists === true,
+    several: comparison?.takes === "several",
+  };
+}
+
+/** Leave out settings that do not apply to the control shown to the reader. */
+export function controlParameter(parameter: Parameter): Parameter {
+  const { list, targets, several } = filterOptions(parameter);
+  const result = { ...parameter };
+  if (!list && !targets) delete result.values;
+  if (!several) delete result.multiple;
+  return result;
+}
+
 export interface AppliedParameters {
   query: Query;
   /**
@@ -131,12 +207,15 @@ export interface AppliedParameters {
  * | In `values` | Means |
  * | --- | --- |
  * | absent | The parameter's default; with none, no filter (a tag falls back on its own default). |
- * | `null`, empty text, or an empty list | Cleared: no filter, even when there is a default. |
+ * | `null`, blank text, or a list of nothing else | Cleared: no filter, even when there is a default. |
  * | a value | That value. |
  *
  * A required parameter left without a value, and a wiring to a step,
  * column kind, or tag the query does not have, are diagnostics: a filter
- * that was asked for is never dropped silently.
+ * that was asked for is never dropped silently. So is a value for a SQL
+ * variable that compares otherwise, or more of them than it takes
+ * (`tagMismatch`): the SQL's own comparison never answers under the
+ * filter's name.
  */
 export function applyParameters(
   query: Query,
@@ -170,13 +249,19 @@ export function applyParameters(
         );
         continue;
       }
-      if (!query.tags.some((tag) => tag.name === target.name)) {
+      const tag = query.tags.find((tag) => tag.name === target.name);
+      if (!tag) {
         diagnostics.push(
           problem(
             path,
             `${parameter.name} is wired to the variable {{${target.name}}}, which the question does not have.`,
           ),
         );
+        continue;
+      }
+      const refused = valueRefusal(parameter, tag, value);
+      if (refused !== null) {
+        diagnostics.push(problem(path, refused));
         continue;
       }
       if (given || parameter.default !== undefined) tagValues[target.name] = value;
@@ -231,12 +316,41 @@ const problem = (path: string, message: string): Diagnostic => ({
   severity: "error",
 });
 
-/** Whether a value counts as given: null, empty text, and an empty list do not. */
+/**
+ * Whether a value counts as given: null, blank text, and a list of nothing
+ * else do not. A condition leaves blanks out, so a list of them would pass
+ * for the value a required filter needs and then filter nothing.
+ */
 export function hasValue(value: ParameterValue | undefined): boolean {
   if (value === null || value === undefined) return false;
   if (typeof value === "string") return value.trim() !== "";
-  if (Array.isArray(value)) return value.length > 0;
+  if (Array.isArray(value)) return value.some((item) => hasValue(item));
   return true;
+}
+
+/** A SQL review needs exactly the requested variables, by question. Missing
+ * values ask for input before a stale set of keys can be accepted. */
+export function reviewValuesError(
+  reviewInputs: { id: string; name: string; parameters: Parameter[] }[],
+  values: Record<string, ParameterValues> | undefined,
+) {
+  const needed = new Map(reviewInputs.map(({ id, parameters }) => [id, parameters]));
+  for (const [id, parameters] of needed) {
+    const supplied = values?.[id];
+    if (
+      !supplied ||
+      parameters.some((p) => !Object.hasOwn(supplied, p.id) || !hasValue(supplied[p.id]))
+    )
+      return new NoviError("invalid-request", "Choose values to review the SQL.", {
+        details: { reviewInputs },
+      });
+  }
+  for (const [id, supplied] of Object.entries(values ?? {})) {
+    const parameters = needed.get(id);
+    if (!parameters || Object.keys(supplied).some((key) => !parameters.some((p) => p.id === key)))
+      return new NoviError("conflict", "The variables changed. Review the page again.");
+  }
+  return null;
 }
 
 /** The type of column `buildFilter` reads a parameter's values as. */
@@ -283,14 +397,13 @@ export function parameterFilter(
 ): Expr | { error: string } | null {
   if (value === undefined || value === null || !hasValue(value)) return null;
   const { type } = parameter;
+  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)) : [value];
   if (type === "date-range") return rangeFilter(parameter, column, value);
   const operator = parameterOperator(parameter);
   const count = parameterCount(parameter);
   if (count === undefined) {
     return { error: `Choose another condition: this one does not compare ${KIND_WORDS[type]}.` };
   }
-  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)) : [value];
-  if (given.length === 0) return null;
   if (given.length > parameterLimit(parameter)) {
     return {
       error:
@@ -358,7 +471,7 @@ function rangeFilter(
     return { error: "A range of dates can only filter with between." };
   }
   // An object that names no period goes on, for the builder's words of what it lacks.
-  const range = dateRangeSchema.safeParse(parameterItem("date-range", value) ?? value);
+  const range = dateRangeSchema.safeParse(readParameterValue(parameter, value) ?? value);
   if (!range.success) return { error: EXPECTED["date-range"] };
   const target = { ref: column, baseType: "datetime" as const };
   if (range.data.type === "relative") {

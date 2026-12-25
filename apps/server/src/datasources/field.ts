@@ -11,6 +11,7 @@ export function describeField(row: typeof fields.$inferSelect): Field {
     displayName: row.displayName,
     description: row.description,
     databaseType: row.databaseType,
+    ...(row.found.exactGrouping ? { exactGrouping: row.found.exactGrouping } : {}),
     baseType: baseType.success ? baseType.data : "unknown",
     semanticType: row.semanticType,
     temporalStorage: storage.success ? storage.data : null,

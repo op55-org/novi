@@ -3,6 +3,7 @@
  * query result and settings into something Herceg draws.
  */
 
+export { asTable, type ToldAsTable } from "./as-table.ts";
 export {
   FALLBACK,
   PREFERRED,
@@ -190,6 +191,7 @@ export {
   type VisualizationRegistry,
 } from "./registry.ts";
 export {
+  pivotAggregates,
   ReadingRefused,
   type ReadingState,
   remoteCellClick,
@@ -207,7 +209,6 @@ export {
 } from "./remote.ts";
 export {
   PivotHeadingMismatch,
-  pivotAggregates,
   ReadingPivotModel,
   remotePivotClick,
 } from "./remote-pivot.ts";

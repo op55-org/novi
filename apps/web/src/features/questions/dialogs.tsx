@@ -14,7 +14,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { type FormEvent, useEffect, useState } from "react";
 import { call, useMe } from "../../api/index.ts";
-import { type Save, useSaveMutation, useSubmit } from "../../app/saving.tsx";
+import { type Save, useSaveMutation, useSayEnded, useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
 import {
   Button,
@@ -281,6 +281,8 @@ export function useSaveChanges(
   }: { onSaved: () => void; onRefused: (error: Error, sent: QuestionDraft) => void },
 ): Save<unknown, { draft: QuestionDraft; revision: number }> {
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
+  const say = useSayEnded();
   const [sending, setSending] = useState(false);
   const save = useSaveMutation({
     target: question?.id ?? null,
@@ -308,6 +310,21 @@ export function useSaveChanges(
       onSaved();
     },
     onError: (error, { draft }) => onRefused(error, draft),
+    onLeft: (end) => {
+      if (!question) return;
+      const { id, name } = question;
+      const open = () =>
+        void navigate({ to: "/question/$id", params: { id }, search: { q: undefined } });
+      say(
+        {
+          saved: () => t("Saved “{name}”", { name }),
+          open,
+          failed: t("Novi could not save “{name}”", { name }),
+          back: open,
+        },
+        end,
+      );
+    },
   });
   return { ...save, isSent: save.isSent && sending };
 }

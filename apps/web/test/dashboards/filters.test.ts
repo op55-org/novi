@@ -83,10 +83,11 @@ describe("filters in the address", () => {
   it("keeps every digit of a number a double would change, through the address and back", () => {
     const large = "9007199254740993";
     const long = "0.12345678901234567891";
+    const several = { ...total, multiple: true };
     expect(decodeValue(total, large)).toBe(large);
-    expect(decodeValue(total, [long, 3])).toEqual([long, 3]);
+    expect(decodeValue(several, [long, 3])).toEqual([long, 3]);
     for (const value of [large, long, [large, long]] as ParameterValue[]) {
-      expect(readValues([total], writeValue({}, total, value))).toEqual({ [total.id]: value });
+      expect(readValues([several], writeValue({}, several, value))).toEqual({ [total.id]: value });
     }
     // One a double holds is written as a number, so the address stays plain.
     expect(writeValue({}, total, "250")).toEqual({ total: 250 });
@@ -105,6 +106,8 @@ describe("filters in the address", () => {
     expect(decodeValue(created, "~")).toBeUndefined();
     expect(decodeValue(gift, "maybe")).toBeUndefined();
     expect(readValues([total], { total: "many" })).toEqual({});
+    // More values than its comparison takes, which its cards would refuse.
+    expect(decodeValue(total, [1, 2])).toBeUndefined();
   });
 
   it("clears a filter that has a default, and drops one that has none", () => {
@@ -214,7 +217,7 @@ const question = (query: Question["query"]): Question => ({
 
 describe("wiring a filter", () => {
   it("offers a question's columns of the filter's type, from the query library", () => {
-    const choices = targetsFor(question(ordersQuery()), metadata, "text");
+    const choices = targetsFor(question(ordersQuery()), metadata, { type: "text" });
     const labels = choices.map((choice) => choice.label);
     expect(labels).toContain("Status");
     expect(labels).toContain("Customer → Name");
@@ -235,7 +238,7 @@ describe("wiring a filter", () => {
         { name: "least", type: "number" },
       ],
     } as Question["query"];
-    expect(targetsFor(question(sql), undefined, "text")).toEqual([
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([
       {
         target: { type: "tag", name: "status" },
         label: "Status",
@@ -243,9 +246,32 @@ describe("wiring a filter", () => {
         rank: 1,
       },
     ]);
-    expect(targetsFor(question(sql), undefined, "number").map((choice) => choice.label)).toEqual([
-      "{{least}}",
-    ]);
+    expect(
+      targetsFor(question(sql), undefined, { type: "number" }).map((choice) => choice.label),
+    ).toEqual(["{{least}}"]);
+  });
+
+  it("offers only SQL field filters with the dashboard comparison", () => {
+    const sql: Question["query"] = {
+      type: "native",
+      version: 1,
+      language: "sql",
+      datasourceId: DATASOURCE,
+      text: "select * from orders where {{status}}",
+      tags: [
+        {
+          name: "status",
+          type: "text",
+          kind: "field-filter",
+          operator: "not-equals",
+          field: { schema: null, table: "orders", column: "status" },
+        },
+      ],
+    };
+    expect(targetsFor(question(sql), undefined, { type: "text" })).toEqual([]);
+    expect(
+      targetsFor(question(sql), undefined, { type: "text", operator: "not-equals" }),
+    ).toHaveLength(1);
   });
 
   it("wires a filter on a field to a SQL field filter on that field, as to its column", () => {
@@ -258,7 +284,7 @@ describe("wiring a filter", () => {
       text: "select count(*) from orders where {{when}}",
       tags: [{ name: "when", kind: "field-filter", type: "date-range", field: created }],
     };
-    const choices = targetsFor(question(sql), undefined, "date-range");
+    const choices = targetsFor(question(sql), undefined, { type: "date-range" });
     expect(choices).toEqual([
       {
         target: { type: "tag", name: "when" },

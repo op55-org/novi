@@ -96,7 +96,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
     queryKey: apiQuery(permissionRoutes.content).queryKey,
     keyOf: contentKey,
     read: (signal) => call(permissionRoutes.content, undefined, { signal }),
-    replace: (body, signal) => call(permissionRoutes.replaceContent, { body }, { signal }),
+    replace: (body) => call(permissionRoutes.replaceContent, { body }),
   });
   const [announcement, setAnnouncement] = useState("");
   const [search, setSearch] = useState("");
@@ -166,10 +166,7 @@ function ContentGrantsEditor({ initial }: { initial: ContentPermissions }) {
       <DraftBar
         changes={changeWords}
         subject={t("the permissions on collections")}
-        onSave={async () => {
-          await draft.save();
-          toast({ tone: "success", title: t("Saved") });
-        }}
+        onSave={draft.save}
         onDiscard={() => {
           const undo = draft.discard();
           toast({

@@ -17,9 +17,13 @@ const fixed: Parameter["values"] = {
 const column = [{ value: "Open" }, { value: "Paid" }];
 const complete = { truncated: false, timedOut: false, someFailed: false };
 
-function openStatus(values: Parameter["values"], initial?: string) {
+function openStatus(
+  values: Parameter["values"],
+  initial?: string,
+  operator?: Parameter["operator"],
+) {
   const api = new FakeDashboardApi();
-  const status = parameter("Status", "text", { id: "status", values, default: initial });
+  const status = parameter("Status", "text", { id: "status", values, default: initial, operator });
   const question = QUESTIONS.orders.question;
   const card = questionCard(
     shownOf(question),
@@ -90,6 +94,21 @@ it.each(["list", "targets", "free"] as const)(
     }
   },
 );
+
+it("asks for no values where the comparison is typed, on the page or for its default", async () => {
+  const { user, filter, edit, requests } = openStatus({ source: "targets" }, undefined, "contains");
+  await screen.findByRole("region", { name: "Orders" });
+  await user.click(filter());
+  await within(await screen.findByRole("dialog")).findByRole("combobox");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  const drawer = await edit();
+  await user.click(drawer.getByText("None"));
+  const defaults = within(await screen.findByRole("dialog", { name: "Default" }));
+  await defaults.findByRole("combobox");
+  expect(defaults.queryAllByRole("radio")).toEqual([]);
+  expect(requests()).toEqual([]);
+});
 
 it("shows a default left outside its list and makes the person replace or clear it", async () => {
   const { user, edit, requests } = openStatus(fixed, "Open");

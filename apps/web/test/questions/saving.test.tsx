@@ -488,14 +488,15 @@ describe("a rename and Save changes of one question", () => {
     await waitFor(() => expect(app.router.state.location.pathname).toBe("/"));
 
     held.end();
-    await new Promise((done) => setTimeout(done, 50));
-    // It was made, and nothing of it is said or done on the page they went to.
+    // It was made, and is said to have been on the page they went to.
+    expect(await screen.findByText(toastSaying("Saved “Order count”"))).toBeTruthy();
     expect(api.questions.get(ID)).toMatchObject({
       revision: 2,
       query: { ...counted, stages: [{ ...counted.stages[0], limit: 10 }] },
     });
-    expect(screen.queryByText(toastSaying("Saved"))).toBeNull();
     expect(app.router.state.location.pathname).toBe("/");
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/question/${ID}`));
   });
 
   it("go in turn the other way: the rename waits for the save and goes on top of it", async () => {

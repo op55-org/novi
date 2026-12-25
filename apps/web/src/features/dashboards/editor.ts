@@ -8,12 +8,13 @@ import type {
   Tab,
 } from "@novi/core";
 import { newId } from "@novi/core";
-import { sameExpr } from "@novi/query";
+import { controlParameter, sameExpr } from "@novi/query";
 import {
   type DashboardDraft,
   type DashboardRead,
   type DraftCard,
   draftOf,
+  type SetAside,
   sameDraft,
 } from "./document.ts";
 import {
@@ -159,10 +160,17 @@ export type EditorAction =
   | { type: "remove-parameter"; id: string }
   | { type: "rename"; name: string; merge?: string }
   /**
-   * The description typed on the page; or, with the name, both as chosen
-   * together where a new dashboard's start is asked.
+   * The description typed on the page; or, with the name and the collection,
+   * what a dashboard not made yet starts with, chosen together and undone
+   * together.
    */
-  | { type: "describe"; name?: string; description: string | null; merge?: string }
+  | {
+      type: "describe";
+      name?: string;
+      description: string | null;
+      creatingIn?: string;
+      merge?: string;
+    }
   | { type: "undo" }
   | { type: "redo" }
   /**
@@ -538,14 +546,12 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       return step(state, { ...draft, parameters: [...draft.parameters, action.parameter], cards });
     }
     case "change-parameter": {
-      const parameters = draft.parameters.map((parameter) =>
-        parameter.id === action.id ? cleanParameter({ ...parameter, ...action.change }) : parameter,
-      );
+      const next = changeFilter(draft, action.id, action.change);
       // Accepting a default as it is changes nothing, and is no step of undo.
-      if (sameExpr(parameters, draft.parameters)) return state;
+      if (sameExpr(next.parameters, draft.parameters)) return state;
       return step(
         state,
-        { ...draft, parameters },
+        next,
         action.merge === undefined ? undefined : `parameter:${action.id}:${action.merge}`,
       );
     }
@@ -588,11 +594,16 @@ function reduce(state: EditorState, action: EditorAction): EditorState {
       );
     }
     case "describe": {
-      const { name = draft.name, description, merge } = action;
-      if (name === draft.name && description === draft.description) return state;
+      const { name = draft.name, description, creatingIn = draft.creatingIn, merge } = action;
+      if (
+        name === draft.name &&
+        description === draft.description &&
+        creatingIn === draft.creatingIn
+      )
+        return state;
       return step(
         state,
-        { ...draft, name, description },
+        { ...draft, name, description, ...(creatingIn === undefined ? {} : { creatingIn }) },
         merge === undefined ? undefined : `description:${merge}`,
       );
     }
@@ -653,9 +664,38 @@ function cleanOverrides(overrides: CardOverrides): CardOverrides {
   return next;
 }
 
+/**
+ * The draft with a filter changed. A setting the filter's comparison does
+ * not use (choices read from the data, several values) is set aside, and
+ * is the filter's again when a comparison uses it, so a comparison changed
+ * away and back loses nothing.
+ */
+export function changeFilter(
+  draft: DashboardDraft,
+  id: string,
+  change: Partial<Omit<Parameter, "id" | "type">>,
+): DashboardDraft {
+  const { [id]: before, ...setAside } = draft.setAside ?? {};
+  const parameters = draft.parameters.map((parameter) => {
+    if (parameter.id !== id) return parameter;
+    const whole = { ...before, ...parameter, ...change };
+    const next = cleanParameter(whole);
+    const unused: SetAside = {
+      ...(whole.values && !next.values ? { values: whole.values } : {}),
+      ...(whole.multiple && !next.multiple ? { multiple: true } : {}),
+    };
+    if (Object.keys(unused).length > 0) setAside[id] = unused;
+    return next;
+  });
+  const { setAside: _setAside, ...rest } = draft;
+  return Object.keys(setAside).length > 0
+    ? { ...rest, parameters, setAside }
+    : { ...rest, parameters };
+}
+
 /** A parameter without settings given as nothing. */
 function cleanParameter(parameter: Parameter): Parameter {
-  const next: Parameter = { ...parameter };
+  const next = controlParameter(parameter);
   if (next.default === undefined || next.default === null) delete next.default;
   if (!next.multiple) delete next.multiple;
   if (!next.required) delete next.required;

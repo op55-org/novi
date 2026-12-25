@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { valueAt } from "@novi/core";
 import { describe, expect, it } from "vitest";
-import { collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
+import { BATCH_BYTES, collect, type StopOutcome, sqliteDriver } from "../src/index.ts";
 import { ALL_FUNCTIONS, context, path, root } from "./engines/sqlite.ts";
 import { contextFor } from "./support/languages.ts";
 import { TEST_RUN } from "./support/run-id.ts";
@@ -26,6 +26,88 @@ describe("SQLite specifics", () => {
       await connection.close();
     }
   };
+
+  it("only trusts catalog definitions whose stored codes really group separately", async () => {
+    const dir = mkdtempSync(join(root, "orders-"));
+    const file = join(dir, "collations.sqlite");
+    const writer = new DatabaseSync(file);
+    const tableNames: string[] = [];
+    const create = (definition: string, into = "a", alter?: string) => {
+      const name = `sample_${tableNames.length}`;
+      const table = `"${name}"`;
+      writer.exec(`CREATE TABLE ${table} (${definition})`);
+      if (alter) writer.exec(`ALTER TABLE ${table} ${alter}`);
+      const insert = writer.prepare(`INSERT INTO ${table} ("${into}") VALUES(?)`);
+      for (const code of ["A", "a", "a "]) insert.run(code);
+      tableNames.push(name);
+    };
+    try {
+      create("a TEXT");
+      create("a TEXT COLLATE BINARY");
+      create("a TEXT COLLATE RTRIM");
+      for (const sep of [" ", " \uFEFF", "\uFEFF", "\u00a0", "\f", "/**/", "-- COLLATE BINARY\n"]) {
+        create(`a TEXT${sep}COLLATE NOCASE`);
+        create(`a TEXT COLLATE${sep}NOCASE`);
+      }
+      for (const definition of [
+        "\uFEFFa TEXT COLLATE NOCASE",
+        "a TEXT/**/\uFEFFCOLLATE NOCASE",
+        "a VARCHAR(10)\uFEFFCOLLATE NOCASE",
+        "a TEXT DEFAULT 'x'\uFEFFCOLLATE NOCASE",
+        "a TEXT COLLATE BINARY \uFEFFCOLLATE NOCASE",
+        "a TEXT DEFAULT 'x COLLATE BINARY' COLLATE NOCASE",
+        'a TEXT CONSTRAINT "COLLATE BINARY" NOT NULL COLLATE NOCASE',
+        'a "TEXT COLLATE BINARY" COLLATE NOCASE',
+        '"a" TEXT COLLATE "NOCASE"',
+        "[a] TEXT COLLATE [NOCASE]",
+        "`a` TEXT COLLATE `NOCASE`",
+        "a TEXT COLLATE BINARY COLLATE NOCASE",
+        "a TEXT COLLATE NOCASE COLLATE BINARY",
+        "a TEXT CHECK (a <> ')') COLLATE NOCASE",
+        "a TEXT CHECK (a <> '(') COLLATE NOCASE",
+        "a TEXT CHECK (a COLLATE BINARY <> 'x') COLLATE NOCASE",
+        "a TEXT COLLATE NOCASE, UNIQUE(a COLLATE BINARY)",
+        "a TEXT COLLATE NOCASE, CONSTRAINT a CHECK(1)",
+        '"collate" TEXT, a TEXT COLLATE NOCASE',
+        '"x, a TEXT" TEXT, a TEXT COLLATE NOCASE',
+        '"a"" TEXT, a" TEXT COLLATE BINARY, a TEXT COLLATE NOCASE',
+      ])
+        create(definition);
+      create("b TEXT", "a", "ADD COLUMN a TEXT COLLATE NOCASE");
+      create("b TEXT COLLATE NOCASE", "a", "RENAME COLUMN b TO a");
+      create("b TEXT, a TEXT COLLATE NOCASE", "a", "DROP COLUMN b");
+      create("b TEXT, a TEXT AS (b) VIRTUAL COLLATE NOCASE", "b");
+      create("b TEXT, a TEXT AS (b COLLATE NOCASE)", "b");
+      writer.exec(`CREATE VIEW derived AS SELECT a COLLATE NOCASE AS a FROM sample_0;
+        CREATE TABLE copied AS SELECT a FROM derived;
+        CREATE TABLE "odd (,)" (a TEXT COLLATE NOCASE) STRICT;
+        INSERT INTO "odd (,)" SELECT a FROM sample_0;`);
+      tableNames.push("derived", "copied", "odd (,)");
+    } finally {
+      writer.close();
+    }
+    const db = new DatabaseSync(file, { readOnly: true });
+    const connection = await sqliteDriver().connect({ path: file }, context);
+    try {
+      const grouping = new Map<string, boolean>();
+      for await (const page of connection.introspect())
+        for (const table of page)
+          grouping.set(table.name, !!table.columns.find((c) => c.name === "a")?.exactGrouping);
+      for (const name of tableNames) {
+        const statement = db.prepare("SELECT sql FROM sqlite_schema WHERE name=?").get(name);
+        const groups = db.prepare(`SELECT count(*) FROM "${name}" GROUP BY a`).all().length;
+        const label = String(statement?.sql);
+        expect(grouping.has(name), label).toBe(true);
+        if (groups !== 3) expect.soft(grouping.get(name), label).toBe(false);
+        if (groups === 3 && !label.includes(" AS ("))
+          expect.soft(grouping.get(name), label).toBe(true);
+      }
+    } finally {
+      await connection.close();
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 
   it("sees replaced views after a failed check and after a successful read without tables", async () => {
     const dir = mkdtempSync(join(root, "checked-"));
@@ -81,6 +163,104 @@ describe("SQLite specifics", () => {
       "unknown",
     ]);
     expect(valueAt(result.columns[0]?.data ?? [], 0)).toBe(3);
+  });
+
+  it.each([
+    [1, "0.5"],
+    [2000, "0.5"],
+    [2001, "0.5"],
+    [5, "'n/a'"],
+    [2001, "'n/a'"],
+  ] as const)("infers over retained values with row %i holding %s", async (at, literal) => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      for (const cut of [false, true]) {
+        const maxBytes = cut ? 48 : limits.maxBytes;
+        const count = cut ? 6 : 2001;
+        const row = Math.min(at, count);
+        const text = `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<${count})
+          SELECT CASE WHEN i=${row} THEN ${literal} ELSE 1 END AS total FROM n
+          ${cut ? "UNION ALL SELECT printf('%100s','x')" : ""}`;
+        const result = await collect(
+          await connection.run(
+            { kind: "sql", text, params: [] },
+            { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 20000, maxBytes },
+          ),
+          { ...limits, maxRows: 3000, maxBytes },
+        );
+        expect(result.rowCount).toBe(count);
+        expect(result.truncated).toBe(cut);
+        const column = result.columns[0];
+        const mixed = literal === "'n/a'";
+        expect(column?.baseType).toBe(mixed ? "unknown" : "float");
+        expect(valueAt(column?.data ?? [], row - 1)).toBe(mixed ? "n/a" : 0.5);
+        expect(valueAt(column?.data ?? [], row === 1 ? 1 : 0)).toBe(mixed ? "1" : 1);
+      }
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("widens a column after a single row fills a batch by bytes", async () => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      const text = `SELECT 1 AS amount, printf('%${BATCH_BYTES}s', 'x') AS note UNION ALL SELECT 0.5, 'end'`;
+      const handle = await connection.run(
+        { kind: "sql", text, params: [] },
+        { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 20000 },
+      );
+      expect(handle.columns[0]?.baseType).toBe("unknown");
+      const result = await collect(handle, { ...limits, maxBytes: BATCH_BYTES + 128 });
+      expect(result.columns[0]).toMatchObject({ baseType: "float", data: [1, 0.5] });
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("ignores all cells of a dropped row, including values before the byte cut", async () => {
+    const connection = await sqliteDriver().connect({ path }, context);
+    try {
+      const result = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT 120 AS amount,1 AS id,'a' AS note UNION ALL SELECT 'x',2,printf('%300s','x')",
+            params: [],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 16 },
+        ),
+        { ...limits, maxBytes: 16 },
+      );
+      expect(result.truncated).toBe(true);
+      expect(result.columns.map((c) => c.baseType)).toEqual(["integer", "integer", "string"]);
+      expect(result.columns.map((c) => valueAt(c.data, 0))).toEqual([120, 1, "a"]);
+      const declared = await collect(
+        await connection.run(
+          {
+            kind: "sql",
+            text: "SELECT id, 'a' AS note FROM orders WHERE id=1 UNION ALL SELECT 'x',printf('%300s','x')",
+            params: [],
+          },
+          { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 16 },
+        ),
+        { ...limits, maxBytes: 16 },
+      );
+      expect(declared.truncated).toBe(true);
+      expect(declared.columns.map((c) => valueAt(c.data, 0))).toEqual([1, "a"]);
+    } finally {
+      await connection.close();
+    }
+  });
+
+  it("keeps exact digits when a wide integer shares an expression with a fraction", async () => {
+    for (const values of [
+      ["9223372036854775807", "0.5"],
+      ["0.5", "9223372036854775807"],
+    ]) {
+      const result = await run(`SELECT ${values[0]} AS value UNION ALL SELECT ${values[1]}`);
+      expect(result.columns[0]?.baseType).toBe("unknown");
+      expect(result.columns[0]?.data).toEqual(values);
+    }
   });
 
   it("has the zone functions the SQLite dialect calls outside UTC on every connection", async () => {

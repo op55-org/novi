@@ -42,6 +42,7 @@ import type {
   SqlParam,
   StopOutcome,
 } from "../../types.ts";
+import { columnCollations } from "../column-collations.ts";
 import { type DuckdbOpenFailure, readSettings } from "./driver.ts";
 import { chunkRows, duckdbColumnType } from "./types.ts";
 
@@ -502,10 +503,10 @@ async function readCatalog(
     after === null ? "" : "AND (schema_name > ? OR (schema_name = ? AND table_name > ?))";
   const fromValues = after === null ? [] : [after[0], after[0], after[1]];
   const relations = await rows(
-    `SELECT schema_name, table_name, kind, comment, estimated_size FROM (
-       SELECT schema_name, table_name, 'table' AS kind, comment, estimated_size FROM duckdb_tables() WHERE ${where}
+    `SELECT schema_name, table_name, kind, comment, estimated_size, ddl, current_setting('default_collation') FROM (
+       SELECT schema_name, table_name, 'table' AS kind, comment, estimated_size, sql AS ddl FROM duckdb_tables() WHERE ${where}
        UNION ALL
-       SELECT schema_name, view_name, 'view', comment, NULL FROM duckdb_views() WHERE ${where}
+       SELECT schema_name, view_name, 'view', comment, NULL, NULL FROM duckdb_views() WHERE ${where}
      ) WHERE true ${chosen} ${from}
      ORDER BY 1, 2`,
     [...only, ...fromValues],
@@ -567,20 +568,33 @@ async function readCatalog(
     });
     columnsOf.set(id, list);
   }
-  const tables = relations.map(([schema, table, kind, comment, estimate]): IntrospectedTable => {
-    const id = key(schema, table);
-    const rowEstimate = estimate === null || estimate === undefined ? null : Number(estimate);
-    return {
-      schema: String(schema),
-      name: String(table),
-      kind: kind === "view" ? "view" : "table",
-      description: typeof comment === "string" && comment !== "" ? comment : null,
-      rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
-      columns: columnsOf.get(id) ?? [],
-      foreignKeys: foreign.get(id) ?? [],
-      partitionKey: [],
-      sortKey: [],
-    };
-  });
+  const tables = relations.map(
+    ([schema, table, kind, comment, estimate, ddl, defaultOrder]): IntrospectedTable => {
+      const id = key(schema, table);
+      // The column catalog leaves collation_name empty even on columns
+      // with an explicit order. The table definition retains it.
+      const collations = columnCollations(ddl);
+      const columns = columnsOf.get(id) ?? [];
+      for (const column of columns) {
+        if (column.baseType !== "string") continue;
+        const order = collations.get(column.name);
+        const actual = order === null ? defaultOrder : order;
+        if (typeof actual === "string" && /^(?:binary|c|posix)?$/i.test(actual))
+          column.exactGrouping = true;
+      }
+      const rowEstimate = estimate === null || estimate === undefined ? null : Number(estimate);
+      return {
+        schema: String(schema),
+        name: String(table),
+        kind: kind === "view" ? "view" : "table",
+        description: typeof comment === "string" && comment !== "" ? comment : null,
+        rowEstimate: rowEstimate !== null && Number.isFinite(rowEstimate) ? rowEstimate : null,
+        columns,
+        foreignKeys: foreign.get(id) ?? [],
+        partitionKey: [],
+        sortKey: [],
+      };
+    },
+  );
   return tables;
 }

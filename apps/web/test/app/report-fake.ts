@@ -1,6 +1,7 @@
 import {
   type Dashboard,
   EVERYONE_GROUP_ID,
+  type NativeQuery,
   newId,
   nextOccurrence,
   REPORT_LIMITS,
@@ -17,22 +18,40 @@ type Saved = {
   revision: number;
   paused: boolean;
   stops: Set<string>;
+  /** Whether a sending is in progress; `finish` ends it. */
+  running: boolean;
+  failures: number;
+  /** What Admin is told of the last sending, and what its owner is. */
+  result: string | null;
+  ownerResult: string | null;
+  lastAt: string | null;
 };
+/** What an item holds that a subscription chooses from. */
+type Held = Pick<Dashboard, "parameters" | "tabs" | "cards"> & { tags: NativeQuery["tags"] };
 const gone = () => refuse(404, "not-found", "This subscription is unavailable.");
 const limited = () => refuse(400, "invalid-request", "Choose fewer recipients or subscriptions.");
-const conflict = () =>
-  refuse(409, "conflict", "The subscription changed. Reload it and try again.");
+const conflict = (message = "The subscription changed. Reload it and try again.") =>
+  refuse(409, "conflict", message);
+const notReady = () =>
+  refuse(400, "invalid-request", "Ask an administrator to set up and test delivery in Admin.");
 
 /** Account, lists and subscription editing over Wire, with Everyone as the only group. */
 export class FakeReports {
   ready = false;
   zone = "UTC";
-  parameters = new Map<string, Dashboard["parameters"]>();
-  tabs = new Map<string, Dashboard["tabs"]>();
-  cardTabs = new Map<string, (string | null)[]>();
+  #items = new Map<string, Held>();
   rows = new Map<string, Saved>();
   tokens = new Map<string, { id: string; userId: string }>();
   sizes: number[] = [];
+  /** The one copy of what an item holds: the page and the editor read it, and saving is judged by it. */
+  item(id: string): Held {
+    let held = this.#items.get(id);
+    if (!held) {
+      held = { parameters: [], tabs: [], cards: [], tags: [] };
+      this.#items.set(id, held);
+    }
+    return held;
+  }
   add(ownerId: string, spec: SubscriptionSpec) {
     const id = newId();
     this.rows.set(id, {
@@ -41,8 +60,25 @@ export class FakeReports {
       revision: 1,
       paused: false,
       stops: new Set(),
+      running: false,
+      failures: 0,
+      result: null,
+      ownerResult: null,
+      lastAt: null,
     });
     return id;
+  }
+  /** Ends a sending as the server records it: five in a row that reached nobody pause it. */
+  finish(id: string, result = "Sent", { ownerResult = result, failed = false } = {}) {
+    const row = this.rows.get(id);
+    if (!row?.running) throw new Error("No sending is in progress.");
+    row.running = false;
+    row.failures = failed ? row.failures + 1 : 0;
+    Object.assign(row, { result, ownerResult, lastAt: new Date().toISOString() });
+    if (row.failures >= REPORT_LIMITS.failures && !row.paused) {
+      row.paused = true;
+      row.revision++;
+    }
   }
   answer(api: FakeBrowserNovi, { method, path, body = {}, query }: Call) {
     const who = api.signedIn;
@@ -70,10 +106,20 @@ export class FakeReports {
       return thing && !thing.archived ? api.level(who, thing.collectionId) : "none";
     };
     const manage = (row: Saved) => row.ownerId === who || person.isAdmin;
+    const pauseReason = ({ paused, failures, spec }: Saved) =>
+      paused
+        ? failures >= REPORT_LIMITS.failures
+          ? "Paused after five failed sendings."
+          : "Paused"
+        : (api.things.get(spec.item.id)?.archived ?? true)
+          ? "Paused because the item is in the trash."
+          : null;
     const nameable = (id: string) => api.people.has(id) && (person.isAdmin || id === who);
     const groups = [{ id: EVERYONE_GROUP_ID, name: "Everyone" }];
     const route = path.slice("/api/v1/subscriptions".length);
-    if (route === "/status") return ok({ ready: this.ready, failed: [] });
+    const failing = [...this.rows.values()].filter((r) => r.ownerId === who && r.failures > 0);
+    if (route === "/status")
+      return ok({ ready: this.ready, failed: failing.map((r) => r.spec.item) });
     if (route === "/preview") {
       const schedule = routes.preview.body?.parse(body);
       if (!schedule) return gone();
@@ -86,7 +132,7 @@ export class FakeReports {
     if (values) {
       const id = values[1] ?? "";
       if (level(id) === "none") return gone();
-      const filters = this.parameters.get(id) ?? [];
+      const filters = this.item(id).parameters;
       const filter = filters.find((p) => p.id === values[2]);
       if (!filter) return refuse(404, "not-found", "This dashboard has no such filter.");
       const request = runRoutes.parameterValues.body?.parse(body);
@@ -113,7 +159,7 @@ export class FakeReports {
       return ok({
         channels: this.ready ? [{ name: "Test", id: "test" }] : [],
         zone: this.zone,
-        failure: null,
+        failure: failing.find((r) => r.spec.item.id === body.id)?.ownerResult ?? null,
         others: access === "edit" && this.ready,
       });
     }
@@ -141,26 +187,30 @@ export class FakeReports {
       if (all && !person.isAdmin)
         return refuse(403, "forbidden", "You cannot manage subscriptions.");
       const summaries = [...this.rows].flatMap(([id, s]) => {
-        const { ownerId, spec, revision, paused, stops } = s;
+        const { ownerId, spec, revision, stops, running } = s;
         const owner = api.people.get(ownerId);
         const manager = all || ownerId === who;
         const member = eligible(s, who);
+        const thing = api.things.get(spec.item.id);
         const visible = level(spec.item.id) !== "none";
+        const tab = this.item(spec.item.id).tabs.find((t) => t.id === spec.tabId);
         if (!owner || (!manager && (!member || !visible))) return [];
         return [
           {
             id,
             revision,
             item: spec.item,
-            name: visible ? api.things.get(spec.item.id)?.name : "Unavailable item",
+            name: visible ? thing?.name : "Unavailable item",
+            tab: visible ? (tab?.name ?? null) : null,
             owner: { id: owner.id, name: owner.name },
             schedule: spec.schedule,
             recipients: manager ? [...api.people.keys()].filter((id) => eligible(s, id)).length : 1,
-            lastAt: null,
-            result: null,
-            paused: paused ? "Paused" : null,
-            canResume: paused,
-            running: false,
+            // A recipient is told of their own copy only, which this fake sends to nobody.
+            lastAt: manager ? s.lastAt : null,
+            result: manager ? (all ? s.result : s.ownerResult) : null,
+            paused: pauseReason(s),
+            canResume: s.paused,
+            running,
             manage: manager,
             receiving: member && !stops.has(who),
             stopped: member && stops.has(who),
@@ -174,7 +224,7 @@ export class FakeReports {
     }
     if (method === "POST" && !route) {
       const save = routes.save.body?.parse(body);
-      if (!save || !this.ready) return gone();
+      if (!save) return gone();
       const { spec, edit } = save;
       const before = edit && this.rows.get(edit.id);
       if (
@@ -194,9 +244,12 @@ export class FakeReports {
       )
         return refuse(403, "forbidden", "You need edit access to subscribe other people.");
       const dashboard = spec.item.kind === "dashboard";
-      const filters = dashboard ? (this.parameters.get(spec.item.id) ?? []) : [];
-      const tabs = dashboard ? (this.tabs.get(spec.item.id) ?? []) : [];
-      if (Object.keys(spec.parameters).some((id) => !filters.some((p) => p.id === id)))
+      const held = this.item(spec.item.id);
+      const filters = dashboard
+        ? held.parameters.map((p) => p.id)
+        : held.tags.map((tag) => tag.name);
+      const tabs = dashboard ? held.tabs : [];
+      if (Object.keys(spec.parameters).some((id) => !filters.includes(id)))
         return refuse(
           400,
           "invalid-request",
@@ -209,8 +262,7 @@ export class FakeReports {
         return refuse(400, "invalid-request", "Choose a valid tab and attachment.");
       if (
         dashboard &&
-        (this.cardTabs.get(spec.item.id) ?? []).filter((tab) => tab === spec.tabId).length >
-          REPORT_LIMITS.cards
+        held.cards.filter((card) => card.tabId === spec.tabId).length > REPORT_LIMITS.cards
       )
         return refuse(400, "invalid-request", "Choose a smaller dashboard tab.");
       if (
@@ -225,10 +277,10 @@ export class FakeReports {
         spec.people.some((id) => !nameable(id)) ||
         spec.groups.some((id) => id !== EVERYONE_GROUP_ID) ||
         (!spec.people.length && !spec.groups.length) ||
-        spec.channel !== "test" ||
         (spec.groups.length && api.people.size > REPORT_LIMITS.recipients)
       )
         return limited();
+      if (!this.ready || spec.channel !== "test") return notReady();
       if (before && edit) {
         before.spec = spec;
         before.revision++;
@@ -258,9 +310,14 @@ export class FakeReports {
       else if (body.action === "join") row.stops.delete(who);
       else if (body.action === "stop") this.rows.delete(id);
       else if (body.action === "send") {
-        if (row.paused || !this.ready) return conflict();
+        if (!this.ready) return notReady();
+        const reason = pauseReason(row);
+        if (reason || row.running)
+          return conflict(reason ?? "This subscription is already sending.");
+        row.running = true;
       } else {
         row.paused = body.action === "pause";
+        row.failures = 0;
         row.revision++;
       }
       return ok({ ok: true });

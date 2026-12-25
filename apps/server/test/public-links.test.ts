@@ -2,12 +2,18 @@ import {
   ADMIN_GROUP_ID,
   dashboardRoutes as boards,
   CLOSED_LINK,
+  call,
   col,
+  custom,
   datasourceRoutes,
   EVERYONE_GROUP_ID,
   historyRoutes,
+  lit,
   publicLinkRoutes as manage,
   newId,
+  type Parameter,
+  type ParameterValue,
+  type ParameterValues,
   permissionRoutes,
   type Query,
   questionRoutes,
@@ -190,7 +196,7 @@ describe("a published copy", () => {
             id: newId(),
             kind: "question" as const,
             questionId,
-            overrides: questionId === dotted.id ? { title: "Outlet" } : {},
+            overrides: { title: "Stock" },
             tabId: null,
             x: 0,
             y: i * 6,
@@ -214,13 +220,150 @@ describe("a published copy", () => {
         .soft(review.contents.controls[0]?.fields)
         .toEqual([
           "Shop · public.orders.region",
-          "Warehouse · public.orders.region · Stock",
-          "Warehouse · public.orders.region · Outlet",
+          "Warehouse · public.orders.region",
+          '"public.orders".region',
         ]);
+      expect(review.contents.controls[0]?.cards).toEqual([
+        "Stock (card 1) · Region",
+        "Stock (card 2) · Region",
+        "Stock (card 3) · Region",
+        "Stock (card 4) · Region",
+      ]);
     }
     expect(same.changes).toEqual([]);
     const page = await server.client().ok(visit.page, {}, link.options);
     expect(JSON.stringify(page)).not.toMatch(/Warehouse|public.orders.region/);
+  });
+
+  it("keeps two calculated lists and two paths to the same field apart", async () => {
+    const { admin, ids } = w;
+    const { id: questionId } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Regions and buyers",
+        collectionId: ids.shared,
+        query: {
+          ...w.orders(),
+          stages: [
+            {
+              joins: [
+                {
+                  alias: "buyer",
+                  source: { type: "table", schema: "public", table: "customers" },
+                  strategy: "left",
+                  on: call("=", [col("customer_id"), col("id", { join: "buyer" })]),
+                },
+              ],
+              fields: [col("id")],
+              custom: [
+                ...["lower", "upper"].map((fn) => ({ name: fn, expr: call(fn, [col("region")]) })),
+                { name: "constant", expr: call("coalesce", [lit("fixed"), col("region")]) },
+              ],
+            },
+          ],
+        },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Kinds of choices", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          { id: "area", name: "Area", slug: "area", type: "text", values: { source: "targets" } },
+        ],
+        cards: [
+          custom("lower"),
+          custom("upper"),
+          col("name", { via: ["customer_id"] }),
+          col("name", { join: "buyer" }),
+          custom("lower"),
+          custom("constant"),
+        ].map((column, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId,
+          tabId: null,
+          x: 0,
+          y: i * 6,
+          w: 8,
+          h: 6,
+          wiring: [{ parameterId: "area", target: { type: "column" as const, stage: 0, column } }],
+        })),
+      },
+    });
+    const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
+    const area = review.contents.controls[0];
+    expect(area?.fields).toEqual([
+      "public.orders.region · Lower (lowercase Region)",
+      "public.orders.region · Upper (uppercase Region)",
+      "public.customers.name · via customer_id → Name",
+      "public.customers.name · buyer → Name",
+      'Constant ("fixed", else Region)',
+    ]);
+    expect(area?.cards).toHaveLength(6);
+    expect(area?.cards[1]).toContain("Upper (uppercase Region)");
+  });
+
+  it("keeps identically named outputs of two saved SQL questions apart", async () => {
+    const { admin, ids } = w;
+    const wrappers = [];
+    for (const [name, text] of [
+      ["Dispatches", "select region from public.orders"],
+      ["Deliveries", "select upper(region) as region from public.orders"],
+    ] as const) {
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: ids.shared, query: w.native(text) },
+      });
+      await runResult(admin, runRoutes.question, { params: { id }, body: {} });
+      const wrapper = await admin.ok(questionRoutes.create, {
+        body: {
+          name: `By region · ${name}`,
+          collectionId: ids.shared,
+          query: { ...w.orders(), source: { type: "question", questionId: id } },
+        },
+      });
+      wrappers.push(wrapper.id);
+    }
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Places", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...doc,
+        parameters: [
+          { id: "area", name: "Area", slug: "area", type: "text", values: { source: "targets" } },
+        ],
+        cards: wrappers.map((questionId, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId,
+          tabId: null,
+          x: 0,
+          y: i * 6,
+          w: 8,
+          h: 6,
+          wiring: [
+            {
+              parameterId: "area",
+              target: { type: "column" as const, stage: 0, column: col("region") },
+            },
+          ],
+        })),
+      },
+    });
+    const review = await admin.ok(manage.preview, { body: { kind: "dashboard", id } });
+    expect(review.omitted).toEqual([]);
+    expect(review.contents.controls[0]?.fields).toEqual([
+      expect.stringMatching(/Dispatches → region/i),
+      expect.stringMatching(/Deliveries → region/i),
+    ]);
   });
 
   it("reviews every visitor control and refuses changes to its name, kind, default, cards or choices", async () => {
@@ -280,12 +423,18 @@ describe("a published copy", () => {
     for (const { contents } of [same, link.preview]) {
       expect.soft(contents.cards.map((c) => c.title)).toEqual(["Dispatches", url]);
       expect.soft(contents.controls).toEqual([
-        { parameter: page.parameters[0], cards: ["Dispatches"], fields: ["public.orders.region"] },
+        {
+          parameter: page.parameters[0],
+          cards: ["Dispatches · Region"],
+          fields: ["public.orders.region"],
+        },
         { parameter: page.parameters[1], cards: [], fields: [] },
       ]);
     }
     for (const change of [
       "name",
+      "required",
+      "multiple",
       "default",
       "comparison",
       "options",
@@ -301,6 +450,8 @@ describe("a published copy", () => {
         card = next.cards[0];
       if (!region || !service || card?.kind !== "question") throw Error("Missing control");
       if (change === "name") region.name = "Area";
+      if (change === "required") region.required = true;
+      if (change === "multiple") region.multiple = true;
       if (change === "default") region.default = "APAC";
       if (change === "comparison") region.operator = "not-equals";
       if (change === "options")
@@ -316,6 +467,403 @@ describe("a published copy", () => {
       });
       expect(stale.status, change).toBe(409);
     }
+  });
+
+  it("holds a visitor to a filter's fixed list, whatever its comparison", async () => {
+    const { admin, ids } = w;
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Limits", collectionId: ids.shared },
+    });
+    const params = { id };
+    const list = (...options: (string | number)[]) => ({
+      source: "list" as const,
+      options: options.map((value) => ({ value })),
+    });
+    const filters: Omit<Parameter, "name" | "slug">[] = [
+      { id: "above", type: "number", operator: "greater-than", values: list(10, 50, 100) },
+      { id: "range", type: "number", operator: "between", values: list(10, 100) },
+      { id: "except", type: "text", operator: "not-equals", multiple: true, values: list("EMEA") },
+      { id: "like", type: "text", operator: "contains", values: list("EM") },
+      { id: "is", type: "text", values: list("EMEA") },
+      { id: "listed", type: "text", values: { source: "targets" } },
+      { id: "typed", type: "text" },
+    ];
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...documentOf(await admin.ok(boards.get, { params })),
+        parameters: filters.map((filter) => ({ ...filter, name: filter.id, slug: filter.id })),
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: ids.ordersQuestion,
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+            wiring: filters.map(({ id, type }) => ({
+              parameterId: id,
+              target: {
+                type: "column" as const,
+                stage: 0,
+                column: col(type === "number" ? "total" : "region"),
+              },
+            })),
+          },
+        ],
+      },
+    });
+    const { options, preview } = await makeLink(admin, { kind: "dashboard", id });
+    const guest = w.server.client();
+    const page = await guest.ok(visit.page, {}, options);
+    // What the review showed the publisher is what a visitor is given.
+    expect(page.parameters.map((p) => p.values)).toEqual(filters.map((filter) => filter.values));
+    expect(preview.contents.controls.map((control) => control.parameter)).toEqual(page.parameters);
+
+    const cases: [filter: string, value: ParameterValue, taken: boolean][] = [
+      ["above", 10, true],
+      ["above", "50.0", true],
+      ["above", null, true],
+      ["above", 11, false],
+      ["above", "9.99", false],
+      ["above", [10, 50], false],
+      ["range", [10, 100], true],
+      ["range", [10], true],
+      ["range", [10, 99], false],
+      ["range", [11, 100], false],
+      ["except", ["EMEA"], true],
+      ["except", ["EMEA", "APAC"], false],
+      ["except", "APAC", false],
+      ["like", "EM", true],
+      ["like", "E", false],
+      ["is", "EMEA", true],
+      ["is", "APAC", false],
+      ["is", "EMEA ", false],
+      ["is", "emea", false],
+      // Without a fixed list, any value of its kind.
+      ["listed", "APAC", true],
+      ["typed", "Nowhere", true],
+      ["typed", { type: "absolute", from: null, to: "2026-01-01" }, false],
+    ];
+    const { publicationId } = page;
+    const cardId = page.cards[0]?.id ?? "";
+    for (const [filter, value, taken] of cases) {
+      const asked = { publicationId, parameters: { [filter]: value } };
+      const answers = [
+        await guest.call(visit.run, { body: { ...asked, cardId } }, options),
+        await guest.call(visit.values, { body: { ...asked, filterId: "listed" } }, options),
+      ];
+      for (const { status, body } of answers) {
+        expect.soft(status, `${filter} ${JSON.stringify(value)}`).toBe(taken ? 200 : 400);
+        if (!taken)
+          expect.soft(body).toMatchObject({
+            error: {
+              code: "invalid-request",
+              message: "Choose a question and filter values from this page.",
+            },
+          });
+      }
+    }
+  });
+
+  it("answers the default a publisher approved though the filter's list lacks it, and nothing beside it", async () => {
+    const { admin, ids, server } = w;
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Approved", collectionId: ids.shared },
+    });
+    const params = { id };
+    const values = { source: "list" as const, options: [{ value: "EMEA" }] };
+    const areas = { type: "text" as const, values, required: true };
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...documentOf(await admin.ok(boards.get, { params })),
+        parameters: [
+          { ...areas, id: "area", name: "Area", slug: "area", default: "EMEA" },
+          {
+            ...areas,
+            id: "areas",
+            name: "Areas",
+            slug: "areas",
+            multiple: true,
+            default: ["EMEA"],
+          },
+        ],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: ids.ordersQuestion,
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+            wiring: ["area", "areas"].map((parameterId) => ({
+              parameterId,
+              target: { type: "column" as const, stage: 0, column: col("region") },
+            })),
+          },
+        ],
+      },
+    });
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    // A copy approved before a default had to be on its filter's list.
+    const [row] = await server.services.db
+      .select()
+      .from(publicLinks)
+      .where(eq(publicLinks.id, link.id));
+    const copy = structuredClone(row?.copy);
+    const [area, several] = copy?.dashboard?.parameters ?? [];
+    if (!copy || !area || !several) throw new Error("Missing copy");
+    area.default = "APAC";
+    several.default = ["APAC", "AMER"];
+    await server.services.db.update(publicLinks).set({ copy }).where(eq(publicLinks.id, link.id));
+
+    const guest = server.client();
+    const { publicationId, cards } = await guest.ok(visit.page, {}, link.options);
+    const cardId = cards[0]?.id ?? "";
+    const opened = await answer(guest, link, publicationId, cardId);
+    expect(opened).toMatchObject({ rowCount: expect.any(Number) });
+    const cases: [parameters: ParameterValues, taken: boolean][] = [
+      [{ area: "APAC" }, true],
+      [{ areas: ["APAC", "AMER"] }, true],
+      [{ area: "APAC", areas: ["APAC", "AMER"] }, true],
+      [{ area: "EMEA", areas: ["EMEA"] }, true],
+      [{ area: "AMER" }, false],
+      [{ areas: ["APAC"] }, false],
+      [{ areas: ["APAC", "EMEA"] }, false],
+    ];
+    for (const [parameters, taken] of cases) {
+      const body = { publicationId, parameters };
+      const answers = [
+        await guest.call(visit.run, { body: { ...body, cardId } }, link.options),
+        await guest.call(visit.values, { body: { ...body, filterId: "area" } }, link.options),
+      ];
+      expect(
+        answers.map(({ status }) => status),
+        JSON.stringify(parameters),
+      ).toEqual(taken ? [200, 200] : [400, 400]);
+    }
+    // What the page opens with is what it answers when that is sent.
+    expect(
+      await answer(guest, link, publicationId, cardId, { area: "APAC", areas: ["APAC", "AMER"] }),
+    ).toMatchObject({ rowCount: typeof opened === "string" ? opened : opened.rowCount });
+    // A filter that needs a value is not opened by none, nor by a list of blanks.
+    for (const area of [null, [""], ["", " "]])
+      expect(await answer(guest, link, publicationId, cardId, { area })).toBe(
+        "This question cannot be shown.",
+      );
+  });
+
+  describe("a number filter's saved exclusions", () => {
+    /** A dashboard of the orders, whose one filter leaves out what its total is. */
+    const exclusions = async (change: Partial<Parameter> = {}) => {
+      const { admin, ids } = w;
+      const { id } = await admin.ok(boards.create, {
+        body: { name: "Exclusions", collectionId: ids.shared },
+      });
+      const params = { id };
+      await admin.ok(boards.save, {
+        params,
+        body: {
+          ...documentOf(await admin.ok(boards.get, { params })),
+          parameters: [
+            {
+              id: "exclude",
+              slug: "exclude",
+              name: "Exclude",
+              type: "number",
+              operator: "not-equals",
+              multiple: true,
+              default: [80, 300],
+              ...change,
+            },
+          ],
+          cards: [
+            {
+              id: newId(),
+              tabId: null,
+              kind: "question",
+              questionId: ids.ordersQuestion,
+              x: 0,
+              y: 0,
+              w: 8,
+              h: 6,
+              wiring: [
+                {
+                  parameterId: "exclude",
+                  target: { type: "column", stage: 0, column: col("total") },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      return { kind: "dashboard" as const, id };
+    };
+
+    it("are the ones a new link opens with, and a visitor changes", async () => {
+      const target = await exclusions();
+      const link = await makeLink(w.admin, target);
+      const [control] = link.preview.contents.controls;
+      expect(control?.parameter).toMatchObject({ multiple: true, default: [80, 300] });
+      const guest = w.server.client();
+      const page = await guest.ok(visit.page, {}, link.options);
+      expect(page.parameters).toEqual([control?.parameter]);
+      const rows = async (parameters: ParameterValues) => {
+        const read = await answer(
+          guest,
+          link,
+          page.publicationId,
+          page.cards[0]?.id ?? "",
+          parameters,
+        );
+        return typeof read === "string" ? read : read.rowCount;
+      };
+      expect(await rows({})).toBe(2);
+      expect(await rows({ exclude: [80] })).toBe(3);
+      expect(await rows({ exclude: [80, 300, "120.5"] })).toBe(1);
+      expect(await rows({ exclude: null })).toBe(4);
+    });
+
+    it("are refused a link, in words, where the filter's own list does not hold them", async () => {
+      const values = { source: "list" as const, options: [{ value: 80 }] };
+      const target = await exclusions({ values });
+      const error = await w.admin.fails(manage.preview, { body: target }, "invalid-request");
+      expect(error.message).toBe(
+        "The filter “Exclude” starts with a value it cannot take. Choose another default or clear it, save, then share again.",
+      );
+      const mended = await exclusions({ values, default: [80] });
+      expect((await makeLink(w.admin, mended)).preview.omitted).toEqual([]);
+    });
+  });
+
+  it("refuses to wire Is to an Is not SQL field filter on save", async () => {
+    const { admin, ids } = w;
+    const q = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Outside region",
+        collectionId: ids.shared,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: ids.source,
+          text: "select id from public.orders where {{area}}",
+          tags: [
+            {
+              name: "area",
+              kind: "field-filter",
+              type: "text",
+              operator: "not-equals",
+              field: { schema: "public", table: "orders", column: "region" },
+            },
+          ],
+        },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Elsewhere", collectionId: ids.shared },
+    });
+    const params = { id };
+    const doc = documentOf(await admin.ok(boards.get, { params }));
+    const save = (operator: "equals" | "not-equals") =>
+      admin.call(boards.save, {
+        params,
+        body: {
+          ...doc,
+          parameters: [
+            { id: "area", name: "Area", slug: "area", type: "text", operator, default: "EMEA" },
+          ],
+          cards: [
+            {
+              id: newId(),
+              kind: "question",
+              questionId: q.id,
+              tabId: null,
+              x: 0,
+              y: 0,
+              w: 8,
+              h: 6,
+              wiring: [{ parameterId: "area", target: { type: "tag", name: "area" } }],
+            },
+          ],
+        },
+      });
+    expect((await save("equals")).status).toBe(400);
+    expect((await save("not-equals")).status).toBe(200);
+  });
+
+  it("opens a copy whose SQL compares otherwise than its filter, and refuses only a value", async () => {
+    const { admin, ids, server } = w;
+    const { id: questionId } = await admin.ok(questionRoutes.create, {
+      body: {
+        name: "Orders by SQL",
+        collectionId: ids.shared,
+        query: {
+          type: "native",
+          version: 1,
+          language: "sql",
+          datasourceId: ids.source,
+          text: "select id from public.orders where {{region}}",
+          tags: [
+            {
+              name: "region",
+              type: "text",
+              kind: "field-filter",
+              field: { schema: "public", table: "orders", column: "region" },
+            },
+          ],
+        },
+      },
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "By SQL", collectionId: ids.shared },
+    });
+    const params = { id };
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...documentOf(await admin.ok(boards.get, { params })),
+        parameters: [{ id: "where", slug: "where", type: "text", name: "Region" }],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId,
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+            wiring: [{ parameterId: "where", target: { type: "tag", name: "region" } }],
+          },
+        ],
+      },
+    });
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    // A copy approved before the two had to agree.
+    const [row] = await server.services.db
+      .select()
+      .from(publicLinks)
+      .where(eq(publicLinks.id, link.id));
+    const copy = structuredClone(row?.copy);
+    const filter = copy?.dashboard?.parameters[0];
+    if (!copy || !filter) throw new Error("Missing copy");
+    filter.operator = "not-equals";
+    await server.services.db.update(publicLinks).set({ copy }).where(eq(publicLinks.id, link.id));
+
+    const guest = server.client();
+    const page = await guest.ok(visit.page, {}, link.options);
+    expect(page.parameters[0]?.operator).toBe("not-equals");
+    const read = (parameters: ParameterValues) =>
+      answer(guest, link, page.publicationId, page.cards[0]?.id ?? "", parameters);
+    expect(await read({})).toMatchObject({ rowCount: 4 });
+    expect(await read({ where: null })).toMatchObject({ rowCount: 4 });
+    expect(await read({ where: "EMEA" })).toBe("This question cannot be shown.");
   });
 
   it("opens the same address after replacing and then retiring the installation key", async () => {
@@ -425,10 +973,10 @@ describe("a published copy", () => {
     expect(link.preview.contents.controls).toEqual([
       {
         parameter: page.parameters[0],
-        cards: ["Regional orders"],
+        cards: ["Regional orders · {{region}}"],
         fields: ["public.orders.region"],
       },
-      { parameter: page.parameters[1], cards: ["Regional orders"], fields: [] },
+      { parameter: page.parameters[1], cards: ["Regional orders · {{minimum}}"], fields: [] },
     ]);
     expect(page.parameters).toMatchObject([
       { id: "region", values: { source: "targets" } },

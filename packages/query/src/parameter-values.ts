@@ -1,4 +1,5 @@
 import {
+  col,
   PARAMETER_COMPARISONS,
   type PARAMETER_OPERATORS,
   type Parameter,
@@ -14,7 +15,7 @@ import {
 } from "@novi/core";
 import { listsTargets } from "./inputs.ts";
 import { valueWords } from "./parameter-words.ts";
-import { hasValue } from "./parameters.ts";
+import { filterOptions, hasValue, parameterFilter } from "./parameters.ts";
 import { numberLiteral } from "./types.ts";
 
 /** A value a person can type or choose as a single item. */
@@ -46,18 +47,15 @@ export function parameterComparisons(type: ParameterType): Comparison[] {
  */
 export function parameterValuesFor(parameter: Parameter) {
   const { type } = parameter;
-  const count = parameterCount(parameter);
+  const { list: listed, several } = filterOptions(parameter);
   const limit = parameterLimit(parameter);
-  const pair = count === "ends";
+  const pair = parameterCount(parameter) === "ends";
   const many = limit > 2;
-  const listed = parameter.values?.source === "list" ? parameter.values.options : undefined;
-  // Its own list or not, some kinds are chosen or typed in a list of values.
-  const lists = many || type === "text" || (type === "number" && count === "several");
-  const control = listed || lists ? "values" : type;
+  const control =
+    listed || many || type === "text" || (type === "number" && several) ? "values" : type;
 
   const sources: ParameterSource[] = ["list", "typed"];
-  if (lists && listsTargets({ ...parameter, values: { source: "targets" } }))
-    sources.unshift("targets");
+  if (listsTargets({ ...parameter, values: { source: "targets" } })) sources.unshift("targets");
   const named = parameter.values?.source ?? "typed";
 
   const read = (raw: unknown) => readParameterValue(parameter, raw);
@@ -116,7 +114,7 @@ export function parameterValuesFor(parameter: Parameter) {
     pair,
     many,
     /** Whether its comparison takes several values, where the filter allows them. */
-    several: count === "several",
+    several,
     /**
      * The fixed choices it can apply, for a control to offer. One stored
      * that it cannot (blank text, a word where a number goes) is left out:
@@ -179,7 +177,26 @@ export function outsideColumns(
 
 /** A default from a different list stays visible until cleared or replaced. */
 export function outsideList(parameter: Parameter, value: ParameterValue | undefined): boolean {
-  if (parameter.values?.source !== "list" || !hasValue(value)) return false;
+  if (!hasValue(value)) return false;
   const input = parameterValuesFor(parameter);
   return input.outside(input.choices(value));
+}
+
+/**
+ * Whether whoever opened a public link may ask a published filter for a
+ * value: one its comparison can use and, where the publisher fixed a list,
+ * one the list holds, whatever the comparison. The filter's own default may
+ * be asked whole though its list lacks it: the review showed it, and the
+ * page opens with it. The server refuses any other; the page asks this too,
+ * so a value kept from an earlier publication is let go before it is sent.
+ *
+ * It is a rule for a stranger alone. Someone signed in reads by their own
+ * access, whatever a list offers (`outsideList`).
+ */
+export function visitorMayAsk(parameter: Parameter, value: ParameterValue): boolean {
+  const filter = parameterFilter(parameter, col("value"), value);
+  if (filter && "error" in filter) return false;
+  return (
+    !outsideList(parameter, value) || parameterValuesFor(parameter).same(value, parameter.default)
+  );
 }

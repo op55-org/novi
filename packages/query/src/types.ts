@@ -1,5 +1,5 @@
 import type { BaseType, ColumnInfo, LiteralExpr, TypeFamily } from "@novi/core";
-import { decimalDigits, isDateOnly, parseTime, typeFamily } from "@novi/core";
+import { decimalDigits, isDateOnly, numberValue, parseTime, typeFamily } from "@novi/core";
 
 /**
  * Types of expressions: the base type a column has once how it stores times
@@ -140,20 +140,18 @@ function canonicalDecimal(whole: string, fraction: string): string {
  * with `as: "number"`, so no digit is lost on the way to the database.
  * Whole numbers past 2^53 written out are always exact digits, even those a
  * double happens to hold, so they compare with a database's integers as
- * integers. Undefined when it is not a number, or is exact digits past what
- * databases hold (38); a power of ten past them (`1e300`) is the double its
- * notation names.
+ * integers. An exponent is read as every input's is (`numberValue`).
+ * Undefined when it is not a number, or is digits past what databases hold
+ * (38) that no double is.
  */
 export function numberLiteral(
   text: string,
 ): { value: number; as?: undefined } | { value: string; as: "number" } | undefined {
   if (SCIENTIFIC.test(text)) {
+    const read = numberValue(text);
+    if (typeof read !== "string") return read === undefined ? undefined : { value: read };
     const value = Number(text.trim());
-    if (!Number.isFinite(value)) return undefined;
-    const digits = decimalDigits(text);
-    return digits === undefined || digits === decimalDigits(value)
-      ? { value }
-      : { value: digits, as: "number" };
+    return read === decimalDigits(value) ? { value } : { value: read, as: "number" };
   }
   const match = DECIMAL.exec(text);
   if (!match) return undefined;

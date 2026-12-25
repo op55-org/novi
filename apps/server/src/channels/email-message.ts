@@ -15,7 +15,11 @@ export interface Message {
 const paragraph = (s: string) => `<p>${escapeText(s)}</p>`;
 const link = (url: string, text: string) =>
   `<a style="color:#0b5c66;unicode-bidi:isolate" href="${escapeText(url)}">${escapeText(text)}</a>`;
-const omitted = "This part did not fit in the message. Open it in Novi.";
+const heading = (s: string) => `<h2 style="font-size:18px;margin:24px 0 8px">${escapeText(s)}</h2>`;
+const omitted = (rest?: boolean) =>
+  rest
+    ? "This part and the rest of the report did not fit in the message. Open it in Novi."
+    : "This part did not fit in the message. Open it in Novi.";
 
 /** The collector and the final formatter charge the same encoded parts.
  * A fresh counter belongs to one recipient and one attempt. */
@@ -31,10 +35,7 @@ export function emailBudget(url: string, from: string) {
       case "heading":
       case "text":
         plain = part.text;
-        rich =
-          part.kind === "heading"
-            ? `<h2 style="font-size:18px;margin:24px 0 8px">${escapeText(plain)}</h2>`
-            : paragraph(plain);
+        rich = part.kind === "heading" ? heading(plain) : paragraph(plain);
         break;
       case "link": {
         const target = linkDestination(part.url);
@@ -105,8 +106,15 @@ export function emailBudget(url: string, from: string) {
         const notes = omittedNumber
           ? [...part.notes, "Some numbers were too long to show. Open in Novi for the whole table."]
           : part.notes;
-        plain = [...rows, ...notes].join("\n");
-        rich = panels.join("") + notes.map(paragraph).join("");
+        const { title = "", description = "" } = part;
+        const named = [title, description].filter(Boolean);
+        plain = [...named, ...(named.length ? [""] : []), ...rows, ...notes].join("\n");
+        rich = [
+          title && heading(title),
+          description && paragraph(description),
+          ...panels,
+          ...notes.map(paragraph),
+        ].join("");
         break;
       }
       case "picture": {
@@ -168,7 +176,7 @@ export function emailMessage(
   for (const part of report.parts) {
     const next = encode(part);
     if (!next) {
-      say(omitted);
+      say(omitted(part.kind === "omitted" && part.rest));
       continue;
     }
     const { plain, rich, file } = next;

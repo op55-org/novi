@@ -383,7 +383,7 @@ function WireRow({
   const options = [
     { value: NOT_FILTERED, label: t("Not filtered") },
     ...choices.map((choice) => ({ value: targetKey(choice.target), label: choice.label })),
-    ...(wire && !known ? [{ value: current, label: t("A column it no longer has") }] : []),
+    ...(wire && !known ? [{ value: current, label: t("No longer matches") }] : []),
   ];
   return (
     <Field label={title}>

@@ -12,7 +12,7 @@ import {
   publicReviewInputsSchema,
   publicLinkRoutes as routes,
 } from "@novi/core";
-import { hasValue, markBlanks } from "@novi/query";
+import { controlParameter, hasValue, markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
@@ -634,7 +634,8 @@ function ReviewFields({
 
 function Controls({ controls }: { controls: PublicPreview["contents"]["controls"] }) {
   const timeZone = useReportZone(undefined);
-  return controls.map(({ parameter, cards, fields }) => {
+  return controls.map(({ parameter: saved, cards, fields }) => {
+    const parameter = controlParameter(saved);
     const { name, values } = parameter;
     const comparison = operatorsOf(parameter.type).find(
       (choice) => choice.value === (parameter.operator ?? "equals"),
@@ -668,6 +669,9 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
         <p>
           {cards.length ? t("Filters {cards}", { cards: cards.join(", ") }) : t("Filters no cards")}
         </p>
+        {parameter.required ? null : (
+          <p>{t("A visitor can clear it, and the cards it filters then show all their rows")}</p>
+        )}
         {values?.source === "list" ? (
           <>
             <p>{t("Fixed choices")}</p>
@@ -682,7 +686,7 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
           </>
         ) : (
           <p>
-            {fields.length
+            {values?.source === "targets" && fields.length
               ? t("Choices from {fields}", { fields: fields.join(", ") })
               : t("No list of choices")}
           </p>

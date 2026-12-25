@@ -20,7 +20,7 @@
 // prints where the failed one's log is. The servers it starts are stopped
 // when it ends, however it ends.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createWriteStream, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { dirname, join, resolve } from "node:path";
@@ -309,6 +309,14 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  // It adds sign-in providers too, which the sign-in walkthrough expects none of.
+  ...["desktop", "phone"].map((size) => ({
+    name: size === "desktop" ? "leaving" : "leaving-phone",
+    script: "leaving.steps",
+    sizes: size,
+    viewportOnly: true,
+    prepare: { script: "leaving-prepare.mjs", dataDir: true },
+  })),
 ];
 
 function parseArgs(argv) {
@@ -734,7 +742,15 @@ async function installation(theme, walkthroughs, options) {
   return outcomes;
 }
 
+/** The commit the pictures are of, and how many files differ from it. */
+function commit() {
+  const git = (...args) => spawnSync("git", args, { cwd: ROOT, encoding: "utf8" }).stdout ?? "";
+  const changed = git("status", "--porcelain").split("\n").filter(Boolean).length;
+  return `Commit ${git("rev-parse", "HEAD").trim() || "unknown"}, ${changed} files changed.`;
+}
+
 async function main() {
+  console.log(commit());
   const options = parseArgs(process.argv.slice(2));
   const walkthroughs = chosen(options.only);
   if (options.build) {

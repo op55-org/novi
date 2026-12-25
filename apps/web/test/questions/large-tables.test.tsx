@@ -9,7 +9,7 @@ import {
   type TableMetadata,
 } from "@novi/core";
 import { WindowsFixture } from "@novi/viz/fixtures";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { addressOf, tableKey } from "../../src/api/index.ts";
@@ -1091,6 +1091,70 @@ describe("a pivot the row limit cut", () => {
     expect(windows.asked.filter((a) => a.window.part === "across")).toHaveLength(2);
   });
 
+  it("offers Refresh for every heading lost since a reading drew, and blames the field once the retry loses one too", async () => {
+    const { api, windows } = tickets();
+    /** Every third order takes another status, so a heading of the reading is gone. */
+    const relabel = (status: string) => {
+      windows.rows = windows.rows.map((row) =>
+        Number(row.id) % 3 === 1 ? { ...row, status } : row,
+      );
+    };
+    let changing = false;
+    const read = windows.answer.bind(windows);
+    vi.spyOn(windows, "answer").mockImplementation((ask, target) => {
+      const value = read(ask, target);
+      // Changed again before the totals are read, as a table written to all the time is.
+      if (changing && ask.window.part === "across") relabel("Always another");
+      return value;
+    });
+    openQuestion(api, `/question/${ID}`);
+    await idsShown();
+    const answer = await answerRegion();
+    const go = (...keys: { key: string; ctrlKey?: boolean }[]) => {
+      const grid = within(answer).getByRole("grid");
+      grid.focus();
+      for (const key of keys) fireEvent.keyDown(grid, key);
+    };
+    const toTheTop = () => go({ key: "Home", ctrlKey: true }, { key: "ArrowDown" });
+    const toTheEnd = () => go({ key: "End", ctrlKey: true });
+    const lost = async () => {
+      const notice = await noticeShown();
+      expect(notice.words).toBe("These rows are out of date.");
+      expect(notice.button?.textContent).toBe("Refresh");
+      expect(answer.querySelector(".viz-reading")).not.toBeNull();
+      expect(answer.textContent).not.toMatch(/cannot be read exactly/);
+      return notice.button as HTMLElement;
+    };
+    relabel("Held");
+    toTheEnd();
+    for (const status of ["Lost", "Found"]) {
+      const refresh = await lost();
+      const before = windows.asked.length;
+      fireEvent.click(refresh);
+      // The last block has none after it to read, so the reading has drawn once its rows show.
+      await waitFor(() => {
+        expect(windows.asked.slice(before).some((a) => a.window.part === "pivot")).toBe(true);
+        expect(answer.querySelector<HTMLElement>(".hg-status")?.hidden).toBe(true);
+        expect(within(answer).getByRole("gridcell", { name: "3000" })).toBeDefined();
+      });
+      await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
+      relabel(status);
+      toTheTop();
+      await lost();
+      toTheEnd();
+    }
+    changing = true;
+    const asked = windows.asked.length;
+    fireEvent.click(await lost());
+    await screen.findByText(/a value of “Status” cannot be read exactly/i, {
+      selector: ".viz__notice",
+    });
+    expect(answer.querySelector(".viz-reading")).toBeNull();
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    // One retry, which ended at its totals.
+    expect(windows.asked.slice(asked).map((a) => a.window.part)).toEqual(["across", "totals"]);
+  });
+
   it("keeps the first pivot rows and gives the stopping reason once", async () => {
     const { api, windows } = tickets();
     const answer = windows.answer.bind(windows);
@@ -1108,11 +1172,18 @@ describe("a pivot the row limit cut", () => {
     expect(region.textContent).not.toContain("Unread");
   });
 
-  it("keeps whole answers and text cells in the page and explains the cut", async () => {
-    const { api } = tickets(true, "string");
+  it("reads on with text in its cells", async () => {
+    const { api, windows } = tickets(true, "string");
     openQuestion(api, `/question/${ID}`);
-    await screen.findByText(/A pivot with text or yes and no/, { selector: ".viz__notice" });
-    expect(api.windowCalls).toHaveLength(0);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    const answer = await answerRegion();
+    expect(answer.querySelector(".viz-reading")).not.toBeNull();
+    expect(within(answer).getAllByText("value").length).toBeGreaterThan(2);
+    expect(windows.asked.slice(0, 3).map((a) => a.window.part)).toEqual([
+      "across",
+      "totals",
+      "pivot",
+    ]);
   });
   it("keeps a complete pivot in the page", async () => {
     const { api } = tickets(true, "integer", false);

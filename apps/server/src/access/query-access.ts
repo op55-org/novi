@@ -9,7 +9,13 @@ import {
   type Query,
   type QueryColumn,
 } from "@novi/core";
-import { filterTargets, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
+import {
+  filterTargets,
+  outputColumns,
+  parameterFits,
+  tagMismatch,
+  withFilterTargets,
+} from "@novi/query";
 import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
 import { targetKey } from "../pipeline/parameters.ts";
@@ -149,10 +155,17 @@ export async function authorizeWire(
       query.type === "native" ? query.tags.find((t) => t.name === target.name) : undefined;
     if (!tag)
       throw refuse(`${named} is wired to {{${target.name}}}, which the card's SQL does not have.`);
-    if (tag.type !== parameter.type) {
-      throw refuse(
-        `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
-      );
+    switch (tagMismatch(parameter, tag)) {
+      case "type":
+        throw refuse(
+          `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
+        );
+      case "comparison":
+        throw refuse(`Choose the same comparison for ${named} and {{${tag.name}}}.`);
+      case "count":
+        throw refuse(
+          `${named} can ask for more than one value, and {{${tag.name}}} takes one. Let the filter take one, or {{${tag.name}}} several.`,
+        );
     }
     return authorizeWired(services, checker, query, parameter);
   }

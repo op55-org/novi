@@ -1,9 +1,19 @@
+import { NoviError } from "@novi/core";
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, renderHook, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createElement, type ReactNode, StrictMode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { LeaveDialog, useOneAtATime, useSaveMutation, useSubmit } from "../../src/app/saving.tsx";
+import {
+  type FormSave,
+  LeaveDialog,
+  useFormSave,
+  useOneAtATime,
+  useSaveMutation,
+  useSubmit,
+} from "../../src/app/saving.tsx";
+import { ToastProvider } from "../../src/ui/index.ts";
+import { toastSaying } from "../toast.ts";
 
 afterEach(() => {
   onlineManager.setOnline(true);
@@ -43,6 +53,8 @@ function saver() {
   const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
   const requests: { name: string; answer: ReturnType<typeof heldAnswer> }[] = [];
   const said: string[] = [];
+  /** What is told of a save whose thing left the screen before its answer. */
+  const left: string[] = [];
   const wrapper = ({ children }: { children: ReactNode }) =>
     createElement(StrictMode, null, createElement(QueryClientProvider, { client }, children));
   const button = renderHook(
@@ -56,6 +68,10 @@ function saver() {
         },
         onSuccess: (saved: string) => said.push(`${name} saved as ${saved}`),
         onError: (error) => said.push(`${name} failed: ${error.message}`),
+        onLeft: (end) =>
+          left.push(
+            "result" in end ? `${name} was saved as ${end.result}` : `${name} was not saved`,
+          ),
       }),
     { initialProps: { target: "a", name: "A" }, wrapper },
   );
@@ -66,7 +82,7 @@ function saver() {
     });
     await waitFor(() => expect(client.isMutating()).toBe(0));
   };
-  return { client, requests, said, button, reconnect };
+  return { client, requests, said, left, button, reconnect };
 }
 
 describe("a save waiting for a connection", () => {
@@ -97,7 +113,7 @@ describe("a save waiting for a connection", () => {
   });
 
   it("is never sent once its button is another thing's, nor shown on either", async () => {
-    const { requests, said, button, reconnect } = saver();
+    const { requests, said, left, button, reconnect } = saver();
     onlineManager.setOnline(false);
     act(() => button.result.current.mutate());
     await waitFor(() => expect(button.result.current.isPaused).toBe(true));
@@ -108,12 +124,13 @@ describe("a save waiting for a connection", () => {
     await reconnect();
     expect(requests).toEqual([]);
     expect(said).toEqual([]);
+    expect(left).toEqual([]);
   });
 });
 
 describe("a save answered after its thing left the screen", () => {
   it.each(["saved", "failed"] as const)("does nothing there but read again: %s", async (end) => {
-    const { client, requests, said, button } = saver();
+    const { client, requests, said, left, button } = saver();
     client.setQueryData(["things"], "as it was read");
     client.setQueryData(["run", "a card"], "a costly answer");
     act(() => button.result.current.mutate());
@@ -126,6 +143,7 @@ describe("a save answered after its thing left the screen", () => {
     });
     await waitFor(() => expect(client.isMutating()).toBe(0));
     expect(said).toEqual([]);
+    expect(left).toEqual([end === "saved" ? "A was saved as a1" : "A was not saved"]);
     expect(button.result.current).toMatchObject({ isError: false, error: null });
     expect(client.getQueryState(["things"])?.isInvalidated).toBe(true);
     expect(client.getQueryState(["run", "a card"])?.isInvalidated).toBe(false);
@@ -165,6 +183,142 @@ it("a failed save's error is of its thing alone", async () => {
   expect(button.result.current).toMatchObject({ isError: false, error: null });
   button.rerender({ target: "a", name: "A" });
   expect(button.result.current).toMatchObject({ isError: false, error: null });
+});
+
+describe("a form's save", () => {
+  const refused = new NoviError("invalid-request", "“Sales” is taken.");
+  const lost = new Error("Novi's server could not be reached.");
+
+  /** A form on a page of the app, saving with every request held until the test answers it. */
+  function page(failed: () => void | Promise<void> = () => {}) {
+    const requests: ReturnType<typeof heldAnswer>[] = [];
+    const did: string[] = [];
+    const held: { form: FormSave | null } = { form: null };
+    function Form() {
+      held.form = useFormSave();
+      return null;
+    }
+    // The toasts are the app's: they stay when the page goes.
+    const app = (shown: boolean) =>
+      createElement(
+        StrictMode,
+        null,
+        createElement(ToastProvider, null, shown ? createElement(Form) : null),
+      );
+    const view = render(app(true));
+    const form = () => {
+      if (!held.form) throw new Error("The form was never shown.");
+      return held.form;
+    };
+    const press = () =>
+      act(async () => {
+        void form().run(
+          () => {
+            const answer = heldAnswer();
+            requests.push(answer);
+            return answer.promise;
+          },
+          {
+            take: (made) => did.push(`took ${made}`),
+            saved: (made) => did.push(`said ${made}`),
+            failed: (error) => {
+              did.push(`showed ${(error as Error).message}`);
+              return failed();
+            },
+            left: {
+              saved: (made) => `Saved ${made}`,
+              open: (made) => did.push(`opened ${made}`),
+              failed: "Novi could not save “Sales”",
+              back: () => did.push("went back"),
+            },
+          },
+        );
+      });
+    return { requests, did, form, press, go: () => view.rerender(app(false)) };
+  }
+
+  it("goes one at a time, and says how it ended in the form while the person is there", async () => {
+    const { requests, did, form, press } = page();
+    await press();
+    await press();
+    expect(requests).toHaveLength(1);
+    expect(form().saving).toBe(true);
+    await act(async () => requests[0]?.reject(refused));
+    expect(did).toEqual(["showed “Sales” is taken."]);
+    expect(form().saving).toBe(false);
+    await press();
+    await act(async () => requests[1]?.resolve("Sales"));
+    expect(did.slice(1)).toEqual(["took Sales", "said Sales"]);
+    expect(screen.queryByText(toastSaying("Saved Sales"))).toBeNull();
+  });
+
+  it.each([
+    ["the page is gone", "go"],
+    ["they chose to leave and the page is still there", "leave"],
+  ] as const)("is said to have been made where the person went: %s", async (_when, how) => {
+    const user = userEvent.setup();
+    const { requests, did, form, press, go } = page();
+    await press();
+    act(() => (how === "go" ? go() : form().leave()));
+    await act(async () => requests[0]?.resolve("Sales"));
+    // Taken all the same: a page that never went away must not make it twice.
+    expect(did).toEqual(["took Sales"]);
+    expect(await screen.findByText(toastSaying("Saved Sales"))).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(did).toEqual(["took Sales", "opened Sales"]);
+  });
+
+  it.each([
+    ["refused", refused, "“Sales” is taken."],
+    [
+      "lost on the way",
+      lost,
+      "Novi's server could not be reached. It may have been saved all the same.",
+    ],
+  ])("is said to have failed where the person went, and why: %s", async (_what, error, says) => {
+    const user = userEvent.setup();
+    const { requests, did, press, go } = page();
+    await press();
+    act(go);
+    await act(async () => requests[0]?.reject(error));
+    expect(await screen.findByText(toastSaying("Novi could not save “Sales”"))).toBeTruthy();
+    expect(screen.getByText(says)).toBeTruthy();
+    expect(did).toEqual([]);
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    expect(did).toEqual(["went back"]);
+  });
+
+  it("is said to have failed when they leave while the form still reads why", async () => {
+    const reading = heldAnswer();
+    const { requests, form, press, go } = page(() => reading.promise.then(() => undefined));
+    await press();
+    await act(async () => requests[0]?.reject(refused));
+    // Still on its way: what someone else saved is being read.
+    expect(form().saving).toBe(true);
+    act(go);
+    await act(async () => reading.resolve("theirs"));
+    expect(await screen.findByText(toastSaying("Novi could not save “Sales”"))).toBeTruthy();
+  });
+
+  it("is a save again after one that was left, and its answer is the form's", async () => {
+    const { requests, did, form, press } = page();
+    await press();
+    act(() => form().leave());
+    await act(async () => requests[0]?.reject(refused));
+    // The page they chose never came: this one goes on.
+    await press();
+    await act(async () => requests[1]?.resolve("Sales"));
+    expect(did).toEqual(["took Sales", "said Sales"]);
+  });
+
+  it("says nothing of a request that was ended on purpose", async () => {
+    const { requests, did, press, go } = page();
+    await press();
+    act(go);
+    await act(async () => requests[0]?.reject(new DOMException("Signed out.", "AbortError")));
+    expect(did).toEqual([]);
+    expect(screen.queryByText(toastSaying("Novi could not save “Sales”"))).toBeNull();
+  });
 });
 
 describe("leaving with changes", () => {
