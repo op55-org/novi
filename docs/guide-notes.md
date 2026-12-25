@@ -476,7 +476,8 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Check** reads what the provider publishes about itself and says what
   is wrong; it does not sign anyone in.
 - The **client secret** is never shown again once saved. Leave it alone to
-  keep it, **Replace** it to change it.
+  keep it, **Replace** it to change it. If the form asks for it again,
+  Novi's own secret key was replaced and the saved one cannot be read.
 - **Who gets an account.** *No one new*: only people who already sign in
   through the provider, and those it joins. *People with a verified
   address at these domains*: new accounts for addresses at the domains

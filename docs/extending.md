@@ -1089,7 +1089,7 @@ redirect sign-in provider.
 
 - `list` is the owner's name for the list. Only visible controls in
   `requires` must have values. A saved secret counts until it is replaced
-  or removed. A driver that offers schemas for the sync filter declares
+  or removed, unless the server cannot read it. A driver that offers schemas for the sync filter declares
   `schemaChoices: { list: "schemas", requires: [...] }` beside its form.
 - `multiple: false` stores one name as text. Several are lines of text.
   `commas: true` also reads comma-separated names. Use `ignoreCase: true`
