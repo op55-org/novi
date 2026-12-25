@@ -107,7 +107,10 @@ is used for SQL only.
 - Line length stays under 75 characters for prose (descriptions, help).
 - What a person wrote, shown to be read, breaks anywhere rather than widen
   the page: a name, a description, or a value may be one long run of
-  letters. `base.css` says so for every heading and paragraph.
+  letters. `base.css` says so for every heading and paragraph, and a grid
+  that holds such text has columns that may shrink (`minmax(0, 1fr)`).
+  A card's title, whose height is the card's, is one line cut short, and
+  up to three on a phone. The `long-text` walkthrough measures the pages.
 
 ## Logo
 
@@ -482,9 +485,14 @@ screen, with what is being typed in it: a line at the end of its actions
 says "Novi could not read this question again.", with Retry. Only an
 answer that it is gone, or not the person's to see, takes the page.
 
-Every list is searched by one field (`SearchField`). While it holds words
-it has a control to clear them, in place of the browser's own, which leaves
-the keyboard in the field and is 44 px on a touch screen.
+Lists of people, groups, collections, and tables to manage or browse are
+searched by one field (`SearchField`). While it holds words it has a
+control to clear them, in place of the browser's own, which leaves the
+keyboard in the field and is 44 px on a touch screen. Escape clears the
+words of a list on a page; in a popover or a dialog it closes that. The
+pickers of data, questions, dashboards, and commands are comboboxes with
+searches of their own, and the SQL editor's reference and a filter's
+values have plain fields: none of these has that control.
 
 While a search waits for its answer, the list withdraws the previous
 choices, including from Enter. Each group has its own loading and failure
