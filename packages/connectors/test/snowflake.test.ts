@@ -878,6 +878,18 @@ describe("the rows of a statement", () => {
     }
   });
 
+  it("past those announced are handed to no one", async () => {
+    // More than a batch of them, so a check at the end would come after the first was given.
+    const service = await standIn({
+      script: () => NUMBERS(5000),
+      rewrite: (text) =>
+        text.replace('"numRows":5000', '"numRows":2').replace('"rowCount":5000', '"rowCount":2'),
+    });
+    const { batches } = await run(await connect(service), "SELECT 1");
+    const error = await failure(batches[Symbol.asyncIterator]().next());
+    expect(error.code).toBe("query-failed");
+  });
+
   it("are no result where some are missing", async () => {
     const short = (text: string, arrived: Arrived) =>
       arrived.query.get("partition") === "1" ? text.replace(',["19"]', "") : text;
@@ -1230,6 +1242,14 @@ describe("what Snowflake refuses", () => {
     if (as === "query-failed") {
       expect(error.details).toMatchObject({ databaseMessage: message, databaseCode: code });
     }
+  });
+
+  it("shows a code only where it is one", async () => {
+    const error = await refusal("say anything", "at all", "Something failed.");
+    expect(error.details).toEqual({ databaseMessage: "Something failed." });
+    expect((await refusal("012345", "42000", "Something failed.")).details).toMatchObject({
+      databaseCode: "012345",
+    });
   });
 
   it("is told by its words where its code is one Novi does not know", async () => {
