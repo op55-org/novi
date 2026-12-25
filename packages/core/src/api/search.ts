@@ -2,7 +2,7 @@ import { z } from "zod";
 import { idSchema } from "../ids.ts";
 import { defineRoute } from "../route.ts";
 import { collectionMatchSchema, itemSchema } from "./collections.ts";
-import { partQueryShape, partShape } from "./common.ts";
+import { partQueryShape, partShape, searchWordsSchema } from "./common.ts";
 
 /** Search over what a person may see, and what they looked at recently. */
 
@@ -17,21 +17,6 @@ export const tableMatchSchema = z.strictObject({
   description: z.string().nullable(),
 });
 export type TableMatch = z.infer<typeof tableMatchSchema>;
-
-/**
- * Words to search names for. A NUL is refused here, before anything is
- * read: PostgreSQL's text holds none, so no name has one, and a statement
- * with one in it fails.
- */
-const searchWordsSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(200)
-  .refine(
-    (words) => !words.includes("\0"),
-    "The words hold a hidden character (NUL) that no name can hold. Take it out and search again",
-  );
 
 export const searchRoutes = {
   search: defineRoute({
