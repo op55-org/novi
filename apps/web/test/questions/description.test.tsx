@@ -1,5 +1,5 @@
 import { questionRoutes } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
@@ -24,7 +24,8 @@ afterEach(() => {
 
 const ID = "0193b000-0000-7000-8000-00000000b001";
 const THEIRS_FIRST = "Someone else saved this question";
-const PATCH = new RegExp(`/api/v1/questions/${ID}$`);
+/** The question's own route, which reads it and changes it. */
+const ITS_ROUTE = new RegExp(`/api/v1/questions/${ID}$`);
 
 function shop(description: string | null) {
   const api = new FakeQuestionApi();
@@ -105,7 +106,7 @@ describe("a question's description", () => {
     const api = shop("Orders placed.");
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    const saving = api.wire.hold("PATCH", PATCH);
+    const saving = api.wire.hold("PATCH", ITS_ROUTE);
     const text = await field();
     expect(text.value).toBe("Orders placed.");
     await user.click(text);
@@ -194,6 +195,85 @@ describe("a question's description", () => {
     await waitFor(() => expect(shown()?.value).toBe(theirs ?? undefined));
   });
 
+  it("lives through a reading of the page that fails, and is saved from the revision it began on", async () => {
+    const api = shop("Orders placed.");
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const readAgain = () =>
+      act(() =>
+        tab.queryClient.refetchQueries({
+          queryKey: apiKey(questionRoutes.get, { params: { id: ID } }),
+        }),
+      );
+    const text = await field();
+    await screen.findByText("42");
+    await user.clear(text);
+    await user.keyboard("Unfinished edit");
+    api.saveAsSomeoneElse(ID, { name: "Orders, counted" });
+    const recover = api.wire.failWhile("GET", ITS_ROUTE, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await readAgain();
+    // What was on screen is there still, the field with its keyboard, and a line says why it may
+    // be behind.
+    expect(screen.getByText("Novi could not read this question again.")).toBeDefined();
+    expect(screen.getByText("42")).toBeDefined();
+    expect(shown()).toBe(text);
+    expect(document.activeElement).toBe(text);
+    await user.keyboard(", now finished");
+
+    recover();
+    await readAgain();
+    await screen.findByDisplayValue("Orders, counted");
+    expect(screen.queryByText("Novi could not read this question again.")).toBeNull();
+    expect(document.activeElement).toBe(text);
+    expect(text.value).toBe("Unfinished edit, now finished");
+    await user.tab();
+    await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    expect(api.updates).toEqual([{ revision: 1, description: "Unfinished edit, now finished" }]);
+  });
+
+  it("is read again by Retry on the line that says it could not be", async () => {
+    const api = shop("Orders placed.");
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await field();
+    api.saveAsSomeoneElse(ID, { description: "Orders placed, refunds included." });
+    const recover = api.wire.failWhile("GET", ITS_ROUTE, () =>
+      refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+    );
+    await act(() =>
+      tab.queryClient.refetchQueries({
+        queryKey: apiKey(questionRoutes.get, { params: { id: ID } }),
+      }),
+    );
+    recover();
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(shown()?.value).toBe("Orders placed, refunds included."));
+    expect(screen.queryByText("Novi could not read this question again.")).toBeNull();
+  });
+
+  it.each([
+    ["is no longer theirs to see", 403, "forbidden"],
+    ["is gone", 404, "not-found"],
+  ] as const)("closes with the page once the question %s", async (_what, status, code) => {
+    const api = shop("Orders placed.");
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    await user.clear(await field());
+    await user.keyboard("Unfinished edit");
+    api.wire.failWhile("GET", ITS_ROUTE, () => refuse(status, code, "Not for you."));
+    await act(() =>
+      tab.queryClient.refetchQueries({
+        queryKey: apiKey(questionRoutes.get, { params: { id: ID } }),
+      }),
+    );
+    await waitFor(() => expect(shown()).toBeNull());
+    expect(screen.queryByText("42")).toBeNull();
+    expect(screen.queryByText("Novi could not read this question again.")).toBeNull();
+    expect(api.updates).toEqual([]);
+  });
+
   it("shows theirs when the person takes it, and sends nothing more", async () => {
     const api = shop("Orders placed.");
     openQuestion(api, `/question/${ID}`);
@@ -214,7 +294,7 @@ describe("a question's description", () => {
     const tab = openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
     const restarting = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
-    api.wire.interrupt("PATCH", PATCH, restarting);
+    api.wire.interrupt("PATCH", ITS_ROUTE, restarting);
     const add = await offered(user, "Add a description");
     if (!add) throw new Error("The menu does not offer a description.");
     await user.click(add);
@@ -237,7 +317,9 @@ describe("a question's description", () => {
       const api = shop(original);
       const tab = openQuestion(api, `/question/${ID}`);
       const user = userEvent.setup();
-      api.wire.interrupt("PATCH", PATCH, () => refuse(503, "unavailable", "Not now. Try again."));
+      api.wire.interrupt("PATCH", ITS_ROUTE, () =>
+        refuse(503, "unavailable", "Not now. Try again."),
+      );
       if (original === null) {
         const add = await offered(user, "Add a description");
         if (!add) throw new Error("The menu does not offer a description.");
@@ -291,7 +373,9 @@ describe("a question's description", () => {
       await user.keyboard("Orders placed.");
       await user.tab();
       await waitFor(() => expect(screen.queryByText("Not now. Try again.")).toBeNull());
-      api.wire.interrupt("PATCH", PATCH, () => refuse(503, "unavailable", "Still not. Try again."));
+      api.wire.interrupt("PATCH", ITS_ROUTE, () =>
+        refuse(503, "unavailable", "Still not. Try again."),
+      );
       await user.type(text, " Refunds too.");
       await user.tab();
       await screen.findByText("Still not. Try again.");
@@ -306,7 +390,7 @@ describe("a question's description", () => {
     const api = shop("Orders placed.");
     openQuestion(api, `/question/${ID}`);
     const user = userEvent.setup();
-    const saving = api.wire.hold("PATCH", PATCH);
+    const saving = api.wire.hold("PATCH", ITS_ROUTE);
     const title = await screen.findByRole("textbox", { name: "Question name" });
     await user.clear(title);
     await user.keyboard("Orders counted{Enter}");
