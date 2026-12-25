@@ -1726,6 +1726,27 @@ A proxy that signs people in usually belongs on both: on the first alone,
 everyone behind it shares its address in the sign-in limits and the
 activity log.
 
+**Emptying `NOVI_SIGN_IN_PROXIES` shuts out everyone who comes in only
+through the proxy, administrators among them.** Once the server has
+started with it empty, their sessions end and their
+[tokens](#when-a-token-stops) are refused, until it lists the proxy again.
+Novi refuses a change made on its own pages that would leave no
+administrator who can sign in; this one it cannot refuse.
+
+- **Before you empty it**, see that an administrator can sign in another
+  way: through another provider, or with a password while
+  [single sign-on is not required](#requiring-single-sign-on).
+- **If no administrator can**, list the proxy again and restart, or make a
+  link with the [recovery command](#locked-out). It signs its person in as
+  an administrator, to turn on another provider or stop requiring single
+  sign-on.
+
+With addresses on the list, but not the proxy's, no one comes in through
+it either, and their sessions end too. Novi cannot tell: it goes on
+counting the provider as their way in, so their tokens work, and the
+recovery command makes no one an administrator. Run it for someone who is
+one.
+
 Then:
 
 1. Have the proxy send the person's name or address in a header of its
@@ -1746,13 +1767,12 @@ Then:
 | | |
 | --- | --- |
 | Signing in | By opening Novi. There is nothing to press. |
-| Without `NOVI_SIGN_IN_PROXIES` | It signs no one in, even while it is on, and Novi counts on no one coming in by it: it keeps an administrator who can sign in another way. |
+| Without `NOVI_SIGN_IN_PROXIES` | It cannot be turned on. One that is on signs no one in, and Novi does not count it as anyone's way in. |
 | How long | While each request names the same person, and at most "Sign in again after". A request that names someone else, or no one, ends the session: someone the proxy no longer lets in is out at once. |
 | Signing out | Of Novi, in that browser, until they press "Continue with" the provider. It does not sign them out of the proxy: on a shared computer, sign out there. |
 | Other ways in | Go on beside it: passwords, other providers. Leave them reachable for an administrator, or keep to the [recovery command](#locked-out). |
 | Agents | Use [their tokens](#agents) as ever; the header stands in for none. A proxy that asks everyone to sign in must let requests to `/mcp` with a bearer token through. |
 | Public links, and unsubscribing | Are for people who may not sign in: the proxy must let `/public`, `/assets/`, `/api/v1/public/`, and `/unsubscribe` through for them to work. |
-| Turned off by the operator | When `NOVI_SIGN_IN_PROXIES` is emptied, no one is signed in this way, and their sessions end. |
 
 ### What an administrator relies on
 
@@ -2149,7 +2169,7 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
-| No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy no longer in `NOVI_SIGN_IN_PROXIES`) | Refused while that lasts. |
+| No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy while [`NOVI_SIGN_IN_PROXIES` is empty](#behind-a-proxy-that-signs-people-in)) | Refused while that lasts. |
 | **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |

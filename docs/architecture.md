@@ -5725,7 +5725,10 @@ From anywhere else, the request is read as naming no one.
   server at start: that is one network of machines at most, and any larger
   one holds others than the proxies.
 - **Without it**, the provider cannot be turned on, and one already on
-  signs no one in.
+  signs no one in and is no one's way in, wherever those are counted. An
+  operator who empties the list can so leave no administrator who can sign
+  in, which no rule in Novi can refuse: the recovery command is the way
+  back.
 
 Whether the proxy removes the same headers from what it is sent, Novi
 cannot see; the form says that it must, and there is no header by default,
@@ -6709,7 +6712,7 @@ logged by its kind alone.
 | Writes to a data source | Read-only credentials asked for; read-only transactions rolled back; one prepared statement per run. |
 | Taking over an account through SSO | Identities keyed by provider and subject, and the provider's issuer and client fixed while it has any; no joining by address unless an administrator turns it on for named domains, and only by a verified address compared without Unicode case folding; an unverified address matched to no account; single-use sign-in transactions with state, nonce, and PKCE, bound to the browser by a `__Host-` cookie, marked used before the provider is contacted; ID tokens checked for signature against published key pairs, issuer, audience, expiry, and nonce. |
 | Staying in after being put out | Sessions begun through a provider end when it is turned off or deleted, when the person is disconnected from it, and at its own lifetime; deactivating someone ends their sessions and links. |
-| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left; the recovery command makes one when none can. |
+| Locking an installation out | Turning off, deleting, unmapping, and disconnecting refused when no administrator who can sign in would be left. An operator's settings are not Novi's to refuse. The recovery command makes one when none can. |
 | Reaching internal hosts through a sign-in provider | Every request to a provider through the operator's host rules, to the checked address, with time and size limits and no redirects or referrals followed; `https` only, but loopback where the operator allows plain `http`. |
 | Typed text that means something to a directory | A name is only ever the value of an equality filter; no filter's text and no distinguished name is made of it. |
 | A directory that takes an empty password | An empty password, and one a directory could take for empty, refused before anything is asked; an entry without a name signs no one in. |
