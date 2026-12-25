@@ -40,7 +40,7 @@ function edit(w: ReportWorld, id: string, change: Partial<SubscriptionSpec>, rev
   const spec = { ...w.spec, people: [w.owner], schedule: daily, ...change };
   return w.admin.ok(routes.save, { body: { edit: { id, revision }, spec } });
 }
-const act = (w: ReportWorld, id: string, action: "pause" | "resume", revision: number) =>
+const act = (w: ReportWorld, id: string, action: "pause" | "resume" | "stop", revision: number) =>
   w.admin.ok(routes.change, { params: { id }, body: { action, revision } });
 async function zone({ admin }: ReportWorld, reportTimeZone: string) {
   const { revision } = await admin.ok(settingsRoutes.get, {});
@@ -132,6 +132,38 @@ test("a pause after the due minute records the report it holds back", async (w) 
   expect((await state(w)).next).toBe(tomorrow);
   await sweep(w);
   expect((await state(w)).results).toHaveLength(1);
+});
+
+test("a stop after the due minute records the report it holds back, and one before it nothing", async (w) => {
+  const early = await w.save({ people: [w.owner], schedule: daily });
+  await act(w, early, "stop", 1);
+  expect((await state(w)).results).toEqual([]);
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  w.clock.advance(65 * SECOND);
+  await act(w, id, "stop", 1);
+  await sweep(w);
+  const after = await state(w);
+  expect(after.results).toEqual([expect.stringMatching(/skipped.*stopped/i)]);
+  expect(after.reports).toHaveLength(0);
+  const events = await w.db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(events[0]?.details).toMatchObject({ subscriptionId: id, dueAt: today });
+});
+
+test("a report given up for a second edit is recorded with the time it was due", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  w.clock.advance(65 * SECOND);
+  await edit(w, id, { schedule: { ...daily, minute: 10 } });
+  await edit(w, id, { schedule: { ...daily, minute: 10 }, csv: true }, 2);
+  await sweep(w);
+  const [event] = await w.db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(event?.details).toMatchObject({ ending: "changed", delivered: 0, dueAt: today });
+  expect((await state(w)).reports).toHaveLength(0);
 });
 
 test("resuming what is not paused keeps the due minute", async (w) => {

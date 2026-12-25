@@ -28,6 +28,7 @@ import {
   queueSending,
   rescheduled,
   scheduled,
+  stopping,
   switched,
 } from "./schedule.ts";
 
@@ -301,8 +302,10 @@ export function registerSubscriptions(router: Router, services: Services) {
             throw new NoviError("conflict", reason ?? "This subscription is already sending.");
           await queueSending(services, tx, row, services.clock.now(), subject.userId);
         } else {
-          if (action === "stop") await tx.delete(subscriptions).where(eq(subscriptions.id, id));
-          else
+          if (action === "stop") {
+            await stopping(services, tx, row);
+            await tx.delete(subscriptions).where(eq(subscriptions.id, id));
+          } else
             await tx
               .update(subscriptions)
               .set({

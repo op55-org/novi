@@ -6111,7 +6111,7 @@ they follow each other in the order of the lock:
 | A sending ends after it came due | Moves on. The time is recorded as skipped. |
 | An edit keeps the schedule | Stays, due or not. A due report goes as last saved. |
 | An edit changes the schedule, or the report zone changes | What is due is settled first, then the new calendar starts at the instant read under the lock. |
-| A pause | A time already due is recorded as skipped. Later ones pass unrecorded, and resuming starts from now. |
+| A pause or a stop | A time already due is recorded as skipped. Later ones pass unrecorded, and resuming starts from now. |
 | The item is in the trash or gone, or its owner is inactive | Moves on. The first time passed over is recorded, once for each such pause. |
 
 A new calendar starts from the clock or from what is already settled,

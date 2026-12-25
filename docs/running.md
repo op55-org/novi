@@ -1750,13 +1750,18 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
-Every time promised is sent once or recorded in Activity as not sent. An
-edit that keeps the schedule keeps the time promised, even one that came
-due a moment before: it goes at the next 30-second check, as last saved.
-A new schedule first sends what was already due under the old one. The
-editor says when a report is due and goes with the saved changes. A
-pause records a time that was already due as skipped. When the item or
-its owner pauses delivery, Activity names the first time passed over.
+Every time promised is sent once or recorded in Activity as not sent.
+After an outage, one report or one record stands for all the times missed
+together. When the item or its owner pauses delivery, Activity names the
+first time passed over. Times that pass while a subscription is paused are
+promised to nobody. A pause or a stop records a time that was already due
+as skipped.
+
+An edit that keeps the schedule keeps the time promised, even one that
+came due a moment before: it goes at the next 30-second check, as last
+saved. A new schedule first sends what was already due under the old one.
+The editor says when a report is due and goes with the saved changes. A
+second edit before that report starts gives it up, and Activity says so.
 
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
@@ -1770,8 +1775,8 @@ Until it ends:
 
 | What | Meanwhile |
 | --- | --- |
-| Creating, editing, pausing or stopping a subscription, and **Send now** | Waits for the save. |
-| Reports being sent | The next copy to be handed over waits, and so does recording the end of a sending. |
+| Creating a subscription | Waits for the save. |
+| Changing one, **Send now**, handing over its next copy and recording the end of its sending | Waits once the save has reached it. The save goes through them 500 at a time. |
 | Times that come due | The save queues them, or the first check after it does. |
 | Lists, questions and dashboards | Go on. |
 

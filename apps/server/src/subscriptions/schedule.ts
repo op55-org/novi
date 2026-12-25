@@ -44,6 +44,7 @@ export async function queueSending(
 const skipped = "Skipped because the previous sending was still running.";
 const missed = "Missed while the server was unavailable.";
 const heldBack = "Skipped because the subscription was paused.";
+const ended = "Skipped because the subscription was stopped.";
 
 /** A time that passes without a sending is recorded as one that was not sent. */
 async function occurrence(services: Services, db: Executor, row: Subscription, result: string) {
@@ -187,6 +188,12 @@ export async function switched(
       now,
     );
   return { zone, settledAt, nextAt };
+}
+
+/** Record the time that was due when a subscription is stopped. The caller has locked its row. */
+export async function stopping(services: Services, db: Executor, row: Subscription) {
+  const now = services.clock.now();
+  if (row.nextAt <= now) await passOver(services, db, row, now, ended);
 }
 
 /** Record a due time its owner's command holds back, unless it was held back already. */
@@ -428,6 +435,7 @@ export async function finishSending(
     details: {
       subscriptionId,
       jobId,
+      dueAt: sending.dueAt.toISOString(),
       result,
       ending,
       recipients: tooMany ? null : total,
