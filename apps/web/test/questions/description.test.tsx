@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../../src/api/index.ts";
 import { changedRows } from "../conflict.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
+import { wearStyles } from "../styles.ts";
 import { toastSaying } from "../toast.ts";
 import { useBoxes } from "../visualization/harness.tsx";
 import { refuse } from "../wire.ts";
@@ -332,6 +333,22 @@ describe("a question's description", () => {
       expect(screen.queryByText("Orders placed.") === null).toBe(description === null);
       expect(shown()).toBeNull();
       tab.unmount();
+    }
+  });
+
+  it("breaks anywhere for its reader, however long a run of letters it holds", async () => {
+    const run = "A".repeat(600);
+    const api = shop(run);
+    const stored = api.questions.get(ID);
+    if (!stored) throw new Error("No question.");
+    api.questions.set(ID, { ...stored, actions: { ...stored.actions, rename: false } });
+    const worn = wearStyles("ui/base.css", "features/questions/questions.css");
+    try {
+      openQuestion(api, `/question/${ID}`);
+      const shows = getComputedStyle(await screen.findByText(run));
+      expect(shows.getPropertyValue("overflow-wrap")).toBe("anywhere");
+    } finally {
+      worn.remove();
     }
   });
 });
