@@ -397,6 +397,13 @@ describe("Databricks' exact numbers", () => {
         "t0.`total` IS NOT NULL AND t0.`total` IS NOT NULL AND t0.`quantity` IS NOT NULL",
       )}`,
     );
+    // Asked once for a chain of steps, however long it is.
+    const long = Array.from({ length: 30 }, () => col("total") as Expr);
+    const chain = computed(
+      long.reduce((sum, each) => call("+", [sum, each])),
+      whole,
+    );
+    expect(chain.ok && chain.request.text.match(/RAISE_ERROR/g)).toHaveLength(1);
     const total = (type: string) =>
       compiled(
         "orders",

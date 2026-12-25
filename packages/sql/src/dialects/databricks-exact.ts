@@ -123,18 +123,29 @@ const exact = (result: Operand, context: CallContext): Compiled => ({
 const wholeOf = (digits: Digits): number => digits.precision - digits.scale;
 
 /**
+ * What `orPast` made each of its results from, by the result: a number
+ * computed from one asks once for both, since what is missing on the way is
+ * missing at the end, where asking at each step would write the first of
+ * many steps twice as often with each more.
+ */
+const GUARDED = new WeakMap<Sql, { result: Sql; present: Sql }>();
+
+/**
  * `result`, which may pass 38 digits, with the error the engine gives for
  * that raised where it made it missing instead: where `present` holds,
  * nothing it is computed from is missing.
  */
-export const orPast = (result: Sql, present: Sql): Sql =>
-  sql`COALESCE(${result}, CASE WHEN ${present} THEN RAISE_ERROR('ARITHMETIC_OVERFLOW: a number of more than 38 digits') END)`;
+export function orPast(result: Sql, present: Sql): Sql {
+  const guarded = sql`COALESCE(${result}, CASE WHEN ${present} THEN RAISE_ERROR('ARITHMETIC_OVERFLOW: a number of more than 38 digits') END)`;
+  GUARDED.set(guarded, { result, present });
+  return guarded;
+}
 
 /** Whether none of the values is missing; a constant is not. */
 function allPresent(values: readonly Compiled[]): Sql {
   const present = values
     .filter(({ literal }) => literal === undefined)
-    .map((value) => sql`${value.sql} IS NOT NULL`);
+    .map((value) => GUARDED.get(value.sql)?.present ?? sql`${value.sql} IS NOT NULL`);
   return present.length === 0 ? raw("(1 = 1)") : join(present, " AND ");
 }
 
@@ -198,23 +209,23 @@ export function exactArithmetic(
           type: call.type,
         };
       }
-      const operands: Operand[] = [];
+      const operands: Computed[] = [];
       for (const arg of args) {
         const each = operand(arg);
         if (each === null) return context.unsupported(WIDTH_UNKNOWN);
-        operands.push(each);
+        const guarded = GUARDED.get(each.sql);
+        operands.push({ ...each, sql: guarded?.result ?? each.sql, past: guarded !== undefined });
       }
       const [first, ...rest] = operands;
       if (first === undefined) throw new Error(`"${operator}" needs a value.`);
-      if (rest.length === 0) return exact({ ...first, sql: sql`(- ${first.sql})` }, context);
-      let result: Computed = { ...first, past: false };
+      let result: Computed = rest.length === 0 ? { ...first, sql: sql`(- ${first.sql})` } : first;
       for (const each of rest) {
         const next =
           operator === "*" ? multiplyExact(result, each) : addExact(result, each, operator);
         if (next === null) {
           return context.unsupported(tooManyDigits("Databricks", VERBS[operator], context));
         }
-        result = { ...next, past: result.past || next.past };
+        result = { ...next, past: result.past || each.past || next.past };
       }
       // Once for them all: a step that is missing makes the next so.
       return exact(
