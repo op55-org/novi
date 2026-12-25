@@ -1,7 +1,9 @@
+import { ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
+import { pickCollection } from "../pick.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
 import { openTab } from "./harness.tsx";
 
@@ -124,6 +126,30 @@ describe("making a token", () => {
     await user.click(within(again).getByRole("button", { name: "Make token" }));
     expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
+  });
+
+  it("says of a limit to a collection that it reaches those inside, where it is chosen and in the list", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const sales = api.addCollection("Sales", ROOT_COLLECTION_ID);
+    api.grantEveryone(ROOT_COLLECTION_ID, "view");
+    api.signedIn = ana.id;
+    openTab(api, "/account");
+    const dialog = await newTokenDialog(user, "Claude");
+    await user.click(within(dialog).getByRole("button", { name: "Advanced options" }));
+    await user.click(
+      within(dialog).getByRole("checkbox", { name: "Only one collection, and those inside it" }),
+    );
+    await user.click(within(dialog).getByRole("button", { name: /^Collection/ }));
+    await pickCollection(user, ["Our analytics", "Sales"]);
+    await user.type(within(dialog).getByLabelText("Your password"), ana.password);
+    await user.click(within(dialog).getByRole("button", { name: "Make token" }));
+    const made = await screen.findByRole("dialog", { name: "Claude" });
+    expect(api.liveTokens(ana)[0]?.collections).toEqual([{ id: sales, name: "Sales" }]);
+    await user.click(within(made).getByRole("button", { name: "Done" }));
+    const row = (await screen.findByText("Claude")).closest("li");
+    expect(row?.textContent).toContain("Only in Sales, and collections inside");
   });
 
   it("lists each token with when it was made and when it was last used", async () => {

@@ -33,7 +33,7 @@ export const accessTokenSchema = z.strictObject({
   scopes: z.array(agentScopeSchema),
   /** The data sources it may read; null for every one the person may. */
   dataSources: z.array(limitSchema).nullable(),
-  /** The collections it may read and write; null for every one the person may. */
+  /** The collections it may read and write, those inside them too; null for all the person may. */
   collections: z.array(limitSchema).nullable(),
   createdAt: instantSchema,
   expiresAt: instantSchema,

@@ -6210,9 +6210,9 @@ checker decides as for the person, then narrows:
   results may hold: it is how the organization is arranged, not content
   or data, and no tool acts on it.
 - A limit to data sources hides every other source; a limit to
-  collections hides every other collection and what it holds. The
-  person's own collection is not implied: a token limited to Finance does
-  not write to it.
+  collections hides every collection but those and the ones inside them,
+  with what it holds. The person's own collection is not implied: a token
+  limited to Finance does not write to it.
 - Where an agent may write is part of the narrowing, so every change
   decides it as it decides a person's level: inside the change's own
   transaction, under the collection tree's lock. A folder of the person's

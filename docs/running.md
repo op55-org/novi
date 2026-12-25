@@ -1940,10 +1940,10 @@ last used, and revokes any of them.
 | Run queries and see rows | `data:read` (offered where agents may read rows) |
 | Write SQL | `data:sql`, with the one before; only where the person may write SQL |
 | Save drafts for me to open | `drafts:write` |
-| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to |
+| Publish its drafts | `content:publish`, with the one before: into your own collection, or into the collection the token is limited to and those inside it |
 
-Under **Advanced options**: one data source, one collection (and what it
-holds), and how long it lasts. Making it asks for the person's password;
+Under **Advanced options**: one data source, one collection (and those
+inside it), and how long it lasts. Making it asks for the person's password;
 someone who signs in only through a provider must have signed in within
 the last 10 minutes, and is sent through the provider and back if not. The
 token is shown once, with the server's address; copy it then. **Revoke**

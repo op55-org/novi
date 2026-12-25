@@ -182,7 +182,10 @@ export function abilitiesOf(scopes: readonly AgentScope[]): string[] {
   return abilities.length > 0 ? abilities : [t("Reads")];
 }
 
-/** What a token is limited to, by the names the person may still see. */
+/**
+ * What a token is limited to, by the names the person may still see. A
+ * limit to a collection reaches every collection inside it.
+ */
 export function limitsOf(token: AccessToken): string[] {
   const named = (limits: AccessToken["dataSources"]) =>
     (limits ?? []).map((limit) => limit.name ?? t("a data source you no longer see"));
@@ -195,7 +198,7 @@ export function limitsOf(token: AccessToken): string[] {
       : [t("Only {names}", { names: named(token.dataSources).join(", ") })]),
     ...(token.collections === null
       ? []
-      : [t("Only in {names}", { names: collections.join(", ") })]),
+      : [t("Only in {names}, and collections inside", { names: collections.join(", ") })]),
   ];
 }
 
@@ -461,7 +464,7 @@ function NewTokenDialog({
               <Select value={sourceId} onValueChange={setSourceId} options={sourceOptions} />
             </Field>
             <Checkbox checked={oneCollection} onCheckedChange={setOneCollection}>
-              {t("Only one collection, and what it holds")}
+              {t("Only one collection, and those inside it")}
             </Checkbox>
             {oneCollection ? (
               <Field label={t("Collection")} error={collectionError}>
