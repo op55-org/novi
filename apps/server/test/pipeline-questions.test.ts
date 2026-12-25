@@ -904,6 +904,41 @@ describe("a structured question whose table changed", () => {
   });
 });
 
+describe("a SQL question's number variable", () => {
+  const scaled = (value: string | number) =>
+    world.native("SELECT {{x}} * 274877906944 AS scaled", [
+      { name: "x", kind: "value", type: "number", default: value },
+    ]);
+
+  it("runs with the default it was saved with, given as text or as a number", async () => {
+    for (const value of ["3.63797880709171295166015625e-12", 2 ** -38]) {
+      const id = await save(`Scaled by ${typeof value}`, scaled(value));
+      expect(resultRows(await run(id))).toEqual([{ scaled: 1 }]);
+    }
+  });
+
+  it("is refused at its default, when saved, where no run could use it", async () => {
+    const refused = await world.clients.analyst.fails(questionRoutes.create, {
+      body: {
+        name: "Rounded",
+        collectionId: world.ids.shared,
+        query: scaled("1.23456789012345678901e-30"),
+      },
+    });
+    expect(refused).toMatchObject({
+      code: "invalid-request",
+      details: {
+        issues: [
+          {
+            path: "body.query.tags.0.default",
+            message: "X cannot use its default. Choose another value or clear it.",
+          },
+        ],
+      },
+    });
+  });
+});
+
 describe("a data source that cannot be reached", () => {
   it("is described in the driver's words to administrators only", async () => {
     const copy = join(dirname(world.samplePath), "copy.sqlite");
