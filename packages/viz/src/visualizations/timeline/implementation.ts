@@ -1,15 +1,5 @@
 import { bucketEnd, SERIES_SETTINGS_KEY } from "@novi/core";
-import {
-  type ChartConfig,
-  type ChartMark,
-  category,
-  estimateText,
-  rule,
-  segment,
-  table,
-  text,
-  time,
-} from "herceg";
+import { type ChartConfig, category, custom, estimateText, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import {
   baseOptions,
@@ -267,7 +257,7 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
       ],
       {
         [LINE]: category(drawn.map(({ bar, line }) => lineOf({ lane: bar.lane, line }))),
-        [UNTIL]: time(until),
+        [LAST]: time(Float64Array.from(drawn, ({ bar }) => bar.last)),
       },
     );
     // Each lane's name stands at the middle of its lines, where it is clear
@@ -296,7 +286,7 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
         label: labelOf(input.fields, lane),
         mappings: lines.map(({ key, text }) => ({ value: key, text })),
       } satisfies FieldRule,
-      { match: UNTIL, label: labelOf(fields, end) },
+      { match: LAST, label: labelOf(fields, end) },
     ];
     const thickness = Math.max(
       LEAST_LENGTH,
@@ -304,142 +294,113 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
     );
 
     const keys = colorsOf(drawn.map(({ bar }) => bar.row));
-    const names = namesOf(keys);
+    const colorNames = namesOf(keys);
     const colors = colorScale(keys, context.theme, overrides);
     const series: SeriesInfo[] = keys.map((key, index) => ({
       key,
-      label: names[index] ?? key,
+      label: colorNames[index] ?? key,
       color: colors.map[key] ?? "",
     }));
-    const painted = color ? { series: color.name } : { color: paletteColor(0, context.theme) };
-    const marks: ChartMark[] = [];
-    const annotations: string[] = [];
-    const annotate = (id: string, mark: ChartMark) => {
-      annotations.push(id);
-      marks.push(mark);
-    };
-    // Lanes of several lines are set apart by a line between them.
-    if (lanes.lines.some(({ count }) => count > 1) && lanes.lines.length > 1) {
-      let past = 0;
-      const between = lanes.lines.slice(0, -1).map(({ count }) => {
-        past += count;
-        return 1 - (past + BAND_GAP / 2) / (lines.length + BAND_GAP);
-      });
-      annotate(
-        "between lanes",
-        rule(table({ at: Float64Array.from(between) }), {
-          id: "between lanes",
-          y: { fraction: { field: "at" } },
-          stroke: chromeColors(context.theme).line,
-          strokeWidth: 1,
-          dash: "-",
-          pick: false,
-        }),
-      );
-    }
-    marks.push(
-      segment(rows, {
-        id: "bars",
-        x: [start.name, UNTIL],
-        y: LINE,
-        ...painted,
-        width: thickness,
-        // The bar's name, then its times as the result holds them.
-        tooltip: {
-          content: [{ field: (label ?? lane).name }],
-          fields: [
-            ...new Set([
-              start.name,
-              end.name,
-              ...(label ? [lane.name] : []),
-              ...(color ? [color.name] : []),
-            ]),
-          ].filter((name) => name !== (label ?? lane).name),
-        },
-      }),
-    );
-    // A bar with no end goes on past the last time drawn: an arrowhead.
-    const open = drawn.flatMap(({ bar }, row) => (bar.open ? [row] : []));
-    if (open.length > 0) {
-      annotate(
-        "still open",
-        segment(
-          rowsOf(rows, open, [LINE, UNTIL, ...(color ? [color.name] : [])], {
-            [EDGE]: time(Float64Array.from(open, () => scale.to)),
-          }),
-          {
-            id: "still open",
-            x: [UNTIL, EDGE],
-            y: LINE,
-            ...painted,
-            width: thickness,
-            // Longer than its room, so Herceg draws the head alone, from the body's end.
-            caps: { to: { arrow: { length: HEAD * 1.25, width: thickness } } },
-            legend: false,
-            pick: false,
-            inspect: false,
-          },
-        ),
-      );
-    }
-    if (label && thickness >= NAMED_THICKNESS) {
-      const write = writerOf(fields, label, context, result.timeZone);
-      const keyAt = (row: number) => (color ? String(source.value(color.name, row)) : undefined);
-      // The names that fit their bars, by the ink that reads on them.
-      const byInk = new Map<string, { row: number; name: string }[]>();
-      drawn.forEach(({ bar }, row) => {
-        const name = write(source.value(label.name, bar.row));
-        const length = ((until[row] ?? 0) - bar.from) / scale.pixel;
-        if (name === "" || estimateText(name, NAME_FONT) + 2 * NAME_INSET > length) return;
-        const key = keyAt(bar.row);
-        const ink = inkOver(
-          (mode) =>
-            key === undefined
-              ? paletteColor(0, mode)
-              : (colorScale(keys, mode, overrides).map[key] ?? paletteColor(0, mode)),
-          context.theme,
-        );
-        const own = byInk.get(ink) ?? [];
-        own.push({ row, name });
-        byInk.set(ink, own);
-      });
-      for (const [index, [ink, own]] of [...byInk].entries()) {
-        const id = `names ${index + 1}`;
-        annotate(
-          id,
-          text(
-            rowsOf(
-              rows,
-              own.map(({ row }) => row),
-              [start.name, LINE],
-              { [NAME]: category(own.map(({ name }) => name)) },
-            ),
-            {
-              id,
-              x: { field: start.name, offset: NAME_INSET },
-              y: LINE,
-              label: {
-                field: NAME,
-                style: { color: ink, halo: false, align: "start", verticalAlign: "middle" },
-              },
-              pick: false,
-              inspect: false,
-            },
-          ),
-        );
-      }
-    }
+    // The last line of each lane but the last one, where a lane has several:
+    // a line under it sets the lanes apart.
+    const ruled = lanes.lines.some(({ count }) => count > 1)
+      ? lanes.lines.slice(0, -1).map((_, lane) => {
+          const past = lanes.lines.slice(0, lane + 1);
+          return past.reduce((sum, { count }) => sum + count, 0) - 1;
+        })
+      : [];
+    const names =
+      label && thickness >= NAMED_THICKNESS
+        ? namesOn(
+            drawn.map(({ bar }) => bar),
+            (bar, row) => ({
+              name: writerOf(
+                fields,
+                label,
+                context,
+                result.timeZone,
+              )(source.value(label.name, bar.row)),
+              length: ((until[row] ?? 0) - bar.from) / scale.pixel,
+              ink: inkOver(
+                (mode) =>
+                  color === undefined
+                    ? paletteColor(0, mode)
+                    : (colorScale(keys, mode, overrides).map[
+                        String(source.value(color.name, bar.row))
+                      ] ?? paletteColor(0, mode)),
+                context.theme,
+              ),
+            }),
+          )
+        : [];
+    const plain = paletteColor(0, context.theme);
+    const between = chromeColors(context.theme).line;
+    // Drawn here and not as segments: Herceg says where a mark's fields
+    // start and end, and those are the times the result holds. How far a bar
+    // is drawn to be seen, and a head, are nobody's times.
+    const bars = custom(rows, {
+      id: "bars",
+      x: [start.name, LAST],
+      y: LINE,
+      ...(color ? { series: color.name } : {}),
+      // The bar's name, then its times as the result holds them.
+      tooltip: {
+        content: [{ field: (label ?? lane).name }],
+        fields: [
+          ...new Set([
+            start.name,
+            end.name,
+            ...(label ? [lane.name] : []),
+            ...(color ? [color.name] : []),
+          ]),
+        ].filter((name) => name !== (label ?? lane).name),
+      },
+      draw({ series, x, y, plot, item, line, rect, path, text }) {
+        for (const at of ruled) {
+          const under = (y(at) + y(at + 1)) / 2;
+          line(plot.x, under, plot.x + plot.width, under, { stroke: between });
+        }
+        const middles = new Map<number, number>();
+        for (const one of series) {
+          const fill = color ? one.color : plain;
+          for (let at = 0; at < one.length; at++) {
+            const row = one.rowAt(at);
+            const bar = drawn[row]?.bar;
+            if (bar === undefined) continue;
+            const [left, right] = [x(bar.from), x(until[row] ?? bar.from)];
+            const middle = y(one.y[row] ?? 0);
+            const top = middle - thickness / 2;
+            middles.set(row, middle);
+            item(one, row, () => {
+              if (!bar.open) rect(left, top, right - left, thickness, { fill });
+              // A bar with no end goes on past the last time drawn: an arrowhead.
+              else
+                path(
+                  `M${left} ${top}H${right}L${x(scale.to)} ${middle}L${right} ${top + thickness}H${left}Z`,
+                  { fill },
+                );
+            });
+          }
+        }
+        for (const { row, name, ink } of names) {
+          const middle = middles.get(row);
+          const from = drawn[row]?.bar.from;
+          if (middle !== undefined && from !== undefined)
+            text(x(from) + NAME_INSET, middle, name, { anchor: "start", fill: ink });
+        }
+      },
+    });
 
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
       // The tooltip's line names the bar.
       tooltip: { heading: false },
-      marks,
+      marks: [bars],
       ...(color ? { scales: { color: colors } } : {}),
       legend: legendOption(
         settings.legend,
-        names,
+        colorNames,
         context,
         color ? { issues, column: color.name, rows: result.rowCount } : undefined,
       ),
@@ -472,18 +433,15 @@ export const implementation: VisualizationImplementation<TimelineSettings> = {
             .slice(0, 1),
         },
       },
-      ...(annotations.length > 0 ? { annotations } : {}),
       truncated: result.truncated,
       issues: issues.issues,
     };
   },
 };
 
-/** The fields of the drawing's own: the line a bar stands on, where it is drawn to, a head's tip, and its name. */
+/** The fields of the drawing's own: the line a bar stands on, the last time known of it, and its name. */
 const LINE = `${MARK}line`;
-const UNTIL = `${MARK}until`;
-const EDGE = `${MARK}edge`;
-const NAME = `${MARK}name`;
+const LAST = `${MARK}last`;
 
 /** The most values that color the bars unless a person asks. */
 const MOST_COLORS = 8;
@@ -527,8 +485,13 @@ function laneColumn(columns: readonly VizColumn[], stats: ResultStats): VizColum
   return names.find((column) => repeats(stats, column)) ?? names[0] ?? lanes[0];
 }
 
-/** A row's span: a bar to place, and where it ends; an open one has no end known, and ends where it starts. */
+/**
+ * A row's span: a bar to place, the last time the result holds of it, and
+ * where it ends: a date's end is as the day is over. An open one has no end
+ * known, and ends where it starts.
+ */
 interface Span extends Bar {
+  last: number;
   ends: number;
   open: boolean;
 }
@@ -565,7 +528,15 @@ function spansOf(
     }
     const at = place.get(dictionary[codes[row] ?? -1] ?? "") ?? 0;
     const known = open ? begins : ends;
-    bars.push({ row, lane: at, from: begins, to: known, ends: known, open });
+    bars.push({
+      row,
+      lane: at,
+      from: begins,
+      to: known,
+      last: open ? begins : last,
+      ends: known,
+      open,
+    });
   }
   return { bars, lanes, early };
 }
@@ -633,6 +604,18 @@ function untilOf(
     });
   }
   return until;
+}
+
+/** The names written on bars, by their place among them: those that fit, each in the ink that reads on its bar. */
+function namesOn(
+  bars: readonly Span[],
+  read: (bar: Span, row: number) => { name: string; length: number; ink: string },
+): { row: number; name: string; ink: string }[] {
+  return bars.flatMap((bar, row) => {
+    const { name, length, ink } = read(bar, row);
+    const fits = name !== "" && estimateText(name, NAME_FONT) + 2 * NAME_INSET <= length;
+    return fits ? [{ row, name, ink }] : [];
+  });
 }
 
 /** Writes a name on a bar as its column writes its values; nothing for a row with none. */

@@ -3,7 +3,7 @@ import { type ChartConfig, renderToSVG } from "herceg";
 import { type ChartDrawing, columnNamed, EMPTY, type StoredSettings } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { fieldOf, fieldsOf, isOwnSpans, isSpans, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { comparedOf } from "./compared.ts";
 import { dayOf } from "./days.ts";
@@ -22,6 +22,7 @@ import {
 } from "./placed.ts";
 import { channelFields } from "./prepared.ts";
 import { tooltipFields } from "./roles.ts";
+import { asSegments } from "./spans.ts";
 import { writeInstant } from "./written.ts";
 
 /**
@@ -130,7 +131,7 @@ function categoryAxes(mark: DataMark, result: ResultSet): { field: string; side:
     const side = spec.orient === "y";
     const field = fieldOf(spec, side ? "y" : "x");
     if (field !== undefined && categorical(field)) out.push({ field, side });
-  } else if (type === "segment") {
+  } else if (isSpans(spec)) {
     const field = fieldOf(spec, "y");
     if (field !== undefined && categorical(field)) {
       out.push({ field: standsFor(table, field, result) ?? field, side: true });
@@ -583,7 +584,7 @@ export function tooltipFaults(
   const titled = marks.filter(
     ({ spec }) => TITLED.has(String(spec.type)) && spec.type !== "waterfall",
   );
-  const segments = marks.filter(({ spec }) => spec.type === "segment");
+  const segments = marks.filter(({ spec }) => isSpans(spec));
   if (segments.length > 0 && segments.length === marks.length) {
     if ("fault" in tooltips) return [tooltips.fault];
     return tooltips.titles === undefined
@@ -1134,15 +1135,17 @@ export function tooltipsOf(
   written?: readonly string[],
 ): Tooltips {
   if (written !== undefined) return { titles: written };
-  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)) || isOwnSpans(spec));
   if (titled.length === 0) return { titles: undefined };
   // Only bars, lines, and points take titles: in a chart of others too,
   // they are drawn apart.
   const ids = new Set(titled.map(({ spec }) => spec.id));
-  const marksDrawn = drawing.options.marks.filter((mark) => {
-    const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
-    return own !== undefined && (ids.has(own.id) || own.type === "rule");
-  });
+  const marksDrawn = drawing.options.marks
+    .filter((mark) => {
+      const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+      return own !== undefined && (ids.has(own.id) || own.type === "rule");
+    })
+    .map(asSegments);
   try {
     const svg = renderToSVG(
       { ...drawing.options, marks: marksDrawn, width: size.width, height: size.height },

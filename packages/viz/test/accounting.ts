@@ -58,6 +58,18 @@ export const fieldsOf = (spec: Spec, key: string): string[] => {
 };
 
 /**
+ * Whether a mark is one of level spans: each row goes from one field along
+ * x to another, on a line of y. Herceg's segments are one kind; the other a
+ * chart draws itself (Herceg's `custom`), where a bar is drawn longer than
+ * it is, to be seen, and its fields are still the times its rows hold.
+ */
+export const isSpans = (spec: Spec): boolean => spec.type === "segment" || isOwnSpans(spec);
+
+/** Whether a mark's level spans are drawn by its chart itself. */
+export const isOwnSpans = (spec: Spec): boolean =>
+  spec.type === "custom" && fieldsOf(spec, "x").length === 2 && fieldOf(spec, "y") !== undefined;
+
+/**
  * Whether a part is too small for any screen: a billionth or less of its
  * mark's largest (a bar of 1e-12 beside one of 1e18), it is drawn true to
  * its size, short of a pixel at any size a chart is drawn, so there is
@@ -325,8 +337,11 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       }
       break;
     }
+    case "custom":
     case "segment": {
-      // A segment needs both its ends along each axis, and its series.
+      if (!isSpans(spec))
+        throw new Error("The suite reads no mark a chart draws itself but spans.");
+      // A span needs both its ends along each axis, and its series.
       for (const field of [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y")]) {
         each((row) => placed(table, field, row));
       }

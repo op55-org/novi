@@ -15,9 +15,10 @@ import { timeline } from "../../src/visualizations/timeline/definition.ts";
 import { siteWork } from "../../src/visualizations/timeline/example.ts";
 import { type Bar, placeBars } from "../../src/visualizations/timeline/lanes.ts";
 import { describeVisualization, GONE } from "../conformance.ts";
-import { type Box, type DrawingRead, readDrawing } from "../drawn.ts";
+import { type Box, type DrawingRead, headedBars, readDrawing } from "../drawn.ts";
 import { faultsOf } from "../every.ts";
 import { draw, itemClick, registry, render, staticContext } from "../helpers.ts";
+import { asSegments } from "../spans.ts";
 
 describeVisualization(timeline, {
   fits: siteWork,
@@ -76,12 +77,14 @@ async function seen(
   if (info === undefined) throw new Error("no bars");
   const held = info.table.fields();
   const named = ["task", "team", "shift"].find((name) => held.includes(name)) ?? "";
-  // Herceg draws a mark's rows in their order.
-  const bars = new Map(
-    read.boxes
-      .slice(0, info.table.length)
-      .map((box, row) => [String(info.table.value(named, row)), box]),
-  );
+  // Bars are drawn in their rows' order, an open one with a head.
+  const ends = info.table.numbers(held.find((name) => /^(end|max)/.test(name)) ?? "");
+  const [closed, open] = [read.boxes.values(), headedBars(read).values()];
+  const bars = new Map<string, Box>();
+  for (let row = 0; row < info.table.length; row++) {
+    const box = (Number.isNaN(ends[row]) ? open : closed).next().value;
+    if (box !== undefined) bars.set(String(info.table.value(named, row)), box);
+  }
   return { drawing: drawn.drawing, notices: noticeTexts(drawn.notices), read, bars };
 }
 
@@ -90,6 +93,16 @@ function bar(seen: Seen, task: string): Box {
   if (box === undefined) throw new Error(`no bar of ${task}`);
   return box;
 }
+
+/** Where the lines drawn across the plot stand, from the top. */
+const between = (read: DrawingRead): number[] => {
+  const plot = read.plots[0];
+  return read.runs.flatMap(({ points: [from, to] }) =>
+    plot && from && to && from[1] === to[1] && from[0] <= plot.x0 && to[0] >= plot.x1
+      ? [from[1]]
+      : [],
+  );
+};
 
 const middle = (box: Box) => Math.round((box.y0 + box.y1) / 2);
 
@@ -188,8 +201,10 @@ describe("a timeline's bars", () => {
     expect(line("After it")).toBe(line("First"));
     expect(line("Over it")).toBeGreaterThan(line("First"));
     expect(line("Alone")).toBeGreaterThan(line("Over it"));
-    // The lanes are set apart, since one of them has two lines.
-    expect(drawn.drawing.annotations).toContain("between lanes");
+    // A line sets the lanes apart, since one of them has two lines.
+    expect(between(drawn.read)).toHaveLength(1);
+    expect(between(drawn.read)[0]).toBeGreaterThan(bar(drawn, "Over it").y1);
+    expect(between(drawn.read)[0]).toBeLessThan(bar(drawn, "Alone").y0);
   });
 
   it("read as two where one starts as another ends, a pixel between them on one line", async () => {
@@ -243,7 +258,7 @@ describe("a timeline's bars", () => {
 });
 
 describe("what a timeline says", () => {
-  it("draws a bar with no end to the axis' end with a head, and counts it", async () => {
+  it("draws a bar with no end to the axis' end, with a head, and counts it", async () => {
     const drawn = await seen(
       tasks([
         ["Done", "X", 1, 9],
@@ -252,13 +267,57 @@ describe("what a timeline says", () => {
       { lane: "team", label: "task" },
     );
     expect(drawn.notices).toEqual(["1 row has no Ended at and is drawn as still open."]);
-    expect(drawn.drawing.annotations).toContain("still open");
     const plot = drawn.read.plots[0];
     if (plot === undefined) throw new Error("no plot");
-    const open = bar(drawn, "Under way");
-    // The head takes the last pixels before the axis' end.
-    expect(plot.x1 - open.x1).toBeGreaterThan(4);
-    expect(plot.x1 - open.x1).toBeLessThan(12);
+    expect(headedBars(drawn.read)).toHaveLength(1);
+    expect(bar(drawn, "Under way").x1).toBeCloseTo(plot.x1, 0);
+    expect(bar(drawn, "Done").x1).toBeCloseTo(plot.x1, 0);
+  });
+
+  describe("of its times, in its text alternative", () => {
+    const midnight = Date.UTC(2026, 2, 8);
+    const HOUR = 3_600_000;
+    const says = async (rows: readonly [string, number, number | null][]) => {
+      const result = fixtures.makeResult([TEAM, STARTED, ENDED], rows);
+      return readDrawing(render((await draw("timeline", result)).drawing, result)).description;
+    };
+
+    it("gives a moment the one time it is, not how far its bar is drawn to be seen", async () => {
+      expect(await says([["X", midnight, midnight]])).toBe(
+        "Team: 1 range in 1 category, x from Mar 8, 2026, 00:00:00 to Mar 8, 2026, 00:00:00.",
+      );
+    });
+
+    it("gives two that touch the time they meet at, not the pixel left between them", async () => {
+      expect(
+        await says([
+          ["X", midnight, midnight + HOUR],
+          ["X", midnight + HOUR, midnight + 2 * HOUR],
+        ]),
+      ).toBe(
+        "Team: 2 ranges in 1 category, x from Mar 8, 2026, 00:00:00 to Mar 8, 2026, 02:00:00.",
+      );
+    });
+
+    it("counts an open bar once, and gives it no end it was not told", async () => {
+      expect(await says([["X", midnight, null]])).toBe(
+        "1 row has no Ended at and is drawn as still open. " +
+          "Team: 1 range in 1 category, x from Mar 8, 2026, 00:00:00 to Mar 8, 2026, 00:00:00.",
+      );
+    });
+
+    it("gives an end that is a date as that date, not the midnight its day is over", async () => {
+      const result = fixtures.makeResult(
+        [
+          TEAM,
+          at("starts_on", "Starts on", { baseType: "date" }),
+          at("ends_on", "Ends on", { baseType: "date" }),
+        ],
+        [["X", midnight, Date.UTC(2026, 2, 10)]],
+      );
+      const { description } = readDrawing(render((await draw("timeline", result)).drawing, result));
+      expect(description).toMatch(/x from Mar 8, 2026(, 00:00)? to Mar 10, 2026(, 00:00)?\.$/);
+    });
   });
 
   it("counts a row that ends before it starts, and one with no start", async () => {
@@ -378,7 +437,10 @@ describe("the names on a timeline's bars", () => {
     const { drawing, read } = await seen(result, { lane: "team", label: "task" });
     expect(read.texts).toContain("Long enough");
     expect(read.texts).not.toContain("A name longer than its bar");
-    expect(render(drawing, result)).toContain("A name longer than its bar, Started at");
+    // Its tooltip, as Herceg words it on a segment of the same fields.
+    const { options } = drawing;
+    const told = { ...drawing, options: { ...options, marks: options.marks.map(asSegments) } };
+    expect(render(told, result)).toContain("A name longer than its bar, Started at");
   });
 });
 

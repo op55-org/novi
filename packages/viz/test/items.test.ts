@@ -22,7 +22,7 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   change: ["segment: unsupported-mark"],
   gauge: ["gauge: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
-  timeline: ["segment: unsupported-mark"],
+  timeline: ["custom: unsupported-mark"],
 };
 
 describe("Herceg's list of the items a chart drew", () => {

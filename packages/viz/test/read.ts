@@ -14,7 +14,7 @@ import {
   toHercegTable,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, type Spec, specOf, unseen } from "./accounting.ts";
+import { fieldOf, fieldsOf, isOwnSpans, isSpans, type Spec, specOf, unseen } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
@@ -24,6 +24,7 @@ import {
   type Box,
   beyond,
   type DrawingRead,
+  headedBars,
   overlapDepth,
   PRECISION,
   type Rect,
@@ -68,6 +69,7 @@ import {
 } from "./placed.ts";
 import { preparedFaults } from "./prepared.ts";
 import { regionFaults } from "./regions.ts";
+import { endColumn, overAt } from "./spans.ts";
 import {
   axisTitleFaults,
   categoryFaults,
@@ -144,6 +146,8 @@ export const MARK_KINDS: Readonly<Record<string, true | string>> = {
   candlestick: true,
   waterfall: true,
   segment: true,
+  // A mark a chart draws itself is read where it draws level spans (`isSpans`).
+  custom: true,
   boxplot:
     "A box stands for its rows' quartiles, which Herceg computes; reading them back needs its method of quartiles.",
   sankey: "A flow is a band between nodes whose width the reader does not yet measure.",
@@ -528,8 +532,8 @@ function chartFaults(
   if (heatmaps.length > 0) {
     faults.push(...cellFaults(read, heatmaps, result, naming, drawing.issues));
   }
-  const segments = of("segment");
-  if (segments.length > 0) faults.push(...segmentFaults(read, segments, options));
+  const spans = marks.filter(({ spec }) => isSpans(spec));
+  if (spans.length > 0) faults.push(...segmentFaults(read, spans, options, result));
   if (of("geoshape").length > 0) {
     faults.push(...regionFaults(drawing, marks, result, naming, SIZE));
   }
@@ -1624,6 +1628,8 @@ interface Spanned {
   /** Pixels: its ends along x, and the middle of its line. */
   x0: number;
   x1: number;
+  /** Whether the result holds no end of it: it is drawn on to the plot's edge, with a head. */
+  open: boolean;
   middle: number;
   color: string | undefined;
 }
@@ -1632,14 +1638,16 @@ interface Spanned {
  * Faults of level segments (a timeline's bars, arrows between two
  * numbers), against the table Herceg was handed: `prepared.ts` holds its
  * columns of the result to the result, and what a visualization works out
- * itself (the line a bar stands on, where an end not known is drawn) is
- * its own tests'. Each row whose ends are both finite has its box, or its
- * dot and its head (`arrowFaults`).
+ * itself (the line a bar stands on) is its own tests'. Each row whose ends
+ * are both finite has its box, or its dot and its head (`arrowFaults`).
+ * Spans a chart draws itself end where the result's own end is over, and
+ * one the result holds no end of goes on to the plot's edge.
  */
 function segmentFaults(
   read: DrawingRead,
   marks: readonly DataMark[],
   options: ChartConfig,
+  result: ResultSet,
 ): string[] {
   const plot = read.plots[0];
   if (plot === undefined) return [];
@@ -1654,14 +1662,25 @@ function segmentFaults(
       continue;
     }
     const starts = table.numbers(from);
-    const ends = table.numbers(to);
+    const own = isOwnSpans(spec);
+    const end = own ? endColumn(spec, result) : to;
+    if (end === undefined || !table.fields().includes(end)) {
+      faults.push(`${String(spec.id)} name no one time their bars end at`);
+      continue;
+    }
+    const ends = own
+      ? Float64Array.from(table.numbers(end), (value) => overAt(result, end, value))
+      : table.numbers(end);
+    const open = (row: number) => own && Number.isNaN(ends[row]);
     const rows = Array.from({ length: table.length }, (_, row) => row).filter(
-      (row) => Number.isFinite(starts[row]) && Number.isFinite(ends[row]),
+      (row) => Number.isFinite(starts[row]) && (Number.isFinite(ends[row]) || open(row)),
     );
     if (rows.length === 0) continue;
-    const values = [...new Set(rows.flatMap((row) => [starts[row] ?? 0, ends[row] ?? 0]))].sort(
-      (a, b) => a - b,
-    );
+    const values = [
+      ...new Set(
+        rows.flatMap((row) => [starts[row] ?? 0, open(row) ? [] : (ends[row] ?? 0)].flat()),
+      ),
+    ].sort((a, b) => a - b);
     const pixels = pixelsOf(options, values, "x");
     if (pixels === undefined) {
       faults.push(`where the ends of ${String(spec.id)} stand cannot be read`);
@@ -1680,7 +1699,8 @@ function segmentFaults(
         row,
         line: key,
         x0: at.get(starts[row] ?? 0) ?? 0,
-        x1: at.get(ends[row] ?? 0) ?? 0,
+        x1: open(row) ? plot.x1 : (at.get(ends[row] ?? 0) ?? 0),
+        open: open(row),
         middle: plot.y0 + (lines.indexOf(key) + 0.6) * step,
         color:
           typeof spec.color === "string"
@@ -1692,7 +1712,7 @@ function segmentFaults(
     });
     if (spec.caps === undefined) {
       const thickness = typeof spec.width === "number" ? spec.width : undefined;
-      faults.push(...spanFaults(read, plot, spanned, thickness));
+      faults.push(...spanFaults(read, plot, own ? visibleSpans(spanned) : spanned, thickness));
     } else {
       faults.push(...arrowFaults(read, plot, spanned));
       // A series of the mark's own tells the ways the arrows point apart.
@@ -1713,7 +1733,28 @@ function segmentFaults(
   return faults;
 }
 
-/** Faults of segments drawn as bars: a box from each row's start to its end, on its line. */
+/** CSS pixels a bar drawn by a chart itself is long at least, so a moment is seen. */
+const LEAST_SPAN = 3;
+
+/**
+ * Where bars a chart draws itself end: as far as it takes to be seen, and a
+ * pixel short of one that starts there on their line, so two that touch
+ * read as two.
+ */
+function visibleSpans(rows: readonly Spanned[]): Spanned[] {
+  return rows.map((span) => {
+    if (span.open) return span;
+    const x1 = Math.max(span.x1, span.x0 + LEAST_SPAN);
+    const next = Math.min(
+      ...rows
+        .filter((other) => other !== span && other.line === span.line && other.x0 > span.x0)
+        .map(({ x0 }) => x0),
+    );
+    return { ...span, x1: next - 1 > span.x0 ? Math.min(x1, next - 1) : x1 };
+  });
+}
+
+/** Faults of spans drawn as bars: a box from each row's start to its end, on its line, with a head where it has none. */
 function spanFaults(
   read: DrawingRead,
   plot: Rect,
@@ -1721,15 +1762,17 @@ function spanFaults(
   thickness: number | undefined,
 ): string[] {
   const faults: string[] = [];
-  const boxes = read.boxes.filter((box) => beyond(box, plot) < 1);
+  const headed = new Set(headedBars(read));
+  const boxes = [...read.boxes, ...headed].filter((box) => beyond(box, plot) < 1);
   const taken = new Set<Box>();
   const onLine = new Map<string, Rect[]>();
   let lost = 0;
   let recolored = 0;
-  for (const { line, x0, x1, middle, color } of rows) {
+  for (const { line, x0, x1, open, middle, color } of rows) {
     const own = boxes.filter(
       (box) =>
         !taken.has(box) &&
+        headed.has(box) === open &&
         Math.abs(box.x0 - x0) <= ROUNDING &&
         Math.abs(box.x1 - x1) <= ROUNDING &&
         Math.abs((box.y0 + box.y1) / 2 - middle) <= 1 &&
