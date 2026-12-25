@@ -2199,223 +2199,217 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     <Page title={draft.name} width="full">
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
-          {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
-          <FloatingContainer element={fullScreen.on ? root.current : null}>
-            <div
-              ref={root}
-              className="dash"
-              data-editing={editing ? "" : undefined}
-              data-full-screen={fullScreen.on ? "" : undefined}
-            >
-              <header ref={setHeader} className="dash__header">
-                {editing ? (
-                  <input
-                    className="dash__name dash__name--field"
-                    aria-label={t("Name")}
-                    value={draft.name}
-                    aria-invalid={nameError ? true : undefined}
-                    aria-describedby={nameError ? nameErrorId : undefined}
-                    onFocus={() => {
-                      nameAtFocus.current = draft.name;
-                    }}
-                    // The router scrolls what a page draws to where the page before it had what
-                    // stood there. After a first save that is this field's end, and with no one
-                    // typing in it, the ellipsis there shows nothing of a long name.
-                    onScroll={({ currentTarget: field }) => {
-                      if (field !== document.activeElement) field.scrollLeft = 0;
-                    }}
-                    onKeyDown={(event) => {
-                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
-                      event.preventDefault();
-                      event.stopPropagation();
-                      dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });
-                      event.currentTarget.blur();
-                    }}
-                    onChange={(event) =>
-                      dispatch({ type: "rename", name: event.target.value, merge: "typing" })
-                    }
-                  />
-                ) : (
-                  <h1 className="dash__name">{draft.name}</h1>
-                )}
-                <div className="dash__actions">{actionsBar}</div>
-              </header>
-              {nameError ? (
-                <Notice role="alert" tone="danger">
-                  <span id={nameErrorId}>{nameError}</span>
-                </Notice>
-              ) : null}
-              <PlacingNotices
-                waiting={waiting}
-                onRetry={placing.retry}
-                onTakeBack={placing.takeBack}
-              />
-              {finished ? (
-                <Notice
-                  role="alert"
-                  tone="danger"
-                  action={
-                    finished.id ? (
-                      <ButtonLink
-                        size="compact"
-                        to="/dashboard/$id"
-                        params={{ id: finished.id }}
-                        search={{}}
-                        target="_blank"
-                        rel="noopener"
-                      >
-                        {t("Open saved dashboard")}
-                      </ButtonLink>
-                    ) : null
+          <div
+            ref={root}
+            className="dash"
+            data-editing={editing ? "" : undefined}
+            data-full-screen={fullScreen.on ? "" : undefined}
+          >
+            <header ref={setHeader} className="dash__header">
+              {editing ? (
+                <input
+                  className="dash__name dash__name--field"
+                  aria-label={t("Name")}
+                  value={draft.name}
+                  aria-invalid={nameError ? true : undefined}
+                  aria-describedby={nameError ? nameErrorId : undefined}
+                  onFocus={() => {
+                    nameAtFocus.current = draft.name;
+                  }}
+                  // The router scrolls what a page draws to where the page before it had what
+                  // stood there. After a first save that is this field's end, and with no one
+                  // typing in it, the ellipsis there shows nothing of a long name.
+                  onScroll={({ currentTarget: field }) => {
+                    if (field !== document.activeElement) field.scrollLeft = 0;
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    event.stopPropagation();
+                    dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });
+                    event.currentTarget.blur();
+                  }}
+                  onChange={(event) =>
+                    dispatch({ type: "rename", name: event.target.value, merge: "typing" })
                   }
-                >
-                  {finished.why === "left-behind"
-                    ? t(
-                        "The dashboard was saved, without what you changed since. Copy those changes before leaving this page.",
-                      )
-                    : t(
-                        "This draft was saved already. Copy your changes before leaving this page.",
-                      )}
-                </Notice>
-              ) : null}
-              <RefusedNotice
-                refusals={refusals}
-                draft={draft}
-                onStart={() => setStarting(true)}
-                onEditQuestion={editOwned}
-                onShowTab={selectTab}
-                onShowCard={(card) => {
-                  if (card.tabId) selectTab(card.tabId);
-                  setFocusCard(card.id);
+                />
+              ) : (
+                <h1 className="dash__name">{draft.name}</h1>
+              )}
+              <div className="dash__actions">{actionsBar}</div>
+            </header>
+            {nameError ? (
+              <Notice role="alert" tone="danger">
+                <span id={nameErrorId}>{nameError}</span>
+              </Notice>
+            ) : null}
+            <PlacingNotices
+              waiting={waiting}
+              onRetry={placing.retry}
+              onTakeBack={placing.takeBack}
+            />
+            {finished ? (
+              <Notice
+                role="alert"
+                tone="danger"
+                action={
+                  finished.id ? (
+                    <ButtonLink
+                      size="compact"
+                      to="/dashboard/$id"
+                      params={{ id: finished.id }}
+                      search={{}}
+                      target="_blank"
+                      rel="noopener"
+                    >
+                      {t("Open saved dashboard")}
+                    </ButtonLink>
+                  ) : null
+                }
+              >
+                {finished.why === "left-behind"
+                  ? t(
+                      "The dashboard was saved, without what you changed since. Copy those changes before leaving this page.",
+                    )
+                  : t("This draft was saved already. Copy your changes before leaving this page.")}
+              </Notice>
+            ) : null}
+            <RefusedNotice
+              refusals={refusals}
+              draft={draft}
+              onStart={() => setStarting(true)}
+              onEditQuestion={editOwned}
+              onShowTab={selectTab}
+              onShowCard={(card) => {
+                if (card.tabId) selectTab(card.tabId);
+                setFocusCard(card.id);
+              }}
+            />
+            {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
+              <Notice role="alert" tone="danger">
+                {parameterIssue(invalidFilter)?.message}
+              </Notice>
+            ) : null}
+            {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
+              <Notice role="alert" tone="danger">
+                {t("The default for {name} is not in the list. Choose another value or clear it.", {
+                  name: invalidDefault.name,
+                })}
+              </Notice>
+            ) : null}
+            {history ? (
+              <History
+                target={{ kind: "dashboard", id: dashboard.id }}
+                dirty={editing && dirty}
+                close={() => setHistory(false)}
+                preview={(version, check) =>
+                  version.kind === "dashboard" ? (
+                    <PastDashboard id={dashboard.id} version={version} check={check} />
+                  ) : null
+                }
+                save={async (body, signal) => {
+                  const saved = await call(
+                    dashboardRoutes.restoreVersion,
+                    { params: { id: dashboard.id }, body },
+                    { signal },
+                  );
+                  if (signal.aborted) return;
+                  endPlacing();
+                  clearStashedEdit(keep, dashboard.id);
+                  queryClient.setQueryData(
+                    apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
+                    saved,
+                  );
+                  dispatch({ type: "discard", dashboard: saved });
+                  setEditing(false);
+                  setPanel(null);
+                  setSaveErrors(new Map());
+                  void invalidateContent(queryClient);
                 }}
               />
-              {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
-                <Notice role="alert" tone="danger">
-                  {parameterIssue(invalidFilter)?.message}
-                </Notice>
-              ) : null}
-              {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
-                <Notice role="alert" tone="danger">
-                  {t(
-                    "The default for {name} is not in the list. Choose another value or clear it.",
-                    { name: invalidDefault.name },
-                  )}
-                </Notice>
-              ) : null}
-              {history ? (
-                <History
-                  target={{ kind: "dashboard", id: dashboard.id }}
-                  dirty={editing && dirty}
-                  close={() => setHistory(false)}
-                  preview={(version, check) =>
-                    version.kind === "dashboard" ? (
-                      <PastDashboard id={dashboard.id} version={version} check={check} />
-                    ) : null
-                  }
-                  save={async (body, signal) => {
-                    const saved = await call(
-                      dashboardRoutes.restoreVersion,
-                      { params: { id: dashboard.id }, body },
-                      { signal },
-                    );
-                    if (signal.aborted) return;
-                    endPlacing();
-                    clearStashedEdit(keep, dashboard.id);
-                    queryClient.setQueryData(
-                      apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
-                      saved,
-                    );
-                    dispatch({ type: "discard", dashboard: saved });
-                    setEditing(false);
-                    setPanel(null);
-                    setSaveErrors(new Map());
-                    void invalidateContent(queryClient);
-                  }}
-                />
-              ) : null}
-              {dashboard.archived ? (
-                <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-              ) : null}
-              {!editing && unseen.length > 0 ? (
-                <Notice
-                  role="note"
-                  action={
-                    <Button size="compact" onClick={() => setSharing(true)}>
-                      {t("Share")}
-                    </Button>
-                  }
-                >
-                  {t("People who open it cannot see {count} of its questions.", {
-                    count: unseen.length,
-                  })}
-                </Notice>
-              ) : null}
-              <FilterBar
-                parameters={draft.parameters}
-                timeZone={timeZone}
-                values={values}
-                onChange={setValue}
-                onReset={resetFilters}
-                sourceFor={sourceFor}
-                opened={opened}
-                editing={editing}
-                onEdit={(id) => setPanel({ kind: "filter", id })}
-                onAdd={editing ? addFilter : undefined}
-                errors={saveErrors}
-              />
-              <DashboardTabs
-                tabs={draft.tabs}
-                current={tabId}
-                onSelect={selectTab}
-                editing={editing}
-                dispatch={dispatch}
-                cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
-              />
-              {shared ? (
-                <Notice
-                  tone="danger"
-                  role="alert"
-                  action={
-                    <Button size="compact" onClick={() => runner.retryFailed()}>
-                      {t("Retry")}
-                    </Button>
-                  }
-                >
-                  {errorMessage(shared.error)}
-                </Notice>
-              ) : null}
-              <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
-                {grid}
-              </div>
-              <div className="visually-hidden" role="status" aria-live="polite">
-                {announcement}
-              </div>
+            ) : null}
+            {dashboard.archived ? (
+              <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
+            ) : null}
+            {!editing && unseen.length > 0 ? (
+              <Notice
+                role="note"
+                action={
+                  <Button size="compact" onClick={() => setSharing(true)}>
+                    {t("Share")}
+                  </Button>
+                }
+              >
+                {t("People who open it cannot see {count} of its questions.", {
+                  count: unseen.length,
+                })}
+              </Notice>
+            ) : null}
+            <FilterBar
+              parameters={draft.parameters}
+              timeZone={timeZone}
+              values={values}
+              onChange={setValue}
+              onReset={resetFilters}
+              sourceFor={sourceFor}
+              opened={opened}
+              editing={editing}
+              onEdit={(id) => setPanel({ kind: "filter", id })}
+              onAdd={editing ? addFilter : undefined}
+              errors={saveErrors}
+            />
+            <DashboardTabs
+              tabs={draft.tabs}
+              current={tabId}
+              onSelect={selectTab}
+              editing={editing}
+              dispatch={dispatch}
+              cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
+            />
+            {shared ? (
+              <Notice
+                tone="danger"
+                role="alert"
+                action={
+                  <Button size="compact" onClick={() => runner.retryFailed()}>
+                    {t("Retry")}
+                  </Button>
+                }
+              >
+                {errorMessage(shared.error)}
+              </Notice>
+            ) : null}
+            <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
+              {grid}
             </div>
-            {panelFilter ? (
-              <FilterSettings
-                parameter={panelFilter}
-                timeZone={timeZone}
-                parameters={draft.parameters}
-                saved={savedIds.has(panelFilter.id)}
-                cards={questionCards}
-                targets={targetsByCard(panelFilter)}
-                failures={cardFailures}
-                onRetry={() => cardQuestions.retry()}
-                error={saveErrors.get(panelFilter.id)}
-                source={sourceFor(panelFilter)}
-                dispatch={dispatch}
-                onClose={() => setPanel(null)}
-              />
-            ) : null}
-            {panelCard ? (
-              <VisualizationDrawer
-                card={panelCard}
-                runner={runner}
-                dispatch={dispatch}
-                onClose={() => setPanel(null)}
-              />
-            ) : null}
-          </FloatingContainer>
+            <div className="visually-hidden" role="status" aria-live="polite">
+              {announcement}
+            </div>
+          </div>
+          {panelFilter ? (
+            <FilterSettings
+              parameter={panelFilter}
+              timeZone={timeZone}
+              parameters={draft.parameters}
+              saved={savedIds.has(panelFilter.id)}
+              cards={questionCards}
+              targets={targetsByCard(panelFilter)}
+              failures={cardFailures}
+              onRetry={() => cardQuestions.retry()}
+              error={saveErrors.get(panelFilter.id)}
+              source={sourceFor(panelFilter)}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
+          {panelCard ? (
+            <VisualizationDrawer
+              card={panelCard}
+              runner={runner}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
         </CardOrderContext.Provider>
       </DashboardContext.Provider>
 

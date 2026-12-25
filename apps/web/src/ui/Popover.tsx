@@ -8,6 +8,8 @@ import { useFloatingContainer } from "./floating.tsx";
 
 /** Closes the popover its content is in. */
 const Close = createContext<() => void>(() => undefined);
+/** Whether the popover its content is in is open, which holds the content where it opened. */
+const Opened = createContext(false);
 
 /**
  * Something to read or edit in place, anchored to what opened it: a part of
@@ -31,7 +33,9 @@ export function Popover({
   const [shown, change] = useOpen(open, onOpenChange, defaultOpen);
   return (
     <Primitive.Root {...rest} open={shown} onOpenChange={change}>
-      <Close.Provider value={() => change(false)}>{children}</Close.Provider>
+      <Close.Provider value={() => change(false)}>
+        <Opened.Provider value={shown}>{children}</Opened.Provider>
+      </Close.Provider>
     </Primitive.Root>
   );
 }
@@ -58,7 +62,7 @@ export function PopoverContent({
   align = "start",
   ...rest
 }: PopoverContentProps) {
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(useContext(Opened));
   const content = useEscape(useContext(Close));
   return (
     <Primitive.Portal container={container}>

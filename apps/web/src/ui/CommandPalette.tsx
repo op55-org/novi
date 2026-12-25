@@ -158,7 +158,7 @@ export function CommandPalette({
     group.items.push({ command, index });
   });
 
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   const content = useEscape(() => onOpenChange(false));
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
