@@ -148,6 +148,31 @@ describe("the pages as a drawer on a phone", () => {
     expect(document.activeElement).toBe(element("button"));
   });
 
+  it("opens again with the page's group closed: focus goes to its heading, and the keys work", async () => {
+    // As a browser: what a closed group hides takes no focus, but for its heading.
+    for (const link of document.querySelectorAll<HTMLElement>("details a")) {
+      const focus = link.focus.bind(link);
+      link.focus = () => {
+        if (link.closest("details:not([open])") === null) focus();
+      };
+    }
+    element("button").focus();
+    await set(true);
+    element("details").removeAttribute("open");
+    element("#first").focus();
+    expect(press("Escape")).toBe(true);
+    await settled();
+    expect(document.activeElement).toBe(element("button"));
+
+    await set(true);
+    expect(document.activeElement).toBe(element("#first"));
+    expect(press("Tab", true)).toBe(true);
+    expect(document.activeElement).toBe(element("#last"));
+    expect(press("Escape")).toBe(true);
+    await settled();
+    expect(document.activeElement).toBe(element("button"));
+  });
+
   it("leaves the keys and focus to a search opened over it", async () => {
     await set(true);
     element("#search").focus();

@@ -24,10 +24,17 @@ export function keepDrawer(pages: HTMLElement): () => void {
     [...panel.querySelectorAll<HTMLElement>("summary, a[href]")].filter(
       (stop) => stop.tagName === "SUMMARY" || stop.closest("details:not([open])") === null,
     );
+  /** The page being read, or the heading of its group where someone closed that: a link in it takes no focus. */
+  const here = () => {
+    const link = panel.querySelector<HTMLElement>('a[aria-current="page"]');
+    const closed = link?.closest("details:not([open])");
+    return closed ? closed.querySelector<HTMLElement>("summary") : link;
+  };
   /** Focus is the drawer's to move: not when it has gone to a search opened over it. */
   const holdsFocus = () =>
     document.activeElement === null ||
     document.activeElement === document.body ||
+    document.activeElement === opener() ||
     panel.contains(document.activeElement);
 
   let was = false;
@@ -40,7 +47,7 @@ export function keepDrawer(pages: HTMLElement): () => void {
       panel.setAttribute("role", "dialog");
       panel.setAttribute("aria-modal", "true");
       panel.setAttribute("aria-label", "Pages");
-      (panel.querySelector<HTMLElement>('a[aria-current="page"]') ?? stops()[0])?.focus();
+      (here() ?? stops()[0])?.focus();
     } else {
       for (const name of ["role", "aria-modal", "aria-label"]) panel.removeAttribute(name);
       if (holdsFocus()) opener()?.focus({ preventScroll: true });
