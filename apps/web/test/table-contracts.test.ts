@@ -78,9 +78,9 @@ describe("the metadata fakes", () => {
         "My report 2",
       ]);
       // A name before the longer one it begins, whatever follows; one name twice goes by id.
-      expect(order("report", ["Report !x", 1], ["report", 4], ["Report -x", 2], ["Report", 3])).toEqual(
-        ["Report 3", "report 4", "Report !x 1", "Report -x 2"],
-      );
+      expect(
+        order("report", ["Report !x", 1], ["report", 4], ["Report -x", 2], ["Report", 3]),
+      ).toEqual(["Report 3", "report 4", "Report !x 1", "Report -x 2"]);
       // Only the first 200 characters of a name are read: past them, the id decides.
       const long = "a".repeat(200);
       expect(order("a", [`${long}z`, 1], [`${long}b`, 2]).map((each) => each.at(-1))).toEqual([

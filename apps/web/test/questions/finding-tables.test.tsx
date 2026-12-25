@@ -151,15 +151,20 @@ describe("Browse data", () => {
     ["failed", "Its last sync failed, so new tables may be missing."],
     ["unfinished", "Novi has not read all of this data source's tables."],
     ["incomplete", "Novi has not read all of this data source's tables."],
-  ] as const)("keeps the tables of a source whose sync is %s, and says so", async (status, words) => {
-    synced({ status, lastSyncedAt: YESTERDAY });
-    await screen.findByRole("link", { name: "Events" });
-    const of = within(screen.getByRole("region", { name: "Warehouse" }));
-    expect(of.getByText(words, { exact: false }).textContent).toBe(words);
-    expect(under("Warehouse")).toEqual(["Events", "Orders"]);
-    // The source that was read says nothing.
-    expect(within(screen.getByRole("region", { name: "Sample data" })).queryByText(words)).toBeNull();
-  });
+  ] as const)(
+    "keeps the tables of a source whose sync is %s, and says so",
+    async (status, words) => {
+      synced({ status, lastSyncedAt: YESTERDAY });
+      await screen.findByRole("link", { name: "Events" });
+      const of = within(screen.getByRole("region", { name: "Warehouse" }));
+      expect(of.getByText(words, { exact: false }).textContent).toBe(words);
+      expect(under("Warehouse")).toEqual(["Events", "Orders"]);
+      // The source that was read says nothing.
+      expect(
+        within(screen.getByRole("region", { name: "Sample data" })).queryByText(words),
+      ).toBeNull();
+    },
+  );
 
   it("leads someone who manages data sources from the tables that are left to the repair", async () => {
     synced({ status: "failed", lastSyncedAt: YESTERDAY }, true);
