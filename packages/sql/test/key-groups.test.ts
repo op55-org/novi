@@ -2,7 +2,7 @@ import { call, col, custom, keyMatch, metadataFrom, type Stage } from "@novi/cor
 import { drills, joinCondition, joinSides, outputColumns, resolve, scope } from "@novi/query";
 import { expect } from "vitest";
 import { compile } from "../src/index.ts";
-import { isLacking } from "./engines/descriptor.ts";
+import { isLacking, storedNonFinite } from "./engines/descriptor.ts";
 import { DUCKDB } from "./engines/duckdb.ts";
 import { POSTGRES } from "./engines/postgres.ts";
 import { SQLITE } from "./engines/sqlite.ts";
@@ -457,19 +457,23 @@ forEachEngine(({ engines, it, descriptor: d }) => {
         [call("count", []), [2, 2]],
         [call("avg", [col("id")]), [1.5, 3.5]],
       ] as const) {
-        const grouped: Stage = {
-          breakouts: [{ name: "day", expr: col("day") }],
-          aggregations: [{ name: "n", expr: measure }],
+        const aggregations = [{ name: "n", expr: measure }];
+        const grouped: Stage = { breakouts: [{ name: "day", expr: col("day") }], aggregations };
+        const renamed: Stage = {
+          custom: [{ name: "same", expr: col("day") }],
+          breakouts: [{ name: "day", expr: custom("same") }],
+          aggregations,
         };
-        for (const [before, limited] of [
-          [[], {}],
-          [[passed], {}],
-          [[], { limit: 9 }],
-          [[passed], { limit: 9 }],
+        for (const [before, by, limited] of [
+          [[], grouped, {}],
+          [[passed], grouped, {}],
+          [[passed], renamed, {}],
+          [[], grouped, { limit: 9 }],
+          [[passed], grouped, { limit: 9 }],
         ] as const) {
-          const label = `${engine.name}, ${measure.fn}, ${before.length} steps before, ${JSON.stringify(limited)}`;
+          const label = `${engine.name}, ${measure.fn}, ${before.length} steps before${by === renamed ? ", renamed" : ""}, ${JSON.stringify(limited)}`;
           const resolved = resolve(
-            tableQuery(engine.id, "facts", ...before, { ...grouped, ...limited }, joined),
+            tableQuery(engine.id, "facts", ...before, { ...by, ...limited }, joined),
             metadata,
           );
           // Where grouping can bring two spellings of a day together, a later join is refused.
@@ -494,6 +498,90 @@ forEachEngine(({ engines, it, descriptor: d }) => {
               [null, sizes[1], null],
             ]);
         }
+      }
+    }
+  }, 60_000);
+});
+
+/** A double that is not finite reads as missing, and is grouped with what is. */
+forEachEngine(({ engines, it, descriptor: d }) => {
+  it("keeps one group of missing numbers where a later join reads a double grouped before", async (context) => {
+    const { schema, types } = d;
+    const nonFinite = storedNonFinite(d);
+    if (nonFinite.length === 0) return context.skip("Its tables hold no double that is not finite");
+    const size = info("size", "float", types.double);
+    const joined: Stage = {
+      joins: [
+        {
+          source: { type: "table", schema, table: "sizes" },
+          alias: "s",
+          strategy: "left",
+          on: call("=", [col("size"), col("size", { join: "s" })]),
+        },
+      ],
+      fields: [col("size"), col("n"), col("label", { join: "s" })],
+    };
+    const aggregations = [{ name: "n", expr: call("count", []) }];
+    const passed: Stage = { fields: [col("size")] };
+    const grouped: Stage = { breakouts: [{ name: "size", expr: col("size") }], aggregations };
+    const renamed: Stage = {
+      custom: [{ name: "same", expr: col("size") }],
+      breakouts: [{ name: "size", expr: custom("same") }],
+      aggregations,
+    };
+    for (const engine of engines) {
+      const { keyTypes } = engine.dialect;
+      if (!keyMatch(size, size, keyTypes)) continue;
+      const columns = (label: string) => [info(label, "integer", types.integer), size];
+      const metadata = {
+        ...metadataFrom([
+          { schema, name: "measured", displayName: "Measured", columns: columns("id") },
+          { schema, name: "sizes", displayName: "Sizes", columns: columns("label") },
+        ]),
+        keyTypes,
+      };
+      const make = (table: string, first: string, rows: unknown[][]) =>
+        engine.create(
+          table,
+          [
+            [first, types.integer],
+            ["size", types.double],
+          ],
+          rows as never,
+        );
+      await make("measured", "id", [
+        [1, 1.5],
+        [2, 1.5],
+        [3, null],
+      ]);
+      await make("sizes", "label", [[11, 1.5]]);
+      for (const [index, value] of nonFinite.entries())
+        await engine.raw(
+          `INSERT INTO ${nativeTable(engine, "measured")} VALUES (${index + 4}, ${value})`,
+          [],
+        );
+      for (const stages of [
+        [grouped, joined],
+        [passed, grouped, joined],
+        [passed, renamed, joined],
+      ]) {
+        const resolved = resolve(tableQuery(engine.id, "measured", ...stages), metadata);
+        expect(resolved.diagnostics).toEqual([]);
+        const { request, decoding } = compile(resolved, engine.dialect, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        });
+        const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+        const rows = await run(engine, request, decoding, zones);
+        expect
+          .soft(
+            rows.sort((a, b) => Number(b[0]) - Number(a[0])),
+            `${engine.name}, ${stages.length} steps`,
+          )
+          .toEqual([
+            [1.5, 2, 11],
+            [null, 1 + nonFinite.length, null],
+          ]);
       }
     }
   }, 60_000);
