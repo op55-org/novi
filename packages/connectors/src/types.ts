@@ -89,6 +89,12 @@ import type { SyncedSourceContext } from "./synced/driver.ts";
  *   engine sorts them, and ends only once it has listed every table of its
  *   schemas. A caller that stops early has therefore listed in full each
  *   schema it has moved past, and only those.
+ * - **One table that cannot be read does not end a listing.** The driver
+ *   lists it where it stands with why (`IntrospectedTable.unread`) in place
+ *   of its columns, and goes on. What it cannot read is never listed as a
+ *   table without columns, which says that they are gone, nor left out,
+ *   which says that the table is. `introspect` rejects where the catalog, a
+ *   schema of it, or the way there fails.
  * - **Keys are reported as the engine keeps them.** `primaryKey` marks only
  *   a key the engine enforces as unique; a key it only declares is
  *   `declaredPrimaryKey`, and a sort key that is not unique is neither
@@ -442,6 +448,15 @@ export interface IntrospectedTable {
    * not say. Filters on its first columns read the least.
    */
   sortKey: string[];
+  /**
+   * Why the table could not be read, where the catalog names it and the
+   * engine does not give its columns: the engine's words, bounded and with
+   * the form's secrets taken out as those of an error are
+   * (`databaseDetails`), or the driver's own where it gives none. Only
+   * `schema` and `name` are then read of the rest: a sync keeps the table as
+   * it has it, and goes on.
+   */
+  unread?: string;
 }
 
 /** A parameter of a statement, in the form the dialect bound it (see `ParamKind`). */

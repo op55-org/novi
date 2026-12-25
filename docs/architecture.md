@@ -1525,7 +1525,7 @@ written in, registered with the server as one entry
 | `statementLimitPerServer` | Whether each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them; false where the servers read one database. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
-| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
+| `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. One table it cannot read is listed with why (`unread`), and the listing goes on. |
 | `run(request, options)` | Runs one statement and returns its columns, an async iterator of row batches, what the engine calls the statement, and what it read. |
 | `close()` | Releases the pool. |
 
@@ -1941,8 +1941,17 @@ After a source is added, and on a schedule, Novi:
      when it fails at the same place each time), or when it began more
      than 24 hours ago. What it read stands; the next sync reads every
      table from the start, so a round that ends `ok` has read every table
-     once since it began. The administrator sees "Sync did not finish" and
-     why.
+     once since it began, but those it says it could not. The administrator
+     sees "Sync did not finish" and why.
+   - A table the engine names and cannot give the columns of (an open table
+     format's missing metadata file, say) is listed as not read, with why
+     (`IntrospectedTable.unread`). Everything Novi has of it stays as it
+     was, an administrator's edits included, however many syncs in a row
+     cannot read it; one Novi never had is not added. The sync goes on and
+     ends `ok`; an administrator sees on the data source's page how many
+     tables could not be read, the first ten by name and why, and in the
+     data model each of them marked "Not read". Only a listing that does
+     not name the table marks it inactive.
    - Drivers list each schema's tables together, so once a listing moves
      past a schema, that schema was read in full. Only tables missing from
      a schema read in full are marked inactive; when the listing ends, so

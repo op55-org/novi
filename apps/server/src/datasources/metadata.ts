@@ -81,6 +81,7 @@ function describeSummary(row: TableRow, access: TableAccess, forAdmin: boolean):
     access: { level: access.level, rowsLimited: limited },
     ...(forAdmin && row.uploadedBy ? { canManageUpload: true } : {}),
     ...(forAdmin ? { edited: knownEdits(row.edited, tableEditSchema.options) } : {}),
+    ...(forAdmin && row.found.unread !== undefined ? { unread: true } : {}),
   };
 }
 
@@ -99,7 +100,12 @@ function describeTable(
       ...describe(field),
       ...(summary.access.rowsLimited ? { fingerprint: null } : {}),
     }));
-  return { ...summary, fields, accessKey: checker.tableAccessKey(secrets, row.id, access, fields) };
+  return {
+    ...summary,
+    ...(summary.unread ? { unreadReason: row.found.unread } : {}),
+    fields,
+    accessKey: checker.tableAccessKey(secrets, row.id, access, fields),
+  };
 }
 
 async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<string, FieldRow[]>> {

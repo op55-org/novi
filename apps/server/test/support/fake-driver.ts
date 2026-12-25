@@ -40,6 +40,8 @@ export interface FakeTable {
   foreignKeys?: IntrospectedTable["foreignKeys"];
   partitionKey?: string[];
   sortKey?: string[];
+  /** Why the listing could not read the table: it is listed so, and nothing else of it counts. */
+  unread?: string;
 }
 
 export interface FakeState {
@@ -192,6 +194,7 @@ export function createFakeDriver(state: FakeState, id = "fake"): Driver {
             foreignKeys: table.foreignKeys ?? [],
             partitionKey: table.partitionKey ?? [],
             sortKey: table.sortKey ?? [],
+            ...(table.unread === undefined ? {} : { unread: table.unread }),
           }));
           const size = state.pageSize ?? Math.max(1, Math.ceil(tables.length / 2));
           for (let start = 0, page = 0; start < tables.length; start += size, page++) {
