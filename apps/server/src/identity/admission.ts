@@ -1,6 +1,7 @@
 import {
   type AccountRef,
   ADMIN_GROUP_ID,
+  type Admission,
   type AttributeValue,
   attributeValueSchema,
   EVERYONE_GROUP_ID,
