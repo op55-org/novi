@@ -83,7 +83,7 @@ function start(...args: string[]): { child: ChildProcess; ended: Promise<number 
   writeFileSync(file, script.replace("https://bi.example.com", site));
   const child = spawn("sh", [file, ...args], {
     env: { ...process.env, TMPDIR: temporary() },
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: "pipe",
     // A group of its own, so that a stop reaches what it runs, as Control and C does.
     detached: true,
   });
@@ -147,6 +147,33 @@ describe("the script for a data source's settings", () => {
       expect(readdirSync(temporary())).toEqual([]);
     },
   );
+
+  it("is not stopped while it signs out, and does not wait there for ever", async () => {
+    let begun = () => {};
+    const waiting = new Promise<void>((done) => {
+      begun = done;
+    });
+    holding = async (path) => {
+      if (!path.endsWith("/sign-out")) return;
+      begun();
+      await new Promise((done) => setTimeout(done, 60_000).unref());
+    };
+    const { child, ended } = start("one");
+    let said = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      said += chunk.toString();
+    });
+    await waiting;
+    if (child.pid === undefined) throw new Error("The script did not start.");
+    for (const signal of ["SIGINT", "SIGQUIT", "SIGTERM", "SIGHUP"] as const) {
+      if (child.exitCode === null) process.kill(-child.pid, signal);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    await ended;
+    expect(paths().filter((path) => path.endsWith("/sign-out"))).toHaveLength(1);
+    expect(said).toContain("Not signed out");
+    expect(readdirSync(temporary())).toEqual([]);
+  }, 20_000);
 
   it("refused, says so with its exit and leaves nothing", async () => {
     holding = async (path) => {

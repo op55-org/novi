@@ -180,13 +180,17 @@ api() {
     -H "Origin: $site" -H "X-Novi-Request: 1" -H "Content-Type: application/json" "$@"
 }
 finish() {
+  trap '' HUP INT QUIT PIPE TERM # from here to the end nothing stops it
   if [ -t 0 ]; then stty echo; fi
   [ -n "$work" ] || return 0
-  [ ! -s "$work/session" ] || api -X POST "$site/api/v1/auth/sign-out" >/dev/null 2>&1 || :
+  if [ -s "$work/session" ]; then
+    api --max-time 5 -X POST "$site/api/v1/auth/sign-out" >/dev/null 2>&1 ||
+      echo "Not signed out: Novi did not answer. Choose Sign out everywhere on your account." >&2
+  fi
   rm -rf "$work"
 }
 trap finish EXIT
-trap 'exit 130' HUP INT TERM
+trap 'exit 130' HUP INT QUIT PIPE TERM
 work=$(mktemp -d "${TMPDIR:-/tmp}/novi.XXXXXX")
 : >"$work/session"
 
@@ -225,10 +229,11 @@ to its default.
 
 The password is asked for, not shown, and never written to a file or seen in
 the list of processes. The session is in a folder only you can read, which
-goes when the script ends, also when you stop it. If the machine itself
-stops, or the script is killed with `kill -9`, end the session with
-**Sign out everywhere** on your account, and remove the folder, `novi.` and
-six letters in `$TMPDIR` or `/tmp`.
+goes when the script ends, however you stop it: once it is signing out, it
+finishes, within five seconds. If the machine itself stops, or the script is
+killed with `kill -9`, end the session with **Sign out everywhere** on your
+account, and remove the folder, `novi.` and six letters in `$TMPDIR` or
+`/tmp`.
 
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
@@ -1684,7 +1689,12 @@ nothing more: Novi hears of it only then. So also open their page under
 | [Tokens for agents](#when-a-token-stops) | Go on until they expire, reading what the person may see. | Revoked, for good. |
 | Groups and attributes the provider gave | Stay as they were at their last sign-in, and decide what a session or a token sees. | Kept, and used by nothing. |
 | [Emails on a schedule](#email-and-subscriptions) | Go on. | Stop, and those they made for others pause. |
-| [Public links](#public-links) they published | Stay open. | Close, until another administrator takes them over. |
+| [Public links](#public-links) they published | Stay open. | Close, but not for good: they open again if the person is reactivated as an administrator, or once another chooses **Make it mine**. |
+
+**Reactivating someone brings back more than their sign-in.** Their groups
+count again, and so do the public addresses they published, for whoever kept
+one. To end an address for good, choose **Stop sharing** beside it under
+**Admin → Public links**, whether they come back or not.
 
 Then look at what they knew: a data source's password, or an address of a
 public link, is not theirs alone, and is changed where it was made.
