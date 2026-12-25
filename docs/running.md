@@ -1247,9 +1247,9 @@ same data source labels its statements the same way.
 
 Cancelling a question sends Databricks a cancel request, then asks for the
 statement's state until it has ended ([Stopping queries](#stopping-queries)).
-Where the answer to the request that started a statement was lost, or came
-from a server in between (a plain 503, say), Novi looks for the statement
-in the query history by its comment. That takes one more
+Where the answer to the request that started a statement was lost, or was
+no refusal Databricks documents (a plain 403, say, or any 503), Novi looks
+for the statement in the query history by its comment. That takes one more
 scope, `query-history` with **Read** access; without it the statement runs
 on, its question keeps its place until its own time limit has passed, and
 the log says so.

@@ -31,6 +31,25 @@ const AWAY_CODES = new Set([
   "WORKSPACE_TEMPORARILY_UNAVAILABLE",
 ]);
 
+/**
+ * The codes of a request that was refused, each with the one HTTP status it
+ * has ("Errors", in the API's reference; the last two in the reference of
+ * Databricks' own clients). What the reference says may have been done all
+ * the same is not among them: `INTERNAL_ERROR`, `DEADLINE_EXCEEDED`,
+ * `ABORTED`, and `TEMPORARILY_UNAVAILABLE`, after which what is not safe to
+ * repeat "can apply twice".
+ */
+const REFUSALS: ReadonlyMap<string, number> = new Map([
+  ["INVALID_PARAMETER_VALUE", 400],
+  ["BAD_REQUEST", 400],
+  ["PERMISSION_DENIED", 403],
+  ["NOT_FOUND", 404],
+  ["ENDPOINT_NOT_FOUND", 404],
+  ["RESOURCE_EXHAUSTED", 429],
+  ["RESOURCE_DOES_NOT_EXIST", 404],
+  ["REQUEST_LIMIT_EXCEEDED", 429],
+]);
+
 /** The codes a sign-in refuses with ("The OAuth 2.0 Authorization Framework", section 5.2). */
 const SIGN_IN_CODES = new Set([
   "invalid_request",
@@ -59,11 +78,12 @@ export class RefusedRequest extends Error {
   readonly reading: boolean;
   /**
    * Whether it says that what was asked was not done. Only the API's own
-   * error does (JSON that names its `error_code`), where it is not one of
-   * the API failing; and a 401 from anybody, by what it means: a request
-   * with no credentials that count "has not been applied" (RFC 9110). A
-   * server in between may write anything else after the API took the request
-   * in and its answer was lost, or was not let through.
+   * error does, where its `error_code` is one the reference has for a
+   * refusal, under the status it has there; and a 401 from anybody, by what
+   * it means: a request with no credentials that count "has not been
+   * applied" (RFC 9110). A server in between may write anything else after
+   * the API took the request in and its answer was lost, or was not let
+   * through, and a code nobody knows says nothing either.
    */
   readonly declined: boolean;
   /** The bytes of the whole body, where the message is only its head. */
@@ -72,7 +92,7 @@ export class RefusedRequest extends Error {
     status: number;
     reading?: boolean;
     signingIn?: boolean;
-    /** Whether the API itself wrote it, as its errors are written. */
+    /** Whether `code` is the API's own `error_code`. */
     own?: boolean;
     code?: string | undefined;
     message: string;
@@ -87,8 +107,7 @@ export class RefusedRequest extends Error {
     if (this.signingIn) this.code = SIGN_IN_CODES.has(code) ? code : "";
     else this.code = codeOf(code);
     this.declined =
-      this.status === 401 ||
-      (refusal.own === true && (this.status < 500 || AWAY_CODES.has(this.code)));
+      this.status === 401 || (refusal.own === true && REFUSALS.get(this.code) === this.status);
     this.reading = refusal.reading ?? false;
     this.waitMs = refusal.waitMs ?? null;
     this.bytes = refusal.bytes;

@@ -1427,6 +1427,23 @@ describe("stopping a Databricks statement", () => {
       "a refusal that says two things",
       { status: 400, done: true, body: '{"error_code":"BAD_REQUEST","error_code":"UNKNOWN"}' },
     ],
+    // Nor is a code the reference has not, or has for something else.
+    ...(
+      [
+        ["whose code is empty", 403, ""],
+        ["whose code is a number", 403, 403],
+        ["at a limit, whose code is empty", 429, ""],
+        ["at a limit, whose code is a number", 429, 429],
+        ["whose code nobody knows", 400, "SOMETHING_ELSE"],
+        ["whose code is of another status", 403, "RESOURCE_EXHAUSTED"],
+        ["that aborts it", 409, "ABORTED"],
+        ["of a workspace that is away", 503, "TEMPORARILY_UNAVAILABLE"],
+        ["of a workspace under maintenance", 503, "SERVICE_UNDER_MAINTENANCE"],
+      ] as const
+    ).map(([which, status, code]): [string, Interference] => [
+      `an answer ${which}`,
+      { status, done: true, body: { error_code: code, message: "No." } },
+    ]),
   ];
 
   it.each(losses)("finds one lost to %s by its label", async (_, lost) => {
@@ -1481,10 +1498,10 @@ describe("stopping a Databricks statement", () => {
       // By what the status means, whoever answers.
       [401, undefined],
       [403, "PERMISSION_DENIED"],
+      [400, "INVALID_PARAMETER_VALUE"],
+      [404, "NOT_FOUND"],
+      [404, "ENDPOINT_NOT_FOUND"],
       [404, "RESOURCE_DOES_NOT_EXIST"],
-      [503, "TEMPORARILY_UNAVAILABLE"],
-      [503, "SERVICE_UNDER_MAINTENANCE"],
-      [503, "WORKSPACE_TEMPORARILY_UNAVAILABLE"],
     ] as const) {
       standin.interfere = () => ({ status, body: { error_code: code, message: "No." } });
       expect((await lingering(connection)).outcomes, `${status} ${code}`).toEqual([]);
@@ -1657,8 +1674,9 @@ describe("what a person is told when Databricks refuses", () => {
     const error = await failure(connection.run(sql("SELECT 1"), run));
     expect(error).toMatchObject({ code: expected, message: expect.stringMatching(words) });
     holdsNoSecret(error);
-    // What the service itself refused holds no place; what somebody else did may be running.
-    expect(stops).toHaveLength(code === undefined ? 1 : 0);
+    // What the service itself refused holds no place; what somebody else did, or a service that is
+    // away, may be running.
+    expect(stops).toHaveLength(code === undefined || status === 503 ? 1 : 0);
   });
 
   const failures: [string, NonNullable<Outcome["fails"]>, string, RegExp][] = [
