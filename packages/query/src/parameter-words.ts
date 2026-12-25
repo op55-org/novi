@@ -127,9 +127,10 @@ function instantWords(epochMs: number, timeZone: string, locale: string, offset:
 /**
  * Two ends of a range, written as one in the report's zone: "1 Jan 2026 –
  * 31 Jan 2026", "From 1 Jan 2026". An end is a day or an instant; an
- * instant at midnight is written as a day (the end as the last day the
- * range includes), and any other with its time, and with its offset where
- * the clock shows either end's time twice.
+ * instant that starts a day is written as a day (the end as the last day
+ * the range includes), and any other with its time. A range whose ends are
+ * not both days, and one of whose times the clock shows twice, has both
+ * instants written with their time and offset.
  */
 export function rangeWords(
   from: string | null,
@@ -139,22 +140,22 @@ export function rangeWords(
   t: Translate = english,
 ): string {
   const days = rangeDays({ from, to }, timeZone);
-  /** The instant an end is written as; null for one written as its day, or none. */
-  const timeOf = (text: string | null): number | null => {
-    if (text === null || isDateOnly(text.trim())) return null;
-    const instant = parseTime(text, timeZone);
-    return instant === null || startOf(instant, "day", timeZone) === instant ? null : instant;
-  };
-  const offset = [from, to].map(timeOf).some((at) => at !== null && readsTwice(at, timeZone));
-  const words = (text: string | null, day: string | null): string | null => {
-    if (text === null || day === null) return null;
-    const instant = timeOf(text);
-    return instant === null
+  const instants = [from, to].map((text) =>
+    text === null || isDateOnly(text.trim()) ? null : parseTime(text, timeZone),
+  );
+  const startsDay = (at: number) => startOf(at, "day", timeZone) === at;
+  const offset =
+    instants.some((at) => at !== null && !startsDay(at)) &&
+    instants.some((at) => at !== null && readsTwice(at, timeZone));
+  const words = (at: number | null, day: string | null): string | null => {
+    if (day === null) return null;
+    return at === null || (startsDay(at) && !offset)
       ? dayWords(day, locale)
-      : instantWords(instant, timeZone, locale, offset);
+      : instantWords(at, timeZone, locale, offset);
   };
-  const first = words(from, days.from);
-  const last = words(to, days.to);
+  const [starts = null, ends = null] = instants;
+  const first = words(starts, days.from);
+  const last = words(ends, days.to);
   if (first && last) return t("{from} – {to}", { from: first, to: last });
   if (first) return t("From {day}", { day: first });
   if (last) return t("Until {day}", { day: last });

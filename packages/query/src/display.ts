@@ -112,12 +112,8 @@ function dateTimeWords(reading: Date): string {
   return format.format(reading);
 }
 
-/** An instant on `timeZone`'s clock, with its offset where `offset` says, or its reading comes twice. */
-function instantText(
-  epochMs: number,
-  timeZone: string,
-  offset = readsTwice(epochMs, timeZone),
-): string {
+/** An instant on `timeZone`'s clock, with its offset where `offset` says. */
+function instantText(epochMs: number, timeZone: string, offset: boolean): string {
   const words = dateTimeWords(readingDate(zonedParts(epochMs, timeZone)));
   return offset ? `${words} (${offsetWords(epochMs, timeZone)})` : words;
 }
@@ -132,6 +128,39 @@ function instantText(
  * starts there: "March 2026", "Q1 2026".
  */
 export function formatTimeText(text: string, unit?: TimeUnit, timeZone = "UTC"): string {
+  return timeText(text, unit, timeZone, comesTwice(text, timeZone));
+}
+
+/** Whether a time of a query is one whose reading `timeZone`'s clock shows twice; a day never is. */
+function comesTwice(text: string, timeZone: string): boolean {
+  const epoch = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
+  return epoch !== null && readsTwice(epoch, timeZone);
+}
+
+/**
+ * The two ends of one range in words, each as `formatTimeText` writes it,
+ * and both with their offsets where the clock shows either's reading
+ * twice: "November 1, 2026 at 01:55 (UTC−4)" and "November 1, 2026 at
+ * 02:00 (UTC−5)", an hour and five minutes apart, which one offset alone
+ * does not say.
+ */
+export function timePairText(
+  first: string,
+  last: string,
+  unit?: TimeUnit,
+  timeZone = "UTC",
+): [string, string] {
+  const offset = comesTwice(first, timeZone) || comesTwice(last, timeZone);
+  return [timeText(first, unit, timeZone, offset), timeText(last, unit, timeZone, offset)];
+}
+
+/** `formatTimeText`, with an instant's offset where `offset` says. */
+function timeText(
+  text: string,
+  unit: TimeUnit | undefined,
+  timeZone: string,
+  offset: boolean,
+): string {
   const day = isDateOnly(text.trim());
   // A day is the same day on every clock, one whose midnight a zone skips included.
   const zone = day ? "UTC" : timeZone;
@@ -153,9 +182,9 @@ export function formatTimeText(text: string, unit?: TimeUnit, timeZone = "UTC"):
       // An hour the clock shows twice is one bucket, which holds both.
       return dateTimeWords(date);
     case undefined:
-      return day ? dayFormat.format(date) : instantText(epoch, zone);
+      return day ? dayFormat.format(date) : instantText(epoch, zone, offset);
     default:
-      return instantText(epoch, zone);
+      return instantText(epoch, zone, offset && !day);
   }
 }
 
@@ -173,9 +202,8 @@ const monthWords = (parts: ZonedParts) =>
  * those days, or the whole months or years they make: "is in January
  * 2026", "is in 2026", "is on March 5, 2026", "is from March 5, 2026
  * through March 11, 2026", "is on or after March 5, 2026". Otherwise its
- * ends are that clock's times (`formatTimeText`): "is from March 5, 2026
- * at 09:30 up to March 5, 2026 at 17:00"; both with their offsets where the
- * clock shows either's reading twice, so how far apart they are is said.
+ * ends are that clock's times (`timePairText`): "is from March 5, 2026 at
+ * 09:30 up to March 5, 2026 at 17:00".
  */
 export function timeRangeText(
   from: string | undefined,
@@ -188,15 +216,8 @@ export function timeRangeText(
     return epoch !== null && startOf(epoch, "day", timeZone) === epoch ? epoch : undefined;
   };
   const words = (text: string) => formatTimeText(text, undefined, timeZone);
-  const both = (first: string, last: string) => {
-    const at = (text: string) => (isDateOnly(text.trim()) ? null : parseTime(text, timeZone));
-    const offset = [at(first), at(last)].some((end) => end !== null && readsTwice(end, timeZone));
-    const said = (text: string) => {
-      const end = at(text);
-      return end === null ? words(text) : instantText(end, timeZone, offset);
-    };
-    return `is from ${said(first)} up to ${said(last)}`;
-  };
+  const both = (first: string, last: string) =>
+    `is from ${timePairText(first, last, undefined, timeZone).join(" up to ")}`;
   const start = dayStart(from);
   const end = dayStart(to);
   if (from !== undefined && to !== undefined && start !== undefined && end !== undefined) {
@@ -272,6 +293,29 @@ export function literalText(
   return options.quote ? JSON.stringify(value) : markBlanks(value);
 }
 
+/**
+ * Two constants that are the ends of one range, in words: two times by
+ * `timePairText`; undefined where either is anything else, which is
+ * written by itself.
+ */
+export function pairText(
+  first: ResolvedExpr | undefined,
+  last: ResolvedExpr | undefined,
+  options: TextOptions = {},
+): [string, string] | undefined {
+  const time = (expr: ResolvedExpr | undefined) =>
+    expr?.kind === "literal" &&
+    (expr.as === "date" || expr.as === "datetime") &&
+    typeof expr.value === "string"
+      ? expr.value
+      : undefined;
+  const from = time(first);
+  const to = time(last);
+  return from === undefined || to === undefined
+    ? undefined
+    : timePairText(from, to, options.unit, options.timeZone);
+}
+
 const INFIX = new Set(["+", "-", "*", "/", "and", "or", "=", "!=", "<", "<=", ">", ">="]);
 
 /** The words for an expression: "Sum of Total", "Created at: Month", "Total + Tax". */
@@ -301,6 +345,9 @@ function callText(call: ResolvedCall, options: TextOptions): string {
       ? `(${text})`
       : text;
   });
+  if (call.fn.operator?.values === "two") {
+    args.splice(1, 2, ...(pairText(call.args[1], call.args[2], options) ?? args.slice(1, 3)));
+  }
   // A call missing arguments it needs reads with blanks where they go.
   const { min } = arity(call.fn);
   while (args.length < min) args.push(PLACEHOLDER);

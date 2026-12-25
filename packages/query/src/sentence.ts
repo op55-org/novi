@@ -8,6 +8,7 @@ import {
   humanize,
   literalText,
   PLACEHOLDER,
+  pairText,
   timeRangeText,
 } from "./display.ts";
 import type { Clause, PartRef } from "./edits.ts";
@@ -422,12 +423,12 @@ export function filterText(expr: ResolvedExpr, timeZone = "UTC"): string {
         ? `${column} ${fn.name === "in" ? "is one of" : "is none of"} ${formatNumber(values.length)} values`
         : `${column} ${verb} ${orList(values)}`;
     }
-    case "between":
-      return `${column} ${label} ${value(rest[0])} and ${value(rest[1])}`;
   }
   if (operator.values === "none") return `${column} ${label}`;
   if (operator.values === "two") {
-    return `${column} ${label} ${value(rest[0])} and ${value(rest[1])}`;
+    const [low, high] = rest;
+    const ends = pairText(low, high, { unit, timeZone }) ?? [value(low), value(high)];
+    return `${column} ${label} ${ends.join(" and ")}`;
   }
   return `${column} ${label} ${value(rest[0])}${caseNote}`;
 }
