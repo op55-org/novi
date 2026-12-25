@@ -51,6 +51,8 @@ export class FakeReports {
   rows = new Map<string, Saved>();
   tokens = new Map<string, { id: string; userId: string }>();
   sizes: number[] = [];
+  /** When each person sent by hand, in milliseconds, by the person's id. */
+  byHand = new Map<string, number[]>();
   /** The one copy of what an item holds: the page and the editor read it, and saving is judged by it. */
   item(id: string): Held {
     let held = this.#items.get(id);
@@ -331,6 +333,16 @@ export class FakeReports {
         const reason = this.#pauseReason(row);
         if (reason || row.running)
           return conflict(reason ?? "This subscription is already sending.");
+        const hour = (this.byHand.get(who) ?? []).filter((at) => at > Date.now() - 3_600_000);
+        const max = REPORT_LIMITS.byHandPerHour;
+        if (hour.length >= max)
+          return refuse(
+            429,
+            "rate-limited",
+            `You can send ${max} reports an hour with Send now. Try again in 60 minutes.`,
+            { retryAfterSeconds: 3600 },
+          );
+        this.byHand.set(who, [...hour, Date.now()]);
         this.#start(row, row.revision);
       } else {
         const pause = body.action === "pause";

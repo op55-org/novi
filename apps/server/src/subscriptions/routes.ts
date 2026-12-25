@@ -1,4 +1,4 @@
-import { NoviError, newId, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
+import { isNoviError, NoviError, newId, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
@@ -115,6 +115,31 @@ function limitStops(services: Services, address: string | null) {
     { name: "subscription-stop", max: 60, windowMs: 60_000 },
     addressKey(address),
   );
+}
+
+/**
+ * Counts a sending asked for by hand against the person who asks, or
+ * refuses it. Taken in the transaction that queues the sending, so one
+ * that is refused or undone for any other reason is not counted.
+ */
+async function countByHand(db: Executor, userId: string) {
+  const max = REPORT_LIMITS.byHandPerHour;
+  try {
+    await takeAttempt(
+      { db },
+      { name: "subscription-by-hand", max, windowMs: 60 * 60_000 },
+      userId,
+    );
+  } catch (error) {
+    if (!isNoviError(error) || error.code !== "rate-limited") throw error;
+    const retryAfterSeconds = Number(error.details?.retryAfterSeconds ?? 3600);
+    const minutes = Math.ceil(retryAfterSeconds / 60);
+    throw new NoviError(
+      "rate-limited",
+      `You can send ${max} reports an hour with Send now. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`,
+      { details: { retryAfterSeconds } },
+    );
+  }
 }
 
 /** Signed-in routes decide management independently of the recipient's right to opt out. */
@@ -300,6 +325,7 @@ export function registerSubscriptions(router: Router, services: Services) {
           const reason = await pauseReason(tx, row);
           if (reason || row.jobId)
             throw new NoviError("conflict", reason ?? "This subscription is already sending.");
+          await countByHand(tx, subject.userId);
           await queueSending(services, tx, row, services.clock.now(), subject.userId);
         } else {
           if (action === "stop") {

@@ -13,6 +13,8 @@ export const REPORT_LIMITS = {
   subscriptions: 25,
   cards: 20,
   perMinute: 120,
+  /** Reports one person may send by hand in an hour, across every subscription. */
+  byHandPerHour: 10,
   durationMs: 15 * 60_000,
   lateMs: 6 * 60 * 60_000,
   tableRows: 10,

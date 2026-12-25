@@ -1788,6 +1788,7 @@ zone and their times. Save again.
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
+| 10 reports an hour sent by hand per person | Wait as long as **Send now** says. Schedules go on. |
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |

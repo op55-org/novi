@@ -135,6 +135,17 @@ it("only shows the current name search and next delivery, even after a late answ
   await user.keyboard("{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 });
+it("says when a person who sent ten reports by hand may send again", async () => {
+  const { api, user, row, admin } = example();
+  api.reports.byHand.set(
+    admin.id,
+    Array.from({ length: REPORT_LIMITS.byHandPerHour }, () => Date.now()),
+  );
+  openTab(api, "/account");
+  await user.click(await button("Send now · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/10 reports an hour.*Try again in 60 minutes\./);
+  expect(row.running).toBe(false);
+});
 it("says that a report which is due goes with the saved changes, whatever the schedule becomes", async () => {
   const { api, user, row, id } = example();
   const due = /A report is due now and goes with the saved changes\. Next delivery .*UTC/;

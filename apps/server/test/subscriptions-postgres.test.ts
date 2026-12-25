@@ -1,5 +1,6 @@
 import {
   questionRoutes,
+  REPORT_LIMITS,
   ROOT_COLLECTION_ID,
   subscriptionRoutes as routes,
   settingsRoutes,
@@ -243,6 +244,25 @@ for (const conflicts of [1, 5])
     expect((await c.db.select().from(subscriptions))[0]?.failures).toBe(0);
     expect(await minute()).toBe(before + 2);
   });
+
+test("two servers count what one person sends by hand together", async (w) => {
+  const { a, b, c, admin, spec, id } = w;
+  const { id: other } = await admin.ok(routes.save, { body: { edit: null, spec } });
+  const send = (server: number, subscription: string) =>
+    c.client(server, "admin").call(routes.change, {
+      params: { id: subscription },
+      body: { action: "send", revision: 1 },
+    });
+  for (let n = 1; n < REPORT_LIMITS.byHandPerHour; n++) {
+    expect((await send(n % 2, n % 2 ? id : other)).status).toBe(200);
+    await a.jobs.runDue();
+    await b.jobs.runDue();
+  }
+  // One place is left, and both ask for it.
+  const answers = await Promise.all([send(0, id), send(1, other)]);
+  expect(answers.map((answer) => answer.status).sort()).toEqual([200, 429]);
+  expect(await c.db.select().from(sendings)).toHaveLength(1);
+});
 
 test("a report handed over while a zone is being saved waits for it and goes once", async (w) => {
   const { a, b, c, admin, id } = w;

@@ -6141,6 +6141,10 @@ item and question revisions, grants and policies, and source connection,
 metadata and grant versions together at repeatable read. A retry or
 takeover reads for itself. No database lock spans the relay exchange.
 
+A sending asked for by hand counts against the person who asks, ten in
+an hour, in the transaction that queues it, so one refused for any other
+reason is not counted.
+
 Each preparation of a copy takes its place in the minute before reading.
 Whatever ends it before its handoff is committed gives the place back. A
 preparation can end without settling its reader in two ways: what was
