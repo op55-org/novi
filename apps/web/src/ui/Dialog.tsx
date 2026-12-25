@@ -63,7 +63,7 @@ export function Dialog({
 }: DialogProps) {
   const body = useRef<HTMLDivElement>(null);
   const returnFocus = useReturnFocus(open);
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
     <Primitive.Root
       open={open}
@@ -197,7 +197,7 @@ export function ConfirmDialog({
     }
   };
 
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
     <AlertDialog.Root open={open} onOpenChange={(next) => (next || !busy ? change(next) : null)}>
       <AlertDialog.Portal container={container}>

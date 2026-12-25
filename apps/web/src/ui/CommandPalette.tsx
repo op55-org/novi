@@ -157,7 +157,7 @@ export function CommandPalette({
     group.items.push({ command, index });
   });
 
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange}>
       <Primitive.Portal container={container}>

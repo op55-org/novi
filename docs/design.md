@@ -347,7 +347,10 @@ A question is shown, and edited, as a sentence of parts:
   card by card the column it filters, "Not filtered", or "No matching
   column".
 - **Full screen** shows the dashboard without the app around it, laid out
-  as on its page; its filters, menus, dialogs, and messages open there.
+  as on its page. Everything it opens shows there: its filters, menus,
+  drawers, dialogs, and messages. A browser takes Escape for itself to
+  leave full screen; what was open is then still open in the page, with
+  what was typed in it, and the next Escape closes it.
 - **The header's buttons are whole at every width**, in the page and full
   screen: under a phone's width they stand on a line of their own, and a
   long name is cut short.

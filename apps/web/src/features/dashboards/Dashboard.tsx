@@ -1821,143 +1821,140 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     <Page title={draft.name} width="full">
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
-          {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
-          <FloatingContainer element={fullScreen.on ? root.current : null}>
-            <div
-              ref={root}
-              className="dash"
-              data-editing={editing ? "" : undefined}
-              data-full-screen={fullScreen.on ? "" : undefined}
-            >
-              <header ref={setHeader} className="dash__header">
-                {editing ? (
-                  <input
-                    className="dash__name dash__name--field"
-                    aria-label={t("Name")}
-                    value={draft.name}
-                    maxLength={255}
-                    onChange={(event) =>
-                      dispatch({ type: "rename", name: event.target.value, merge: "typing" })
-                    }
-                  />
-                ) : (
-                  <h1 className="dash__name">{draft.name}</h1>
-                )}
-                <div className="dash__actions">{actionsBar}</div>
-              </header>
-              {history ? (
-                <History
-                  target={{ kind: "dashboard", id: dashboard.id }}
-                  dirty={editing && dirty}
-                  close={() => setHistory(false)}
-                  preview={(version, check) =>
-                    version.kind === "dashboard" ? (
-                      <PastDashboard id={dashboard.id} version={version} check={check} />
-                    ) : null
+          <div
+            ref={root}
+            className="dash"
+            data-editing={editing ? "" : undefined}
+            data-full-screen={fullScreen.on ? "" : undefined}
+          >
+            <header ref={setHeader} className="dash__header">
+              {editing ? (
+                <input
+                  className="dash__name dash__name--field"
+                  aria-label={t("Name")}
+                  value={draft.name}
+                  maxLength={255}
+                  onChange={(event) =>
+                    dispatch({ type: "rename", name: event.target.value, merge: "typing" })
                   }
-                  save={async (body, signal) => {
-                    const saved = await call(
-                      dashboardRoutes.restoreVersion,
-                      { params: { id: dashboard.id }, body },
-                      { signal },
-                    );
-                    if (signal.aborted) return;
-                    clearStashedEdit(keep, dashboard.id);
-                    queryClient.setQueryData(
-                      apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
-                      saved,
-                    );
-                    dispatch({ type: "discard", dashboard: saved });
-                    setEditing(false);
-                    setPanel(null);
-                    setSaveErrors(new Map());
-                    void invalidateContent(queryClient);
-                  }}
                 />
-              ) : null}
-              {dashboard.archived ? (
-                <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
-              ) : null}
-              {!editing && unseen.length > 0 ? (
-                <Notice
-                  role="note"
-                  action={
-                    <Button size="compact" onClick={() => setSharing(true)}>
-                      {t("Share")}
-                    </Button>
-                  }
-                >
-                  {t("People who open it cannot see {count} of its questions.", {
-                    count: unseen.length,
-                  })}
-                </Notice>
-              ) : null}
-              <FilterBar
-                parameters={draft.parameters}
-                timeZone={timeZone}
-                values={values}
-                onChange={setValue}
-                onReset={resetFilters}
-                sourceFor={sourceFor}
-                opened={opened}
-                editing={editing}
-                onEdit={(id) => setPanel({ kind: "filter", id })}
-                onAdd={editing ? addFilter : undefined}
-                errors={saveErrors}
+              ) : (
+                <h1 className="dash__name">{draft.name}</h1>
+              )}
+              <div className="dash__actions">{actionsBar}</div>
+            </header>
+            {history ? (
+              <History
+                target={{ kind: "dashboard", id: dashboard.id }}
+                dirty={editing && dirty}
+                close={() => setHistory(false)}
+                preview={(version, check) =>
+                  version.kind === "dashboard" ? (
+                    <PastDashboard id={dashboard.id} version={version} check={check} />
+                  ) : null
+                }
+                save={async (body, signal) => {
+                  const saved = await call(
+                    dashboardRoutes.restoreVersion,
+                    { params: { id: dashboard.id }, body },
+                    { signal },
+                  );
+                  if (signal.aborted) return;
+                  clearStashedEdit(keep, dashboard.id);
+                  queryClient.setQueryData(
+                    apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
+                    saved,
+                  );
+                  dispatch({ type: "discard", dashboard: saved });
+                  setEditing(false);
+                  setPanel(null);
+                  setSaveErrors(new Map());
+                  void invalidateContent(queryClient);
+                }}
               />
-              <DashboardTabs
-                tabs={draft.tabs}
-                current={tabId}
-                onSelect={selectTab}
-                editing={editing}
-                dispatch={dispatch}
-                cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
-              />
-              {shared ? (
-                <Notice
-                  tone="danger"
-                  role="alert"
-                  action={
-                    <Button size="compact" onClick={() => runner.retryFailed()}>
-                      {t("Retry")}
-                    </Button>
-                  }
-                >
-                  {errorMessage(shared.error)}
-                </Notice>
-              ) : null}
-              <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
-                {grid}
-              </div>
-              <div className="visually-hidden" role="status" aria-live="polite">
-                {announcement}
-              </div>
+            ) : null}
+            {dashboard.archived ? (
+              <Notice role="note">{t("This dashboard is in the trash.")}</Notice>
+            ) : null}
+            {!editing && unseen.length > 0 ? (
+              <Notice
+                role="note"
+                action={
+                  <Button size="compact" onClick={() => setSharing(true)}>
+                    {t("Share")}
+                  </Button>
+                }
+              >
+                {t("People who open it cannot see {count} of its questions.", {
+                  count: unseen.length,
+                })}
+              </Notice>
+            ) : null}
+            <FilterBar
+              parameters={draft.parameters}
+              timeZone={timeZone}
+              values={values}
+              onChange={setValue}
+              onReset={resetFilters}
+              sourceFor={sourceFor}
+              opened={opened}
+              editing={editing}
+              onEdit={(id) => setPanel({ kind: "filter", id })}
+              onAdd={editing ? addFilter : undefined}
+              errors={saveErrors}
+            />
+            <DashboardTabs
+              tabs={draft.tabs}
+              current={tabId}
+              onSelect={selectTab}
+              editing={editing}
+              dispatch={dispatch}
+              cardCount={(id) => draft.cards.filter((card) => card.tabId === id).length}
+            />
+            {shared ? (
+              <Notice
+                tone="danger"
+                role="alert"
+                action={
+                  <Button size="compact" onClick={() => runner.retryFailed()}>
+                    {t("Retry")}
+                  </Button>
+                }
+              >
+                {errorMessage(shared.error)}
+              </Notice>
+            ) : null}
+            <div className="dash__grid" role={draft.tabs.length > 0 ? "tabpanel" : undefined}>
+              {grid}
             </div>
-            {panelFilter ? (
-              <FilterSettings
-                parameter={panelFilter}
-                timeZone={timeZone}
-                parameters={draft.parameters}
-                saved={savedIds.has(panelFilter.id)}
-                cards={questionCards}
-                targets={targetsByCard(panelFilter.type)}
-                failures={cardFailures}
-                onRetry={() => cardQuestions.retry()}
-                error={saveErrors.get(panelFilter.id)}
-                source={sourceFor(panelFilter)}
-                dispatch={dispatch}
-                onClose={() => setPanel(null)}
-              />
-            ) : null}
-            {panelCard ? (
-              <VisualizationDrawer
-                card={panelCard}
-                runner={runner}
-                dispatch={dispatch}
-                onClose={() => setPanel(null)}
-              />
-            ) : null}
-          </FloatingContainer>
+            <div className="visually-hidden" role="status" aria-live="polite">
+              {announcement}
+            </div>
+          </div>
+          {panelFilter ? (
+            <FilterSettings
+              parameter={panelFilter}
+              timeZone={timeZone}
+              parameters={draft.parameters}
+              saved={savedIds.has(panelFilter.id)}
+              cards={questionCards}
+              targets={targetsByCard(panelFilter.type)}
+              failures={cardFailures}
+              onRetry={() => cardQuestions.retry()}
+              error={saveErrors.get(panelFilter.id)}
+              source={sourceFor(panelFilter)}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
+          {panelCard ? (
+            <VisualizationDrawer
+              card={panelCard}
+              runner={runner}
+              dispatch={dispatch}
+              onClose={() => setPanel(null)}
+            />
+          ) : null}
         </CardOrderContext.Provider>
       </DashboardContext.Provider>
 

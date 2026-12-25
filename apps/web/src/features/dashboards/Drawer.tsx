@@ -23,7 +23,7 @@ export function Drawer({
   children: ReactNode;
 }) {
   const returnFocus = useReturnFocus(open);
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(open);
   return (
     <Primitive.Root open={open} onOpenChange={onOpenChange} modal={false}>
       <Primitive.Portal container={container}>

@@ -1,9 +1,12 @@
 import "./floating.css";
 import "./Popover.css";
 import { Popover as Primitive } from "radix-ui";
-import type { ComponentProps } from "react";
+import { type ComponentProps, createContext, useContext, useState } from "react";
 import { cx } from "./cx.ts";
 import { useFloatingContainer } from "./floating.tsx";
+
+/** Whether the popover its content belongs to is open, which holds the content where it opened. */
+const Opened = createContext(false);
 
 /**
  * Something to read or edit in place, anchored to what opened it: a part of
@@ -17,7 +20,27 @@ import { useFloatingContainer } from "./floating.tsx";
  * </Popover>
  * ```
  */
-export const Popover = Primitive.Root;
+export function Popover({
+  open: given,
+  defaultOpen = false,
+  onOpenChange,
+  ...rest
+}: ComponentProps<typeof Primitive.Root>) {
+  const [own, setOwn] = useState(defaultOpen);
+  const open = given ?? own;
+  return (
+    <Opened.Provider value={open}>
+      <Primitive.Root
+        {...rest}
+        open={open}
+        onOpenChange={(next) => {
+          setOwn(next);
+          onOpenChange?.(next);
+        }}
+      />
+    </Opened.Provider>
+  );
+}
 export const PopoverTrigger = Primitive.Trigger;
 /** Positions the popover against an element other than its trigger. */
 export const PopoverAnchor = Primitive.Anchor;
@@ -41,7 +64,7 @@ export function PopoverContent({
   align = "start",
   ...rest
 }: PopoverContentProps) {
-  const container = useFloatingContainer();
+  const container = useFloatingContainer(useContext(Opened));
   return (
     <Primitive.Portal container={container}>
       <Primitive.Content
