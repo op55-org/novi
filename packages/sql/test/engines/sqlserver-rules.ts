@@ -639,7 +639,9 @@ class Expression {
     }
     if (TEXTUAL.has(name)) {
       const text = this.#reader.together(args, name);
-      return text.kind === "text" ? text : DEFAULT;
+      if (text.kind !== "text") return DEFAULT;
+      // Blanks that end a text are not compared, so without them it is the same one.
+      return name === "RTRIM" && first.kind === "text" ? { ...text, of: first.of } : text;
     }
     if (SAME.has(name)) return first;
     switch (name) {

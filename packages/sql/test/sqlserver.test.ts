@@ -387,6 +387,7 @@ describe("SQL Server's rules of types", () => {
         types,
       );
     expect(grouped(`(t0.[name] COLLATE ${EXACT})`, "t0.[name]")).toEqual([]);
+    expect(grouped(`(RTRIM(t0.[name]) COLLATE ${EXACT})`, "t0.[name]")).toEqual([]);
     const under = ["GROUP of text under Greek_CI_AS"];
     expect(grouped(`(t0.[other] COLLATE ${EXACT})`, "t0.[name]")).toEqual(under);
     expect(grouped(`TRIM((t0.[name] COLLATE ${EXACT}))`, "t0.[name]")).toEqual(under);
