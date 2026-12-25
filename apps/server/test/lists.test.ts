@@ -21,6 +21,7 @@ import {
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { questions } from "../src/db/schema.ts";
+import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
 import type { TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -607,12 +608,36 @@ describe("the tables a picker offers, and tables read by name", () => {
     }
   });
 
-  it("refuses words that hold a NUL, as no name can, and says what to do", async () => {
-    for (const route of [searchRoutes.tables, searchRoutes.collections, searchRoutes.search]) {
-      for (const q of ["q\0r", "\0"]) {
-        const refused = await world.admin.fails(route, { query: { q } }, "invalid-request");
-        expect(refused.message).toContain("Take it out and search again");
+  /** Asks every search of names for words that hold a NUL, a source's own list of tables included. */
+  async function refuseNul({ admin, ids }: World): Promise<void> {
+    for (const q of ["q\0r", "\0"]) {
+      const refused = [
+        await admin.fails(
+          metadataRoutes.tableList,
+          { params: { id: ids.source }, query: { q } },
+          "invalid-request",
+        ),
+      ];
+      for (const route of [searchRoutes.tables, searchRoutes.collections, searchRoutes.search]) {
+        refused.push(await admin.fails(route, { query: { q } }, "invalid-request"));
       }
+      for (const { message } of refused) {
+        expect(message).toContain("Take it out and search again");
+      }
+    }
+  }
+
+  it("refuses words that hold a NUL, as no name can, and says what to do", () => refuseNul(world));
+
+  it.skipIf(!hasPostgres)(`refuses them the same ${ON_REAL_SESSIONS}`, async () => {
+    const fresh = await freshDatabase();
+    let real: World | undefined;
+    try {
+      real = await buildWorld({ database: await fresh.open() });
+      await refuseNul(real);
+    } finally {
+      await real?.server.stop();
+      await fresh.drop();
     }
   });
 
