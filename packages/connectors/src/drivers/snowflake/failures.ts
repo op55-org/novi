@@ -231,9 +231,6 @@ export const refusedUnrun = ({ status, code }: Status): boolean =>
 /** The code for a handle Snowflake does not find, or whose statement it cannot stop. */
 const NOT_FOUND = "000709";
 
-/** Whether an answer says that Snowflake knows no such statement: not now, though it may have accepted it. */
-export const saysUnknown = ({ code }: Status): boolean => code === NOT_FOUND;
-
 /**
  * Whether an answer is Snowflake's word that the statement `handle` is
  * over: of that statement, by its handle, and that it failed, was

@@ -12,7 +12,6 @@ import {
   saysCancelled,
   saysHowItEnded,
   saysOver,
-  saysUnknown,
 } from "./failures.ts";
 
 /**
@@ -269,15 +268,15 @@ export class Statement {
   }
 
   /**
-   * Asks Snowflake to stop the statement; true once it says it did. One it
-   * accepted and does not find may start yet: it is asked again to stop that
-   * one, a little less often each time, for as long as the statement may run.
+   * Asks Snowflake to stop the statement; true once it says that nothing of
+   * it runs. Until then it is asked again, a little less often each time, for
+   * as long as the statement may run: one it accepted and does not find may
+   * start yet.
    */
   async #cancel(): Promise<boolean> {
     let wait = FIRST_POLL_MS;
     for (;;) {
-      const over = await this.#cancelOnce();
-      if (over !== "unknown") return over;
+      if (await this.#cancelOnce()) return true;
       if (Date.now() + wait >= this.#deadline) return false;
       await pause(wait, undefined, { ref: false });
       wait = Math.min(LONGEST_POLL_MS, wait * POLL_GROWTH);
@@ -289,7 +288,7 @@ export class Statement {
    * one it does not find, alike, so how the statement stands is asked for
    * after any answer but that it was cancelled.
    */
-  async #cancelOnce(): Promise<boolean | "unknown"> {
+  async #cancelOnce(): Promise<boolean> {
     const signal = AbortSignal.timeout(STOP_MS);
     try {
       const response = await this.#api.send({
@@ -306,8 +305,8 @@ export class Statement {
     return this.#standsOver(signal);
   }
 
-  /** Asks how the statement stands, once: true where Snowflake says it is over, and `unknown` where it does not find it. */
-  async #standsOver(signal: AbortSignal): Promise<boolean | "unknown"> {
+  /** Asks how the statement stands, once: true where Snowflake says it is over. */
+  async #standsOver(signal: AbortSignal): Promise<boolean> {
     let response: http.IncomingMessage;
     try {
       response = await this.#api.send({
@@ -318,8 +317,7 @@ export class Statement {
         running: true,
       });
     } catch (error) {
-      if (!(error instanceof ServerError)) return false;
-      return saysUnknown(error.answer) ? "unknown" : saysOver(error.answer, this.#handle);
+      return error instanceof ServerError && saysOver(error.answer, this.#handle);
     }
     if (response.statusCode !== 200) {
       response.destroy();
