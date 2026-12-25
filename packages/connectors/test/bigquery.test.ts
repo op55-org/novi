@@ -1872,9 +1872,10 @@ describe("stopping a statement", () => {
     const error = Object.assign(new Error("read ECONNREFUSED"), { code: "ECONNREFUSED" });
     const ends = (message: unknown) => {
       const { request } = message as { request: ClientRequest };
-      if (request.method !== "POST" || !request.path.includes("/jobs?")) return;
-      request.once("socket", () => request.destroy(error));
+      if (request.method === "POST" && request.path.includes("/jobs?")) request.destroy(error);
     };
+    // Where some of it arrived all the same, nothing comes of it.
+    service.next(isStart, { close: true }, 10);
     subscribe("http.client.request.start", ends);
     try {
       const stopped = stops();
