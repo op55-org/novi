@@ -380,8 +380,10 @@ sampled yet is sampled after the next sync, if sampling is on.
 - **Sign out everywhere** ends every session they have; they sign in again
   on each device.
 - **Deactivating** someone stops them signing in and ends their sessions.
-  What they made stays: questions, dashboards, collections. They can be
-  reactivated.
+  What they made stays: questions, dashboards, collections. Their public
+  links and subscriptions stop until they are reactivated. Their tokens
+  for agents, and any invitation or password link not used yet, end for
+  good: reactivating them does not bring those back.
 - Nobody can deactivate themselves, and the last administrator who can
   sign in can be neither deactivated nor taken out of Administrators:
   Novi always keeps one. An administrator who has not accepted their
