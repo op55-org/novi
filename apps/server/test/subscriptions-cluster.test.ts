@@ -228,7 +228,9 @@ it.each(CLUSTER_DATABASES)(
       clock.advance(50000);
       const { revision } = await admin.ok(settingsRoutes.get, {});
       await admin.ok(settingsRoutes.update, { body: { revision, reportTimeZone: "Asia/Kolkata" } });
-      const { nextAt } = await c.client(1, "admin").ok(routes.preview, { body: schedule });
+      const { nextAt } = await c
+        .client(1, "admin")
+        .ok(routes.preview, { body: { schedule, edit: id } });
       clock.advance(20000);
       await Promise.all([dueSubscriptions(a), dueSubscriptions(b)]);
       expect(await c.db.select().from(sendings)).toMatchObject([{ dueAt: new Date(nextAt) }]);

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type Dashboard,
   EVERYONE_GROUP_ID,
@@ -16,6 +17,8 @@ type Saved = {
   ownerId: string;
   revision: number;
   paused: boolean;
+  /** The next time promised, in milliseconds. One that has passed is due until a sending starts. */
+  nextAt: number;
   stops: Set<string>;
   /** Whether a sending is in progress; `finish` ends it. */
   running: boolean;
@@ -51,6 +54,9 @@ export class FakeReports {
     }
     return held;
   }
+  #next(schedule: SubscriptionSpec["schedule"]) {
+    return nextOccurrence(schedule, this.zone, Date.now());
+  }
   add(ownerId: string, spec: SubscriptionSpec) {
     const id = newId();
     this.rows.set(id, {
@@ -58,6 +64,7 @@ export class FakeReports {
       spec: structuredClone(spec),
       revision: 1,
       paused: false,
+      nextAt: this.#next(spec.schedule),
       stops: new Set(),
       running: false,
       failures: 0,
@@ -120,11 +127,16 @@ export class FakeReports {
     if (route === "/status")
       return ok({ ready: this.ready, failed: failing.map((r) => r.spec.item) });
     if (route === "/preview") {
-      const schedule = routes.preview.body?.parse(body);
-      if (!schedule) return gone();
+      const asked = routes.preview.body?.parse(body);
+      if (!asked) return gone();
+      const row = asked.edit === null ? null : this.rows.get(asked.edit);
+      if (row === undefined || (row && !manage(row))) return gone();
+      const passed = !!row && row.nextAt <= Date.now();
+      const kept = row && !passed && isDeepStrictEqual(asked.schedule, row.spec.schedule);
       return ok({
         zone: this.zone,
-        nextAt: new Date(nextOccurrence(schedule, this.zone, Date.now())).toISOString(),
+        nextAt: new Date(kept ? row.nextAt : this.#next(asked.schedule)).toISOString(),
+        due: passed && !row.running && !pauseReason(row),
       });
     }
     const values = /^\/api\/v1\/dashboards\/([^/]+)\/parameters\/([^/]+)\/values$/.exec(path);
@@ -266,6 +278,11 @@ export class FakeReports {
         return limited();
       if (!this.ready || spec.channel !== "test") return notReady();
       if (before && edit) {
+        // What is due under the old schedule goes first, as saved now.
+        if (!isDeepStrictEqual(spec.schedule, before.spec.schedule)) {
+          if (before.nextAt <= Date.now() && !pauseReason(before)) before.running = true;
+          before.nextAt = this.#next(spec.schedule);
+        }
         before.spec = spec;
         before.revision++;
         return ok({ id: edit.id });
@@ -300,7 +317,11 @@ export class FakeReports {
           return conflict(reason ?? "This subscription is already sending.");
         row.running = true;
       } else {
-        row.paused = body.action === "pause";
+        const pause = body.action === "pause";
+        // Times passed while it was paused were promised to nobody.
+        if (pause ? row.nextAt <= Date.now() : row.paused)
+          row.nextAt = this.#next(row.spec.schedule);
+        row.paused = pause;
         row.failures = 0;
         row.revision++;
       }

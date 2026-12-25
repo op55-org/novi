@@ -1752,7 +1752,8 @@ once. A day beyond the end of the month falls on its last day.
 Every time promised is sent once or recorded in Activity as not sent. An
 edit that keeps the schedule keeps the time promised, even one that came
 due a moment before: it goes at the next 30-second check, as last saved.
-A new schedule first sends what was already due under the old one. A
+A new schedule first sends what was already due under the old one. The
+editor says when a report is due and goes with the saved changes. A
 pause records a time that was already due as skipped. When the item or
 its owner pauses delivery, Activity names the first time passed over.
 

@@ -474,7 +474,9 @@ test("lists page through authorized summaries and fetch a definition only on edi
   const edit = await admin.ok(routes.definition, { params: { id } });
   expect(edit.spec.people).toContain(reader);
   expect(edit.people.map((p) => p.id)).not.toContain(reader);
-  const next = await admin.ok(routes.preview, { body: spec.schedule });
+  const next = await admin.ok(routes.preview, {
+    body: { schedule: spec.schedule, edit: null },
+  });
   expect(new Date(next.nextAt).getTime()).toBeGreaterThan(server.clock.now().getTime());
 });
 test("names the tab a subscription sends to whoever may open the dashboard", async ({
@@ -753,7 +755,7 @@ for (const [when, from, to, hour, minute, expected] of [
     await zone(from);
     const schedule = { frequency: "daily" as const, hour, minute };
     await save({ people: [owner], schedule });
-    const preview = () => admin.ok(routes.preview, { body: schedule });
+    const preview = () => admin.ok(routes.preview, { body: { schedule, edit: null } });
     const previous = await preview();
     clock.advance(30000);
     await zone(to);

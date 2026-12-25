@@ -61,6 +61,50 @@ test("an edit after the due minute keeps the report that was promised", async (w
   expect(after.next).toBe(tomorrow);
 });
 
+test("the editor is told of a report that is due and goes with what is saved", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  const later = { ...daily, hour: 10 };
+  const foretold = async (schedule: SubscriptionSpec["schedule"], editing: string | null = id) => {
+    const { nextAt, due } = await w.admin.ok(routes.preview, { body: { schedule, edit: editing } });
+    return { nextAt, due };
+  };
+  expect(await foretold(daily)).toEqual({ nextAt: today, due: false });
+  w.clock.advance(65 * SECOND);
+  expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: true });
+  expect(await foretold(later)).toEqual({ nextAt: "2026-03-02T10:01:00.000Z", due: true });
+  // A new subscription to the same thing promised nothing yet.
+  expect(await foretold(daily, null)).toEqual({ nextAt: tomorrow, due: false });
+  await w.viewer.fails(
+    routes.preview,
+    { body: { schedule: daily, edit: id } },
+    "not-found",
+  );
+  await edit(w, id, { people: [w.owner, w.reader] });
+  expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: true });
+  await sweep(w);
+  expect((await state(w)).reports).toHaveLength(2);
+  expect(await foretold(daily)).toEqual({ nextAt: tomorrow, due: false });
+});
+
+test("the editor promises no due report that would not go", async (w) => {
+  const id = await w.save({ people: [w.owner], schedule: daily });
+  const due = async () =>
+    (await w.admin.ok(routes.preview, { body: { schedule: daily, edit: id } })).due;
+  await w.admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+  w.clock.advance(65 * SECOND);
+  // The time is skipped, because a sending is under way.
+  expect(await due()).toBe(false);
+  await w.jobs.runDue();
+  w.clock.advance(24 * 60 * 60 * SECOND);
+  expect(await due()).toBe(true);
+  await w.db.update(questions).set({ archivedAt: w.clock.now() });
+  expect(await due()).toBe(false);
+  await w.db.update(questions).set({ archivedAt: null });
+  // Too late to be of use to anyone.
+  w.clock.advance(6 * 60 * 60 * SECOND);
+  expect(await due()).toBe(false);
+});
+
 test("a new schedule sends what was due under the old one first, as saved last", async (w) => {
   const id = await w.save({ people: [w.owner], schedule: daily });
   w.clock.advance(65 * SECOND);

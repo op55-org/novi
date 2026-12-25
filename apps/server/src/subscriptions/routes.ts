@@ -1,4 +1,4 @@
-import { NoviError, newId, nextOccurrence, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
+import { NoviError, newId, REPORT_LIMITS, subscriptionRoutes } from "@novi/core";
 import { and, eq, gt, ilike, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { deliveryAccess, maySubscribe, nameable } from "../access/subscriptions.ts";
@@ -22,7 +22,14 @@ import {
   validateSpec,
 } from "./items.ts";
 import { listSubscriptions, targetItem } from "./list.ts";
-import { creatingSchedule, queueSending, rescheduled, scheduled, switched } from "./schedule.ts";
+import {
+  creatingSchedule,
+  foreseen,
+  queueSending,
+  rescheduled,
+  scheduled,
+  switched,
+} from "./schedule.ts";
 
 const missing = () =>
   new NoviError("not-found", "This subscription is unavailable. Check your account.");
@@ -129,11 +136,10 @@ export function registerSubscriptions(router: Router, services: Services) {
   });
   router.route(subscriptionRoutes.preview, async ({ subject, body }) => {
     if (!maySubscribe(subject, "list")) throw missing();
-    const zone = (await readInstanceSettings(db)).reportTimeZone;
-    return {
-      zone,
-      nextAt: new Date(nextOccurrence(body, zone, services.clock.now().getTime())).toISOString(),
-    };
+    if (!body.edit) return foreseen(services, db, null, body.schedule);
+    const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, body.edit));
+    if (!row || !maySubscribe(subject, "manage", row)) throw missing();
+    return foreseen(services, db, row, body.schedule);
   });
   router.route(subscriptionRoutes.definition, async ({ subject, params }) => {
     const [row] = await db.select().from(subscriptions).where(eq(subscriptions.id, params.id));

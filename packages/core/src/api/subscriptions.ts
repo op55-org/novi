@@ -143,9 +143,11 @@ export const subscriptionRoutes = {
   preview: defineRoute({
     method: "POST",
     path: "/api/v1/subscriptions/preview",
-    body: scheduleSchema,
-    response: z.strictObject({ nextAt: instantSchema, zone: z.string() }),
-    summary: "Next sending in the installation's time zone.",
+    /** `edit` is the subscription whose schedule is being edited, null for a new one. */
+    body: z.strictObject({ schedule: scheduleSchema, edit: idSchema.nullable() }),
+    /** `due` says that saving now sends a report at once, before the one at `nextAt`. */
+    response: z.strictObject({ nextAt: instantSchema, zone: z.string(), due: z.boolean() }),
+    summary: "What saving a schedule now leads to, in the installation's time zone.",
   }),
   save: defineRoute({
     method: "POST",

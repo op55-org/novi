@@ -157,8 +157,13 @@ function Editor({
     refetchOnMount: "always",
   });
   const preview = useQuery({
-    queryKey: [...apiKey(routes.preview), spec.schedule],
-    queryFn: ({ signal }) => call(routes.preview, { body: spec.schedule }, { signal }),
+    queryKey: [...apiKey(routes.preview), spec.schedule, edit?.id],
+    queryFn: ({ signal }) =>
+      call(
+        routes.preview,
+        { body: { schedule: spec.schedule, edit: edit?.id ?? null } },
+        { signal },
+      ),
     enabled: !!read.data?.channels.length,
     staleTime: 0,
     gcTime: 0,

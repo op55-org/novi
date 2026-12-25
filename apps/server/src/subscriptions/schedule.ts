@@ -88,14 +88,25 @@ function startFrom(settled: Date | null, schedule: Schedule, zone: string, now: 
   return { zone, settledAt, nextAt };
 }
 
+/** Of the times due by `now`, the one that is sent: the latest, unless even that is too late. */
+function latestDue({ nextAt, zone, spec: { schedule } }: Subscription, now: Date) {
+  const cutoff = now.getTime() - REPORT_LIMITS.lateMs;
+  let latest: Date | null = null;
+  for (
+    let at = nextAt.getTime() > cutoff ? nextAt.getTime() : nextOccurrence(schedule, zone, cutoff);
+    at <= now.getTime();
+    at = nextOccurrence(schedule, zone, at)
+  )
+    latest = new Date(at);
+  return latest;
+}
+
 /** Send or record every time due by `now`. The caller holds the row's lock and read `now` under it. */
 async function advance(services: Services, db: Executor, row: Subscription, now: Date) {
   if (row.nextAt > now) return;
-  const zone = row.zone;
-  const schedule = row.spec.schedule;
   await db
     .update(subscriptions)
-    .set(startFrom(row.settledAt, schedule, zone, now))
+    .set(startFrom(row.settledAt, row.spec.schedule, row.zone, now))
     .where(eq(subscriptions.id, row.id));
   const pause = await pauseReason(db, row);
   if (pause) {
@@ -105,21 +116,30 @@ async function advance(services: Services, db: Executor, row: Subscription, now:
     return;
   }
   if (row.jobId) return occurrence(services, db, row, skipped);
-  const cutoff = now.getTime() - REPORT_LIMITS.lateMs;
-  let due = row.nextAt.getTime();
-  if (due <= cutoff) {
+  if (now.getTime() - row.nextAt.getTime() >= REPORT_LIMITS.lateMs)
     await occurrence(services, db, row, missed);
-    due = nextOccurrence(schedule, zone, cutoff);
-    if (due > now.getTime()) return;
-  }
-  // Only the most recent occurrence in the grace period is queued.
-  for (
-    let next = nextOccurrence(schedule, zone, due);
-    next <= now.getTime();
-    next = nextOccurrence(schedule, zone, due)
-  )
-    due = next;
-  await queueSending(services, db, row, new Date(due));
+  const due = latestDue(row, now);
+  if (due) await queueSending(services, db, row, due);
+}
+
+/**
+ * What saving a schedule now leads to: the next time, and whether a report
+ * that is due goes at once with what is saved. The same rules as saving it
+ * (`rescheduled`), decided without changing anything. `row` is the
+ * subscription being edited.
+ */
+export async function foreseen(
+  services: Services,
+  db: Executor,
+  row: Subscription | null,
+  schedule: Schedule,
+) {
+  const zone = (await readInstanceSettings(db)).reportTimeZone;
+  const now = services.clock.now();
+  const kept = row && row.nextAt > now && isDeepStrictEqual(schedule, row.spec.schedule);
+  const { nextAt } = kept ? row : startFrom(row?.settledAt ?? null, schedule, zone, now);
+  const due = !!row && !row.jobId && !!latestDue(row, now) && !(await pauseReason(db, row));
+  return { zone, nextAt: nextAt.toISOString(), due };
 }
 
 /**

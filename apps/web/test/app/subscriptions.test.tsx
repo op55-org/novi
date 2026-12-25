@@ -135,6 +135,28 @@ it("only shows the current name search and next delivery, even after a late answ
   await user.keyboard("{Escape}");
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 });
+it("says that a report which is due goes with the saved changes, whatever the schedule becomes", async () => {
+  const { api, user, row, id } = example();
+  const due = /A report is due now and goes with the saved changes\. Next delivery .*UTC/;
+  row.nextAt = Date.now() - 5000;
+  const tab = openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(due);
+  await user.click(screen.getByRole("combobox", { name: "Repeat" }));
+  await user.click(await screen.findByRole("option", { name: "Hourly" }));
+  await screen.findByText(due);
+  await waitFor(() =>
+    expect(api.callsTo("POST", /preview$/).at(-1)?.body).toMatchObject({
+      schedule: { frequency: "hourly" },
+      edit: id,
+    }),
+  );
+  // Sent meanwhile, it is due no more.
+  row.nextAt = Date.now() + 60_000;
+  await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.preview) });
+  await waitFor(() => expect(screen.queryByText(/due now/)).toBeNull());
+  expect(screen.getByText(/Next delivery .*UTC/)).toBeTruthy();
+});
 it("offers saved dashboard choices using the other draft values when editing", async () => {
   const { api, user, item, row } = example();
   api.reports.item(item.id).parameters = areaAndZone();
