@@ -101,6 +101,11 @@ export const queryColumnSchema = z.object({
     .optional(),
   /** The combining engine groups this loaded column by exact equality. */
   exactGrouping: z.literal(true).optional(),
+  /**
+   * Set on a SQL question's column of `unknown` type whose values were of more
+   * than one kind. Without it, none was there to read a kind from.
+   */
+  mixed: z.literal(true).optional(),
   /** The type as the database names it, where known. */
   databaseType: z.string().optional(),
 });

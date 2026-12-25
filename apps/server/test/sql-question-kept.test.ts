@@ -943,6 +943,95 @@ describe("a column of values of more than one kind", () => {
       expect(refused).toMatch(/Sales.*amount.*more than one kind/);
     }
   });
+
+  /** Does `work` with answers cut after two rows. */
+  const cut = async (work: () => Promise<void>) => {
+    const { limits } = world.server.services.pipeline;
+    const { maxRows } = limits;
+    limits.maxRows = 2;
+    try {
+      await work();
+    } finally {
+      limits.maxRows = maxRows;
+    }
+  };
+
+  it.each([
+    ["text between numbers", "daily", "1, '0008', 2", "0008", "integer"],
+    ["text before numbers", "nightly", "'0007', '0008', 1, 2", "0008", "integer"],
+    ["numbers before text", "weekly", "1, 2, '0007', '0008'", "2", "text"],
+  ])("is shown to a visitor wherever its rows sort: %s", async (_, table, values, shown, moved) => {
+    shop.exec(`CREATE TABLE ${table} (id INTEGER, rank INTEGER, amount)`);
+    for (const [index, value] of values.split(", ").entries())
+      shop.exec(`INSERT INTO ${table} VALUES (${index + 1}, ${index + 1}, ${value})`);
+    /** Sorts the rows whose value the database stores as this first. */
+    const first = (kind: string) =>
+      shop.exec(`UPDATE ${table} SET rank = id + 10 * (typeof(amount) <> '${kind}')`);
+    await cut(async () => {
+      const source = await save(world.native(`SELECT id, amount FROM ${table} ORDER BY rank`));
+      expect((await run(source)).truncated).toBe(true);
+      const report = await save(
+        on(source, { fields: [col("amount")], filters: [call("=", [col("id"), lit(2)])] }),
+      );
+      const before = await outcome(report);
+      expect(String((before as { amount: unknown }[])[0]?.amount)).toBe(shown);
+      expect(await (await visitor(report))()).toEqual(before);
+      // Neither the review nor the next run sees more than the rows moved first, nor forgets.
+      first(moved);
+      const later = await visitor(report);
+      const own = await visitor(source);
+      const text = [{ amount: shown }];
+      expect(await later()).toEqual(text);
+      await run(source);
+      expect((await get(source)).resultColumns[1]).toMatchObject({
+        baseType: "unknown",
+        mixed: true,
+      });
+      expect(await outcome(report)).toEqual(text);
+      expect(await later()).toEqual(text);
+      first(moved === "text" ? "integer" : "text");
+      expect(await (await visitor(report))()).toEqual(text);
+      expect(await outcome(report)).toEqual(text);
+      // The SQL's own answer shows each value as written, whichever rows it holds.
+      for (const row of (await own()) as { amount: unknown }[])
+        expect(row.amount).toBeTypeOf("string");
+      // Nothing is computed from it, whichever rows the answer holds.
+      expect(await outcome(await sum(source))).toMatch(/Sales.*amount.*more than one kind/);
+    });
+  });
+
+  it("is of one kind again once a whole answer or other SQL says so", async () => {
+    shop.exec("CREATE TABLE yearly (amount); INSERT INTO yearly VALUES ('0008'), (1), (2)");
+    const query = world.native("SELECT amount FROM yearly");
+    const source = await save(query);
+    await run(source);
+    const total = await save(on(source, { fields: [col("amount")] }));
+    shop.exec("DELETE FROM yearly WHERE amount = '0008'; INSERT INTO yearly VALUES (3)");
+    await cut(async () => {
+      await run(source);
+      expect((await get(source)).resultColumns[0]).toMatchObject({ mixed: true });
+      const copy = await save(world.native("SELECT amount FROM yearly ORDER BY amount"));
+      await run(copy);
+      expect(await outcome(await sum(copy))).toEqual([{ total: 6 }]);
+    });
+    await run(source);
+    expect((await get(source)).resultColumns[0]).toMatchObject({ baseType: "integer" });
+    expect((await get(source)).resultColumns[0]).not.toHaveProperty("mixed");
+    expect(await outcome(await sum(source))).toEqual([{ total: 6 }]);
+    expect(await outcome(total)).toEqual([{ amount: 1 }, { amount: 2 }, { amount: 3 }]);
+  });
+
+  it("is not what a column that held no value is taken for", async () => {
+    shop.exec("CREATE TABLE unpaid (amount); INSERT INTO unpaid VALUES (NULL), (NULL), (NULL)");
+    const source = await save(world.native("SELECT amount FROM unpaid"));
+    await cut(async () => {
+      await run(source);
+      expect((await get(source)).resultColumns[0]).toMatchObject({ baseType: "unknown" });
+      shop.exec("UPDATE unpaid SET amount = rowid");
+      await run(source);
+      expect(await outcome(await sum(source))).toEqual([{ total: 6 }]);
+    });
+  });
 });
 
 describe("a name that was lost", () => {

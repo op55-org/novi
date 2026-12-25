@@ -1263,9 +1263,12 @@ even unused duplicates can prevent the engine from reading the rows.
   values in SQL first.
 - A smaller look never narrows a kind known of the same output of the
   same SQL. An answer with no value in the column keeps the kind there
-  was. Whole numbers in an answer cut short keep the floating point a
-  fraction gave it before. This holds for a run of the SQL question and
-  for a publication's review alike.
+  was. An answer cut short adds the kinds of its values to those read
+  before, by the collector's rules: which rows come first decides
+  nothing. A column known to hold more than one kind says so (`mixed`),
+  which tells it from one that held no value. A whole answer or another
+  SQL text settles the kind anew. This holds for a run of the SQL
+  question and for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can
