@@ -72,33 +72,33 @@ describe("lexer", () => {
     expect(templateTags("select $1 from t", postgres.syntax).diagnostics).toHaveLength(1);
   });
 
-  // What stands before each `:name` ends a value. Only a language that says so reads a path there
-  // (`placeholders.paths`); the others read it as they read any `:name`. Of those, SQLite alone
-  // binds one: `sqlite` says whether it does here, brackets being a name's quotes there. Nothing
-  // SQLite runs has a value straight before one, and a question holding any is refused.
+  // What stands before each `:name` ends a value. A language that binds one written so (`named`)
+  // reads it here as anywhere, but where it says that it reads a path into the value there
+  // (`paths`), and where the brackets around it are a name's quotes. The others bind none.
   const AFTER_A_VALUE = [
-    { text: "(x):name", sqlite: true },
-    { text: "'x':name", sqlite: true },
-    { text: '"x":name', sqlite: true },
-    { text: "[x]:name", sqlite: true },
-    // An array's slice, a structure, and a choice, in PostgreSQL, DuckDB, and ClickHouse.
-    { text: "x[(1):name]", sqlite: false },
-    { text: "{'x':name}", sqlite: true },
-    { text: "x > 1 ? 'a':name", sqlite: true },
-  ];
+    { text: "(x):name" },
+    { text: "'x':name" },
+    { text: '"x":name' },
+    { text: "[x]:name" },
+    // An array's slice, a structure, and a choice, in the languages that have them.
+    { text: "x[(1):name]", within: "[" },
+    { text: "{'x':name}" },
+    { text: "x > 1 ? 'a':name" },
+  ] as const;
   it.each(
     DESCRIPTORS.flatMap(({ id, languages }) =>
       languages.map((language) => ({ id, syntax: language.syntax })),
     ),
-  )("reads `:name` after a value as $id's own", ({ id, syntax }) => {
-    const placeholders = (text: string) =>
-      lex(`SELECT ${text} FROM t`, syntax).tokens.flatMap((token) =>
+  )("reads `:name` after a value as $id's language declares", ({ syntax }) => {
+    const { named, paths } = syntax.placeholders;
+    const binds = named.includes(":") && paths !== true;
+    for (const { text, ...where } of AFTER_A_VALUE) {
+      const quoted = "within" in where && syntax.identifiers.includes(where.within);
+      const found = lex(`SELECT ${text} FROM t`, syntax).tokens.flatMap((token) =>
         token.kind === "placeholder" && token.text.startsWith(":") ? [token.text] : [],
       );
-    for (const { text, sqlite } of AFTER_A_VALUE) {
-      expect(placeholders(text), text).toEqual(id === "sqlite" && sqlite ? [":name"] : []);
+      expect(found, text).toEqual(binds && !quoted ? [":name"] : []);
     }
-    expect(syntax.placeholders.paths === true).toBe(id === "databricks");
   });
 
   it("reads a variable that ends in digits as a variable, not as the number of a value", () => {

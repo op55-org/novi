@@ -935,7 +935,10 @@ describe("Databricks' SQL, as it declares it", () => {
       "separator",
       " DROP TABLE t",
     ]);
-    expect(texts("SELECT `doc`:owner.name, doc:items[0]::STRING")).toHaveLength(1);
+    expect(databricks.syntax.placeholders).toMatchObject({ named: [":"], paths: true });
+    for (const value of ["`doc`", "doc", "(doc)", "docs[0]", "'{}'", '"{}"']) {
+      expect(texts(`SELECT ${value}:owner.name, ${value}:items[0]::STRING`), value).toHaveLength(1);
+    }
     expect(texts("SELECT /* a /* ; */ ; */ 1")).toHaveLength(1);
     expect(texts("SELECT :mine, ?")).toContain("placeholder");
   });
