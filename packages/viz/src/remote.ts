@@ -1209,7 +1209,8 @@ interface ClickedGrid {
  * A click on a cell of a table that reads on, as a `RowClick`: a record's
  * values as the window that brought it gave them, read now, while the
  * click is heard, so a window or an answer arriving before its menu opens
- * changes nothing of it; a group's row, the values of its groupings. The
+ * changes nothing of it; a group's row, the values of its groupings, and
+ * which of its totals was clicked. The
  * values read are the cell's and, in a summary, its row's groupings', as
  * `clickedValues` names them. A number its double is not (or a whole
  * number past 2^53, which travels as its digits) stands for its digits, as
@@ -1234,7 +1235,9 @@ export function remoteCellClick(
       const field = by[level];
       if (typeof field === "string") values[field] = rawKey(value);
     }
-    return { kind: "row", values };
+    // Its totals are of every row the answer has of the group.
+    const total = columns.find(({ name }) => name === at.column)?.kind === "aggregation";
+    return { kind: "row", values, ...(total ? { column: at.column, every: true } : {}) };
   }
   if (row.kind !== "row") return undefined;
   const summary = columns.some((column) => column.kind === "aggregation");

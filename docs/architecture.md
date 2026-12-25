@@ -4023,9 +4023,11 @@ that totals include them all.
 
 The page keeps the pivot's sort with its axes and measures as it keeps
 a table's view. A heading sorts the groups in the database. A row label
-or a cell in a total column stands for the key down. A shared cell stands
-for both keys. A cell of one record stands for its measure with its
-groupings in a summary. An absent cell or totals row offers no drill.
+stands for the key down. A cell in a total column is a number of every
+record of that key, and a shared cell of every record of both keys: a
+click opens the rows the number counts (Clicks, under [Visualizations](#visualizations)). A cell of one
+record stands for its measure with its groupings in a summary. An absent
+cell or totals row offers no drill.
 The grid can copy a loaded cell. Novi offers no separate pivot export.
 Downloading still gives the question's rows in the question's order.
 
@@ -4417,12 +4419,13 @@ drawn from the answer: the query library's drills of its value (in a
 summary, with its row's groupings), from the row as its window gave it (a
 number carried as digits as its digits), and only where the question
 offers a drill for it (`canDrill`). A group's row offers the drill its
-groupings' values give. A click is read while it is heard
+groupings' values give, and one of its totals the rows that total counts.
+A click is read while it is heard
 (`remoteCellClick` of `packages/viz`), so a window or an answer that
 arrives before its menu opens changes nothing of what the menu is about.
 `apps/server/test/window-clicks.test.ts` follows clicks on a row read far
-on, on a summary's row, and on a group's row through the drill and the
-server to the rows they select.
+on, on a summary's row, and on a group's row and its totals through the
+drill and the server to the rows they select.
 
 **Load**
 

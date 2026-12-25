@@ -89,11 +89,16 @@ export interface ElementClick {
  * time's epoch milliseconds, a label, an exact number's digits), so what
  * arrives later changes nothing of the click. A cell's click names its
  * column; a group's row names none and stands for its groupings.
+ *
+ * A number of several rows (a group's total, a pivot's) names its column
+ * too, which `values` then need not hold: it is of rows holding `values`,
+ * and of all of them where `every` says so.
  */
 export interface RowClick {
   kind: "row";
   values: Readonly<Record<string, string | number | null>>;
   column?: string | undefined;
+  every?: true | undefined;
 }
 
 /** Any click a drawing reports, by the kind of drawing it was on. */
@@ -127,7 +132,7 @@ const isItem = (target: { readonly kind: string } | undefined): target is ItemTa
  * | A Sankey node | Nothing: no grouping says the flows in and out of it |
  * | A table's cell | Its value, after its row's groupings in a summary |
  * | A cell of a row a grid holds (a table that reads on) | The same, from the values the grid held |
- * | A group's row | Its groupings' values |
+ * | A group's row | Its groupings' values, and the number clicked on it |
  * | A tile | The cell it shows, as a table's cell |
  * | A brush across a time axis | The range of the periods it touches |
  * | A pivot's cell | Its row's and column's groupings and its measure; a totals cell, its row's grouping and its measure |
@@ -538,10 +543,26 @@ function rowValues(click: RowClick, context: DrawingContext): ClickedValue[] {
     if (!column || !Object.hasOwn(click.values, name)) return undefined;
     return fromValue(column, click.values[name] ?? null, result.timeZone);
   };
-  if (click.column === undefined) {
-    return result.columns.flatMap((column) => at(column.name) ?? []);
-  }
-  return withGroupings(result, click.column, at);
+  const held = result.columns.flatMap((column) => at(column.name) ?? []);
+  const own = columnNamed(result.columns, click.column);
+  if (click.column === undefined) return held;
+  if (own === undefined) return [];
+  const clicked = at(own.name);
+  const summary = result.columns.some((column) => column.kind === "aggregation");
+  const alone = result.columns.every(
+    (column) => column.kind !== "breakout" || Object.hasOwn(click.values, column.name),
+  );
+  if (clicked !== undefined && (alone || !summary)) return withGroupings(result, own.name, at);
+  // A number of several rows: rows that are no groups are said by what they hold.
+  if (!summary) return held;
+  return [
+    ...held.filter((value) => value.column !== own.name),
+    {
+      ...(clicked !== undefined && "value" in clicked ? clicked : { column: own.name }),
+      of: [],
+      ...(click.every ? { whole: true as const } : {}),
+    },
+  ];
 }
 
 /** A cell's value read by `at`, after its row's groupings where the result is a summary. */

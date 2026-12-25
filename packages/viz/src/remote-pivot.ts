@@ -280,7 +280,8 @@ export function pivotAggregates(
 /**
  * The vendored grid exposes a generated column's target only in its id.
  * Read the raw value from it, never a column position or formatted label.
- * A single record drills by its measure, a shared cell by its groupings.
+ * A single record drills by its measure, a shared cell and a total by
+ * their groupings, as numbers of every record holding them.
  */
 export function remotePivotClick(
   model: RemotePivotModel,
@@ -295,9 +296,15 @@ export function remotePivotClick(
   if (!at.column.startsWith("[")) return { kind: "row", values };
   const id = targetOf(at.column);
   if (!id) return undefined;
-  if (id[0] === "by" || id[0] === "total") return { kind: "row", values };
+  if (id[0] === "by") return { kind: "row", values };
   const across: unknown = id[2];
   const measure: unknown = id.at(-1);
+  if (id[0] === "total")
+    return {
+      kind: "row",
+      values,
+      ...(typeof measure === "string" ? { column: measure, every: true as const } : {}),
+    };
   if (
     id[0] !== "across" ||
     typeof measure !== "string" ||
@@ -309,10 +316,10 @@ export function remotePivotClick(
   const keys = { ...values, [drawing.pivot]: rawKey(across) };
   const single = source.single?.(at.rowIndex, across);
   if (single === undefined) return undefined;
-  if (!single) return { kind: "row", values: keys };
+  if (!single) return { kind: "row", values: keys, column: measure, every: true };
   const value =
     typeof cell.value === "number" ? clickedNumber(cell.value, cell.digits) : cell.value;
-  return { kind: "row", values: { ...keys, [measure]: value }, column: measure };
+  return { kind: "row", values: { ...keys, [measure]: value }, column: measure, every: true };
 }
 
 function targetOf(column: string) {
