@@ -40,11 +40,7 @@ import { sourceOptions } from "../pipeline/combine.ts";
 import { bindValues } from "../pipeline/parameters.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import {
-  graphTable,
-  resolveSources,
-  type SourceGraph,
-} from "../pipeline/sources.ts";
+import { graphTable, resolveSources, type SourceGraph } from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import { publishedFields } from "./fields.ts";
 import { type NativeOutputs, requestOutputs } from "./outputs.ts";

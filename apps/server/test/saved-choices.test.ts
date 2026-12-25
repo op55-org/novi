@@ -17,7 +17,12 @@ import { questions, revisions } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { addOwnedQuestion } from "./support/dashboards.ts";
 import { profiled, profiledOver } from "./support/profiles.ts";
-import { buildSampleWorld, runEvents, runResult, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  runEvents,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
 
 /**

@@ -938,7 +938,9 @@ class Resolver {
           : `This data source cannot compute ${fn.displayName}.`,
       );
     }
-    const taken = isAutomatic(expr) ? this.automaticUnit(expr, args[0], path, scope.stage) : undefined;
+    const taken = isAutomatic(expr)
+      ? this.automaticUnit(expr, args[0], path, scope.stage)
+      : undefined;
     const options = this.options(
       fn,
       taken === undefined ? expr.options : { ...expr.options, unit: taken.unit },
@@ -1040,7 +1042,11 @@ class Resolver {
     }
     const parsed = fn.options.safeParse(given ?? {});
     if (parsed.success) return parsed.data;
-    this.report([...path, "options"], "invalid-option", optionProblem(fn, given ?? {}, parsed.error));
+    this.report(
+      [...path, "options"],
+      "invalid-option",
+      optionProblem(fn, given ?? {}, parsed.error),
+    );
     return given ?? {};
   }
 

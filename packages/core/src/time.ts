@@ -418,7 +418,9 @@ export function clockShifts(timeZone: string): ClockShifts {
   if (timeZone === "UTC") return { ahead: 0, back: 0 };
   let shifts = shiftsByZone.get(timeZone);
   if (shifts === undefined) {
-    const by = changesBetween(RULES_FROM, RULES_TO, timeZone).map((each) => each.after - each.before);
+    const by = changesBetween(RULES_FROM, RULES_TO, timeZone).map(
+      (each) => each.after - each.before,
+    );
     shifts = { ahead: Math.max(0, ...by), back: Math.max(0, ...by.map((each) => -each)) };
     shiftsByZone.set(timeZone, shifts);
   }

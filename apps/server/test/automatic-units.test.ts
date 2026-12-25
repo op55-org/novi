@@ -127,10 +127,7 @@ describe("the unit a run takes", () => {
     const signedUp = col("signup_date");
     const since = (as: "date" | "datetime") => {
       const at = (day: string) => lit(as === "date" ? day : `${day}T12:00:00Z`, as);
-      return [
-        call(">", [signedUp, at("2025-01-01")]),
-        call("<=", [signedUp, at("2025-04-11")]),
-      ];
+      return [call(">", [signedUp, at("2025-01-01")]), call("<=", [signedUp, at("2025-04-11")])];
     };
     const signups = (filters: Expr[]) => ({
       ...overOrders(automatic(signedUp), { filters }),
@@ -223,10 +220,8 @@ describe("the unit a run takes", () => {
       aggregations: [count],
     };
     const byId: Stage = { breakouts: [{ name: "id", expr: col("id") }], aggregations: [count] };
-    const threeYears = () =>
-      profiledOver(world, "visits", "created_at", "2026-01-01", 3 * 365);
-    const largerIds = () =>
-      profiled(world, "visits", "id", { min: 0, max: 4000, complete: true });
+    const threeYears = () => profiledOver(world, "visits", "created_at", "2026-01-01", 3 * 365);
+    const largerIds = () => profiled(world, "visits", "id", { min: 0, max: 4000, complete: true });
 
     it.each<[string, () => StructuredQuery | Promise<StructuredQuery>, () => Promise<Undo>]>([
       ["gives it another unit", () => visits({ ...byUnitAndId }), threeYears],
@@ -458,7 +453,10 @@ describe("an agent", () => {
         data: {
           problems: [],
           sentence: expect.stringContaining("by Created at: Automatic"),
-          columns: [{ name: "at", displayName: "Created at: Week", unit: "week" }, { name: "count" }],
+          columns: [
+            { name: "at", displayName: "Created at: Week", unit: "week" },
+            { name: "count" },
+          ],
         },
       });
       const ran = await client.callTool({ name: "run_query", arguments: { query } });

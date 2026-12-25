@@ -605,9 +605,9 @@ describe("what a click filters", () => {
     // An hour that comes once, the day it is in, and New York's two 01:00 hours end to end.
     expect(taken("2026-04-04T11:15:00Z", "2026-04-04T12:15:00Z", "hour", CHATHAM)).toBe(1);
     expect(taken("2026-04-04T10:15:00Z", "2026-04-05T11:15:00Z", "day", CHATHAM)).toBe(1);
-    expect(
-      taken("2026-11-01T05:00:00Z", "2026-11-01T07:00:00Z", "hour", "America/New_York"),
-    ).toBe(1);
+    expect(taken("2026-11-01T05:00:00Z", "2026-11-01T07:00:00Z", "hour", "America/New_York")).toBe(
+      1,
+    );
     // A brush of times that were put in no buckets is a range as it is.
     expect(taken(...twice, undefined, CHATHAM)).toBe(1);
   });

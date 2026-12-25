@@ -144,11 +144,7 @@ const onCalendar = (at: number | undefined): number | null =>
  * start of a bucket of the column's, holds nothing: it says which bucket,
  * and not how long that is.
  */
-const timeReading = (
-  of: "date" | "datetime",
-  calendar: Calendar,
-  picks: boolean,
-): Reading => ({
+const timeReading = (of: "date" | "datetime", calendar: Calendar, picks: boolean): Reading => ({
   timeZone: calendar.timeZone,
   compare(operator, constant, bucket) {
     let condition: Condition | undefined = timeCondition(operator, constant, of, calendar);
@@ -208,7 +204,10 @@ function heldByFilter(
   if (fn === "and" || fn === "or") {
     const [first, ...rest] = args.map((arg) => heldByFilter(arg, on, reading));
     if (first === undefined) return NOT_HELD;
-    return rest.reduce((a, b) => (fn === "and" ? both(a, b) : either(a, b, reading.timeZone)), first);
+    return rest.reduce(
+      (a, b) => (fn === "and" ? both(a, b) : either(a, b, reading.timeZone)),
+      first,
+    );
   }
   const [subject, ...values] = args;
   const [other] = values;
@@ -414,12 +413,7 @@ export function heldPeriod(
 }
 
 /** What the steps after `stage` hold the column it returns as `name` to. */
-function heldAfter(
-  query: StructuredQuery,
-  stage: number,
-  name: string,
-  reading: Reading,
-): Held {
+function heldAfter(query: StructuredQuery, stage: number, name: string, reading: Reading): Held {
   const column: Expr = { type: "column", name };
   let held = NOT_HELD;
   for (let index = stage + 1; index < query.stages.length; index++) {

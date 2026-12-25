@@ -9,13 +9,7 @@ import type {
   Question,
   ResultColumn,
 } from "@novi/core";
-import {
-  filterTargets,
-  rangeIsBuckets,
-  sameColumnAcross,
-  sameExpr,
-  sameField,
-} from "@novi/query";
+import { filterTargets, rangeIsBuckets, sameColumnAcross, sameExpr, sameField } from "@novi/query";
 import { t } from "../../i18n/index.ts";
 import type { QuestionMetadata } from "../questions/metadata.ts";
 import { numberValue } from "./filters.ts";
