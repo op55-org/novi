@@ -118,7 +118,7 @@ describe("a change of the settings, in the audit trail", () => {
         { setting: "largeTablePeriod", from: { amount: 30, unit: "day" }, to: period },
       ],
     });
-    expect(await admin.ok(settingsRoutes.get, {})).toMatchObject({
+    expect(await admin.ok(settingsRoutes.administer, {})).toMatchObject({
       largeTableRows: null,
       largeTablePeriod: period,
     });
