@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
   type ChartDrawing,
+  clickedValues,
   drawPicture,
   drawsAsPicture,
   drawWith,
@@ -15,8 +16,9 @@ import {
   type StoredSettings,
   seriesColors,
 } from "../src/index.ts";
-import { draw, registry, render, staticContext } from "./helpers.ts";
+import { draw, itemClick, registry, render, staticContext } from "./helpers.ts";
 import { decoded } from "./omissions.ts";
+import { asSegments } from "./spans.ts";
 
 /**
  * Names every plain object answers to by itself, and the one that sets an
@@ -161,6 +163,113 @@ describe("a series with a name every object answers to", () => {
     const colors = seriesColors([...NAMES], "light", {});
     expect(Object.keys(colors).sort()).toEqual([...NAMES].sort());
     for (const color of Object.values(colors)) expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+  });
+});
+
+describe("a group and a value with a name every object answers to", () => {
+  const text = (name: string, displayName: string) =>
+    ({ name, displayName, baseType: "string", kind: "breakout" }) as const;
+  const time = (name: string, displayName: string) =>
+    ({ name, displayName, baseType: "datetime", kind: "breakout" }) as const;
+  const SALES = {
+    name: "sales",
+    displayName: "Sales",
+    baseType: "integer",
+    kind: "aggregation",
+    additive: true,
+  } as const;
+  const [first = "", second = ""] = NAMES;
+  const day = (date: number) => Date.UTC(2026, 0, date);
+  /** What a drawing writes, its tooltips as titles where Herceg gives a mark any. */
+  const written = async (type: string, result: ResultSet, settings: StoredSettings) => {
+    const { drawing, notices } = await draw(type, result, settings);
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    const { options } = drawing;
+    const told = { ...drawing, options: { ...options, marks: options.marks.map(asSegments) } };
+    const texts = [decoded(render(told, result)), ...noticeTexts(notices)].join("\n");
+    expect(texts).not.toMatch(FOUND_ON_OBJECTS);
+    return { drawing, texts, notices: noticeTexts(notices) };
+  };
+  /** What a click on a row of a chart's mark stands for. */
+  const clicked = (drawing: ChartDrawing, result: ResultSet, markId: string, row: number) => {
+    const table = drawing.marks[markId]?.table;
+    if (table === undefined) throw new Error(`no ${markId}`);
+    return clickedValues(itemClick(table, { markId, row, groups: [] }), { result, drawing });
+  };
+
+  it("are a timeline's lanes, its colors, and the names on its bars", async () => {
+    const result = fixtures.makeResult(
+      [
+        text("lane", "Lane"),
+        text("state", "State"),
+        text("task", "Task"),
+        time("start", "Start"),
+        time("end", "End"),
+      ],
+      NAMES.map((name, index) => [
+        name,
+        NAMES[(index + 1) % NAMES.length] ?? "",
+        NAMES[(index + 2) % NAMES.length] ?? "",
+        day(1),
+        day(9),
+      ]),
+    );
+    const settings = { lane: "lane", color: "state", label: "task" };
+    const { drawing, texts } = await written("timeline", result, {
+      ...settings,
+      seriesSettings: under(second, { color: "#7a3fb2" }),
+    });
+    expect(drawing.series.map(({ key }) => key).sort()).toEqual([...NAMES].sort());
+    for (const { key, color } of drawing.series) {
+      expect(color).toMatch(/^#[0-9a-f]{6}$/i);
+      expect(color === "#7a3fb2", key).toBe(key === second);
+    }
+    for (const name of NAMES) expect(texts).toContain(`${name}, Start: `);
+    expect(clicked(drawing, result, "bars", 0)).toContainEqual({ column: "lane", value: first });
+  });
+
+  it("are a before and after's names, and the two values it goes between", async () => {
+    const result = fixtures.makeResult(
+      [text("team", "Team"), text("side", "Side"), SALES],
+      NAMES.flatMap((name, index) => [
+        [name, first, index],
+        [name, second, index * 2],
+      ]),
+    );
+    const { drawing, texts } = await written("change", result, { name: "team", split: "side" });
+    expect(texts).toContain(`Sales: ${first} to ${second}`);
+    for (const [index, name] of NAMES.entries()) {
+      expect(texts).toContain(`${name}, ${first}: ${index}, ${second}: ${index * 2}, Change: `);
+    }
+    expect(clicked(drawing, result, "arrows", 0)[0]).toEqual({ column: "team", value: first });
+  });
+
+  it("are no country, and counted", async () => {
+    const result = fixtures.makeResult(
+      [text("country", "Country"), SALES],
+      [["Spain", 1], ...NAMES.map((name, index) => [name, index])],
+    );
+    const { notices } = await written("countries", result, {});
+    expect(notices).toEqual([
+      `${NAMES.length} rows have a Country that is not on the map and are not shown.`,
+    ]);
+  });
+
+  it("are the groups a calendar's day adds up, each said by a click", async () => {
+    const result = fixtures.makeResult(
+      [time("at", "At"), text("team", "Team"), SALES],
+      NAMES.map((name, index) => [day(3), name, index + 1]),
+    );
+    const { drawing } = await written("calendar", result, { color: "sales" });
+    const [, sales] = clicked(drawing, result, "days", 0);
+    expect(sales).toEqual({
+      column: "sales",
+      of: NAMES.map((value) => [
+        { column: "at", value: day(3) },
+        { column: "team", value },
+      ]),
+      whole: true,
+    });
   });
 });
 
