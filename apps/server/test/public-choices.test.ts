@@ -157,7 +157,9 @@ describe("a public page", () => {
       "",
       () => ({
         ...visits(tens),
-        stages: [{ custom: [{ name: "twice", expr: call("*", [tens, lit(2)]) }], filters: [amounts] }],
+        stages: [
+          { custom: [{ name: "twice", expr: call("*", [tens, lit(2)]) }], filters: [amounts] },
+        ],
       }),
     ],
     [
@@ -237,17 +239,16 @@ describe("a public page", () => {
     const byRequired =
       "Give the bins of “Visits by amount” a width, or make the filter “Amount” required, before you share it.";
 
-    it.each<[string, object, StructuredQuery | undefined, string]>([
-      ["that starts with no range", {}, undefined, byRequired],
-      ["that a visitor may clear", { default: [0, 59] }, undefined, byRequired],
+    it.each<[string, object, string]>([
+      ["that starts with no range", {}, byRequired],
+      ["that a visitor may clear", { default: [0, 59] }, byRequired],
       [
         "that gives one end",
         { operator: "greater-than", required: true, default: 0 },
-        undefined,
         "Give the bins of “Visits by amount” a width, or filter them to a range, before you share it.",
       ],
-    ])("leaves out a card sized by a filter %s, and says what to do", async (_, parameter, query, repair) => {
-      const { target } = await board(parameter, query);
+    ])("leaves out a card sized by a filter %s, and says what to do", async (_, parameter, repair) => {
+      const { target } = await board(parameter);
       const { omitted, repairs } = await world.clients.admin.ok(manage.preview, { body: target });
       expect({ omitted, repairs }).toEqual({ omitted: ["Visits by amount"], repairs: [repair] });
     });
