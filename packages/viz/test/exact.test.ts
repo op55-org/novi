@@ -227,6 +227,17 @@ describe("numbers carried as their digits", () => {
     }
   });
 
+  it("are written digit for digit where their double is written as another number", async () => {
+    // 2^60 is a double, whose shortest decimal is 1152921504606847000.
+    const result = makeResult([TEAM, BIG_COLUMN], [["A", digits(2n ** 60n)]]);
+    for (const type of ["table", "bar", "number"]) {
+      const { drawing } = await draw(type, result);
+      const written = render(drawing, result);
+      expect(written, type).toContain("1,152,921,504,606,846,976");
+      expect(written, type).not.toContain("1,152,921,504,606,847,000");
+    }
+  });
+
   it("sort by their values in a table, however many digits they have", async () => {
     const result = makeResult(
       [TEAM, exact("amount", "Amount", { baseType: "decimal" }), exact("count", "Count")],

@@ -19,7 +19,10 @@ import type { FieldRule, ValueMapping } from "herceg/fields";
 export interface ExactColumn {
   /** Each row's double; NaN where the row has no number. */
   values: Float64Array;
-  /** The digits each double stands for, canonical ("-12.5"), where the double is not them. */
+  /**
+   * The digits each double stands for, canonical ("-12.5"), where the double
+   * is not them, or is written otherwise (2^60 reads "1152921504606847000").
+   */
   digits: ReadonlyMap<number, string>;
 }
 
@@ -73,9 +76,19 @@ export function above(value: number): number {
   return bits[0] ?? value;
 }
 
-/** A double's digits, canonical: its shortest decimal, written out without an exponent. */
+/** A double's digits, canonical: a whole number's own, else its shortest decimal. */
 function digitsOfDouble(value: number): string | undefined {
-  if (Number.isInteger(value)) return canonicalDigits(BigInt(value).toString());
+  return Number.isInteger(value)
+    ? canonicalDigits(BigInt(value).toString())
+    : shortestDigits(value);
+}
+
+/**
+ * The digits a finite double is written by, canonical: its shortest decimal,
+ * without an exponent. A whole number past 2^53 may be written as another
+ * that shares its double (2^60 as "1152921504606847000").
+ */
+function shortestDigits(value: number): string | undefined {
   const text = String(value);
   if (!text.includes("e")) return canonicalDigits(text);
   const [mantissa = "", exponent = "0"] = text.split("e");
@@ -143,7 +156,7 @@ export function exactColumn(data: ColumnData | undefined, rowCount: number): Exa
     if (value <= last) value = above(last);
     last = value;
     at.set(text, value);
-    if (digitsOfDouble(value) !== text) digits.set(value, text);
+    if (digitsOfDouble(value) !== text || shortestDigits(value) !== text) digits.set(value, text);
   }
   const values = Float64Array.from(texts, (text) =>
     text === undefined ? Number.NaN : (at.get(text) ?? Number.NaN),
