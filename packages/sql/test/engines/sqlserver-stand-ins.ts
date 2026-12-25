@@ -1,4 +1,5 @@
 import type { ParamKind, SqlParam } from "../../src/index.ts";
+import { isWord, type Node, parse, split } from "./tsql.ts";
 
 /**
  * Stand-ins that let the SQL Server dialect's statements run on PostgreSQL
@@ -28,10 +29,12 @@ import type { ParamKind, SqlParam } from "../../src/index.ts";
  * | `ROUND` of a `float` | functions/round-transact-sql |
  * | `AVG`, a total and a count; a product or a quotient below 2.23E-308, as zero | functions/avg-transact-sql, data-types/float-and-real-transact-sql |
  *
- * What the stand-ins cannot show, and only a server can: which collation a
- * comparison is made under, and that it leaves out trailing blanks; the
- * precision and scale of a decimal result; a `CASE` or a subquery nested
- * too deeply; three-hundredths of a second; what its planner does.
+ * What the stand-ins cannot show, and only a server can: that a comparison
+ * leaves out trailing blanks; a `CASE` or a subquery nested too deeply;
+ * three-hundredths of a second; what its planner does. The collation of a
+ * comparison, and the digits of a decimal result, they do not show either:
+ * each statement is held to Microsoft's rules of them before it is run
+ * (`sqlserver-rules.ts`).
  */
 
 /** The functions `onPostgres` names. */
@@ -260,40 +263,6 @@ export function pgType(type: string): string {
   }
 }
 
-/** A word, a string, a name, a sign, or what a pair of parentheses holds. */
-type Node =
-  | { kind: "word" | "string" | "name" | "other" | "param"; text: string }
-  | { kind: "group"; nodes: Node[] };
-
-function parse(text: string): Node[] {
-  const token =
-    /--[^\n]*|\/\*[\s\S]*?\*\/|(N?'(?:[^']|'')*')|(\[(?:[^\]]|\]\])*\])|("(?:[^"]|"")*")|(@p\d+)|([A-Za-z_][\w$]*)|(\d+(?:\.\d*)?(?:[eE][-+]?\d+)?|\.\d+)|(<=|>=|<>|!=)|([()])|(\s+)|([\s\S])/gy;
-  const root: Node[] = [];
-  const stack: Node[][] = [root];
-  for (let match = token.exec(text); match !== null; match = token.exec(text)) {
-    const top = stack[stack.length - 1] as Node[];
-    const [all, string, bracket, quoted, param, word, , , paren, space] = match;
-    if (all.startsWith("--") || all.startsWith("/*")) continue;
-    if (string !== undefined) top.push({ kind: "string", text: string });
-    else if (bracket !== undefined) {
-      const name = bracket.slice(1, -1).replaceAll("]]", "]").replaceAll('"', '""');
-      top.push({ kind: "name", text: `"${name}"` });
-    } else if (quoted !== undefined) top.push({ kind: "name", text: quoted });
-    else if (param !== undefined) top.push({ kind: "param", text: param });
-    else if (word !== undefined) top.push({ kind: "word", text: word });
-    else if (paren === "(") {
-      const group: Node = { kind: "group", nodes: [] };
-      top.push(group);
-      stack.push(group.nodes);
-    } else if (paren === ")") stack.pop();
-    else top.push({ kind: "other", text: space !== undefined ? " " : all });
-  }
-  return root;
-}
-
-const isWord = (node: Node | undefined, ...words: string[]): boolean =>
-  node?.kind === "word" && words.includes(node.text.toUpperCase());
-
 /** Functions whose first argument is a word naming a part of a date. */
 const PARTED: Record<string, string> = {
   DATEADD: "tsql_dateadd",
@@ -319,16 +288,6 @@ const TRIED: Record<string, string> = {
   uniqueidentifier: "tsql_try_uuid",
   int: "tsql_try_int",
 };
-
-/** `nodes` cut at each comma of their own. */
-function split(nodes: readonly Node[]): Node[][] {
-  const parts: Node[][] = [[]];
-  for (const node of nodes) {
-    if (node.kind === "other" && node.text === ",") parts.push([]);
-    else (parts[parts.length - 1] as Node[]).push(node);
-  }
-  return parts;
-}
 
 /** A pattern of `LIKE` as a regular expression, as `tsql_pattern` writes one. */
 function regex(pattern: string): string {
@@ -381,6 +340,9 @@ function cast(group: readonly Node[], values: Bound, tried: boolean): string {
   const written = write(value, values).trim();
   if (tried) return `${TRIED[type]}(${written})`;
   if (written.toUpperCase() === "NULL") return `CAST(NULL AS ${pgType(type)})`;
+  // Text by way of its bytes, which leave its collation behind: PostgreSQL's are of UTF-8.
+  if (type.startsWith("varbinary")) return `convert_to(${written}, 'UTF8')`;
+  if (written.startsWith("convert_to(")) return `convert_from(${written}, 'UTF8')`;
   if (type === "int") return `CAST(tsql_whole(${written}) AS integer)`;
   if (type === "bigint") return `tsql_whole(${written})`;
   if (/^(decimal|numeric)/.test(type)) return `CAST(tsql_digits(${written}) AS ${pgType(type)})`;

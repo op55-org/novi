@@ -17,8 +17,10 @@ import { resolve } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { type CompileOptions, compile, raw, render, sql, sqlserver } from "../src/index.ts";
 import { SQLSERVER } from "./engines/sqlserver.ts";
+import { brokenRules } from "./engines/sqlserver-rules.ts";
 import { type Engine, forEachEngine, run } from "./engines.ts";
 import { relations, tableQuery } from "./fixtures.ts";
+import { mulberry32, pick } from "./random.ts";
 
 /**
  * What must hold in SQL Server's statements themselves, beyond what the
@@ -145,7 +147,7 @@ describe("SQL Server's statements", () => {
   it("compare one value of text with the column as stored, and then by its characters", () => {
     const { where } = whereOf("orders", call("=", [col("status"), lit("paid")]));
     expect(where).toContain(
-      "(t0.[status] = (CAST((@p1 COLLATE Latin1_General_100_BIN2) AS nvarchar(255)) COLLATE SQL_Latin1_General_CP1_CI_AS) AND ",
+      "(t0.[status] = CAST((@p1 COLLATE SQL_Latin1_General_CP1_CI_AS) AS nvarchar(255)) AND ",
     );
     expect(where).toContain(
       "(t0.[status] COLLATE Latin1_General_100_BIN2) = (@p1 COLLATE Latin1_General_100_BIN2)",
@@ -156,6 +158,56 @@ describe("SQL Server's statements", () => {
     const { where, params } = whereOf("orders", call("contains", [col("status"), lit("5%_[x]!")]));
     expect(where).toContain("LIKE (@p3 COLLATE Latin1_General_100_BIN2) ESCAPE '!'");
     expect(params.at(-1)).toBe("%5!%!_![x]!!%");
+  });
+
+  /** The `WHERE` of a filter on a column stored as `type`, and what it binds. */
+  const filtered = (type: string, filter: (column: Expr) => Expr) => {
+    const table = relationOf("t", [["x", type]]);
+    const stage: Stage = { filters: [filter(col("x"))], aggregations: COUNT };
+    return compiledOn(table, stage);
+  };
+
+  it.each([
+    // A code page of its own, Unicode in a `varchar`, and Unicode.
+    ["varchar(20) collate Cyrillic_General_CI_AS", "Привет"],
+    ["varchar(20) collate Latin1_General_100_CI_AS_SC_UTF8", "東京"],
+    ["nvarchar(20) collate Japanese_CI_AS", "東京"],
+    ["char(4) collate Greek_CI_AS", "αβ"],
+  ])("cut a value to a column of %s in that column's own code page", (type, value) => {
+    const { text, params } = filtered(type, (x) => call("=", [x, lit(value)]));
+    const [own, collation] = type.split(" collate ");
+    expect(text).toContain(`(t0.[x] = CAST((@p1 COLLATE ${collation}) AS ${own}) AND `);
+    expect(text).toContain(" = (@p1 COLLATE Latin1_General_100_BIN2))");
+    expect(params).toEqual([value]);
+  });
+
+  it.each([
+    ["xml", "CAST(t0.[x] AS nvarchar(max))"],
+    ["ntext collate Greek_CI_AS", "CAST(t0.[x] AS nvarchar(max))"],
+    ["text collate Greek_CI_AS", "CAST(CAST(t0.[x] AS varchar(max)) AS nvarchar(max))"],
+  ])("read %s, which SQL Server compares with nothing, as Unicode text", (type, read) => {
+    const exact = `(${read} COLLATE Latin1_General_100_BIN2)`;
+    const equal = filtered(type, (x) => call("=", [x, lit("<a/>")]));
+    expect(equal.text).toContain(`(${exact} = (@p1 COLLATE Latin1_General_100_BIN2))`);
+    const grouped = compiledOn(relationOf("t", [["x", type]]), {
+      breakouts: [{ name: "x", expr: col("x") }],
+      aggregations: COUNT,
+    });
+    expect(grouped.text).toContain(`${exact} AS `);
+    expect(grouped.text).not.toMatch(/GROUP BY t0/);
+  });
+
+  it("refuse text longer than LIKE looks for, before it is sent", () => {
+    const looking = (fn: string, text: string) => () =>
+      filtered("nvarchar(max)", (x) => call(fn, [x, lit(text)]));
+    expect(looking("contains", "a".repeat(3_998))().params.at(-1)).toHaveLength(4_000);
+    // Each sign LIKE reads as its own is written as two characters.
+    for (const text of ["a".repeat(3_999), "%".repeat(2_000), `${"[".repeat(1_999)}a`]) {
+      expect(looking("contains", text)).toThrow(
+        /at most 3,998 characters.*Look for a shorter part/s,
+      );
+    }
+    expect(looking("starts-with", "%".repeat(2_000))).toThrow(/at most 3,998/);
   });
 
   it("limit at the head of a select, and skip rows at its end", () => {
@@ -278,6 +330,154 @@ describe("SQL Server's statements", () => {
       const error = Object.assign(new Error("Login failed for user 'x'."), { number });
       expect({ number, code: sqlserver.mapError(error).code }).toEqual({ number, code });
     }
+  });
+});
+
+describe("SQL Server's rules of types", () => {
+  const types = (_table: string, column: string) =>
+    ({
+      name: "nvarchar(20) collate Greek_CI_AS",
+      other: "nvarchar(20) collate Latin1_General_CI_AS",
+      wide: "decimal(38, 10)",
+      price: "money",
+    })[column];
+  const EXACT = "Latin1_General_100_BIN2";
+
+  // What the checker the stand-in's statements pass is for: each is a statement SQL Server
+  // refuses, or answers with other rows or digits than were asked for.
+  it.each([
+    [`(t0.[name] COLLATE ${EXACT}) COLLATE Greek_CI_AS`, /COLLATE Greek_CI_AS on what is in/],
+    [`LOWER((t0.[name] COLLATE ${EXACT})) COLLATE ${EXACT}`, /on what is in/],
+    [`(t0.[name] COLLATE ${EXACT}) + (t0.[other] COLLATE Greek_CI_AS)`, /joins/],
+    ["CASE WHEN t0.[name] = N'a' THEN 1 END", /takes other texts for equal/],
+    ["CASE WHEN t0.[name] LIKE N'a%' THEN 1 END", /LIKE of text under Greek_CI_AS/],
+    ["MIN(t0.[name])", /MIN of text under/],
+    [
+      `CASE WHEN t0.[name] = CAST((N'a' COLLATE ${EXACT}) AS varchar(20)) AND 1 = 1 THEN 1 END`,
+      /takes other texts for equal/,
+    ],
+    ["t0.[wide] * t0.[wide]", /keeps 6 of 20 places/],
+    ["SUM(t0.[wide]) + CAST(1 AS decimal(38, 0))", /keeps 0 of 10 places/],
+    ["COALESCE(t0.[wide], CAST(1 AS decimal(30, 0)))", /keeps 8 of 10 places/],
+    ["t0.[price] * 2", /of money/],
+    ["COALESCE(FLOOR(t0.[wide]), t0.[wide])", /what FLOOR gives/],
+  ])("are broken by %s", (expression, why) => {
+    const broken = brokenRules(`SELECT ${expression} AS c0 FROM [s].[t] AS t0`, [], [], types);
+    expect(broken.join("\n")).toMatch(why);
+  });
+
+  it.each([
+    `(t0.[name] COLLATE ${EXACT}) + N'a'`,
+    `CASE WHEN t0.[name] = N'a' AND (t0.[name] COLLATE ${EXACT}) = N'a' THEN 1 END`,
+    `LEN((CAST(CAST((t0.[name] COLLATE ${EXACT}) AS varbinary(max)) AS nvarchar(max)) COLLATE Greek_CI_AS))`,
+    // A carry past 38 digits is an error, and no place is lost.
+    "SUM(t0.[wide]) + SUM(t0.[wide])",
+    "CAST(t0.[price] AS decimal(19, 4)) * CAST(2 AS decimal(1, 0))",
+  ])("are kept by %s", (expression) => {
+    expect(brokenRules(`SELECT ${expression} AS c0 FROM [s].[t] AS t0`, [], [], types)).toEqual([]);
+  });
+
+  /** Formulas over columns of every width of number, and of every type of text, some of each. */
+  const COLUMNS: [string, string][] = [
+    ["tinyint", "int", "bigint", "money", "smallmoney", "decimal(4,1)", "decimal(9,9)"],
+    ["decimal(12,2)", "decimal(18,6)", "decimal(20,10)", "decimal(30,3)", "decimal(37,28)"],
+    ["decimal(38,0)", "decimal(38,6)", "decimal(38,10)", "decimal(38,38)"],
+  ]
+    .flat()
+    .map((type, index): [string, string] => [`d${index}`, type])
+    .concat(
+      [
+        "nvarchar(50) collate Greek_CI_AS",
+        "varchar(max) collate Latin1_General_CI_AS",
+        "char(5) collate Cyrillic_General_CI_AS",
+        "ntext collate Greek_CI_AS",
+        "xml",
+        "uniqueidentifier",
+      ].map((type, index): [string, string] => [`s${index}`, type]),
+    );
+
+  it("are kept by every formula of numbers and text the dialect writes", () => {
+    const random = mulberry32(20261225);
+    const named = (first: string) => COLUMNS.filter(([name]) => name.startsWith(first));
+    const one = <T>(choices: readonly T[]): T => pick(random, choices);
+    const number = (depth: number): Expr =>
+      depth === 0
+        ? random() < 0.8
+          ? col(one(named("d"))[0])
+          : one([lit(3), lit(2.5), lit("0.123456789012345678", "number"), lit(null)])
+        : one([
+            () => call(one(["*", "+", "-"]), [number(depth - 1), number(depth - 1)]),
+            () => call(one(["-", "abs", "floor", "ceil"]), [number(depth - 1)]),
+            () => call("round", [number(depth - 1), lit(one([0, 2, 4]))]),
+            () => call("coalesce", [number(depth - 1), number(depth - 1)]),
+            () => call("case", [condition(), number(depth - 1), number(depth - 1)]),
+            () => call("length", [text(depth - 1)]),
+          ])();
+    const text = (depth: number): Expr =>
+      depth === 0
+        ? random() < 0.8
+          ? col(one(named("s"))[0])
+          : lit(one(["", "it's 5%_[x]", "東京"]))
+        : one([
+            () => call(one(["lower", "upper", "trim"]), [text(depth - 1)]),
+            () => call("concat", [text(depth - 1), one([text, number])(depth - 1)]),
+            () => call("substring", [text(depth - 1), lit(2), lit(3)]),
+            () => call("replace", [text(depth - 1), lit("a"), text(0)]),
+            () => call("to-text", [one([text, number, () => condition()])(depth - 1)]),
+            () => call("coalesce", [text(depth - 1), lit("none")]),
+            () => call("case", [condition(), text(depth - 1), text(depth - 1)]),
+          ])();
+    const condition = (): Expr =>
+      one([
+        () => call(one(["=", "!=", "<", ">="]), [number(0), number(0)]),
+        () => call(one(["=", "!=", "<", ">="]), [text(1), text(0)]),
+        () => call(one(["contains", "starts-with", "ends-with"]), [text(1), text(0)]),
+        () => call("in", [text(0), lit("a"), lit("東京")]),
+        () => call("is-empty", [text(1)]),
+      ])();
+    const table = relationOf("t", COLUMNS);
+    let kept = 0;
+    const broken: unknown[] = [];
+    for (let n = 0; n < 1_500; n++) {
+      const value = one([number, text])(1 + Math.floor(random() * 3));
+      const stage: Stage = one([
+        (): Stage => ({ custom: [{ name: "v", expr: value }], fields: [] }),
+        (): Stage => ({ filters: [condition()], breakouts: [{ name: "v", expr: value }] }),
+        (): Stage => ({
+          aggregations: [
+            { name: "total", expr: call("sum", [number(one([0, 1]))]) },
+            { name: "most", expr: call("max", [value]) },
+            { name: "both", expr: call("+", [call("sum", [number(0)]), call("sum", [number(0)])]) },
+          ],
+        }),
+      ])();
+      let request: ReturnType<typeof compiledOn>;
+      try {
+        request = compiledOn(table, stage);
+      } catch (error) {
+        // A sum or a product whose places SQL Server would cut is refused.
+        expect(error).toBeInstanceOf(NoviError);
+        continue;
+      }
+      kept++;
+      const why = brokenRules(
+        request.text,
+        request.params,
+        request.kinds,
+        (_, column) => COLUMNS.find(([name]) => name === column)?.[1],
+      );
+      if (why.length > 0) broken.push({ why, stage, text: request.text.slice(0, 2_000) });
+    }
+    expect(broken.slice(0, 3)).toEqual([]);
+    expect(kept).toBeGreaterThan(800);
+  });
+
+  it("have smallmoney computed in the digits it holds, so a product keeps all eight places", () => {
+    const { text } = compiledOn(relationOf("t", [["fee", "smallmoney"]]), {
+      custom: [{ name: "v", expr: call("*", [col("fee"), col("fee")]) }],
+      fields: [],
+    });
+    expect(text).toContain("(CAST(t0.[fee] AS decimal(10, 4)) * CAST(t0.[fee] AS decimal(10, 4)))");
   });
 });
 

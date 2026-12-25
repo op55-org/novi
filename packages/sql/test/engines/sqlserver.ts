@@ -11,6 +11,7 @@ import {
   int,
 } from "./descriptor.ts";
 import { PARSERS, postgresPlan } from "./postgres.ts";
+import { brokenRules, Unread } from "./sqlserver-rules.ts";
 import { onPostgres, STAND_INS } from "./sqlserver-stand-ins.ts";
 
 /** A name quoted as T-SQL quotes one. */
@@ -46,13 +47,36 @@ function numbered(error: unknown): unknown {
     : Object.assign(new Error(String((error as Error).message), { cause: error }), { number });
 }
 
-/** SQL Server on PGlite: the stand-ins created, and each statement rewritten as PostgreSQL's. */
+/** The types a table was made with, by its name: PostgreSQL's catalog names its own. */
+const declared = new Map<string, [string, string][]>();
+
+/** Refuses a select SQL Server would refuse, or answer otherwise, for its types (`sqlserver-rules.ts`). */
+function checkRules(text: string, values: readonly SqlParam[], kinds?: readonly ParamKind[]): void {
+  if (!/^\s*SELECT\b/i.test(text)) return;
+  let broken: string[];
+  try {
+    broken = brokenRules(
+      text,
+      values,
+      kinds,
+      (table, column) => declared.get(table)?.find(([name]) => name === column)?.[1],
+    );
+  } catch (error) {
+    // A person's own SQL may hold what these rules do not read.
+    if (error instanceof Unread) return;
+    throw error;
+  }
+  if (broken.length > 0) throw new Error(`SQL Server's rules of types: ${broken.join("; ")}`);
+}
+
+/** SQL Server on PGlite: the stand-ins created, and each statement held to its rules and rewritten as PostgreSQL's. */
 async function standIn(): Promise<Session> {
   const db = new PGlite();
   await db.exec("SET TIME ZONE 'UTC'");
   await db.exec(STAND_INS);
   return {
     async query(text, values, kinds) {
+      checkRules(text, values, kinds);
       const statement = onPostgres(text, values, kinds);
       const result = await db
         .query<unknown[]>(statement.text, statement.values as unknown[], {
@@ -154,9 +178,6 @@ async function server(address: string): Promise<Session> {
 
 const ADDRESS = process.env.NOVI_TEST_SQLSERVER_URL;
 const LIVE = ADDRESS !== undefined && ADDRESS !== "";
-
-/** The types a table was made with, by its name: PostgreSQL's catalog names its own. */
-const declared = new Map<string, [string, string][]>();
 
 /**
  * SQL Server, in a schema of this process's own that is dropped when it

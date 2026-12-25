@@ -105,13 +105,27 @@ const SETTINGS = {
 // Text
 // ---------------------------------------------------------------------------
 
-/** The collation text is compared by: its UTF-16 code units, whatever a column's or the database's own is. */
+/**
+ * The collation text is compared by: its UTF-16 code units, whatever a
+ * column's or the database's own is.
+ *
+ * SQL Server takes no `COLLATE` on what one was already written for, so it
+ * is written once, where text comes from: a stored column (`textRead`), a
+ * bound value (`textConstant`), and what is not text written as text
+ * (`asText`). Each function of text then gives its own in the collation of
+ * the text it is given, and writes none.
+ */
 const EXACT = "Latin1_General_100_BIN2";
 /** A collation that counts a character outside the first plane as one, for lengths and positions. */
 const COUNTING = "Latin1_General_100_CS_AS_SC";
 
+/** `text`, which no `COLLATE` was written for, in `collation`. */
 const collate = (text: Sql, collation: string = EXACT): Sql =>
   sql`(${text} COLLATE ${raw(collation)})`;
+
+/** Text a `COLLATE` was written for as text in none, by way of its bytes, which have none. */
+const withoutCollation = (text: Sql): Sql =>
+  sql`CAST(CAST(${text} AS varbinary(max)) AS nvarchar(max))`;
 
 /** A text constant of Novi's own. Without its `N`, SQL Server would read it in the database's code page. */
 const unicode = (text: string): Sql => raw(`N'${text.replaceAll("'", "''")}'`);
@@ -128,9 +142,7 @@ const joined = (parts: readonly Sql[]): Sql => {
 
 /** Characters replaced one for one by a table of Novi's, whatever the engine's own case tables say. */
 const translate = (text: Sql, table: CharTable): Sql =>
-  collate(
-    sql`TRANSLATE(${text}, ${tableParam(table.from, "text")}, ${tableParam(table.to, "text")})`,
-  );
+  sql`TRANSLATE(${text}, ${tableParam(table.from, "text")}, ${tableParam(table.to, "text")})`;
 
 let folded: ReadonlyMap<string, string> | undefined;
 /** Text folded here by the table `translate` folds by there. */
@@ -146,6 +158,14 @@ function foldHere(text: string): string {
 
 /** Characters a `LIKE` pattern would read as its own: `[` opens a set in T-SQL. */
 const SPECIAL = ["!", "%", "_", "["] as const;
+/** The most characters of a pattern `LIKE` takes: 8,000 bytes. */
+const LONGEST_PATTERN = 4_000;
+
+const patternTooLong = (): NoviError =>
+  new NoviError(
+    "invalid-query",
+    "SQL Server looks for at most 3,998 characters inside text, and counts each %, _, [, and ! twice. Look for a shorter part of it.",
+  );
 
 /**
  * Whether `text` holds `needle` where asked, by its characters: `LIKE`
@@ -165,10 +185,9 @@ function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive:
   if (typeof constant === "string") {
     const own = caseSensitive ? constant : foldHere(constant);
     const escaped = own.replace(/[!%_[]/g, (char) => `!${char}`);
-    pattern = param(
-      `${where === "starts" ? "" : "%"}${escaped}${where === "ends" ? "" : "%"}`,
-      "text",
-    );
+    const whole = `${where === "starts" ? "" : "%"}${escaped}${where === "ends" ? "" : "%"}`;
+    if (whole.length > LONGEST_PATTERN) throw patternTooLong();
+    pattern = collate(param(whole, "text"));
   } else {
     let escaped = long(caseSensitive ? needle.sql : translate(needle.sql, foldTable()));
     for (const char of SPECIAL) {
@@ -176,15 +195,29 @@ function textMatch(text: Sql, needle: Compiled, where: TextMatch, caseSensitive:
     }
     pattern = joined(around(escaped));
   }
-  const side = caseSensitive ? collate(text) : translate(text, foldTable());
-  return sql`(${side} LIKE ${collate(pattern)} ESCAPE '!')`;
+  const side = caseSensitive ? text : translate(text, foldTable());
+  return sql`(${side} LIKE ${pattern} ESCAPE '!')`;
 }
 
 /** Digits as `LIKE` reads them: `D(2)` is two. */
 const D = (count: number): string => "[0-9]".repeat(count);
 
 /** A character type as the driver names it: whether it holds Unicode, is padded, how long, and its collation. */
-const TEXT_TYPE = /^(?:(n?)(var)?char(?:\((max|\d+)\))?|(n?)text)(?:\s+collate\s+(\w+))?$/i;
+const TEXT_TYPE = /^(n?)(var)?char(?:\((max|\d+)\))?(?:\s+collate\s+(\w+))?$/i;
+
+/** The types of text that take part in no comparison, and what each is read as. */
+const READ_AS: Readonly<Record<string, (column: Sql) => Sql>> = {
+  text: (column) => sql`CAST(CAST(${column} AS varchar(max)) AS nvarchar(max))`,
+  ntext: (column) => sql`CAST(${column} AS nvarchar(max))`,
+  xml: (column) => sql`CAST(${column} AS nvarchar(max))`,
+};
+
+/** Whether a type holds text, as the driver names it. */
+const holdsText = (type: string): boolean =>
+  TEXT_TYPE.test(type) || Object.hasOwn(READ_AS, nameOfType(type));
+
+/** A type's name alone: `nvarchar`, of `nvarchar(50) collate Latin1_General_CI_AS`. */
+const nameOfType = (type: string): string => type.toLowerCase().replace(/[\s(].*$/s, "");
 
 /**
  * A column of characters read by its characters (`EXACT`), as Unicode, and
@@ -193,40 +226,39 @@ const TEXT_TYPE = /^(?:(n?)(var)?char(?:\((max|\d+)\))?|(n?)text)(?:\s+collate\s
  * value as the column's own type and collation, so an index on the column
  * serves it: a character the column's code page lacks, or one past its
  * length, is cut there, and the comparison of the text beside it decides.
+ * The value is given the column's collation before it is cut to its type:
+ * the code page it is cut to is that collation's.
  */
-function textRead(column: Sql, databaseType: string): StoredRead | undefined {
-  const found = TEXT_TYPE.exec(databaseType.trim());
-  if (found === null) return undefined;
-  const [, national, varying, length, nationalText, collation] = found;
-  const large = /^n?text\b/i.test(databaseType.trim());
-  const isUnicode = national !== "" && national !== undefined;
-  const size = length === undefined ? undefined : length.toLowerCase();
+function textRead(column: Sql, databaseType: string): StoredRead {
+  const type = databaseType.trim();
+  const readAs = READ_AS[nameOfType(type)];
+  if (readAs !== undefined) return { sql: collate(readAs(column)), column };
+  const found = TEXT_TYPE.exec(type);
+  // Text of a type the server named otherwise (an alias) is compared by its characters all the same.
+  if (found === null) return { sql: collate(column), column };
+  const [, national = "", varying = "", length, collation] = found;
+  const size = length?.toLowerCase();
   const wide =
     size === undefined || size === "max" || Number(size) > 4_000
       ? "nvarchar(max)"
       : `nvarchar(${size})`;
-  let text: Sql;
-  if (large) {
-    // `text` and `ntext` take part in no comparison: as the types that replaced them.
-    text =
-      nationalText === ""
-        ? sql`CAST(CAST(${column} AS varchar(max)) AS nvarchar(max))`
-        : sql`CAST(${column} AS nvarchar(max))`;
-  } else text = isUnicode ? column : sql`CAST(${column} AS ${raw(wide)})`;
-  if (!large && varying === undefined && /char/i.test(databaseType)) text = sql`RTRIM(${text})`;
+  let text = national === "" ? sql`CAST(${column} AS ${raw(wide)})` : column;
+  if (varying === "") text = sql`RTRIM(${text})`;
   const read = collate(text);
-  if (large || collation === undefined || size === undefined) return { sql: read, column };
-  const own = raw(`${national}${varying ?? ""}char(${size})`);
-  const stored = (constant: Compiled): Sql =>
-    sql`(CAST(${constant.sql} AS ${own}) COLLATE ${raw(collation)})`;
+  if (collation === undefined || size === undefined) return { sql: read, column };
+  const own = raw(`${national}${varying}char(${size})`);
   return {
     sql: read,
     column,
-    key: /_BIN2$/i.test(collation) ? databaseType.trim().toLowerCase() : undefined,
-    compare: (operator, constant) =>
-      operator === "="
-        ? sql`(${column} = ${stored(constant)} AND ${read} = ${constant.sql})`
-        : sql`(${read} ${raw(operator)} ${constant.sql})`,
+    key: /_BIN2$/i.test(collation) ? type.toLowerCase() : undefined,
+    compare: (operator, constant) => {
+      const value = constant.literal?.value;
+      if (operator !== "=" || typeof value !== "string") {
+        return sql`(${read} ${raw(operator)} ${constant.sql})`;
+      }
+      const stored = sql`CAST(${collate(param(value, "text"), collation)} AS ${own})`;
+      return sql`(${column} = ${stored} AND ${read} = ${constant.sql})`;
+    },
   };
 }
 
@@ -416,24 +448,26 @@ const round: FunctionWriter = (context) => {
   return { sql: rounded, type };
 };
 
-/** A value as text, as the other engines write it. */
+/** A value as text in the collation `EXACT`, as the other engines write it. */
 function asText(value: Compiled): Sql {
   switch (value.type) {
     case "string":
       return value.sql;
     case "boolean":
-      return sql`(CASE WHEN ${value.sql} = 1 THEN N'true' WHEN ${value.sql} = 0 THEN N'false' END)`;
+      return collate(
+        sql`CASE WHEN ${value.sql} = 1 THEN N'true' WHEN ${value.sql} = 0 THEN N'false' END`,
+      );
     case "float": {
       const x = asDouble(value);
-      const shown = trimmedZeros(sql`CAST(${fifteenDigits(x)} AS varchar(60))`);
+      const shown = trimmedZeros(collate(sql`CAST(${fifteenDigits(x)} AS varchar(60))`));
       return sql`(CASE WHEN ${x} = 0 THEN N'0' WHEN ${ordinary(x)} THEN CAST(${shown} AS nvarchar(60)) ELSE CONVERT(nvarchar(60), ${x}, 2) END)`;
     }
     case "date":
-      return sql`CONVERT(nvarchar(10), ${value.sql}, 23)`;
+      return collate(sql`CONVERT(nvarchar(10), ${value.sql}, 23)`);
     case "datetime":
-      return sql`CONVERT(nvarchar(30), ${value.sql}, 121)`;
+      return collate(sql`CONVERT(nvarchar(30), ${value.sql}, 121)`);
     default:
-      return sql`CAST(${value.sql} AS nvarchar(60))`;
+      return collate(sql`CAST(${value.sql} AS nvarchar(60))`);
   }
 }
 
@@ -550,35 +584,31 @@ const own: Record<string, FunctionWriter> = {
 
   lower: (context) => ({ sql: translate(first(context).sql, lowerTable()), type: "string" }),
   upper: (context) => ({ sql: translate(first(context).sql, upperTable()), type: "string" }),
-  trim: (context) => ({ sql: collate(sql`TRIM(${first(context).sql})`), type: "string" }),
+  trim: (context) => ({ sql: sql`TRIM(${first(context).sql})`, type: "string" }),
   length: (context) => ({
     // LEN leaves out trailing blanks, which are made another character first.
-    sql: sql`LEN(${collate(sql`REPLACE(${collate(first(context).sql)}, N' ', N'.')`, COUNTING)})`,
+    sql: sql`LEN(${collate(withoutCollation(sql`REPLACE(${first(context).sql}, N' ', N'.')`), COUNTING)})`,
     type: "integer",
   }),
   substring: (context) => {
     const [text, start, length] = context.args as [Compiled, Compiled, Compiled | undefined];
     const { begin, count } = substringBounds(context, start, length);
     // SUBSTRING needs a length before SQL Server 2025: as many as text can have.
-    return {
-      sql: collate(
-        sql`SUBSTRING(${collate(text.sql, COUNTING)}, ${begin}, ${count ?? raw("1073741823")})`,
-      ),
-      type: "string",
-    };
+    const part = sql`SUBSTRING(${collate(withoutCollation(text.sql), COUNTING)}, ${begin}, ${count ?? raw("1073741823")})`;
+    return { sql: collate(withoutCollation(part)), type: "string" };
   },
   replace: (context) => {
     const [text, from, to] = context.args as [Compiled, Compiled, Compiled];
     return {
-      sql: collate(sql`REPLACE(${long(collate(text.sql))}, ${from.sql}, ${to.sql})`),
+      sql: sql`REPLACE(${long(text.sql)}, ${from.sql}, ${to.sql})`,
       type: "string",
     };
   },
   concat: (context) => ({
-    sql: collate(joined(context.args.map((arg) => sql`COALESCE(${asText(arg)}, N'')`))),
+    sql: joined(context.args.map((arg) => sql`COALESCE(${asText(arg)}, N'')`)),
     type: "string",
   }),
-  "to-text": (context) => ({ sql: collate(asText(first(context))), type: "string" }),
+  "to-text": (context) => ({ sql: asText(first(context)), type: "string" }),
   "to-number": (context) => {
     const value = first(context);
     return {
@@ -911,10 +941,9 @@ function storedRead(
   stored: { baseType: BaseType; databaseType: string | undefined },
 ): StoredRead | undefined {
   const type = stored.databaseType?.trim();
+  if (stored.baseType === "string") return textRead(column, type ?? "");
   if (type === undefined) return undefined;
   switch (stored.baseType) {
-    case "string":
-      return textRead(column, type);
     case "decimal":
       return /^(?:small)?money$/i.test(type)
         ? {
@@ -929,7 +958,7 @@ function storedRead(
       return /^real$/i.test(type) ? { sql: float(column), column } : undefined;
     case "date":
       if (/^date$/i.test(type)) return undefined;
-      return TEXT_TYPE.test(type)
+      return holdsText(type)
         ? textRead(column, type)
         : { sql: sql`CAST(${column} AS date)`, column };
     case "datetime":
@@ -938,7 +967,7 @@ function storedRead(
       }
       if (TICKS_TYPE.test(type)) return { sql: sql`CAST(${column} AS datetime2(3))`, column };
       if (MINUTES_TYPE.test(type)) return { sql: sql`CAST(${column} AS datetime2(0))`, column };
-      return TEXT_TYPE.test(type) ? textRead(column, type) : undefined;
+      return holdsText(type) ? textRead(column, type) : undefined;
     default:
       return undefined;
   }
@@ -1239,7 +1268,7 @@ export const sqlserver: Dialect = {
   // of its bytes.
   textBytes: null,
   // A character after the last blank keeps blanks inside the text compared.
-  groupedText: { order: (text) => collate(sql`(${long(text)} + NCHAR(1))`) },
+  groupedText: { order: (text) => sql`(${long(text)} + NCHAR(1))` },
   freeOrder: singleKeyOrder,
   output: (value) => plainOutput(sqlserver, value),
   mapError,
@@ -1274,7 +1303,7 @@ export const sqlserver: Dialect = {
     },
   ],
   keyText(left, right, a, b) {
-    const read = (value: Sql, type: string) => textRead(value, type)?.sql ?? collate(value);
+    const read = (value: Sql, type: string) => textRead(value, type).sql;
     const exact = sameText(read(left, a), read(right, b));
     // Under one collation the columns are comparable as stored, which every pair of equal texts
     // is; an index on either then serves the join, and the texts decide.
