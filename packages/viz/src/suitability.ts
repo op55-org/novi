@@ -207,8 +207,8 @@ export function holdsValues(stats: ResultStats, column: VizColumn, count: number
 /**
  * The grouping whose two values a chart compares for each value of `x`
  * (last year's and this year's of each product): the result's only other
- * one, where it holds just two, and values of `x` have a row for each of
- * them, one at most. Undefined where there is none to compare by.
+ * one, where it holds just two, and some value of `x` has a number at both,
+ * in one row each. Undefined where there is none to compare by.
  */
 export function comparedBy(
   columns: readonly VizColumn[],
@@ -219,9 +219,8 @@ export function comparedBy(
   const [other] = others;
   if (other === undefined || others.length > 1 || stats.uniqueGroups === false) return undefined;
   if (!holdsValues(stats, other, 2)) return undefined;
-  // Where every value of `x` has one row, none has two to compare.
-  const alone = stats.columns[x.name] !== undefined && onePerPlace(stats, x);
-  return alone ? undefined : other;
+  const paired = stats.pairs === undefined || ownValue(stats.pairs, other.name) !== undefined;
+  return paired ? other : undefined;
 }
 
 /** Why a chart along an axis would draw three groupings over each other. */

@@ -116,6 +116,8 @@ describe("whether before and after fits", () => {
     expect(reason(fixtures.makeResult([before, after], [[1, 2]]))).toBe(
       "Needs a grouping: an arrow for each of its values.",
     );
+    const blank = fixtures.makeResult([TEAM, before, after], [["A", 1, null]]);
+    expect(reason(blank)).toBe("Needs two numbers to compare: one of the two holds none.");
     const region = { name: "region", displayName: "Region", baseType: "string" } as const;
     expect(reason(fixtures.makeResult([TEAM, region, before, after], [["A", "X", 1, 2]]))).toBe(
       "Needs a second grouping of just two values to compare, such as two years: filter the results to the two.",
@@ -467,6 +469,36 @@ describe("one number split by two values", () => {
       fits: false,
       reason: "Needs two groupings at most: one to name the arrows, and one of two values.",
     });
+  });
+
+  it("asks for a name with a number at both values, and compares the number that has one", async () => {
+    const none =
+      "Needs a name with a number at both of the two values compared; none here has both.";
+    const apart = byYear([
+      ["A", 2025, 1],
+      ["B", 2026, 2],
+      ["C", 2026, 3],
+      ["C", null, 4],
+    ]);
+    expect(fit(apart)).toEqual({ fits: false, reason: none });
+    // Both of A's rows, with a number in one alone.
+    const blank = byYear([
+      ["A", 2025, null],
+      ["A", 2026, 2],
+    ]);
+    expect(fit(blank)).toEqual({ fits: false, reason: none });
+    const cost = number("cost", "Cost");
+    const other = fixtures.makeResult(
+      [TEAM, YEAR, REVENUE, cost],
+      [
+        ["A", newYear(2025), null, 3],
+        ["A", newYear(2026), 2, 5],
+        ["B", newYear(2026), 2, null],
+      ],
+    );
+    expect(fit(other)).toMatchObject({ fits: true });
+    const { changes } = await seen(other);
+    expect(Object.fromEntries(changes)).toEqual({ A: "+2" });
   });
 
   it("says so in place of a saved chart whose results came to hold a third year", async () => {

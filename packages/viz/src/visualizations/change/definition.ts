@@ -6,7 +6,15 @@ import {
   type VisualizationImplementation,
 } from "../../contracts.ts";
 import { type ResultStats, statsOf } from "../../stats.ts";
-import { comparedBy, fit, misfit, NEEDS_NUMBER, onePerPlace, shapeOf } from "../../suitability.ts";
+import {
+  comparedBy,
+  fit,
+  holdsValues,
+  misfit,
+  NEEDS_NUMBER,
+  onePerPlace,
+  shapeOf,
+} from "../../suitability.ts";
 
 /** Why arrows cannot be drawn of a result whose names repeat. */
 export const ONE_ROW_A_NAME =
@@ -14,6 +22,10 @@ export const ONE_ROW_A_NAME =
 /** Why arrows cannot be drawn where the second grouping has one value, or more than two. */
 export const JUST_TWO =
   "Needs a second grouping of just two values to compare, such as two years: filter the results to the two.";
+
+/** Why no arrow can be drawn between two values no name has a number at both of. */
+const NO_PAIR =
+  "Needs a name with a number at both of the two values compared; none here has both.";
 
 /** Words that name the number before and the number after, in a column's names or a grouping's values. */
 const BEFORES = new Set(
@@ -127,7 +139,9 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     }
     if (stats.uniqueGroups === false) return misfit(ONE_ROW_A_NAME);
     const pair = pairOf(columns, stats);
-    if (pair === undefined) return misfit(JUST_TWO);
+    if (pair === undefined) {
+      return misfit(dimensions.some((one) => holdsValues(stats, one, 2)) ? NO_PAIR : JUST_TWO);
+    }
     const score = isPeriod(pair.split, stats) ? SCORES.names : SCORES.kind;
     return fit(isTemporal(pair.name) ? Math.min(OVER_TIME, score) : score);
   }
@@ -138,6 +152,9 @@ function fits(columns: readonly VizColumn[], stats: ResultStats): Suitability {
     );
   }
   if (!onePerPlace(stats, name)) return misfit(ONE_ROW_A_NAME);
+  const empty = [ends.from, ends.to].find((end) => statsOf(stats, end.name).missing === 1);
+  if (empty !== undefined)
+    return misfit("Needs two numbers to compare: one of the two holds none.");
   return fit(isTemporal(name) ? Math.min(OVER_TIME, SCORES[ends.by]) : SCORES[ends.by]);
 }
 

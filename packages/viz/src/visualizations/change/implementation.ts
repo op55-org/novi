@@ -32,6 +32,7 @@ import {
 } from "../../exact.ts";
 import { formatOf, labelOf, mappingsOf, valueWriter } from "../../fields.ts";
 import { IssueList, rowsMeeting, rowsOf } from "../../issues.ts";
+import { ownValue } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -208,7 +209,12 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     const value = reader.column(
       "value",
       (column) => paired && isMeasure(column),
-      (free) => (paired ? first(numbers, free) : null),
+      (free) => {
+        // A number some name has at both values, where one does.
+        const both = (pair && stats.pairs && ownValue(stats.pairs, pair.split.name)) ?? [];
+        const compared = numbers.find((column) => both.includes(column.name));
+        return paired ? first([compared, ...numbers], free) : null;
+      },
     );
     const split = reader.column(
       "split",
