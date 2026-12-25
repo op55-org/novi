@@ -92,13 +92,16 @@ export interface ElementClick {
  *
  * A number of several rows (a group's total, a pivot's) names its column
  * too, which `values` then need not hold: it is of rows holding `values`,
- * and of all of them where `every` says so.
+ * and of all of them where `every` says so. `rows` are those rows of the
+ * result, where the grid has the whole of it: the click then says the
+ * groups it counts, which a grid that reads on does not know.
  */
 export interface RowClick {
   kind: "row";
   values: Readonly<Record<string, string | number | null>>;
   column?: string | undefined;
   every?: true | undefined;
+  rows?: readonly number[] | undefined;
 }
 
 /** Any click a drawing reports, by the kind of drawing it was on. */
@@ -555,11 +558,25 @@ function rowValues(click: RowClick, context: DrawingContext): ClickedValue[] {
   if (clicked !== undefined && (alone || !summary)) return withGroupings(result, own.name, at);
   // A number of several rows: rows that are no groups are said by what they hold.
   if (!summary) return held;
+  const groupings = held.filter((value) => value.column !== own.name);
+  if (click.rows !== undefined) {
+    const number = numberOf(own, click.rows, groupings, result, !click.every);
+    return number === undefined ? groupings : [...groupings, number];
+  }
   return [
-    ...held.filter((value) => value.column !== own.name),
+    ...groupings,
     {
       ...(clicked !== undefined && "value" in clicked ? clicked : { column: own.name }),
-      of: [],
+      // Every grouping named is one group, which the number is of; of fewer, which groups the
+      // question kept is not known here.
+      of: alone
+        ? [
+            groupings.filter(
+              (value): value is ClickedGrouping =>
+                !("of" in value) && columnNamed(result.columns, value.column)?.kind === "breakout",
+            ),
+          ]
+        : [],
       ...(click.every ? { whole: true as const } : {}),
     },
   ];
@@ -617,6 +634,37 @@ function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[]
 }
 
 /**
+ * The rows of a result holding some columns' values, each as a grid of the
+ * result holds it: a number carried as digits by the double standing for
+ * them (`exactColumn`: two neighbouring integers can round to one double,
+ * so the digits' own would find both), a boolean by its label, a missing
+ * value as null. None where the result has no such column.
+ */
+export function rowsHolding(
+  result: Pick<ResultSet, "columns" | "data" | "rowCount">,
+  keys: readonly (readonly [column: string, key: string | number | null])[],
+): number[] {
+  const tests: ((row: number) => boolean)[] = [];
+  for (const [name, key] of keys) {
+    const index = result.columns.findIndex((column) => column.name === name);
+    const column = result.columns[index];
+    const data = result.data[index];
+    if (!column || !data) return [];
+    const numbers = carriedAsDigits(column) ? exactColumn(data, result.rowCount).values : null;
+    tests.push((row) => {
+      if (numbers && typeof key === "number") return numbers[row] === key;
+      const value = valueAt(data, row);
+      return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
+    });
+  }
+  const rows: number[] = [];
+  for (let row = 0; row < result.rowCount; row++) {
+    if (tests.every((test) => test(row))) rows.push(row);
+  }
+  return rows;
+}
+
+/**
  * A pivot cell's values: the result row of its combination, read as a
  * table's cell is, where the cell is one row's; its two groupings where it
  * stands for several rows, and a totals cell its row's, with the groups the
@@ -625,33 +673,13 @@ function brushValues(click: BrushClick, context: DrawingContext): ClickedValue[]
 function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedValue[] {
   const { drawing, result } = context;
   if (drawing.kind !== "pivot") return [];
-  // Compare in the grid's coordinates. Two neighbouring integers can
-  // round to the same double, so use the same ordered mapping as the
-  // drawing and take the drill's value from the matching original row.
-  const axis = (name: string) => {
-    const index = result.columns.findIndex((column) => column.name === name);
-    const data = result.data[index];
-    const column = result.columns[index];
-    if (!data || !column) return undefined;
-    const numbers = carriedAsDigits(column) ? exactColumn(data, result.rowCount).values : null;
-    return {
-      data,
-      matches(row: number, key: string | number | null) {
-        if (numbers && typeof key === "number") return numbers[row] === key;
-        const value = valueAt(data, row);
-        return (typeof value === "boolean" ? (value ? TRUE_LABEL : FALSE_LABEL) : value) === key;
-      },
-    };
-  };
-  const rows = axis(drawing.rows);
-  const across = axis(drawing.pivot);
+  const across = result.data[result.columns.findIndex(({ name }) => name === drawing.pivot)];
+  const rows = result.data[result.columns.findIndex(({ name }) => name === drawing.rows)];
   if (!rows || !across) return [];
-  const matching: number[] = [];
-  for (let row = 0; row < result.rowCount; row++) {
-    if (!rows.matches(row, click.rows)) continue;
-    if (click.pivot !== undefined && !across.matches(row, click.pivot)) continue;
-    matching.push(row);
-  }
+  const matching = rowsHolding(result, [
+    [drawing.rows, click.rows],
+    ...(click.pivot === undefined ? [] : ([[drawing.pivot, click.pivot]] as const)),
+  ]);
   const [found] = matching;
   if (found === undefined) return [];
   const cell = click.pivot !== undefined && click.measure !== undefined;
@@ -660,8 +688,8 @@ function pivotValues(click: PivotCellClick, context: DrawingContext): ClickedVal
   }
   const values: ClickedValue[] = [];
   for (const [name, data] of [
-    [drawing.rows, rows.data],
-    ...(cell ? ([[drawing.pivot, across.data]] as const) : []),
+    [drawing.rows, rows],
+    ...(cell ? ([[drawing.pivot, across]] as const) : []),
   ] as const) {
     const column = columnNamed(result.columns, name);
     if (column) values.push(fromValue(column, valueAt(data, found), result.timeZone));

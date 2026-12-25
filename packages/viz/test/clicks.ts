@@ -401,7 +401,8 @@ export function gridClickFaults(drawing: GridDrawing, result: ResultSet): string
 /**
  * Faults of the clicks on a grouped table's group rows, every group open:
  * a group's click stands for its groupings' values, which each row below it
- * holds.
+ * holds, and a click on one of its totals for a number of the groups of
+ * those rows.
  */
 function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
   const by = drawing.groupBy ?? [];
@@ -421,9 +422,17 @@ function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
   let wrong = 0;
   let first: string | undefined;
   let group: { level: number; values: readonly ClickedValue[] } | undefined;
+  /** Every group's row, with the rows of the result below it. */
+  const groups: { rowIndex: number; level: number; own: number[] }[] = [];
+  const open: { rowIndex: number; level: number; own: number[] }[] = [];
   for (let rowIndex = 0; rowIndex < model.rowCount; rowIndex++) {
     const shown = model.row(rowIndex);
     if (shown.kind === "group") {
+      const { level } = shown;
+      while ((open.at(-1)?.level ?? -1) >= level) open.pop();
+      const each = { rowIndex, level, own: [] };
+      open.push(each);
+      groups.push(each);
       const click = gridGroupClick(model, { rowIndex, column: "" }, result);
       group = {
         level: shown.level,
@@ -432,14 +441,46 @@ function groupClickFaults(drawing: GridDrawing, result: ResultSet): string[] {
       continue;
     }
     if (shown.kind !== "row" || group === undefined) continue;
-    const own = held(model.rowAt(rowIndex), group.level);
+    const row = model.rowAt(rowIndex);
+    for (const each of open) each.own.push(row);
+    const own = held(row, group.level);
     if (!sameSet(group.values, own)) {
       wrong++;
       first ??= `${written(group.values)} for ${written(own)}`;
     }
   }
+  const dimensions = result.columns.filter((column) => column.role === "dimension");
+  for (const { rowIndex, level, own } of spread(groups)) {
+    for (const measure of result.columns) {
+      const [row = 0] = own;
+      if (measure.kind !== "aggregation" || by.slice(0, level).includes(measure.name)) continue;
+      const click = gridGroupClick(model, { rowIndex, column: measure.name }, result);
+      const clicked = click === undefined ? [] : clickedValues(click, context);
+      const named = held(row, level);
+      const of = own.map((each) =>
+        dimensions.map((column) =>
+          clickedOf(column, valueIn(result, column.name, each), result.timeZone),
+        ),
+      );
+      const value = clickedOf(measure, valueIn(result, measure.name, row), result.timeZone);
+      // One row that the groupings name in full is its value; any other total, of its groups.
+      const full = dimensions.every((column) => by.slice(0, level).includes(column.name));
+      const required: ClickedValue =
+        own.length === 1 && full
+          ? value
+          : {
+              ...(own.length === 1 && "value" in value ? value : { column: measure.name }),
+              of: [...new Map(of.map((one) => [JSON.stringify(one), one])).values()],
+              ...(result.truncated ? {} : { whole: true as const }),
+            };
+      if (!sameSet(clicked, [...named, required])) {
+        wrong++;
+        first ??= `${written(clicked)} for ${written([...named, required])}`;
+      }
+    }
+  }
   return wrong > 0
-    ? [`${wrong} rows are not what the clicks on their groups stand for (${first})`]
+    ? [`${wrong} clicks on groups stand for what their rows are not (${first})`]
     : [];
 }
 
