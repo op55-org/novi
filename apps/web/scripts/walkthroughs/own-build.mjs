@@ -96,36 +96,40 @@ async function until(what, read) {
 }
 
 /**
- * Waits until the build's chart has drawn `count` dots side by side: that
- * many runs of columns with a colored pixel, its words and lines being
- * grey. Read from a copy, since the browser warns of a canvas read often.
+ * Waits until the build's chart shows `count` dots side by side: that many
+ * runs of columns with a colored pixel, its words and lines being grey.
+ * Counted on a picture of the chart, so it does not matter whether the
+ * chart is drawn as SVG, as one of few points is, or on a canvas.
  */
-const drawn = (chart, count) =>
+const drawn = (within, count) =>
   until(`A chart of ${count} dots`, async () => {
-    const dots = await chart.locator(".viz-chart canvas").evaluateAll((canvases) =>
-      canvases.map((canvas) => {
-        const { width, height } = canvas;
-        if (width === 0 || height === 0) return 0;
-        const copy = new OffscreenCanvas(width, height).getContext("2d");
-        copy.drawImage(canvas, 0, 0);
-        const { data } = copy.getImageData(0, 0, width, height);
-        let runs = 0;
-        let within = false;
-        for (let x = 0; x < width; x++) {
-          let colored = false;
-          for (let y = 0; y < height && !colored; y++) {
-            const at = 4 * (y * width + x);
-            const [red, green, blue, alpha] = data.subarray(at, at + 4);
-            colored = alpha > 200 && Math.max(red, green, blue) - Math.min(red, green, blue) > 60;
-          }
-          if (colored && !within) runs++;
-          within = colored;
-        }
-        return runs;
-      }),
-    );
-    return dots.includes(count);
+    const chart = within.locator(".viz-chart").first();
+    const picture = await chart.screenshot({ animations: "disabled" });
+    return (await chart.evaluate(dotsIn, picture.toString("base64"))) === count;
   });
+
+/** How many dots a picture shows, read in a page: `picture` is a PNG as base64. */
+async function dotsIn(_chart, picture) {
+  const bytes = Uint8Array.from(atob(picture), (each) => each.charCodeAt(0));
+  const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/png" }));
+  const { width, height } = bitmap;
+  const canvas = new OffscreenCanvas(width, height).getContext("2d");
+  canvas.drawImage(bitmap, 0, 0);
+  const { data } = canvas.getImageData(0, 0, width, height);
+  let dots = 0;
+  let within = false;
+  for (let x = 0; x < width; x++) {
+    let colored = false;
+    for (let y = 0; y < height && !colored; y++) {
+      const at = 4 * (y * width + x);
+      const [red, green, blue] = data.subarray(at, at + 3);
+      colored = Math.max(red, green, blue) - Math.min(red, green, blue) > 60;
+    }
+    if (colored && !within) dots++;
+    within = colored;
+  }
+  return dots;
+}
 
 /** Walks one part on a page; what fails is told, and the other parts are walked. */
 async function part(name, page, walk) {
