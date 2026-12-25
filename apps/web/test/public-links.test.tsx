@@ -461,6 +461,48 @@ describe("public links in Share", () => {
     expect(controls[0]).toContain("No list of choices");
     expect(controls[1]).toContain("Fixed choices3");
   });
+  it("says of each control a visitor can clear what clearing it shows, listed or not", async () => {
+    const { state } = await share();
+    const list = { source: "list" as const, options: [{ value: "York" }] };
+    const kinds: [name: string, change: Partial<Parameter>][] = [
+      ["Typed", {}],
+      ["Listed", { values: list }],
+      ["Read from the data", { values: { source: "targets" } }],
+      ["With a default", { values: list, default: "York", required: false }],
+      ["Required", { required: true }],
+      ["Required from a list", { values: list, required: true }],
+    ];
+    state.controls = kinds.map(([name, change], i) => ({
+      parameter: { id: `c${i}`, slug: `c${i}`, name, type: "text", ...change },
+      cards: ["Orders · City"],
+      fields: ["orders.city"],
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const said = kinds.map(([name]) => {
+      const heading = within(summary.closest("details") as HTMLElement).getByText(
+        (text, element) => element?.tagName === "B" && text.startsWith(`${name} · `),
+      );
+      const control = heading.closest<HTMLElement>(".sharing__label");
+      if (!control) throw Error("Missing control");
+      return [
+        name,
+        / · Required( · |$)/.test(heading.textContent ?? ""),
+        within(control).queryAllByText(
+          "A visitor can clear it, and the cards it filters then show all their rows",
+        ).length,
+      ];
+    });
+    expect(said).toEqual([
+      ["Typed", false, 1],
+      ["Listed", false, 1],
+      ["Read from the data", false, 1],
+      ["With a default", false, 1],
+      ["Required", true, 0],
+      ["Required from a list", true, 0],
+    ]);
+  });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));

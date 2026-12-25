@@ -669,6 +669,9 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
         <p>
           {cards.length ? t("Filters {cards}", { cards: cards.join(", ") }) : t("Filters no cards")}
         </p>
+        {parameter.required ? null : (
+          <p>{t("A visitor can clear it, and the cards it filters then show all their rows")}</p>
+        )}
         {values?.source === "list" ? (
           <>
             <p>{t("Fixed choices")}</p>

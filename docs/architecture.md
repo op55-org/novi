@@ -332,7 +332,9 @@ until an administrator reviews and publishes each one again.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
   and each card with the column, step, join path, saved output or SQL
-  variable it filters. Number cards with matching titles by position.
+  variable it filters. Under a control that is not required, say that a
+  visitor can clear it and that its cards then show all their rows.
+  Number cards with matching titles by position.
   Keep a filter's fixed list whatever its comparison, since it limits what
   a visitor may ask, and leave out what the comparison does not use:
   choices read from the data, and several values.
