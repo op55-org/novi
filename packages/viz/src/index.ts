@@ -17,6 +17,7 @@ export {
   categoryValues,
   isSmall,
   legendOption,
+  MOVABLE_VIEW,
   requireColumn,
   valueAxisFormat,
   valueNames,
