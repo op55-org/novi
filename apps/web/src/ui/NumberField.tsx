@@ -27,9 +27,11 @@ export interface NumberFieldProps
    */
   onValueChange: (value: number | null) => void;
   /**
-   * Called as an edit begins. What it returns puts back all that was there
-   * before the edit, in place of `onValueChange` with the value alone: for
-   * a page that holds more than the number, such as whether it was chosen.
+   * Called before the page is given the first number of an edit, and again
+   * where an entry that was no number is mended: the page may have changed
+   * while it waited. What it returns puts the number back as it was then,
+   * in place of `onValueChange` with the value alone: for a page that holds
+   * more than the number, such as whether it was chosen.
    */
   hold?: () => () => void;
   /**
@@ -204,12 +206,13 @@ export function NumberField({
   };
 
   const changeTo = (text: string) => {
-    if (edit === null) putBack.current = hold?.() ?? null;
     const before = edit ?? { text, from: value, given: false, done: false };
     const next = read(text, integer);
     const taken = "value" in next && !finished;
-    if (taken) give(next.value);
-    else if ("problem" in next) restore(before);
+    if (taken) {
+      if (!before.given) putBack.current = hold?.() ?? null;
+      give(next.value);
+    } else if ("problem" in next) restore(before);
     setEdit({ text, from: before.from, given: taken, done: false });
   };
 

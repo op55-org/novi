@@ -19,11 +19,12 @@ import {
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
 import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
+import { sameValue } from "../../../app/drafts.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
-import { isChanged, removeAt, type SettingPath, setAt } from "../sparse.ts";
+import { isChanged, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
 import { drawnType } from "../state.ts";
 import { type PanelContext, panelState, resolvedAt } from "./context.ts";
 import {
@@ -83,9 +84,6 @@ export function VisualizationSettings({
   const implementation = useImplementation(registry, drawn);
   const module = useDrawingModule();
 
-  const latestOnChange = useRef(onChange);
-  latestOnChange.current = onChange;
-
   const ready = implementation.status === "ready" ? implementation.value : null;
   // The settings as the visualization reads them: brought up from an older version; none from a newer.
   const newer = ready !== null && isNewerThan(ready, version);
@@ -93,6 +91,8 @@ export function VisualizationSettings({
     () => (ready === null || newer ? stored : upgradeSettings(ready, stored, version)),
     [ready, newer, stored, version],
   );
+  const latest = useRef({ onChange, settings });
+  latest.current = { onChange, settings };
   const resolved = useMemo(
     () =>
       ready === null || result === undefined
@@ -185,8 +185,17 @@ export function VisualizationSettings({
         ),
         storedVersionOf(ready),
       ),
-    // As the page stored them, not brought up to this version.
-    hold: () => () => latestOnChange.current(stored, version),
+    hold: (path) => {
+      const before = storedAt(settings, path);
+      return () => {
+        const now = latest.current;
+        const next =
+          before === undefined ? removeAt(now.settings, path) : setAt(now.settings, path, before);
+        // With nothing else set since, all is as the page stored it, not brought up to this version.
+        if (sameValue(next, settings)) now.onChange(stored, version);
+        else now.onChange(next, storedVersionOf(ready));
+      };
+    },
   };
   return (
     <div className={["viz-panel", className].filter(Boolean).join(" ")}>
