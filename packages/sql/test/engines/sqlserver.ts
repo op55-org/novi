@@ -92,13 +92,44 @@ async function standIn(): Promise<Session> {
   };
 }
 
+/** The lengths the driver declares text and bytes with: what is not `max`, and `max`. */
+const MOST = { text: 4_000, bytes: 8_000, max: 65_535 } as const;
+
+/**
+ * A value in the type the driver binds one of its kind in (`boundValue`,
+ * `packages/connectors`, `drivers/sqlserver/values.ts`): SQL Server works
+ * out a statement's types from them.
+ */
+function bound(
+  value: SqlParam,
+  kind: ParamKind | undefined,
+): [type: string, SqlParam | Buffer, number?] {
+  if (kind === "zone") {
+    const bytes = value === null ? null : Buffer.from(String(value), "hex");
+    const long = bytes !== null && bytes.length > MOST.bytes;
+    return ["VarBinary", bytes as Buffer, long ? MOST.max : MOST.bytes];
+  }
+  const numeric = kind === undefined || kind === "integer" || kind === "number";
+  if (typeof value === "boolean") return ["Bit", value];
+  if (typeof value === "number" && numeric) {
+    if (kind === "number" || !Number.isInteger(value)) return ["Float", value];
+    return BigInt.asIntN(32, BigInt(value)) === BigInt(value)
+      ? ["Int", value]
+      : ["BigInt", String(value)];
+  }
+  if (value === null && kind === "integer") return ["Int", null];
+  if (value === null && kind === "number") return ["Float", null];
+  if (value === null && kind === "boolean") return ["Bit", null];
+  const text = value === null ? null : String(value);
+  return ["NVarChar", text, text !== null && text.length > MOST.text ? MOST.max : MOST.text];
+}
+
 /**
  * A SQL Server, or an Azure SQL Database, signed in to by the address's
  * user, who may create a schema and tables in its database:
- * `mssql://user:password@host:1433/database`, with `?trust=1` for a server
- * whose certificate no authority signed. Values are bound and read as the
- * driver binds and reads them (`packages/connectors`,
- * `drivers/sqlserver/values.ts`).
+ * `mssql://user:password@host:1433/database`. Its certificate is checked,
+ * unless the address ends with exactly `?trust=1`. Values are bound as the
+ * driver binds them.
  */
 async function server(address: string): Promise<Session> {
   const { Connection, Request, TYPES } = await import("tedious");
@@ -116,7 +147,9 @@ async function server(address: string): Promise<Session> {
       port: Number(url.port || 1433),
       database: decodeURIComponent(url.pathname.slice(1)) || "master",
       encrypt: true,
-      trustServerCertificate: url.searchParams.has("trust"),
+      trustServerCertificate: url.searchParams.get("trust") === "1",
+      // It makes tables: never on a copy that only reads.
+      readOnlyIntent: false,
       requestTimeout: 0,
       useUTC: true,
     },
@@ -142,23 +175,13 @@ async function server(address: string): Promise<Session> {
         );
       });
       values.forEach((value, index) => {
-        const kind = kinds?.[index];
-        // A table of a zone's is bytes, as hexadecimal digits.
-        if (kind === "zone") {
-          request.addParameter(`p${index + 1}`, TYPES.VarBinary, Buffer.from(String(value), "hex"));
-          return;
-        }
-        const type =
-          typeof value === "boolean"
-            ? TYPES.Bit
-            : typeof value === "number"
-              ? Number.isInteger(value) && kind !== "number"
-                ? Math.abs(value) < 2 ** 31
-                  ? TYPES.Int
-                  : TYPES.BigInt
-                : TYPES.Float
-              : TYPES.NVarChar;
-        request.addParameter(`p${index + 1}`, type, value);
+        const [type, own, length] = bound(value, kinds?.[index]);
+        request.addParameter(
+          `p${index + 1}`,
+          TYPES[type as keyof typeof TYPES],
+          own,
+          length === undefined ? {} : { length },
+        );
       });
       if (values.length === 0) connection.execSqlBatch(request);
       else connection.execSql(request);
@@ -236,11 +259,17 @@ async function open(): Promise<Engine> {
     names: async (text, params = []) => (await session.query(text, params)).names,
     raw: async (text, params, kinds) => (await session.query(text, params, kinds)).rows,
     async close() {
-      if (LIVE) {
-        for (const table of tables) await session.query(`DROP TABLE IF EXISTS ${table}`, []);
-        await session.query(`DROP SCHEMA ${schema}`, []);
+      // Each whatever became of the others, and what is left is named.
+      const left: string[] = [];
+      for (const removal of LIVE
+        ? [...[...tables].map((table) => `DROP TABLE IF EXISTS ${table}`), `DROP SCHEMA ${schema}`]
+        : []) {
+        await session.query(removal, []).catch(() => left.push(removal));
       }
       await session.close();
+      if (left.length > 0) {
+        throw new Error(`Still on the server, to be removed with: ${left.join("; ")}`);
+      }
     },
   };
 }
