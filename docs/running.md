@@ -2106,7 +2106,7 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. [Back up](#backups).
 2. Start the new image in place of the old one. It brings its database up
@@ -2314,7 +2314,9 @@ name, a name that could not be looked up, no answer in time, a connection
 the database closed, a user not let in from this host (`pg_hba.conf`), no
 connections left, and a database starting up or shutting down. Readiness
 (`/api/v1/health/ready`) answers with the same words while the database
-does not answer, and says the schema is missing only when it is.
+does not answer, and says the schema is missing only when it is. After an
+upgrade by a newer version, it names neither version: the log does
+([New versions](#new-versions)).
 
 **A setting that does nothing.** At every start a server names, in one
 line at `warn` level, each variable beginning with `NOVI_` that is not a

@@ -15,6 +15,7 @@ import {
   type DatabaseHandle,
   embeddedDatabase,
   openEmbeddedDatabase,
+  OLDER_SERVER_MESSAGE,
   RELEASE,
   type Readiness,
   rowsOf,
@@ -109,7 +110,7 @@ describe("a database a newer release upgraded", () => {
       );
       await server.services.schema.refresh();
       expect((await admin.fails(meRoutes.get, {}, "unavailable")).message).toBe(
-        `This Novi server is older than its database, which a newer build of Novi ${RELEASE} has upgraded to schema 0099_future (this server's is ${mine}), so it does not serve it. Tell whoever runs Novi to replace this server with that build or a later one.`,
+        OLDER_SERVER_MESSAGE,
       );
     } finally {
       await server.stop();
@@ -137,7 +138,48 @@ describe("a database a newer release upgraded", () => {
     }
   });
 
-  it("makes a running server refuse every request but its health, naming the release", async () => {
+  it.each([RELEASE, "9.9.9"])(
+    "tells a visitor neither release nor schema when Novi %s upgraded it, and the log both",
+    async (release) => {
+      const mine = await newestMigration();
+      const server = await createTestServer();
+      try {
+        await server.setupAdmin();
+        await upgradeByNewerRelease(server.services.db, release);
+        const answers = async () =>
+          await Promise.all(
+            ["/api/v1/health/ready", "/api/v1/settings/release", "/api/v1/me", "/mcp"].map(
+              async (path) => {
+                const answer = await server.app.request(path);
+                return { path, status: answer.status, text: await answer.text() };
+              },
+            ),
+          );
+        // Readiness looks at the database itself, so it says so before the server next looks.
+        const [ready] = await answers();
+        expect(ready).toMatchObject({ status: 503 });
+        expect(ready?.text).toContain(OLDER_SERVER_MESSAGE);
+        await server.services.schema.refresh();
+        for (const answer of await answers()) {
+          expect(answer).toMatchObject({ status: 503 });
+          expect(answer.text).toContain(OLDER_SERVER_MESSAGE);
+          for (const name of [release, RELEASE, "0099_future", mine]) {
+            expect(answer.text, answer.path).not.toContain(name);
+          }
+        }
+        const line = server.logs.lines.find((each) =>
+          String(each.msg).startsWith("A newer release of Novi upgraded"),
+        );
+        expect(line?.reason).toContain(`Novi ${release}`);
+        expect(line?.reason).toContain("0099_future");
+        expect(line?.reason).toContain(mine);
+      } finally {
+        await server.stop();
+      }
+    },
+  );
+
+  it("makes a running server refuse every request but its health", async () => {
     const server = await createTestServer();
     try {
       const admin = await server.setupAdmin();
@@ -150,9 +192,7 @@ describe("a database a newer release upgraded", () => {
       await upgradeByNewerRelease(server.services.db);
       await server.services.schema.refresh();
       const refused = await admin.fails(meRoutes.get, {}, "unavailable");
-      expect(refused.message).toBe(
-        "This Novi server is older than its database, which Novi 9.9.9 has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi 9.9.9 or later.",
-      );
+      expect(refused.message).toBe(OLDER_SERVER_MESSAGE);
       expect((await admin.call(meRoutes.get, {})).status).toBe(503);
       await server
         .client()

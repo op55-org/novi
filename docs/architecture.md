@@ -7086,8 +7086,8 @@ startup.
   deadlocking it, and an older server's transactions are refused from the
   migration's commit on. Each server also looks at the schema every 5
   seconds (`SCHEMA_POLL_MS`) and, once a newer release has upgraded it,
-  answers every API request but health with 503 and a message naming the
-  release, and pauses its background work: it claims no job, and a job
+  answers every API request but health with 503, and pauses its background
+  work: it claims no job, and a job
   under way stops at its next lease renewal (every 30 seconds) and renews
   no more, so a newer server takes it once its lease runs out. A single
   statement written

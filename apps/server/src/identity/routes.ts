@@ -11,6 +11,7 @@ import {
 import { asc, eq, sql } from "drizzle-orm";
 import type { Context } from "hono";
 import { renamePersonalCollection } from "../content/personal.ts";
+import { OLDER_SERVER_MESSAGE, type Readiness } from "../db/database.ts";
 import { signInProviders, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { AppEnv, Router } from "../http/router.ts";
@@ -98,10 +99,7 @@ async function signInMethods(services: Services): Promise<SignInMethod[]> {
 export const READY_WITHIN_MS = 2_000;
 
 /** Whether the server can serve, as `services.ready` says it within `ms`. */
-async function readyWithin(
-  services: Services,
-  ms: number,
-): Promise<{ ok: true } | { ok: false; reason: string }> {
+async function readyWithin(services: Services, ms: number): Promise<Readiness> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<{ ok: false; reason: string }>((resolve) => {
     timer = setTimeout(
@@ -131,7 +129,13 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.publicRoute(healthRoutes.ready, async () => {
     const state = await readyWithin(services, READY_WITHIN_MS);
-    if (!state.ok) throw new NoviError("unavailable", state.reason);
+    if (!state.ok) {
+      // Anyone may ask: which release and schema a newer one left is the log's to say.
+      throw new NoviError(
+        "unavailable",
+        state.needs === undefined ? state.reason : OLDER_SERVER_MESSAGE,
+      );
+    }
     return { status: "ready" as const };
   });
 

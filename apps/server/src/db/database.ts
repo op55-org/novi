@@ -70,8 +70,9 @@ export interface NeededRelease {
 
 /**
  * Whether a server may serve its database, and when not, why, for its
- * operator. `needs` is set when a newer release has upgraded the database,
- * so the server can tell the people it refuses what to ask for.
+ * operator. `needs` is set when a newer release has upgraded the database:
+ * `reason` then names releases and schemas, so it is for the log, and
+ * people are answered with `OLDER_SERVER_MESSAGE`.
  */
 export type Readiness = { ok: true } | { ok: false; reason: string; needs?: NeededRelease };
 
@@ -211,19 +212,12 @@ function newerSchemaMessage(upgradedBy: { release: string; migration: string } |
 }
 
 /**
- * What a person a server refuses reads when a newer release has upgraded
- * its database: in words they can pass to whoever runs Novi.
+ * What a server answers everyone with once a newer release has upgraded its
+ * database. It is said before anyone is known, so it names neither release
+ * nor schema: the server's log has both (`newerSchemaMessage`).
  */
-export function olderServerMessage(needs: NeededRelease): string {
-  if (needs.release === RELEASE) {
-    const theirs = needs.migration === undefined ? "" : ` to schema ${needs.migration}`;
-    return `This Novi server is older than its database, which a newer build of Novi ${RELEASE} has upgraded${theirs} (this server's is ${expectedMigration().tag}), so it does not serve it. Tell whoever runs Novi to replace this server with that build or a later one.`;
-  }
-  const release = needs.release === null ? "a newer release of Novi" : `Novi ${needs.release}`;
-  const replacement =
-    needs.release === null ? "the newer release" : `Novi ${needs.release} or later`;
-  return `This Novi server is older than its database, which ${release} has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with ${replacement}.`;
-}
+export const OLDER_SERVER_MESSAGE =
+  "This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.";
 
 async function schemaState(db: Database): Promise<Readiness> {
   let found: SchemaState;
@@ -416,15 +410,9 @@ function fenced(db: Database): Database {
           );
           const value = row?.value;
           if (typeof value === "object" && value !== null) {
-            const { release, migration } = value as Record<string, unknown>;
+            const { migration } = value as Record<string, unknown>;
             if (typeof migration === "string" && migration !== expected) {
-              throw new NoviError(
-                "unavailable",
-                olderServerMessage({
-                  release: typeof release === "string" ? release : null,
-                  migration,
-                }),
-              );
+              throw new NoviError("unavailable", OLDER_SERVER_MESSAGE);
             }
           }
         }
