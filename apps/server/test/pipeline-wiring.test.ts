@@ -389,13 +389,12 @@ describe("a card whose SQL compares otherwise than its filter", () => {
       details: { parameterId: "status" },
     });
     // The wire as it was is kept by a save; one made anew is refused.
-    expect(
-      (await resave(world.clients.admin, id, [text("status")], [card])).error,
-    ).toBeUndefined();
+    expect((await resave(world.clients.admin, id, [text("status")], [card])).error).toBeUndefined();
     const anew = { ...card, id: newId() };
-    expect(
-      (await resave(world.clients.admin, id, [text("status")], [anew])).error,
-    ).toMatchObject({ code: "invalid-request", details: { parameterId: "status" } });
+    expect((await resave(world.clients.admin, id, [text("status")], [anew])).error).toMatchObject({
+      code: "invalid-request",
+      details: { parameterId: "status" },
+    });
   });
 });
 

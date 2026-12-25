@@ -46,7 +46,10 @@ describe("a variable's default in a save", () => {
   };
 
   it.each<[string, TemplateTag]>([
-    ["a number neither digits nor a double holds", { ...number, default: "1.23456789012345678901e-30" }],
+    [
+      "a number neither digits nor a double holds",
+      { ...number, default: "1.23456789012345678901e-30" },
+    ],
     ["a word for a number", { ...number, default: "abc" }],
     ["two numbers where one goes", { ...number, default: ["1", "2"] }],
     ["a word among several numbers", { ...number, multiple: true, default: ["1", "abc"] }],
@@ -75,7 +78,10 @@ describe("a variable's default in a save", () => {
     ["a date and time", { ...number, type: "date", default: "2026-03-08T10:30" }],
     ["none", { ...number, default: null }],
     ["a cleared one", { ...number, default: "" }],
-    ["a period on a field", { ...number, type: "date-range", kind: "field-filter", field, default: "last-7-day" }],
+    [
+      "a period on a field",
+      { ...number, type: "date-range", kind: "field-filter", field, default: "last-7-day" },
+    ],
   ])("takes %s", (_, tag) => {
     expect(refused(tag).at).toEqual([null, null, null, null]);
   });

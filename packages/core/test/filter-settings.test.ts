@@ -77,7 +77,10 @@ describe("a filter's settings in a save", () => {
   it.each<[string, Partial<Parameter>]>([
     ["a default as an exponent", { default: "9.007199254740993e15" }],
     ["a default only an exponent writes", { default: "1e300" }],
-    ["a default that is a double to its last digit", { default: "3.63797880709171295166015625e-12" }],
+    [
+      "a default that is a double to its last digit",
+      { default: "3.63797880709171295166015625e-12" },
+    ],
     ["one end of a range", { operator: "between", default: 10 }],
     ["a period as the address spells it", { type: "date-range", default: "2025-01-01~2025-01-31" }],
     ["a period named with equals", { type: "date-range", operator: "equals" }],

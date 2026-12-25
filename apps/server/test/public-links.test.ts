@@ -582,7 +582,14 @@ describe("a published copy", () => {
         ...documentOf(await admin.ok(boards.get, { params })),
         parameters: [
           { ...areas, id: "area", name: "Area", slug: "area", default: "EMEA" },
-          { ...areas, id: "areas", name: "Areas", slug: "areas", multiple: true, default: ["EMEA"] },
+          {
+            ...areas,
+            id: "areas",
+            name: "Areas",
+            slug: "areas",
+            multiple: true,
+            default: ["EMEA"],
+          },
         ],
         cards: [
           {

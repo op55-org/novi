@@ -309,7 +309,12 @@ forEachEngine(({ engines, it }) => {
     /** The number times a power of two, which a decimal of all its digits has no room for everywhere. */
     const scaled = (by: number, value?: number | string) =>
       native(`select {{x}} * ${by} as scaled`, [
-        { name: "x", kind: "value", type: "number", ...(value === undefined ? {} : { default: value }) },
+        {
+          name: "x",
+          kind: "value",
+          type: "number",
+          ...(value === undefined ? {} : { default: value }),
+        },
       ]);
     const small = "3.63797880709171295166015625e-12";
 

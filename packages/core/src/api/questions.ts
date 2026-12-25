@@ -109,8 +109,7 @@ export const queryInputSchema = querySchema.superRefine((query, context) => {
   if (query.type !== "native") return;
   for (const [index, tag] of query.tags.entries()) {
     const issue = tagIssue(tag);
-    if (issue)
-      context.addIssue({ code: "custom", ...issue, path: ["tags", index, ...issue.path] });
+    if (issue) context.addIssue({ code: "custom", ...issue, path: ["tags", index, ...issue.path] });
   }
 });
 

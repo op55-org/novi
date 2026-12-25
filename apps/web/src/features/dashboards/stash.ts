@@ -257,9 +257,7 @@ const keptDraftSchema = z.object({
     ]),
   ),
   questions: z.array(ownedQuestionSchema),
-  setAside: z
-    .record(z.string(), parameterSchema.pick({ values: true, multiple: true }))
-    .optional(),
+  setAside: z.record(z.string(), parameterSchema.pick({ values: true, multiple: true })).optional(),
   creatingIn: idSchema.optional(),
 });
 

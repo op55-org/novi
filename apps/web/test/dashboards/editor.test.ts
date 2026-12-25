@@ -476,9 +476,9 @@ describe("filters", () => {
       id: filter.id,
       change: { multiple: false },
     });
-    expect(run(one, compare(operator), compare(undefined)).present.parameters[0]).not.toHaveProperty(
-      "multiple",
-    );
+    expect(
+      run(one, compare(operator), compare(undefined)).present.parameters[0],
+    ).not.toHaveProperty("multiple");
   });
 
   it("has a filter's choices again after a reload and someone else's save", () => {
