@@ -328,7 +328,8 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
           x: [from, to],
           y: LINE,
           series: DIRECTION,
-          width: Math.max(1.5, head / 4),
+          // A tooltip is shown over the arrow itself alone, so a thin one could not be pointed at.
+          width: head / 2,
           // The dot stands where an arrow starts, and alone where a number stayed.
           caps: {
             from: { dot: { radius: head * 0.3 } },
@@ -377,8 +378,8 @@ const DIRECTIONS = ["rise", "fall", "same"] as const;
 type Direction = (typeof DIRECTIONS)[number];
 
 /** CSS pixels an arrow's head is long and across, at least and at most. */
-const LEAST_HEAD = 7;
-const LARGEST_HEAD = 11;
+const LEAST_HEAD = 9;
+const LARGEST_HEAD = 14;
 
 /** CSS pixels a drawing is high at least to name the two ends under its axis. */
 const TITLED_HEIGHT = 220;
