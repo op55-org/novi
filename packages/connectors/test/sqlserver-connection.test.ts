@@ -322,7 +322,7 @@ onStandIn("a connection that is lost, and a statement that is stopped", () => {
     );
     standIn.drop();
     await new Promise((resolve) => setTimeout(resolve, 50));
-    await handle.batches.return?.();
+    await handle.batches[Symbol.asyncIterator]().return?.();
     expect(await Promise.all(stops)).toEqual([
       { confirmed: false, reason: expect.stringMatching(/^The connection ended before/) },
     ]);
@@ -378,7 +378,8 @@ onStandIn("a server that does not answer", () => {
     const error = await failure(connection.test());
     expect(error.code).toBe("query-timeout");
     expect(error.message).toMatch(/accepted the connection and then did not answer in time/);
-    expect(standIn.attentions()).toBe(1);
+    // Told to stop; the test is not kept waiting for what the server says to it.
+    await expect.poll(() => standIn.attentions()).toBe(1);
   });
 
   it("is not waited for to undo what a run left: its connection is ended, and another taken", async () => {

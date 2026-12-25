@@ -794,8 +794,9 @@ onStandIn("on a stand-in that speaks TDS", () => {
   /** A run's rows by batch, and how they ended. */
   async function batchesOf(handle: RunHandle): Promise<{ batches: number[]; end: RunEnd }> {
     const batches: number[] = [];
+    const read = handle.batches[Symbol.asyncIterator]();
     for (;;) {
-      const next = await handle.batches.next();
+      const next = await read.next();
       if (next.done) return { batches, end: next.value };
       batches.push(next.value.length);
     }

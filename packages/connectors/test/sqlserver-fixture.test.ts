@@ -77,7 +77,9 @@ onStandIn("the live suite's things on a server", () => {
     const made = sent(standIn.asked, /^CREATE \w+ (\S+)/);
     expect(made).toHaveLength(5);
     // The last first, and what failed too: it may have been made and its answer lost.
-    expect(sent(standIn.asked, /\bDROP \w+ (?:IF EXISTS )?(\S+)$/)).toEqual(made.reverse());
+    expect(sent(standIn.asked, /(?:^|IS NOT NULL )DROP \w+ (?:IF EXISTS )?(\S+)$/)).toEqual(
+      made.reverse(),
+    );
   });
 
   it("are each removed whatever became of the others, tried twice, and said where they are left", async () => {

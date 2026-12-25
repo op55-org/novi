@@ -18,11 +18,10 @@ import type { TdsAnswer, TdsStandIn } from "./tds-standin.ts";
 /** The stand-ins' certificate; without `openssl` to make one, what needs a stand-in is skipped. */
 export const certificates = await sharedCertificates();
 /** Tests that need a stand-in. */
-export const onStandIn = (name: string, tests: () => void): void =>
-  describe.skipIf(certificates === null)(
-    certificates === null ? `${name} (${NO_CERTIFICATE})` : name,
-    tests,
-  );
+export function onStandIn(name: string, tests: () => void): void {
+  const shown = certificates === null ? `${name} (${NO_CERTIFICATE})` : name;
+  describe.skipIf(certificates === null)(shown, tests);
+}
 
 /** What was started in a test, the last first, for `closeOpened`. */
 export const opened: (() => Promise<unknown>)[] = [];
