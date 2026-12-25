@@ -1083,8 +1083,11 @@ pnpm --filter @novi/sql test          # the compiler's suites on the warehouse
 pnpm --filter @novi/connectors test   # the driver's conformance suite
 ```
 
-Each run works in a schema of its own (`novi_test_<process id>`,
-`novi_conformance_<process id>`) and drops it at the end. Databricks'
+Each file of tests makes a schema of its own in that catalog, under a
+name no other run has (`novi_test_` and sixteen random digits), drops it
+at the end, and drops nothing else: a schema that could not be made is
+not dropped. One left by a run that was killed says in its comment whose
+it is. The address must begin with `https://`. Databricks'
 documentation says what the API takes and answers, what each function
 gives, and which limits hold. Only a run on a warehouse shows:
 

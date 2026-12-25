@@ -1750,6 +1750,11 @@ Databricks runs on a warehouse named by `NOVI_TEST_DATABRICKS_URL`
 ([Connecting Databricks](running.md#databricks)); without one, its suites
 are skipped, its SQL is asserted as text, and its driver runs on a
 stand-in for its API (`packages/connectors/test/support/databricks-standin.ts`).
+A live suite works in somebody's account: both of Databricks' ask
+`scripts/databricks-test-warehouse.ts` for their schema, which makes one
+nobody else can have and drops only that. A package's tests may import
+such a file from `scripts/` (`*-test-*`), and nothing else outside their
+package.
 
 | Suite | File | Holds the engine to |
 | --- | --- | --- |

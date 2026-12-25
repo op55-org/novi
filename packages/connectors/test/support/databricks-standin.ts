@@ -72,6 +72,8 @@ export interface Interference {
   cutAt?: number;
   /** Sends this instead of the body it would. */
   instead?: string;
+  /** Takes the request in, begins the answer's body, and never ends it. */
+  hold?: "body";
 }
 
 interface Held {
@@ -269,6 +271,11 @@ export class DatabricksStandin {
     if (found.late !== undefined) await new Promise((resolve) => setTimeout(resolve, found.late));
     const body = found.instead ?? reply.body;
     const headers = { "Content-Type": "application/json" };
+    if (found.hold === "body") {
+      response.writeHead(reply.status, headers);
+      response.write(body.slice(0, 1));
+      return;
+    }
     if (found.cutAt !== undefined) {
       response.writeHead(reply.status, { ...headers, "Content-Length": Buffer.byteLength(body) });
       response.write(body.slice(0, found.cutAt), () => request.socket.destroy());
