@@ -164,7 +164,8 @@ describe("data permissions", () => {
     await user.click(within(review).getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.dataGrants.get(source.id)?.revision).toBe(held.revision + 1));
     const saved = grantsSent(api).find(
-      (grant) => grant.scope.kind === "table" && grant.scope.tableId === customers && grant.rowPolicy,
+      (grant) =>
+        grant.scope.kind === "table" && grant.scope.tableId === customers && grant.rowPolicy,
     );
     expect(saved?.rowPolicy).toMatchObject({ fn: "starts-with" });
   });

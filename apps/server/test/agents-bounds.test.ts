@@ -233,11 +233,7 @@ describe("an answer larger than one call may hold", () => {
         body: { ...documentOf(board), cards, questions },
       });
     const half = own.length / 2;
-    const first = await save(
-      await handbook("Letters"),
-      shown.slice(0, half),
-      own.slice(0, half),
-    );
+    const first = await save(await handbook("Letters"), shown.slice(0, half), own.slice(0, half));
     const board = await save(first, shown, own.slice(half));
     expect(Buffer.byteLength(JSON.stringify(board.questions))).toBeGreaterThan(BODY_LIMIT_BYTES);
 
@@ -257,7 +253,9 @@ describe("an answer larger than one call may hold", () => {
     });
     expect(past.answer).toMatchObject({
       data: { dashboard: { questions: names } },
-      note: expect.stringMatching(/left out\. Read each with read_version, by its id and revision\.$/),
+      note: expect.stringMatching(
+        /left out\. Read each with read_version, by its id and revision\.$/,
+      ),
     });
     const version = await answerOf("read_version", {
       kind: "question",
