@@ -33,10 +33,10 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
-import { knownColumns } from "../db/result-columns.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { columnsFor } from "../pipeline/choices.ts";
 import { columnsAfterEdit } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -141,7 +141,7 @@ export async function countDependents(
 
 /** A question as the API returns it, with what the subject may do. */
 export async function describeQuestion(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<Question> {
@@ -159,7 +159,7 @@ export async function describeQuestion(
     datasourceId: row.query.datasourceId,
     query: row.query,
     visualization: row.visualization,
-    resultColumns: knownColumns(row.resultColumns),
+    resultColumns: await columnsFor(services, checker, row),
     revision: row.revision,
     archived: isTrashed(facts.trash),
     createdBy: row.createdBy ? (names.get(row.createdBy) ?? null) : null,
@@ -179,7 +179,7 @@ export async function describeQuestion(
  * collection, and seeing its query needs its data too.
  */
 export async function answerChange(
-  services: Pick<Services, "db">,
+  services: Services,
   checker: AccessChecker,
   row: QuestionRow,
 ): Promise<ChangedQuestion> {

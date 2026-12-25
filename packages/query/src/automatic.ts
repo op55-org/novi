@@ -2,12 +2,14 @@ import type {
   Expr,
   Fingerprint,
   MetadataProvider,
+  NamedExpr,
+  Query,
   QueryColumn,
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema } from "@novi/core";
-import type { Calendar, Held } from "./held.ts";
+import { holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema, walkExpr } from "@novi/core";
+import { type Calendar, type Held, isAutomatic } from "./held.ts";
 import { originOf } from "./origins.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
@@ -209,18 +211,52 @@ export function automaticUnit(expr: ResolvedExpr): TimeUnit | undefined {
 }
 
 /**
- * Whether a question leaves a unit of time or the width of its bins to
- * Novi, so that what its columns are follows the period or the range its
- * filters hold it to.
+ * Whether a query leaves something of its columns to Novi: the unit of a
+ * grouping by time, or the width of a number of bins. What it comes to
+ * follows what its reader may know of the data, so it differs from one
+ * reader to another, and is worked out for each.
  */
-export function followsFilters(resolved: ResolvedQuery): boolean {
-  const follows = (expr: ResolvedExpr): boolean =>
-    expr.kind === "custom"
-      ? follows(expr.definition)
-      : expr.kind === "call" &&
-        (expr.automatic !== undefined ||
-          (expr.fn.name === "bin" && expr.options.count !== undefined));
-  return resolved.stages.some((stage) => stage.breakouts.some(({ expr }) => follows(expr)));
+export function leavesChoices(query: Query): boolean {
+  if (query.type !== "structured") return false;
+  let leaves = false;
+  const look = ({ expr }: NamedExpr) =>
+    walkExpr(expr, (each) => {
+      if (isAutomatic(each) || isNumberOfBins(each)) leaves = true;
+    });
+  for (const { custom, breakouts, aggregations } of query.stages) {
+    for (const named of [custom, breakouts, aggregations]) named?.forEach(look);
+  }
+  return leaves;
+}
+
+const isNumberOfBins = (expr: Expr): boolean =>
+  expr.type === "call" &&
+  expr.fn === "bin" &&
+  expr.options?.count !== undefined &&
+  expr.options.width === undefined;
+
+/**
+ * A question's columns with what `described` says was chosen for them: each
+ * one's unit, bins, and what follows from them, its name for people and its
+ * type. `described` holds the same question's columns as another resolving
+ * of it gives them; a column it lacks says nothing chosen.
+ */
+export function withChoices(
+  columns: readonly QueryColumn[],
+  described: readonly QueryColumn[],
+): QueryColumn[] {
+  return columns.map(({ unit: _u, binning: _b, ...column }) => {
+    const as = described.find(({ name }) => name === column.name);
+    if (as === undefined) return column;
+    const { displayName, baseType, unit, binning } = as;
+    return {
+      ...column,
+      displayName,
+      baseType,
+      ...(unit ? { unit } : {}),
+      ...(binning ? { binning } : {}),
+    };
+  });
 }
 
 /** A grouping's place in a question. */

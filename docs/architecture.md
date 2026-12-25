@@ -185,9 +185,11 @@ The application database holds:
   again with the locked row: when they differ, the change is refused (a
   conflict if the revision moved), and the result columns written are
   always those of the query written: the server's, as `describe()` gives
-  them or a run of a SQL question stores them; a request carries none. A
-  change to a question answers with
-  the question only to someone who may see it; someone who may change it
+  them or a run of a SQL question stores them; a request carries none, and
+  they hold nothing chosen for whoever saved it
+  ([Automatic units and bins](#structured-queries)). A change to a question
+  answers with the question only to someone who may see it; someone who may
+  change it
   but not read its data gets its outline (where it is, its revision, what
   they may do), and no comparison of a query or a size tells them
   anything of it.
@@ -612,6 +614,13 @@ statement is run to find out.
   it share a statement and its answer.
 - **A column's own range is known** only from a profile that read the whole
   table ([Sync](#sync)); someone given no profile takes the default.
+- **What is stored of a question says what it asks**, and nothing chosen:
+  its columns are kept as "Created at: Automatic", with no unit, and
+  "Total: 10 bins", with no width (`unchosenColumns`). What is chosen
+  follows what a reader may know of the data, so every place that gives a
+  saved question's columns (the question, a version of it, a dashboard's
+  card, an agent's tools) works them out for its reader as that reader's
+  own run does (`columnsFor`), and no run stores what it chose.
 - A run holds all of this. A page may not: it reads the questions and the
   tables under the one shown, but not a table the person may not see, nor
   the unit an automatic grouping of a saved question takes now. There the

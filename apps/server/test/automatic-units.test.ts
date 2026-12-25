@@ -5,7 +5,6 @@ import {
   col,
   dashboardRoutes,
   type Expr,
-  type Fingerprint,
   lit,
   newId,
   type ParameterValue,
@@ -19,13 +18,12 @@ import {
   type StructuredQuery,
   TABLE_VIEW_VERSION,
 } from "@novi/core";
-import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { checkQuery } from "../src/agents/tools/check-query.ts";
 import { queueSync } from "../src/datasources/sync.ts";
-import { fields, tables } from "../src/db/schema.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
+import { profiledOver } from "./support/profiles.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -95,33 +93,6 @@ const save = async (name: string, query: Query) =>
       body: { name, collectionId: world.ids.shared, query },
     })
   ).id;
-
-/**
- * Has a column's profile say, of the whole table, that its times go on for
- * `days` from `first`; gives what puts the profile back.
- */
-async function profiledOver(table: string, column: string, first: string, days: number) {
-  const { db } = world.server.services;
-  const [field] = await db
-    .select({ id: fields.id, fingerprint: fields.fingerprint })
-    .from(fields)
-    .innerJoin(tables, eq(tables.id, fields.tableId))
-    .where(
-      and(
-        eq(tables.datasourceId, world.ids.source),
-        eq(tables.name, table),
-        eq(fields.name, column),
-      ),
-    );
-  if (!field?.fingerprint) throw new Error(`${table}.${column} has no profile.`);
-  const { fingerprint } = field;
-  const say = async (next: Fingerprint) => {
-    await db.update(fields).set({ fingerprint: next }).where(eq(fields.id, field.id));
-  };
-  const min = Date.parse(first);
-  await say({ ...fingerprint, min, max: min + days * 86_400_000, complete: true });
-  return () => say(fingerprint);
-}
 
 describe("the unit a run takes", () => {
   it("is the one its period fits, and what is compiled is that unit's own statement", async () => {
@@ -229,7 +200,7 @@ describe("the unit a run takes", () => {
     expect(second.more).toBe(true);
 
     // The profile now says the visits go on for three years, which are by month.
-    const undo = await profiledOver("visits", "created_at", "2026-01-01", 3 * 365);
+    const undo = await profiledOver(world, "visits", "created_at", "2026-01-01", 3 * 365);
     try {
       const refused = (await read(second.next, second.reading.token)).find(
         (event) => event.type === "error",
@@ -245,7 +216,7 @@ describe("the unit a run takes", () => {
       ...overOrders(automatic(col("signup_date"))),
       source: world.table("customers").source,
     };
-    const undo = await profiledOver("customers", "signup_date", "2026-01-01", 30);
+    const undo = await profiledOver(world, "customers", "signup_date", "2026-01-01", 30);
     const { admin, regional } = world.clients;
     const unitFor = async (client: TestClient) =>
       cut(await runResult(client, runRoutes.adHoc, { body: { query: signups } }))[0];

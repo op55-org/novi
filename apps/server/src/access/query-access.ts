@@ -12,6 +12,7 @@ import {
 import { filterTargets, outputColumns, parameterFits, withFilterTargets } from "@novi/query";
 import type { Executor } from "../db/database.ts";
 import { inspectAccess, lowestLevel } from "../pipeline/authorize.ts";
+import { unchosenColumns } from "../pipeline/choices.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { authorizeOnly, type RunEnvironment } from "../pipeline/run.ts";
 import { scopeFor } from "../pipeline/scope.ts";
@@ -87,7 +88,8 @@ export function canChangeQuery(access: QueryAccess): boolean {
  * run of it composed by the client: `query` on every table it reads, `native`
  * for SQL, and no reference that does not resolve (the error then lists the
  * diagnostics with their paths). For a structured query, returns the
- * columns it returns as `describe()` gives them, for the question to store.
+ * columns it returns as `describe()` gives them, for the question to store:
+ * nothing in them is chosen for the saver (`unchosenColumns`).
  */
 export async function authorizeQuery(
   services: Services,
@@ -102,8 +104,16 @@ export async function authorizeQuery(
     source: { type: "query", query },
     replaces: questionId,
   });
-  const resolved = graph.root.resolved;
-  return { graph, resultColumns: resolved ? outputColumns(resolved) : null };
+  const { resolved } = graph.root;
+  if (resolved === null) return { graph, resultColumns: null };
+  const kept = await unchosenColumns(
+    services,
+    scopeFor(services, checker),
+    graph,
+    query,
+    questionId,
+  );
+  return { graph, resultColumns: kept ?? outputColumns(resolved) };
 }
 
 /** An environment for deciding, not running: nothing is executed in it. */

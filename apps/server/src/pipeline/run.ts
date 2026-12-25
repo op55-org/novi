@@ -48,7 +48,6 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
-  followsFilters,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -66,6 +65,7 @@ import {
   type WindowQuery,
   windowQuery,
   windowResolveOptions,
+  withChoices,
   withUnitsTaken,
 } from "@novi/query";
 import {
@@ -111,6 +111,7 @@ import {
   type StoredEntry,
 } from "./cache.ts";
 import { checkedDownload } from "./checked-download.ts";
+import { unchosenColumns } from "./choices.ts";
 import { type Claim, ClaimLost } from "./claims.ts";
 import {
   type CombinedRun,
@@ -174,7 +175,7 @@ import {
   writtenStatement,
 } from "./readings.ts";
 import { type Attempt, readied, withRoom } from "./room.ts";
-import type { QueryScope } from "./scope.ts";
+import { calendarOf, type QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
 import { graphColumns, graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
 import type { Turn } from "./turns.ts";
@@ -1073,13 +1074,8 @@ async function load(context: RunContext): Promise<void> {
   context.dialect = dialect;
   context.language = language ?? null;
 
-  const settings = await scope.settings();
-  const options = query.type === "structured" ? query.options : undefined;
-  context.zones = {
-    report: options?.timeZone ?? source.timeZone ?? settings.reportTimeZone,
-    source: source.timeZone ?? "UTC",
-    weekStart: (options?.weekStart ?? settings.weekStart) as WeekStart,
-  };
+  const { timeZone, weekStart } = calendarOf(query, source.timeZone, await scope.settings());
+  context.zones = { report: timeZone, source: source.timeZone ?? "UTC", weekStart };
   context.bound = bindValues(query, spec.wiring, spec.values ?? {});
 }
 
@@ -3201,7 +3197,8 @@ function recordedView(context: RunContext): RecordedView {
  * one's as `describe()` gives them now (a sync may have changed them). Only a
  * run of the question itself counts, with no values for a native question's
  * tags, and only for the revision it ran: a query changed meanwhile keeps
- * its own (cleared) columns.
+ * its own (cleared) columns. What Novi chose for this reader, or for a
+ * dashboard's filters, is not kept (`unchosenColumns`).
  */
 async function rememberColumns(context: RunContext): Promise<void> {
   const question = context.question;
@@ -3209,11 +3206,15 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  // Nor with a dashboard's filters, where the units and bins the question leaves to Novi follow them.
-  const resolved = context.graph?.root.resolved;
-  if (resolved && (context.bound?.filters.size ?? 0) > 0 && followsFilters(resolved)) return;
+  const returned = result.columns.map(
+    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
+  );
+  const { services, scope } = context.env;
+  const kept = context.graph
+    ? await unchosenColumns(services, scope, context.graph, question.query, question.id)
+    : null;
   const columns = withReservations(
-    result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    kept === null ? returned : withChoices(returned, kept),
     context.retiredNames ?? reservations(question.resultColumns),
   );
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;

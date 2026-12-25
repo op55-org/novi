@@ -1,4 +1,4 @@
-import type { InstanceSettings, RelationInfo } from "@novi/core";
+import type { InstanceSettings, Query, RelationInfo, WeekStart } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
@@ -7,7 +7,7 @@ import { ownerDashboards, questionTrash } from "../content/placement.ts";
 import { newerVersion } from "../content/unreadable.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
-import { questions } from "../db/schema.ts";
+import { dataSources, questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import { SourceMetadata } from "./metadata.ts";
 
@@ -25,6 +25,7 @@ export class QueryScope {
   readonly #metadata = new Map<string, SourceMetadata>();
   readonly #questions = new Map<string, Promise<StoredQuestion | undefined>>();
   readonly #viewable = new Map<string, Promise<boolean>>();
+  readonly #sourceZones = new Map<string, Promise<string | null>>();
   #settings: Promise<InstanceSettings> | undefined;
 
   constructor(db: Executor, checker: AccessChecker) {
@@ -58,6 +59,21 @@ export class QueryScope {
   settings(): Promise<InstanceSettings> {
     this.#settings ??= readInstanceSettings(this.db);
     return this.#settings;
+  }
+
+  /** The calendar a query is reported on (`calendarOf`), its data source's zone looked up. */
+  async calendar(query: Query): Promise<ReportCalendar> {
+    const id = query.datasourceId;
+    let zone = this.#sourceZones.get(id);
+    if (!zone) {
+      zone = this.db
+        .select({ timeZone: dataSources.timeZone })
+        .from(dataSources)
+        .where(eq(dataSources.id, id))
+        .then(([source]) => source?.timeZone ?? null);
+      this.#sourceZones.set(id, zone);
+    }
+    return calendarOf(query, await zone, await this.settings());
   }
 
   /**
@@ -123,6 +139,28 @@ export class QueryScope {
     }
     return viewable;
   }
+}
+
+/** The calendar a report's days and weeks are read on. */
+export interface ReportCalendar {
+  timeZone: string;
+  weekStart: WeekStart;
+}
+
+/**
+ * The calendar a query is reported on: its own where it names one, else
+ * its data source's zone, else the installation's.
+ */
+export function calendarOf(
+  query: Query,
+  sourceZone: string | null,
+  settings: InstanceSettings,
+): ReportCalendar {
+  const own = query.type === "structured" ? query.options : undefined;
+  return {
+    timeZone: own?.timeZone ?? sourceZone ?? settings.reportTimeZone,
+    weekStart: (own?.weekStart ?? settings.weekStart) as WeekStart,
+  };
 }
 
 /** A saved question as stored, with whether it is in the trash. */

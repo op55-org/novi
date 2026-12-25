@@ -16,17 +16,19 @@ import {
   exprText,
   fittingRange,
   fittingUnit,
-  followsFilters,
   type Held,
   type KnownTimes,
   knownRange,
+  leavesChoices,
   NOT_HELD,
+  outputColumns,
   type PeriodLength,
   type ResolveOptions,
   resolve,
   unitNow,
   unitsTaken,
   withBinsTaken,
+  withChoices,
   withUnitsTaken,
 } from "../src/index.ts";
 import { metadata, orders, ordersQuery, people, products, QUESTION, vendors } from "./fixtures.ts";
@@ -483,19 +485,56 @@ describe("a number of bins in a question", () => {
   });
 });
 
-describe("a question whose columns follow its filters", () => {
+describe("a question described with nothing chosen", () => {
+  const tens = call("bin", [col("total")], { count: 10 });
+  const asked = (breakout: Expr, own: Stage["custom"] = []) =>
+    ordersQuery({ custom: own, breakouts: [{ name: "b", expr: breakout }], filters: [inMarch] });
+  const first = (query: StructuredQuery, options: ResolveOptions = {}) => {
+    const resolved = resolve(query, metadata, options);
+    const { displayName, baseType, unit, binning } = outputColumns(resolved)[0] ?? {};
+    return [displayName, baseType, unit, binning, resolved.diagnostics.length];
+  };
+
   it("is one that leaves a unit or the width of its bins to Novi", () => {
-    const follows = (breakout: Expr, custom: Stage["custom"] = []) =>
-      followsFilters(
-        resolve(ordersQuery({ custom, breakouts: [{ name: "b", expr: breakout }] }), metadata),
-      );
-    const tens = call("bin", [col("total")], { count: 10 });
-    expect(follows(auto())).toBe(true);
-    expect(follows(tens)).toBe(true);
-    expect(follows(custom("tens"), [{ name: "tens", expr: tens }])).toBe(true);
-    expect(follows(call("time-bucket", [col("created_at")], { unit: "day" }))).toBe(false);
-    expect(follows(call("bin", [col("total")], { width: 10 }))).toBe(false);
-    expect(follows(col("total"))).toBe(false);
+    const leaves = (breakout: Expr, own?: Stage["custom"]) => leavesChoices(asked(breakout, own));
+    expect(leaves(auto())).toBe(true);
+    expect(leaves(tens)).toBe(true);
+    expect(leaves(custom("tens"), [{ name: "tens", expr: tens }])).toBe(true);
+    expect(leaves(call("time-bucket", [col("created_at")], { unit: "day" }))).toBe(false);
+    expect(leaves(call("bin", [col("total")], { width: 10 }))).toBe(false);
+    expect(leaves(col("total"))).toBe(false);
+  });
+
+  it("says what was asked, and neither a unit nor a width", () => {
+    const unchosen = { unchosen: true };
+    expect(first(asked(auto()))).toEqual(["Created at: Day", "datetime", "day", undefined, 0]);
+    expect(first(asked(auto()), unchosen)).toEqual([
+      "Created at: Automatic",
+      "datetime",
+      undefined,
+      undefined,
+      0,
+    ]);
+    expect(first(asked(tens))[3]).toEqual({ width: 50, origin: 0 });
+    expect(first(asked(tens), unchosen)).toEqual([
+      "Total: 10 bins",
+      first(asked(tens))[1],
+      undefined,
+      undefined,
+      0,
+    ]);
+    // What someone chose is the question's own.
+    const month = asked(call("time-bucket", [col("created_at")], { unit: "month" }));
+    expect(first(month, unchosen)).toEqual(first(month));
+  });
+
+  it("takes on what another reader's resolving chose, and what that lacks is said by none", () => {
+    const query = asked(auto());
+    const kept = outputColumns(resolve(query, metadata, { unchosen: true }));
+    const day = outputColumns(resolve(query, metadata));
+    expect(withChoices(kept, day)).toEqual(day);
+    expect(withChoices(day, kept)).toEqual(kept);
+    expect(withChoices(day, [])[0]).not.toHaveProperty("unit");
   });
 });
 

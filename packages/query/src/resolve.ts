@@ -93,6 +93,14 @@ export interface ResolveOptions {
   timeZone?: string | undefined;
   /** The day the report's weeks start on, for the same. Absent, the query's, else Monday. */
   weekStart?: WeekStart | undefined;
+  /**
+   * Leaves out what Novi would choose (`leavesChoices`): an automatic
+   * grouping says no unit, and a number of bins no width. What is chosen
+   * follows what its reader may know, so what is kept of a question for
+   * everyone who reads it is described this way. Such a query is described,
+   * never compiled.
+   */
+  unchosen?: boolean | undefined;
 }
 
 /**
@@ -171,21 +179,21 @@ class Resolver {
   /** The query, and its steps resolved so far; none for an expression resolved alone. */
   asked: StructuredQuery | undefined;
   stages: ResolvedStage[] = [];
-  readonly calendar: Pick<ResolveOptions, "timeZone" | "weekStart">;
+  readonly choosing: Pick<ResolveOptions, "timeZone" | "weekStart" | "unchosen">;
 
   constructor(
     metadata: MetadataProvider,
     functions: FunctionRegistry,
     supports: ReadonlySet<string> | undefined,
     combines?: ReadonlySet<string> | undefined,
-    calendar: Pick<ResolveOptions, "timeZone" | "weekStart"> = {},
+    choosing: Pick<ResolveOptions, "timeZone" | "weekStart" | "unchosen"> = {},
   ) {
     this.metadata = metadata;
     this.functions = functions;
     this.supports = supports;
     this.combines = combines;
     this.checking = supports;
-    this.calendar = calendar;
+    this.choosing = choosing;
   }
 
   report(path: readonly PathSegment[], code: DiagnosticCode, message: string): void {
@@ -1003,15 +1011,18 @@ class Resolver {
     const [, stage, clause, index, ...within] = path;
     if (clause !== "breakouts" || within.length !== 1 || !query || !expr || !time) return undefined;
     if (typeof stage !== "number" || typeof index !== "number") return undefined;
+    const { timeZone, weekStart, unchosen } = this.choosing;
     const calendar: Calendar = {
-      timeZone: this.calendar.timeZone ?? query.options?.timeZone ?? "UTC",
-      weekStart:
-        this.calendar.weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
+      timeZone: timeZone ?? query.options?.timeZone ?? "UTC",
+      weekStart: weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
     };
     const name = query.stages[stage]?.breakouts?.[index]?.name;
     const held = heldPeriod({ query, stage, expr }, name, this.metadata, calendar);
     const known = knownTimes(time, this.stages, this.metadata);
-    return { unit: fittingUnit(held, known, calendar), certain: isCertain(held, known) };
+    return {
+      unit: fittingUnit(held, known, calendar),
+      certain: unchosen !== true && isCertain(held, known),
+    };
   }
 
   options(
@@ -1101,7 +1112,7 @@ class Resolver {
     const origin = typeof options.origin === "number" ? options.origin : 0;
     if (typeof width === "number" && width > 0) return { width, origin };
     const count = options.count;
-    if (typeof count !== "number") return undefined;
+    if (typeof count !== "number" || this.choosing.unchosen) return undefined;
     const query = this.asked;
     const [expr] = call.args;
     const held = query && expr ? heldRange({ query, stage, expr }, this.metadata) : NOT_HELD;
