@@ -334,7 +334,7 @@ describe("clickedValues", () => {
     expect(bars.brush).toBeUndefined();
   });
 
-  it("reads a pivot's cell of several rows as its groupings, never one row's number", async () => {
+  it("reads a pivot's cell of several rows as its groupings and the group they are, never one row's number", async () => {
     const result = fixtures.averageByTeamAndRegion();
     const { drawing } = await draw("pivot", result, { rows: "team", pivot: "region" });
     const context = { result, drawing };
@@ -348,17 +348,12 @@ describe("clickedValues", () => {
       { column: "region", value: "East" },
       {
         column: "avg_total",
-        of: Array.from({ length: result.rowCount }, (_, row) => row)
-          .filter(
-            (row) =>
-              resultValue(result, "team", row) === "A" &&
-              resultValue(result, "region", row) === "East",
-          )
-          .map((row) =>
-            result.columns
-              .filter((column) => column.role === "dimension")
-              .map(({ name }) => ({ column: name, value: resultValue(result, name, row) })),
-          ),
+        of: [
+          [
+            { column: "team", value: "A" },
+            { column: "region", value: "East" },
+          ],
+        ],
         whole: true,
       },
     ]);
