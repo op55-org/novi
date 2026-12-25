@@ -46,7 +46,7 @@ import {
 import { readServiceAccount, type ServiceAccount } from "./auth.ts";
 import { type FailureContext, ServiceError, sourceFailure, statementFailure } from "./failures.ts";
 import { API_HOST, isApiHost } from "./hosts.ts";
-import { countOf, type JsonObject, listOf, objectOf, textOf } from "./json.ts";
+import { countOf, type JsonObject, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
 import {
   type ApiRequest,
   CATALOG_SOCKETS,
@@ -56,7 +56,7 @@ import {
   Rest,
   startedNothing,
 } from "./rest.ts";
-import { PageReader, UnreadableAnswer } from "./rows.ts";
+import { PageReader } from "./rows.ts";
 import { type Dataset, datasetOf, readTable, schemaName } from "./tables.ts";
 import { baseTypeOf, type Field, queryParameters, readFields, readRow } from "./types.ts";
 

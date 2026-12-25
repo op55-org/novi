@@ -46,23 +46,15 @@ const NOT_A_KEY =
 
 /** Reads the key pasted into the form. A refusal never repeats any of it. */
 export function readServiceAccount(text: string): ServiceAccount {
-  let key: JsonObject;
-  try {
-    key = objectOf(JSON.parse(text));
-  } catch {
-    throw invalidSetting(NOT_A_KEY);
-  }
-  if (key.type === "authorized_user" || key.type === "external_account") {
+  const { type, email, pem, universe, keyId, project } = partsOf(text);
+  if (type === "authorized_user" || type === "external_account") {
     throw invalidSetting(
       "These are a person's or a federated sign-in's credentials, not a service account's key. Make a key for a service account, and paste its JSON file.",
     );
   }
-  const email = textOf(key.client_email);
-  const pem = textOf(key.private_key);
-  if (key.type !== "service_account" || email === undefined || pem === undefined) {
+  if (type !== "service_account" || email === undefined || pem === undefined) {
     throw invalidSetting(NOT_A_KEY);
   }
-  const universe = textOf(key.universe_domain);
   if (universe !== undefined && universe !== "googleapis.com") {
     throw invalidSetting(
       "This key belongs to a Google Cloud of its own domain (a sovereign cloud), which Novi does not reach. Use a key of Google Cloud itself.",
@@ -71,14 +63,41 @@ export function readServiceAccount(text: string): ServiceAccount {
   return {
     email,
     privateKey: readPrivateKey(pem),
-    keyId: textOf(key.private_key_id),
-    project: textOf(key.project_id),
+    keyId,
+    project,
     // A key's last line may be a few characters, which are no secret and might be part of any word.
     secrets: [
       pem,
       ...pem.split(/\r?\n/).filter((line) => line.length >= 16 && !line.startsWith("-----")),
     ],
   };
+}
+
+interface KeyParts {
+  type: string | undefined;
+  email: string | undefined;
+  pem: string | undefined;
+  universe: string | undefined;
+  keyId: string | undefined;
+  project: string | undefined;
+}
+
+/** The members of a key's file that are read, each text where it is there. */
+function partsOf(text: string): KeyParts {
+  try {
+    const key = objectOf(JSON.parse(text));
+    return {
+      type: textOf(key.type),
+      email: textOf(key.client_email),
+      pem: textOf(key.private_key),
+      universe: textOf(key.universe_domain),
+      keyId: textOf(key.private_key_id),
+      project: textOf(key.project_id),
+    };
+  } catch {
+    // Not JSON, or a member that is not text; nothing of it is said.
+    throw invalidSetting(NOT_A_KEY);
+  }
 }
 
 function readPrivateKey(pem: string): KeyObject {

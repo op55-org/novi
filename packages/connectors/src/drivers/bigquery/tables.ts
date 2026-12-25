@@ -1,5 +1,5 @@
 import type { IntrospectedColumn, IntrospectedTable } from "../../types.ts";
-import { countOf, type JsonObject, listOf, objectOf, textOf } from "./json.ts";
+import { countOf, flagOf, type JsonObject, listOf, objectOf, textOf } from "./json.ts";
 import { baseTypeOf, type Field, readFields, temporalStorageOf } from "./types.ts";
 
 /** A dataset, which is a schema to Novi. */
@@ -69,9 +69,9 @@ function partitioning(table: JsonObject): { key: string[]; required: boolean; ar
   const byRange = textOf(objectOf(table.rangePartitioning).field);
   const byFolder = objectOf(objectOf(table.externalDataConfiguration).hivePartitioningOptions);
   const required =
-    table.requirePartitionFilter === true ||
-    byTime?.requirePartitionFilter === true ||
-    byFolder.requirePartitionFilter === true;
+    flagOf(table.requirePartitionFilter) === true ||
+    flagOf(byTime?.requirePartitionFilter) === true ||
+    flagOf(byFolder.requirePartitionFilter) === true;
   if (byTime !== undefined) {
     const field = textOf(byTime.field);
     return { key: [field ?? ARRIVED], required, arrived: field === undefined };
@@ -98,7 +98,7 @@ export function readTable(
   name: string,
   own: string,
 ): IntrospectedTable | undefined {
-  if (objectOf(table.view).useLegacySql === true) return undefined;
+  if (flagOf(objectOf(table.view).useLegacySql) === true) return undefined;
   const columns = columnsOf(readFields(table.schema));
   if (columns.length === 0) return undefined;
   const { key, required, arrived } = partitioning(table);

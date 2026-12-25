@@ -1,8 +1,7 @@
 import { type BaseType, NoviError, type ParamKind, type TemporalStorage } from "@novi/core";
 import { binaryText } from "../../batch-bytes.ts";
 import type { DriverValue, SqlParam } from "../../types.ts";
-import { countOf, listOf, objectOf, textOf } from "./json.ts";
-import { UnreadableAnswer } from "./rows.ts";
+import { countOf, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
 
 /** A field of a table or of a result, as the REST API's `TableFieldSchema` describes one. */
 export interface Field {
@@ -34,6 +33,10 @@ const MOST_TYPE_TEXT = 1000;
 /** The depth of records Novi reads: BigQuery's own limit is 15 (quotas, "Maximum nested column depth"). */
 const MOST_DEPTH = 32;
 
+/** A type's name as BigQuery writes one, one made since among them, which is shown to people. */
+const TYPE_NAME = /^[A-Z][A-Z0-9_]{0,40}$/;
+const MODES: ReadonlySet<unknown> = new Set([undefined, null, "NULLABLE", "REQUIRED", "REPEATED"]);
+
 /** Reads the `fields` of a schema. */
 export function readFields(schema: unknown, depth = 0): Field[] {
   if (depth > MOST_DEPTH) throw new UnreadableAnswer("Records are nested too deeply.");
@@ -41,11 +44,15 @@ export function readFields(schema: unknown, depth = 0): Field[] {
     const field = objectOf(entry);
     const name = textOf(field.name);
     const given = textOf(field.type)?.toUpperCase();
-    if (name === undefined || given === undefined) {
+    if (name === undefined || given === undefined || !TYPE_NAME.test(given)) {
       throw new UnreadableAnswer("A field has no name or no type.");
     }
+    if (!MODES.has(field.mode)) throw new UnreadableAnswer("A field has a mode there is none of.");
     const type = GOOGLE_SQL_NAMES[given] ?? given;
     const fields = type === "STRUCT" ? readFields(field, depth + 1) : [];
+    if (type === "STRUCT" && fields.length === 0) {
+      throw new UnreadableAnswer("A record has no fields.");
+    }
     const repeated = field.mode === "REPEATED";
     const one = typeText(type, field, fields);
     return {
@@ -68,10 +75,12 @@ function typeText(type: string, field: Record<string, unknown>, fields: readonly
       const most = countOf(field.maxLength);
       const sized = most === undefined ? type : `${type}(${most})`;
       const collation = textOf(field.collation);
+      if (collation === undefined) return sized;
+      if (!/^[\w:-]{1,64}$/.test(collation)) {
+        throw new UnreadableAnswer("A collation has a name there is none of.");
+      }
       // Named so that the dialect reads such a column without its collation.
-      return collation === undefined
-        ? sized
-        : `${sized} COLLATE '${collation.replace(/['\\]/g, "")}'`;
+      return `${sized} COLLATE '${collation}'`;
     }
     case "NUMERIC":
     case "BIGNUMERIC": {
@@ -82,8 +91,13 @@ function typeText(type: string, field: Record<string, unknown>, fields: readonly
     }
     case "TIMESTAMP":
       return countOf(field.timestampPrecision) === 12 ? "TIMESTAMP(12)" : type;
-    case "RANGE":
-      return `RANGE<${textOf(objectOf(field.rangeElementType).type) ?? "?"}>`;
+    case "RANGE": {
+      const of = textOf(objectOf(field.rangeElementType).type) ?? "";
+      if (!/^(?:DATE|DATETIME|TIMESTAMP)$/.test(of)) {
+        throw new UnreadableAnswer("A range is of nothing BigQuery has ranges of.");
+      }
+      return `RANGE<${of}>`;
+    }
     case "STRUCT": {
       const inner = fields.map((each) => `${each.name} ${each.databaseType}`).join(", ");
       return inner.length > MOST_TYPE_TEXT
@@ -134,16 +148,32 @@ export function temporalStorageOf(field: Field): TemporalStorage | null {
   }
 }
 
-/** A `TIMESTAMP` in whole microseconds since 1970, as statements ask for them (`useInt64Timestamp`), in milliseconds. */
+/** The microseconds from the first to the last time a `TIMESTAMP` holds, 0001-01-01 to 9999-12-31. */
+const FIRST_MICROS = -62_135_596_800_000_000n;
+const LAST_MICROS = 253_402_300_799_999_999n;
+
+/** Whether `text` is a whole number a type of 64 bits holds. */
+const isInt64 = (text: string): boolean =>
+  /^-?\d{1,19}$/.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text);
+
+/**
+ * A `TIMESTAMP` in milliseconds, from its whole microseconds since 1970, as
+ * statements ask for them (`useInt64Timestamp`); one of finer times is
+ * written as text by the service, and handed over as that.
+ */
 function instantOf(text: string): number | string {
-  if (/^-?\d+$/.test(text)) {
+  if (isInt64(text)) {
     const micros = BigInt(text);
-    const millis = micros / 1000n;
-    // Division cuts toward zero; the millisecond that holds a time before 1970 is the one below.
-    return Number(micros < 0n && micros % 1000n !== 0n ? millis - 1n : millis);
+    if (micros >= FIRST_MICROS && micros <= LAST_MICROS) {
+      const millis = micros / 1000n;
+      // Division cuts toward zero; the millisecond that holds a time before 1970 is the one below.
+      return Number(micros < 0n && micros % 1000n !== 0n ? millis - 1n : millis);
+    }
   }
-  // Text, where the service writes a type of finer times so.
-  return text.replace(/ UTC$/, "Z").replace(" ", "T");
+  if (/^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,12})?(?: UTC|Z)$/.test(text)) {
+    return text.replace(/ UTC$/, "Z").replace(" ", "T");
+  }
+  throw new UnreadableAnswer("A time is not one.");
 }
 
 /** A `FLOAT64`: digits, or the names of what is not a number. */
@@ -151,29 +181,45 @@ function doubleOf(text: string): number {
   const named = /^([-+]?)inf(?:inity)?$/i.exec(text);
   if (named !== null) return named[1] === "-" ? Number.NEGATIVE_INFINITY : Number.POSITIVE_INFINITY;
   if (/^nan$/i.test(text)) return Number.NaN;
-  const value = text.trim() === "" ? Number.NaN : Number(text);
-  if (Number.isNaN(value)) throw new UnreadableAnswer("A number is not one.");
-  return value;
+  if (!DIGITS.test(text)) throw new UnreadableAnswer("A number is not one.");
+  return Number(text);
 }
+
+/** A number in digits, with or without a point and an exponent. */
+const DIGITS = /^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d{1,4})?$/i;
+
+/** What the text of a value is of each type that has a form; one of any other type is its own text. */
+const FORMS: Readonly<Record<string, (text: string) => boolean>> = {
+  INT64: isInt64,
+  NUMERIC: (text) => DIGITS.test(text),
+  BIGNUMERIC: (text) => DIGITS.test(text),
+  BOOL: (text) => /^(?:true|false)$/i.test(text),
+  // Whole groups of four, as Google writes base64.
+  BYTES: (text) => text.length % 4 === 0 && /^[A-Za-z0-9+/_-]*={0,2}$/.test(text),
+  DATE: (text) => /^\d{4}-\d\d-\d\d$/.test(text),
+  DATETIME: (text) => /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(text),
+  TIME: (text) => /^\d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(text),
+  JSON: (text) => {
+    try {
+      JSON.parse(text);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+};
 
 /** One value of a type that is not a record, from the text the API sends every one as. */
 function scalarOf(value: unknown, type: string): DriverValue {
-  if (value === null || value === undefined) return null;
+  if (value === null) return null;
   if (typeof value !== "string") throw new UnreadableAnswer("A value is not text.");
+  if (FORMS[type]?.(value) === false) {
+    throw new UnreadableAnswer("A value is not what its column's type says.");
+  }
   switch (type) {
-    case "INT64":
-    case "NUMERIC":
-    case "BIGNUMERIC":
-      if (!/^[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?$/i.test(value)) {
-        throw new UnreadableAnswer("A number is not one.");
-      }
-      return value;
     case "FLOAT64":
       return doubleOf(value);
     case "BOOL":
-      if (!/^(?:true|false)$/i.test(value)) {
-        throw new UnreadableAnswer("A true or false is neither.");
-      }
       return value.toLowerCase() === "true";
     case "BYTES":
       return { byteLength: Buffer.byteLength(value, "base64") };
@@ -184,13 +230,20 @@ function scalarOf(value: unknown, type: string): DriverValue {
   }
 }
 
+/** A cell's value: every cell says one, a missing value as null. */
+function valueOf(cell: unknown): unknown {
+  const { v } = objectOf(cell);
+  if (v === undefined) throw new UnreadableAnswer("A cell says no value.");
+  return v;
+}
+
 /** The cells of a row or a record: `{"f": [{"v": …}, …]}`, as many as its fields. */
 function cellsOf(row: unknown, fields: readonly Field[]): unknown[] {
-  const cells = objectOf(row).f;
-  if (!Array.isArray(cells) || cells.length !== fields.length) {
+  const cells = listOf(objectOf(row).f);
+  if (cells.length !== fields.length) {
     throw new UnreadableAnswer("A row does not have the columns its result does.");
   }
-  return cells.map((cell) => objectOf(cell).v);
+  return cells.map(valueOf);
 }
 
 /**
@@ -202,10 +255,10 @@ function jsonOf(value: unknown, field: Field): string {
   if (field.repeated) {
     const one = { ...field, repeated: false };
     return `[${listOf(value)
-      .map((item) => jsonOf(objectOf(item).v, one))
+      .map((item) => jsonOf(valueOf(item), one))
       .join(",")}]`;
   }
-  if (value === null || value === undefined) return "null";
+  if (value === null) return "null";
   if (field.type === "STRUCT") {
     const cells = cellsOf(value, field.fields);
     const members = field.fields.map(
@@ -254,7 +307,7 @@ export function readRow(text: string, fields: readonly Field[]): DriverValue[] {
   return fields.map((field, index) => {
     const value = cells[index];
     if (field.repeated || field.type === "STRUCT") {
-      return value === null || value === undefined ? null : jsonOf(value, field);
+      return value === null ? null : jsonOf(value, field);
     }
     return scalarOf(value, field.type);
   });

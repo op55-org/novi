@@ -16,8 +16,7 @@ import type { ConnectContext } from "../../types.ts";
 import { type Scope, type ServiceAccount, type TokenAnswer, Tokens, tokenRequest } from "./auth.ts";
 import { isBusy, readRefusal, ServiceError } from "./failures.ts";
 import { TOKEN_HOST, TOKEN_PATH } from "./hosts.ts";
-import { type JsonObject, objectOf } from "./json.ts";
-import { SaidBack, UnreadableAnswer } from "./rows.ts";
+import { type JsonObject, objectOf, SaidBack, UnreadableAnswer } from "./json.ts";
 import { SILENCE_MS, StalledAnswer, whileItComes } from "./silence.ts";
 
 /**

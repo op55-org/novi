@@ -3,7 +3,8 @@ import { type NoviError, type ParamKind, valueAt } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
 import { placeIn, readableBytes } from "../src/drivers/bigquery/failures.ts";
-import { PageReader, UnreadableAnswer } from "../src/drivers/bigquery/rows.ts";
+import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
+import { PageReader } from "../src/drivers/bigquery/rows.ts";
 import {
   baseTypeOf,
   queryParameters,
@@ -310,10 +311,31 @@ describe("BigQuery's types", () => {
   });
 
   it("refuse a cell that is not what its type says, rather than guess", () => {
+    const cell = (value: unknown) => JSON.stringify({ f: [{ v: value }] });
     const refused: [string, string][] = [
-      ["INTEGER", '{"f":[{"v":"twelve"}]}'],
-      ["FLOAT", '{"f":[{"v":""}]}'],
-      ["BOOLEAN", '{"f":[{"v":"yes"}]}'],
+      ...["twelve", "1.5", "42.0", "1e3", "", " 1", "9223372036854775808", 12].map(
+        (value): [string, string] => ["INTEGER", cell(value)],
+      ),
+      ...["", "0x10", "1,5", "one", 1.5].map((value): [string, string] => ["FLOAT", cell(value)]),
+      ["NUMERIC", cell("1/2")],
+      ["BIGNUMERIC", cell("NaN")],
+      ["BOOLEAN", cell("yes")],
+      ["BOOLEAN", cell(true)],
+      ["BYTES", cell("not base64!")],
+      ["BYTES", cell("AQI")],
+      ["DATE", cell("2024-3-1")],
+      ["DATE", cell("20240301")],
+      ["DATETIME", cell("2024-03-10")],
+      ["TIME", cell("half past two")],
+      ["TIMESTAMP", cell("1.7100738E9")],
+      ["TIMESTAMP", cell("yesterday")],
+      ["TIMESTAMP", cell("253402300800000000")],
+      ["JSON", cell("{broken")],
+      ["STRING", cell(["a"])],
+      ["STRING", '{"f":[{}]}'],
+      ["STRING", '{"f":[null]}'],
+      ["STRING", '{"f":"a"}'],
+      ["STRING", "{}"],
       ["STRING", '{"f":[{"v":{"f":[]}}]}'],
       ["STRING", '{"f":[]}'],
       ["STRING", '{"f":[{"v":"a"},{"v":"b"}]}'],
@@ -323,7 +345,39 @@ describe("BigQuery's types", () => {
     for (const [type, text] of refused) {
       expect(() => readRow(text, [field({ name: "a", type })]), text).toThrow(UnreadableAnswer);
     }
-    expect(() => readFields({ fields: [{ type: "STRING" }] })).toThrow(UnreadableAnswer);
+    const list = field({ name: "a", type: "STRING", mode: "REPEATED" });
+    const record = field({
+      name: "a",
+      type: "RECORD",
+      mode: "REPEATED",
+      fields: [{ name: "n", type: "INTEGER" }],
+    });
+    for (const [one, value] of [
+      [list, "bad"],
+      [list, { v: "a" }],
+      [list, ["a"]],
+      [list, [{}]],
+      [list, [{ v: ["a"] }]],
+      [record, [{ v: { f: [] } }]],
+      [record, [{ v: { f: [{ v: "1.5" }] } }]],
+      [record, [{ v: "1" }]],
+    ] as const) {
+      expect(() => readRow(cell(value), [one]), JSON.stringify(value)).toThrow(UnreadableAnswer);
+    }
+    for (const fields of [
+      "id",
+      [{ type: "STRING" }],
+      [{ name: "a" }],
+      [{ name: "a", type: "STRING", mode: "SOMETIMES" }],
+      [{ name: "a", type: "a type; of its own" }],
+      [{ name: "a", type: "RECORD" }],
+      [{ name: "a", type: "RECORD", fields: "none" }],
+      [{ name: "a", type: "STRING", collation: "und:ci' OR '1" }],
+      [{ name: "a", type: "RANGE", rangeElementType: { type: "NUMBERS" } }],
+      [["a", "STRING"]],
+    ]) {
+      expect(() => readFields({ fields }), JSON.stringify(fields)).toThrow(UnreadableAnswer);
+    }
   });
 });
 
@@ -1036,6 +1090,11 @@ describe("a page of rows", () => {
       "null",
       '{"rows":[1]}',
       '{"rows":[{}',
+      '{"rows":[{}{}]}',
+      '{"rows":[{},]}',
+      '{"rows":[,{}]}',
+      '{"rows":[{},,{}]}',
+      '{"rows":[{}],,"a":1}',
       '{"a":1',
       '{"a":1} x',
       "<html>",

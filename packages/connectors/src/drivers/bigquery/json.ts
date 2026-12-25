@@ -1,24 +1,64 @@
 /**
- * Reading Google's JSON, whose shape is checked where each part is read: a
- * part that is not what the reference says it is reads as absent. A 64-bit
- * number arrives as text.
+ * Reading Google's JSON. A member that is not there, or is null, reads as
+ * absent, which the reference allows of most; one that is there and is not
+ * what the reference says fails the answer (`UnreadableAnswer`), so that no
+ * malformed part is ever taken for an empty one. A 64-bit number arrives as
+ * text.
  */
 
 export type JsonObject = Record<string, unknown>;
 
-/** An object's members, or none for anything else. */
-export const objectOf = (value: unknown): JsonObject =>
-  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as JsonObject) : {};
+/** An answer that ended before its JSON did, or that is not what the reference describes. */
+export class UnreadableAnswer extends Error {}
 
-/** A list's items, or none for anything else. */
-export const listOf = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+/** An answer that holds the token it was asked with, which is shown, kept, and logged nowhere. */
+export class SaidBack extends UnreadableAnswer {
+  constructor() {
+    super("The answer says its request's token back.");
+  }
+}
 
-/** Text that is not empty. */
-export const textOf = (value: unknown): string | undefined =>
-  typeof value === "string" && value !== "" ? value : undefined;
+const isAbsent = (value: unknown): value is null | undefined =>
+  value === undefined || value === null;
 
-/** A whole number of zero or more, as a number or as its digits. */
+/** An object's members; none for one that is not there. */
+export function objectOf(value: unknown): JsonObject {
+  if (isAbsent(value)) return {};
+  if (typeof value !== "object" || Array.isArray(value)) {
+    throw new UnreadableAnswer("A part of the answer is not an object.");
+  }
+  return value as JsonObject;
+}
+
+/** A list's items; none for one that is not there. */
+export function listOf(value: unknown): unknown[] {
+  if (isAbsent(value)) return [];
+  if (!Array.isArray(value)) throw new UnreadableAnswer("A part of the answer is not a list.");
+  return value;
+}
+
+/** Text; undefined for one that is not there or is empty. */
+export function textOf(value: unknown): string | undefined {
+  if (isAbsent(value) || value === "") return undefined;
+  if (typeof value !== "string") throw new UnreadableAnswer("A part of the answer is not text.");
+  return value;
+}
+
+/** A whole number of zero or more, as a number or as its digits; undefined for one that is not there. */
 export function countOf(value: unknown): number | undefined {
-  const count = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
-  return typeof count === "number" && Number.isFinite(count) && count >= 0 ? count : undefined;
+  if (isAbsent(value)) return undefined;
+  const count = typeof value === "string" && /^\d{1,19}$/.test(value) ? Number(value) : value;
+  if (typeof count !== "number" || !Number.isInteger(count) || count < 0) {
+    throw new UnreadableAnswer("A part of the answer is not a count.");
+  }
+  return count;
+}
+
+/** True or false; undefined for one that is not there. */
+export function flagOf(value: unknown): boolean | undefined {
+  if (isAbsent(value)) return undefined;
+  if (typeof value !== "boolean") {
+    throw new UnreadableAnswer("A part of the answer is neither true nor false.");
+  }
+  return value;
 }

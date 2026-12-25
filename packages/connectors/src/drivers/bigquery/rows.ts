@@ -2,6 +2,7 @@ import type { Readable } from "node:stream";
 import { READ_SLACK } from "../../batch-bytes.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
+import { SaidBack, UnreadableAnswer } from "./json.ts";
 import { whileItComes } from "./silence.ts";
 
 /**
@@ -22,16 +23,6 @@ const CLOSE_OBJECT = 0x7d;
 
 const isSpace = (byte: number): boolean =>
   byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09;
-
-/** An answer that ended before its JSON did, or that is not the JSON the reference describes. */
-export class UnreadableAnswer extends Error {}
-
-/** An answer that holds the token it was asked with, which is shown, kept, and logged nowhere. */
-export class SaidBack extends UnreadableAnswer {
-  constructor() {
-    super("The answer says its request's token back.");
-  }
-}
 
 /**
  * One page of a statement's results, read as it arrives: an object whose
@@ -68,6 +59,8 @@ export class PageReader {
   #pieces: Buffer[] = [];
   #held = 0;
   #inRow = false;
+  /** What may come between rows: a row or the list's end first, a comma or its end after one, and a row after that. */
+  #due: "first" | "comma" | "row" = "first";
 
   /** `token` is what the request for the page carried: a page that holds it is refused (`SaidBack`). */
   constructor(stream: Readable, room?: RunRoom, token?: string) {
@@ -128,11 +121,16 @@ export class PageReader {
       }
       if (!this.#inRow) {
         const byte = piece[this.#offset] as number;
-        if (isSpace(byte) || byte === COMMA) {
+        if (isSpace(byte)) {
           this.#offset++;
           continue;
         }
-        if (byte === CLOSE_LIST) {
+        if (byte === COMMA && this.#due === "comma") {
+          this.#due = "row";
+          this.#offset++;
+          continue;
+        }
+        if (byte === CLOSE_LIST && this.#due !== "row") {
           this.#keepAround(piece.subarray(this.#offset, this.#offset + 1));
           this.#offset++;
           this.#mode = "around";
@@ -140,7 +138,10 @@ export class PageReader {
           await this.#readAround();
           return null;
         }
-        if (byte !== OPEN_OBJECT) throw new UnreadableAnswer("A row is not an object.");
+        if (byte !== OPEN_OBJECT || this.#due === "comma") {
+          throw new UnreadableAnswer("The rows are not a list of objects.");
+        }
+        this.#due = "comma";
         this.#inRow = true;
         this.#depth = 0;
       }
