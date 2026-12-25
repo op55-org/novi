@@ -460,6 +460,10 @@ sampled yet is sampled after the next sync, if sampling is on.
   region"). Someone without that attribute sees no rows; one with several
   values sees rows matching any of them with *is*, and none of them with
   *is not*.
+  Capitals count with both, on MySQL and MariaDB too: where region *is*
+  `emea`, the rows of `EMEA` are not shown. They are in a Redshift database
+  or column made to ignore case, and in a SQLite, DuckDB, or PostgreSQL
+  column whose collation does, since Novi does not change how those compare.
 - A policy does nothing for someone another of their groups lets see the
   whole table: the rows a person sees are every group's together. The
   screen says so beside the policy, naming the groups; when Everyone sees
