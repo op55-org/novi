@@ -668,6 +668,98 @@ async function walk(viewport) {
     "Averages by a long name",
     looksWide(1, "wide-long-name", long),
   );
+  // Titles told apart by their last words, one of three lines on a phone, and a heading longer
+  // than a phone is wide. On a phone each is whole, and its card grows by its lines; beside other
+  // cards it stands on one line, and a pointer over it shows the rest.
+  const told = await send("dashboards", { name: "Returning customers", collectionId });
+  const toldCards = [
+    ["October orders from returning customers in the North East", cards[0], 6, 4],
+    ["October orders from returning customers in the North West", cards[0], 6, 4],
+    ["Orders", cards[0], 6, 4],
+    [
+      "Orders by month from returning customers who bought through our distributors in the North",
+      cards[3],
+      6,
+      8,
+    ],
+  ];
+  await send(
+    `dashboards/${told.id}`,
+    {
+      revision: told.revision,
+      name: told.name,
+      description: null,
+      tabs: [],
+      parameters: [],
+      questions: [],
+      cards: [
+        {
+          id: randomUUID(),
+          kind: "heading",
+          tabId: null,
+          text: "Orders placed with our distributors by customers in the North West",
+          x: 0,
+          y: 0,
+          w: 6,
+          h: 1,
+        },
+        ...toldCards.map(([title, { questionId }, w, h], index) => ({
+          id: randomUUID(),
+          kind: "question",
+          questionId,
+          tabId: null,
+          overrides: { title },
+          x: 6 * index,
+          y: 1,
+          w,
+          h,
+          wiring: [],
+        })),
+      ],
+    },
+    "PUT",
+  );
+  await show({ kind: "dashboard", id: told.id }, told.name, async () => {
+    for (const card of await view.locator(".dash-card").all()) {
+      await card.scrollIntoViewIfNeeded();
+      await card.locator(".viz-tile, [role=figure]").first().waitFor();
+    }
+    const names = view.locator(".dash-card__title, .dash-card__heading");
+    assert.equal(await names.count(), 1 + toldCards.length);
+    const cut = [];
+    for (const name of await names.all()) {
+      const words = await name.textContent();
+      // Whether the last word is where a person sees it: words cut short are outside their box.
+      const whole = await name.evaluate((element) => {
+        element.scrollIntoView({ block: "center" });
+        const text = element.firstChild;
+        const last = document.createRange();
+        last.setStart(text, text.data.lastIndexOf(" ") + 1);
+        last.setEnd(text, text.length);
+        const { left, right, top, bottom } = last.getBoundingClientRect();
+        return element.contains(document.elementFromPoint((left + right) / 2, (top + bottom) / 2));
+      });
+      if (whole) continue;
+      cut.push(words);
+      await name.hover();
+      assert.equal(await name.getAttribute("title"), words);
+    }
+    // Every name but "Orders" is longer than its card beside other cards.
+    assert.equal(cut.length, phone ? 0 : toldCards.length, `Cut short: ${cut.join(", ")}`);
+    if (phone) {
+      const heights = await view
+        .locator(".dash-card__body:has(.viz-tile)")
+        .evaluateAll((bodies) => bodies.map((body) => body.getBoundingClientRect().height));
+      assert.equal(heights.length, 3);
+      assert.equal(new Set(heights).size, 1, `The numbers' cards leave them ${heights} px`);
+    }
+    for (const card of await view.locator(".dash-grid__item").all()) {
+      const { x, width } = await card.boundingBox();
+      assert.ok(x >= 0 && x + width <= viewport.width, `A card is ${width} px wide`);
+    }
+    await view.evaluate(() => scrollTo(0, 0));
+    await shot(view, "titles", false);
+  });
   // A required value belongs to the review, never to the public address.
   const required = await send("questions", {
     name: "Returned items",

@@ -542,16 +542,37 @@
     grid-row: auto;
   }
 
+  /*
+   * A title and a heading are whole here, on as many lines as they take:
+   * nothing shows the rest of one by touch. A card grows by those lines, so
+   * its answer is as tall as under a title of one: each height is a card's
+   * with such a title, of which its borders and its header take 42 px.
+   */
+  .dash-card__title,
+  .dash-card__heading {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+
   .dash-grid__item[data-phone-height="small"] {
-    height: 160px;
+    --dash-phone-height: 160px;
   }
 
   .dash-grid__item[data-phone-height="medium"] {
-    height: 300px;
+    --dash-phone-height: 300px;
   }
 
   .dash-grid__item[data-phone-height="large"] {
-    height: 420px;
+    --dash-phone-height: 420px;
+  }
+
+  .dash-grid__item:not([data-phone-height="auto"]) .dash-card__body {
+    flex-basis: calc(var(--dash-phone-height) - 42px);
+  }
+
+  /* A card without a header: its borders alone. */
+  .dash-grid__item:not([data-phone-height="auto"]) .dash-card__body:first-child {
+    flex-basis: calc(var(--dash-phone-height) - 2px);
   }
 
   .dash-grid__item[data-phone-height="auto"] .dash-card {
