@@ -214,7 +214,7 @@ describe("a select's list, once an option is chosen", () => {
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Value" }));
   });
 
-  it("keeps the keyboard when no field takes a value, or nothing was chosen from the list", async () => {
+  it("keeps the keyboard when no field takes a value", async () => {
     render(<Leading />);
     const user = userEvent.setup();
     const condition = screen.getByRole("combobox", { name: "Condition" });
@@ -226,13 +226,98 @@ describe("a select's list, once an option is chosen", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "From" })),
     );
+  });
+
+  /** Opens the list, on the option the select already has. */
+  async function open() {
+    render(<Leading />);
+    const user = userEvent.setup();
+    const condition = screen.getByRole("combobox", { name: "Condition" });
     await user.click(condition);
-    await screen.findByRole("listbox");
+    const option = await screen.findByRole("option", { name: "is between" });
+    option.focus();
+    return { user, condition, option };
+  }
+  /** After the closed list has given focus back, if it does. */
+  const settled = () => new Promise((next) => setTimeout(next, 0));
+
+  it.each([
+    ["Enter", "Enter"],
+    ["Space", " "],
+  ])("hands it on when %s confirms the option it already has", async (_, key) => {
+    const { option } = await open();
+    fireEvent.keyDown(option, { key });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "From" }));
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "From" }));
+  });
+
+  it.each([
+    ["a click", "[MouseLeft]"],
+    ["a tap", "[TouchA]"],
+  ])("hands it on when %s confirms the option it already has", async (_, keys) => {
+    const { user, option } = await open();
+    await user.pointer({ keys, target: option });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "From" }));
+  });
+
+  it("keeps the keyboard when Escape closes the list, after a blank typed in it too", async () => {
+    const { user, condition, option } = await open();
+    // A blank in what is typed to find an option chooses none. Typed at once: a second starts it anew.
+    fireEvent.keyDown(option, { key: "i" });
+    fireEvent.keyDown(option, { key: " " });
+    expect(screen.getByRole("listbox").contains(option)).toBe(true);
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(document.activeElement).toBe(condition));
-    // A letter typed on the closed select changes it, and the next letter is typed there too.
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await settled();
+    expect(document.activeElement).toBe(condition);
+  });
+
+  it("keeps the keyboard when a click outside closes the list", async () => {
+    const { condition } = await open();
+    await settled();
+    fireEvent.pointerDown(document.body, { button: 0, pointerType: "mouse" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    await settled();
+    expect(document.activeElement).toBe(condition);
+  });
+
+  it("keeps the list, and the keyboard in it, when a press that scrolled it lets go", async () => {
+    const { user, condition, option } = await open();
+    const list = screen.getByRole("listbox");
+    // The page has no layout here: the list is told that it holds more than it shows.
+    const viewport = list.querySelector(".ui-select__viewport");
+    if (!viewport) throw new Error("No viewport");
+    Object.defineProperty(viewport, "scrollHeight", { value: 100 });
+    fireEvent.scroll(viewport);
+    const arrow = await waitFor(() => {
+      const found = list.querySelector(".ui-select__scroll");
+      if (!found) throw new Error("No arrow");
+      return found;
+    });
+    const pointer = { pointerId: 7, pointerType: "mouse", isPrimary: true, button: 0 };
+    fireEvent.pointerDown(arrow, pointer);
+    // At the end of the list its arrow is gone, and an option is under the pointer.
+    fireEvent.pointerMove(option, pointer);
+    fireEvent.pointerUp(option, pointer);
+    fireEvent.click(option, { detail: 1 });
+    expect(screen.getByRole("listbox")).toBe(list);
+    expect(list.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    await settled();
+    expect(document.activeElement).toBe(condition);
+  });
+
+  it("keeps the keyboard when a letter typed on the closed select changes it", async () => {
+    render(<Leading />);
+    const condition = screen.getByRole("combobox", { name: "Condition" });
+    condition.focus();
+    // The next letter is typed there too.
     fireEvent.keyDown(condition, { key: "i" });
     await screen.findByRole("textbox", { name: "Value" });
+    await settled();
     expect(document.activeElement).toBe(condition);
   });
 });

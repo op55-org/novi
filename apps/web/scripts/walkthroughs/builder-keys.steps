@@ -170,7 +170,14 @@
   expect-focus=role=option[name=/^is more than$/]
   press=Enter
   expect-focus=role=dialog[name="Add"] >> role=textbox[name="Value"]
+  # Confirming the condition it already has goes on to the value too, in time for what is typed next.
+  press=Shift+Tab
+  expect-focus=role=combobox[name="Condition"]
+  press=Enter
+  expect-focus=role=option[name=/^is more than$/]
+  press=Enter
   type=140
+  expect-value=role=dialog[name="Add"] >> role=textbox[name="Value"]::140
   tree=12-result-filter::role=dialog[name="Add"]
   press=Enter
   expect=role=button[name="Filter: Sum of Net ÷ Count is more than 140"]

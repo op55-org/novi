@@ -332,6 +332,19 @@ describe("the control that takes a filter's value, once a choice has been made",
     expect(words(view.query())).toBe("Orders where Total is at least 140");
   });
 
+  it("has it when the condition it already has is confirmed", async () => {
+    const view = renderSentence();
+    const opened = await filterOn("Total");
+    await choose(opened, "is more than");
+    const value = opened.popover.getByRole("textbox", { name: "Value" });
+    await hasKeyboard(() => value);
+    await choose(opened, "is more than");
+    await hasKeyboard(() => value);
+    await opened.user.keyboard("140{Enter}");
+    await screen.findByRole("button", { name: "Filter: Total is more than 140" });
+    expect(words(view.query())).toBe("Orders where Total is more than 140");
+  });
+
   it("has it whatever the control is, and the list keeps it where there is none", async () => {
     renderSentence();
     const opened = await filterOn("Total");

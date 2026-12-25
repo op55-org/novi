@@ -282,6 +282,9 @@ describe("data permissions", () => {
     // Each choice hands the keyboard to what takes its value: typed, and added by Enter.
     const attribute = within(editor).getByRole("combobox", { name: "Attribute" });
     await waitFor(() => expect(document.activeElement).toBe(attribute));
+    // The choice it already has hands it on as another does.
+    await choose(user, "Condition", "is the person's");
+    await waitFor(() => expect(document.activeElement).toBe(attribute));
     await choose(user, "Condition", "is not the person's");
     await waitFor(() => expect(document.activeElement).toBe(attribute));
     await choose(user, "Condition", "is the person's");

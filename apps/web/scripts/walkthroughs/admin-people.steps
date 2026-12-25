@@ -79,6 +79,10 @@
   |expect-focus=role=dialog >> css=[aria-busy=true]|eval=window.listValues()
   |expect=role=dialog >> text=No values to choose from.|expect-focus=role=dialog >> role=combobox[name="Condition"]
   |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is the person's"]
+  |expect-focus=role=dialog >> role=combobox[name="Attribute"]
+# The condition it already has, chosen again, goes on to what takes its value too.
+  |click=role=dialog >> role=combobox[name="Condition"]|click=role=option[name="is the person's"]
+  |expect-focus=role=dialog >> role=combobox[name="Attribute"]
   |fill=role=dialog >> role=combobox[name="Attribute"]::country|shot=policy
   |click=role=dialog >> role=button[name="Limit rows"]|expect=text=only rows where|shot=policy-added
   |click=role=region[name="Changes not saved"] >> role=button[name="Save changes"]|expect=role=dialog|shot=review
