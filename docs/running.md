@@ -1092,6 +1092,9 @@ Check who can see the rows before replacing or appending. Anyone with
 a listed public link may see results from the file. Check the names before replacing
 a file. Approval follows the name. Reordering the file alone keeps the
 table's column order, including for SQL that reads columns by position.
+Changing only the case of a heading, `qty` to `QTY`, renames the column.
+Builder questions and their links go on. Check SQL that names its outputs
+by the column.
 
 - A returning name can show its values immediately. If you rename
   `branch` to the approved name `city`, visitors can see the branches

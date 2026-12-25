@@ -2388,7 +2388,8 @@ asks its questions there.
   and reads at most 500 tables.
 - **Columns change as the service's do.** A column a table newly declares
   (a custom field) or declares with another type makes that table read in
-  full again; one it no longer declares is dropped. The metadata sync
+  full again; one it no longer declares is dropped. One whose letters alone
+  change case is renamed and keeps its rows. The metadata sync
   then marks the field inactive, as for a database. A table of items of
   several shapes (`openColumns`, DynamoDB's) finds its columns in its
   rows: a batch adds the ones it brings and widens a column to a type
@@ -2550,6 +2551,13 @@ reading. A replacement compares the live schema with the proposed
 columns, including additions. Removal compares it with no table. Appending
 rows keeps the schema.
 
+- A replacement that changes only the case of a column's letters renames
+  that column: the copy compares names without case. The preview names one
+  change (`qty → QTY`) and the store renames the column where it stands. Its
+  field stays the same (`uploadedFields`), so builder questions, filters,
+  row policies, saved settings and links go on under the name they use and
+  show the new letters. SQL sees the new letters, and an output it takes
+  its name from may no longer match an approved one.
 - Novi resolves the saved question graph against each in a private scope
   of the query pipeline. A use that resolves now and fails on the proposed
   schema is named. This includes collisions with added columns, joined

@@ -77,7 +77,12 @@ export async function uploadLinks(
     possible = new Set<string>(),
     possibleGone = new Set<string>(),
     gone = new Set<string>();
-  const candidates = new Set([...added, ...renamed]);
+  // A name typed for a column can be a field's own in other letters.
+  const inAnyCase = new Map([...next].map((name) => [name.toLowerCase(), name]));
+  const candidates = new Set([
+    ...added,
+    ...renamed.map((name) => inAnyCase.get(name.toLowerCase()) ?? name),
+  ]);
   const fromFile = (field: InputField) =>
     field.datasourceId === source && field.schema === table.schema && field.table === table.name;
   for (const row of rows) {

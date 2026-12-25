@@ -1452,6 +1452,98 @@ it("sends every calculation of one name, on each link and within one", async () 
     await admin.ok(publicLinkRoutes.stop, { params: { id }, body: { linkRevision: 1 } });
 }, 120000);
 
+it("renames a column whose letters alone change case, and keeps everything that reads it", async () => {
+  const { table } = await save(await ready("qty,city\n7,York"), "Crates");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Crates");
+  if (!table || !row) throw Error("Missing Crates");
+  await sharing(admin);
+  const create = async (name: string, query: Query) =>
+    (
+      await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: ROOT_COLLECTION_ID, query },
+      })
+    ).id;
+  const built: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: table.source,
+    source: { type: "table", schema: null, table: "Crates" },
+    stages: [{}],
+  };
+  const everything = await create("Crates", built);
+  const total = await create("Crates in all", {
+    ...built,
+    stages: [{ aggregations: [{ name: "total", expr: call("sum", [col("qty")]) }] }],
+  });
+  const sql = await create("Crates as stored", {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: table.source,
+    text: "select * from Crates",
+    tags: [],
+  });
+  const link = await makeLink(admin, { kind: "question", id: everything });
+  const guest = server.client();
+  const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+  const run = (id: string) => runResult(admin, runRoutes.question, { params: { id }, body: {} });
+  const fields = async () =>
+    (await admin.ok(metadataRoutes.table, { params: { id: row.id } })).fields;
+  const [quantity] = await fields();
+  let revision = 1;
+  for (const [csv, was, now, rows] of [
+    [
+      "QTY,city\n4,Bath\n9,Hull",
+      "qty",
+      "QTY",
+      [
+        [4, "Bath"],
+        [9, "Hull"],
+      ],
+    ],
+    ["city,Qty\nLeeds,2", "QTY", "Qty", [[2, "Leeds"]]],
+  ] as const) {
+    const file = await ready(csv, { id: row.id, revision, mode: "replace" });
+    const { impact, problem } = await admin.ok(routes.preview, {
+      params: { id: file },
+      body: {},
+    });
+    expect(problem).toBeNull();
+    expect(impact.columns).toEqual([`${was} → ${now}`]);
+    // Only a statement can see the letters change.
+    expect(impact.names).toEqual(["Crates as stored"]);
+    expect(impact.links).toMatchObject({
+      direct: { count: 1, references: [link.reference] },
+      broken: { count: 0 },
+      fewer: { count: 0 },
+      columns: { shown: [], private: [], gone: [], possible: [], possibleGone: [] },
+    });
+    expect(impact.links?.atRisk?.references).not.toContain(link.reference);
+    expect((await save(file, "Crates")).stage).toBe("done");
+    const stored = await run(sql);
+    expect(stored.columns.map((c) => c.reportedName ?? c.name)).toEqual([now, "city"]);
+    expect(resultRows(stored)).toEqual(rows.map(([qty, city]) => ({ [now]: qty, city })));
+    const listed = await run(everything);
+    expect(listed.columns.map((c) => c.displayName)).toEqual([now, "city"]);
+    expect(resultRows(listed)).toEqual(rows.map(([qty, city]) => ({ qty, city })));
+    expect(resultRows(await run(total))).toEqual([
+      { total: rows.reduce((sum, [qty]) => sum + qty, 0) },
+    ]);
+    const visited = await answer(guest, link, publicationId, publicationId);
+    if (typeof visited === "string") throw Error(visited);
+    expect(resultRows(visited)).toEqual(rows.map(([qty, city]) => ({ qty, city })));
+    expect((await fields())[0]).toMatchObject({ id: quantity?.id, name: "qty", displayName: now });
+    revision++;
+  }
+  // Another type is still a change to whatever adds it up, in any letters.
+  const file = await ready("QTY,city\nmany,Bath", { id: row.id, revision, mode: "replace" });
+  const { impact } = await admin.ok(routes.preview, { params: { id: file }, body: {} });
+  expect(impact.columns).toEqual(["Qty → QTY"]);
+  expect(impact.names).toEqual(expect.arrayContaining(["Crates in all", "Crates as stored"]));
+  await admin.ok(routes.discard, { params: { id: file } });
+  await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+}, 180000);
+
 it("keeps positional SQL working across reordered replacements, appends and a rebuild", async () => {
   const { table } = await save(await ready("qty,city\n7,York"), "Consignments");
   const row = (await admin.ok(routes.mine, { query: {} })).tables.find(
