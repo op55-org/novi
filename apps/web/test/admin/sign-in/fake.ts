@@ -76,10 +76,44 @@ interface Refused {
 const textIn = (value: FormValue[string] | undefined): string =>
   typeof value === "string" ? value.trim() : "";
 
-export const CERTIFICATE =
-  "-----BEGIN CERTIFICATE-----\nTUlJQyBvZiB0aGUgdGVzdHM=\n-----END CERTIFICATE-----";
-export const NEXT_CERTIFICATE =
-  "-----BEGIN CERTIFICATE-----\nTUlJQyBvZiB0aGUgbmV4dCB5ZWFy\n-----END CERTIFICATE-----";
+const pemOf = (base64: string) =>
+  `-----BEGIN CERTIFICATE-----\n${(base64.match(/.{1,64}/g) ?? []).join("\n")}\n-----END CERTIFICATE-----`;
+
+/** Stand-ins for certificates: each a DER sequence, as one is, of a few words. */
+export const CERTIFICATE = pemOf("MBFNSUlDIG9mIHRoZSB0ZXN0cw==");
+export const NEXT_CERTIFICATE = pemOf("MBVNSUlDIG9mIHRoZSBuZXh0IHllYXI=");
+
+const BLOCK = /-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----/g;
+
+/** Whether `base64` is exactly one DER sequence: its tag, how many bytes follow, and just those. */
+function isOneSequence(base64: string): boolean {
+  let bytes: string;
+  try {
+    bytes = atob(base64);
+  } catch {
+    return false;
+  }
+  return (
+    btoa(bytes) === base64 && bytes.startsWith("0") && bytes.charCodeAt(1) === bytes.length - 2
+  );
+}
+
+/**
+ * A certificates field, read whole or refused as the server refuses it: PEM
+ * blocks and nothing beside them, or one certificate's bare base64, each
+ * holding one and no more. Kept as PEM, each once.
+ */
+function tidyCertificates(text: string): string | Refused {
+  const refused = (message: string): Refused => ({ field: "certificates", message });
+  if (text.includes("PRIVATE KEY")) return refused("This holds a private key.");
+  const blocks = [...text.matchAll(BLOCK)].map((match) => match[1] ?? "");
+  if (blocks.length > 0 && text.replace(BLOCK, "").trim() !== "") {
+    return refused("This holds more than whole certificates: one may be cut short.");
+  }
+  const found = (blocks.length > 0 ? blocks : [text]).map((one) => one.replace(/\s+/g, ""));
+  if (!found.every(isOneSequence)) return refused("This is not a certificate Novi can read.");
+  return [...new Set(found)].map(pemOf).join("\n");
+}
 
 /** The one SAML provider there is to read: where its metadata is, and what that says. */
 export const SAML_METADATA = {
@@ -93,7 +127,7 @@ export const SAML_METADATA = {
 };
 
 /** SAML's settings: read from metadata or as entered, and kept as if entered. */
-function tidySaml(settings: FormValue): FormValue | Refused {
+function tidySaml(settings: FormValue): { settings: FormValue } | Refused {
   let read: FormValue;
   if (settings.source === "address") {
     if (textIn(settings.metadataUrl) !== SAML_METADATA.address) {
@@ -109,38 +143,46 @@ function tidySaml(settings: FormValue): FormValue | Refused {
     }
     read = SAML_METADATA.says;
   } else {
-    read = {
-      signOnUrl: textIn(settings.signOnUrl),
-      issuer: textIn(settings.issuer),
-      certificates: textIn(settings.certificates),
-    };
-    if (!textIn(read.signOnUrl).startsWith("https://")) {
+    const signOnUrl = textIn(settings.signOnUrl);
+    if (!signOnUrl.startsWith("https://")) {
       return { field: "signOnUrl", message: "The sign-on address starts with https://." };
     }
-    if (read.issuer === "") return { field: "issuer", message: "Enter the provider's entity ID." };
-    if (!textIn(read.certificates).startsWith("-----BEGIN CERTIFICATE-----")) {
-      return { field: "certificates", message: "This is not a certificate Novi can read." };
-    }
+    const issuer = textIn(settings.issuer);
+    if (issuer === "") return { field: "issuer", message: "Enter the provider's entity ID." };
+    const certificates = tidyCertificates(textIn(settings.certificates));
+    if (typeof certificates !== "string") return certificates;
+    read = { signOnUrl, issuer, certificates };
   }
   const names = ["emailAttribute", "nameAttribute", "subjectAttribute"]
     .map((key) => [key, textIn(settings[key])] as const)
     .filter(([, name]) => name !== "");
   return {
-    source: "entered",
-    ...read,
-    ...Object.fromEntries(names),
-    startsThere: settings.startsThere === true,
+    settings: {
+      source: "entered",
+      ...read,
+      ...Object.fromEntries(names),
+      startsThere: settings.startsThere === true,
+    },
   };
 }
 
 /** What each kind makes of the settings it is given, as its `normalize` does; as they are when absent. */
-const TIDIES: Record<string, (settings: FormValue) => FormValue | Refused> = {
+const TIDIES: Record<string, (settings: FormValue) => { settings: FormValue } | Refused> = {
   saml: tidySaml,
   oidc: (settings) =>
     typeof settings.issuer === "string" && settings.issuer.startsWith("https://")
-      ? settings
+      ? { settings }
       : { field: "issuer", message: "An issuer's address starts with https://." },
 };
+
+/** The settings as `type` keeps them, or the server's refusal of them. */
+function tidy(type: string, settings: FormValue): { settings: FormValue } | { refused: Answer } {
+  const tidied = TIDIES[type]?.(settings) ?? { settings };
+  if ("settings" in tidied) return tidied;
+  return {
+    refused: refuse(400, "invalid-request", tidied.message, { field: tidied.field }),
+  };
+}
 
 let counter = 0;
 function newId(): string {
@@ -399,15 +441,13 @@ export class FakeSignInNovi {
 
   /** Splits a body's settings into what is kept and the secrets it sets or removes. */
   private takeSettings(provider: StoredProvider, settings: FormValue): Answer | null {
-    const tidied = TIDIES[provider.type]?.(settings) ?? settings;
-    if (typeof tidied.field === "string" && typeof tidied.message === "string") {
-      return refuse(400, "invalid-request", tidied.message, { field: tidied.field });
-    }
+    const tidied = tidy(provider.type, settings);
+    if ("refused" in tidied) return tidied.refused;
     const secrets = this.secretKeys(provider.type);
     const moved = this.moved(provider, settings);
     if (moved) return moved;
     const kept: Record<string, FormValue[string]> = {};
-    for (const [key, value] of Object.entries(tidied as FormValue)) {
+    for (const [key, value] of Object.entries(tidied.settings)) {
       if (secrets.includes(key)) {
         // Left out keeps it, text replaces it, null removes it.
         provider.secrets[key] = value !== null;
@@ -501,6 +541,8 @@ export class FakeSignInNovi {
       if (from && from.revision !== saved?.revision) {
         return refuse(409, "conflict", `Someone changed ${from.name} while you were editing.`);
       }
+      const tidied = tidy(type, settings);
+      if ("refused" in tidied) return ok({ ok: false, problem: messageOf(tidied.refused) });
       const moved = from ? this.moved(from, settings) : null;
       if (moved) return ok({ ok: false, problem: messageOf(moved) });
       const cannot = this.cannotUse.get(type);
@@ -631,10 +673,10 @@ export class FakeSignInNovi {
     // Checked first, then done whole, as one transaction is.
     const next = structuredClone(provider);
     if (input.settings !== undefined) {
-      const refused = this.takeSettings(next, input.settings);
-      if (refused) return refused;
+      const tidied = tidy(provider.type, input.settings);
+      if ("refused" in tidied) return tidied.refused;
       const identifying = this.kindOf(provider.type)?.identifies ?? [];
-      const changed = changedAmong(identifying, provider.settings, next.settings);
+      const changed = changedAmong(identifying, provider.settings, tidied.settings);
       if (changed.length > 0 && provider.people > 0) {
         return refuse(
           409,
@@ -643,6 +685,9 @@ export class FakeSignInNovi {
           { field: changed[0] ?? "settings" },
         );
       }
+      // After it, as a secret entered again would not let that change through.
+      const refused = this.takeSettings(next, input.settings);
+      if (refused) return refused;
     }
     if (input.sessionHours !== undefined) next.sessionHours = input.sessionHours;
     if (input.name !== undefined) next.name = input.name;
