@@ -2137,6 +2137,11 @@ until they are replaced.
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
 | commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is older than its database, which Novi X has upgraded, so it does not serve it. Tell whoever runs Novi to replace this server with Novi X or later.* A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
+Results Novi keeps do not outlast an upgrade that changes how they are
+kept: a question reads its data source again when it is next opened, and a
+run that was waiting for a result another server was handing over runs its
+statement itself.
+
 1. Back up ([Backups](#backups)).
 2. Start the new image in place of the old one. It brings its database up
    to date at startup; when several servers start together, one does it

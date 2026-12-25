@@ -1032,6 +1032,57 @@ describe("drafts saved before the questions they use were written down", () => {
   });
 });
 
+describe("results kept before they named their question", () => {
+  const source = "0193a000-0000-7000-8000-000000000141";
+
+  /** Gives the database results as the release before kept them, upgrades it, and checks that none is left. */
+  async function keepsNone(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO data_sources (id, name, engine, settings, secrets, created_at, updated_at)
+       VALUES ($1, 'Shop', 'postgres', '{}', '{}', now(), now())`,
+      [source],
+    );
+    const kept = [
+      ["0193a000-0000-7000-8000-000000000142", "cache"],
+      // On its way from the server that computed it to the runs of others.
+      ["0193a000-0000-7000-8000-000000000143", "handover"],
+    ];
+    for (const [id, kind] of kept) {
+      await query(
+        `INSERT INTO stored_results (id, key, kind, datasource_id, settings_version,
+           metadata_generation, result_bytes, stored_bytes, chunks, computed_at, expires_at, used_at)
+         VALUES ($1, $2, $2, $3, 1, 1, 1, 1, 1, now(), now() + interval '1 day', now())`,
+        [id, kind, source],
+      );
+      await query("INSERT INTO stored_result_chunks (result_id, seq, data) VALUES ($1, 0, $2)", [
+        id,
+        Buffer.from("sealed"),
+      ]);
+    }
+    await upgrade();
+    for (const table of ["stored_results", "stored_result_chunks", "data_sources"]) {
+      const { rows } = await query(`SELECT count(*)::int AS left FROM ${table}`);
+      expect([table, rows[0]?.left]).toEqual([table, table === "data_sources" ? 1 : 0]);
+    }
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0048_delete_for_good");
+    const database = embeddedDatabase(client);
+    await keepsNone(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0048_delete_for_good");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await keepsNone(query, () => database.migrate());
+  });
+});
+
 describe("a synced copy made by the release before syncs owned their copies", () => {
   const source = "0193a000-0000-7000-8000-0000000000e1";
   const ENTRIES: SyncedTable = {

@@ -1,3 +1,5 @@
+-- Results are kept by the question they are of, and go with it. One kept without its question could go with none, so none is carried over: a result is computed again when it is next asked for.
+TRUNCATE TABLE "stored_result_chunks", "stored_results";--> statement-breakpoint
 ALTER TABLE "drafts" ADD COLUMN "uses" uuid[];--> statement-breakpoint
 ALTER TABLE "revisions" ADD COLUMN "automatic" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "stored_results" ADD COLUMN "question_id" uuid;--> statement-breakpoint
