@@ -70,19 +70,33 @@ async function occurrence(services: Services, db: Executor, row: Subscription, r
   );
 }
 
-// How a time promised is sent once. `next_at` is the row's cursor: every time
-// before it was sent or recorded, and nothing at or after it was. All that
-// moves it (the sweep, a sending's end, an edit, a pause, a new report zone)
-// first locks the row, and only then reads the clock, so for one row they
-// stand in the order of its lock and each reads a cursor the one before left.
+// How a time promised is sent once. `settled_at` says how far a row has been
+// settled: every time promised up to it was sent or recorded, and none up to
+// it is sent again, whichever calendar gives it. It only moves forward, also
+// between servers whose clocks differ. `next_at` is the first time after it
+// on the row's own calendar. All that moves them (the sweep, a sending's end,
+// an edit, a pause, a new report zone) first locks the row, and only then
+// reads the clock, so for one row they stand in the order of its lock.
+
+/** Where a schedule stands. */
+export type Cursor = Pick<Subscription, "zone" | "settledAt" | "nextAt">;
+
+/** A calendar from `now` on, or from as far as the row was already settled when that is later. */
+function startFrom(settled: Date | null, schedule: Schedule, zone: string, now: Date): Cursor {
+  const settledAt = new Date(Math.max(settled?.getTime() ?? 0, now.getTime()));
+  const nextAt = new Date(nextOccurrence(schedule, zone, settledAt.getTime()));
+  return { zone, settledAt, nextAt };
+}
 
 /** Send or record every time due by `now`. The caller holds the row's lock and read `now` under it. */
 async function advance(services: Services, db: Executor, row: Subscription, now: Date) {
   if (row.nextAt > now) return;
   const zone = row.zone;
   const schedule = row.spec.schedule;
-  const nextAt = new Date(nextOccurrence(schedule, zone, now.getTime()));
-  await db.update(subscriptions).set({ nextAt, zone }).where(eq(subscriptions.id, row.id));
+  await db
+    .update(subscriptions)
+    .set(startFrom(row.settledAt, schedule, zone, now))
+    .where(eq(subscriptions.id, row.id));
   const pause = await pauseReason(db, row);
   if (pause) {
     // Nobody chose a pause of the item's or the owner's: its first time passed over is recorded.
@@ -108,31 +122,11 @@ async function advance(services: Services, db: Executor, row: Subscription, now:
   await queueSending(services, db, row, new Date(due));
 }
 
-/** The calendar a row's cursor was reckoned on. */
-type Calendar = Pick<Subscription, "nextAt" | "zone"> & { schedule: Schedule };
-
 /**
- * The first time of a calendar that takes over from `old` at `now`. A time
- * of the old one that its cursor has passed is spent even when it lies after
- * `now`: a server whose clock is ahead of this one's sent it, or a sending
- * ended between a zone's saving and its reaching this row.
- */
-function takeOver(old: Calendar, schedule: Schedule, zone: string, now: Date) {
-  let spent = now.getTime();
-  for (
-    let at = nextOccurrence(old.schedule, old.zone, spent);
-    at < old.nextAt.getTime();
-    at = nextOccurrence(old.schedule, old.zone, spent)
-  )
-    spent = at;
-  return new Date(nextOccurrence(schedule, zone, spent));
-}
-
-/**
- * The cursor after an owner's edit, for a row the caller has locked. An edit
- * that keeps the schedule keeps the time promised, due or not. A new
- * schedule first settles what was due under the old one, which goes as
- * `revision`, the edit being saved.
+ * Where an owner's edit leaves a row the caller has locked. An edit that
+ * keeps the schedule keeps the time promised, due or not. A new schedule
+ * first settles what was due under the old one, which goes as `revision`,
+ * the edit being saved.
  */
 export async function rescheduled(
   services: Services,
@@ -140,34 +134,51 @@ export async function rescheduled(
   row: Subscription,
   schedule: Schedule,
   revision: number,
-) {
-  if (isDeepStrictEqual(schedule, row.spec.schedule)) return { nextAt: row.nextAt, zone: row.zone };
+): Promise<Cursor> {
+  const { zone, settledAt, nextAt } = row;
+  if (isDeepStrictEqual(schedule, row.spec.schedule)) return { zone, settledAt, nextAt };
   const now = services.clock.now();
   await advance(services, db, { ...row, revision }, now);
-  const zone = (await readInstanceSettings(db)).reportTimeZone;
-  return { nextAt: takeOver({ ...row, ...row.spec }, schedule, zone, now), zone };
+  return startFrom(settledAt, schedule, (await readInstanceSettings(db)).reportTimeZone, now);
 }
 
 /**
- * The cursor after the owner's switch, for a row the caller has locked. A
- * pause records the time it holds back. Times passed while paused were
- * promised to nobody, so a resumed row starts from now.
+ * Where the owner's switch leaves a row the caller has locked. A pause
+ * records the time it holds back. Times passed while paused were promised
+ * to nobody, so a resumed row starts from now.
  */
 export async function switched(
   services: Services,
   db: Executor,
   row: Subscription,
   pause: boolean,
-) {
+): Promise<Cursor> {
+  const { zone, settledAt, nextAt } = row;
   const now = services.clock.now();
-  if (pause) {
-    if (row.nextAt <= now && !(await pauseReason(db, row)))
-      await occurrence(services, db, row, heldBack);
-  } else if (row.paused) {
-    const zone = (await readInstanceSettings(db)).reportTimeZone;
-    return { nextAt: takeOver({ ...row, ...row.spec }, row.spec.schedule, zone, now), zone };
+  if (pause && nextAt <= now) {
+    await passOver(services, db, row, now, heldBack);
+    return startFrom(settledAt, row.spec.schedule, zone, now);
   }
-  return { nextAt: row.nextAt, zone: row.zone };
+  if (!pause && row.paused)
+    return startFrom(
+      settledAt,
+      row.spec.schedule,
+      (await readInstanceSettings(db)).reportTimeZone,
+      now,
+    );
+  return { zone, settledAt, nextAt };
+}
+
+/** Record a due time its owner's command holds back, unless it was held back already. */
+async function passOver(
+  services: Services,
+  db: Executor,
+  row: Subscription,
+  now: Date,
+  result: string,
+) {
+  if (await pauseReason(db, row)) await advance(services, db, row, now);
+  else await occurrence(services, db, row, result);
 }
 
 // A schedule that exists is ordered with a zone change by its own row's lock.
@@ -179,11 +190,10 @@ export async function creatingSchedule(db: Executor) {
   await db.execute(sql`select pg_advisory_xact_lock_shared(${ZONE_LOCK})`);
 }
 
-/** The first cursor of a new subscription, under `creatingSchedule`. */
+/** Where a new subscription starts, under `creatingSchedule`. */
 export async function scheduled(services: Services, db: Executor, schedule: Schedule) {
   const zone = (await readInstanceSettings(db)).reportTimeZone;
-  const now = services.clock.now().getTime();
-  return { zone, nextAt: new Date(nextOccurrence(schedule, zone, now)) };
+  return startFrom(null, schedule, zone, services.clock.now());
 }
 
 /**
@@ -205,7 +215,7 @@ export async function changeReportZone(services: Services, db: Executor, since?:
       .select({
         id: subscriptions.id,
         nextAt: subscriptions.nextAt,
-        zone: subscriptions.zone,
+        settledAt: subscriptions.settledAt,
         schedule: sql`${subscriptions.spec}->'schedule'`.mapWith((value) =>
           scheduleSchema.parse(value),
         ),
@@ -217,22 +227,28 @@ export async function changeReportZone(services: Services, db: Executor, since?:
       .for("update");
     if (!rows.length) return;
     const now = since ?? services.clock.now();
-    const times = new Map<string, string>();
-    const instants: string[] = [];
-    for (const { id, ...old } of rows) {
-      if (old.nextAt <= now) {
+    // Most rows of a page start one of a few schedules at one instant.
+    const starts = new Map<string, Cursor>();
+    const cursors = [];
+    for (const { id, nextAt, settledAt, schedule } of rows) {
+      if (nextAt <= now) {
         const [due] = await db.select().from(subscriptions).where(eq(subscriptions.id, id));
         if (due) await advance(services, db, due, now);
       }
-      const key = JSON.stringify(old);
-      const time = times.get(key) ?? takeOver(old, old.schedule, zone, now).toISOString();
-      times.set(key, time);
-      instants.push(time);
+      const key = JSON.stringify([schedule, Math.max(settledAt.getTime(), now.getTime())]);
+      const cursor = starts.get(key) ?? startFrom(settledAt, schedule, zone, now);
+      starts.set(key, cursor);
+      cursors.push({
+        id,
+        next: cursor.nextAt.toISOString(),
+        settled: cursor.settledAt.toISOString(),
+      });
       after = id;
     }
-    await db.execute(sql`update ${subscriptions} set zone=${zone},next_at=times.at
-      from unnest(${sql.param(rows.map((row) => row.id))}::uuid[],${sql.param(instants)}::timestamptz[]) as times(id,at)
-      where ${subscriptions.id}=times.id`);
+    await db.execute(sql`update ${subscriptions} set zone=${zone},next_at=moved.next,settled_at=moved.settled
+      from unnest(${sql.param(cursors.map((c) => c.id))}::uuid[],${sql.param(cursors.map((c) => c.next))}::timestamptz[],
+        ${sql.param(cursors.map((c) => c.settled))}::timestamptz[]) as moved(id,next,settled)
+      where ${subscriptions.id}=moved.id`);
   }
 }
 

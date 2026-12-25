@@ -1652,6 +1652,12 @@ export const subscriptions = pgTable(
     revision: integer("revision").notNull().default(1),
     spec: document(subscriptionSpec, "subscription")("spec").notNull(),
     zone: text("zone").notNull(),
+    /**
+     * Every time promised up to here was sent or recorded, and none up to
+     * here is sent again. It never moves back, whatever the calendar does.
+     */
+    settledAt: at("settled_at").notNull(),
+    /** The first time after `settledAt` by the row's schedule and zone. */
     nextAt: at("next_at").notNull(),
     paused: boolean("paused").notNull().default(false),
     failures: integer("failures").notNull().default(0),

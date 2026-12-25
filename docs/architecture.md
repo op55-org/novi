@@ -6097,13 +6097,15 @@ and the note in its place says whether more was left out after it.
 as the rest of Novi for calendar schedules. Hourly matches actual minutes,
 including both copies of a repeated minute. Each server checks due times every 30 seconds.
 
-A subscription's next time is a cursor: every time before it was sent or
-recorded, and no later one was. A sweep, the end of a sending, an edit,
-a pause and a zone edit are all that move it. Each locks the
-subscription's row and reads the clock after that, so for one schedule
+A subscription keeps how far it has been settled (`settled_at`): every time
+promised up to there was sent or recorded, and none up to there is sent
+again, whichever calendar gives it. It only moves forward. The next time is
+the first after it by the row's schedule and zone. A sweep, the end of a
+sending, an edit, a pause and a zone edit are all that move them. Each locks
+the subscription's row and reads the clock after that, so for one schedule
 they follow each other in the order of the lock:
 
-| What happens | The cursor |
+| What happens | Settled, and the next time |
 | --- | --- |
 | A sweep finds it due (`SKIP LOCKED`) | Moves on. A job is queued, deduplicated by subscription. |
 | A sending ends after it came due | Moves on. The time is recorded as skipped. |
@@ -6112,11 +6114,12 @@ they follow each other in the order of the lock:
 | A pause | A time already due is recorded as skipped. Later ones pass unrecorded, and resuming starts from now. |
 | The item is in the trash or gone, or its owner is inactive | Moves on. The first time passed over is recorded, once for each such pause. |
 
-A new calendar never starts before a time the old cursor has passed, even
-one ahead of this server's clock, so servers whose clocks differ do not
-send it twice. No lock is shared by all schedules for this: nothing is
-decided across them, and one would hold every sweep and every sending's
-end on every server for as long as a zone edit takes.
+A new calendar starts from the clock or from what is already settled,
+whichever is later, so servers whose clocks differ do not send a time
+twice, however often the zone or the schedule changes. No lock is shared
+by all schedules for this: nothing is decided across them, and one would
+hold every sweep and every sending's end on every server for as long as a
+zone edit takes.
 
 A zone edit locks schedules in the order of their ids, 500 at a time, in
 the transaction that saves the setting, and keeps them locked until it

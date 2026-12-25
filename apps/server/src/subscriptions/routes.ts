@@ -249,11 +249,11 @@ export function registerSubscriptions(router: Router, services: Services) {
       await validateSpec(tx, subject, spec, ownerId);
       if (!(await channels(services, tx)).some((c) => c.id === spec.channel)) throw notReady();
       const revision = (before?.revision ?? 0) + 1;
-      const { zone, nextAt } = before
+      const cursor = before
         ? await rescheduled(services, tx, before, spec.schedule, revision)
         : await scheduled(services, tx, spec.schedule);
       const id = edit?.id ?? newId();
-      const change = { spec, zone, nextAt, revision };
+      const change = { spec, revision, ...cursor };
       if (before) await tx.update(subscriptions).set(change).where(eq(subscriptions.id, id));
       else await tx.insert(subscriptions).values({ ...change, id, ownerId });
       await audit(services, tx, actor, {

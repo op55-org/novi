@@ -147,6 +147,35 @@ test("a zone saved by a server whose clock is behind sends no minute twice", asy
   expect((await state(w)).reports).toHaveLength(1);
 });
 
+type Change = (w: ReportWorld, id: string) => Promise<unknown>;
+const awayAndBack: [string, Change, Change][] = [
+  ["zones", (w) => zone(w, "Asia/Tokyo"), (w) => zone(w, "Europe/London")],
+  [
+    "schedules",
+    (w, id) => edit(w, id, { schedule: { ...daily, hour: 20 } }),
+    (w, id) => edit(w, id, {}, 2),
+  ],
+];
+for (const [name, away, back] of awayAndBack)
+  test(`two ${name} saved by a server whose clock is behind, away and back, send no minute twice`, async (w) => {
+    const id = await w.save({ people: [w.owner], schedule: daily });
+    w.clock.advance(70 * SECOND);
+    await sweep(w);
+    const settled = async () => (await w.db.select().from(subscriptions))[0]?.settledAt;
+    const sent = await settled();
+    w.clock.advance(-20 * SECOND);
+    await away(w, id);
+    expect(await settled()).toEqual(sent);
+    await back(w, id);
+    expect.soft((await state(w)).next).toBe(tomorrow);
+    expect(await settled()).toEqual(sent);
+    w.clock.advance(20 * SECOND);
+    await sweep(w);
+    const after = await state(w);
+    expect(after.results).toEqual(["Sent"]);
+    expect(after.reports).toHaveLength(1);
+  });
+
 test("an earlier zone setting applied later keeps what a finished sending settled", async (w) => {
   const id = await w.save({ people: [w.owner], schedule: daily });
   w.clock.advance(50 * SECOND);

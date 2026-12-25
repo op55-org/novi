@@ -164,10 +164,30 @@ test("two zone changes between sweeps send the minute once, by the zone it was d
   expect(await w.state()).toEqual({ next, results: ["Sent"], reports: 1 });
 });
 
+test("two zones saved by a server 20 seconds behind the one that sent send the minute once", async (w) => {
+  const { a, b } = w;
+  const behind = manualClock();
+  a.clock = behind;
+  behind.advance(50_000);
+  w.clock.advance(70_000);
+  await calendar.dueSubscriptions(b);
+  await b.jobs.runDue();
+  expect(await w.state()).toEqual({ next: tomorrow, results: ["Sent"], reports: 1 });
+  expect((await w.zone("Asia/Tokyo")).status).toBe(200);
+  expect((await w.state()).next).toBe("2026-03-03T00:01:00.000Z");
+  expect((await w.zone("Europe/London")).status).toBe(200);
+  expect.soft((await w.state()).next).toBe(tomorrow);
+  behind.advance(20_000);
+  await Promise.all([calendar.dueSubscriptions(a), calendar.dueSubscriptions(b)]);
+  await a.jobs.runDue();
+  await b.jobs.runDue();
+  expect(await w.state()).toEqual({ next: tomorrow, results: ["Sent"], reports: 1 });
+});
+
 test("a failure on the second page undoes the first page and the setting", async (w) => {
   const { c, id, admin } = w;
-  await c.db.execute(sql`insert into subscriptions(id,owner_id,spec,zone,next_at)
-    select gen_random_uuid(),owner_id,spec,zone,next_at from subscriptions cross join generate_series(1,501)
+  await c.db.execute(sql`insert into subscriptions(id,owner_id,spec,zone,settled_at,next_at)
+    select gen_random_uuid(),owner_id,spec,zone,settled_at,next_at from subscriptions cross join generate_series(1,501)
     where id=${id}`);
   await c.db.execute(sql`update subscriptions set spec=jsonb_set(spec,'{schedule}','{}'::jsonb)
     where id=(select id from subscriptions order by id desc limit 1)`);

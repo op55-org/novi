@@ -846,6 +846,36 @@ describe("subscriptions after public link references", () => {
   );
 });
 
+describe("how far a subscription is settled", () => {
+  const tag = "0051_subscription_settled";
+  async function settles(query: Query, db: DatabaseHandle) {
+    await query(`INSERT INTO users (id,email,name,sort_key,attributes,created_at,updated_at)
+      VALUES (gen_random_uuid(),'a@example.org','A','a','{}',now(),now())`);
+    await query(`INSERT INTO subscriptions (id,owner_id,spec,zone,next_at)
+      SELECT gen_random_uuid(),users.id,'{}',zone,now()+ahead::interval
+      FROM users,(VALUES ('due','-1 minute'),('ahead','1 day')) AS kept(zone,ahead)`);
+    await db.migrate();
+    // A time already due is still to be sent. None before now is, for a schedule that waits.
+    const rows = await query(`SELECT zone, next_at > settled_at AS kept,
+      settled_at < now() AND settled_at > now() - interval '5 minutes' AS recent
+      FROM subscriptions ORDER BY zone`);
+    expect(rows.rows).toEqual([
+      { zone: "ahead", kept: true, recent: true },
+      { zone: "due", kept: true, recent: true },
+    ]);
+  }
+  it("is every time before the next one on PGlite", async () => {
+    const { client } = await databaseBefore(tag);
+    await settles((text, params) => client.query(text, params), embeddedDatabase(client));
+  });
+  it.skipIf(POSTGRES_URL === null)("is every time before the next one on PostgreSQL", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+    const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => db.close());
+    await settles(query, db);
+  });
+});
+
 describe("public link references", () => {
   const tag = "0040_public_link_numbers";
   async function numbers(query: Query, db: DatabaseHandle) {
