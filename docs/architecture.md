@@ -340,8 +340,12 @@ until an administrator reviews and publishes each one again.
   marks it beside the words and never writes it into them, so no title can
   pass for it. The same mark follows the card to its query, to the choices
   it supplies and to the list of cards left out.
-  Under a control that is not required, say that a
-  visitor can clear it and that its cards then show all their rows.
+  Under a control that is not required, say that a visitor can clear it,
+  and what that does: it takes this condition away, and no other. A card
+  whose SQL cannot do without the value has no answer then
+  (`needsValue`), which the review says, naming it where others keep
+  theirs. A default is shown as the control reads it
+  (`parameterValuesFor`): several values as a list, a period as one.
   Keep a filter's fixed list whatever its comparison, since it limits what
   a visitor may ask, and leave out what the comparison does not use:
   choices read from the data, and several values.

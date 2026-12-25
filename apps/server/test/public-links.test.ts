@@ -922,6 +922,103 @@ describe("a published copy", () => {
     expect(await read({ where: "EMEA" })).toBe("This question cannot be shown.");
   });
 
+  it("says which cards have no answer once a visitor clears a filter, and clearing takes away that condition alone", async () => {
+    const { admin, ids, server } = w;
+    const where = { name: "area", type: "text" as const, default: "EMEA" };
+    const field = { schema: "public", table: "orders", column: "region" };
+    const byId = { ...where, kind: "value" as const };
+    const statements = [
+      ["Left out", "[[ and region = {{area}} ]]", byId],
+      ["Needed", "and region = {{area}}", byId],
+      ["Compared", "and {{area}}", { ...where, kind: "field-filter" as const, field }],
+      [
+        "Required",
+        "and {{area}}",
+        { ...where, kind: "field-filter" as const, field, required: true },
+      ],
+    ] as const;
+    const titled = new Map([["Built", ids.ordersQuestion]]);
+    for (const [name, condition, tag] of statements) {
+      const query = {
+        type: "native" as const,
+        version: 1 as const,
+        language: "sql",
+        datasourceId: ids.source,
+        text: `select id from public.orders where total > 0 ${condition}`,
+        tags: [tag],
+      };
+      const { id } = await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: ids.shared, query },
+      });
+      titled.set(name, id);
+    }
+    const area = { parameterId: "area", target: { type: "tag" as const, name: "area" } };
+    const column = (name: string) => ({ type: "column" as const, stage: 0, column: col(name) });
+    const { id } = await admin.ok(boards.create, {
+      body: {
+        name: "Cleared",
+        description: null,
+        collectionId: ids.shared,
+        tabs: [],
+        parameters: [
+          { id: "area", slug: "area", name: "Area", type: "text", default: "EMEA" },
+          {
+            id: "over",
+            slug: "over",
+            name: "Over",
+            type: "number",
+            operator: "greater-than",
+            default: 100,
+            required: true,
+          },
+        ],
+        cards: [...titled].map(([title, questionId], i) => ({
+          id: newId(),
+          tabId: null,
+          kind: "question" as const,
+          questionId,
+          overrides: { title },
+          x: 0,
+          y: i * 6,
+          w: 8,
+          h: 6,
+          wiring:
+            title === "Built"
+              ? [
+                  { parameterId: "area", target: column("region") },
+                  { parameterId: "over", target: column("total") },
+                ]
+              : [area],
+        })),
+      },
+    });
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    const [cleared, kept] = link.preview.contents.controls;
+    expect(cleared?.cards).toEqual([
+      { text: "Built · Region" },
+      { text: "Left out · {{area}}" },
+      { text: "Needed · {{area}}", needsValue: true },
+      { text: "Compared · {{area}}" },
+      { text: "Required · {{area}}", needsValue: true },
+    ]);
+    // A filter that must have a value is never cleared.
+    expect(kept?.cards).toEqual([{ text: "Built · Total" }]);
+
+    const guest = server.client();
+    const page = await guest.ok(visit.page, {}, link.options);
+    const counts = async (parameters: ParameterValues) => {
+      const read = [];
+      for (const card of page.cards) {
+        const result = await answer(guest, link, page.publicationId, card.id, parameters);
+        read.push(typeof result === "string" ? "none" : result.rowCount);
+      }
+      return read;
+    };
+    // Of the four orders the other filter still keeps two.
+    expect(await counts({ area: null })).toEqual([2, 4, "none", 4, "none"]);
+    expect(await counts({})).not.toContain("none");
+  });
+
   it("opens the same address after replacing and then retiring the installation key", async () => {
     const { admin, server, ids } = w;
     const link = await makeLink(admin, { kind: "question", id: ids.ordersQuestion });

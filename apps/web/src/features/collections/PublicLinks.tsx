@@ -12,7 +12,7 @@ import {
   publicReviewInputsSchema,
   publicLinkRoutes as routes,
 } from "@novi/core";
-import { controlParameter, hasValue, markBlanks } from "@novi/query";
+import { controlParameter, hasValue, markBlanks, parameterValuesFor } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
@@ -526,7 +526,7 @@ function Review({
 
 type ReviewInputs = ReturnType<typeof publicReviewInputsSchema.parse>;
 
-function reviewText(value: string | number) {
+function reviewText(value: string | number | boolean) {
   return typeof value === "string" ? markBlanks(value) : String(value);
 }
 
@@ -541,12 +541,14 @@ function ReviewValue({
   label: string;
   timeZone: string;
 }) {
-  if (Array.isArray(value) && parameter.operator !== "between")
+  const { many, read, choices } = parameterValuesFor(parameter);
+  const chosen = many ? choices(read(value)) : [];
+  if (chosen.length > 0)
     return (
       <>
         {label}
         <ul aria-label={label}>
-          {value.map((item, i) => (
+          {chosen.map((item, i) => (
             <li key={i}>{reviewText(item)}</li>
           ))}
         </ul>
@@ -665,6 +667,8 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
   return controls.map(({ parameter: saved, cards, fields }) => {
     const parameter = controlParameter(saved);
     const { name, values } = parameter;
+    const { many } = parameterValuesFor(parameter);
+    const needing = cards.filter((card) => card.needsValue);
     const comparison = operatorsOf(parameter.type).find(
       (choice) => choice.value === (parameter.operator ?? "equals"),
     );
@@ -685,9 +689,7 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
                 parameter.operator === "between" ? parameter : { ...parameter, operator: undefined }
               }
               value={parameter.default}
-              label={
-                Array.isArray(parameter.default) ? t("Default for {name}", { name }) : t("Default")
-              }
+              label={many ? t("Default for {name}", { name }) : t("Default")}
               timeZone={timeZone}
             />
           </div>
@@ -699,8 +701,17 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
             ? tRich("Filters {cards}", { cards: <CardNames cards={cards} /> })
             : t("Filters no cards")}
         </p>
-        {parameter.required ? null : (
-          <p>{t("A visitor can clear it, and the cards it filters then show all their rows")}</p>
+        {parameter.required || !cards.length ? null : (
+          <p>
+            {needing.length === 0
+              ? t("A visitor can clear it, which takes this condition away")
+              : needing.length === cards.length
+                ? t("A visitor can clear it, but the cards it filters then have no answer")
+                : tRich(
+                    "A visitor can clear it, which takes this condition away, but there is then no answer from {cards}",
+                    { cards: <CardNames cards={needing} /> },
+                  )}
+          </p>
         )}
         {values?.source === "list" ? (
           <>

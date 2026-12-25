@@ -514,7 +514,7 @@ async function walk(viewport) {
   );
   assert.match(
     visibleContents,
-    /^A visitor can clear it, and the cards it filters then show all their rows$/m,
+    /^A visitor can clear it, which takes this condition away$/m,
   );
   assert.match(visibleContents, /Choices from orders\.status/);
   assert.match(visibleContents, /select count\(\*\) as order_count from orders/);

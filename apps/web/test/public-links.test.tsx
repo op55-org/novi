@@ -508,20 +508,26 @@ describe("public links in Share", () => {
     expect(controls[0]).toContain("No list of choices");
     expect(controls[1]).toContain("Fixed choices3");
   });
-  it("says of each control a visitor can clear what clearing it shows, listed or not", async () => {
+  it("says of each control a visitor can clear what clearing it does, listed or not", async () => {
     const { state } = await share();
     const list = { source: "list" as const, options: [{ value: "York" }] };
-    const kinds: [name: string, change: Partial<Parameter>][] = [
+    const city = { text: "Orders · City" };
+    const region = { text: "Orders by SQL · {{region}}", needsValue: true as const };
+    type Reviewed = (typeof state.controls)[number]["cards"];
+    const kinds: [name: string, change: Partial<Parameter>, cards?: Reviewed][] = [
       ["Typed", {}],
       ["Listed", { values: list }],
       ["Read from the data", { values: { source: "targets" } }],
       ["With a default", { values: list, default: "York", required: false }],
       ["Required", { required: true }],
       ["Required from a list", { values: list, required: true }],
+      ["Needed by one card", {}, [city, region]],
+      ["Needed by its card", {}, [region]],
+      ["On no card", {}, []],
     ];
-    state.controls = kinds.map(([name, change], i) => ({
+    state.controls = kinds.map(([name, change, cards = [city]], i) => ({
       parameter: { id: `c${i}`, slug: `c${i}`, name, type: "text", ...change },
-      cards: [{ text: "Orders · City" }],
+      cards,
       fields: [{ text: "orders.city" }],
     }));
     fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
@@ -536,19 +542,59 @@ describe("public links in Share", () => {
       return [
         name,
         / · Required( · |$)/.test(heading.textContent ?? ""),
-        within(control).queryAllByText(
-          "A visitor can clear it, and the cards it filters then show all their rows",
-        ).length,
+        within(control).queryByText(/^A visitor can clear it/)?.textContent ?? null,
       ];
     });
+    const goes = "A visitor can clear it, which takes this condition away";
     expect(said).toEqual([
-      ["Typed", false, 1],
-      ["Listed", false, 1],
-      ["Read from the data", false, 1],
-      ["With a default", false, 1],
-      ["Required", true, 0],
-      ["Required from a list", true, 0],
+      ["Typed", false, goes],
+      ["Listed", false, goes],
+      ["Read from the data", false, goes],
+      ["With a default", false, goes],
+      ["Required", true, null],
+      ["Required from a list", true, null],
+      [
+        "Needed by one card",
+        false,
+        `${goes}, but there is then no answer from Orders by SQL · {{region}}`,
+      ],
+      [
+        "Needed by its card",
+        false,
+        "A visitor can clear it, but the cards it filters then have no answer",
+      ],
+      ["On no card", false, null],
     ]);
+  });
+  it("shows one period in words and several choices as a list, however each is stored", async () => {
+    const { state } = await share();
+    const kinds: Partial<Parameter>[] = [
+      { type: "date-range", default: ["2025-01-01~2025-01-31"] },
+      { type: "date-range", operator: "equals", default: "2025-01-01~2025-01-31" },
+      { type: "number", operator: "between", default: [1, 4] },
+      { type: "text", default: ["York"] },
+      { type: "text", multiple: true, default: ["York"] },
+      { type: "text", multiple: true, default: "York" },
+    ];
+    state.controls = kinds.map((change, i) => ({
+      parameter: { id: `c${i}`, slug: `c${i}`, name: `F${i}`, type: "text", ...change },
+      cards: [{ text: "Orders" }],
+      fields: [],
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    const summary = await screen.findByText("What this link shows");
+    fireEvent.click(summary);
+    const shown = kinds.map((_, i) => {
+      const heading = within(summary.closest("details") as HTMLElement).getByText(
+        (text, element) => element?.tagName === "B" && text.startsWith(`F${i} · `),
+      );
+      const value = heading.nextElementSibling;
+      const items = Array.from(value?.querySelectorAll("li") ?? [], (item) => item.textContent);
+      return items.length ? items : value?.textContent;
+    });
+    const period = "Default · Jan 1, 2025 – Jan 31, 2025";
+    const range = "Default · 1 – 4";
+    expect(shown).toEqual([period, period, range, "Default · York", ["York"], ["York"]]);
   });
   it("shows filter defaults, targets, fields and fixed choices in the contents", async () => {
     await share();
