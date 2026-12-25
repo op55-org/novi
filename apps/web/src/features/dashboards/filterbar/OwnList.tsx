@@ -40,7 +40,9 @@ export interface OwnListProps {
  * and a menu that moves it or takes it off; then an empty line, which
  * becomes a choice as soon as it has a value. What is typed is the
  * dashboard's draft at every keystroke, as the filter's name is, so
- * nothing waits to be added when the settings are closed or saved.
+ * nothing waits to be added when the settings are closed or saved. A day
+ * that is not finished is a choice without a value: nothing is saved until
+ * it is one, or the choice is removed.
  */
 export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnListProps) {
   const id = useId();
@@ -148,7 +150,7 @@ export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnLi
             )}
             {wrong ? (
               <p className="dash-choices__error" id={errorId} role="alert">
-                {issueWords(choice, wrong)}
+                {issueWords(parameter, choice, wrong)}
               </p>
             ) : null}
           </li>
@@ -159,14 +161,15 @@ export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnLi
 }
 
 /** What is wrong with a line, in words for someone who is at it. */
-function issueWords(choice: Choice | null, wrong: string): string {
+function issueWords(parameter: Parameter, choice: Choice | null, wrong: string): string {
   if (choice === null) {
     return t(
       "A required filter needs something to choose. Add a value, or choose another source.",
     );
   }
-  return hasValue(choice.value)
-    ? wrong
+  if (hasValue(choice.value)) return wrong;
+  return parameter.type === "date"
+    ? t("This choice has no complete day. Give it one, or remove it.")
     : t("This choice has no value. Give it one, or remove it.");
 }
 
@@ -225,10 +228,13 @@ function ValueField({
           size="compact"
           aria-label={label}
           {...described}
-          day={value === null || value === "" ? null : String(value)}
+          day={value === null ? null : String(value) || undefined}
+          onFocus={() => onEditing(true)}
+          onBlur={() => onEditing(false)}
           onDayChange={(day) => {
             if (day !== null || value !== null) onChange(day ?? "");
           }}
+          onUnfinished={() => onChange("")}
         />
       );
     case "date-range": {

@@ -1,5 +1,5 @@
 import type { FilterValues, Parameter } from "@novi/core";
-import { screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { statusField } from "../questions/fixtures.tsx";
@@ -247,6 +247,79 @@ describe("a filter's own list", () => {
     await user.click(screen.getByRole("button", { name: /^Period/ }));
     // The bar says it in the same words, not as it is stored.
     expect(await screen.findByRole("radio", { name: "Previous 7 days" })).toBeDefined();
+  });
+});
+
+describe("a day of a list that is not finished", () => {
+  const days = parameter("Day", "date", {
+    id: "day",
+    values: { source: "list", options: [{ value: "2026-04-03", label: "Good Friday" }] },
+  });
+  const UNFINISHED = "This choice has no complete day. Give it one, or remove it.";
+  /** Leaves segments of a day in a field, as a browser has it: no value, and no change told. */
+  const leave = (input: HTMLElement) => {
+    const validity = { badInput: true };
+    Object.defineProperty(input, "validity", { value: validity, configurable: true });
+    input.focus();
+    fireEvent.keyUp(input, { key: "Backspace" });
+    return validity;
+  };
+
+  it("is said at its line and saves nothing, closed settings or not, until it is a day", async () => {
+    const { api, user, drawer, save, saved } = await settingsOf(days);
+    const input = drawer.getByLabelText("Choice 1");
+    const validity = leave(input);
+    // Not called wrong while it is being typed; not saved either.
+    expect(drawer.queryByRole("alert")).toBeNull();
+    expect(save().hasAttribute("disabled")).toBe(true);
+    await user.tab();
+    expect(drawer.getByRole("alert").textContent).toBe(UNFINISHED);
+    expect(input.getAttribute("aria-invalid")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(
+      await screen.findByText(
+        "A choice of Day has no value. Give it one, or take it off the list.",
+      ),
+    ).toBeDefined();
+    expect(save().hasAttribute("disabled")).toBe(true);
+    expect(api.saves).toHaveLength(0);
+    validity.badInput = false;
+    await user.click(screen.getByRole("button", { name: /^Day/ }));
+    const again = within(await screen.findByRole("dialog", { name: "Day" }));
+    expect(again.getByRole("alert").textContent).toBe(UNFINISHED);
+    fireEvent.change(again.getByLabelText("Choice 1"), { target: { value: "2026-04-05" } });
+    expect(again.queryByRole("alert")).toBeNull();
+    expect((await saved())?.values).toEqual({
+      source: "list",
+      options: [{ value: "2026-04-05", label: "Good Friday" }],
+    });
+  });
+
+  it("is dropped by undo, which shows the day there was", async () => {
+    const { user, drawer, save } = await settingsOf(days);
+    const input = drawer.getByLabelText("Choice 1") as HTMLInputElement;
+    const validity = leave(input);
+    await waitFor(() => expect(input.value).toBe(""));
+    validity.badInput = false;
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(input.value).toBe("2026-04-03");
+    expect(drawer.queryByRole("alert")).toBeNull();
+    // As it was saved: nothing to save, and nothing wrong.
+    expect(save().hasAttribute("disabled")).toBe(true);
+    expect(screen.queryByText(/has no value/)).toBeNull();
+  });
+
+  it("is a choice as soon as it is begun on the empty line, and can be removed", async () => {
+    const { user, drawer, choose, save } = await settingsOf(days);
+    leave(drawer.getByLabelText("Add a choice"));
+    await user.tab();
+    expect(drawer.getByRole("alert").textContent).toBe(UNFINISHED);
+    expect(save().hasAttribute("disabled")).toBe(true);
+    await choose(2, "Remove");
+    expect(drawer.queryByRole("alert")).toBeNull();
+    expect(drawer.queryByRole("button", { name: "Options for choice 2" })).toBeNull();
+    // What was begun is gone from the line too.
+    expect((drawer.getByLabelText("Add a choice") as HTMLInputElement).value).toBe("");
   });
 });
 

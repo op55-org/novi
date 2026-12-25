@@ -391,7 +391,8 @@ A question is shown, and edited, as a sentence of parts:
   one left for another source is there again on coming back. What is wrong
   with a choice is said at its line once the person leaves it; where the
   filter must have a value and its list has none, the last line asks for
-  one or another source. A default
+  one or another source. A day that is not finished is a choice without a
+  value. None of these can be saved. A default
   the list does not hold is said at Default and has to be changed before
   saving; one the columns do not hold now is said there too, and stays.
 - **Full screen** shows the dashboard without the app around it; its
