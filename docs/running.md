@@ -1784,8 +1784,9 @@ turn, Novi asks the person to try again. Preparation and other waits
 share that allowance. Use more slots where the source can support them,
 or stagger reports.
 
-An inactive owner or an item in the trash or gone pauses delivery until
-the cause ends. Five consecutive sendings that reach nobody because of
+An inactive owner or an item in the trash pauses delivery until the cause
+ends. Deleting the item for good, or removing its owner for good, ends the
+subscription. Five consecutive sendings that reach nobody because of
 a broken definition, a failed query or chart, a delivery fault or a
 timeout pause the subscription. Follow the advice beside the result and
 choose **Resume**. An unanswered handoff can count even if it arrived.
@@ -2001,7 +2002,7 @@ Settings**. A new installation keeps everything.
 | | |
 | --- | --- |
 | What goes | What was put in the trash longer ago than the days set, with everything that goes with it: cards that show it, subscriptions, public links, history, kept results. |
-| When | Checked every hour, by one server at a time, up to 5,000 things an hour. The next check goes on where the last one stopped, so a trash that was full when the setting was turned on takes several. |
+| When | Checked every hour, by one server at a time. A check looks at up to 5,000 things whose days are over, those that stay among them, and the next goes on where it stopped, so a full trash can take several. |
 | What stays | What something outside it still needs: a question another question is built on, or one that a public link to something else shows. It goes at the first check to come by once nothing does. |
 | What is recorded | One event for each thing on **Admin → Activity**, by its name, done by Novi. The server's log has the counts: "The trash was emptied." with `deleted` and `held`. |
 

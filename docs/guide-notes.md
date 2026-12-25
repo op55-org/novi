@@ -53,7 +53,10 @@ the screen they belong to.
 - Moving to the trash: people stop seeing it. A collection takes everything
   in it along. Dashboards that show a question in the trash say it is gone.
 - The trash keeps what was moved there until it is restored, which puts it
-  back where it was.
+  back where it was, or deleted for good, which cannot be undone.
+- An administrator can have the trash let go of things after a number of
+  days. It is checked every hour. What something else still needs stays
+  until nothing does.
 
 ## Questions
 
