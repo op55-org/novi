@@ -5,7 +5,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type DatabaseHandle, openPostgresDatabase, rowsOf } from "../src/db/database.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
-import { waitFor } from "./support/waiting.ts";
+import { soon, waitFor } from "./support/waiting.ts";
 
 /**
  * The server's pool when the application database drops its connections
@@ -19,6 +19,11 @@ let socket: PGLiteSocketServer;
 let relay: Server;
 let database: DatabaseHandle;
 const held = new Set<Socket>();
+/**
+ * A statement the database goes away at: its connection is cut once the whole
+ * of it has arrived, in one packet or, with `inTwo`, split in its middle.
+ */
+let cut: { at: string; inTwo: boolean; arrived: string } | null = null;
 const logger = memoryLogger();
 
 beforeAll(async () => {
@@ -29,7 +34,19 @@ beforeAll(async () => {
   relay = createServer((client) => {
     const upstream = connect(Number(port), host);
     held.add(client);
-    client.pipe(upstream);
+    client.on("data", (bytes: Buffer) => {
+      const middle = cut?.inTwo ? bytes.indexOf(cut.at) + Math.ceil(cut.at.length / 2) : 0;
+      for (const packet of [bytes.subarray(0, middle), bytes.subarray(middle)]) {
+        if (packet.length === 0) continue;
+        if (cut !== null) cut.arrived += packet.toString("latin1");
+        if (cut?.arrived.includes(cut.at)) {
+          client.resetAndDestroy();
+          return;
+        }
+        upstream.write(packet);
+      }
+    });
+    client.on("end", () => upstream.end());
     upstream.pipe(client);
     client.on("error", () => {});
     upstream.on("error", () => {});
@@ -47,10 +64,15 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  await database?.close();
-  await new Promise<void>((resolve) => relay.close(() => resolve()));
-  await socket?.stop();
-  await pglite?.close();
+  try {
+    // A pool that lost a place never ends. What serves it ends all the same.
+    if (database) await soon(database.close(), "the end of the pool");
+  } finally {
+    for (const client of held) client.destroy();
+    await new Promise<void>((resolve) => relay.close(() => resolve()));
+    await socket?.stop();
+    await pglite?.close();
+  }
 });
 
 describe("the pool of connections to the application database", () => {
@@ -73,4 +95,30 @@ describe("the pool of connections to the application database", () => {
     expect(JSON.stringify(logger.lines)).not.toContain("stack");
     expect(rowsOf(await database.db.execute(sql`select 2 as two`))).toEqual([{ two: 2 }]);
   });
+
+  it.each([
+    { arrives: "whole", inTwo: false },
+    { arrives: "in two packets", inTwo: true },
+  ])(
+    "has the place back of a connection lost as a transaction begins on it, its begin arriving $arrives",
+    async ({ inTwo }) => {
+      let worked = false;
+      cut = { at: "begin", inTwo, arrived: "" };
+      const lost = await database.db
+        .transaction(async () => {
+          worked = true;
+        })
+        .catch((error: unknown) => error);
+      expect(cut.arrived).toContain("begin");
+      cut = null;
+      expect({ failed: lost instanceof Error, worked }).toEqual({ failed: true, worked: false });
+      // The pool holds one connection: a place never given back would leave this waiting for it,
+      // and the pool's end after it.
+      const next = await soon(
+        database.db.execute(sql`select 3 as three`),
+        "the pool's place for the next statement",
+      );
+      expect(rowsOf(next)).toEqual([{ three: 3 }]);
+    },
+  );
 });

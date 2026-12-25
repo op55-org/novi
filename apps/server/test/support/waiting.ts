@@ -38,6 +38,22 @@ export async function waitFor(
 }
 
 /**
+ * What `work` comes to, given up after `rounds` of a timer of 100 ms, saying
+ * `what` did not come: for what must come soon, where waiting on for it
+ * would keep the test from ending what it started.
+ */
+export function soon<T>(work: Promise<T>, what: string, rounds = 100): Promise<T> {
+  let over = false;
+  const late = async (): Promise<never> => {
+    for (let round = 0; round < rounds && !over; round++) await pause(100);
+    throw new Error(`Did not come within ${rounds} rounds of 100 ms: ${what}.`);
+  };
+  return Promise.race([work, late()]).finally(() => {
+    over = true;
+  });
+}
+
+/**
  * Counts from now on how often a timer of this process comes round, once
  * every `everyMs` at the soonest; what it returns ends the count and says
  * it. It is for how soon something came: a process the machine gives no
