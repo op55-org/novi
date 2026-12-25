@@ -1,9 +1,16 @@
 import { collectionRoutes, type RemovedItems, tokenRoutes, userRoutes } from "@novi/core";
-import { type SQL, sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
-import { confirmDeletion, DATABASES, previewOf, trash } from "./support/deletions.ts";
+import {
+  confirmDeletion,
+  DATABASES,
+  lockWaiters,
+  previewOf,
+  trash,
+  whileHeld,
+} from "./support/deletions.ts";
 import { ON_REAL_SESSIONS } from "./support/postgres.ts";
 import { type CallResult, changePerson, type TestClient } from "./support/server.ts";
 import { buildWorld, type World } from "./support/world.ts";
@@ -97,27 +104,6 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
     },
   ];
 
-  /** Runs `during` while another session holds what `taking` locks. */
-  const whileHeld = (taking: SQL, during: () => Promise<void>) =>
-    db.transaction(async (tx) => {
-      await tx.execute(taking);
-      await during();
-    });
-
-  /** Waits until so many sessions wait for a lock. */
-  const waiting = (count: number) =>
-    vi.waitUntil(
-      async () => {
-        const [row] = rowsOf(
-          await db.execute(sql`
-            select count(*)::int as n from pg_stat_activity
-            where datname = current_database() and wait_event_type = 'Lock'`),
-        );
-        return Number(row?.n) === count;
-      },
-      { timeout: 5_000, interval: 10 },
-    );
-
   /** The tokens limited to a collection, and whether it is there. */
   async function stored(id: string) {
     const [row] = rowsOf(
@@ -135,11 +121,12 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
     let token: ReturnType<typeof makeToken> | undefined;
     let deletion: Promise<CallResult> | undefined;
     // The token holds the collection, and waits for its person's row.
-    await whileHeld(sql`select 1 from users where id = ${makerId}::uuid for update`, async () => {
+    const row = sql`select 1 from users where id = ${makerId}::uuid for update`;
+    await whileHeld(db, row, async () => {
       token = makeToken(maker, ["content:read"], { collectionIds: [id] });
-      await waiting(1);
+      await lockWaiters(db, 1);
       deletion = confirm();
-      await waiting(2);
+      await lockWaiters(db, 2);
     });
     const { secret } = (await token) ?? {};
     expect(secret).toBeTruthy();
@@ -153,9 +140,9 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
     let refused: Promise<CallResult> | undefined;
     let deletion: Promise<CallResult> | undefined;
     // The deletion found what was confirmed, and waits to delete the drafts.
-    await whileHeld(sql`lock table drafts in share mode`, async () => {
+    await whileHeld(db, sql`lock table drafts in share mode`, async () => {
       deletion = confirm();
-      await waiting(1);
+      await lockWaiters(db, 1);
       refused = maker.call(tokenRoutes.create, {
         body: {
           name: "Too late",
@@ -164,7 +151,7 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
           ...(maker.password === null ? {} : { password: maker.password }),
         },
       });
-      await waiting(2);
+      await lockWaiters(db, 2);
     });
     expect((await deletion)?.status).toBe(200);
     expect(await refused).toMatchObject({

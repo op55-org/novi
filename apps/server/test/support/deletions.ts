@@ -8,7 +8,9 @@ import {
   questionRoutes,
   type SubscriptionSpec,
 } from "@novi/core";
-import type { Database, DatabaseHandle } from "../../src/db/database.ts";
+import { type SQL, sql } from "drizzle-orm";
+import { vi } from "vitest";
+import { type Database, type DatabaseHandle, rowsOf } from "../../src/db/database.ts";
 import { type DashboardDraftDocument, draftUses } from "../../src/db/draft-documents.ts";
 import { deliveries, drafts, sendings, subscriptions } from "../../src/db/schema.ts";
 import { documentOf } from "./dashboards.ts";
@@ -45,6 +47,30 @@ export const DATABASES: {
     },
   },
 ];
+
+/**
+ * Runs `during` while another session holds what `taking` locks, so what is
+ * begun in it stops there, on a server whose sessions interleave.
+ */
+export const whileHeld = (db: Database, taking: SQL, during: () => Promise<void>): Promise<void> =>
+  db.transaction(async (tx) => {
+    await tx.execute(taking);
+    await during();
+  });
+
+/** Waits until so many sessions of this database wait for a lock. */
+export const lockWaiters = (db: Database, count: number): Promise<true> =>
+  vi.waitUntil(
+    async () => {
+      const [row] = rowsOf(
+        await db.execute(sql`
+          select count(*)::int as n from pg_stat_activity
+          where datname = current_database() and wait_event_type = 'Lock'`),
+      );
+      return Number(row?.n) === count;
+    },
+    { timeout: 5_000, interval: 10 },
+  );
 
 /** Puts something in the trash, at the revision it is at now. */
 export async function trash(
