@@ -453,8 +453,11 @@ what hold what it draws, and what each click stands for.
   picker `owns` it. Choosing another column in the picker removes it;
   writing it while the picker chooses automatically stores the column
   chosen; and `resolveSettings` reads it only while the picker draws the
-  column it stored. Settings saved with nothing stored for the picker
-  belong to the column it chooses.
+  column it stored. A setting several pickers own, such as the title of
+  what a comparison goes from and to, belongs to every one of them that
+  holds a column: writing it stores them all, and choosing another in any
+  removes it. Settings saved with nothing stored for the picker belong to
+  the column it chooses.
 - Settings are stored with the version of their shape: an
   implementation's `settingsVersion`, 1 where it says nothing, left out
   of what is stored for 1. Changing what a stored key means raises it,
@@ -484,6 +487,7 @@ Whose each setting keyed by a value or a name is:
 | Setting | Keyed by | Belongs to |
 | --- | --- | --- |
 | An axis' title, a number's label | | The column its picker chose (`owns`) |
+| A before and after's axis title, and whether its sides are swapped | | The columns it compares, and the grouping it compares by (`owns`) |
 | `seriesSettings` of a line, area, bar, or row split by a grouping | The grouping's values | "Split by" (`owns`) |
 | `seriesSettings` of a scatter or a map | Values of "Color by" | "Color by" (`owns`) |
 | `seriesSettings` of a radar | Values of "A shape for each" | "A shape for each" (`owns`) |

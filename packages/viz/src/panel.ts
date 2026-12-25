@@ -190,7 +190,9 @@ export interface ColumnControl {
    * column removes them; writing one while the column is chosen
    * automatically keeps that column chosen; and they are read only while
    * the column it stored is the one it draws, or while nothing is stored
-   * for it (settings saved so belong to the column it chooses).
+   * for it (settings saved so belong to the column it chooses). A setting
+   * that several pickers own (what a comparison goes from and to) belongs to
+   * the columns of all of them that hold one.
    */
   owns?: readonly string[] | undefined;
   /**

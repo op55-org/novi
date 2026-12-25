@@ -322,7 +322,7 @@ function staleOf(
     if (picker === undefined || issue.column === undefined) return [];
     if (issue.reason !== "gone" && issue.reason !== "unfit") return [];
     const column = columnNamed(result.columns, issue.column);
-    const saved = savedName({ stored }, issue.column, picker);
+    const saved = savedName({ stored, panel }, issue.column, picker);
     const other = issue.heldBy === undefined ? undefined : pickers.get(issue.heldBy);
     return [
       {

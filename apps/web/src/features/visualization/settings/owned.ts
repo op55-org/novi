@@ -9,7 +9,9 @@ import { resolvedAt } from "./context.ts";
  * of each series its values name): choosing a column in a picker removes
  * what was stored with the column it held before, and writing such a
  * setting while its picker chooses automatically stores the column it
- * chose, so nothing written for one column passes to another.
+ * chose, so nothing written for one column passes to another. A setting
+ * several pickers own stores the column of each that holds one: a title of
+ * a comparison is of both its sides.
  *
  * Which column a setting was written for is what `before` stores, never
  * what the settings resolved to: where the stored column is gone, the
@@ -44,8 +46,9 @@ export function keepOwnedWithColumns(
   }
   // Written for the column chosen: keep that column chosen. Where it chooses
   // none (series that are measures), the setting is each measure's own.
-  const owner = pickers.find((control) => control.owns?.includes(key));
-  if (owner && storedAt(after, [key]) !== undefined && storedAt(after, [owner.key]) === undefined) {
+  if (storedAt(after, [key]) === undefined) return next;
+  for (const owner of pickers) {
+    if (!owner.owns?.includes(key) || storedAt(after, [owner.key]) !== undefined) continue;
     const column = resolvedAt(resolved, [owner.key]);
     if (isColumns(column)) next = setAt(next, [owner.key], column);
   }

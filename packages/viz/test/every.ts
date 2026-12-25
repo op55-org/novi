@@ -1204,8 +1204,8 @@ const SAVED_TITLE = "Saved title";
 
 /**
  * Settings saved as a visualization draws now: every column it chose, a
- * title for each where its picker owns one, and a name for each series it
- * draws.
+ * title for each where its picker owns one, any other setting it owns as it
+ * is drawn, and a name for each series it draws.
  */
 function savedWithEveryColumn(
   panel: SettingsPanel,
@@ -1218,6 +1218,11 @@ function savedWithEveryColumn(
       section.controls.flatMap((control) => (control.kind === "per-series" ? [control.key] : [])),
     ),
   );
+  const texts = new Set(
+    panel.sections.flatMap((section) =>
+      section.controls.flatMap((control) => (control.kind === "text" ? [control.key] : [])),
+    ),
+  );
   const series = drawn.drawing.kind === "chart" ? drawn.drawing.series : [];
   const named = Object.fromEntries(
     series.map((entry) => [entry.settingKey ?? entry.key, { title: SAVED_TITLE }]),
@@ -1228,7 +1233,10 @@ function savedWithEveryColumn(
     const value = settings[picker.key];
     if (typeof value === "string" || (Array.isArray(value) && value.length > 0)) {
       saved[picker.key] = value as Json;
-      for (const key of picker.owns ?? []) if (!perSeries.has(key)) saved[key] = SAVED_TITLE;
+      for (const key of picker.owns ?? []) {
+        if (perSeries.has(key)) continue;
+        saved[key] = texts.has(key) ? SAVED_TITLE : (settings[key] as Json);
+      }
     }
   }
   return saved;

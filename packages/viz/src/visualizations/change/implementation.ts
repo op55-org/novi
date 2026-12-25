@@ -124,7 +124,8 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
             accepts: { role: "dimension", values: 2, groupings: 2 },
             min: 1,
             max: 1,
-            owns: ["xTitle"],
+            // Which of its two values is before is said of this grouping alone.
+            owns: ["xTitle", "swap"],
             apartFrom: ["name"],
           },
           {
@@ -378,6 +379,10 @@ const LINE = `${MARK}line`;
 const DIRECTION = `${MARK}direction`;
 const CHANGE = `${MARK}change`;
 
+/** Why no arrow can be drawn where the grouping compared by holds one value. */
+const ONE_SIDE =
+  "{column} is only “{value}” in the results, and an arrow goes between two of its values.";
+
 /** Which way a number went. */
 const DIRECTIONS = ["rise", "fall", "same"] as const;
 type Direction = (typeof DIRECTIONS)[number];
@@ -545,9 +550,18 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
   const sides = valuesOf(table, split.name);
   const found = [...new Set(sides)].filter((side) => side !== undefined);
   const write = valueWriter(fields, split, { locale: context.locale, timeZone: result.timeZone });
+  const nameOf = (side: string | number | undefined) =>
+    side === undefined
+      ? ""
+      : typeof side === "string"
+        ? valueNames(fields, split.name)(side)
+        : write.text(side);
   const [one, other, ...more] = found.sort((a, b) => (a < b ? -1 : 1));
-  if (more.length > 0 || (one !== undefined && other === undefined)) {
-    throw new NoviError("unsupported", JUST_TWO);
+  if (more.length > 0) throw new NoviError("unsupported", JUST_TWO);
+  if (one !== undefined && other === undefined) {
+    // A side is gone: what is left is said, as people see it.
+    const words = { column: labelOf(fields, split), value: nameOf(one) };
+    throw new NoviError("unsupported", wordsOf(context)(ONE_SIDE, words));
   }
   const textOf = (side: string | number) =>
     typeof side === "string" ? keyText(side) : write.text(side);
@@ -587,12 +601,6 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
   }
   issues.add("unpaired", split.name, alone);
 
-  const nameOf = (side: string | number | undefined) =>
-    side === undefined
-      ? ""
-      : typeof side === "string"
-        ? valueNames(fields, split.name)(side)
-        : write.text(side);
   const [first, last] = [nameOf(before), nameOf(after)];
   const own = fields.filter((rule) => rule.match === value.name);
   const at = (end: 0 | 1) => (all: readonly Move[]) =>
