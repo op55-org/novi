@@ -1849,7 +1849,10 @@ folder of the data directory and under directories the operator lists
 Novi's own data directory. The folders of synced copies and uploads, and
 of the copies syncs are writing, are never opened, even where a listed
 directory names one or a folder inside it: a copy is read through its
-source, whose access rules hold there. SQLite is opened read-only with
+source, whose access rules hold there. A folder kept back is that folder
+by whatever path it is reached, a second mount of it or of a part of it
+included (device and number are compared, `folders.ts`), and a file whose
+folders cannot be read is not opened. SQLite is opened read-only with
 extensions off. DuckDB is opened read-only with external access disabled
 except for the source's own data files, extension installation and
 loading off, its home and secret directories set to a path that names

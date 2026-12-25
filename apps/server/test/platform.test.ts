@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -204,13 +205,26 @@ describe("configuration", () => {
   it("opens no copy or upload as a file, wherever they are kept and whatever root names them", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "novi-shared-")));
     try {
-      const kept = [join(root, "synced", "source"), join(root, "syncing", "source")];
+      const kept = [
+        join(root, "synced", "source"),
+        join(root, "syncing", "source"),
+        join(root, "synced", "uploads", "file"),
+      ];
       for (const folder of [...kept, join(root, "own", "files")]) {
         await mkdir(folder, { recursive: true });
         await writeFile(join(folder, "shop.duckdb"), "x");
       }
       await writeFile(join(root, "shop.duckdb"), "x");
-      for (const roots of [[root], [root, ...kept], kept, [join(root, "synced")]]) {
+      // macOS shows its data volume at a second place, where these folders are the same ones.
+      const again = `/System/Volumes/Data${root}`;
+      const second = existsSync(again) ? [again] : [];
+      for (const roots of [
+        [root],
+        [root, ...kept],
+        kept,
+        [join(root, "synced")],
+        ...second.map((place) => [root, place]),
+      ]) {
         const config = loadConfig({
           NOVI_DATA_DIR: join(root, "own"),
           NOVI_SYNC_DIR: join(root, "synced"),
@@ -226,6 +240,15 @@ describe("configuration", () => {
           await expect(context.resolveFile(join(folder, "shop.duckdb"))).rejects.toMatchObject({
             code: "forbidden",
           });
+        }
+        for (const place of second) {
+          for (const folder of kept) {
+            const path = join(folder.replace(root, place), "shop.duckdb");
+            await expect(context.resolveFile(path)).rejects.toMatchObject({ code: "forbidden" });
+          }
+          if (!roots.includes(place)) continue;
+          const open = join(place, "own", "files", "shop.duckdb");
+          await expect(context.resolveFile(open)).resolves.toBe(open);
         }
         for (const open of [join(root, "own", "files"), ...(roots.includes(root) ? [root] : [])]) {
           await expect(context.resolveFile(join(open, "shop.duckdb"))).resolves.toBe(

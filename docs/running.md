@@ -255,7 +255,7 @@ in the app cannot widen it.
 | Setting | Effect |
 | --- | --- |
 | The `files` folder of the data directory (`/data/files` in the image) | SQLite and DuckDB files put here can be added as data sources. |
-| `NOVI_FILE_ROOTS` | More folders whose files may be opened, separated by commas. Mount them into the container read-only. None opens the folders Novi keeps copies and uploads in (`NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`), even one that names them. |
+| `NOVI_FILE_ROOTS` | More folders whose files may be opened, separated by commas. Mount them into the container read-only. None opens the folders Novi keeps copies and uploads in (`NOVI_SYNC_DIR`, `NOVI_SYNC_WORK_DIR`), even one that names them or reaches them by another path or mount. |
 | `NOVI_ALLOWED_HOSTS` | When set, data sources may connect only to these: host names, `.example.com` for a domain and its subdomains, addresses, and blocks such as `10.0.0.0/8`. When empty, any host. |
 
 Cloud metadata addresses (Azure's platform address 168.63.129.16 among
