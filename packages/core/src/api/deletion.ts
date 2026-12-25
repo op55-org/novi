@@ -5,10 +5,10 @@ import { idSchema } from "../ids.ts";
  * Deleting for good, which nothing takes back: a question, a dashboard, or
  * a collection in the trash, and a person who was deactivated. Each is
  * asked for twice. The preview says what goes with the thing and what
- * holds it, and carries a seal of that account; the deletion names the
- * revision and the seal it was shown, and is refused with `conflict` when
- * either no longer says what the server finds, so what was confirmed is
- * what is deleted.
+ * holds it, and carries a seal of that account, its names included; the
+ * deletion names the revision and the seal it was shown, and is refused
+ * with `conflict` when either no longer says what the server finds, so what
+ * was confirmed is what is deleted.
  */
 
 const count = z.number().int().min(0);
@@ -55,7 +55,7 @@ export const deletionAccountSchema = z.strictObject({
   drafts: countedThingsSchema,
   /** Agents' live tokens limited to collections that all go, and to no other: they are revoked. */
   tokens: count,
-  /** Versions kept in the history of what goes. */
+  /** Versions kept in the history of what goes. The server thins them by itself: no seal is about them. */
   versions: count,
   /** Results kept of the questions that go. They come and go by themselves: no seal is about them. */
   results: count,

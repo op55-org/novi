@@ -49,7 +49,15 @@ import { administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
 import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { hashToken, newToken } from "../src/platform/tokens.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
-import { DATABASES, draft, previewOf, showOn, subscribe, trash } from "./support/deletions.ts";
+import {
+  DATABASES,
+  deleteForGood,
+  draft,
+  previewOf,
+  showOn,
+  subscribe,
+  trash,
+} from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { changePerson, revisionOf, TestClient } from "./support/server.ts";
 import { contradicted, STORED_IDS, whereHidden, whereWritten } from "./support/stored-ids.ts";
@@ -178,6 +186,73 @@ describe("who may remove whom", () => {
     await remove(world.admin, id, to);
     // Twice is refused as for nobody.
     expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(404);
+  });
+});
+
+describe("what an administrator was shown of a removal", () => {
+  let world: World;
+  let made = 0;
+  beforeAll(async () => {
+    world = await buildWorld();
+  });
+  afterAll(() => world?.server.stop());
+
+  async function leaving() {
+    const client = await world.server.addUser(world.admin, {
+      email: `shown${++made}@example.com`,
+      name: `Lea Shown ${made}`,
+    });
+    const { id, personalCollectionId: own } = (await client.me()).user;
+    await changePerson(world.admin, id, { active: false });
+    return { id, own };
+  }
+  const ask = (name: string, collectionId: string, query: Query = world.orders()) =>
+    world.admin.ok(questionRoutes.create, { body: { name, collectionId, query } });
+  const choices = (): RemovedItems[] => [
+    { do: "delete" },
+    { do: "move", collectionId: world.ids.shared },
+  ];
+
+  it("is compared by name too: a shared question renamed, whose sending ends", async () => {
+    const { id } = await leaving();
+    const sent = await ask("Report A", world.ids.shared);
+    await subscribe(world.server.services.db, {
+      ownerId: id,
+      item: { kind: "question", id: sent.id },
+      people: [world.ids.viewer],
+      now: world.server.clock.now(),
+    });
+    const shown = await preview(world.admin, id);
+    expect(shown.subscriptions.named.map(({ name }) => name)).toEqual(["Report A"]);
+    await world.admin.ok(questionRoutes.update, {
+      params: { id: sent.id },
+      body: { name: "Report B", revision: sent.revision },
+    });
+    for (const items of choices()) {
+      expect((await confirmRemoval(world.admin, id, shown, items)).status).toBe(409);
+    }
+    const again = await remove(world.admin, id, { do: "delete" });
+    expect(again.subscriptions.named.map(({ name }) => name)).toEqual(["Report B"]);
+  });
+
+  it("is compared with what holds it: held then, and free now", async () => {
+    const { id, own } = await leaving();
+    const theirs = await ask("Theirs", own);
+    const built = await ask("Built on it", world.ids.shared, {
+      type: "structured",
+      version: 1,
+      datasourceId: world.ids.source,
+      source: { type: "question", questionId: theirs.id },
+      stages: [{}],
+    });
+    const shown = await preview(world.admin, id);
+    expect(shown.items.heldBy.questions.count).toBe(1);
+    await trash(world.server, world.admin, "question", built.id);
+    await deleteForGood(world.admin, "question", built.id);
+    for (const items of choices()) {
+      expect((await confirmRemoval(world.admin, id, shown, items)).status).toBe(409);
+    }
+    expect((await remove(world.admin, id, { do: "delete" })).items.heldBy.questions.count).toBe(0);
   });
 });
 

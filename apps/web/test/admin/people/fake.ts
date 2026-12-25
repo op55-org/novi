@@ -952,12 +952,12 @@ export class FakePeopleNovi {
       publicLinks: theirs?.publicLinks ?? none,
       tokens: theirs?.tokens ?? 0,
     };
-    // Kept results come and go by themselves: they are not sealed.
+    // How many versions and results are kept is not sealed: both are thinned by themselves.
     const sealed = JSON.stringify([
       person.id,
       person.revision,
       theirs?.changes ?? 0,
-      { ...account, items: { ...account.items, results: 0 } },
+      { ...account, items: { ...account.items, versions: 0, results: 0 } },
     ]);
     const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
     this.seals.set(sealed, seal);

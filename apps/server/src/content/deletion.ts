@@ -298,16 +298,18 @@ export const isHeld = (plan: DeletionPlan): boolean =>
   plan.heldBy.questions.length > 0 || plan.heldBy.links.length > 0;
 
 /**
- * What a plan takes, as a seal: a keyed digest of everything it would
- * delete or change, each as it is now, for this person and this thing at
- * this revision, so a confirmation holds only while the plan is the one
- * shown. Kept results are left out: they come and go by themselves.
+ * What a plan takes and what the person was told of it, as a seal: a keyed
+ * digest of everything it would delete or change, each as it is now, of
+ * what holds it, and of every number and name in `told`, for this person
+ * and this thing at this revision. So a confirmation holds only while the
+ * plan is the one shown, and says of it what was shown.
  */
 export function sealOf(
   services: Pick<Services, "secrets">,
   checker: AccessChecker,
   about: readonly (string | number)[],
   plan: DeletionPlan,
+  told: object,
 ): string {
   const { subject } = checker;
   return services.secrets.digest(
@@ -324,7 +326,10 @@ export function sealOf(
       plan.openLinks,
       plan.openDrafts,
       plan.tokens.ended,
+      plan.heldBy.questions,
+      plan.heldBy.links,
       plan.asFound,
+      told,
     ]),
   );
 }
@@ -415,18 +420,44 @@ async function countedSubscriptions(
   };
 }
 
-/** What a plan takes and what holds it, as the person asking may be told. */
-export async function accountOf(
-  services: Pick<Services, "db" | "logger" | "clock" | "pipeline">,
-  checker: AccessChecker,
-  kind: ContentKind,
+/** What the housekeeping of the server alone changes in an account: no seal is about these. */
+type Housekept = Pick<DeletionAccount, "versions" | "results">;
+
+/** What of an account its seal holds. */
+export type Told = Omit<DeletionAccount, keyof Housekept>;
+
+/**
+ * How much history and how many results are kept of what a plan takes. Both
+ * grow with a save or a run, whose change the seal sees by the revisions
+ * where it matters, and are thinned by themselves.
+ */
+export async function housekeptOf(
+  services: Pick<Services, "db" | "clock" | "pipeline">,
   plan: DeletionPlan,
-): Promise<DeletionAccount> {
+): Promise<Housekept> {
   const { db } = services;
   const [versions] = await db
     .select({ count: sql<number>`count(*)::int` })
     .from(revisions)
     .where(historyOf(plan));
+  return {
+    versions: Number(versions?.count ?? 0),
+    results: await services.pipeline.cache.keptFor(
+      plan.questions,
+      services.clock.now().getTime(),
+      db,
+    ),
+  };
+}
+
+/** What a plan takes and what holds it, as the person asking may be told. */
+export async function toldOf(
+  services: Pick<Services, "db" | "logger">,
+  checker: AccessChecker,
+  kind: ContentKind,
+  plan: DeletionPlan,
+): Promise<Told> {
+  const { db } = services;
   const itself = (of: ContentKind) => (of === kind ? 1 : 0);
   return {
     inside: {
@@ -441,12 +472,6 @@ export async function accountOf(
     publicLinks: await countedLinks(db, checker, plan.openLinks),
     drafts: await countedDrafts(db, checker.subject, plan.openDrafts),
     tokens: plan.tokens.ended.length,
-    versions: Number(versions?.count ?? 0),
-    results: await services.pipeline.cache.keptFor(
-      plan.questions,
-      services.clock.now().getTime(),
-      db,
-    ),
     heldBy: {
       questions: await countedItems(services, checker, "question", plan.heldBy.questions),
       publicLinks: await countedLinks(db, checker, plan.heldBy.links),
@@ -719,10 +744,12 @@ export function previewDeletion(
       const { thing, facts } = await readTrashed(tx, decide, kind, id);
       requireAction(facts, "delete");
       const plan = await planDeletion(tx, kind, id, services.clock.now());
+      const told = await toldOf(snapshot, decide, kind, plan);
       return {
-        ...(await accountOf(snapshot, decide, kind, plan)),
+        ...told,
+        ...(await housekeptOf(snapshot, plan)),
         revision: thing.revision,
-        seal: sealOf(services, decide, [kind, id, thing.revision], plan),
+        seal: sealOf(services, decide, [kind, id, thing.revision], plan, told),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -744,16 +771,18 @@ export async function deleteForGood(
 ): Promise<void> {
   const [what, needed] = WHAT[kind];
   const gone = await treeChange(services.db, "exclusive", async (tx) => {
-    const decide = accessFor({ db: tx }, checker.subject);
+    const within = { ...services, db: tx };
+    const decide = accessFor(within, checker.subject);
     const { thing, facts } = await readTrashed(tx, decide, kind, id);
     if (!contentAllows(facts.level, "edit")) requireAction(facts, "delete");
     if (thing.revision !== confirmed.revision) throw changedSince(what);
     requireAction(facts, "delete");
     const plan = await planDeletion(tx, kind, id, services.clock.now(), true);
     if (isHeld(plan)) {
-      throw await heldRefusal({ ...services, db: tx }, decide, what, needed, plan);
+      throw await heldRefusal(within, decide, what, needed, plan);
     }
-    if (sealOf(services, decide, [kind, id, thing.revision], plan) !== confirmed.seal) {
+    const told = await toldOf(within, decide, kind, plan);
+    if (sealOf(services, decide, [kind, id, thing.revision], plan, told) !== confirmed.seal) {
       throw changedSince(what);
     }
     await carryOut(services, tx, actor, plan, { within: thing });

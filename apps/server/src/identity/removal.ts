@@ -13,15 +13,17 @@ import { today } from "../access/public-links.ts";
 import { decideRemoval } from "../access/removal.ts";
 import { moveContents } from "../content/collections.ts";
 import {
-  accountOf,
   carryOut,
   countedLinks,
   type DeletionPlan,
   heldRefusal,
+  housekeptOf,
   isHeld,
   planDeletion,
   revisionsOf,
   sealOf,
+  type Told,
+  toldOf,
 } from "../content/deletion.ts";
 import { listedColumns, visibleItems } from "../content/items.ts";
 import { inIds } from "../db/arrays.ts";
@@ -207,18 +209,43 @@ async function planEmptied(
   return plan;
 }
 
+/** What an administrator is told of a removal, but for what housekeeping alone changes. */
+interface RemovalTold {
+  items: Told;
+  tokens: number;
+  subscriptions: CountedThings;
+  publicLinks: CountedThings;
+}
+
+async function toldOfRemoval(
+  services: Pick<Services, "db" | "logger">,
+  checker: AccessChecker,
+  theirs: RunningAs,
+  { plan, tokens }: TheirItems,
+): Promise<RemovalTold> {
+  const items = await toldOf(services, checker, "collection", plan);
+  return {
+    items: { ...items, tokens: items.tokens - tokens.length },
+    tokens: tokens.length,
+    subscriptions: await countedSubscriptions(services, checker, theirs.subscriptions),
+    publicLinks: await countedLinks(services.db, checker, theirs.openLinks),
+  };
+}
+
 const sealFor = (
   services: Services,
   checker: AccessChecker,
   person: Person,
   theirs: RunningAs,
   { plan, tokens }: TheirItems,
+  told: RemovalTold,
 ): string =>
   sealOf(
     services,
     checker,
     ["person", person.id, person.revision, ...theirs.asFound, "alone", ...tokens],
     plan,
+    told,
   );
 
 /** Subscriptions counted, and the first by the name of what each sends, where the reader may see it. */
@@ -271,14 +298,12 @@ export function previewRemoval(
       if (refused) throw refused;
       const theirs = await readRunningAs(tx, id);
       const items = await planItems(tx, person, theirs, services.clock.now());
-      const account = await accountOf(snapshot, checker, "collection", items.plan);
+      const told = await toldOfRemoval(snapshot, checker, theirs, items);
       return {
+        ...told,
+        items: { ...told.items, ...(await housekeptOf(snapshot, items.plan)) },
         revision: person.revision,
-        seal: sealFor(services, checker, person, theirs, items),
-        items: { ...account, tokens: account.tokens - items.tokens.length },
-        tokens: items.tokens.length,
-        subscriptions: await countedSubscriptions(snapshot, checker, theirs.subscriptions),
-        publicLinks: await countedLinks(tx, checker, theirs.openLinks),
+        seal: sealFor(services, checker, person, theirs, items, told),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -307,11 +332,15 @@ export async function removePerson(
     await markEvents(tx, id, marker);
 
     await takeTree(tx, "exclusive");
-    const decide = accessFor({ db: tx }, subject);
+    const within = { ...services, db: tx };
+    const decide = accessFor(within, subject);
     const now = services.clock.now();
     const theirs = await readRunningAs(tx, id, true);
     const items = await planItems(tx, person, theirs, now, true);
-    if (sealFor(services, decide, person, theirs, items) !== input.seal) throw changed(person.name);
+    const told = await toldOfRemoval(within, decide, theirs, items);
+    if (sealFor(services, decide, person, theirs, items, told) !== input.seal) {
+      throw changed(person.name);
+    }
     const { plan } = items;
     // Compared first: from here on nothing is as the preview found it.
     const tokens = await tx
@@ -328,7 +357,7 @@ export async function removePerson(
     if (input.items.do === "delete") {
       if (isHeld(plan)) {
         throw await heldRefusal(
-          { ...services, db: tx },
+          within,
           decide,
           `What is in ${person.name}'s personal collection`,
           "something in it",

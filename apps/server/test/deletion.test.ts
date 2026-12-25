@@ -14,6 +14,7 @@ import {
   subscriptionRoutes,
   tokenRoutes,
   trashRoutes,
+  userRoutes,
 } from "@novi/core";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -55,7 +56,7 @@ import {
 } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { runResult } from "./support/sample-world.ts";
-import { revisionOf, type TestClient } from "./support/server.ts";
+import { changePerson, revisionOf, type TestClient } from "./support/server.ts";
 import {
   contradicted,
   inHex,
@@ -634,6 +635,42 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       status: 404,
       body: { error: { message: "There is no such question, or you do not have access to it." } },
     });
+  });
+
+  it.skipIf(skipped)("what was shown by name is compared by name", async () => {
+    const id = await question(`Named ${newId()}`, world.ids.shared);
+    await subscribe(db, {
+      ownerId: world.ids.viewer,
+      item: { kind: "question", id },
+      people: [world.ids.viewer],
+      now: world.server.clock.now(),
+    });
+    await trash(world.server, world.analyst, "question", id);
+    const shown = await previewOf(world.admin, "question", id);
+    const viewer = await world.admin.ok(userRoutes.get, { params: { id: world.ids.viewer } });
+    expect(shown.subscriptions.named.map(({ name }) => name)).toEqual([viewer.name]);
+    // The same subscription as it was, and another name for whose it is.
+    await changePerson(world.admin, viewer.id, { name: "Vera Renamed" });
+    const renamed = await confirmDeletion(world.admin, "question", id, shown);
+    expect(renamed).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    // To who may not see whose it is, nothing changed.
+    const counted = await previewOf(world.analyst, "question", id);
+    expect(counted.subscriptions).toEqual({ count: 1, named: [] });
+    await changePerson(world.admin, viewer.id, { name: viewer.name });
+    expect((await confirmDeletion(world.analyst, "question", id, counted)).status).toBe(200);
+  });
+
+  it.skipIf(skipped)("what was shown as held is not deleted once nothing holds it", async () => {
+    const id = await question(`Held ${newId()}`, world.ids.shared);
+    const built = await question(`Built ${newId()}`, world.ids.shared, builtOn(id));
+    for (const each of [id, built]) await trash(world.server, world.analyst, "question", each);
+    const held = await previewOf(world.analyst, "question", id);
+    expect(held.heldBy.questions.count).toBe(1);
+    await deleteForGood(world.analyst, "question", built);
+    const done = await confirmDeletion(world.analyst, "question", id, held);
+    expect(done).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+    const free = await deleteForGood(world.analyst, "question", id);
+    expect(free.heldBy.questions.count).toBe(0);
   });
 
   it.skipIf(skipped)("a sending under way ends once, its subscription stopped or not", async () => {

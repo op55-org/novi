@@ -317,11 +317,13 @@ not there, nor to one that is in the trash only because what holds it is.
   revision, what goes with it and what holds it (each counted, and up to
   five of each named where the person may see them: a subscription by whose
   it is, to who may stop it; a draft to its own person alone), and a seal:
-  a keyed digest of who asks, the thing, and everything that goes or
-  changes, each at its revision. Kept results are counted and not sealed:
-  they come and go by themselves. `POST …/delete` names the revision and the seal. Both are
-  compared again under the locks of the deletion, and when either differs
-  (it was restored, someone subscribed to it, a card was added) nothing is
+  a keyed digest of who asks, the thing, everything that goes or changes,
+  each at its revision, what holds it, and every number and name given.
+  How many versions and results are kept is said and not sealed: the
+  server thins both by itself. `POST …/delete` names the revision and the
+  seal. Both are compared again under the locks of the deletion, and when
+  either differs (it was restored, someone subscribed to it, a card was
+  added, something named was renamed, what held it is gone) nothing is
   deleted and the answer is `conflict`. A thing already deleted answers as
   one that does not exist.
 - **One transaction** under the collection tree's lock, held alone, so no
