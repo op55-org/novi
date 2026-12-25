@@ -109,7 +109,12 @@ it("tries rows with the categories they share apart from how many there are", as
       ? { fits: true }
       : { fits: false, reason: "Needs two categories." };
   };
-  expect(await read(compared, [{ ...NAMES, kind: "raw" }, { ...NUMBER, kind: "raw" }])).toEqual({
+  expect(
+    await read(compared, [
+      { ...NAMES, kind: "raw" },
+      { ...NUMBER, kind: "raw" },
+    ]),
+  ).toEqual({
     "Rows with a number and a category": ["2 or more categories"],
   });
 });

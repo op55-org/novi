@@ -13,8 +13,8 @@ import {
   permissionRoutes,
   type Query,
   questionRoutes,
-  resolveGroupSourceAccess,
   type RunEvent,
+  resolveGroupSourceAccess,
   resultRows,
   runRoutes,
   settingsRoutes,
@@ -23,7 +23,13 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
-import { buildSampleWorld, runError, runEvents, runResult, type SampleWorld } from "./support/sample-world.ts";
+import {
+  buildSampleWorld,
+  runError,
+  runEvents,
+  runResult,
+  type SampleWorld,
+} from "./support/sample-world.ts";
 import { changePerson, changeSource, type TestClient } from "./support/server.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
@@ -264,7 +270,9 @@ describe("admin/permissions.md, Data", () => {
         });
         if (listed.status !== 200) return false;
         const all = resultRows(
-          await runResult(admin, runRoutes.adHoc, { body: { query: countBy("orders", "channel") } }),
+          await runResult(admin, runRoutes.adHoc, {
+            body: { query: countBy("orders", "channel") },
+          }),
         );
         const values = (listed.body as { values: { value: unknown }[] }).values;
         expect(values.map(({ value }) => value).sort()).toEqual(
