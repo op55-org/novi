@@ -203,12 +203,44 @@ describe("the tables that decide a change, without every table", () => {
   const levels: DataGrant["level"][] = ["none", "view", "query"];
   const overlap: GroupOverlap = { groupId: sales, within: [wide], sharing: ["g-other"] };
 
-  /** A small seeded generator, so a failure names grants that can be read again. */
+  /**
+   * A small seeded generator (xorshift, 32 bits), so a failure names grants
+   * that can be read again: it repeats only after 2^32 - 1 choices, and a
+   * choice among few is as good as one among many.
+   */
   function random(seed: number) {
     let state = seed;
     return (n: number) => {
-      state = (state * 1103515245 + 12345) % 2147483648;
-      return state % n;
+      state ^= state << 13;
+      state ^= state >>> 17;
+      state ^= state << 5;
+      return (state >>> 0) % n;
+    };
+  }
+
+  /** What was tried of changes: that no two are the same, and how many did what to a grant of Sales's. */
+  function trials() {
+    const seen = new Set<string>();
+    const did = { removed: 0, changed: 0, added: 0 };
+    const place = (each: DataGrant) => JSON.stringify(each.scope);
+    return {
+      did,
+      distinct: () => seen.size,
+      note(before: DataGrant[], after: DataGrant[]) {
+        seen.add(JSON.stringify([before, after]));
+        const held = (grants: DataGrant[]) =>
+          new Map(
+            grants.flatMap((each) =>
+              each.groupId === sales ? [[place(each), JSON.stringify(each)] as const] : [],
+            ),
+          );
+        const [had, has] = [held(before), held(after)];
+        for (const [at, each] of had) {
+          if (!has.has(at)) did.removed += 1;
+          else if (has.get(at) !== each) did.changed += 1;
+        }
+        for (const at of has.keys()) if (!had.has(at)) did.added += 1;
+      },
     };
   }
 
@@ -253,7 +285,7 @@ describe("the tables that decide a change, without every table", () => {
 
   it("decides as every table does, over many changes", () => {
     const pick = random(7);
-    let compared = 0;
+    const tried = trials();
     for (let round = 0; round < 2000; round += 1) {
       const others = grantsFrom(pick).filter((each) => each.groupId !== sales);
       const before = [...others, ...grantsFrom(pick).filter((each) => each.groupId === sales)];
@@ -270,9 +302,10 @@ describe("the tables that decide a change, without every table", () => {
         grantChangeEffect(before, after, sales, source, deciding, overlap),
         JSON.stringify({ before, after }),
       ).toEqual(grantChangeEffect(before, after, sales, source, catalog, overlap));
-      compared += 1;
+      tried.note(before, after);
     }
-    expect(compared).toBe(2000);
+    expect(tried.distinct()).toBe(2000);
+    for (const times of Object.values(tried.did)) expect(times).toBeGreaterThan(500);
   });
 
   /**
@@ -295,6 +328,7 @@ describe("the tables that decide a change, without every table", () => {
 
   it("is what the access rules give, whichever of a group's grants change", () => {
     const pick = random(11);
+    const tried = trials();
     const kinds = new Set<string>();
     for (let round = 0; round < 2000; round += 1) {
       const before = grantsFrom(pick);
@@ -315,8 +349,12 @@ describe("the tables that decide a change, without every table", () => {
       const effect = grantChangeEffect(before, after, sales, source, catalog, overlap);
       expect(effect, JSON.stringify({ before, after })).toEqual(asDefined(before, after));
       kinds.add(effect.kind);
+      tried.note(before, after);
     }
     expect([...kinds].sort()).toEqual(["changes", "nothing", "own", "some"]);
+    // Each kind of edit, over and over, and never the same change twice.
+    expect(tried.distinct()).toBe(2000);
+    for (const times of Object.values(tried.did)) expect(times).toBeGreaterThan(500);
   });
 
   it("goes over a source's grants once for each exception judged, not once for each table", () => {
