@@ -656,7 +656,19 @@ describe("a wait the service asks for", () => {
       const id = await addLedger();
       await runJobs();
       service.wait = asked;
-      expect(await pass(id)).toBe("unfinished");
+      // The pass leaves the wait to a later one: its timers are held, so one that waited itself,
+      // however briefly, would not end.
+      let outcome: unknown;
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        void pass(id).then((ended) => {
+          outcome = ended;
+        });
+        await waitFor(() => outcome !== undefined, "the pass's end without its wait");
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(outcome).toBe("unfinished");
       const after = await detail(id);
       expect(after.sync.status).toBe("incomplete");
       expect(after.copy?.lastRun?.outcome).toBe("waiting");
