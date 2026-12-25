@@ -34,6 +34,7 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
+import { namesLoopback } from "./outbound.ts";
 import type { ProviderAddresses, RedirectProvider, RedirectProviderConfig } from "./providers.ts";
 import {
   capProviderSessions,
@@ -113,6 +114,23 @@ export function configOf(
 export function addressesOf(services: Pick<Services, "config">, slug: string): ProviderAddresses {
   const at = `${services.config.site.origin}/auth/${slug}`;
   return { callback: `${at}/callback`, metadata: `${at}/metadata` };
+}
+
+/**
+ * Why no one could come back to this server from a provider of this kind,
+ * in words that say what to do; null when they can. An answer that a page
+ * of the provider's posts needs the cookie that binds the attempt to the
+ * browser, which goes with a form from another site only over HTTPS
+ * (`setBindingCookie`). This machine's own address is let through: a
+ * provider on it is the same site, which is how one is tried.
+ */
+export function cannotReturn(
+  services: Pick<Services, "config">,
+  kind: Pick<RedirectProvider, "answers" | "displayName">,
+): string | null {
+  const { origin, secure } = services.config.site;
+  if (kind.answers.by !== "form" || secure || namesLoopback(new URL(origin).hostname)) return null;
+  return `People could not come back from a ${kind.displayName} provider to ${origin}: browsers let its page send them on to Novi only over https. Give Novi an https address, and set NOVI_SITE_URL to it.`;
 }
 
 export async function findProvider(executor: Executor, id: string): Promise<ProviderRow | null> {
@@ -533,7 +551,8 @@ async function lockProvider(executor: Executor, id: string): Promise<ProviderRow
 }
 
 /**
- * Turns a provider on or off. Turning it off ends the sessions begun
+ * Turns a provider on or off. Turning it on is refused where no one could
+ * come back from it (`cannotReturn`). Turning it off ends the sessions begun
  * through it, and is refused when it is the last one on while single
  * sign-on is required, or when no administrator who can sign in would be
  * left.
@@ -548,7 +567,10 @@ export async function setProviderEnabled(
     await tx.execute(sql`select pg_advisory_xact_lock(${SIGN_IN_LOCK})`);
     // Held before the administrators' lock, as a sign-in through it holds it first.
     const current = await lockProvider(tx, id);
-    if (enabled) implementationOf(services, current.type);
+    if (enabled) {
+      const cannot = cannotReturn(services, implementationOf(services, current.type));
+      if (cannot !== null) throw new NoviError("conflict", cannot);
+    }
     let signedOut = 0;
     if (!enabled && current.enabled) {
       await assertNotLastRequired(tx, id, "turned off");
@@ -736,12 +758,17 @@ export async function providerImpact(
   );
 }
 
-/** Checks unsaved settings of a kind against what the provider publishes. */
+/**
+ * Checks unsaved settings of a kind: that this server can take its
+ * answers, and what the provider publishes.
+ */
 export async function checkProvider(
   services: Services,
   input: { type: string; settings: FormValue },
 ): Promise<ProviderCheck> {
   const implementation = implementationOf(services, input.type);
+  const problem = cannotReturn(services, implementation);
+  if (problem !== null) return { ok: false, problem };
   const { settings } = splitSecrets(implementation.form, input.settings);
   return implementation.check(services, settings);
 }

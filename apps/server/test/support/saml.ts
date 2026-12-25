@@ -21,9 +21,10 @@ import { type Asked, asText, encodeResponse, readAsked } from "./saml-xml.ts";
 import { createTestServer, type TestClient, type TestServer } from "./server.ts";
 
 /**
- * A Novi server at an https address with one SAML provider set up through
- * the admin routes against the test provider, and the ways a browser, or
- * someone who holds a response, comes to its callback.
+ * A Novi server, at an https address unless told otherwise, with one SAML
+ * provider set up through the admin routes against the test provider, and
+ * the ways a browser, or someone who holds a response, comes to its
+ * callback.
  */
 
 export const SITE = "https://bi.example.test";
@@ -51,6 +52,9 @@ export interface Started {
 }
 
 export interface SamlWorld {
+  /** Where Novi is, and its callback there. */
+  site: string;
+  callback: string;
   server: TestServer;
   admin: TestClient;
   idp: SamlTestProvider;
@@ -119,7 +123,7 @@ export async function samlWorld(
     registry.register(passwordProvider);
     registry.register(kind(createSamlProvider({ timeoutMs: 1500, ...options.saml })));
     return createTestServer({
-      env: { NOVI_SITE_URL: SITE, NOVI_SIGN_IN_LOOPBACK_HTTP: "true", ...options.env },
+      env: { NOVI_SITE_URL: site, NOVI_SIGN_IN_LOOPBACK_HTTP: "true", ...options.env },
       signIn: registry,
       ...(database ? { database } : {}),
     });
@@ -128,7 +132,7 @@ export async function samlWorld(
   const others: TestServer[] = [];
   const admin = await server.setupAdmin();
   const idp = await startSamlProvider({
-    applications: [{ entityId: ENTITY_ID, callback: CALLBACK }],
+    applications: [{ entityId: `${site}/auth/saml/metadata`, callback }],
   });
   const created = await admin.ok(signInProviderRoutes.create, {
     body: {
@@ -147,7 +151,7 @@ export async function samlWorld(
   });
 
   const landing = (browser: Browser, visit: Visit, logged: number): Landing => {
-    const url = new URL(visit.location ?? "/", SITE);
+    const url = new URL(visit.location ?? "/", site);
     const said = server.logs.lines
       .slice(logged)
       .find((line) => String(line.msg).startsWith("A sign-in through a provider"));
@@ -160,18 +164,20 @@ export async function samlWorld(
         url.searchParams.get("trial-failed") ??
         (visit.status === 303 ? null : `answered ${visit.status}`),
       problem: typeof problem === "string" ? problem : null,
-      signedIn: browser.cookies("__Host-novi_session").length > 0,
+      signedIn: [...browser.jar.keys()].some((name) => /^(?:__Host-)?novi_session$/.test(name)),
     };
   };
 
   const world: SamlWorld = {
+    site,
+    callback,
     server,
     admin,
     idp,
     provider,
     browser: (on = server) => {
       const n = ++addresses;
-      return new Browser(on, { origin: SITE, ip: `198.18.${n >> 8}.${n & 255}` });
+      return new Browser(on, { origin: site, ip: `198.18.${n >> 8}.${n & 255}` });
     },
     async start({ browser = world.browser(), next } = {}) {
       const { redirectUrl } = await browser.ok(authRoutes.startProvider, {
@@ -182,7 +188,7 @@ export async function samlWorld(
     },
     async post(browser, xml, relayState) {
       const logged = server.logs.lines.length;
-      const visit = await browser.post(CALLBACK, {
+      const visit = await browser.post(callback, {
         SAMLResponse: encodeResponse(xml),
         ...(relayState === null ? {} : { RelayState: relayState }),
       });

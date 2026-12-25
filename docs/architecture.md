@@ -5561,7 +5561,10 @@ provider takes) or public.
    other host under the same parent domain can set). For a kind whose
    answers are posted by a page of the provider's it is `SameSite=None`,
    without which a browser does not send it with such a form; browsers
-   take that only over HTTPS. It answers with the provider's address.
+   take that only over HTTPS. So where Novi's own address is plain
+   `http`, and not this machine's, a provider of such a kind can be saved
+   but not turned on or tried, and **Check** says why. It answers with the
+   provider's address.
 2. **Callback.** `/auth/<slug>/callback`, a `GET` or a `POST` as the kind
    says, finds the transaction by its state, requires the cookie, and
    marks it used in the same statement, before the provider is contacted,

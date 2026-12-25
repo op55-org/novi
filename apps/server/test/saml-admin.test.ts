@@ -362,6 +362,76 @@ describe("Check", () => {
   });
 });
 
+describe("a Novi whose address is plain http", () => {
+  const said = /only over https.*NOVI_SITE_URL/;
+
+  it("is told so by Check, and turns on and tries no provider that posts its answer", async () => {
+    const site = "http://bi.example.test";
+    const plain = await createTestServer({ env: { NOVI_SITE_URL: site } });
+    try {
+      const admin = await plain.setupAdmin();
+      const settings = entered({ signOnUrl: "https://login.example.test/sso" });
+      expect(
+        await admin.ok(signInProviderRoutes.check, { body: { type: "saml", settings } }),
+      ).toEqual({ ok: false, problem: expect.stringMatching(said) });
+      // It may be set up before the address is given its certificate.
+      const added = await admin.ok(signInProviderRoutes.create, {
+        body: {
+          type: "saml",
+          slug: "saml",
+          name: "Acme",
+          settings,
+          admission: DEFAULT_ADMISSION,
+        },
+      });
+      const params = { id: added.id };
+      const refused = { error: { code: "conflict", message: expect.stringMatching(said) } };
+      for (const answer of [
+        await admin.call(signInProviderRoutes.setEnabled, { params, body: { enabled: true } }),
+        await admin.call(signInProviderRoutes.startTrial, { params }),
+      ]) {
+        expect(answer.status).toBe(409);
+        expect(answer.body).toMatchObject(refused);
+      }
+      const { enabled } = await admin.ok(signInProviderRoutes.get, { params });
+      expect(enabled).toBe(false);
+
+      // One turned on while the address was https sends nobody away who could not come back.
+      await plain.services.db.execute(
+        sql`update sign_in_providers set enabled = true where id = ${added.id}`,
+      );
+      const start = await plain.client().call(authRoutes.startProvider, { params, body: {} });
+      expect(start.status).toBe(503);
+      expect(JSON.stringify(start.body)).toContain("Tell an administrator");
+
+      // A provider that sends people back by a link is not held to it.
+      const linked = await admin.ok(signInProviderRoutes.check, {
+        body: { type: "oidc", settings: { issuer: "http://nowhere.example", clientId: "novi" } },
+      });
+      expect(linked).toMatchObject({ ok: false, problem: expect.not.stringMatching(said) });
+    } finally {
+      await plain.stop();
+    }
+  });
+
+  it("is let through on this machine, where a provider on it signs people in", async () => {
+    const local = await samlWorld({
+      site: "http://127.0.0.1:3247",
+      admission: { newPeople: "anyone" },
+    });
+    try {
+      const settings = { source: "address", metadataUrl: local.idp.metadataUrl };
+      expect(await check(settings, local)).toBeNull();
+      const { signedIn, failed } = await local.signIn(
+        samlPerson("local", { email: "local@example.com" }),
+      );
+      expect([signedIn, failed]).toEqual([true, null]);
+    } finally {
+      await local.stop();
+    }
+  });
+});
+
 describe("Novi's side", () => {
   it("is shown to copy, before the provider is added and after", async () => {
     const { kinds } = await world.admin.ok(signInProviderRoutes.kinds, {});

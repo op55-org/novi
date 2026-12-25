@@ -1650,8 +1650,9 @@ For OpenID Connect; [SAML's](#common-saml-providers) are apart.
 
 `NOVI_SITE_URL` must be `https`: the provider's page posts the answer to
 Novi from another site, and browsers send Novi's cookie with that only
-over HTTPS. (Trying it on one machine works over `http` where both are at
-`localhost`.)
+over HTTPS. Until it is, a SAML provider can be saved but not turned on or
+tried. (Trying it on one machine works over `http` where Novi and the
+provider are both at `localhost`, or both at `127.0.0.1`.)
 
 1. In Novi: **Admin → Sign-in → Add a provider → SAML**. At the top are the
    two values to register: the **assertion consumer service address**

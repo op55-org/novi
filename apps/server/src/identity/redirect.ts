@@ -53,6 +53,7 @@ import {
 import { createSession } from "./sessions.ts";
 import {
   addressesOf,
+  cannotReturn,
   configOf,
   findProvider,
   type ProviderRow,
@@ -121,6 +122,12 @@ export interface Begun {
   posted: boolean;
 }
 
+const notSetUp = (name: string) =>
+  new NoviError(
+    "unavailable",
+    `${name} is not set up so that Novi can sign people in with it. Tell an administrator.`,
+  );
+
 /**
  * Begins an attempt at `providerId`. A sign-in needs it enabled; a trial,
  * by an administrator (`userId`), only saved.
@@ -145,6 +152,10 @@ export async function beginAttempt(
       "This way of signing in is not available. Reload the page to see the ways there are.",
     );
   }
+  const cannot = cannotReturn(services, implementation);
+  if (cannot !== null) {
+    throw input.purpose === "trial" ? new NoviError("conflict", cannot) : notSetUp(row.name);
+  }
   const state = newToken();
   const nonce = newToken();
   // 43 characters of the unreserved set: a PKCE verifier as RFC 7636 asks.
@@ -165,11 +176,10 @@ export async function beginAttempt(
       providerId: row.id,
       failure,
     });
+    if (failure !== "unreachable") throw notSetUp(row.name);
     throw new NoviError(
       "unavailable",
-      failure === "unreachable"
-        ? `Novi could not reach ${row.name}. Try again in a moment, and tell an administrator if it goes on.`
-        : `${row.name} is not set up so that Novi can sign people in with it. Tell an administrator.`,
+      `Novi could not reach ${row.name}. Try again in a moment, and tell an administrator if it goes on.`,
     );
   }
   await services.db.insert(signInTransactions).values({

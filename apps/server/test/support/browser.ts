@@ -177,8 +177,9 @@ export class Browser {
   }
 
   /**
-   * Posts a form to an address of Novi's, as a page at `from` (another
-   * site's) has the browser do. A body that is text is sent as it is.
+   * Posts a form to an address of Novi's, as a page at `from` has the
+   * browser do: another site's when absent. The same host is the same
+   * site, whatever the port. A body that is text is sent as it is.
    */
   async post(
     url: string,
@@ -187,20 +188,22 @@ export class Browser {
   ): Promise<Visit> {
     const target = new URL(url, this.#origin);
     if (target.origin !== this.#origin) throw new Error("Only Novi's addresses are posted to.");
+    const from = new URL(options.from ?? "https://login.elsewhere.test");
+    const elsewhere = from.protocol !== target.protocol || from.hostname !== target.hostname;
     const response = await this.#request(
       `${target.pathname}${target.search}`,
       {
         method: "POST",
         headers: {
           "content-type": options.contentType ?? "application/x-www-form-urlencoded",
-          origin: options.from ?? "https://login.elsewhere.test",
-          "sec-fetch-site": "cross-site",
+          origin: from.origin,
+          "sec-fetch-site": elsewhere ? "cross-site" : "same-site",
           "sec-fetch-mode": "navigate",
           "sec-fetch-dest": "document",
         },
         body: typeof form === "string" ? form : new URLSearchParams(form).toString(),
       },
-      true,
+      elsewhere,
     );
     return {
       status: response.status,
