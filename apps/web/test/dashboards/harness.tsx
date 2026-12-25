@@ -424,6 +424,10 @@ export class FakeDashboardApi {
   readonly inputs = new Map<string, { gate: Gate; failure: Answer | null }>();
   /** The data source, as the person may use it. */
   datasource: DatasourceSummary = datasource;
+  /** Closed: the list of data sources answers once it is released. */
+  sourcesGate = new Gate();
+  /** Answers the list of data sources with this instead, when set. */
+  refuseSources: Answer | null = null;
   /** The statement a built query compiles to, for "View the SQL". */
   statement: SqlStatement = { text: 'SELECT count(*) AS "count" FROM "orders"', params: [] };
   /** The data source's tables, as the person may see them. */
@@ -583,6 +587,7 @@ export class FakeDashboardApi {
     if (route === `POST /api/v1/datasources/${DATASOURCE}/tables/fields`) {
       await this.fieldReadsGate.pass(signal);
     }
+    if (route === "GET /api/v1/datasources") await this.sourcesGate.pass(signal);
     const answer = this.route(method, url, route, body ?? {});
     return new Response(JSON.stringify(answer.body), {
       status: answer.status,
@@ -811,7 +816,9 @@ export class FakeDashboardApi {
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me" && this.person) return ok(this.person);
-    if (route === "GET /api/v1/datasources") return ok({ datasources: [this.datasource] });
+    if (route === "GET /api/v1/datasources") {
+      return this.refuseSources ?? ok({ datasources: [this.datasource] });
+    }
     if (route === "POST /api/v1/queries/sql") {
       return this.writesSql()
         ? ok(this.statement)

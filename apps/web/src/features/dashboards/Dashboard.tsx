@@ -110,6 +110,7 @@ import {
   DashboardContext,
   type DashboardEnvironment,
   type EditedQuestion,
+  type MayEdit,
   VisibilityTracker,
 } from "./context.ts";
 import { addTabTo, DashboardTabs } from "./DashboardTabs.tsx";
@@ -1137,7 +1138,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       card?.kind === "question"
         ? present.questions.find((question) => question.id === card.questionId)
         : undefined;
-    if (!owned || !keepForQuestion()) return;
+    if (!owned || !mayEditOwned(owned) || !keepForQuestion()) return;
     void navigate({
       to: "/question/new",
       search: {
@@ -1779,20 +1780,39 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
     }),
     [],
   );
-  const sources = useQuery(apiQuery(datasourceRoutes.list)).data?.datasources;
-  const notEditable = useCallback(
-    (question: EditedQuestion): string | undefined => {
-      if (question.queryType === "structured" || sources === undefined) return undefined;
-      const source = sources.find((each) => each.id === question.datasourceId);
-      if (source?.access.canWriteNative) return undefined;
-      return source
-        ? t("Editing this question needs permission to write SQL on {source}.", {
-            source: source.name,
-          })
-        : t("Editing this question needs permission to write SQL on its data source.");
+  const {
+    data: listed,
+    isError: unlisted,
+    isFetching: listing,
+    refetch: listAgain,
+  } = useQuery(apiQuery(datasourceRoutes.list));
+  const mayEdit = useCallback(
+    (question: EditedQuestion): MayEdit => {
+      if (listed === undefined) {
+        return unlisted && !listing
+          ? { answer: "failed", askAgain: () => void listAgain() }
+          : { answer: "asking" };
+      }
+      const source = listed.datasources.find((each) => each.id === question.datasourceId);
+      const sql = question.queryType === "native";
+      if (sql ? source?.access.canWriteNative : source?.access.canQuery) return { answer: "yes" };
+      const why = sql
+        ? source
+          ? t("Editing this question needs permission to write SQL on {source}.", {
+              source: source.name,
+            })
+          : t("Editing this question needs permission to write SQL on its data source.")
+        : source
+          ? t("Editing this question needs permission to build questions on {source}.", {
+              source: source.name,
+            })
+          : t("Editing this question needs permission to build questions on its data source.");
+      return { answer: "no", why };
     },
-    [sources],
+    [listed, unlisted, listing, listAgain],
   );
+  const mayEditOwned = ({ query }: OwnedQuestion): boolean =>
+    mayEdit({ queryType: query.type, datasourceId: query.datasourceId }).answer === "yes";
   const environment = useMemo<DashboardEnvironment>(
     () => ({
       dashboardId: dashboard.id,
@@ -1801,9 +1821,9 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
       observe: tracker.observe,
       dispatch,
       actions,
-      notEditable,
+      mayEdit,
     }),
-    [dashboard.id, phone, runner, tracker, actions, notEditable],
+    [dashboard.id, phone, runner, tracker, actions, mayEdit],
   );
 
   const onPlace = useCallback((id: string, box: Box) => {
@@ -2302,10 +2322,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
                 refusals={refusals}
                 draft={draft}
                 onStart={() => setStarting(true)}
-                editable={({ query }) =>
-                  notEditable({ queryType: query.type, datasourceId: query.datasourceId }) ===
-                  undefined
-                }
+                editable={mayEditOwned}
                 onEditQuestion={editOwned}
                 onShowTab={selectTab}
                 onShowCard={(card) => {

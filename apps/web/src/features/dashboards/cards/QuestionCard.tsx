@@ -37,7 +37,7 @@ import {
   type VisualizationPicture,
   type VisualizationRun,
 } from "../../visualization/index.ts";
-import { useDashboard } from "../context.ts";
+import { type MayEdit, useDashboard } from "../context.ts";
 import { cardTitle, type QuestionCard as QuestionCardData, takesClicks } from "../document.ts";
 import { type Box, MIN_SIZES } from "../layout.ts";
 import type { CardRunState } from "../runs.ts";
@@ -60,6 +60,27 @@ export interface QuestionCardProps {
    */
   planned: string | null;
   onPlace: (id: string, box: Box) => void;
+}
+
+/**
+ * The menu's way to change the card's question: the entry on a yes, a line
+ * saying why not on a no, and until it is known a line saying that, or, of
+ * a check that failed, one that asks again.
+ */
+function editEntries(may: MayEdit, edit: () => void): MenuEntry[] {
+  switch (may.answer) {
+    case "yes":
+      return [{ label: t("Edit question"), icon: <SquarePen aria-hidden />, onSelect: edit }];
+    case "no":
+      return [{ kind: "label", label: may.why }];
+    case "asking":
+      return [{ kind: "label", label: t("Checking whether you can edit this question…") }];
+    case "failed":
+      return [
+        { kind: "label", label: t("Novi could not check whether you can edit this question.") },
+        { label: t("Check again"), icon: <RotateCw aria-hidden />, onSelect: may.askAgain },
+      ];
+  }
 }
 
 /** A card not asked for yet: its skeleton, and nothing busy. */
@@ -151,7 +172,7 @@ export const QuestionCard = memo(function QuestionCard({
   planned,
   onPlace,
 }: QuestionCardProps) {
-  const { runner, dispatch, actions, phone, notEditable } = useDashboard();
+  const { runner, dispatch, actions, phone, mayEdit } = useDashboard();
   const registry = useVisualizationRegistry();
   const limitLabel = useDownloadLimitLabel();
   const navigate = useNavigate();
@@ -289,7 +310,6 @@ export const QuestionCard = memo(function QuestionCard({
     );
   } else {
     const own = question.ownedByDashboard && question.canEdit;
-    const heldBack = notEditable(question);
     menu.push(
       { label: t("Change title"), icon: <Pencil aria-hidden />, onSelect: () => setRenaming(true) },
       {
@@ -297,17 +317,7 @@ export const QuestionCard = memo(function QuestionCard({
         icon: <Paintbrush aria-hidden />,
         onSelect: () => actions.openVisualization(card.id),
       },
-      ...(own
-        ? [
-            heldBack === undefined
-              ? {
-                  label: t("Edit question"),
-                  icon: <SquarePen aria-hidden />,
-                  onSelect: () => actions.editQuestion(card.id),
-                }
-              : { kind: "label" as const, label: heldBack },
-          ]
-        : []),
+      ...(own ? editEntries(mayEdit(question), () => actions.editQuestion(card.id)) : []),
       {
         label: t("Replace question"),
         icon: <Replace aria-hidden />,

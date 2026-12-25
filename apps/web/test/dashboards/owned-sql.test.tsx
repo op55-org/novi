@@ -3,6 +3,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { returnQuestion } from "../../src/features/dashboards/stash.ts";
+import { refuse } from "../admin/harness.tsx";
 import { DATASOURCE, datasource } from "../questions/fixtures.tsx";
 import { change, holdSelectionChange, sqlEditor } from "../questions/sql-editor.ts";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -187,6 +188,36 @@ describe("a question written in SQL on a dashboard", () => {
     expect(app.router.state.location.pathname).toBe(`/dashboard/${DASHBOARD_ID}`);
   });
 
+  it.each([
+    [true, "Edit question"],
+    [false, HELD_BACK],
+  ])("offers no edit while it is asked whether they may (%s)", async (may, then) => {
+    const api = shop(may);
+    api.sourcesGate.close();
+    const { user } = await editing(api);
+    const menu = await openMenu(user);
+    expect(within(menu).getByText("Checking whether you can edit this question…")).toBeDefined();
+    expect(within(menu).queryByText("Edit question")).toBeNull();
+    api.sourcesGate.release();
+    expect(await within(menu).findByText(then)).toBeDefined();
+    expect(within(menu).queryByText(/^Checking/)).toBeNull();
+  });
+
+  it("offers no edit where that could not be asked, and asks again when told to", async () => {
+    const api = shop();
+    api.refuseSources = refuse(500, "internal", "Something went wrong.");
+    const { user } = await editing(api);
+    const menu = await openMenu(user);
+    expect(
+      await within(menu).findByText("Novi could not check whether you can edit this question."),
+    ).toBeDefined();
+    expect(within(menu).queryByText("Edit question")).toBeNull();
+    api.refuseSources = null;
+    await user.click(within(menu).getByRole("menuitem", { name: "Check again" }));
+    await openMenu(user);
+    expect(await screen.findByRole("menuitem", { name: "Edit question" })).toBeDefined();
+  });
+
   it("can be taken off the dashboard by someone who may not write SQL on its source", async () => {
     const api = shop(false);
     const { user } = await editing(api);
@@ -202,8 +233,10 @@ describe("a question written in SQL on a dashboard", () => {
   it.each([
     [true, "Edit question"],
     [false, "Show it"],
+    ["not known yet", "Show it"],
   ])("refused by a save, is led back to (may write SQL: %s) by “%s”", async (may, way) => {
-    const api = shop(may);
+    const api = shop(may !== false);
+    if (may === "not known yet") api.sourcesGate.close();
     const { app, user } = await editing(api);
     // Kept by a page that did not check it.
     returnQuestion(app.keep, DASHBOARD_ID, {
@@ -227,7 +260,7 @@ describe("a question written in SQL on a dashboard", () => {
     await user.click(save());
     await screen.findByText("Novi could not save “Paid orders”");
     await user.click(screen.getByRole("button", { name: way }));
-    if (may) {
+    if (may === true) {
       expect((await sqlEditor()).state.doc.toString()).toBe(TEXT);
       expect(app.router.state.location.search).toMatchObject({ mode: "sql", owned: OWNED });
     } else {

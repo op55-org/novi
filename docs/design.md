@@ -361,7 +361,9 @@ A question is shown, and edited, as a sentence of parts:
   dashboard's own questions, opens it where it was made: the builder, or
   the SQL editor. For someone who may not write SQL on its data source,
   the menu says so in a line in its place; the rest of the menu is as for
-  any card. It stays the dashboard's through a drill, other data, and SQL,
+  any card. The entry is there only once the page knows they may: until
+  then a line says it is being checked, and where it could not be, a line
+  says that, with **Check again**. It stays the dashboard's through a drill, other data, and SQL,
   so the builder says which one it changes beside "Apply to dashboard"
   (Changes “By status”); the SQL editor has its name as the heading.
 - **A refused save** is said where it is mended: at the filter's setting
