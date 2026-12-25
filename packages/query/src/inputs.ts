@@ -6,10 +6,17 @@ import type {
   ParameterTarget,
   Query,
 } from "@novi/core";
-import { exprText, humanize } from "./display.ts";
+import { choiceLabels, exprText, humanize } from "./display.ts";
 import { generatedName } from "./names.ts";
 import { filterOptions } from "./parameters.ts";
-import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+import type {
+  From,
+  ResolvedExpr,
+  ResolvedQuery,
+  ResolvedRelation,
+  ResolvedStage,
+  ScopeColumn,
+} from "./resolved.ts";
 import { lex } from "./template.ts";
 
 type Question = (id: string) => ResolvedQuery | null | undefined;
@@ -167,6 +174,58 @@ export function fieldPath({
   return [...(schema === null ? [] : [schema]), table, column].map(segment).join(".");
 }
 
+/** A column or a calculation a filter of a stage can land on, told from every other of the stage. */
+const landing = (from: From | null, name: string) =>
+  JSON.stringify([
+    from?.kind,
+    from?.kind === "join" ? from.alias : from?.kind === "via" ? from.path : [],
+    name,
+  ]);
+
+/**
+ * Where a filter of `stage` can land, in the words a person reads, each different from every
+ * other. A column reads as the join, saved question or lookup it comes through and its heading.
+ * Those that would read alike, wherever they come from, are told by the name a person or a
+ * database wrote. The name Novi made for a SQL output says nothing: such a column, and whatever
+ * still reads alike, is told by its place.
+ */
+function destinations(stage: ResolvedStage): ReadonlyMap<string, string> {
+  const found: { key: string; name: string; label: string }[] = [];
+  const add = (
+    from: From,
+    relation: ResolvedRelation | null,
+    columns: readonly Pick<ScopeColumn, "name" | "displayName" | "choiceLabel">[],
+  ) => {
+    const road: string[] = [];
+    if (from.kind === "via") road.push(`via ${from.path.map(segment).join(" → ")}`);
+    if (from.kind === "join") road.push(segment(from.alias));
+    if (relation?.type === "question") road.push(segment(relation.name));
+    for (const { name, displayName, choiceLabel } of columns) {
+      const heading = generatedName(name) ? (choiceLabel ?? displayName) : displayName;
+      found.push({ key: landing(from, name), name, label: [...road, heading].join(" → ") });
+    }
+  };
+  add({ kind: "source" }, stage.input, stage.inputColumns);
+  for (const { alias, source, columns } of stage.joins)
+    add({ kind: "join", alias }, source, columns);
+  for (const { path, relation } of stage.via) add({ kind: "via", path }, null, relation.columns);
+  for (const { name, displayName, expr } of stage.custom)
+    found.push({
+      key: landing(null, name),
+      name,
+      label: `${displayName ?? humanize(name)} (${exprText(expr)})`,
+    });
+  const seen = new Set<string>();
+  const alike = new Set<string>();
+  for (const { label } of found) (seen.has(label) ? alike : seen).add(label);
+  return choiceLabels(
+    found.map(({ key, name, label }) => ({
+      name: key,
+      displayName: alike.has(label) && !generatedName(name) ? `${label} (${segment(name)})` : label,
+    })),
+  );
+}
+
 /** Where a single wire lands. Only direct fields can be identified by their
  * physical path alone. Keep the role of a join, a saved output or a calculation. */
 export function filterDestination(target: ParameterTarget, query?: ResolvedQuery | null) {
@@ -174,30 +233,13 @@ export function filterDestination(target: ParameterTarget, query?: ResolvedQuery
   const stage = query?.stages[target.stage];
   const value = targetValue(stage);
   const step = (query?.stages.length ?? 1) > 1 ? `Step ${target.stage + 1} · ` : "";
-  const ref = target.column;
-  if (value?.kind === "custom")
-    return { label: `${step}${exprText(value)} (${exprText(value.definition)})`, direct: false };
-  if (!stage || value?.kind !== "column")
-    return { label: step + humanize(ref.name), direct: false };
-  const { from, displayName, name, choiceLabel } = value.column;
-  const relation =
-    from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
-  const path: string[] = [];
-  if (from.kind === "via") path.push(`via ${from.path.map(segment).join(" → ")}`);
-  else {
-    if (from.kind === "join") path.push(segment(from.alias));
-    if (relation?.type === "question") path.push(segment(relation.name));
-  }
-  const sameLabel = stage.inputColumns.some(
-    (c) => c.name !== name && c.displayName === displayName,
-  );
-  // A name is shown to tell two headings apart only where a person or a database wrote it. One
-  // Novi made for a SQL output says nothing: that column is told by its place among its headings.
-  if (generatedName(name)) path.push(choiceLabel ?? displayName);
-  else path.push(sameLabel ? `${displayName} (${segment(name)})` : displayName);
+  const from = value?.kind === "column" ? value.column.from : null;
+  const name =
+    value?.kind === "column" ? value.column.name : value?.kind === "custom" ? value.name : null;
+  const label = stage && name !== null ? destinations(stage).get(landing(from, name)) : undefined;
   return {
-    label: step + path.join(" → "),
-    direct: !step && path.length === 1 && relation?.type === "table",
+    label: step + (label ?? humanize(target.column.name)),
+    direct: !step && from?.kind === "source" && stage?.input.type === "table",
   };
 }
 

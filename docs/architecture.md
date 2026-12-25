@@ -331,7 +331,10 @@ until an administrator reviews and publishes each one again.
   Derive controls from the visitor layout. Show the kind, comparison in
   the filter bar’s words, required and multiple settings, all defaults,
   and each card with the column, step, join path, saved output or SQL
-  variable it filters. Number cards with matching titles by position.
+  variable it filters. Tell columns that would read alike there, in the
+  table, a join or a lookup, by the name a person or the database wrote,
+  or by place where Novi made the name. Number cards with matching titles
+  by position.
   Show fixed choices or their sources separately. Keep distinct fields by
   source, schema, table, column and role. Quote dotted path segments and
   identify calculated lists by their expression. Name a field as a source
