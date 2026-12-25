@@ -330,6 +330,8 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       child.kill("SIGSTOP");
       const frozenAt = Date.now();
       const rounds = roundsOf(on, 0);
+      const beats = heartbeatsOf(on, 0);
+      const within = (ms: number) => Math.ceil(ms / timing.heartbeatMs);
       // Server 0 wants a place it does not hold: its rebalance cannot have the lock.
       const waiting = run(on, 0, "analyst", on.native("select 'after the freeze' as n"));
       const samples: number[] = [];
@@ -340,17 +342,26 @@ describe.skipIf(POSTGRES_URL === null)(ON_POSTGRES, () => {
       // Both servers stayed up meanwhile, and nothing ran on a place nobody could divide.
       expect(Math.min(...samples)).toBe(2);
       expect(on.source.running).toBe(1);
-      // The database ends the frozen session, and the lock with it.
+      // The database ends the frozen session when it has been idle that long, and the lock with it.
+      await waitFor(async () => {
+        const left = rowsOf(
+          await on.db.execute(
+            sql`select count(*)::int as n from pg_stat_activity
+                where datname = current_database() and application_name = 'novi-frozen'`,
+          ),
+        );
+        return Number(left[0]?.n) === 0;
+      }, "the end of the frozen session");
+      expect(beats.length).toBeLessThanOrEqual(within(DATABASE_LIMITS.idleInTransactionMs + 3_000));
+      // The round that waits for the lock then has it, or the one after it.
+      const freed = { rounds: rounds(), beats: beats.length };
       await waitFor(
         () => on.source.received.some((each) => each.text.includes("'after the freeze'")),
         "the place of the run that waits",
       );
       const waited = Date.now() - frozenAt;
-      // Each round the lock is kept from gives up after its timeout, so no more of them fit in the
-      // freeze; the one waiting as it ends has the lock, or the one after it.
-      expect(rounds()).toBeLessThanOrEqual(
-        Math.ceil(DATABASE_LIMITS.idleInTransactionMs / SHARES_LOCK_TIMEOUT_MS) + 2,
-      );
+      expect(rounds() - freed.rounds).toBeLessThanOrEqual(2);
+      expect(beats.length - freed.beats).toBeLessThanOrEqual(within(3_000));
       expect((await waiting).error).toBeNull();
       console.info(
         `A server frozen holding a source's lock: the others stayed current, and a run waiting for a place there got it ${waited} ms after the freeze (the database ends an idle transaction after ${DATABASE_LIMITS.idleInTransactionMs} ms).`,
