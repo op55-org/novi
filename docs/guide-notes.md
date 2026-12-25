@@ -83,6 +83,9 @@ the screen they belong to.
 - A pivot with many values under many headings can be too large for the
   database to read on. It then shows the rows the question returned and
   says so. Choose fewer values, or filter the column across.
+- Rows that would make more than 1,024 columns in a pivot are shown as a
+  table, and the line under it says so. Choose fewer values, or filter
+  the column across.
 - Download gives the rows of the question. To copy one pivot cell, focus
   it and press Ctrl+C (Command+C on a Mac).
 - Joins, custom columns, and filters written as expressions are read in the

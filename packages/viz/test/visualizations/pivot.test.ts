@@ -185,3 +185,130 @@ describe("a pivot of measures that are not numbers", () => {
     ]);
   });
 });
+
+describe("a pivot too wide for its grid", () => {
+  const amounts = (count: number) => Array.from({ length: count }, (_, i) => `amount_${i + 1}`);
+  /** One row under each of `headings` regions, and one of no region with `empty`: each of `values` amounts is 1. */
+  function wide(
+    headings: number,
+    values: number,
+    { empty = false, truncated = false, additive = true } = {},
+  ) {
+    const regions = Array.from({ length: headings }, (_, i) => `Region ${i + 1}`);
+    return fixtures.makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string" },
+        { name: "region", displayName: "Region", baseType: "string" },
+        ...amounts(values).map((name) => ({
+          name,
+          baseType: "integer" as const,
+          kind: "aggregation" as const,
+          additive,
+        })),
+      ],
+      [...regions, ...(empty ? [null] : [])].map((region) => [
+        "A",
+        region,
+        ...amounts(values).map(() => 1),
+      ]),
+      { truncated },
+    );
+  }
+  const settings = (values: number, totals = false) => ({
+    rows: "team",
+    pivot: "region",
+    measures: amounts(values),
+    totals,
+  });
+  const TOO_WIDE =
+    "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “Region”.";
+
+  // The grid takes 1,024 columns: headings times values.
+  it.each([
+    { values: 6, headings: 170, totals: false },
+    { values: 7, headings: 146, totals: false },
+    { values: 1, headings: 1024, totals: false },
+    // The totals are a heading of their own.
+    { values: 6, headings: 169, totals: true },
+  ])(
+    "is a table one heading past $headings of $values values (totals: $totals)",
+    async ({ values, headings, totals }) => {
+      const last = wide(headings, values);
+      const drawn = await draw("pivot", last, settings(values, totals));
+      expect(drawn.drawing.kind).toBe("pivot");
+      expect(drawn.notices).toEqual([]);
+      const [header, first] = render(drawn.drawing, last).split("\n");
+      expect(header?.split(" | ")).toHaveLength(1 + (headings + (totals ? 1 : 0)) * values);
+      expect(first?.startsWith("A | 1")).toBe(true);
+
+      const past = wide(headings + 1, values);
+      const table = await draw("pivot", past, settings(values, totals));
+      expect(table.drawing.kind).toBe("grid");
+      const lines = render(table.drawing, past).split("\n");
+      expect(lines).toHaveLength(1 + headings + 1);
+      expect(lines[0]?.startsWith("Team | Region | Amount 1")).toBe(true);
+      expect(lines[1]).toBe(["A", "Region 1", ...amounts(values).map(() => "1")].join(" | "));
+      expect(noticeTexts(table.notices)).toEqual([
+        values > 1
+          ? TOO_WIDE
+          : "Too many columns for a pivot, so its rows are shown as a table. Filter “Region”.",
+      ]);
+    },
+  );
+
+  it("counts the rows of no heading as one", async () => {
+    const last = wide(169, 6, { empty: true });
+    const drawn = await draw("pivot", last, settings(6));
+    expect(drawn.drawing.kind).toBe("pivot");
+    render(drawn.drawing, last);
+    const past = await draw("pivot", wide(170, 6, { empty: true }), settings(6));
+    expect(past.drawing.kind).toBe("grid");
+  });
+
+  it("keeps the titles and formats set for its columns, and says nothing of cells it has none of", async () => {
+    const result = wide(171, 6, { additive: false });
+    const [first] = result.data;
+    if (!Array.isArray(first)) throw new Error("no rows");
+    // A second row under the first heading: several values in a pivot's cell, two rows in a table.
+    const region = result.data[1] as string[];
+    region[1] = "Region 1";
+    region.push("Region 172");
+    first.push("A");
+    const amount = result.data.slice(2) as number[][];
+    for (const column of amount) column.push(2);
+    if (amount[0]) amount[0][1] = 5;
+    const drawn = await draw(
+      "pivot",
+      { ...result, rowCount: 172 },
+      {
+        ...settings(6),
+        columns: {
+          region: { title: "Area" },
+          amount_1: { title: "Paid", display: { format: { minimumFractionDigits: 2 } } },
+        },
+      },
+    );
+    const [header, , second] = render(drawn.drawing, { ...result, rowCount: 172 }).split("\n");
+    expect(header?.startsWith("Team | Area | Paid | Amount 2")).toBe(true);
+    expect(second?.startsWith("A | Region 1 | 5.00 | 1")).toBe(true);
+    expect(noticeTexts(drawn.notices)).toEqual([TOO_WIDE.replace("Region", "Area")]);
+  });
+
+  it("is a table of the rows held where they were cut short, and a pivot while it reads on", async () => {
+    const result = { ...wide(171, 6, { truncated: true }), readsOn: true as const };
+    const drawn = await draw("pivot", result, settings(6));
+    expect(drawn.drawing.kind).toBe("grid");
+    expect(render(drawn.drawing, result).split("\n")).toHaveLength(172);
+    // Only the pivot reads on: its table's rows are those of the answer.
+    expect(drawn.drawing).not.toHaveProperty("reading");
+    expect(noticeTexts(drawn.notices)).toEqual([TOO_WIDE, "Showing the first 171 rows."]);
+    expect(drawn.readingDrawing).toMatchObject({ kind: "pivot", reading: { allowed: true } });
+    expect(noticeTexts(drawn.readingNotices ?? [])).not.toContain(TOO_WIDE);
+  });
+
+  it("has no other drawing where it fits, or where the answer is whole", async () => {
+    const cut = { ...wide(170, 6, { truncated: true }), readsOn: true as const };
+    expect(await draw("pivot", cut, settings(6))).not.toHaveProperty("readingDrawing");
+    expect(await draw("pivot", wide(171, 6), settings(6))).not.toHaveProperty("readingDrawing");
+  });
+});

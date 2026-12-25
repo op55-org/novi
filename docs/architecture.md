@@ -4005,6 +4005,16 @@ the chosen axes and measures can be read. Editing a
 card, a card out of date, a public link and a mailed report all use the
 bounded answer. A window is unavailable through an agent's tools.
 
+A pivot made in the page has a column for each value across, one more
+for totals, times its measures, and Herceg's grid takes 1,024 of them
+(`PIVOT_LIMITS`). Rows that make more (`pivotTooWide`) are shown as a
+plain table of the answer's columns, with a first notice that says why
+and what to choose less of. That is so of a whole answer and of the first
+rows of one cut short, wherever they are drawn: a card, Expand, the
+question page, a public link, a mailed report. A pivot that reads on
+draws at most 64 headings, so it reads on all the same: `Drawn.drawing`
+is the table of the rows held, and `Drawn.readingDrawing` the pivot.
+
 The remote grid (`ReadingPivotModel`, `createRemotePivotGrid`)
 shows keys in database order, with missing last, instead of first
 appearance: numbers and times by value, no before yes, and text by its
@@ -4861,7 +4871,8 @@ says how.
   (a title, the settings of each series its values name) goes with that
   column and is read only for it (`ColumnControl.owns`,
   [How settings are stored](extending.md#how-settings-are-stored)). Any
-  other setting drawn otherwise than set is said.
+  other setting drawn otherwise than set is said, and so is a pivot whose
+  rows are shown as a table ([Large tables](#large-tables)).
 - **What changes the reading is said wherever the drawing is read**: beside
   it, in its accessible description (a chart's own, which ends with
   them), and in its pictures and exports (as text a reader sees under

@@ -131,6 +131,53 @@ function pivotShop() {
   return { api, windows };
 }
 
+/**
+ * The card as a pivot of six amounts by id, under `headings` statuses: every
+ * row of the answer, or the first 2,000 of 3,000 where it is cut.
+ */
+function widePivotShop(headings: number, cut: boolean) {
+  const shop = pivotShop();
+  const amounts = Array.from({ length: 6 }, (_, i) => `amount${i + 1}`);
+  const [saved] = shop.api.questions.values();
+  if (saved === undefined) throw new Error("No question.");
+  const wide = {
+    ...saved,
+    visualization: {
+      type: "pivot",
+      settings: { rows: "id", pivot: "status", measures: amounts, totals: false },
+    },
+  };
+  shop.api.questions.set(wide.id, wide);
+  shop.api.board = dashboard({
+    cards: [
+      questionCard(shownOf(wide), { x: 0, y: 0, w: 24, h: 8 }, { id: CARD, questionId: wide.id }),
+    ],
+  });
+  const columns = [
+    ...COLUMNS,
+    ...amounts.map((name, i) => ({
+      ...column(name, `Amount ${i + 1}`, "aggregation", "integer"),
+      additive: true,
+    })),
+  ];
+  const rows = ROWS.slice(0, cut ? 3000 : headings).map((row, index) => ({
+    id: row.id,
+    status: `Status ${(index % headings) + 1}`,
+    ...Object.fromEntries(amounts.map((name) => [name, 1])),
+  }));
+  const windows = new WindowsFixture({ columns, rows });
+  shop.api.windows.set(CARD, windows);
+  shop.api.answer = () => ({
+    ...resultOf(
+      columns,
+      rows.slice(0, 2000).map((row) => [row.id, row.status, ...amounts.map(() => 1)]),
+    ),
+    truncated: cut,
+    readsOn: true,
+  });
+  return { api: shop.api, windows };
+}
+
 const card = () => screen.findByRole("region", { name: "Every order" });
 
 const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
@@ -370,6 +417,64 @@ describe("a dashboard card's table the row limit cut", () => {
     expect(openings()).toHaveLength(2);
     expect(region.querySelector(".viz-reading")).not.toBeNull();
     expect(region.textContent).not.toMatch(/too large/);
+  });
+
+  // Six values under 170 headings are 1,020 columns, and under 171 they are 1,026: a grid takes 1,024.
+  it.each([
+    { answer: "a whole answer", cut: false },
+    { answer: "the rows of one too large to read on", cut: true },
+  ])(
+    "draws $answer as a pivot in the card and its expanded view up to the columns a grid takes, and past them as a table that says why",
+    async ({ cut }) => {
+      const limit = cut ? /^Showing the first 2,000 rows\. This pivot is too large/ : null;
+      const wide =
+        "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “Status”.";
+      for (const headings of [170, 171]) {
+        const { api, windows } = widePivotShop(headings, cut);
+        if (cut) windows.cells = 6;
+        const { unmount } = openDashboard(api);
+        const region = await card();
+        if (limit && headings === 170)
+          await within(region).findByText(limit, { selector: ".viz__notice" });
+        if (headings === 171) await within(region).findByText(wide, { selector: ".viz__notice" });
+        const dialog = await expandCard(userEvent.setup());
+        await waitFor(() => expect(dialog.querySelector("[role=gridcell]")).not.toBeNull());
+        for (const view of [region, dialog]) {
+          expect(view.textContent).not.toMatch(/could not draw/i);
+          expect(view.querySelector(".viz-reading")).toBeNull();
+          const headers = [...view.querySelectorAll("[role=columnheader]")].map(
+            (header) => header.textContent ?? "",
+          );
+          const cells = [...view.querySelectorAll("[role=gridcell]")]
+            .slice(0, 3)
+            .map((cell) => cell.textContent);
+          const notice = view.querySelector(".viz__notice")?.textContent ?? null;
+          if (headings === 170) {
+            expect(view.querySelector("[data-kind=pivot]")).not.toBeNull();
+            expect(headers.some((text) => text.includes("Status 1"))).toBe(true);
+            if (limit) expect(notice).toMatch(limit);
+            else expect(notice).toBeNull();
+          } else {
+            expect(view.querySelector("[data-kind=pivot]")).toBeNull();
+            expect(headers.slice(0, 3)).toEqual(["ID", "Status", "Amount 1"]);
+            expect(cells).toEqual(["1", "Status 1", "1"]);
+            expect(notice).toBe(wide);
+            // The first rows, and why there are no others, are said after it.
+            if (limit) expect(view.textContent).toMatch(/too large for the database/);
+          }
+        }
+        unmount();
+      }
+    },
+  );
+
+  it("reads a pivot on whose first rows alone are too wide for a grid", async () => {
+    const { api } = widePivotShop(171, true);
+    openDashboard(api);
+    const region = await card();
+    await within(region).findByText(/3,000 rows/);
+    expect(region.querySelector(".viz-reading")).not.toBeNull();
+    expect(region.textContent).not.toMatch(/Too many columns/);
   });
 
   it("reads on through the card's window route, at the revisions the page read", async () => {

@@ -1310,6 +1310,46 @@ describe("a pivot the row limit cut", () => {
     await idsShown();
     expect(api.windowCalls).toHaveLength(0);
   });
+  it.each([
+    { headings: 170, drawn: "a pivot" },
+    { headings: 171, drawn: "a table that says why" },
+  ])("draws six values under $headings headings as $drawn", async ({ headings }) => {
+    const { api } = shop();
+    const names = Array.from({ length: 6 }, (_, i) => `amount${i + 1}`);
+    const columns = [
+      ...COLUMNS,
+      ...names.map((name, i) => ({
+        ...column(name, `Amount ${i + 1}`, "aggregation", "integer"),
+        additive: true,
+      })),
+    ];
+    api.questions.set(ID, {
+      ...savedQuestion(ID, "Tickets", ordersQuery()),
+      visualization: {
+        type: "pivot",
+        settings: { rows: "id", pivot: "status", measures: names, totals: false },
+      },
+    });
+    api.answer = () =>
+      resultOf(
+        columns,
+        Array.from({ length: headings }, (_, i) => [
+          i + 1,
+          `Status ${i + 1}`,
+          ...names.map(() => 1),
+        ]),
+      );
+    openQuestion(api, `/question/${ID}`);
+    expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
+    const answer = await answerRegion();
+    expect(answer.textContent).not.toMatch(/could not draw/i);
+    expect(answer.querySelector("[data-kind=pivot]") !== null).toBe(headings === 170);
+    expect(answer.querySelector(".viz__notice")?.textContent ?? null).toBe(
+      headings === 170
+        ? null
+        : "Too many columns for a pivot, so its rows are shown as a table. Choose fewer values or filter “Status”.",
+    );
+  });
   it.each(["limited", "several-sources", "language"])(
     "gives the table's reason for %s",
     async (code) => {
