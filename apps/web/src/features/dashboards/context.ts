@@ -65,7 +65,8 @@ export interface DashboardEnvironment {
 /**
  * Whether the person may open a question to change it, by what they may do
  * on its data source. Editing is offered on a yes alone: while that is
- * being asked, and where it could not be, the page does not know.
+ * being asked, the first time or again, and where it could not be, the
+ * page does not know.
  */
 export type MayEdit =
   | { answer: "yes" }

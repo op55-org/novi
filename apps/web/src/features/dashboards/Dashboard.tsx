@@ -1821,11 +1821,11 @@ export function DashboardView({ dashboard, creating, unread }: DashboardViewProp
   } = useQuery(apiQuery(datasourceRoutes.list));
   const mayEdit = useCallback(
     (question: EditedQuestion): MayEdit => {
-      if (listed === undefined) {
-        return unlisted && !listing
-          ? { answer: "failed", askAgain: () => void listAgain() }
-          : { answer: "asking" };
-      }
+      // An answer from before stands for nothing while it is asked again, or where that failed:
+      // what they may do there can have been taken away since.
+      if (listing) return { answer: "asking" };
+      if (unlisted) return { answer: "failed", askAgain: () => void listAgain() };
+      if (listed === undefined) return { answer: "asking" };
       const source = listed.datasources.find((each) => each.id === question.datasourceId);
       const sql = question.queryType === "native";
       if (sql ? source?.access.canWriteNative : source?.access.canQuery) return { answer: "yes" };

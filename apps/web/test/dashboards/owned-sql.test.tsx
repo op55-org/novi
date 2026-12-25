@@ -1,7 +1,8 @@
-import type { NativeQuery, OwnedQuestion } from "@novi/core";
+import { datasourceRoutes, type NativeQuery, type OwnedQuestion } from "@novi/core";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { returnQuestion } from "../../src/features/dashboards/stash.ts";
 import { refuse } from "../admin/harness.tsx";
 import { DATASOURCE, datasource } from "../questions/fixtures.tsx";
@@ -274,6 +275,36 @@ describe("a question written in SQL on a dashboard", () => {
       await within(menu).findByText("Novi could not check whether you can edit this question."),
     ).toBeDefined();
     expect(within(menu).queryByText("Edit question")).toBeNull();
+    api.refuseSources = null;
+    await user.click(within(menu).getByRole("menuitem", { name: "Check again" }));
+    await openMenu(user);
+    expect(await screen.findByRole("menuitem", { name: "Edit question" })).toBeDefined();
+  });
+
+  it.each([
+    ["is refused", refuse(403, "forbidden", "You do not have access to that.")],
+    ["fails", refuse(500, "internal", "Something went wrong.")],
+  ])("keeps no yes from before while it is asked again, nor once that %s", async (_how, answer) => {
+    const api = shop();
+    const { app, user } = await editing(api);
+    const menu = await openMenu(user);
+    expect(await within(menu).findByRole("menuitem", { name: "Edit question" })).toBeDefined();
+
+    api.sourcesGate.close();
+    api.refuseSources = answer;
+    act(() => {
+      void app.queryClient.invalidateQueries({ queryKey: apiKey(datasourceRoutes.list) });
+    });
+    expect(
+      await within(menu).findByText("Checking whether you can edit this question…"),
+    ).toBeDefined();
+    expect(within(menu).queryByText("Edit question")).toBeNull();
+    api.sourcesGate.release();
+    expect(
+      await within(menu).findByText("Novi could not check whether you can edit this question."),
+    ).toBeDefined();
+    expect(within(menu).queryByText("Edit question")).toBeNull();
+
     api.refuseSources = null;
     await user.click(within(menu).getByRole("menuitem", { name: "Check again" }));
     await openMenu(user);
