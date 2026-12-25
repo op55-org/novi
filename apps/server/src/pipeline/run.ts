@@ -93,7 +93,7 @@ import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
 import { type Reservations, type StoredColumns, withReservations } from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { languageNames, queryLanguage } from "../engines.ts";
+import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -1730,6 +1730,7 @@ export function statementKey(context: RunContext, combined?: Json): string {
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
+    reading: readingRevision(need(context.driver, "load")),
     kind: statement.request.kind,
     text: statement.request.text,
     params: statement.request.params,

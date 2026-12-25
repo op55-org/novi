@@ -1634,6 +1634,7 @@ written in, registered with the server as one entry
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | How many statements a source of the engine runs at once, all servers together, unless an administrator sets another number: `DEFAULT_STATEMENT_LIMIT` (16), or fewer for a warehouse with a fixed number of slots. |
 | `statementLimitPerServer` | Whether each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them; false where the servers read one database. |
+| `readingRevision` | The revision of how the engine's values are read, 1 where left out: part of what every saved result and combining input is known by, so none is served once its engine's values read as something else. Raised by whoever changes that. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
@@ -3019,7 +3020,13 @@ apply.
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
 (Refresh, auto-refresh) skips the lookup and replaces the entry for every
-server; it is authorized as any run.
+server; it is authorized as any run. A saved result, an input kept for a
+question over several data sources included, is known by its statement and
+by how its values were read: its engine's `readingRevision`
+([Drivers](#drivers)), and a version of what the server does with every
+engine's values alike. So servers of two releases on one database never
+read each other's answers as meaning something else, and an upgrade that
+changes a reading leaves the answers saved before it to expire unread.
 
 | | Embedded mode | PostgreSQL mode |
 | --- | --- | --- |

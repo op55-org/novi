@@ -889,6 +889,11 @@ In short:
   warehouse's queue). `statementLimitPerServer` is true only where each
   server reads its own copy of the data (a synced source's), so the limit
   holds on each server instead of being divided among them.
+- **A change in what a value reads as is a new revision.** Raise
+  `readingRevision` (1 where left out) with any change that makes a stored
+  value arrive as another text, number, time, or type, or as missing where
+  it was not. Saved results are known by it, so none read the old way is
+  served, or joined with values read the new way.
 - **Limits are stated, and the engine enforces what it can**, never
   cutting a result short of what Novi's own limit keeps. Novi's measure is
   what cuts a result; an engine's limit is a backstop that fails the run
@@ -1376,6 +1381,7 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
+| A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons
 
