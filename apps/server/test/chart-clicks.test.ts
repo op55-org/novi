@@ -538,7 +538,9 @@ function chartClicks(
       const interval = reference?.find(
         (part): part is [number, number] => Array.isArray(part) && part.length === 2,
       );
-      for (const field of info.dimensions) {
+      // A Sankey's node is of the flows in and out of it: Herceg says no groups of it, so it opens nothing.
+      const node = shape?.type === "sankey" && "kind" in item && item.kind === "node";
+      for (const field of node ? [] : info.dimensions) {
         if (interval !== undefined && spec(drawing, id)?.type === "histogram") {
           const last = Math.max(
             ...items
@@ -580,8 +582,9 @@ function chartClicks(
         (group): group is { field: string; from: number; to: number; closed: boolean } =>
           group !== null && typeof group === "object" && "from" in group,
       );
-      const rows =
-        spec(drawing, id)?.type === "gauge"
+      const rows = node
+        ? []
+        : spec(drawing, id)?.type === "gauge"
           ? result.rowCount > 0
             ? [0]
             : []
