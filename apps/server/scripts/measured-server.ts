@@ -3,8 +3,10 @@
  * `scripts/measure.mjs`, which starts it with a channel (`ipc`) and
  * `--expose-gc`. It changes nothing of the server: it counts the
  * statements Drizzle sends to the application database, wraps each
- * engine's driver to count the statements and rows of data sources, and
- * samples the heap.
+ * engine's driver to count what is asked of data sources and the rows they
+ * return, and samples the heap. What a driver sends of its own accord (a
+ * session's settings, the many statements of one reading of a catalog) is
+ * not seen here.
  *
  * Messages it takes, each answered with one:
  *
@@ -31,12 +33,12 @@ const HEAP_SAMPLE_MS = 10;
 
 interface Work {
   requests: number;
-  /** Statements to the application database, without the ones that begin and end a transaction. */
+  /** Statements Drizzle sent to the application database, without the ones that begin and end a transaction. */
   statements: number;
   /** The same by text, with how long each was waited for in all. */
   texts: Record<string, { count: number; ms: number; rows: number }>;
-  /** Statements to data sources, readings of a catalog included. */
-  sourceStatements: number;
+  /** Statements given to data sources' drivers to run, and readings of a whole catalog, each as one. */
+  sourceRuns: number;
   /** Rows data sources returned; of a catalog, its tables. */
   sourceRows: number;
 }
@@ -46,7 +48,7 @@ export interface Tally {
   heap: {
     /** After the collection at the last reset, in bytes. */
     before: number;
-    /** The most seen since, with what was not collected yet. */
+    /** The most of the samples since, with what was not collected yet. */
     peak: number;
   };
   /** Processor time this process used since the last reset, all threads together. */
@@ -65,7 +67,7 @@ function work(): Work {
     requests: 0,
     statements: 0,
     texts: {},
-    sourceStatements: 0,
+    sourceRuns: 0,
     sourceRows: 0,
   };
   return byRoute[route];
@@ -175,18 +177,18 @@ function over<T extends object>(target: T, replaced: Partial<T>): T {
   });
 }
 
-/** A data source's connection, its statements and readings of its catalog counted. */
+/** A data source's connection, its runs and readings of its catalog counted. */
 function countedConnection(connection: Connection): Connection {
   return over(connection, {
     async run(request, options) {
       const counted = work();
-      counted.sourceStatements++;
+      counted.sourceRuns++;
       const handle = await connection.run(request, options);
       return over(handle, { batches: countedRows(handle.batches, counted) });
     },
     async *introspect(options) {
       const counted = work();
-      counted.sourceStatements++;
+      counted.sourceRuns++;
       for await (const tables of connection.introspect(options)) {
         counted.sourceRows += tables.length;
         yield tables;

@@ -2299,18 +2299,25 @@ aws ecs describe-tasks --cluster <Cluster> --tasks "$task" \
 
 `pnpm measure` says what each screen costs on a large installation. It
 builds the web app, serves it on an empty data directory, fills it, walks
-each scene in Chrome, and prints one table (`tmp/perf/last/table.txt`), a
-row for each scene. It takes about half an hour, needs Chrome and
-[PostgreSQL's programs](#postgresql), writes under 1 GB, and removes the
-data when it ends.
+each scene in Chrome, and prints one table, a row for each scene. It takes
+about half an hour, needs Chrome and [PostgreSQL's programs](#postgresql),
+and writes under 1 GB.
+
+It reads and writes only what it made: databases on a PostgreSQL server it
+starts for itself, and an installation in a new folder of its own, whatever
+`NOVI_DATABASE_URL`, `NOVI_TEST_POSTGRES_URL`, or other settings it finds
+around it. When it ends, by itself, by an error, or by Ctrl-C, the server
+is stopped and the data is removed; the folder keeps the table
+(`table.txt`), the logs, and each scene's details.
 
 | Option | Does |
 | --- | --- |
 | `--only <scenes>`, `--list` | Some scenes; `--list` prints them all |
 | `--postgres` | Keeps the application database on PostgreSQL, as production does; embedded otherwise |
-| `--times <n>` | Timed passes of each scene, 5 unless given; `0` for the counts alone |
+| `--times <n>` | Timed passes of each scene, 5 unless given and never fewer; `0` for the counts alone |
+| `--out <folder>` | Where the run's own folder is made, `tmp/perf` unless given; nothing there already is touched |
 | `--no-build` | Uses `apps/web/dist` as it is |
-| `--hold` | Fills the installation and serves it until Ctrl-C, for looking around |
+| `--hold` | Fills the installation, says whom to sign in as, and serves it until Ctrl-C, for looking around |
 
 **What it holds**
 
@@ -2319,8 +2326,8 @@ data when it ends.
 | A data source on PostgreSQL | 2,000 tables, 40,000 fields | By its sync |
 | Orders, in a DuckDB file and on PostgreSQL | 1,000,000 rows of 12 columns in each | |
 | People | 2,000 in 100 groups | In the application database, but for three |
-| Questions | 5,000 in 300 collections, 2,000 of them in one | In the application database, as copies of 51 the API saved |
-| Grants | 400 on collections, 300 on data, 101 of them with a row policy | Through the API |
+| Questions | 5,000 in 300 collections, 2,000 of them in one | 52 through the API, all in that one; the rest in the application database, as copies of 49 of those |
+| Grants | 402 on collections, 203 on data, 101 of them with a row policy | Through the API |
 | Dashboards | One on each engine: 24 cards, 4 filters | Through the API |
 
 Three people walk it: an administrator, an analyst who may query
@@ -2328,21 +2335,25 @@ everything, and a member whose row policy keeps 12 of 20 countries.
 
 **What a row says.** Counts come from one pass that notes everything, and
 hold at any load. Times come from passes of their own, each in a new
-browser, and are the median with the least and the most in parentheses.
-The line above the table gives the machine's load: on a busy machine
-compare counts.
+browser context with an empty cache, and are the median with the least and
+the most in parentheses. All passes share one server, whose caches hold
+what the passes before them asked for: a time is that of a server in use,
+not of one just started. The lines above the table say what the
+installation holds and give the machine's load: on a busy machine compare
+counts.
 
 | Column | Is |
 | --- | --- |
 | `requests`, `API` | Requests the network carried, and those to `/api/` |
 | `wire KB`, `whole KB` | Bytes as sent, and once decompressed |
-| `app SQL` | Statements to the application database, without those that begin and end a transaction, nor what jobs sent (but in the sync's scenes and the start's) |
-| `data SQL`, `rows read` | Statements to data sources, and the rows they returned |
-| `rows sent` | Rows in the answers the browser took |
-| `heap MB`, `grew MB` | The server's largest heap, garbage included, and how far that is above its heap at the start |
+| `app SQL` | Statements the server's queries sent to the application database, without those that begin and end a transaction, nor what jobs sent (but in the sync's scenes and the start's) |
+| `source runs` | Statements given to data sources' drivers to run, and readings of a whole catalog, each as one: a sync's reading counts once, however many statements its driver sends |
+| `rows read` | Rows data sources returned; of a catalog, its tables |
+| `rows sent` | Rows in the answers the browser took to runs and to windows of a table, and in a downloaded file; not the items of lists |
+| `heap MB`, `grew MB` | The largest of the samples of the server's heap, one every 10 ms and after each statement, garbage included, and how far that is above its heap at the start; a shorter peak can be missed |
 | `CPU ms` | Processor time of the server's process |
-| `script KB`, `run KB`, `used KB` | Script fetched, script of the files that ran, and the part of it inside functions that ran |
-| `renders` | Components React rendered |
+| `script KB`, `run KB`, `used KB` | Script fetched, script of the files that ran, and the part of it inside functions that ran, each as bytes once decompressed |
+| `renders` | Components React rendered, read from React's own record of each commit, which another version may keep differently |
 | `of its parts` | Of those, renders of the component that draws the scene's parts (a dashboard's cards, a list's rows), and how many parts there are |
 | `long tasks` | Times the page did not answer for more than 50 ms |
 | `content ms` | Until the first sign of what was asked for: the browser's first contentful paint where the scene opens an address |

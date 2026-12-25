@@ -1,7 +1,8 @@
 // Walks the scenes: each once for its counts, with every request, render,
 // and byte of script that ran noted, then in as many plain passes as
-// asked for its times. A pass is a browser of its own, with an empty
-// cache and the session of the person whose scene it is.
+// asked for its times. A pass is a browser context of its own, with an
+// empty cache and the session of the person whose scene it is; the server
+// is one for all of them, with what it holds from the passes before.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
@@ -116,8 +117,12 @@ export async function until(page, condition, waitMs = WAIT_MS) {
   }
 }
 
-/** The bytes of each script's text inside functions that ran. */
-function usedBytes({ source, functions }) {
+/**
+ * The bytes of a script's text, as UTF-8, inside functions that ran.
+ * Chrome gives places in the text in UTF-16 units, which are bytes only
+ * where the text is ASCII.
+ */
+export function usedBytes({ source = "", functions }) {
   const edges = functions
     .flatMap(({ ranges }) => ranges)
     .sort((a, b) => a.startOffset - b.startOffset || b.endOffset - a.endOffset);
@@ -126,7 +131,7 @@ function usedBytes({ source, functions }) {
   let used = 0;
   let at = 0;
   const upTo = (offset) => {
-    if (inside.at(-1)?.count > 0) used += offset - at;
+    if (inside.at(-1)?.count > 0) used += Buffer.byteLength(source.slice(at, offset));
     at = offset;
   };
   for (const range of edges) {
@@ -141,10 +146,12 @@ function usedBytes({ source, functions }) {
     upTo(inside.at(-1).endOffset);
     inside.pop();
   }
-  return Math.min(used, source.length);
+  return used;
 }
 
-/** Rows of the answers in a run's or a window's stream of JSON lines. */
+const bytesOf = ({ source = "" }) => Buffer.byteLength(source);
+
+/** Rows of the answers in the stream of JSON lines a run or a window is answered with. */
 function rowsSent(text) {
   let rows = 0;
   for (const line of text.split("\n")) {
@@ -164,7 +171,7 @@ export function serverCounts(tally, { jobs = false, but = [] } = {}) {
     .map(([, each]) => each);
   return {
     statements: sum(work.map((each) => each.statements)),
-    sourceStatements: sum(work.map((each) => each.sourceStatements)),
+    sourceRuns: sum(work.map((each) => each.sourceRuns)),
     sourceRows: sum(work.map((each) => each.sourceRows)),
     heapPeakMb: tally.heap.peak / MB,
     heapGrowthMb: (tally.heap.peak - tally.heap.before) / MB,
@@ -173,7 +180,13 @@ export function serverCounts(tally, { jobs = false, but = [] } = {}) {
 }
 
 export async function openWalker({ server, installation, out }) {
-  const browser = await chromium.launch({ channel: "chrome" });
+  const browser = await chromium.launch({
+    channel: "chrome",
+    // On a signal Playwright would close it and end the process; the run ends by itself (`run.mjs`).
+    handleSIGINT: false,
+    handleSIGTERM: false,
+    handleSIGHUP: false,
+  });
   const people = {};
   for (const [who, person] of Object.entries(installation.people)) {
     people[who] = client(server.base);
@@ -248,8 +261,8 @@ export async function openWalker({ server, installation, out }) {
           wireKb: sum(list.map((request) => request.wire)) / KB,
           decodedKb: sum(list.map((request) => request.decoded)) / KB,
           scriptKb: sum(fetched.map((request) => request.decoded)) / KB,
-          evaluatedKb: sum(scripts.map((script) => script.source?.length ?? 0)) / KB,
-          usedKb: sum(scripts.map((script) => usedBytes({ source: "", ...script }))) / KB,
+          evaluatedKb: sum(scripts.map(bytesOf)) / KB,
+          usedKb: sum(scripts.map(usedBytes)) / KB,
           rowsSent: sum((await Promise.all(texts)).map(rowsSent)),
           commits: read.commits,
           renders: read.renders,
@@ -260,8 +273,8 @@ export async function openWalker({ server, installation, out }) {
         scripts: scripts
           .map((script) => ({
             url: script.url.replace(server.base, ""),
-            kb: Math.round((script.source?.length ?? 0) / KB),
-            usedKb: Math.round(usedBytes({ source: "", ...script }) / KB),
+            kb: Math.round(bytesOf(script) / KB),
+            usedKb: Math.round(usedBytes(script) / KB),
           }))
           .sort((a, b) => b.kb - a.kb),
         byRoute: tally.byRoute,

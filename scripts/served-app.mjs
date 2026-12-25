@@ -26,6 +26,31 @@ export function stopAll() {
   for (const child of running) child.kill();
 }
 
+/** Stops every child still running; resolves once they have ended. */
+export async function endAll() {
+  stopAll();
+  while (running.size > 0) await new Promise((done) => setTimeout(done, 50));
+}
+
+/** What a server started here may know of this process's environment: where things are, and its language. */
+const PASSED_ON = [
+  ...["PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "TMP", "TEMP", "SystemRoot"],
+  ...["LANG", "LC_ALL", "LC_CTYPE", "TZ"],
+];
+
+/**
+ * The environment of a program that opens an installation: `env` and
+ * `PASSED_ON`, nothing else. A database, a key, or credentials named where
+ * the script was started belong to another installation, which a script
+ * that makes its own must neither open nor change.
+ */
+export function listedEnvironment(env = {}) {
+  const passed = PASSED_ON.flatMap((name) =>
+    process.env[name] === undefined ? [] : [[name, process.env[name]]],
+  );
+  return { ...Object.fromEntries(passed), ...env };
+}
+
 /** Stops every child when this process is asked to stop. */
 export function stopWhenEnding() {
   process.on("SIGINT", () => {
@@ -41,13 +66,15 @@ export function stopWhenEnding() {
 /**
  * Runs a command to its end, writing what it prints to `log` when given
  * one. Resolves with its exit code (1 when it ran past `STEP_TIMEOUT_MS`
- * and was stopped) and what it printed on standard output.
+ * and was stopped) and what it printed on standard output. `env` is added
+ * to this process's; a program that opens an installation is `listed`
+ * instead (`listedEnvironment`).
  */
-export function run(command, args, { cwd, env, log }) {
+export function run(command, args, { cwd, env, log, listed = false }) {
   return new Promise((done, fail) => {
     const child = spawn(command, args, {
       cwd,
-      env: { ...process.env, ...env },
+      env: listed ? listedEnvironment(env) : { ...process.env, ...env },
       stdio: ["ignore", "pipe", "pipe"],
     });
     running.add(child);
@@ -97,8 +124,9 @@ export function freePort() {
 }
 
 /**
- * Starts the server on `dataDir`, listening on `port`, with `env` added to
- * this process's. Resolves once it listens, with its address, the token of
+ * Starts the server on `dataDir`, listening on `port`, in an environment of
+ * `env` and little else (`listedEnvironment`), so it is never another
+ * installation. Resolves once it listens, with its address, the token of
  * its setup link (null once an administrator exists), its process, and a
  * way to stop it. `program` is what runs, with `nodeArgs` before it, for a
  * server that measures itself; `ipc` opens a channel to it.
@@ -115,13 +143,12 @@ export async function startServer({
   const base = `http://localhost:${port}`;
   const child = spawn(process.execPath, [...nodeArgs, program], {
     cwd: SERVER,
-    env: {
-      ...process.env,
+    env: listedEnvironment({
       NOVI_DATA_DIR: dataDir,
       NOVI_PORT: String(port),
       NOVI_SITE_URL: base,
       ...env,
-    },
+    }),
     stdio: ["ignore", "pipe", "pipe", ...(ipc ? ["ipc"] : [])],
   });
   running.add(child);

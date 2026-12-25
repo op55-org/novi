@@ -14,6 +14,8 @@ export const ADMIN = {
   password: "measure-administrator",
   name: "Ada Admin",
 };
+/** The password of the others who can sign in. */
+const COLLEAGUE_PASSWORD = "measure-a-colleague";
 const EVERYONE = "00000000-0000-7000-8000-000000000001";
 const ROOT_COLLECTION = "00000000-0000-7000-8000-000000000010";
 
@@ -146,9 +148,8 @@ const postgresSettings = (address) => {
 async function invite(admin, base, person) {
   const { user, invitation } = await admin("POST", "users", person);
   const token = new URL(invitation.url).hash.replace(/^#token=/, "");
-  const password = "measure-a-colleague";
-  await client(base)("POST", "auth/link/complete", { token, password });
-  return { ...user, password };
+  await client(base)("POST", "auth/link/complete", { token, password: COLLEAGUE_PASSWORD });
+  return { ...user, password: COLLEAGUE_PASSWORD };
 }
 
 /**
@@ -156,10 +157,12 @@ async function invite(admin, base, person) {
  * grants with row policies, two people who are not administrators (Ana may
  * build questions on everything; Mia sees the orders of her countries),
  * the questions the rest are copies of, and a dashboard on each engine.
- * Returns what the scenes need, `copies` being for `seedDatabase`.
+ * Returns what the scenes need, with `made`, how many of each it made, and
+ * `copies`, which is for `seedDatabase`.
  */
 export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) {
   const admin = client(base);
+  const made = { contentGrants: 0, dataGrants: 0, rowPolicies: 0, questions: 0 };
   await admin.signIn(ADMIN);
 
   const catalogSource = {
@@ -196,25 +199,24 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
 
   // Everyone sees the shared collections but every third, which three groups open.
   const content = await admin("GET", "permissions/content");
-  await admin("PUT", "permissions/content", {
-    revision: content.revision,
-    grants: [
-      { groupId: EVERYONE, collectionId: ROOT_COLLECTION, level: "view" },
-      { groupId: analysts, collectionId: ROOT_COLLECTION, level: "edit" },
-      ...collections.flatMap((collectionId, n) =>
-        n % 3 === 2
-          ? [
-              { groupId: EVERYONE, collectionId, level: "none" },
-              ...[0, 1, 2].map((turn) => ({
-                groupId: groups[2 + ((n + turn * 7) % (groups.length - 2))],
-                collectionId,
-                level: turn === 0 ? "edit" : "view",
-              })),
-            ]
-          : [],
-      ),
-    ],
-  });
+  const opening = [
+    { groupId: EVERYONE, collectionId: ROOT_COLLECTION, level: "view" },
+    { groupId: analysts, collectionId: ROOT_COLLECTION, level: "edit" },
+    ...collections.flatMap((collectionId, n) =>
+      n % 3 === 2
+        ? [
+            { groupId: EVERYONE, collectionId, level: "none" },
+            ...[0, 1, 2].map((turn) => ({
+              groupId: groups[2 + ((n + turn * 7) % (groups.length - 2))],
+              collectionId,
+              level: turn === 0 ? "edit" : "view",
+            })),
+          ]
+        : [],
+    ),
+  ];
+  await admin("PUT", "permissions/content", { revision: content.revision, grants: opening });
+  made.contentGrants = opening.length;
 
   // Data: a schema of the ledger for each team and a table of another with a policy; the
   // orders for everyone's desk by country, and whole for the analysts.
@@ -232,6 +234,8 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
       revision,
       grants: grants.map((each) => ({ datasourceId, ...each })),
     });
+    made.dataGrants += grants.length;
+    made.rowPolicies += grants.filter((each) => each.rowPolicy).length;
   };
   const whole = { groupId: analysts, scope: { kind: "source" }, level: "query", native: true };
   await grant(catalog, [
@@ -272,6 +276,10 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
   });
 
   const largest = collections[0];
+  const question = (name, asked) => {
+    made.questions++;
+    return admin("POST", "questions", { name, collectionId: largest, query: asked });
+  };
   const dashboards = {};
   const copies = [];
   const everyOrder = {};
@@ -281,11 +289,7 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
     const schema = engine === "duckdb" ? "main" : "public";
     const said = engine === "duckdb" ? "the file" : "PostgreSQL";
     const save = (name, stage) =>
-      admin("POST", "questions", {
-        name: `${name}, ${said}`,
-        collectionId: largest,
-        query: query(datasourceId, stage, "orders", schema),
-      });
+      question(`${name}, ${said}`, query(datasourceId, stage, "orders", schema));
     const cards = [];
     for (const [index, [name, stage]] of CARDS.entries()) {
       const { id } = await save(name, stage);
@@ -306,14 +310,14 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
         })),
       });
     }
-    const made = await admin("POST", "dashboards", {
+    const dashboard = await admin("POST", "dashboards", {
       name: `Shop overview, ${said}`,
       collectionId: ROOT_COLLECTION,
     });
     const listed = { type: "text", multiple: true, values: { source: "targets" } };
-    await admin("PUT", `dashboards/${made.id}`, {
-      revision: made.revision,
-      name: made.name,
+    await admin("PUT", `dashboards/${dashboard.id}`, {
+      revision: dashboard.revision,
+      name: dashboard.name,
       description: null,
       parameters: [
         { id: "ordered_at", slug: "ordered", name: "Ordered", type: "date-range" },
@@ -324,7 +328,7 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
       tabs: [],
       cards,
     });
-    dashboards[engine] = made.id;
+    dashboards[engine] = dashboard.id;
     // Sorted, so the table reads on past the row limit on either engine.
     const newest = [{ by: column("ordered_at"), direction: "desc" }];
     everyOrder[engine] = (await save("Every order", { orderBy: newest })).id;
@@ -333,16 +337,11 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
       atLimit = (await save("Ten thousand orders", stage)).id;
     }
   }
-  const ledger = await admin("POST", "questions", {
-    name: "Ledger entries by account",
-    collectionId: largest,
-    query: query(
-      catalog,
-      { breakouts: [by("account_id")], aggregations: [count] },
-      "ledger_0001",
-      "area_1",
-    ),
-  });
+  const entries = { breakouts: [by("account_id")], aggregations: [count] };
+  const ledger = await question(
+    "Ledger entries by account",
+    query(catalog, entries, "ledger_0001", "area_1"),
+  );
   copies.push(ledger.id);
 
   return {
@@ -354,6 +353,7 @@ export async function seedThroughApi({ base, catalogUrl, shopUrl, ordersFile }) 
     catalogSource,
     largest,
     group: groups[4],
+    made,
     copies: { groups: groups.slice(2), collections, largest, questions: copies },
   };
 }
@@ -365,9 +365,10 @@ export async function seedDatabase(installation, { out, env }) {
     plan,
     JSON.stringify({
       ...installation.copies,
-      people: COUNTS.people - 3,
-      questionCount: COUNTS.questions - 2 * (COUNTS.cards + 1) - 2,
-      inLargest: COUNTS.inLargest,
+      people: COUNTS.people - Object.keys(installation.people).length,
+      // Those the API made are all in the largest collection.
+      questionCount: COUNTS.questions - installation.made.questions,
+      inLargest: COUNTS.inLargest - installation.made.questions,
       countries: COUNTRIES,
     }),
   );
@@ -376,6 +377,36 @@ export async function seedDatabase(installation, { out, env }) {
     cwd: SERVER,
     env,
     log,
+    listed: true,
   });
   if (seeded.code !== 0) throw new Error(`Seeding failed. Its log is ${log}.\n${tail(log)}`);
+}
+
+const said = (number) => number.toLocaleString("en-US");
+
+/** What an installation holds, in the counts its seeding made. */
+export const sizesOf = ({ made }) =>
+  [
+    `${said(COUNTS.people)} people in ${said(COUNTS.groups)} groups`,
+    `${said(COUNTS.questions)} questions, ${said(COUNTS.inLargest)} of them in one of ${said(COUNTS.collections)} collections`,
+    `${said(made.contentGrants)} grants on collections`,
+    `${said(made.dataGrants)} on data, ${said(made.rowPolicies)} of them with a row policy`,
+    `${said(SIZES.tables)} tables of ${said(SIZES.fieldsPerTable)} fields`,
+    `${said(SIZES.orders)} orders on each engine`,
+  ].join("; ");
+
+/**
+ * What `--hold` says of an installation being served: where it is, whom to
+ * sign in as, and what to open. No password, and nothing of how a database
+ * is reached: what a script prints is kept by terminals and logs.
+ */
+export function introduction({ people, dashboards, everyOrder, largest }, base) {
+  return [
+    `${base}, until Ctrl-C. Sign in as`,
+    ...Object.values(people).map(({ email }) => `  ${email}`),
+    "with the passwords in scripts/measure/installation.mjs, and open",
+    ...Object.values(dashboards).map((id) => `  ${base}/dashboard/${id}`),
+    ...Object.values(everyOrder).map((id) => `  ${base}/question/${id}`),
+    `  ${base}/collection/${largest}`,
+  ].join("\n");
 }

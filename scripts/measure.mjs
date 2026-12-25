@@ -12,42 +12,44 @@
 //                     server the script starts, as production does
 //                     (default: embedded, in the data directory)
 //   --only <list>     scenes by name, comma-separated (--list prints them)
-//   --times <n>       how many timed passes each scene gets (default: 5;
-//                     0 for the counts alone)
-//   --out <dir>       the table, the logs, and each scene's details
-//                     (default: tmp/perf/last)
+//   --times <n>       how many timed passes each scene gets, at least 5
+//                     (default: 5), or 0 for the counts alone
+//   --out <dir>       where the run makes a folder of its own for the
+//                     table, the logs, and each scene's details
+//                     (default: tmp/perf)
 //   --port <n>        the port the server listens on (default: a free one)
-//   --hold            seed, print how to sign in, and serve until Ctrl-C,
+//   --hold            seed, say whom to sign in as, and serve until Ctrl-C,
 //                     walking nothing
 //   --list            print the scenes and stop
 //
 // Counts are evidence at any load; a time only as the median of its
 // passes, with the spread and the machine's load printed beside it. What
-// each column means is in docs/running.md ("Measuring"). The data written
-// is under 1 GB, in `--out`, and is removed when the script ends, as the
-// servers it started are stopped, however it ends.
+// each column means is in docs/running.md ("Measuring"). It reads and
+// writes only what it made: databases on a PostgreSQL server of its own,
+// and an installation in its folder, whatever the environment it is
+// started in names. The data is under 1 GB and is removed when the run
+// ends, as the servers it started are stopped, however it ends.
 //
 // It needs Chrome, and PostgreSQL's programs as the test suites do
 // (scripts/postgres-test-server.mjs).
 import { randomBytes } from "node:crypto";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { makeDatabase, writeCatalog, writeOrders, writeOrdersFile } from "./measure/data.mjs";
-import { ADMIN, seedDatabase, seedThroughApi } from "./measure/installation.mjs";
+import {
+  ADMIN,
+  introduction,
+  seedDatabase,
+  seedThroughApi,
+  sizesOf,
+} from "./measure/installation.mjs";
+import { ending, ownFolder } from "./measure/run.mjs";
 import { SCENES } from "./measure/scenes.mjs";
 import { table } from "./measure/table.mjs";
 import { openWalker } from "./measure/walker.mjs";
-import { setup as startPostgres, teardown as stopPostgres } from "./postgres-test-server.mjs";
-import {
-  buildWebApp,
-  freePort,
-  ROOT,
-  setUp,
-  startServer,
-  stopAll,
-  stopWhenEnding,
-} from "./served-app.mjs";
+import { ownServer } from "./postgres-test-server.mjs";
+import { buildWebApp, endAll, freePort, ROOT, setUp, startServer } from "./served-app.mjs";
 
 function parseArgs(argv) {
   const options = {
@@ -55,7 +57,7 @@ function parseArgs(argv) {
     postgres: false,
     only: null,
     times: 5,
-    out: join(ROOT, "tmp/perf/last"),
+    out: join(ROOT, "tmp/perf"),
     port: null,
     hold: false,
   };
@@ -82,8 +84,8 @@ function parseArgs(argv) {
       throw new Error(`There is no scene named "${name}"; --list prints them.`);
     }
   }
-  if (!Number.isInteger(options.times) || options.times < 0) {
-    throw new Error("--times takes a whole number.");
+  if (!Number.isInteger(options.times) || (options.times !== 0 && options.times < 5)) {
+    throw new Error("--times takes a whole number of at least 5, or 0 for the counts alone.");
   }
   return options;
 }
@@ -148,101 +150,98 @@ function measuredServer({ dataDir, log, port, env }) {
   };
 }
 
-async function main() {
-  const options = parseArgs(process.argv.slice(2));
-  const { out } = options;
-  rmSync(out, { recursive: true, force: true });
-  mkdirSync(out, { recursive: true });
+/** One run, `onEnd` taking what undoes each thing it makes. */
+async function measure(options, onEnd) {
+  const out = ownFolder(options.out);
+  console.log(`This run's folder is ${out}.`);
   if (options.build) await step("Building the web app", () => buildWebApp(out));
 
-  let provided = null;
-  await startPostgres({ provide: (_, value) => (provided = value) });
-  if (provided.url === null) throw new Error(provided.reason);
   const dataDir = join(out, "data");
-  let server = null;
-  let walker = null;
-  try {
-    const url = provided.url;
-    const env = { NOVI_ALLOWED_HOSTS: new URL(url).hostname };
-    if (options.postgres) {
-      env.NOVI_DATABASE_URL = await makeDatabase(url, "novi");
-      env.NOVI_SECRET_KEY = randomBytes(32).toString("base64");
-    }
-    const ordersFile = join(dataDir, "files", "orders.duckdb");
-    const [catalogUrl, shopUrl] = await step("Writing the data sources", async () => {
-      await writeOrdersFile(ordersFile);
-      const catalog = await makeDatabase(url, "ledger");
-      await writeCatalog(catalog);
-      const shop = await makeDatabase(url, "shop");
-      await writeOrders(shop);
-      return [catalog, shop];
-    });
-
-    const port = options.port ?? (await freePort());
-    server = measuredServer({ dataDir, log: join(out, "server.log"), port, env });
-    const installation = await step("Setting up through the API", async () => {
-      const { base, token } = await server.start();
-      await setUp(base, token, ADMIN);
-      return seedThroughApi({ base, catalogUrl, shopUrl, ordersFile });
-    });
-    await step("Adding the people and the questions", async () => {
-      await server.stop();
-      await seedDatabase(installation, {
-        out,
-        env: { ...env, NOVI_DATA_DIR: dataDir, NOVI_PORT: String(port) },
-      });
-      await server.start();
-    });
-
-    if (options.hold) {
-      console.log(`\n${server.base}, until Ctrl-C.`);
-      for (const { email, password } of Object.values(installation.people)) {
-        console.log(`  ${email}  ${password}`);
-      }
-      console.log(JSON.stringify({ ...installation, copies: undefined }, null, 2));
-      await new Promise(() => {});
-    }
-
-    walker = await openWalker({ server, installation, out });
-    const chosen = SCENES.filter((scene) => options.only?.includes(scene.name) ?? true);
-    const before = load();
-    const figures = [];
-    /** What was taken so far, written after each scene: a run that is stopped leaves it. */
-    const write = () => {
-      const text = [
-        `Application database: ${options.postgres ? "PostgreSQL" : "embedded (PGlite)"}.`,
-        `Load averages: ${before} at the first scene, ${load()} after the last.`,
-        `Scenes: ${figures.length} of ${chosen.length}.`,
-        "",
-        table(figures),
-      ].join("\n");
-      writeFileSync(join(out, "table.txt"), `${text}\n`);
-      return text;
-    };
-    for (const scene of chosen) {
-      try {
-        const figure = await step(scene.name, () => walker.walk(scene, options.times));
-        figures.push(figure);
-        writeFileSync(join(out, `${scene.name}.json`), JSON.stringify(figure, null, 2));
-        write();
-      } catch (error) {
-        // The rest are still worth measuring.
-        console.log(`FAILED\n${error instanceof Error ? error.message : error}`);
-        process.exitCode = 1;
-      }
-    }
-    console.log(`\n${write()}\n\nEach scene's requests and statements are in ${out}.`);
-  } finally {
-    await walker?.close();
-    await server?.stop();
-    await stopPostgres();
-    rmSync(dataDir, { recursive: true, force: true });
+  onEnd(async () => {
+    await endAll();
+    // A server that was stopped may still be letting go of its files.
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  });
+  const { url, stop } = await step("Starting PostgreSQL", ownServer);
+  onEnd(stop);
+  const env = { NOVI_ALLOWED_HOSTS: new URL(url).hostname };
+  if (options.postgres) {
+    env.NOVI_DATABASE_URL = await makeDatabase(url, "novi");
+    env.NOVI_SECRET_KEY = randomBytes(32).toString("base64");
   }
+  const ordersFile = join(dataDir, "files", "orders.duckdb");
+  const [catalogUrl, shopUrl] = await step("Writing the data sources", async () => {
+    await writeOrdersFile(ordersFile);
+    const catalog = await makeDatabase(url, "ledger");
+    await writeCatalog(catalog);
+    const shop = await makeDatabase(url, "shop");
+    await writeOrders(shop);
+    return [catalog, shop];
+  });
+
+  const port = options.port ?? (await freePort());
+  const server = measuredServer({ dataDir, log: join(out, "server.log"), port, env });
+  onEnd(() => server.stop());
+  const installation = await step("Setting up through the API", async () => {
+    const { base, token } = await server.start();
+    await setUp(base, token, ADMIN);
+    return seedThroughApi({ base, catalogUrl, shopUrl, ordersFile });
+  });
+  await step("Adding the people and the questions", async () => {
+    await server.stop();
+    await seedDatabase(installation, {
+      out,
+      env: { ...env, NOVI_DATA_DIR: dataDir, NOVI_PORT: String(port) },
+    });
+    await server.start();
+  });
+
+  if (options.hold) {
+    console.log(`\n${introduction(installation, server.base)}`);
+    await new Promise(() => {});
+  }
+
+  const walker = await openWalker({ server, installation, out });
+  onEnd(() => walker.close());
+  const chosen = SCENES.filter((scene) => options.only?.includes(scene.name) ?? true);
+  const before = load();
+  const figures = [];
+  /** What was taken so far, written after each scene: a run that is stopped leaves it. */
+  const write = () => {
+    const text = [
+      `Application database: ${options.postgres ? "PostgreSQL" : "embedded (PGlite)"}.`,
+      `Installation: ${sizesOf(installation)}.`,
+      `Load averages: ${before} at the first scene, ${load()} after the last.`,
+      `Scenes: ${figures.length} of ${chosen.length}. Timed passes of each: ${options.times}.`,
+      "",
+      table(figures),
+    ].join("\n");
+    writeFileSync(join(out, "table.txt"), `${text}\n`);
+    return text;
+  };
+  for (const scene of chosen) {
+    try {
+      const figure = await step(scene.name, () => walker.walk(scene, options.times));
+      figures.push(figure);
+      writeFileSync(join(out, `${scene.name}.json`), JSON.stringify(figure, null, 2));
+      write();
+    } catch (error) {
+      // The rest are still worth measuring.
+      console.log(`FAILED\n${error instanceof Error ? error.message : error}`);
+      process.exitCode = 1;
+    }
+  }
+  console.log(
+    `\n${write()}\n\nThis table, and each scene's requests and statements, are in ${out}.`,
+  );
 }
 
-stopWhenEnding();
-main().catch((error) => {
-  stopAll();
+const { onEnd, end } = ending();
+try {
+  await measure(parseArgs(process.argv.slice(2)), onEnd);
+} catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;
-});
+} finally {
+  await end();
+}
