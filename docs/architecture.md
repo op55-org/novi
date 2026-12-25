@@ -5605,7 +5605,8 @@ problem names. The one exception is a posted answer to a
 Every request to a provider goes through the operator's host rules
 (`NOVI_ALLOWED_HOSTS`, as data sources do; cloud metadata addresses are
 never reached), to the address the rules checked, with a time limit (ten
-seconds) and a size limit (1 MiB), and follows no redirect. An address of
+seconds, from looking the host up to the last byte of the answer) and a
+size limit (1 MiB), and follows no redirect. An address of
 a provider's is `https`, except a loopback address over plain `http`
 where the operator allows it (`NOVI_SIGN_IN_LOOPBACK_HTTP`). Starts and callbacks are limited
 per address in the application database ([Limits](#limits)).

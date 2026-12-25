@@ -2063,7 +2063,8 @@ What every kind must hold to:
 
 - **Every request through `outboundFor`** (`identity/outbound.ts`), so
   it meets the operator's host rules, goes to the address they checked,
-  has a time and a size limit, and follows no redirect.
+  has a size limit and one time limit from looking the host up to the last
+  byte of the answer, and follows no redirect.
 - **Nothing the provider sent leaves `complete`** except the identity:
   not in an error's message, a log line, or storage. Failures are
   `SignInError`s named by `SIGN_IN_FAILURES` (in `core`; add to it only
