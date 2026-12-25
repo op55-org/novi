@@ -640,6 +640,11 @@ describe("a Databricks result", () => {
       ["a state there is not", () => answer(own(), { state: "OTHER" }), /cannot read/],
       ["no state", () => answer(own(), {}), /cannot read/],
       [
+        "one that succeeded with an error",
+        () => answer(own(), { state: "SUCCEEDED", error: "Lost an executor." }),
+        /cannot read/,
+      ],
+      [
         "other counts after the rows",
         () =>
           answer(own(), { state: "SUCCEEDED" }).replace(/\}$/, "") +

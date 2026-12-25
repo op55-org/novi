@@ -272,6 +272,8 @@ function readSaid(value: unknown, id: string): Said {
   if (answer.statement_id !== id) throw mismatched();
   const state = readState(answer);
   const status = record(answer.status);
+  // One that succeeded has nothing to say of a failure.
+  if (state === "SUCCEEDED" && status.error != null) throw unreadable();
   const failure = record(status.error);
   return {
     state,
