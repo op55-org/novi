@@ -727,7 +727,8 @@ describe("who may see and change it", () => {
     expect(codeOf(await call(world.browser()))).toBe("unauthenticated");
     expect(codeOf(await call(browserOf(person)))).toBe("forbidden");
     expect(codeOf(await call(browserOf(world.admin)))).toBe(
-      name === "update" ? "conflict" : "allowed",
+      // At a revision that is not the saved one.
+      name === "update" || name === "start a trial" ? "conflict" : "allowed",
     );
   });
 });

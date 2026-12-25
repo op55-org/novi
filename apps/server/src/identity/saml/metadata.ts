@@ -108,7 +108,9 @@ export function readMetadata(text: string): Metadata {
       ),
     };
   } catch (error) {
-    if (error instanceof CertificateError) throw new MetadataError(error.message);
+    if (error instanceof CertificateError) {
+      throw new MetadataError(`In this metadata: ${error.message}`);
+    }
     throw error;
   }
 }
