@@ -11,6 +11,7 @@ import type {
 import { fieldKind, missingText } from "../../fields.ts";
 import { columnWidth, pivotTooWide } from "../../grid.ts";
 import { IssueList } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -205,7 +206,7 @@ function heldRows(input: BuildInput<PivotSettings>): GridDrawing {
       ...settings,
       order: result.columns.map((column) => column.name),
       hidden: [],
-      widths: {},
+      widths: recordByName(),
       bars: [],
       totals: false,
       groupBy: [],
