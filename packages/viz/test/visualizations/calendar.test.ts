@@ -273,6 +273,32 @@ describe("rows of one day", () => {
     ]);
   });
 
+  it("stand for the day from midnight to midnight when the column holds plain dates", async () => {
+    // The day New York's clocks go forward has 23 hours.
+    const dates = [7, 8].map((day) => zonedToEpoch({ year: 2026, month: 3, day }, NEW_YORK));
+    const result = fixtures.makeResult(
+      [{ name: "on", displayName: "On", baseType: "date", kind: "breakout" }, ORDERS],
+      dates.map((date, index) => [date, index + 1]),
+      { timeZone: NEW_YORK },
+    );
+    const { drawing } = await seen(result, {}, { timeZone: NEW_YORK });
+    const info = drawing.marks.days;
+    if (info === undefined) throw new Error("no days");
+    const clicked = [0, 1].map((row) =>
+      clickedValues(itemClick(info.table, { markId: "days", row, groups: [] }), {
+        result,
+        drawing,
+      }),
+    );
+    expect(clicked.map(([day]) => day)).toEqual(
+      dates.map((from, index) => ({
+        column: "on",
+        from,
+        to: from + (index === 0 ? 24 : 23) * 3_600_000,
+      })),
+    );
+  });
+
   it("show the last where their number does not add up, and the others are counted", async () => {
     const noon = Date.UTC(2026, 0, 5, 12);
     const result = fixtures.makeResult(

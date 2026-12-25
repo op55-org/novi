@@ -367,7 +367,7 @@ values) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |
-| `chart` | `marks` names each mark's `dimensions` and `measures` by its `id`; Herceg's click gives the item, and Novi reads its groupings and measure. A mark that draws a time by a coarser unit than its column's (a day, of orders by the hour) says so in `drawnBy`, and its items stand for that whole period. A mark that reshaped the data gives its own `click(target)`. A time `brush` column lets a brush report a range. |
+| `chart` | `marks` names each mark's `dimensions` and `measures` by its `id`; Herceg's click gives the item, and Novi reads its groupings and measure. A mark that draws a time by a coarser unit than its column's (a day, of orders by the hour), or by the unit of plain dates, says so in `drawnBy`, and its items stand for that whole period. A mark that reshaped the data gives its own `click(target)`. A time `brush` column lets a brush report a range. |
 | `grid`, `pivot`, `tile` | Built in: a cell, or the cell a tile shows. |
 | `element` | The renderer calls `input.onClick({ values, at, cause })`. Values of columns the result does not have are dropped. |
 

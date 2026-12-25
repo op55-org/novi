@@ -62,6 +62,8 @@ interface SourceRow {
   amount: number;
   value: number;
   at: string;
+  /** The day of `at`, a date of its own. */
+  day: string;
 }
 
 /**
@@ -70,96 +72,98 @@ interface SourceRow {
  * stacked segment of none) and one below zero, two series meeting (Oslo's
  * Retail and Corporate), a place of two regions, and days in three months.
  */
-const ROWS: SourceRow[] = [
-  {
-    id: 1,
-    name: "London",
-    other: "x",
-    region: "Retail",
-    latitude: 51.5,
-    longitude: -0.1,
-    amount: 0,
-    value: 1,
-    at: "2026-01-01T09:00:00Z",
-  },
-  {
-    id: 2,
-    name: "London",
-    other: "x",
-    region: "Corporate",
-    latitude: 51.5,
-    longitude: -0.1,
-    amount: 5,
-    value: 2,
-    at: "2026-01-01T18:00:00Z",
-  },
-  {
-    id: 3,
-    name: "London",
-    other: "y",
-    region: "Corporate",
-    latitude: 51.5,
-    longitude: -0.1,
-    amount: 3,
-    value: 3,
-    at: "2026-01-02T09:00:00Z",
-  },
-  {
-    id: 4,
-    name: "Paris",
-    other: "y",
-    region: "Retail",
-    latitude: 48.9,
-    longitude: 2.35,
-    amount: -2,
-    value: 4,
-    at: "2026-01-03T09:00:00Z",
-  },
-  {
-    id: 5,
-    name: "Paris",
-    other: "z",
-    region: "Corporate",
-    latitude: 48.9,
-    longitude: 2.35,
-    amount: 7,
-    value: 5,
-    at: "2026-02-01T09:00:00Z",
-  },
-  {
-    id: 6,
-    name: null,
-    other: "z",
-    region: "Retail",
-    latitude: 40,
-    longitude: 3,
-    amount: 4,
-    value: 6,
-    at: "2026-02-02T09:00:00Z",
-  },
-  {
-    id: 7,
-    name: "Oslo",
-    other: "x",
-    region: "Corporate",
-    latitude: 59.9,
-    longitude: 10.7,
-    amount: 7,
-    value: 7,
-    at: "2026-03-01T09:00:00Z",
-  },
-  {
-    id: 8,
-    name: "Oslo",
-    other: null,
-    region: "Retail",
-    latitude: 59.9,
-    longitude: 10.7,
-    amount: 7,
-    value: 8,
-    at: "2026-03-01T12:00:00Z",
-  },
-];
+const ROWS: SourceRow[] = (
+  [
+    {
+      id: 1,
+      name: "London",
+      other: "x",
+      region: "Retail",
+      latitude: 51.5,
+      longitude: -0.1,
+      amount: 0,
+      value: 1,
+      at: "2026-01-01T09:00:00Z",
+    },
+    {
+      id: 2,
+      name: "London",
+      other: "x",
+      region: "Corporate",
+      latitude: 51.5,
+      longitude: -0.1,
+      amount: 5,
+      value: 2,
+      at: "2026-01-01T18:00:00Z",
+    },
+    {
+      id: 3,
+      name: "London",
+      other: "y",
+      region: "Corporate",
+      latitude: 51.5,
+      longitude: -0.1,
+      amount: 3,
+      value: 3,
+      at: "2026-01-02T09:00:00Z",
+    },
+    {
+      id: 4,
+      name: "Paris",
+      other: "y",
+      region: "Retail",
+      latitude: 48.9,
+      longitude: 2.35,
+      amount: -2,
+      value: 4,
+      at: "2026-01-03T09:00:00Z",
+    },
+    {
+      id: 5,
+      name: "Paris",
+      other: "z",
+      region: "Corporate",
+      latitude: 48.9,
+      longitude: 2.35,
+      amount: 7,
+      value: 5,
+      at: "2026-02-01T09:00:00Z",
+    },
+    {
+      id: 6,
+      name: null,
+      other: "z",
+      region: "Retail",
+      latitude: 40,
+      longitude: 3,
+      amount: 4,
+      value: 6,
+      at: "2026-02-02T09:00:00Z",
+    },
+    {
+      id: 7,
+      name: "Oslo",
+      other: "x",
+      region: "Corporate",
+      latitude: 59.9,
+      longitude: 10.7,
+      amount: 7,
+      value: 7,
+      at: "2026-03-01T09:00:00Z",
+    },
+    {
+      id: 8,
+      name: "Oslo",
+      other: null,
+      region: "Retail",
+      latitude: 59.9,
+      longitude: 10.7,
+      amount: 7,
+      value: 8,
+      at: "2026-03-01T12:00:00Z",
+    },
+  ] satisfies Omit<SourceRow, "day">[]
+).map((row) => ({ ...row, day: row.at.slice(0, 10) }));
 
 const COLUMNS: [keyof SourceRow, BaseType, Partial<ColumnInfo>?][] = [
   ["id", "integer", { semanticType: "key", primaryKey: true }],
@@ -171,6 +175,7 @@ const COLUMNS: [keyof SourceRow, BaseType, Partial<ColumnInfo>?][] = [
   ["amount", "float"],
   ["value", "float"],
   ["at", "datetime"],
+  ["day", "date"],
 ];
 
 const metadata = metadataFrom([
@@ -206,9 +211,9 @@ function database(): DatabaseSync {
     db.aggregate(name, { ...own, ...aggregate } as never);
   }
   db.exec(
-    "CREATE TABLE facts (id INTEGER, name TEXT, other TEXT, region TEXT, latitude REAL, longitude REAL, amount REAL, value REAL, at TEXT)",
+    "CREATE TABLE facts (id INTEGER, name TEXT, other TEXT, region TEXT, latitude REAL, longitude REAL, amount REAL, value REAL, at TEXT, day TEXT)",
   );
-  const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   for (const row of ROWS) {
     insert.run(
       row.id,
@@ -220,6 +225,7 @@ function database(): DatabaseSync {
       row.amount,
       row.value,
       row.at,
+      row.day,
     );
   }
   return db;
@@ -257,7 +263,8 @@ function run(query: StructuredQuery): { result: ResultSet } {
     row.map((value, index) => {
       const column = compiled.columns[index];
       if (typeof value === "bigint") return Number(value);
-      if (column?.baseType === "datetime" && typeof value === "string") return Date.parse(value);
+      const time = column?.baseType === "datetime" || column?.baseType === "date";
+      if (time && typeof value === "string") return Date.parse(value);
       return value as string | number | null;
     }),
   );
@@ -280,6 +287,7 @@ const HOUR = 3_600_000;
 
 /** A grouping's value of a source row, worked out here: a column, a month, a day, or an hour, a bin. */
 function groupingOf(expr: Expr, row: SourceRow): string | number | null {
+  if (expr.type === "column" && expr.name === "day") return Date.parse(row.day);
   if (expr.type === "column") return row[expr.name as keyof SourceRow] ?? null;
   if (expr.type === "call" && expr.fn === "time-bucket") {
     const [of] = expr.args;
@@ -893,6 +901,15 @@ const QUESTIONS: Question[] = [
       breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "hour" }) }],
       aggregations: [sum("amount")],
     }),
+  },
+  {
+    // Dates of their own, which no unit cut: a calendar's day is its date, and a limit leaves some.
+    name: "amount by date",
+    query: question({ breakouts: [by("day")], aggregations: [sum("amount")] }),
+  },
+  {
+    name: "the three dates of the largest amounts",
+    query: question({ breakouts: [by("day")], aggregations: [sum("amount")], ...largest(3) }),
   },
   {
     // What a timeline draws of a summary: a bar from each name's first time to its last.

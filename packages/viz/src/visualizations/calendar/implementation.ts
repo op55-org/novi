@@ -231,7 +231,8 @@ export const implementation: VisualizationImplementation<CalendarSettings> = {
           members: sums?.members,
           dimensions: [date.name],
           measures: [color.name],
-          ...(isWholeDay(date) ? {} : { drawnBy: { [date.name]: "day" as const } }),
+          // A plain date's click is its day too, from midnight to midnight.
+          drawnBy: { [date.name]: "day" },
         },
       },
       ...(edges && edges.marks.length > 0 ? { annotations: edges.annotations } : {}),

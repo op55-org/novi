@@ -319,9 +319,10 @@ export interface MarkInfo {
   dimensions: readonly string[];
   measures: readonly string[];
   /**
-   * The unit a time among `dimensions` is drawn by, where its column holds
-   * finer times: an item stands for the whole period its rows are in (a
-   * calendar's day, of orders by the hour), not for their own times.
+   * The unit a time among `dimensions` is drawn by, where its column's own
+   * is finer or it has none: an item stands for the whole period its rows
+   * are in (a calendar's day, of orders by the hour or of plain dates), not
+   * for their own times.
    */
   drawnBy?: Readonly<Record<string, TimeUnit>> | undefined;
   /**
