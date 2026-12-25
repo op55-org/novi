@@ -17,6 +17,7 @@ import {
   type RunRead,
   type RunRoom,
   stoppedError,
+  transportBytes,
 } from "@novi/connectors";
 import {
   type BaseType,
@@ -2436,7 +2437,10 @@ async function executeStatement(
               place: release,
               // One more than kept, so a result cut by the limit is known to be.
               maxRows: statement.maxRows + 1,
-              maxBytes: limits.maxResultBytes,
+              maxBytes:
+                context.input === null
+                  ? limits.maxResultBytes
+                  : transportBytes(inputLimits(context)),
               room,
               reportRead: readReporter(context),
               lingering: linger,
@@ -2686,6 +2690,17 @@ function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
   return columnRefusal(context.graph?.questions.get(read.id)?.row, { column, now: now.data });
 }
 
+/** What an input is held to, and how its values are read and checked as they are kept. */
+function inputLimits(context: RunContext) {
+  const statement = need(context.statement, "compile");
+  return {
+    transferChecks: context.dialect?.transferChecks,
+    maxRows: statement.maxRows,
+    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
+    decodings: statement.decoding ?? [],
+  };
+}
+
 /**
  * Keeps an input's values exactly, for the step that combines them, in its
  * run's room. Its rows past the most it may have are the statement's
@@ -2703,10 +2718,7 @@ async function keepInput(
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
   const kept = await keepValues(handle, {
-    transferChecks: context.dialect?.transferChecks,
-    maxRows: statement.maxRows,
-    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
-    decodings: statement.decoding ?? [],
+    ...inputLimits(context),
     labels: statement.columns?.map((column) => column.displayName),
     zones: { report: zones.report, source: zones.source },
     take: (rows) => input.take(rows),

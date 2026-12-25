@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { rowsOf } from "./support/combined-world.ts";
 import { checkTransfer } from "./support/key-transfer.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
-import { runResult } from "./support/sample-world.ts";
+import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
@@ -657,3 +657,95 @@ for (const pair of PAIRS) {
     },
   );
 }
+
+/** An input of texts that take the server's whole limit for one, on ClickHouse, whose dialect marks a text it checks. */
+describe.skipIf(clickhouse.url === null)(
+  clickhouse.url === null
+    ? `the byte limit of an input on ClickHouse (skipped: ${clickhouse.reason})`
+    : "the byte limit of an input on ClickHouse",
+  () => {
+    const LIMIT = 1024 * 1024;
+    const database = `${DATABASE}_limit`;
+    let small: TestServer;
+    let client: TestClient;
+    let from = "";
+    let to = "";
+    beforeAll(async () => {
+      await clickhouseAdmin(`DROP DATABASE IF EXISTS ${database}`);
+      await clickhouseAdmin(`CREATE DATABASE ${database}`);
+      // 1,024 bytes a value as an input counts them, 1,024 times over; and one value more.
+      const code = "concat(repeat('界', 340), 'x')";
+      for (const [table, more] of [
+        ["full", ""],
+        ["past", "UNION ALL SELECT 'one more'"],
+      ])
+        await clickhouseAdmin(
+          `CREATE TABLE ${database}.${table} ENGINE = MergeTree ORDER BY code AS SELECT ${code} AS code FROM numbers(1024) ${more}`,
+        );
+      await clickhouseAdmin(
+        `CREATE TABLE ${database}.labels ENGINE = MergeTree ORDER BY code AS SELECT ${code} AS code, 'found' AS label`,
+      );
+      const { builtinEngines } = await import("../src/engines.ts");
+      small = await createTestServer({
+        engines: builtinEngines(),
+        runLimits: { maxResultBytes: LIMIT },
+      });
+      client = await small.setupAdmin();
+      const url = new URL(clickhouse.url ?? "");
+      const create = async (name: string) =>
+        (
+          await client.ok(datasourceRoutes.create, {
+            body: {
+              name,
+              engine: "clickhouse",
+              settings: {
+                host: url.hostname,
+                port: Number(url.port),
+                database,
+                user: "default",
+                tls: "disable",
+              },
+              timeZone: null,
+              access: "none",
+            },
+          })
+        ).id;
+      from = await create("Codes");
+      to = await create("Labels");
+      await small.services.jobs.runDue();
+    }, 120_000);
+    afterAll(async () => {
+      await small?.stop();
+      await clickhouseAdmin(`DROP DATABASE IF EXISTS ${database}`);
+    });
+
+    const query = (table: string): StructuredQuery => ({
+      type: "structured",
+      version: 1,
+      datasourceId: from,
+      source: { type: "table", schema: database, table },
+      stages: [
+        {
+          joins: [
+            {
+              alias: "l",
+              strategy: "inner",
+              source: { type: "table", datasourceId: to, schema: database, table: "labels" },
+              on: call("=", [col("code"), col("code", { join: "l" })]),
+            },
+          ],
+          breakouts: [{ name: "label", expr: col("label", { join: "l" }) }],
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        },
+      ],
+    });
+
+    it("counts the person's text, not the mark Novi reads it by", async () => {
+      expect(
+        rowsOf(await runResult(client, runRoutes.adHoc, { body: { query: query("full") } })),
+      ).toEqual([["found", 1024]]);
+      const refused = await runError(client, runRoutes.adHoc, { body: { query: query("past") } });
+      expect(refused.message).toMatch(/holds more than Novi reads of one input/);
+    });
+  },
+);

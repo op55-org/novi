@@ -1,6 +1,7 @@
 import type { ColumnDecoding } from "@novi/core";
 import { isNoviError } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import { ByteMeter } from "../src/batch-bytes.ts";
 import {
   type CombiningDatabase,
   type DriverValue,
@@ -17,6 +18,7 @@ import {
   type RunEnd,
   type RunHandle,
   sqliteDriver,
+  transportBytes,
   valueBytes,
 } from "../src/index.ts";
 import { csv, context as duckdbContext } from "./engines/duckdb.ts";
@@ -914,35 +916,45 @@ it("checks only key values on the read, with the same byte cap and a fresh verdi
   for (const keys of [true, false]) expect((await read(keys, 1)).ended).toBe("bytes");
 });
 
-it("charges checked text at the byte cap without its transport marker", async () => {
-  const value = "界".repeat(32);
-  for (const checked of [false, true]) {
-    for (const maxBytes of [98, 99]) {
-      const { handle } = handleOf([["code", "text"]], [[[checked ? `v${value}` : value]]]);
-      const kept = await keep(
-        handle,
-        options(
-          [
-            {
-              baseType: "string",
-              ...(checked ? { transferCheck: "tagged" } : {}),
-            },
-          ],
-          {
-            maxBytes,
-            transferChecks: {
-              tagged: {
-                accepts: (v) => typeof v === "string" && v.startsWith("v"),
-                decode: (v) => v.slice(1),
-              },
-            },
-          },
-        ),
-      );
-      expect.soft(kept.ended).toBe(maxBytes === 99 ? "all" : "bytes");
-      if (maxBytes === 99) {
-        expect.soft(kept.bytes).toBe(99);
-        expect.soft(kept.columns[0]?.values).toEqual([value]);
+it("charges a person's limit for their text alone, where a driver counts a marker beside it", async () => {
+  const transferChecks = {
+    tagged: {
+      accepts: (v: unknown) => typeof v === "string" && v.startsWith("v"),
+      marker: { bytes: 1, remove: (v: string) => v.slice(1) },
+    },
+  };
+  // One value, and many that take a driver's whole limit between them.
+  for (const [value, count, limit] of [
+    ["界".repeat(32), 1, 99],
+    [`${"界".repeat(340)}x`, 1024, 1024 * 1024],
+  ] as const) {
+    for (const checked of [false, true]) {
+      for (const maxBytes of [limit - 1, limit]) {
+        const read = options(
+          [{ baseType: "string", ...(checked ? { transferCheck: "tagged" } : {}) }],
+          { maxRows: count, maxBytes, transferChecks },
+        );
+        // A driver measures the rows as they arrive, marker and all.
+        const bound = transportBytes(read);
+        const meter = new ByteMeter(bound);
+        meter.begin();
+        const rows: DriverValue[][] = [];
+        for (let row = 0; row < count; row++) {
+          rows.push([checked ? `v${value}` : value]);
+          if (!meter.add(rows[row] as DriverValue[])) break;
+        }
+        const kept = await keep(handleOf([["code", "text"]], [rows]).handle, read);
+        const key = JSON.stringify({ count, checked, maxBytes });
+        expect.soft(kept.ended, key).toBe(maxBytes === limit ? "all" : "bytes");
+        expect.soft(kept.bytes, key).toBe(maxBytes === limit ? limit : limit - limit / count);
+        expect
+          .soft(
+            kept.columns[0]?.values.every((v) => v === value),
+            key,
+          )
+          .toBe(true);
+        // What it may hold beside the person's bytes is what the rows asked for can be marked with.
+        expect.soft(bound, key).toBe(maxBytes + (checked ? count + 1 : 0));
       }
     }
   }

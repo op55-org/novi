@@ -38,6 +38,7 @@ export {
   keep,
   keptInstant,
   plainDecimal,
+  transportBytes,
 } from "./keep.ts";
 export {
   isLoopbackAddress,

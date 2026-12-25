@@ -1427,8 +1427,10 @@ stored key the same way.
 
 The collector calls `accepts` for each non-null value of each requested
 key on the ordinary read. If decoding itself can merge two keys, supply
-`project` to preserve the evidence in that output of the same statement,
-and `decode` if the evidence needs removing. If equality depends on a
+`project` to preserve the evidence in that output of the same statement.
+If that adds to the text, declare it as the check's `marker`: the most
+UTF-8 bytes it adds to one value and how to `remove` it. A person's byte
+limit is then charged for their text alone. If equality depends on a
 single representation, `accepts` can return the value to keep and a
 `spelling` identifying its format. Each present value on both sides
 must use that same spelling. A side with no present value has none to

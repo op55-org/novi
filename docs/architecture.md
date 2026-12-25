@@ -3725,8 +3725,11 @@ only this comparison is left out for it: the join then keeps the other
 side's rows without a match.
 MariaDB checks the number behind a flag.
 ClickHouse marks valid UTF-8 before converting its answer to JSON so
-malformed bytes cannot pass as a real replacement character. The mark
-is removed before counting the input's bytes.
+malformed bytes cannot pass as a real replacement character. The mark is
+Novi's and is not charged to the limit on an input's bytes: the dialect
+declares its size (`TransferCheck.marker`), the driver may read as much
+more as the rows asked for can be marked with (`transportBytes`), and the
+keeper takes each mark off and counts the text alone.
 
 A verdict belongs to one column of one input. The ordered checks are
 part of the statement cache key. A failed or absent required check
