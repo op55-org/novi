@@ -22,14 +22,7 @@ export function DateField({
   ...props
 }: Pick<
   TextFieldProps,
-  | "ref"
-  | "size"
-  | "aria-label"
-  | "aria-describedby"
-  | "invalid"
-  | "disabled"
-  | "onFocus"
-  | "onBlur"
+  "ref" | "size" | "aria-label" | "aria-describedby" | "invalid" | "disabled" | "onFocus" | "onBlur"
 > & {
   day: string | null | undefined;
   onDayChange: (value: string | null) => void;

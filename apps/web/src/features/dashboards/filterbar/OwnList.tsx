@@ -163,9 +163,7 @@ export function OwnList({ parameter, options, issue, onChange, timeZone }: OwnLi
 /** What is wrong with a line, in words for someone who is at it. */
 function issueWords(parameter: Parameter, choice: Choice | null, wrong: string): string {
   if (choice === null) {
-    return t(
-      "A required filter needs something to choose. Add a value, or choose another source.",
-    );
+    return t("A required filter needs something to choose. Add a value, or choose another source.");
   }
   if (hasValue(choice.value)) return wrong;
   return parameter.type === "date"

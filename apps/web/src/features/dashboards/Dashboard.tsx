@@ -1043,9 +1043,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
         }
         const fits = (wire: CardWiring) => {
           const parameter = parameters.find((each) => each.id === wire.parameterId);
-          return (
-            !parameter || stillFits(entry.question, entry.metadata, parameter, wire.target)
-          );
+          return !parameter || stillFits(entry.question, entry.metadata, parameter, wire.target);
         };
         dispatch({
           type: "change-owned",

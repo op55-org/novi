@@ -129,8 +129,7 @@ export function filtersLost(
   return parameters.filter((parameter) =>
     wires.some(
       (wire) =>
-        wire.parameterId === parameter.id &&
-        !stillFits(question, metadata, parameter, wire.target),
+        wire.parameterId === parameter.id && !stillFits(question, metadata, parameter, wire.target),
     ),
   );
 }

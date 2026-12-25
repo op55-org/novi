@@ -96,9 +96,7 @@ export function NewDashboardDialog({
     setDescription((now) =>
       before === null || now === before.description ? next.description : now,
     );
-    setCollection((now) =>
-      before === null || now === before.collection ? next.collection : now,
-    );
+    setCollection((now) => (before === null || now === before.collection ? next.collection : now));
   }, [open, collectionId, initial?.name, initial?.description]);
 
   // Closing ends this opening: an answer that comes later does not close or move anything.
