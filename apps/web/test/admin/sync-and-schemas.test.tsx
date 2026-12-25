@@ -92,13 +92,12 @@ describe("a sync that finished", () => {
     const untyped =
       "Novi could not read the values of some columns of “visits”, which tell their types. Those columns keep the type they had, or the one the database declares.";
     const source = savedSource(engine("postgres"), {
-      tableCount: 12,
       sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: untyped, progress: null },
     });
     api.seed(source);
     openApp(`/admin/datasources/${source.id}`, api);
     expect(await screen.findByText(/^Synced/)).toBeTruthy();
-    expect(screen.getByText(`12 tables. ${untyped}`)).toBeTruthy();
+    expect(screen.getByText(`0 tables. ${untyped}`)).toBeTruthy();
     expect(screen.queryByText(/failed|did not finish/)).toBeNull();
   });
 });

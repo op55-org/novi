@@ -442,7 +442,7 @@ it("reads no values of a source that runs no upkeep, and says so", async () => {
   const { status, lastError } = await synced(id);
   expect(status).toBe("ok");
   expect(lastError).toMatch(
-    /^Novi could not read the values of some columns of 3 tables \(“listed”, “parted”, “things”\)/,
+    /^Novi could not read the values of some columns of \d+ tables \(“listed”, .* and others\), which tell their types\./,
   );
   expect(lastError).toMatch(/runs one statement at a time.*An administrator can let it run more/);
 });

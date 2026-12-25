@@ -219,8 +219,10 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
  * A column of numbers. SQLite keeps a blank cell in one as the text it is,
  * whatever type the column declares, and its operators read that text as a
  * number: an average counts it as zero, and it sorts above every number. A
- * blank is missing instead, before anything is computed from it. Any other
- * text is left as it is. Text sorts above every number, so a comparison
+ * blank is missing instead, before anything is computed from it: under
+ * `RTRIM`, which leaves trailing spaces out of a comparison, text of spaces
+ * alone equals the empty text. It is read once for each row, by SQLite's
+ * own function. Any other text is left as it is. Text sorts above every number, so a comparison
  * with a constant is a range of the stored column, which an index serves.
  * 9e999 is infinity to SQLite; it stores not a number as missing, and
  * arithmetic that would make one gives missing.
@@ -233,8 +235,8 @@ function storedNumber(column: Sql, stored: StoredFacts): StoredRead | undefined 
     (!finite && stored.baseType !== "integer" && stored.baseType !== "decimal")
   )
     return finite;
-  const present = sql`(${column} < '' OR TRIM(${column}) <> '')`;
-  const read = sql`CASE WHEN ${column} < '' OR TRIM(${column}) <> '' THEN ${column} END`;
+  const present = sql`(${column} <> '' COLLATE RTRIM)`;
+  const read = sql`NULLIF(${column} COLLATE RTRIM, '')`;
   if (finite) return { ...finite, sql: read };
   return {
     sql: read,
@@ -242,7 +244,7 @@ function storedNumber(column: Sql, stored: StoredFacts): StoredRead | undefined 
     equalsAsStored: true,
     key: "number",
     present,
-    absent: sql`(${column} IS NULL OR (${column} >= '' AND TRIM(${column}) = ''))`,
+    absent: sql`(${column} IS NULL OR (${column} >= '' AND ${column} = '' COLLATE RTRIM))`,
     compare: (operator, constant) => {
       const compared = sql`(${column} ${raw(operator)} ${constant.sql})`;
       return operator === ">" || operator === ">=" ? sql`(${compared} AND ${present})` : compared;
