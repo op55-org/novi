@@ -147,6 +147,7 @@ import {
   builderConflict,
   columnsAfterEdit,
   nativeNames,
+  sqlSignature,
 } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
@@ -239,8 +240,13 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 
 /** One run, as an operation describes it. */
 export interface RunSpec {
-  /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: { id: string; columns: StoredColumns };
+  /**
+   * For SQL that is read for a saved question without being a run of it (a
+   * draft of it, a publication's review): the question whose history names
+   * the outputs, with its columns, and its chart where the SQL is the
+   * question's own. Nothing is written to it.
+   */
+  namedAs?: { id: string; columns: StoredColumns; settings?: Json | undefined } | undefined;
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -2955,19 +2961,16 @@ function withKnownKind(
 
 /** Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
-  const before = context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [];
+  const { namedAs } = context.spec;
+  const before = context.question?.resultColumns ?? namedAs?.columns ?? [];
   const known = new Map(currentLayout(before).map((column) => [column.name, column]));
   const { keys, state } = nativeNames(
     collected.columns.map((c) => c.name),
     before,
     context.dialect,
-    context.question?.id ?? context.spec.reviewKeys?.id ?? "",
-    () =>
-      context.env.services.secrets.digest(
-        "sql-output",
-        digestOf(need(context.bound, "load").query),
-      ),
-    context.question?.visualization.settings,
+    context.question?.id ?? namedAs?.id ?? "",
+    () => sqlSignature(context.env.services.secrets, need(context.bound, "load").query),
+    context.question?.visualization.settings ?? namedAs?.settings,
   );
   context.reservations = state;
   return collected.columns.map((read, index) => {

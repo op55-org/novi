@@ -37,9 +37,10 @@ import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { lostNames } from "../pipeline/lost-names.ts";
-import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
+import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { chartToSave, copiedColumns } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
@@ -329,10 +330,21 @@ export async function createQuestion(
   await requireWritableCollection(checker, collectionId);
   checkQuestionSize(input.name, { query: input.query, visualization: input.visualization });
   // A structured question stores the columns `describe()` gives; a native one
-  // none until a run of it stores them (never the client's).
-  const { resultColumns } = await authorizeQueryChange(services, checker, input.query);
+  // those of the question its chart was copied from, or none until a run of it
+  // stores them (never the client's).
+  const { resultColumns: described } = await authorizeQueryChange(services, checker, input.query);
   const now = services.clock.now();
   const id = newId(now.getTime());
+  const copied = await copiedColumns(services, checker, input.query, input.visualization);
+  const resultColumns = described ?? copied.resultColumns;
+  const visualization =
+    input.visualization &&
+    (await chartToSave(
+      services,
+      { id, name: input.name, query: input.query, resultColumns },
+      input.visualization,
+      copied.held,
+    ));
   const reads = await questionReads(services.db, input.query, id, services.engines);
   const row = await treeChange(services.db, "shared", async (tx) => {
     await requireWritableCollection(accessFor({ db: tx }, checker.subject), collectionId);
@@ -349,8 +361,8 @@ export async function createQuestion(
         queryType: input.query.type,
         query: input.query,
         ...reads,
-        visualization: input.visualization ?? AUTO_VISUALIZATION,
-        resultColumns: resultColumns ?? [],
+        visualization: visualization ?? AUTO_VISUALIZATION,
+        resultColumns,
         revision: 1,
         createdBy: actor.subject.userId,
         updatedBy: actor.subject.userId,
@@ -625,28 +637,41 @@ export async function updateQuestion(
         entityId: id,
         details: { changed: Object.keys(fields), revision: current.revision + 1 },
       });
+      const next = writes && sent !== undefined && lost ? sent : null;
+      const resultColumns = next
+        ? await columnsForSave(tx, services.engines, current, described, next, lost)
+        : current.resultColumns;
+      // A restored chart is as it was. Someone who may not see the question is told nothing of
+      // its columns, so what they send is stored as sent.
+      const visualization =
+        fields.visualization && seen && !options.restoring
+          ? await chartToSave(
+              services,
+              {
+                id,
+                name: fields.name ?? current.name,
+                query: next ?? current.query,
+                resultColumns,
+              },
+              fields.visualization,
+              settingTexts(current.visualization.settings),
+            )
+          : fields.visualization;
       return {
         ...(fields.name !== undefined
           ? { name: fields.name, sortKey: nameSortKey(fields.name) }
           : {}),
         ...(fields.description !== undefined ? { description: fields.description } : {}),
-        ...(writes && sent !== undefined && lost
+        ...(next
           ? {
-              query: sent,
+              query: next,
               ...reads,
-              queryType: sent.type,
-              datasourceId: sent.datasourceId,
-              resultColumns: await columnsForSave(
-                tx,
-                services.engines,
-                current,
-                described,
-                sent,
-                lost,
-              ),
+              queryType: next.type,
+              datasourceId: next.datasourceId,
+              resultColumns,
             }
           : {}),
-        ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),
+        ...(visualization !== undefined ? { visualization } : {}),
       };
     },
     options.within,

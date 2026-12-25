@@ -1179,8 +1179,8 @@ covers. What most often needs care:
   kinds in an unchanged layout. Keep the question's generation and its
   reservations across edits, restores and changes to a builder. Only
   a direct selection of the same table field can reclaim its reserved
-  name. A copied chart choice is checked against the question, layout
-  and place on the first run. Past
+  name. A chart's columns are checked against the question when it is
+  saved and carried to the keys they have there. Past
   4,096 reserved names every ordinary name is reserved, and SQL can
   still issue keys in a fresh generation. Drivers return the source
   labels exactly, regardless of reserved keys.

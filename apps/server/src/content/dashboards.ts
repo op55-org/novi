@@ -20,6 +20,7 @@ import {
   parameterAsks,
   type Query,
   type QueryColumn,
+  type Visualization,
 } from "@novi/core";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import {
@@ -42,14 +43,16 @@ import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
 import type { QuestionReads } from "../db/question-reads.ts";
+import type { StoredColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
 import { lostNames } from "../pipeline/lost-names.ts";
-import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
+import { availableColumns, columnsForSave, settingTexts } from "../pipeline/native-names.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
+import { chartToSave, copiedColumns } from "./chart-choices.ts";
 import { requireWritableCollection } from "./collections.ts";
 import { Decided } from "./decided.ts";
 import { type QuestionRow, recordView } from "./items.ts";
@@ -1005,6 +1008,10 @@ interface OwnedChange {
   stored: QuestionRow | undefined;
   /** For a structured query that is new or changed: its columns, as `describe()` gives them. */
   resultColumns: QueryColumn[] | null;
+  /** For a question the save makes: the columns it starts with, and its chart as stored. */
+  made: { resultColumns: StoredColumns; visualization: Visualization } | null;
+  /** The chart is one the dashboard had before, stored as it was. */
+  restored: boolean;
   /** For a query that is new or changed: what it reads, for its row (`content/reads.ts`). */
   reads: QuestionReads | null;
   /** The names the stored query no longer gives, which a changed one may not give out again. */
@@ -1075,9 +1082,38 @@ async function ownedChanges(
       ? await questionReads(services.db, input.query, input.id, services.engines)
       : null;
     const lost = row && queryChanged ? await lostNames(services, checker, row) : new Set<string>();
-    changes.push({ input, stored: row, resultColumns: described, reads, lost, queryChanged });
+    changes.push({
+      input,
+      stored: row,
+      resultColumns: described,
+      made: row ? null : await madeWith(services, checker, input, described, restoring),
+      restored: restoring,
+      reads,
+      lost,
+      queryChanged,
+    });
   }
   return changes;
+}
+
+/** The columns a question the save makes starts with, and its chart as it is stored with them. */
+async function madeWith(
+  services: Services,
+  checker: AccessChecker,
+  { id, name, query, visualization }: OwnedQuestion,
+  described: QueryColumn[] | null,
+  restoring: boolean,
+): Promise<NonNullable<OwnedChange["made"]>> {
+  const { resultColumns: copied, held } = await copiedColumns(
+    services,
+    checker,
+    query,
+    visualization,
+  );
+  const resultColumns = described ?? copied;
+  if (restoring) return { resultColumns, visualization };
+  const row = { id, name, query, resultColumns };
+  return { resultColumns, visualization: await chartToSave(services, row, visualization, held) };
 }
 
 /** A question row as a change will leave it, for judging the cards and wires that show it. */
@@ -1553,7 +1589,7 @@ async function writeOwned(
   const userId = actor.subject.userId;
   for (const change of owned) {
     const { input } = change;
-    if (!change.stored) {
+    if (change.made) {
       const [made] = await tx
         .insert(questions)
         .values({
@@ -1567,8 +1603,7 @@ async function writeOwned(
           queryType: input.query.type,
           query: input.query,
           ...(change.reads ?? {}),
-          visualization: input.visualization,
-          resultColumns: change.resultColumns ?? [],
+          ...change.made,
           revision: 1,
           createdBy: userId,
           updatedBy: userId,
@@ -1597,13 +1632,23 @@ async function writeOwned(
     if (
       !locked ||
       (locked.archivedAt === null && locked.revision !== input.revision) ||
-      (change.queryChanged && locked.revision !== change.stored.revision)
+      (change.queryChanged && locked.revision !== change.stored?.revision)
     ) {
       throw new NoviError(
         "conflict",
         `Someone changed the question “${input.name}” since you opened the dashboard. Reload it to see their changes, then make yours again.`,
       );
     }
+    const resultColumns = change.queryChanged
+      ? await columnsForSave(
+          tx,
+          services.engines,
+          locked,
+          change.resultColumns,
+          input.query,
+          change.lost,
+        )
+      : locked.resultColumns;
     const [changed] = await tx
       .update(questions)
       .set({
@@ -1614,17 +1659,15 @@ async function writeOwned(
         queryType: input.query.type,
         query: input.query,
         ...(change.reads ?? {}),
-        visualization: input.visualization,
-        resultColumns: change.queryChanged
-          ? await columnsForSave(
-              tx,
-              services.engines,
-              locked,
-              change.resultColumns,
-              input.query,
-              change.lost,
-            )
-          : locked.resultColumns,
+        visualization: change.restored
+          ? input.visualization
+          : await chartToSave(
+              services,
+              { id: input.id, name: input.name, query: input.query, resultColumns },
+              input.visualization,
+              settingTexts(locked.visualization.settings),
+            ),
+        resultColumns,
         archivedAt: null,
         archivedBy: null,
         revision: sql`${questions.revision} + 1`,

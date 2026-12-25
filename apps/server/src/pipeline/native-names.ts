@@ -22,6 +22,7 @@ import {
 } from "../db/result-columns.ts";
 import { dataSources } from "../db/schema.ts";
 import type { EngineRegistry } from "../engines.ts";
+import type { SecretBox } from "../platform/secret-box.ts";
 import { digestOf } from "./readings.ts";
 
 // Count all possible owners under the dialect's identifier rules, but
@@ -168,29 +169,67 @@ function positions(stored: StoredColumns, key?: (name: string) => string): Set<Q
   );
 }
 
-// A draft or copied chart can name an output in a picker, a list, or
-// settings keyed by column. A setting proves nothing by itself. Check
-// the complete issued key against this query and ordered layout.
-function chartChoices(
-  settings: Json,
-  issue: (prefix: string, generation: number, index: number) => string | undefined,
-) {
-  const choices = new Map<number, string | null>();
+const issuedKey =
+  /^(__novi_[a-f0-9]{32}_)g([1-9]\d{0,15})p(\d{1,8})_([a-f0-9]{16})([a-f0-9]{16}_.*)$/s;
+
+/** What a key says of the output it was made for. Nothing of it is proven yet. */
+function readKey(name: string) {
+  const [, prefix, generation, index, mark, names] = issuedKey.exec(name) ?? [];
+  if (!prefix || !mark || !names) return undefined;
+  return { prefix, generation: Number(generation), index: Number(index), mark, names };
+}
+
+/** What the keys of a query's outputs are signed with. */
+export const sqlSignature = (secrets: Pick<SecretBox, "digest">, query: Query) =>
+  secrets.digest("sql-output", digestOf(query));
+
+// A key carries a short hint of its label, for display only.
+const hintOf = (name: string) => [...(columnHint(name) ?? "")].slice(0, 72).join("");
+
+const tokenOf = (prefix: string, generation: number, index: number) =>
+  `${prefix}g${generation}p${index}_`;
+
+// Half of a key's digest proves its question, SQL and place, and the other
+// the SQL and its ordered names, whatever the question. So a save, which has
+// no answer to compare, can tell that a key is of the SQL it writes, and
+// carry it to the question it writes to. The run then checks the names.
+const markOf = (signature: string, token: string) => digestOf(signature, token).slice(0, 16);
+
+/** Makes the key of an output of these ordered names, and makes it again to check one. */
+function issuer(names: readonly string[], sign: () => string) {
+  const taken = new Set(names);
+  let signed: { signature: string; binding: string } | undefined;
+  return (prefix: string, generation: number, index: number) => {
+    const real = names[index];
+    if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
+    if (!signed) {
+      const signature = sign();
+      signed = { signature, binding: digestOf(signature, names) };
+    }
+    const token = tokenOf(prefix, generation, index);
+    const mark = markOf(signed.signature, token);
+    const hint = blankColumn(real) ? `column_${index + 1}` : hintOf(real);
+    let salt = 0;
+    let key: string;
+    do {
+      const rest = digestOf(signed.binding, salt++).slice(0, 16);
+      key = `${token}${mark}${rest}_${hint}`;
+    } while (taken.has(key));
+    return key;
+  };
+}
+
+/** Every text in a chart's settings, the keys of its maps included. */
+export function settingTexts(settings: Json): Set<string> {
+  const texts = new Set<string>();
   const pending = [settings];
   while (pending.length) {
     const entry = pending.pop();
-    if (entry && typeof entry === "object") {
+    if (typeof entry === "string") texts.add(entry);
+    else if (entry && typeof entry === "object")
       for (const [name, value] of Object.entries(entry)) pending.push(name, value);
-    } else if (typeof entry === "string") {
-      const match = /^(__novi_[a-f0-9]{32}_)g([1-9]\d{0,15})p(\d{1,8})_/.exec(entry);
-      if (!match?.[1]) continue;
-      const index = Number(match[3]);
-      if (issue(match[1], Number(match[2]), index) !== entry) continue;
-      if (!choices.has(index)) choices.set(index, entry);
-      else if (choices.get(index) !== entry) choices.set(index, null);
-    }
   }
-  return choices;
+  return texts;
 }
 
 /** A name must stay single on both sides of every refresh. A position
@@ -222,36 +261,24 @@ export function nativeNames(
       book.retire(c.name);
     } else if (!same) keep.set(real, c.name);
   }
-  let binding: string | undefined;
-  function issue(prefix: string, generation: number, index: number) {
-    const real = names[index];
-    if (real === undefined || !Number.isSafeInteger(generation)) return undefined;
-    binding ??= digestOf(sign(), names);
-    const token = `${prefix}g${generation}p${index}_`;
-    const hint = [...(blankColumn(real) ? `column_${index + 1}` : (columnHint(real) ?? ""))]
-      .slice(0, 72)
-      .join("");
-    let salt = 0;
-    let key: string;
-    do {
-      key = `${token}${digestOf(binding, token, salt++).slice(0, 32)}_${hint}`;
-    } while (current.has(key));
-    return key;
-  }
-  // Only a new question can import a key. An edited or restored
-  // question must consult its own history even when it has no outputs.
-  const choices =
-    settings && Array.isArray(stored) && !stored.length ? chartChoices(settings, issue) : undefined;
+  const issue = issuer(names, sign);
+  // A chart saved before the first run of its SQL can hold the key of an
+  // output that has an ordinary name here, where the answer it was chosen in
+  // could not use that name.
+  const texts = settings && !currentLayout(stored).length ? [...settingTexts(settings)] : undefined;
+  const chosen = new Set(texts?.filter((text) => text.startsWith(book.prefix)));
+  const next = book.generation + 1;
   let issued = false;
   const keys = names.map((real, index) => {
-    const priorKey = same ? previous[index]?.name : (keep.get(real) ?? choices?.get(index));
+    const priorKey = same ? previous[index]?.name : keep.get(real);
     if (priorKey && (book.issued(priorKey) || !book.blocked(priorKey))) return priorKey;
     if (
       real.length <= MAX_IDENTIFIER_LENGTH &&
       !blankColumn(real) &&
       current.get(real) === 1 &&
       !generatedName(real) &&
-      !book.blocked(real)
+      !book.blocked(real) &&
+      !(chosen.size && chosen.has(issue(book.prefix, next, index) ?? ""))
     )
       return real;
     if (!issued) {
@@ -293,6 +320,57 @@ export function offersColumns(row: Owner): boolean {
     row.query.type === "structured" &&
     !currentLayout(row.resultColumns).length &&
     reservations(row.resultColumns).retiredNames !== null
+  );
+}
+
+/**
+ * The name a column chosen for a chart has in this question's answers, or
+ * null where that cannot be told from what the question holds. `row` is the
+ * question as the save leaves it. While its SQL waits for a run, a key made
+ * for the same SQL becomes the one this question's next run gives the same
+ * place. Once the columns are known, a key made for the same SQL and the
+ * same ordered names is the column in its place, under the name it has now.
+ */
+export function chosenColumn(name: string, row: Owner, sign: () => string): string | null {
+  const waits = !currentLayout(row.resultColumns).length;
+  const columns = waits ? previousColumns(row.resultColumns) : availableColumns(row);
+  if (columns.some((column) => column.name === name)) return name;
+  const book = history(row.id, row.resultColumns);
+  const key = readKey(name);
+  if (!key) {
+    // An ordinary name the question gives another key is not the one to store.
+    const other = columns.some((column) => label(column) === name);
+    return other || generatedName(name) || book.blocked(name) ? null : name;
+  }
+  const { prefix, generation, index } = key;
+  if (!waits) {
+    const made = issuer(columns.map(label), sign)(prefix, generation, index);
+    return made === name ? (columns[index]?.name ?? null) : null;
+  }
+  if (key.mark !== markOf(sign(), tokenOf(prefix, generation, index))) return null;
+  // Another question gives keys to single names it may not use. This one can
+  // keep that name for the same output, which only its run can tell.
+  if (
+    prefix !== book.prefix &&
+    prefix !== prefixOf("") &&
+    columns.some((column) => hintOf(label(column)) === hintOf(name))
+  )
+    return null;
+  if (!Number.isSafeInteger(book.generation + 1)) return null;
+  const token = tokenOf(book.prefix, book.generation + 1, index);
+  return `${token}${markOf(sign(), token)}${key.names}`;
+}
+
+/** The layout another question starts from when it takes this one's chart: the
+ * names as they are here, and a history of its own. Null where none is known. */
+export function copiedLayout(row: Owner): StoredColumns | null {
+  const waits = awaitsRun(row.resultColumns);
+  const columns = waits ? previousColumns(row.resultColumns) : availableColumns(row);
+  if (!columns.length) return null;
+  return withReservations(
+    columns,
+    { generation: 0, retiredNames: [] },
+    waits ? "pending" : "known",
   );
 }
 

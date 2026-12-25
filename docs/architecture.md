@@ -1099,14 +1099,35 @@ column reference. Beyond 255 UTF-16 units it uses a 128-bit digest
 of the full path and a short display hint. The planner and the
 builder compose the same key.
 
-When a chart is saved from a draft or copied to a new question,
-the first run checks each issued key in its settings against the
-SQL question, including the source, the ordered output names and
-the selected place. A digest keyed by the server binds those parts
-to the issuing question and generation. Only an exact match carries
-the choice across. With a different layout, an unverifiable key or
-conflicting choices, the person must choose again. Edits and restores
-use the question's existing history.
+A chart names its columns as the answer on screen did. A draft of a
+saved question names the question it is of (`draftOf` on
+`POST /api/v1/queries/run`), and its answer has the names a run would
+give once that question is saved with this SQL. A save checks every
+column chosen for a part of the chart against the question as the save
+leaves it (`content/chart-choices.ts`) and stores the name the column
+has there:
+
+| The chosen name | Is stored as |
+| --- | --- |
+| One the question's columns have, known or waiting for a run | Itself |
+| A key made for this SQL, before the SQL has run | The key this question's next run gives the same place |
+| A key made for this SQL and these ordered names, once they are known | The name the output has now |
+| Any other key, a reserved name, or the label of a column under another key | Nothing. The save asks the person to run the question and choose again |
+
+Both halves of a key's digest are keyed by the server. One proves the
+question, the SQL and the place. The other proves the SQL and its
+ordered names, which only an answer can check: where the first run
+returns others, the chart says the column is missing. A key kept
+through edits, or made before keys named their question, proves
+nothing by itself. A new question whose chart holds one starts with
+the layout of a question the person may see that has the key,
+preferring the same SQL. With other SQL it starts with what an edit
+would leave of that layout. It takes none of the reservations.
+
+A name the chart held already, or that a copy of the same SQL brings
+with it, was not chosen now. It is stored as it is, and a lost one
+still reads as missing. A question never answers with a key it
+retired. Restoring a version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
@@ -2764,7 +2785,7 @@ reads the catalog and closes the connection when the request ends.
 | --- | --- | --- |
 | `POST /api/v1/questions/:id/run` | A saved question, with parameter values | A stream |
 | `POST /api/v1/dashboards/:id/run` | The listed cards of a dashboard (`cardIds`), with parameter values | A stream |
-| `POST /api/v1/queries/run` | An ad-hoc query | A stream |
+| `POST /api/v1/queries/run` | An ad-hoc query, or a draft of a saved question (`draftOf`) | A stream |
 | `POST /api/v1/queries/sql` | The SQL an ad-hoc query compiles to; needs `native` | JSON |
 | `POST /api/v1/questions/:id/download` | Every row of a saved question, with values for its tags | A file |
 | `POST /api/v1/dashboards/:id/cards/:cardId/download` | Every row of a dashboard card, with the dashboard's filters | A file |
