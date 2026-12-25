@@ -1127,7 +1127,7 @@ export function buildCartesian(
   // Only the left axis takes fixed ends and counts rows drawn past them.
   const axes = valueAxes(
     measures,
-    separateAxes(kind, settings.series) ? settings.seriesSettings : {},
+    separateAxes(kind, settings.series) ? settings.seriesSettings : recordByName(),
     measureName,
   );
   const { left } = axes;
