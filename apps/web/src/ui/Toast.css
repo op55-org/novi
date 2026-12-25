@@ -119,7 +119,7 @@
 .ui-toast__close:focus-visible {
   box-shadow:
     0 0 0 2px var(--ink),
-    0 0 0 4px var(--mimosa);
+    0 0 0 4px var(--on-ink-accent);
 }
 
 @keyframes ui-toast-in {
