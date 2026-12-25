@@ -367,9 +367,24 @@ values) is not reported, and a chart's target shows no pointer.
 
 | Kind | How a click is read |
 | --- | --- |
-| `chart` | `marks` names each mark's `dimensions` and `measures` by its `id`; Herceg's click gives the item, and Novi reads its groupings and measure. A mark that draws a time by a coarser unit than its column's (a day, of orders by the hour), or by the unit of plain dates, says so in `drawnBy`, and its items stand for that whole period. A mark that reshaped the data gives its own `click(target)`. A time `brush` column lets a brush report a range. |
+| `chart` | `marks` names each mark's `dimensions` and `measures` by its `id`; Herceg's click gives the item, and Novi reads its groupings and measure, and from its `table` which rows of the result its number is of ([below](#the-rows-a-number-counts)). A mark that draws a time by a coarser unit than its column's (a day, of orders by the hour), or by the unit of plain dates, says so in `drawnBy`, and its items stand for that whole period. A mark that reshaped the data gives its own `click(target)`. A time `brush` column lets a brush report a range. |
 | `grid`, `pivot`, `tile` | Built in: a cell, or the cell a tile shows. |
 | `element` | The renderer calls `input.onClick({ values, at, cause })`. Values of columns the result does not have are dropped. |
+
+#### The rows a number counts
+
+A click on a number opens the rows it counts, or nothing. So a mark says
+which rows of the result each row of its table is drawn from:
+
+| The mark's table | Say it by |
+| --- | --- |
+| The result's (`input.table`), or some of its rows (`keptRows`, `rowsOf`) | Nothing: the table knows |
+| Rows in an order or of columns of your own, each one row of the result | `tableOf(columns, source, rows)`, with the source's row of each, undefined for one you filled in |
+| Rows that each combine several: a sum, a day of hours, a pie's "Other", the two rows an arrow goes between | `members` of the mark, the result's rows of each. `summedRows` gives them with its table |
+| Neither | A click on a number of several rows opens none |
+
+The click then names the groups themselves (`ClickedValue.of`), and the
+query library keeps the drill to them, under the measure's own condition.
 
 A mark's own `click(target)` and an element's clicks are read by no shared
 rule, so they need cases of their own: click each kind of mark the
@@ -675,9 +690,11 @@ For all that, a definition declares:
 | An element's own count in `issues` | Account for it: the suite cannot read a drawing it does not know, so an element's own test checks what it draws |
 
 The suite reads Herceg's bars, histograms, lines, areas, points, pies,
-funnels, treemaps, sunbursts, gauges, candles, waterfalls, level segments
-from one time or number to another (bars, or arrows by their dots and
-heads), a map's countries, and heatmaps and calendars of up to 4,096
+funnels, treemaps, sunbursts, gauges, candles, waterfalls, level spans
+from one time or number to another (Herceg's segments, bars or arrows by
+their dots and heads, and bars a chart draws itself as a `custom` mark of
+two fields along x on a line of y, read by the end its tooltip names,
+`test/spans.ts`), a map's countries, and heatmaps and calendars of up to 4,096
 cells, and tiles, tables, and pivots. What it knows of a
 kind of Herceg mark is registered once, in `MARK_KINDS`
 (`test/read.ts`): read, or why not (a box plot's quartiles need
