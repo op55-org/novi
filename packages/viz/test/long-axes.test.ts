@@ -117,14 +117,44 @@ describe("rows of a person's own SQL, which name no grouping", () => {
 });
 
 describe("a funnel", () => {
-  // Not a chart along an axis: its steps share the chart's height, each in a bar of its own.
-  it.each([COUNT, AVERAGE])("fits as many steps as can be seen, of $name", (measure) => {
-    expect(fitOf("funnel", along("name", 100, [measure]))).toMatchObject({ fits: true });
-    for (const steps of [101, ...LENGTHS]) {
-      expect(fitOf("funnel", along("name", steps, [measure]))).toEqual({
-        fits: false,
-        reason: "Needs 100 steps at most, each to be seen in a bar of its own.",
-      });
+  // Not a chart along an axis: its steps share the chart's height. A misfit takes a saved chart
+  // off the page, so what is chosen is drawn, and only the choosing prefers another.
+  it.each([
+    { kind: "adds up", measure: COUNT, fits: [101, 150, ...LENGTHS] },
+    { kind: "does not add up", measure: AVERAGE, fits: [101, 150, DISTINCT_CAP] },
+  ])("whose number $kind fits at every length it is drawn", ({ measure, fits }) => {
+    for (const steps of fits) {
+      expect(fitOf("funnel", along("name", steps, [measure]))).toMatchObject({ fits: true });
+    }
+  });
+
+  it("does not fit past 1,000 steps of a number that does not add up", () => {
+    expect(fitOf("funnel", along("name", DISTINCT_CAP + 1, [AVERAGE]))).toEqual({
+      fits: false,
+      reason: "Needs 1,000 steps at most.",
+    });
+  });
+
+  it.each([COUNT, AVERAGE])("saved with 150 steps of $name draws them all", async (measure) => {
+    const result = along("name", 150, [measure]);
+    const made = await draw("funnel", result, {
+      path: ["team"],
+      value: measure.name,
+      sort: "value",
+    });
+    expect(made.notices).toEqual([]);
+    const drawn = render(made.drawing, result).match(/<title>[^<]*/g) ?? [];
+    expect(drawn).toHaveLength(150);
+    expect(new Set(drawn).size).toBe(150);
+  });
+
+  it.each([COUNT, AVERAGE])("of many steps of $name is not what is recommended", (measure) => {
+    for (const steps of [101, 150, DISTINCT_CAP]) {
+      const result = along("name", steps, [measure]);
+      const stats = resultStats(result);
+      const ranked = registry.ranked(result.columns, stats).map((entry) => entry.definition.id);
+      expect(registry.automatic(result.columns, stats)).toBe("table");
+      expect(ranked.indexOf("table")).toBeLessThan(ranked.indexOf("funnel"));
     }
   });
 });

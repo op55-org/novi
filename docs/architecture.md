@@ -4865,8 +4865,9 @@ says how.
   month does. So do a trend, whose last period has one before it, and a
   waterfall, whose running total is read as a line once its steps are thin;
   past 60 steps its axis leaves out the names that would meet. A funnel is
-  not drawn along an axis: its steps share the chart's height, so it takes
-  100 at most. Several
+  not drawn along an axis: its steps share the chart's height, so past
+  eight it ranks below a table. One a person chose is drawn however long
+  where its number adds up, and to 1,000 steps where it does not. Several
   numbers split by a grouping draw a series for each pair of number and
   value ("Revenue, North"); stacked, each number stacks apart. Lines and
   areas are drawn in the axis's order whatever the rows' order. Bars along

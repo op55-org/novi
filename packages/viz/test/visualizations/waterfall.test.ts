@@ -179,7 +179,10 @@ describe("a waterfall", () => {
   it("names every step of sixty, and of more those whose names do not meet", async () => {
     const named = async (count: number) => {
       const many = Array.from({ length: count }, (_, at): [string, number] => [`Step ${at}`, 1]);
-      const { read } = await bodies({ closing: "none" }, steps(many));
+      const { drawn, read } = await bodies({ closing: "none" }, steps(many));
+      // Only names are left out: every step has its body.
+      expect(read.boxes).toHaveLength(count);
+      expect(drawn.notices).toEqual([]);
       return stepNames(read).length;
     };
     expect(await named(60)).toBe(60);
