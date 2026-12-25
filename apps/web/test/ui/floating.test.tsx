@@ -1,6 +1,6 @@
 import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useState } from "react";
+import { type ReactElement, useState } from "react";
 import { describe, expect, it } from "vitest";
 import { Dialog } from "../../src/ui/Dialog.tsx";
 import { FloatingContainer } from "../../src/ui/floating.tsx";
@@ -234,5 +234,117 @@ describe("a select's list, once an option is chosen", () => {
     fireEvent.keyDown(condition, { key: "i" });
     await screen.findByRole("textbox", { name: "Value" });
     expect(document.activeElement).toBe(condition);
+  });
+});
+
+describe("a value chosen from a list that is read first", () => {
+  /** A condition whose values are read once it is chosen; `read` says what has come of that. */
+  function Listed({
+    read,
+    select = true,
+  }: {
+    read: "reading" | "some" | "none";
+    select?: boolean;
+  }) {
+    const [condition, setCondition] = useState("between");
+    const form = useValueFocus<HTMLFormElement>();
+    const values = {
+      reading: <p key="reading" role="status" aria-busy="true" />,
+      some: <input key="some" type="checkbox" aria-label="Completed" />,
+      none: <p key="none">No values to choose from.</p>,
+    };
+    return (
+      <form ref={form}>
+        {select ? (
+          <Select
+            aria-label="Condition"
+            value={condition}
+            onValueChange={setCondition}
+            leadsTo={form}
+            options={[
+              { value: "between", label: "is between" },
+              { value: "one of", label: "is one of" },
+            ]}
+          />
+        ) : null}
+        {condition === "between" ? <input aria-label="From" /> : values[read]}
+        <button type="button">Add</button>
+      </form>
+    );
+  }
+
+  /** Chooses "is one of" while its values are being read. */
+  async function choose(around = (form: ReactElement) => form) {
+    const view = render(around(<Listed read="reading" />));
+    const user = userEvent.setup();
+    const condition = await screen.findByRole("combobox", { name: "Condition" });
+    await user.click(condition);
+    await user.click(await screen.findByRole("option", { name: "is one of" }));
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("status"));
+    return { view, user, condition };
+  }
+  /** Asked for after a closed list and a page that changed asked for theirs, so it comes after them. */
+  const settled = () => new Promise((next) => setTimeout(next, 0));
+
+  it("has the keyboard once it can be chosen; the select has it back where there is none", async () => {
+    const some = await choose();
+    // What else changes meanwhile is not the end of the reading.
+    some.condition.closest("form")?.append(document.createElement("p"));
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("status"));
+    some.view.rerender(<Listed read="some" />);
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: "Completed" }));
+    some.view.unmount();
+
+    const none = await choose();
+    none.view.rerender(<Listed read="none" />);
+    await settled();
+    expect(document.activeElement).toBe(none.condition);
+  });
+
+  it("has it in a dialog too, which takes the keyboard itself when what had it goes", async () => {
+    const inDialog = (form: ReactElement) => (
+      <TooltipProvider>
+        <Dialog open onOpenChange={() => {}} title="Limit rows">
+          {form}
+        </Dialog>
+      </TooltipProvider>
+    );
+    const { view } = await choose(inDialog);
+    view.rerender(inDialog(<Listed read="some" />));
+    await settled();
+    expect(document.activeElement).toBe(screen.getByRole("checkbox", { name: "Completed" }));
+  });
+
+  it.each(["some", "none"] as const)(
+    "takes nothing from a person who went elsewhere first, with %s to choose from",
+    async (read) => {
+      const { view, user } = await choose();
+      await user.tab();
+      const add = screen.getByRole("button", { name: "Add" });
+      expect(document.activeElement).toBe(add);
+      view.rerender(<Listed read={read} />);
+      await settled();
+      expect(document.activeElement).toBe(add);
+      view.unmount();
+
+      // Nor from one who then left the page's controls altogether.
+      const left = await choose();
+      screen.getByRole("button", { name: "Add" }).focus();
+      screen.getByRole("button", { name: "Add" }).blur();
+      left.view.rerender(<Listed read={read} />);
+      await settled();
+      expect(document.activeElement).toBe(document.body);
+    },
+  );
+
+  it("does not have it once the select has left the page", async () => {
+    const { view } = await choose();
+    view.rerender(<Listed read="reading" select={false} />);
+    view.rerender(<Listed read="some" select={false} />);
+    await settled();
+    expect(document.activeElement).toBe(document.body);
   });
 });

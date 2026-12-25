@@ -376,9 +376,9 @@ describe("the control that takes a filter's value, once a choice has been made",
   });
 
   describe("while its values are being listed", () => {
-    /** Status's values, listed once `list` is called. */
-    function held() {
-      stubFieldValues({ [statusField.id]: STATUSES });
+    /** Status's values, listed once `list` is called; asking for them fails when there is no list. */
+    function held(answered: typeof STATUSES | null = STATUSES) {
+      stubFieldValues(answered ? { [statusField.id]: answered } : {});
       const answer = globalThis.fetch;
       let list = () => {};
       const asked = new Promise<void>((resolve) => {
@@ -405,19 +405,62 @@ describe("the control that takes a filter's value, once a choice has been made",
       await hasKeyboard(() => popover.getAllByRole("checkbox")[0]);
     });
 
-    it("leaves the keyboard with a person who has gone elsewhere", async () => {
-      const values = held();
+    it("gives it back to the condition where there are none to choose from", async () => {
+      const values = held({ ...STATUSES, values: [] });
       renderSentence();
-      const { user, popover } = await filterOn("Status");
-      await hasKeyboard(() => popover.getByRole("status"));
-      await user.tab({ shift: true });
-      const elsewhere = document.activeElement;
-      expect(elsewhere).toBe(popover.getByRole("combobox", { name: "Condition" }));
+      const opened = await filterOn("Status");
+      await hasKeyboard(() => opened.popover.getByRole("status"));
+      await choose(opened, "is none of");
+      await hasKeyboard(() => opened.popover.getByRole("status"));
       values.list();
-      await popover.findByRole("checkbox", { name: "Completed" });
-      await new Promise((next) => setTimeout(next, 0));
-      expect(document.activeElement).toBe(elsewhere);
+      await opened.popover.findByText("No values to choose from.");
+      await hasKeyboard(() => opened.popover.getByRole("combobox", { name: "Condition" }));
     });
+
+    it("has the condition start with it where there are none, before any choice", async () => {
+      const values = held({ ...STATUSES, values: [] });
+      renderSentence();
+      const { popover } = await filterOn("Status");
+      await hasKeyboard(() => popover.getByRole("status"));
+      values.list();
+      await popover.findByText("No values to choose from.");
+      await hasKeyboard(() => popover.getByRole("combobox", { name: "Condition" }));
+    });
+
+    it("has it where they are typed when they could not be listed", async () => {
+      const values = held(null);
+      renderSentence();
+      const opened = await filterOn("Status");
+      await choose(opened, "is none of");
+      await hasKeyboard(() => opened.popover.getByRole("status"));
+      values.list();
+      await opened.popover.findByText(/^The values could not be listed\./);
+      await hasKeyboard(() =>
+        opened.popover.getByRole("combobox", { name: "Type a value, then Enter" }),
+      );
+    });
+
+    it.each([
+      ["some", STATUSES, "Completed"],
+      ["none", { ...STATUSES, values: [] }, "No values to choose from."],
+      ["a refusal", null, /^The values could not be listed\./],
+    ])(
+      "leaves it with a person who has gone elsewhere, when %s come",
+      async (_, answered, shown) => {
+        const values = held(answered);
+        renderSentence();
+        const opened = await filterOn("Status");
+        await choose(opened, "is none of");
+        await hasKeyboard(() => opened.popover.getByRole("status"));
+        await opened.user.tab();
+        const elsewhere = opened.popover.getByRole("button", { name: "Add filter" });
+        expect(document.activeElement).toBe(elsewhere);
+        values.list();
+        await opened.popover.findByText(shown);
+        await new Promise((next) => setTimeout(next, 0));
+        expect(document.activeElement).toBe(elsewhere);
+      },
+    );
   });
 
   it("gives up its value to Escape, which adds nothing", async () => {

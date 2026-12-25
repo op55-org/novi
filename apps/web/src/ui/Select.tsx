@@ -9,7 +9,7 @@ import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
 import { styleNonce } from "./styleNonce.ts";
-import { focusValue } from "./valueFocus.ts";
+import { useHandOn } from "./valueFocus.ts";
 
 export interface SelectOption {
   value: string;
@@ -35,7 +35,7 @@ export interface SelectProps {
   /**
    * What holds the control that takes the chosen option's value
    * (`useValueFocus`). It has the keyboard once a choice has been made and
-   * the list has closed; while it holds none, focus returns to the select.
+   * the list has closed; where it holds none, focus returns to the select.
    */
   leadsTo?: RefObject<HTMLElement | null>;
   disabled?: boolean;
@@ -59,14 +59,22 @@ type ListState = "closed" | "open" | "chosen";
  * typed at once. A field cannot take it by itself: it appears while the
  * closing list still keeps focus within.
  */
-function HandOn({ list, to }: { list: RefObject<ListState>; to: SelectProps["leadsTo"] }) {
+function HandOn({
+  list,
+  button,
+  handOn,
+}: {
+  list: RefObject<ListState>;
+  button: RefObject<HTMLButtonElement | null>;
+  handOn: ReturnType<typeof useHandOn>;
+}) {
   useEffect(
     () => () => {
       if (list.current !== "chosen") return;
       list.current = "closed";
-      focusValue(to?.current ?? null);
+      handOn(button.current);
     },
-    [list, to],
+    [list, button, handOn],
   );
   return null;
 }
@@ -100,6 +108,8 @@ export function Select({
   // Browsers that send a MouseEvent for a touch click omit its pointer id.
   const released = useRef<number | null>(null);
   const list = useRef<ListState>("closed");
+  const button = useRef<HTMLButtonElement>(null);
+  const handOn = useHandOn(leadsTo);
   function forget(event: PointerEvent<HTMLDivElement>) {
     scrolling.current.delete(event.pointerId);
     if (released.current === event.pointerId) released.current = null;
@@ -133,6 +143,7 @@ export function Select({
       name={name}
     >
       <Primitive.Trigger
+        ref={button}
         id={field.id}
         aria-label={ariaLabel}
         aria-describedby={field["aria-describedby"]}
@@ -177,7 +188,7 @@ export function Select({
           sideOffset={4}
           collisionPadding={8}
         >
-          <HandOn list={list} to={leadsTo} />
+          <HandOn list={list} button={button} handOn={handOn} />
           <Primitive.ScrollUpButton onPointerDown={focusList} className="ui-select__scroll">
             <ChevronUp size={16} aria-hidden />
           </Primitive.ScrollUpButton>

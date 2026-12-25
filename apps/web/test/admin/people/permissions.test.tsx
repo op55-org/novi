@@ -3,7 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pickCollection } from "../../pick.ts";
-import { openApp, refuse } from "../harness.tsx";
+import { ok, openApp, refuse } from "../harness.tsx";
 import { collection, FakePeopleNovi } from "./fake.ts";
 import { choose, grantsSent, warehouse } from "./helpers.ts";
 
@@ -324,6 +324,47 @@ describe("data permissions", () => {
         ],
       },
     });
+  });
+
+  it("gives the keyboard back to a policy's condition when its column has no values to choose from", async () => {
+    const user = userEvent.setup();
+    const { api, source } = warehouse();
+    const country = api.tables
+      .get(source.id)
+      ?.flatMap((each) => each.fields)
+      .find((each) => each.name === "country");
+    if (!country) throw new Error("No country");
+    country.fingerprint = {
+      distinctCount: 0,
+      nullShare: 1,
+      min: null,
+      max: null,
+      sampledAt: "2026-12-04T08:00:00.000Z",
+    };
+    const listed = /^\/api\/v1\/fields\/[^/]+\/values$/;
+    api.interrupts.push({
+      method: "GET",
+      path: listed,
+      answer: () => ok({ values: [], truncated: false, timedOut: false, someFailed: false }),
+    });
+    const values = api.hold("GET", listed);
+    openApp("/admin/permissions", api);
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await choose(user, "Column", "Country");
+    await choose(user, "Condition", "is one of");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(within(editor).getByRole("status", { busy: true })),
+    );
+    values.end();
+    await within(editor).findByText("No values to choose from.");
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(editor).getByRole("combobox", { name: "Condition" }),
+      ),
+    );
   });
 
   it("keeps a policy's other options when its value is edited", async () => {

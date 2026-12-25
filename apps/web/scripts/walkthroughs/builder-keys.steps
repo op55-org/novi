@@ -215,3 +215,35 @@
   press=Enter
   expect-none=role=dialog[name="Add"]
   expect=role=button[name=/^Columns: /]
+
+# A filter by a column with no values, which come once the list of conditions has closed: the
+# keyboard waits for them, and is back on the condition when there are none, not lost.
+/question/new
+  expect-focus=role=combobox[name="Search tables and saved questions"]
+  type=Orders
+  expect=role=option[name="Orders"]
+  press=Enter
+  expect=role=button[name="Data: Orders"]
+  eval=(() => { const ask = window.fetch; const asked = new Promise((list) => { window.listValues = list; }); window.fetch = async (...request) => { const answer = await ask(...request); if (!/\/fields\/[^/]+\/values/.test(String(request[0]))) return answer; await asked; return Response.json({ values: [], truncated: false, timedOut: false, someFailed: false }); }; })()
+  tab-to=role=button[name="Add a filter"]
+  press=Enter
+  expect-focus=role=combobox[name="Search columns"]
+  type=Status
+  press=Enter
+  expect-focus=role=dialog[name="Filter"] >> css=[aria-busy=true]
+  press=Shift+Tab
+  expect-focus=role=combobox[name="Condition"]
+  press=Enter
+  expect-focus=role=option[name="is one of"]
+  press=ArrowDown
+  expect-focus=role=option[name="is none of"]
+  press=Enter
+  expect-focus=role=dialog[name="Filter"] >> css=[aria-busy=true]
+  tree=17-values-read::role=dialog[name="Filter"]
+  eval=window.listValues()
+  expect=role=dialog[name="Filter"] >> text=No values to choose from.
+  expect-focus=role=combobox[name="Condition"]
+  tree=18-no-values::role=dialog[name="Filter"]
+  shot=18-no-values
+  press=Tab
+  expect-focus=role=button[name="Add filter"]
