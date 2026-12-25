@@ -12,7 +12,7 @@ import { applyParameters, type ParameterWiring, parameterValuesFor } from "@novi
 import { describe, expect, it as unit } from "vitest";
 import { renderNative } from "../src/index.ts";
 import { forEachEngine } from "./engines.ts";
-import { DATASOURCE, nativeTable, tableQuery } from "./fixtures.ts";
+import { DATASOURCE, nativeTable, relations, schemaOf, tableQuery } from "./fixtures.ts";
 import { everywhere } from "./harness.ts";
 
 /**
@@ -268,6 +268,67 @@ forEachEngine(({ engines, it }) => {
         column: { type: "column", name: row.column },
       });
       expect(rows).toEqual({ untouched: row.keeps, sent: row.keeps });
+    });
+  }
+
+  // One filter over a built card and a SQL one never says two things: a field filter that
+  // compares as it does keeps the same rows, and one that compares otherwise is refused.
+  for (const row of ROWS) {
+    it(`${row.type} ${row.operator}${row.multiple ? " (several)" : ""} ${JSON.stringify(row.value)} keeps the same rows of a SQL question, or does not run`, async () => {
+      const filter = filterOf(row);
+      for (const engine of engines) {
+        const info = relations(engine.id)
+          .find((relation) => relation.name === row.table)
+          ?.columns.find((column) => column.name === row.column);
+        const ask = (tag: Pick<TemplateTag, "operator" | "multiple">) => {
+          const query: NativeQuery = {
+            type: "native",
+            version: 1,
+            language: "sql",
+            datasourceId: DATASOURCE,
+            text: `select id from ${nativeTable(engine, row.table)} where {{choice}} order by id`,
+            tags: [
+              {
+                name: "choice",
+                kind: "field-filter",
+                type: row.type,
+                field: { schema: schemaOf(engine.id), table: row.table, column: row.column },
+                ...tag,
+              },
+            ],
+          };
+          const applied = applyParameters(
+            query,
+            [{ parameter: filter, target: { type: "tag", name: "choice" } }],
+            {},
+          );
+          return { query, applied };
+        };
+        const { query, applied } = ask({
+          operator: row.operator,
+          ...(row.multiple ? { multiple: true } : {}),
+        });
+        expect(applied.diagnostics).toEqual([]);
+        const rendered = renderNative(query, applied.tagValues, engine.dialect, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+          now: 0,
+          field: () => info,
+        });
+        const kept = idsOf(await engine.raw(rendered.text, rendered.params));
+        expect({ engine: engine.name, kept }).toEqual({ engine: engine.name, kept: row.keeps });
+
+        const others = Object.keys(PARAMETER_COMPARISONS[row.type]) as Row["operator"][];
+        for (const operator of others) {
+          // A period's two names are one comparison.
+          if (operator === row.operator || row.type === "date-range") continue;
+          const other = ask({ operator, ...(row.multiple ? { multiple: true } : {}) }).applied;
+          expect(other.tagValues).toEqual({});
+          expect(other.diagnostics.map(({ message }) => message)).toEqual([
+            expect.stringMatching(/“Choice” does not fit this card/),
+          ]);
+        }
+      }
     });
   }
 

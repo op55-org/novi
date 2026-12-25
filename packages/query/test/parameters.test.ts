@@ -555,6 +555,18 @@ describe("applyParameters", () => {
       ["another type", { type: "number" }, {}, "type"],
       ["another comparison", { type: "text", operator: "not-equals" }, {}, "comparison"],
       [
+        "another comparison of numbers",
+        { type: "number", operator: "not-equals" },
+        { type: "number" },
+        "comparison",
+      ],
+      [
+        "another comparison of days",
+        { type: "date", operator: "not-equals" },
+        { type: "date" },
+        "comparison",
+      ],
+      [
         "several patterns for one",
         { type: "text", operator: "contains", multiple: true },
         { operator: "contains" },
