@@ -169,7 +169,12 @@ describe("a tree's groups", () => {
 
   it("take no more rows than there is room for, whichever level has too many", async () => {
     // A row is a group with none drawn inside it: here a region of one city, each its own size.
-    const alone = Array.from({ length: 200 }, (_, at) => [`R${at}`, `C${at}`, "S", at + 1]);
+    const alone = Array.from({ length: 200 }, (_, at): [string, string, string, number] => [
+      `R${at}`,
+      `C${at}`,
+      "S",
+      at + 1,
+    ]);
     const wide = await chart(sales(alone), { path: ["region", "city"] });
     const regions = Array.from({ length: MOST_LEAVES }, (_, at) => `R${199 - at}`).reverse();
     expect(said(wide.drawing)).toHaveLength(1 + 2 * MOST_LEAVES);
@@ -183,7 +188,10 @@ describe("a tree's groups", () => {
   });
 
   it("keep a small outermost one before a larger one inside another", async () => {
-    const shops = Array.from({ length: 2 * MOST_LEAVES }, (_, at) => ["North", `C${at}`, "S", 100]);
+    const shops = Array.from(
+      { length: 2 * MOST_LEAVES },
+      (_, at): [string, string, string, number] => ["North", `C${at}`, "S", 100],
+    );
     const { drawing } = await chart(sales([...shops, ["South", "Rome", "Center", 1]]), {
       path: ["region", "city"],
     });

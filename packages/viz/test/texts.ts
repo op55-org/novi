@@ -11,6 +11,7 @@ import { edgedRows, isEdged } from "./edges.ts";
 import { amountIn, rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
 import {
+  columnOf,
   type DataMark,
   keyOf,
   type Naming,
@@ -322,7 +323,7 @@ export function markTextFaults(
   const write = (field: string, values: readonly number[]) => {
     for (const value of values) ownWords.add(naming.written(field, value));
   };
-  for (const { spec, info } of marks) {
+  for (const { spec, table, info } of marks) {
     const type = String(spec.type);
     // Points of groups are named by the groupings they are of; all of them, "Total".
     const grouped = isBranching(spec, info) ? info.dimensions : [];
@@ -352,7 +353,8 @@ export function markTextFaults(
           .reduce((sum, value) => sum + value, 0),
       );
     }
-    for (const field of [...namedFields(spec), ...grouped]) {
+    for (const own of [...namedFields(spec), ...grouped]) {
+      const field = columnOf(table, own, info);
       if (columnNamed(result.columns, field) === undefined) continue;
       for (const key of keysInOrder(result, field)) {
         allowedNames.add(naming.value(field, key));

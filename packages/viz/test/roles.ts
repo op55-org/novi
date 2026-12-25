@@ -15,6 +15,7 @@ import { aggregatedField, fieldOf, fieldsOf, type Spec, specOf } from "./account
 import { addsUp } from "./adds.ts";
 import { isBranching } from "./branches.ts";
 import { handed } from "./handed.ts";
+import { columnOf } from "./placed.ts";
 
 /**
  * Which column each part of a drawing reads, worked out by the suite from
@@ -161,7 +162,8 @@ export function columnsRead(drawing: Drawing, result: ResultSet): Map<string, st
         // A hierarchy's points read the groupings it declares, by no channel
         // of theirs: the suite holds each to the rows that lie in it (`branches.ts`).
         const info = drawing.marks[id];
-        out.set(id, own(isBranching(spec, info) ? [...held, ...info.dimensions] : held));
+        const read = held.map((field) => (table ? columnOf(table, field, info) : field));
+        out.set(id, own(isBranching(spec, info) ? [...read, ...info.dimensions] : read));
       }
       break;
     case "grid":

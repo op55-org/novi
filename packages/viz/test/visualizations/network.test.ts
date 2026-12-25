@@ -209,7 +209,11 @@ describe("a network's links", () => {
       `${left} rows are not shown: their links are not among the ${MOST_THINGS / 2} widest.`,
     ]);
     // Things with no link come after those with one, in what room is left.
-    const alone = Array.from({ length: 2 * MOST_THINGS }, (_, at) => [`C${at}`, null, 5]);
+    const alone = Array.from({ length: 2 * MOST_THINGS }, (_, at): [string, null, number] => [
+      `C${at}`,
+      null,
+      5,
+    ]);
     const mixed = await chart(messages([...alone, ["Ana", "Ben", 1]]));
     expect(items(mixed.drawing).things).toHaveLength(MOST_THINGS);
     expect(items(mixed.drawing).things).toContain("Ben");

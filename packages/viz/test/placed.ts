@@ -12,6 +12,7 @@ import {
   pairOf,
   type StoredSettings,
 } from "../src/index.ts";
+import { MARK } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { fieldOf, fieldsOf, heldAs, heldText, type Spec } from "./accounting.ts";
 import { type AxisSide, axisMap, type DrawingRead, type Rect, readDrawing } from "./drawn.ts";
@@ -57,6 +58,30 @@ export function rowValue(
 export function keyOf(value: string | number | boolean | null): string {
   if (value === null || (typeof value === "number" && Number.isNaN(value))) return EMPTY;
   return heldAs(String(value));
+}
+
+/**
+ * The column a field of a mark's table stands for: itself, or where it is a
+ * field of the mark's own, the declared grouping whose value it holds in
+ * every row, but for the mark (`MARK`) that tells a yes or no from a text.
+ */
+export function columnOf(
+  table: HercegTable,
+  field: string,
+  { dimensions }: Pick<MarkInfo, "dimensions">,
+): string {
+  if (!field.startsWith(MARK) || !table.has(field)) return field;
+  const bare = (value: unknown) =>
+    typeof value === "string" && value !== EMPTY && value.startsWith(MARK)
+      ? value.slice(MARK.length)
+      : value;
+  const same = (name: string) => {
+    for (let row = 0; row < table.length; row++) {
+      if (bare(table.value(field, row)) !== bare(table.value(name, row))) return false;
+    }
+    return table.length > 0;
+  };
+  return dimensions.find((name) => table.has(name) && same(name)) ?? field;
 }
 
 /** Whether a result has a column. */

@@ -1,5 +1,4 @@
 import { expect, it } from "vitest";
-import type { VizColumn } from "../../src/columns.ts";
 import * as fixtures from "../../src/fixtures.ts";
 import { makeResult } from "../../src/fixtures.ts";
 import { boxplot } from "../../src/visualizations/boxplot/definition.ts";
@@ -16,7 +15,7 @@ describeVisualization(boxplot, {
 
 it("spreads the first number where no measure is there and none was chosen", async () => {
   // A drawing stored with a title alone keeps its values under that title.
-  const columns: VizColumn[] = [
+  const columns: fixtures.ColumnSpec[] = [
     { name: "id", kind: "raw", baseType: "integer", role: "dimension", semanticType: "key" },
     { name: "name", kind: "raw", baseType: "string" },
     { name: "lat", kind: "raw", baseType: "float", role: "dimension", semanticType: "latitude" },
