@@ -1,7 +1,8 @@
 import { authRoutes, type FormValue, meRoutes, signInProviderRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
+import { rateLimits } from "../src/db/schema.ts";
 import { Browser } from "./support/browser.ts";
 import { makeCertificate } from "./support/certificate.ts";
 import {
@@ -52,8 +53,10 @@ beforeAll(async () => {
   world = await ldapWorld({ entries: [ada, bo, ...twins] });
 });
 afterAll(() => world.stop());
-afterEach(() => {
+/** Each test begins with nothing counted, by Novi or by the directory. */
+beforeEach(async () => {
   world.directory.reset();
+  await world.server.services.db.delete(rateLimits);
 });
 
 describe("a name typed", () => {
