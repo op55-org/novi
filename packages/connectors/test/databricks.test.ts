@@ -1076,7 +1076,8 @@ describe("stopping a Databricks statement", () => {
       { confirmed: false, reason: expect.stringMatching(/does not know its ID/) },
     ]);
     // A certificate that is not trusted, and nobody there: nothing was sent.
-    for (const extra of [{ caCertificate: "" }, { host: `${WORKSPACE}:1` }]) {
+    const nowhere: FormValue[] = [{ caCertificate: "" }, { host: `${WORKSPACE}:1` }];
+    for (const extra of nowhere) {
       expect((await lingering(await connect(extra))).outcomes).toEqual([]);
     }
   });
