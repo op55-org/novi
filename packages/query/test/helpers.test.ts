@@ -153,6 +153,41 @@ describe("words", () => {
     );
   });
 
+  it("decides a filter's offsets for its two ends together, before either is a day", () => {
+    const words = (from: string, to: string, zone: string) =>
+      rangeWords(from, to, zone).replace(/\s(?=[AP]M)/g, " ");
+    const newYork = "America/New_York";
+    // An hour and five minutes apart, which 1:55 and 2:00 alone do not say.
+    expect(words("2026-11-01T05:55Z", "2026-11-01T07:00Z", newYork)).toBe(
+      "Nov 1, 2026, 1:55 AM (UTC−4) – Nov 1, 2026, 2:00 AM (UTC−5)",
+    );
+    // An end at midnight keeps its time where the other needs its offset, at either end.
+    expect(words("2026-11-01T04:00Z", "2026-11-01T06:05Z", newYork)).toBe(
+      "Nov 1, 2026, 12:00 AM (UTC−4) – Nov 1, 2026, 1:05 AM (UTC−5)",
+    );
+    expect(words("2026-11-01T05:30Z", "2026-11-02T05:00Z", newYork)).toBe(
+      "Nov 1, 2026, 1:30 AM (UTC−4) – Nov 2, 2026, 12:00 AM (UTC−5)",
+    );
+    // Havana's clock goes from 00:59 back to 00:00: its day has two midnights, an hour apart.
+    expect(words("2026-11-01T04:00Z", "2026-11-01T05:00Z", "America/Havana")).toBe(
+      "Nov 1, 2026, 12:00 AM (UTC−4) – Nov 1, 2026, 12:00 AM (UTC−5)",
+    );
+    expect(timeRangeText("2026-11-01T04:00Z", "2026-11-01T05:00Z", "America/Havana")).toBe(
+      "is from November 1, 2026 at 00:00 (UTC−4) up to November 1, 2026 at 00:00 (UTC−5)",
+    );
+    // Whole days are said as days, the day with two midnights too; a day a person chose stays one.
+    expect(words("2026-11-01T04:00Z", "2026-11-02T05:00Z", "America/Havana")).toBe(
+      "Nov 1, 2026 – Nov 1, 2026",
+    );
+    expect(words("2026-10-31", "2026-11-01T05:30Z", newYork)).toBe(
+      "Oct 31, 2026 – Nov 1, 2026, 1:30 AM (UTC−4)",
+    );
+    // Neither reading comes twice: a midnight is its day.
+    expect(words("2026-11-01T04:00Z", "2026-11-01T08:00Z", newYork)).toBe(
+      "Nov 1, 2026 – Nov 1, 2026, 3:00 AM",
+    );
+  });
+
   it("says what a relative period covers, for every unit, in words that cannot be misread", () => {
     const words = (
       direction: "last" | "next" | "current",

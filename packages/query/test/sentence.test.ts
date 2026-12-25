@@ -411,6 +411,33 @@ describe("a time in a filter's words", () => {
     );
   });
 
+  it("decides the offsets of what a time is between for its two ends together", () => {
+    const said = (subject: Expr, from: string, to: string, timeZone: string) =>
+      sentence(
+        ordersQuery({
+          filters: [call("between", [subject, lit(from, "datetime"), lit(to, "datetime")])],
+        }),
+        metadata,
+        { timeZone },
+      ).find((part) => part.kind === "filter")?.text;
+    const created = col("created_at");
+    // An hour and five minutes apart, which 01:55 and 02:00 alone do not say.
+    expect(said(created, "2026-11-01T05:55Z", "2026-11-01T07:00Z", "America/New_York")).toBe(
+      "Created at is between November 1, 2026 at 01:55 (UTC−4) and November 1, 2026 at 02:00 (UTC−5)",
+    );
+    expect(said(created, "2026-11-01T04:00Z", "2026-11-01T05:00Z", "America/Havana")).toBe(
+      "Created at is between November 1, 2026 at 00:00 (UTC−4) and November 1, 2026 at 00:00 (UTC−5)",
+    );
+    expect(said(created, "2026-11-01T04:30Z", "2026-11-01T07:30Z", "America/New_York")).toBe(
+      "Created at is between November 1, 2026 at 00:30 and November 1, 2026 at 02:30",
+    );
+    // An hour of the clock is one bucket, which holds both of its readings.
+    const hour = call("time-bucket", [created], { unit: "hour" });
+    expect(said(hour, "2026-11-01T05:00Z", "2026-11-01T07:00Z", "America/New_York")).toBe(
+      "Created at: Hour is between November 1, 2026 at 01:00 and November 1, 2026 at 02:00",
+    );
+  });
+
   it("is the same on the drill menu and in the sentence, on the report's clock", () => {
     const rows = ordersQuery({ fields: [col("id"), col("created_at")] });
     const timeZone = "America/New_York";
