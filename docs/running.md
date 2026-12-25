@@ -1849,6 +1849,9 @@ arrives, Novi retries once with the same Message-ID. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
 
+Once the relay answers, Novi records it before it goes on to the next
+reader, and keeps trying while its own database cannot take the write.
+
 A server that takes over a job skips completed deliveries. If the first
 server stopped after the relay accepted a message but before it recorded
 that fact, the successor uses the same Message-ID for the retry. If the

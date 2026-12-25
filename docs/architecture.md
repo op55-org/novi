@@ -6162,6 +6162,13 @@ retry's token digest before that handoff prevents a third attempt even
 when the successor itself stops. Either stop link works if the key
 changes between the two attempts.
 
+Once the relay has answered, the receipt is written before anything else is
+done, tried again by itself until it is. No other reader's work can
+end the attempt in between and leave a copy the relay took to be sent
+again. The write needs no claim on the job, and goes on for 20 seconds after
+the run is stopped. A finished receipt never changes, and a retry whose
+receipt was finished meanwhile hands nothing over.
+
 A sending has its own row for the original requester, item, due time and first
 start. At completion the worker consumes that row and records Activity
 in one transaction, settling any crossed due time under the schedule

@@ -192,23 +192,60 @@ test("contention before anyone is read for leaves the sending to the queue", asy
   expect(after.reports).toHaveLength(2);
 });
 
-test("a copy whose receipt cannot be finished is not sent again, and the others get theirs", async (w) => {
+test("a copy the relay took is written down before a lost connection can have it sent again", async (w) => {
   const id = await w.save();
   const begin = w.db.transaction.bind(w.db);
+  let undone = 0;
   vi.spyOn(w.db, "transaction").mockImplementation((work, options) =>
     begin(async (tx) => {
       const value = await work(tx);
-      const written = await tx.select().from(deliveries).where(eq(deliveries.userId, w.reader));
-      if (written.some((receipt) => receipt.outcome === "sent"))
-        throw Object.assign(new Error("deadlock detected"), { code: "40P01" });
+      const taken = (await tx.select().from(deliveries)).some((r) => r.outcome === "sent");
+      // Every try one transaction has, and a few of the next.
+      if (taken && undone < 6) {
+        undone++;
+        throw Object.assign(new Error("could not serialize access"), { code: "40001" });
+      }
       return value;
     }, options),
   );
+  const read = content.getQuestion;
+  let lost = 0;
+  vi.spyOn(content, "getQuestion").mockImplementation(async (...args) => {
+    if (w.relay.messages.length === 2 && !lost++)
+      throw applicationDatabaseError(
+        Object.assign(new Error("terminating connection"), { code: "57P01" }),
+      );
+    return read(...args);
+  });
   await w.send(id);
+  expect([undone, lost]).toEqual([6, 1]);
+  expect(await w.db.select().from(deliveries)).toMatchObject([{ outcome: "sent" }]);
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
   const after = await told(w);
+  expect(after.activity).toMatchObject({ recipients: 2, delivered: 2, unknown: 0 });
   expect(after.reports).toHaveLength(2);
-  expect(after.activity).toMatchObject({ delivered: 1, unknown: 1, failed: 0, left: 0 });
-  expect(after.owner).toMatch(/1 of 2 sent.*may have arrived/i);
+  const ids = after.reports.map((mail) => /^Message-ID:\s*(.*)$/im.exec(mail)?.[1]);
+  expect(new Set(ids).size).toBe(2);
+});
+
+test("a copy written down while it is prepared again is not sent again", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  w.options.dropAnswer = true;
+  const answer = Pictures.prototype.answer;
+  let readings = 0;
+  vi.spyOn(Pictures.prototype, "answer").mockImplementation(async function (this: Pictures, input) {
+    const part = await answer.call(this, input);
+    // As a server would that this sending was taken over from, once its database answers again.
+    if (++readings === 2)
+      await w.db.update(deliveries).set({ outcome: "sent", finishedAt: w.clock.now() });
+    return part;
+  });
+  await w.send(id);
+  expect(readings).toBe(2);
+  const after = await told(w);
+  expect(after.reports).toHaveLength(1);
+  expect(after).toMatchObject({ owner: "Sent", activity: { delivered: 1, unknown: 0 } });
 });
 
 /** Renames the question after each reading `when` accepts, as an editor's save would. */
