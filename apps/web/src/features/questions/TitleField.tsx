@@ -43,13 +43,15 @@ export interface QuestionTextProps {
  * is on its way the field sends no other. A change that failed keeps what
  * was typed, says why under it, and offers Retry. When someone else saved
  * first, the page asks whose stays, and the change is on its way until the
- * person chooses. `onEnd` is called when an edit ended, whichever way.
+ * person chooses. `onBegin` is called as something is typed, and `onEnd`
+ * when an edit ended, whichever way: between the two the page keeps the
+ * field, whatever it reads.
  */
 function useQuestionText(
   part: QuestionText,
   { question, save, resumed, onDrop }: QuestionTextProps,
   said: string,
-  onEnd?: () => void,
+  { onBegin, onEnd }: { onBegin?: () => void; onEnd?: () => void } = {},
 ) {
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -74,6 +76,7 @@ function useQuestionText(
     onChange: (text: string) => {
       base.begin();
       setValue(text);
+      onBegin?.();
     },
     onSave: (text: string) => {
       const next = text.trim();
@@ -136,14 +139,17 @@ const linesOf = (text: string): number =>
  */
 export function DescriptionField({
   adding,
+  onBegin,
   onEnd,
   ...props
 }: QuestionTextProps & {
   adding: boolean;
+  /** Something was typed: the field is to stay until the edit ends, whatever is saved meanwhile. */
+  onBegin: () => void;
   /** An edit ended: saved, dropped, or left as it was. */
   onEnd: () => void;
 }) {
-  const field = useQuestionText("description", props, t("Saved"), onEnd);
+  const field = useQuestionText("description", props, t("Saved"), { onBegin, onEnd });
   const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!adding) return;

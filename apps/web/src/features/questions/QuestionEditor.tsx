@@ -277,7 +277,8 @@ export function QuestionEditor({
       if (!resumed[part]) keep.remove(keptTextKey(question.id, part));
     }
   }, []);
-  // The description's field shows where there is one; without one, once the person asks to write it.
+  // The description's field shows where there is one; without one, once the person asks to write
+  // it, and for as long as they are editing one that someone else took away meanwhile.
   const [describing, setDescribing] = useState<"asked" | "open" | null>(
     resumed.description ? "open" : null,
   );
@@ -1236,6 +1237,7 @@ export function QuestionEditor({
                     resumed={resumed.description}
                     onDrop={() => keep.remove(keptTextKey(question.id, "description"))}
                     adding={describing === "asked"}
+                    onBegin={() => setDescribing((now) => now ?? "open")}
                     onEnd={() => setDescribing(null)}
                   />
                 ) : question.description ? (
