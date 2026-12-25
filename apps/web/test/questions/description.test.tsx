@@ -1,6 +1,8 @@
+import { questionRoutes } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiKey } from "../../src/api/index.ts";
 import { changedRows } from "../conflict.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { toastSaying } from "../toast.ts";
@@ -40,7 +42,8 @@ function shop(description: string | null) {
 
 const field = () =>
   screen.findByRole<HTMLTextAreaElement>("textbox", { name: "Question description" });
-const shown = () => screen.queryByRole("textbox", { name: "Question description" });
+const shown = () =>
+  screen.queryByRole<HTMLTextAreaElement>("textbox", { name: "Question description" });
 
 async function offered(user: UserEvent, item: string) {
   await user.click(await screen.findByRole("button", { name: "More" }));
@@ -160,6 +163,34 @@ describe("a question's description", () => {
     );
     await waitFor(() => expect(api.questions.get(ID)?.description).toBe("Mine"));
     expect(api.updates.at(-1)).toEqual({ revision: 2, description: "Mine" });
+  });
+
+  it.each([
+    ["took it away", null],
+    ["wrote another", "Theirs"],
+  ])("lives through a reading of the page in which someone else %s", async (_what, theirs) => {
+    const api = shop("Orders placed.");
+    const tab = openQuestion(api, `/question/${ID}`);
+    const user = userEvent.setup();
+    const text = await field();
+    await user.clear(text);
+    await user.keyboard("Unfinished edit");
+    api.saveAsSomeoneElse(ID, { description: theirs, name: "Orders, counted" });
+    await tab.queryClient.refetchQueries({
+      queryKey: apiKey(questionRoutes.get, { params: { id: ID } }),
+    });
+    await screen.findByDisplayValue("Orders, counted");
+    // The same field, still being typed in, on the revision typing began on.
+    expect(shown()).toBe(text);
+    expect(document.activeElement).toBe(text);
+    await user.keyboard(", now finished");
+    expect(text.value).toBe("Unfinished edit, now finished");
+    await user.tab();
+    const choice = await screen.findByRole("dialog", { name: THEIRS_FIRST });
+    expect(api.updates).toEqual([{ revision: 1, description: "Unfinished edit, now finished" }]);
+    expect(api.questions.get(ID)?.description).toBe(theirs);
+    await user.click(within(choice).getByRole("button", { name: "Discard my changes" }));
+    await waitFor(() => expect(shown()?.value).toBe(theirs ?? undefined));
   });
 
   it("shows theirs when the person takes it, and sends nothing more", async () => {
