@@ -367,7 +367,8 @@ describe("groupsThatCanSee", () => {
     const seen = new Set<string>();
     const grants: ContentGrant[] = [];
     const random = mulberry32(7);
-    const next = (n: number) => Math.floor(random() * n);
+    // The remainder of its 32 bits: which grants seed 7 draws, refusals among them, hangs on it.
+    const next = (n: number) => (random() * 2 ** 32) % n;
     while (grants.length < count) {
       const groupId = `g${next(groups)}`;
       const collectionId = `c${next(collections)}`;

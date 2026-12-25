@@ -24,7 +24,7 @@ import { type RunRoom, unboundedRoom } from "../src/room.ts";
 import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
 import { closedPort } from "./support/loopback.ts";
-import { mulberry32 } from "./support/random.ts";
+import { splits } from "./support/random.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
 import { processorMs, until } from "./support/waiting.ts";
@@ -588,14 +588,14 @@ describe("the MySQL packet gate", () => {
     const stream = Buffer.concat([packet(Buffer.from("fields")), packet(Buffer.alloc(5000, 1))]);
     for (let seed = 1; seed < 50; seed++) {
       const { gate, passed } = gated();
-      feed(gate, stream, mulberry32(seed));
+      feed(gate, stream, splits(seed));
       expect(passed().equals(stream)).toBe(true);
     }
   });
 
   it("holds a packet the room has no space for at the server, and passes it once there is", () => {
     for (let seed = 1; seed < 200; seed++) {
-      const next = mulberry32(seed);
+      const next = splits(seed);
       const sizes = Array.from({ length: 12 }, () => Math.floor(next() * 900));
       const input = Buffer.concat(sizes.map((size, n) => packet(Buffer.alloc(size, n), n)));
       const room = new RecordingRoom(300 + Math.floor(next() * 400));

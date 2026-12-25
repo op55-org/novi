@@ -14,3 +14,16 @@ export function mulberry32(seed: number): () => number {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
+
+/**
+ * The generator the row gates' packets are cut by: a linear congruential
+ * one. Where a packet is split decides what a gate is shown at once, so
+ * another generator, with the same seeds, tries other splits.
+ */
+export function splits(seed: number): () => number {
+  let state = seed;
+  return () => {
+    state = (state * 1103515245 + 12345) % 2147483648;
+    return state / 2147483648;
+  };
+}
