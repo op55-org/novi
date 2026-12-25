@@ -495,6 +495,9 @@ describe("public links in Share", () => {
     fireEvent.click(make);
     await waitFor(() => expect(held.count()).toBe(1));
     expect((input as HTMLInputElement).disabled).toBe(true);
+    // All of it waits but the way to stop waiting.
+    expect(input.closest("[inert]")).not.toBeNull();
+    expect(button("Stop").closest("[inert]")).toBeNull();
     held.end();
     const address = await screen.findByDisplayValue(/public#novi_pub_test$/);
     expect((address as HTMLTextAreaElement).value).toBe(

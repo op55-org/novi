@@ -170,6 +170,7 @@ export function NewCollectionDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New collection")}
+      held={create.busy}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -194,7 +195,9 @@ export function NewCollectionDialog({
           error={create.error && !nameError && !parentError ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
-          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button disabled={create.busy} onClick={close}>
+            {t("Cancel")}
+          </Button>
           <Button type="submit" variant="primary" loading={create.busy}>
             {t("Create collection")}
           </Button>
@@ -337,6 +340,7 @@ export function RenameCollectionDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("Rename collection")}
+      held={save.busy}
       conflict={
         theirs
           ? {
@@ -393,7 +397,9 @@ export function RenameCollectionDialog({
           error={save.error && !nameError && !conflict ? withWhoCanChange(save.error) : null}
         />
         <DialogFooter>
-          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button disabled={save.busy} onClick={close}>
+            {t("Cancel")}
+          </Button>
           <Button type="submit" variant="primary" loading={save.busy}>
             {t("Save")}
           </Button>

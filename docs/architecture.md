@@ -6942,7 +6942,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   its close button is unavailable, Cancel, Escape, and a click outside do
   nothing, its body takes no input, so it shows what it sent, and it is
   marked busy; a `ConfirmDialog` whose action is on its way does the
-  same), and the page beneath takes no edits;
+  same). So does every dialog with a button that shows it is working:
+  `test/ui/held-dialogs.test.ts` reads them all from the source and fails
+  for one that does not hold. A way to stop waiting, as publishing a link
+  has, carries `data-while-held` and can be pressed still. The page beneath
+  takes no edits;
   leaving the page first disowns its answer, and a line says what was
   made. A test and the save after it act on what
   the form held when the button was pressed; a change before the save is

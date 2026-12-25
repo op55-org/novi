@@ -492,6 +492,7 @@ function Review({
           <DialogFooter>
             {submit.busy && !stop ? (
               <Button
+                data-while-held=""
                 onClick={() => {
                   submit.end();
                   void client.invalidateQueries({ queryKey: apiKey(routes.list) });

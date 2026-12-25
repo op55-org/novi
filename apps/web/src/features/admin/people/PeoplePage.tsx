@@ -353,7 +353,8 @@ function InviteDialog({
   return (
     <Dialog
       open={open}
-      onOpenChange={(next) => (inviting ? undefined : onOpenChange(next))}
+      onOpenChange={onOpenChange}
+      held={inviting}
       title={
         made?.link
           ? t("Invitation for {name}", { name: made.name })

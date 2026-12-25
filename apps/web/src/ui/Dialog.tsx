@@ -36,7 +36,9 @@ export interface DialogProps {
    * What the dialog sent is on its way and cannot be taken back: its close
    * button is unavailable, Escape and a click outside do nothing, its body
    * takes no input, and it is marked busy for assistive technology. The page
-   * still closes it.
+   * still closes it. Every dialog with a button that shows it is working
+   * passes that here; a way to stop waiting, where there is one, carries
+   * `data-while-held` and can be pressed still.
    */
   held?: boolean;
 }
@@ -52,6 +54,15 @@ function heldContent(held: boolean) {
       if (held) event.preventDefault();
     },
   };
+}
+
+const WHILE_HELD = "[data-while-held]";
+
+/** What of `area` is held: all of it, or all around what is marked to work still. */
+function partsHeld(area: Element): Element[] {
+  if (area.matches(WHILE_HELD)) return [];
+  if (!area.querySelector(WHILE_HELD)) return [area];
+  return [...area.children].flatMap(partsHeld);
 }
 
 /**
@@ -72,22 +83,27 @@ function DialogInput({
   children: ReactNode;
 }) {
   const waiting = useRef<HTMLElement | null>(null);
+  const parts = useRef<Element[]>([]);
   // Given back here and not on cleaning up, after which React puts the focus where it was before.
   useLayoutEffect(() => {
     const element = area.current;
     if (!element) return;
     const dialog = element.closest<HTMLElement>(".ui-dialog");
     const focused = document.activeElement;
-    if (held && focused instanceof HTMLElement && element.contains(focused)) {
+    // Asked again each time its content is drawn: what is drawn while it holds is held too.
+    const now = held ? partsHeld(element) : [];
+    if (focused instanceof HTMLElement && now.some((part) => part.contains(focused))) {
       waiting.current = focused;
       // Before it is inert: the browser would drop the focus, and with it the keyboard's place.
       dialog?.focus({ preventScroll: true });
     }
-    element.toggleAttribute("inert", held);
+    for (const part of parts.current) if (!now.includes(part)) part.removeAttribute("inert");
+    for (const part of now) part.setAttribute("inert", "");
+    parts.current = now;
     if (held) return;
     if (focused === dialog) waiting.current?.focus({ preventScroll: true });
     waiting.current = null;
-  }, [area, held]);
+  }, [area, held, children]);
   return (
     <div className={className} ref={area}>
       {children}

@@ -75,6 +75,47 @@ describe("a held dialog", () => {
     expect(document.activeElement).toBe(name);
   });
 
+  it("holds all around a way to stop waiting, which can be pressed still", () => {
+    const stopped: string[] = [];
+    const shown = (held: boolean, line = "Sending") => (
+      <TooltipProvider>
+        <Dialog open onOpenChange={() => undefined} held={held} title="Make a link">
+          <div>
+            <input aria-label="Name" />
+            <p>{line}</p>
+            <div>
+              {held ? (
+                <button type="button" data-while-held="" onClick={() => stopped.push(line)}>
+                  Stop
+                </button>
+              ) : null}
+              <button type="submit">Make</button>
+            </div>
+          </div>
+        </Dialog>
+      </TooltipProvider>
+    );
+    const inert = (element: HTMLElement) => element.closest("[inert]") !== null;
+    const { rerender } = render(shown(false));
+    rerender(shown(true));
+    const stop = screen.getByRole("button", { name: "Stop" });
+    const parts = () => [
+      inert(screen.getByLabelText("Name")),
+      inert(screen.getByRole("button", { name: "Make", hidden: true })),
+      inert(stop),
+    ];
+    expect(parts()).toEqual([true, true, false]);
+    // Drawn again while the person is on it, it keeps the focus.
+    stop.focus();
+    rerender(shown(true, "Still sending"));
+    expect(parts()).toEqual([true, true, false]);
+    expect(document.activeElement).toBe(stop);
+    fireEvent.click(stop);
+    expect(stopped).toEqual(["Still sending"]);
+    rerender(shown(false));
+    expect(document.querySelector(".ui-dialog [inert]")).toBeNull();
+  });
+
   it("closes as any dialog does once it no longer holds", async () => {
     const user = userEvent.setup();
     const closes: boolean[] = [];

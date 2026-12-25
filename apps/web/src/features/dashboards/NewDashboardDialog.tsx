@@ -97,6 +97,7 @@ export function NewDashboardDialog({
       open={open}
       onOpenChange={(next) => (next ? onOpenChange(true) : close())}
       title={t("New dashboard")}
+      held={create.busy}
     >
       <form className="app-dialog-form" onSubmit={submit} noValidate>
         <Field label={t("Name")} error={nameError} required>
@@ -119,7 +120,9 @@ export function NewDashboardDialog({
         </Field>
         <DialogError error={create.error ? withWhoCanChange(create.error) : null} />
         <DialogFooter>
-          <Button onClick={close}>{t("Cancel")}</Button>
+          <Button disabled={create.busy} onClick={close}>
+            {t("Cancel")}
+          </Button>
           <Button type="submit" variant="primary" loading={create.busy}>
             {t("Create dashboard")}
           </Button>

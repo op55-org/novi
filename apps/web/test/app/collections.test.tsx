@@ -37,7 +37,59 @@ async function newCollection(user: ReturnType<typeof userEvent.setup>, tab: Tab)
   return screen.findByRole("dialog", { name: "New collection" });
 }
 
-describe("a dialog the person walked away from", () => {
+/** Leaves the screen for the trash and comes back, as Back and Forward do whatever dialog is open. */
+async function away(tab: Tab, collectionId: string, name: string) {
+  act(() => {
+    void tab.app.router().navigate({ to: "/trash" });
+  });
+  await tab.page().findByRole("heading", { name: "Trash" });
+  act(() => {
+    void tab.app.router().navigate({ to: "/collection/$id", params: { id: collectionId } });
+  });
+  await tab.page().findByRole("heading", { name });
+}
+
+describe("a dialog that is saving", () => {
+  it("keeps what it sent in view: nothing can be typed in it, and nothing closes it", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const held = (dialog: HTMLElement) => ({
+      busy: dialog.getAttribute("aria-busy"),
+      input: within(dialog).getByRole("textbox", { name: "Name", hidden: true }).closest("[inert]")
+        ? "none"
+        : "taken",
+    });
+
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    const creating = await newCollection(user, tab);
+    await user.type(within(creating).getByRole("textbox", { name: "Name" }), "First");
+    expect(held(creating)).toEqual({ busy: null, input: "taken" });
+    await user.click(within(creating).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    expect(held(creating)).toEqual({ busy: "true", input: "none" });
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBe(creating);
+    made.end();
+    await tab.page().findByRole("heading", { name: "First" });
+
+    const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
+    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+    const renaming = await screen.findByRole("dialog", { name: "Rename collection" });
+    await user.type(within(renaming).getByRole("textbox", { name: "Name" }), " of all");
+    await user.click(within(renaming).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved.count()).toBe(1));
+    expect(held(renaming)).toEqual({ busy: "true", input: "none" });
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "Rename collection" })).toBe(renaming);
+    saved.end();
+    await tab.page().findByRole("heading", { name: "First of all" });
+  });
+});
+
+describe("a dialog whose screen the person left", () => {
   it("does not act on what it asked for, and says in a line what was made", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
@@ -49,7 +101,7 @@ describe("a dialog the person walked away from", () => {
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
     await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
     await waitFor(() => expect(made.count()).toBe(1));
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await away(tab, sales, "Sales");
 
     dialog = await newCollection(user, tab);
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
@@ -71,7 +123,7 @@ describe("a dialog the person walked away from", () => {
     await tab.page().findByRole("heading", { name: "Second" });
   });
 
-  it("does not act either when it was closed while what it changed was read again", async () => {
+  it("does not act either when they left while what it changed was read again", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
     const tab = openTab(api, `/collection/${sales}`);
@@ -83,7 +135,7 @@ describe("a dialog the person walked away from", () => {
     const reads = api.wire.hold("GET", /^\/api\/v1\/collections/);
     await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
     await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
-    await user.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await away(tab, sales, "Sales");
 
     dialog = await newCollection(user, tab);
     await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
