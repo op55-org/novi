@@ -495,7 +495,7 @@ database says the statement has ended.
 | PostgreSQL, Redshift | The protocol's cancel request, on a short connection of its own. |
 | MySQL, MariaDB | `KILL QUERY`, then the process list until the statement has ended, on one connection kept for stopping, besides "Connections at most". Meanwhile what the statement still sends is read and dropped, then its connection is closed: MariaDB 10.6 can stop with signal 11 when a client closes a connection the server is writing a row to. |
 | ClickHouse | `KILL QUERY … SYNC`, on one connection kept for stopping, besides "Connections at most". |
-| Databricks | The API's cancel request, then the statement's state until it has ended, on two connections kept for stopping, besides "Connections at most". The API takes no time limit with a statement: one whose stop is not confirmed keeps its place until the question's own time limit has passed. |
+| Databricks | The API's cancel request, then the statement's state until it has ended, on two connections kept for stopping, besides "Connections at most". One whose ID never reached Novi is looked for in the query history, where the credentials may read it. The API takes no time limit with a statement: one whose stop is not confirmed keeps its place until the question's own time limit has passed. |
 | InfluxDB | Its request is closed. InfluxDB cannot say that the statement ended, and has no time limit of its own: the question keeps its place until its own time limit has passed. |
 | SQLite | Ends the host running that one statement and waits for it to exit. |
 | DuckDB | Interrupts the connection. If the stop is still unconfirmed after two seconds, ends the host and every statement in it. |
@@ -512,7 +512,8 @@ PostgreSQL 14 and later (on Linux, macOS, the BSDs, and illumos) end
 them within a second or two: each run asks its statement to check every
 second that its client is still connected (`client_connection_check_interval`).
 On other engines, and older PostgreSQL, a dead server's statements run to
-their own time limit.
+their own time limit; on Databricks, which takes none with a statement, to
+the warehouse's ([Databricks](#databricks)).
 
 ### Type changes and indexes for links
 
@@ -970,9 +971,11 @@ grants are what holds. As a workspace administrator:
    and no other.
 2. On its **Secrets** tab, generate a secret. Give it a lifetime: one made
    without lasts 14 days in newer accounts, and a year is the most. Under
-   **Scopes**, choose `sql` with **Full access**. "Restricted query" lets a
-   token start a statement; Databricks' list of what it covers does not
-   have the requests that read its state and its result.
+   **Scopes**, choose `sql` with **Full access**, and `query-history` with
+   **Read**, by which Novi stops a statement whose ID was lost on its way
+   (below). "Restricted query" lets a token start a statement; Databricks'
+   list of what it covers does not have the requests that read its state
+   and its result.
 3. On the warehouse's **Permissions**, give the service principal **Can
    use**.
 4. In the SQL editor, grant it what people may read, by its application ID
@@ -1038,11 +1041,7 @@ bound it:
   Databricks advises a cluster for each ten queries at once, so Novi runs
   ten at a time unless the data source's limit says otherwise; more wait
   in the warehouse's queue.
-- Set the warehouse's time limit for a statement (`statement_timeout` in
-  the SQL warehouses API, in seconds; two days unless changed) a little
-  above Novi's own. The Statement Execution API takes none with a
-  statement, so this is what ends one whose stop did not reach
-  Databricks.
+- Set the warehouse's own time limit for a statement (below).
 - Name the catalogs to read.
 
 A stopped serverless warehouse starts in seconds; the others take
@@ -1068,11 +1067,36 @@ written as a tag. A function that reaches outside the warehouse
 (`http_request`, through a connection of Unity Catalog) is not kept from
 running: grant the account no such connection.
 
-**Finding Novi's statements.** Each begins with `/* novi-run-<run id> */`,
-as **Query history** and `system.query.history` show it; those of a sync
-or a connection test begin with `/* novi */`. Cancelling a question sends
-Databricks a cancel request, then asks for the statement's state until it
-has ended ([Stopping queries](#stopping-queries)).
+**The warehouse's time limit.** Set it, a little above the longest a
+question may run in Novi. The Statement Execution API takes no limit with
+a statement, so the warehouse's is what ends one Novi could not stop: a
+Novi server that dies, or loses its network, cannot cancel what it
+started. Unless it is set, it is two days, and the warehouse bills for
+all of them. It is `STATEMENT_TIMEOUT`, in seconds: for every warehouse
+under **Compute → SQL warehouses → Manage → SQL Configuration Parameters**
+in the workspace's admin settings, or for one through the SQL warehouses
+API.
+
+**Finding Novi's statements.** Each begins with a comment, as **Query
+history** and `system.query.history` show it:
+
+| Statement | Begins with |
+| --- | --- |
+| A question's | `/* novi-run-<run id> <16 letters and digits> */`, the run being the one Novi's log names |
+| A sync's, or a connection test's | `/* novi <16 letters and digits> */` |
+
+To stop what a server left running, open **Query history**, filter by the
+warehouse, the service principal, and the status **Running** or
+**Queued**, and cancel those that begin so. Another Novi server on the
+same data source labels its statements the same way.
+
+Cancelling a question sends Databricks a cancel request, then asks for the
+statement's state until it has ended ([Stopping queries](#stopping-queries)).
+Where the answer to the request that started a statement was lost, Novi
+looks for it in the query history by its comment. That takes one more
+scope, `query-history` with **Read** access; without it the statement runs
+on, its question keeps its place until its own time limit has passed, and
+the log says so.
 
 **Checking Novi against a warehouse.** With an access token of an account
 that may create schemas in the catalog (not the one above):

@@ -1634,8 +1634,8 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | What says a result is whole? | An answer names its statement and its state, which may stand after the rows; each part its index, where it begins, its rows, and the part after it | All of it held to the statement and the part asked for, and the parts to the counts of the whole; anything else fails the result |
 | Is a value always one of its column's type? | Values are text | Text that is no number, no date, or neither `true` nor `false` fails the result; it is never read as a value |
 | Does a run hold a connection? | Not where it is started without waiting (`wait_timeout` `0s`) | Asked for its state after longer and longer waits, up to 5 s |
-| How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it has ended; bounded by the run's own limit |
-| What if the answer that names a statement is lost? | It runs until the warehouse's own limit | Its place held until the run's own limit, reported as not confirmed |
+| How is a statement stopped? | A cancel request whose answer says only that it was received | Its state asked for until it is a documented end of this statement; a 404 or an unknown state confirms nothing; bounded by the run's own limit |
+| What if the answer that names a statement is lost? | It runs until the warehouse's own limit; the query history lists it, under a scope of its own | Found there by the label its text begins with and cancelled; where Novi may not read the history, its place held until the run's own limit, reported as not confirmed |
 | What does a read-only credential allow? | A scope exists; its list leaves out reading a state or a result | Grants that only read; the driver's gate reads what follows a `WITH` |
 | What does listing cost? | A filter on catalog and schema is used, a `LIMIT` is not | Schemas first, then their tables, columns, and keys by equality on both |
 | Are keys enforced? | Never | `declaredPrimaryKey`, foreign keys `enforced: false` |

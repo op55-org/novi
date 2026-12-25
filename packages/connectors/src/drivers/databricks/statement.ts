@@ -1,10 +1,11 @@
+import { randomBytes } from "node:crypto";
 import type http from "node:http";
 import type { Readable } from "node:stream";
 import { NoviError, type ParamKind } from "@novi/core";
 import { JsonRows } from "../../json-rows.ts";
 import type { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
-import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
+import { CONFIRMED, unconfirmed } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import {
   endedEarly,
@@ -16,7 +17,14 @@ import {
   unreadable,
 } from "./errors.ts";
 import { databricksType, paramType } from "./types.ts";
-import { broken, brokeOff, pause, record, StorageRefused, type Workspace } from "./workspace.ts";
+import {
+  type ApiRequest,
+  brokeOff,
+  pause,
+  record,
+  StorageRefused,
+  type Workspace,
+} from "./workspace.ts";
 
 /**
  * One statement through the SQL Statement Execution API ("Statement
@@ -27,10 +35,12 @@ import { broken, brokeOff, pause, record, StorageRefused, type Workspace } from 
  *
  * A statement is started with `wait_timeout` `0s`, so its id is known at
  * once and it can be stopped from then on, and no connection is held while
- * it runs.
+ * it runs. One whose id never arrived is looked for by its label in the
+ * history of queries ("Query History", `/api/2.0/sql/history/queries`).
  */
 
 const STATEMENTS = "/api/2.0/sql/statements";
+const HISTORY = "/api/2.0/sql/history/queries";
 
 /** How a result is handed over. */
 export type Disposition = "INLINE" | "EXTERNAL_LINKS";
@@ -54,8 +64,17 @@ const LINK_MARGIN_MS = 30_000;
 /** How long storage that is too busy is given before it is asked again. */
 const BUSY_STORAGE_MS = 1000;
 
+/**
+ * How much of the history is looked through for one statement: the pages,
+ * the newest queries first, from a little before it was sent, since the
+ * service's clock may be behind.
+ */
+const HISTORY_PAGES = 5;
+const HISTORY_PAGE = 100;
+const CLOCK_MARGIN_MS = 5 * 60_000;
+
 const LOST =
-  "Databricks did not answer the request that started this query, so Novi does not know its ID and could not stop it. The warehouse's own time limit for a statement ends it.";
+  "Databricks did not say whether it started this query, so Novi does not know its ID and could not stop it. The query may run at the warehouse until the warehouse's own time limit for a statement: its query history says.";
 const NOT_STOPPED =
   "Databricks did not confirm that this query stopped before its time limit. The query may still run at the warehouse: its query history says.";
 
@@ -64,6 +83,8 @@ const START_TRIES = 5;
 
 /** What a statement is started with. */
 export interface StatementRequest {
+  /** What the query history finds it by: letters, digits, and dashes, for a person to look for. */
+  label: string;
   text: string;
   warehouse: string;
   params: readonly SqlParam[];
@@ -187,6 +208,16 @@ function readLinks(value: unknown): Link[] {
   });
 }
 
+/** What the service calls a statement. */
+function readId(value: unknown): string {
+  const id = text(value);
+  if (id === null || !/^[\w-]{1,128}$/.test(id)) throw unreadable();
+  return id;
+}
+
+/** What nobody will answer any longer; whoever waits for it has a time of its own to wait until. */
+const never = (): Promise<never> => new Promise(() => undefined);
+
 /** Whether a statement in this state has ended, as the reference has it. */
 const terminal = (state: State): boolean => state !== "PENDING" && state !== "RUNNING";
 
@@ -228,15 +259,27 @@ export class ServiceStatement {
   #starting: Promise<unknown> = Promise.resolve();
   /** Whether it may be running: sent, and not refused. */
   #sent = false;
+  /** When it was first sent (epoch milliseconds). */
+  #sentAt = 0;
   /** Whether the service said it ended. */
   #ended = false;
   #id: string | null = null;
+  /** Whether it is to be stopped, after which it is not sent. */
+  #stopping = false;
+  /** Ends the requests that start and stop it, once nobody waits for its end any longer. */
+  readonly #control = new AbortController();
+  /**
+   * The comment its text begins with: its label, and what makes it the only
+   * statement that begins so, since a run may be started more than once.
+   */
+  readonly #lead: string;
 
   /** `room`: the run's, where the rows are read for one. */
   constructor(workspace: Workspace, request: StatementRequest, room?: RunRoom) {
     this.#workspace = workspace;
     this.#request = request;
     this.#room = room;
+    this.#lead = `/* ${request.label} ${randomBytes(8).toString("hex")} */`;
   }
 
   /** What the service calls it; null until it was started. */
@@ -262,7 +305,8 @@ export class ServiceStatement {
   async #start(signal: AbortSignal): Promise<void> {
     const { text: statement, warehouse, params, kinds, disposition, rows } = this.#request;
     const body = {
-      statement,
+      // On a line of its own, so that the lines an error names are the query's, one further down.
+      statement: `${this.#lead}\n${statement}`,
       warehouse_id: warehouse,
       disposition,
       format: "JSON_ARRAY",
@@ -271,28 +315,33 @@ export class ServiceStatement {
       ...(disposition === "INLINE" ? { byte_limit: INLINE_BYTES } : {}),
       ...(params.length === 0 ? {} : { parameters: parameters(params, kinds) }),
     };
+    let taken = false;
+    const request: ApiRequest = {
+      method: "POST",
+      path: STATEMENTS,
+      body,
+      taken: (maybe) => {
+        taken = maybe;
+      },
+    };
     for (let attempt = 0; ; attempt++) {
       // What fails before the statement is sent leaves nothing running.
       await this.#workspace.ready();
-      if (signal.aborted) throw new NoviError("query-cancelled", "The query was cancelled.");
+      if (signal.aborted || this.#stopping) {
+        throw new NoviError("query-cancelled", "The query was cancelled.");
+      }
       this.#sent = true;
+      this.#sentAt ||= Date.now();
       try {
         // Without waiting, the answer is its id and that it waits its turn: small, and without rows.
-        const answer = record(
-          await this.#workspace.whole({ method: "POST", path: STATEMENTS, body }),
-        );
-        const id = text(answer.statement_id);
-        if (id === null || !/^[\w-]{1,128}$/.test(id)) throw unreadable();
-        this.#id = id;
+        const answer = record(await this.#workspace.whole(request, this.#control.signal));
+        this.#id = readId(answer.statement_id);
         this.#ended = terminal(readState(answer));
         return;
       } catch (error) {
+        // Refused, or never sent: nothing runs. Without an answer that names it, it may.
+        this.#sent = this.#id !== null || taken;
         const refusal = error instanceof RefusedRequest ? error : null;
-        // Refused, or never reached: nothing runs. A connection that broke after the statement was
-        // sent, or a server in between that failed, does not say.
-        this.#sent =
-          this.#id !== null ||
-          (refusal === null ? broken(error) : refusal.status >= 500 && refusal.status !== 503);
         if (refusal?.status !== 429 || attempt === START_TRIES) throw error;
         await pause(refusal.waitMs ?? 1000 * 2 ** attempt, signal);
       }
@@ -370,57 +419,117 @@ export class ServiceStatement {
 
   /**
    * Stops it, and settles once the service said it ended, or at `until`
-   * (epoch milliseconds) where it did not. One whose start is still on its
-   * way is stopped once it is answered.
+   * (epoch milliseconds) where it did not, with every request for it
+   * closed. One whose start is still on its way is stopped once it is
+   * answered; it is not sent any more where it was not yet.
    */
   async stop(until: number): Promise<StopOutcome> {
-    const settled = new AbortController();
-    const late = pause(Math.max(0, until - Date.now()), settled.signal).then(() =>
-      unconfirmed(this.#id === null ? LOST : NOT_STOPPED),
-    );
-    // Its wait is given up once the statement has stopped.
-    late.catch(() => undefined);
+    this.#stopping = true;
+    let timer: NodeJS.Timeout | undefined;
+    const late = new Promise<StopOutcome>((resolve) => {
+      timer = setTimeout(
+        () => {
+          resolve(unconfirmed(this.#id === null ? LOST : NOT_STOPPED));
+          this.#control.abort();
+        },
+        Math.max(0, until - Date.now()),
+      );
+      timer.unref();
+    });
+    // What it was asking as its time ran out fails then, and says nothing.
+    const halted = this.#halt().catch(() => late);
     try {
-      return await Promise.race([this.#halt(until), late]);
+      return await Promise.race([halted, late]);
     } finally {
-      settled.abort();
+      clearTimeout(timer);
     }
   }
 
-  async #halt(until: number): Promise<StopOutcome> {
+  /**
+   * Asks for its end until the service says it has, in a state the
+   * reference has, of this statement. Any other answer says nothing: a
+   * request to cancel is only received, a statement that is not there (404)
+   * may be one the service has not recorded yet, and a state nobody
+   * documented may be one it still runs in. Never settles where it cannot
+   * be asked any longer.
+   */
+  async #halt(): Promise<StopOutcome> {
+    if (this.ended) return CONFIRMED;
     await this.#starting;
     if (this.ended) return CONFIRMED;
-    if (this.#id === null) return waitedOut(until, unconfirmed(LOST));
+    const { signal } = this.#control;
+    this.#id ??= await this.#found(signal);
     let asked = false;
-    for (let attempt = 0; ; attempt++) {
+    for (let attempt = 0; !this.#workspace.closed; attempt++) {
       try {
         if (!asked) {
-          const answer = await this.#workspace.patiently(
-            { method: "POST", path: `${this.#path()}/cancel`, body: {}, lane: "control" },
-            undefined,
-            true,
-          );
-          answer.resume();
+          const path = `${this.#path()}/cancel`;
+          await this.#workspace.tell({ method: "POST", path, body: {}, lane: "control" }, signal);
           asked = true;
         }
-        // An answer to the request says it was received; the statement's state says it stopped.
-        const response = await this.#workspace.patiently({
-          method: "GET",
-          path: this.#path(),
-          lane: "control",
-        });
+        const response = await this.#workspace.patiently(
+          { method: "GET", path: this.#path(), lane: "control", bounded: true },
+          signal,
+        );
         this.#ended = terminal(await this.#stateIn(response));
-      } catch (error) {
-        // Nothing more can be asked: the connection was closed.
-        if (error instanceof NoviError) return waitedOut(until, unconfirmed(NOT_STOPPED));
-        // The service no longer has it.
-        if (error instanceof RefusedRequest && error.status === 404) this.#ended = true;
+        if (this.#ended) return CONFIRMED;
+      } catch {
+        // No answer about this statement: it is asked for again.
       }
-      if (this.#ended) return CONFIRMED;
-      if (Date.now() >= until) return unconfirmed(NOT_STOPPED);
-      const wait = Math.min(LONGEST_STOP_POLL_MS, FIRST_POLL_MS * 2 ** attempt);
-      await pause(wait);
+      await pause(Math.min(LONGEST_STOP_POLL_MS, FIRST_POLL_MS * 2 ** attempt), signal);
     }
+    return never();
+  }
+
+  /**
+   * The id of a statement that was sent and whose answer did not name it,
+   * by its label in the history of queries, which may list it a moment
+   * later. Never settles where the history does not have it, or where Novi
+   * may not read it: that takes a scope of its own.
+   */
+  async #found(signal: AbortSignal): Promise<string> {
+    for (let attempt = 0; !this.#workspace.closed; attempt++) {
+      try {
+        const id = await this.#listed(signal);
+        if (id !== null) return id;
+      } catch (error) {
+        if (error instanceof RefusedRequest && error.status < 500 && error.status !== 429) break;
+      }
+      await pause(pollWait(attempt), signal);
+    }
+    return never();
+  }
+
+  /** Its id where the newest queries of its warehouse have it; null where they do not. */
+  async #listed(signal: AbortSignal): Promise<string | null> {
+    const from = this.#sentAt - CLOCK_MARGIN_MS;
+    const query = new URLSearchParams({
+      "filter_by.warehouse_ids": this.#request.warehouse,
+      "filter_by.query_start_time_range.start_time_ms": String(from),
+      max_results: String(HISTORY_PAGE),
+    });
+    for (let page = 0; page < HISTORY_PAGES; page++) {
+      const answer = record(
+        await this.#workspace.json(
+          {
+            method: "GET",
+            path: `${HISTORY}?${query}`,
+            lane: "control",
+            scope: "query-history:read",
+          },
+          signal,
+        ),
+      );
+      for (const each of list(answer.res)) {
+        const { query_id: id, query_text: sent } = record(each);
+        // At its very beginning: a query that only speaks of it is somebody else's.
+        if (text(sent)?.trimStart().startsWith(this.#lead)) return readId(id);
+      }
+      const next = text(answer.next_page_token);
+      if (answer.has_next_page !== true || next === null || next === "") return null;
+      query.set("page_token", next);
+    }
+    return null;
   }
 
   /** The state an answer gives it, which may come after the rows of its result. */

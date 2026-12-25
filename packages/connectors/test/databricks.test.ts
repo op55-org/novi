@@ -31,6 +31,7 @@ import {
   CLIENT_ID,
   CLIENT_SECRET,
   DatabricksStandin,
+  type Interference,
   type Outcome,
   type SentStatement,
   TOKEN,
@@ -330,7 +331,8 @@ describe("a Databricks statement", () => {
     );
     await collect(handle, LIMITS);
     const [sent] = standin.statements as [SentStatement];
-    expect(sent.text.split("\n")[0]).toBe(`/* novi-run-${id} */`);
+    // Found in the query history by the run, and no other statement begins the same.
+    expect(sent.text.split("\n")[0]).toMatch(new RegExp(`^/\\* novi-run-${id} [0-9a-f]{16} \\*/$`));
     expect(sent).toMatchObject({
       disposition: "EXTERNAL_LINKS",
       rowLimit: 2001,
@@ -863,7 +865,6 @@ describe("stopping a Databricks statement", () => {
   async function stopped(
     connection: Connection,
     when: () => boolean,
-    extra: Partial<RunOptions> = {},
   ): Promise<{ error: NoviError; ms: number; stops: Promise<StopOutcome>[] }> {
     const controller = new AbortController();
     const stops: Promise<StopOutcome>[] = [];
@@ -875,7 +876,6 @@ describe("stopping a Databricks statement", () => {
           lingering: (stop) => {
             stops.push(stop);
           },
-          ...extra,
         }),
       ),
     );
@@ -947,41 +947,153 @@ describe("stopping a Databricks statement", () => {
     }
   });
 
-  it("is reported as not confirmed where the service does not stop it, or its start was lost", async () => {
-    const connection = await connect();
-    standin.answer = () => ({ before: ["RUNNING"], forever: true });
-    standin.cancels = false;
-    const ignored = await stopped(connection, () => standin.count("GET ") > 0, { timeoutMs: 500 });
-    expect(await Promise.all(ignored.stops)).toEqual([
-      { confirmed: false, reason: expect.stringMatching(/did not confirm/) },
-    ]);
-    // Asked to stop once, and its state asked for again and again.
-    expect(standin.count("/cancel")).toBe(1);
-
-    standin.interfere = ({ path }) =>
-      path.endsWith("/statements") ? { hangUp: "after" } : undefined;
+  /** Runs a statement that fails or runs out of time, and how its stops ended. */
+  async function lingering(connection: Connection, timeoutMs = 300) {
     const stops: Promise<StopOutcome>[] = [];
-    const from = Date.now();
-    const lost = await failure(
+    const error = await failure(
       connection.run(
         sql("SELECT 1"),
         options({
-          timeoutMs: 500,
+          timeoutMs,
           lingering: (stop) => {
             stops.push(stop);
           },
         }),
       ),
     );
-    expect(lost.code).toBe("datasource-unavailable");
-    expect(await Promise.all(stops)).toEqual([
+    return { error, outcomes: await Promise.all(stops) };
+  }
+
+  it("is not confirmed by an answer that does not say this statement ended", async () => {
+    const connection = await connect();
+    const unconfirmed = [{ confirmed: false, reason: expect.stringMatching(/did not confirm/) }];
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    standin.cancels = false;
+    // Received, and ignored: asked for once, and its state again and again.
+    expect((await lingering(connection)).outcomes).toEqual(unconfirmed);
+    expect(standin.count("/cancel")).toBe(1);
+    const id = () => standin.statements.at(-1)?.id ?? "";
+    const answers: [string, () => Interference][] = [
+      ["no such statement", () => ({ status: 404, body: { error_code: "NOT_FOUND" } })],
+      ["a state there is not", () => state(id(), "OTHER")],
+      ["no state", () => ({ instead: JSON.stringify({ statement_id: id(), status: {} }) })],
+      ["another statement's end", () => state("01ef9999", "CANCELED")],
+      ["nobody's end", () => ({ instead: '{"status":{"state":"CANCELED"}}' })],
+      ["no JSON", () => ({ instead: "<html></html>" })],
+      ["an answer that does not end", () => ({ hold: "body" })],
+    ];
+    for (const [name, answer] of answers) {
+      standin.interfere = ({ method, path }) =>
+        standin.count(`${id()}/cancel`) > 0 && method === "GET" && path.endsWith(id())
+          ? answer()
+          : undefined;
+      expect((await lingering(connection)).outcomes, name).toEqual(unconfirmed);
+      // Nothing is held for it any longer.
+      await until(() => standin.open === 0);
+    }
+    // Once it says so, it is.
+    let asked = 0;
+    standin.cancels = true;
+    standin.interfere = ({ method, path }) =>
+      standin.cancelled(id()) && method === "GET" && path.endsWith(id()) && ++asked < 3
+        ? { status: 404 }
+        : undefined;
+    expect((await lingering(connection, 1000)).outcomes).toEqual([{ confirmed: true }]);
+    expect(asked).toBe(3);
+
+    function state(statement: string, is: string): Interference {
+      return { instead: JSON.stringify({ statement_id: statement, status: { state: is } }) };
+    }
+  }, 60_000);
+
+  /** Ways a statement is taken in without its id coming back. */
+  const losses: [string, Interference][] = [
+    ["a connection that broke", { hangUp: "after" }],
+    ["an answer cut short", { cutAt: 10 }],
+    ["an answer that is no JSON", { instead: "<html></html>" }],
+    ["an answer that names no statement", { instead: '{"status":{"state":"PENDING"}}' }],
+  ];
+
+  it.each(losses)("finds one lost to %s by its label", async (_, lost) => {
+    standin.readsHistory = true;
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    for (const credentials of [{}, PRINCIPAL]) {
+      const connection = await connect(credentials);
+      standin.statements.length = 0;
+      standin.interfere = ({ path }) => (path.endsWith("/statements") ? lost : undefined);
+      // Newer queries that fill the first page, and one that only speaks of the label.
+      standin.others = () =>
+        Array.from({ length: 150 }, (_, index) => ({
+          id: `other-${index}`,
+          text: `SELECT '${standin.statements[0]?.text}'`,
+        }));
+      const { error, outcomes } = await lingering(connection, 5000);
+      expect(error.code).toMatch(/^(?:datasource-unavailable|query-failed)$/);
+      expect(outcomes).toEqual([{ confirmed: true }]);
+      expect(standin.statements).toHaveLength(1);
+      expect(standin.cancelled(standin.statements[0]?.id ?? "")).toBe(true);
+      expect(standin.count("other-")).toBe(0);
+    }
+  });
+
+  it("of one that is lost is not confirmed where the history does not say, or may not be read", async () => {
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    const lost = [{ confirmed: false, reason: expect.stringMatching(/does not know its ID/) }];
+    for (const credentials of [{}, PRINCIPAL]) {
+      const connection = await connect(credentials);
+      standin.interfere = ({ path }) =>
+        path.endsWith("/statements") ? { hangUp: "after" } : undefined;
+      standin.readsHistory = false;
+      const from = Date.now();
+      expect((await lingering(connection)).outcomes).toEqual(lost);
+      // It may be running, so it is counted until the run's own time would have passed.
+      expect(Date.now() - from).toBeGreaterThan(300);
+      // It has the scope, and the statement never arrived.
+      standin.readsHistory = true;
+      standin.interfere = ({ path }) =>
+        path.endsWith("/statements") ? { hangUp: "before" } : undefined;
+      expect((await lingering(connection)).outcomes).toEqual(lost);
+    }
+    // Asked for once where Novi may not, and again and again where it may.
+    expect(standin.count("/history/queries")).toBeGreaterThan(3);
+  }, 30_000);
+
+  it("is not sent for one that was refused, and is for one a server in between lost", async () => {
+    const connection = await connect();
+    for (const status of [400, 401, 403, 404, 503]) {
+      standin.interfere = () => ({ status });
+      expect((await lingering(connection)).outcomes, String(status)).toEqual([]);
+    }
+    standin.interfere = ({ method }) => (method === "POST" ? { status: 502 } : undefined);
+    expect((await lingering(connection)).outcomes).toEqual([
       { confirmed: false, reason: expect.stringMatching(/does not know its ID/) },
     ]);
-    // It may be running, so it is counted until the run's own time would have passed.
-    expect(Date.now() - from).toBeGreaterThan(500);
-    expect(standin.statements.filter(({ text }) => text.includes("novi-run"))).toHaveLength(2);
-    // Each of the two is waited for as long as its limit and the margin an engine is given.
-  }, 20_000);
+    // A certificate that is not trusted, and nobody there: nothing was sent.
+    for (const extra of [{ caCertificate: "" }, { host: `${WORKSPACE}:1` }]) {
+      expect((await lingering(await connect(extra))).outcomes).toEqual([]);
+    }
+  });
+
+  it("holds no connection past its time, whichever answer does not end", async () => {
+    standin.answer = () => ({ before: ["RUNNING"], forever: true });
+    const connection = await connect();
+    for (const ending of ["/statements", "/cancel"]) {
+      standin.interfere = ({ path }) => (path.endsWith(ending) ? { hold: "body" } : undefined);
+      const { error, outcomes } = await lingering(connection);
+      expect(error.code, ending).toBe("query-timeout");
+      expect(outcomes, ending).toMatchObject([{ confirmed: false }]);
+      await until(() => standin.open === 0);
+    }
+    // A refusal whose text never ends is a refusal all the same.
+    standin.interfere = () => ({ status: 403, body: "Forbidden", hold: "body" });
+    const { error, outcomes } = await lingering(connection, 20_000);
+    expect(error).toMatchObject({
+      code: "datasource-unavailable",
+      message: expect.stringMatching(/may not use this SQL warehouse/),
+    });
+    expect(outcomes).toEqual([]);
+    await until(() => standin.open === 0);
+  }, 30_000);
 
   it("ends the reading of a result, whose statement has ended by itself", async () => {
     const connection = await connect();

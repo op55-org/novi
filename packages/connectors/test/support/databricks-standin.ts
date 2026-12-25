@@ -3,10 +3,11 @@ import https from "node:https";
 import { type TestCertificate, testCertificate } from "./certificates.ts";
 
 /**
- * Databricks' SQL Statement Execution API and its sign-in, stood in for
- * over HTTPS on this machine, with the cloud storage it gives links to on
- * a port of its own: written from the API's reference
- * (docs.databricks.com, "Statement Execution API"), and as strict as it. A
+ * Databricks' SQL Statement Execution API, its history of queries, and its
+ * sign-in, stood in for over HTTPS on this machine, with the cloud storage
+ * it gives links to on a port of its own: written from the API's reference
+ * (docs.databricks.com, "Statement Execution API", "Query History"), and as
+ * strict as it. A
  * request the reference does not allow is refused, and kept in `broken`,
  * which a test holds to be empty. What a statement answers is the test's to
  * say (`answer`); when it answers late, fails, or breaks off, too
@@ -60,7 +61,7 @@ export interface Seen {
 
 /** What a test does to a request instead of what the service would. */
 export interface Interference {
-  /** Answers this, with `headers` and `body`; a string body is sent as it is. */
+  /** Answers this without doing anything, with `headers` and `body`; a string body is sent as it is. */
   status?: number;
   headers?: Record<string, string>;
   body?: string | object;
@@ -72,12 +73,14 @@ export interface Interference {
   cutAt?: number;
   /** Sends this instead of the body it would. */
   instead?: string;
-  /** Takes the request in, begins the answer's body, and never ends it. */
+  /** Begins the answer's body, and never ends it. */
   hold?: "body";
 }
 
 interface Held {
   sent: SentStatement;
+  /** When it was taken in, in epoch milliseconds. */
+  at: number;
   outcome: Outcome;
   asked: number;
   cancelled: boolean;
@@ -150,6 +153,10 @@ export class DatabricksStandin {
   rewrite: ((body: string) => string) | undefined;
   /** Whether a request to cancel stops a statement; one that is ignored is answered all the same. */
   cancels = true;
+  /** Whether the credentials have the scope that reads the history of queries. */
+  readsHistory = false;
+  /** What the history lists before the statements taken in: the newest queries, of other people. */
+  others: () => { id: string; text: string }[] = () => [];
 
   /** Requests the reference does not allow. */
   readonly broken: string[] = [];
@@ -165,8 +172,8 @@ export class DatabricksStandin {
 
   readonly #held = new Map<string, Held>();
   readonly #links = new Map<string, { id: string; part: number; until: number }>();
-  /** The tokens of the service principal taken now, and when each expires. */
-  readonly #tokens = new Map<string, number>();
+  /** The tokens of the service principal taken now: when each expires, and its scope. */
+  readonly #tokens = new Map<string, { until: number; scope: string }>();
   readonly #counts = new Map<string, number>();
   #minted = 0;
   #workspace: https.Server | undefined;
@@ -205,6 +212,8 @@ export class DatabricksStandin {
     this.rewrite = undefined;
     this.stateLast = false;
     this.cancels = true;
+    this.readsHistory = false;
+    this.others = () => [];
     this.tokenSeconds = 3600;
     this.linkMs = 15 * 60_000;
     for (const list of [this.broken, this.requests, this.statements, this.issued]) list.length = 0;
@@ -260,23 +269,24 @@ export class DatabricksStandin {
     const pieces: Buffer[] = [];
     for await (const piece of request as AsyncIterable<Buffer>) pieces.push(piece);
     const found = this.interfere({ server, method, path, earlier }) ?? {};
-    if (found.status !== undefined) {
-      const text = typeof found.body === "object" ? JSON.stringify(found.body) : found.body;
-      response.writeHead(found.status, found.headers).end(text ?? "");
-      return;
-    }
     if (found.hangUp === "before") {
       request.socket.destroy();
       return;
     }
-    const reply = handle(request, Buffer.concat(pieces).toString("utf8"));
+    const reply =
+      found.status === undefined
+        ? handle(request, Buffer.concat(pieces).toString("utf8"))
+        : {
+            status: found.status,
+            body: typeof found.body === "object" ? JSON.stringify(found.body) : (found.body ?? ""),
+          };
     if (found.hangUp === "after") {
       request.socket.destroy();
       return;
     }
     if (found.late !== undefined) await new Promise((resolve) => setTimeout(resolve, found.late));
     const body = found.instead ?? this.rewrite?.(reply.body) ?? reply.body;
-    const headers = { "Content-Type": "application/json" };
+    const headers = { "Content-Type": "application/json", ...found.headers };
     if (found.hold === "body") {
       response.writeHead(reply.status, headers);
       response.write(body.slice(0, 1));
@@ -307,8 +317,22 @@ export class DatabricksStandin {
     if (request.headers.host !== `${WORKSPACE}:${this.port}`) return wrong("Another host.");
     const token = /^Bearer (\S+)$/.exec(request.headers.authorization ?? "")?.[1];
     if (token === undefined) return wrong("No token.", 401);
-    if (token !== TOKEN && (this.#tokens.get(token) ?? 0) < Date.now()) {
+    const given = this.#tokens.get(token);
+    if (token !== TOKEN && (given === undefined || given.until < Date.now())) {
       return this.#refuse({ status: 401, code: "UNAUTHENTICATED", message: "Invalid token." });
+    }
+    const history = url.pathname === "/api/2.0/sql/history/queries";
+    const may =
+      given === undefined
+        ? !history || this.readsHistory
+        : given.scope === (history ? "query-history:read" : "sql");
+    if (!may) {
+      const scope = history ? "query-history" : "sql";
+      const message = `Provided token does not have required scopes: ${scope}`;
+      return this.#refuse({ status: 403, code: "PERMISSION_DENIED", message });
+    }
+    if (history) {
+      return request.method === "GET" ? this.#history(url) : wrong("Not a method.", 405);
     }
     const path = /^\/api\/2\.0\/sql\/statements(?:\/([\w-]+)(\/cancel|\/result\/chunks\/(\d+))?)?$/;
     const found = path.exec(url.pathname);
@@ -354,16 +378,19 @@ export class DatabricksStandin {
     if (form.get("grant_type") !== "client_credentials") {
       return refuse(400, "unsupported_grant_type", "Not a grant.");
     }
-    if (form.get("scope") !== "sql") return refuse(400, "invalid_scope", "Not a scope.");
+    const scope = form.get("scope") ?? "";
+    if (scope !== "sql" && !(scope === "query-history:read" && this.readsHistory)) {
+      return refuse(400, "invalid_scope", "Not a scope.");
+    }
     this.#minted += 1;
     const token = `eyJ-token-${this.#minted}-of-the-principal`;
     this.issued.push(token);
-    this.#tokens.set(token, Date.now() + this.tokenSeconds * 1000);
+    this.#tokens.set(token, { until: Date.now() + this.tokenSeconds * 1000, scope });
     return {
       status: 200,
       body: JSON.stringify({
         access_token: token,
-        scope: "sql",
+        scope,
         token_type: "Bearer",
         expires_in: this.tokenSeconds,
       }),
@@ -426,6 +453,7 @@ export class DatabricksStandin {
     const large = disposition === "INLINE" && sizeOf(rows) > MOST_INLINE;
     this.#held.set(id, {
       sent: taken,
+      at: Date.now(),
       outcome: large
         ? { fails: { code: "BAD_REQUEST", message: "Inline byte limit exceeded." } }
         : outcome,
@@ -438,6 +466,51 @@ export class DatabricksStandin {
     return {
       status: 200,
       body: JSON.stringify({ statement_id: id, status: { state: "PENDING" } }),
+    };
+  }
+
+  /** The newest queries of a warehouse, a page at a time: `GET /api/2.0/sql/history/queries`. */
+  #history(url: URL): Reply {
+    const wrong = (message: string) =>
+      this.#refuse({ status: 400, code: "INVALID_PARAMETER_VALUE", message }, true);
+    const asked = new Map(url.searchParams);
+    const known = [
+      "filter_by.warehouse_ids",
+      "filter_by.query_start_time_range.start_time_ms",
+      "max_results",
+      "page_token",
+    ];
+    const other = [...asked.keys()].find((name) => !known.includes(name));
+    if (other !== undefined) return wrong(`Unknown parameter: ${other}`);
+    const number = (name: string, missing: number) => Number(asked.get(name) ?? missing);
+    const from = number("filter_by.query_start_time_range.start_time_ms", 0);
+    const most = number("max_results", 100);
+    if (!Number.isSafeInteger(from)) return wrong("start_time_ms");
+    if (!Number.isSafeInteger(most) || most < 1 || most > 1000) return wrong("max_results");
+    const start = number("page_token", 0);
+    const of = asked.get("filter_by.warehouse_ids") ?? WAREHOUSE;
+    const all = [
+      ...this.others().map((other) => ({ ...other, state: "SUCCEEDED" })),
+      ...[...this.#held.values()]
+        .filter(({ at }) => at >= from)
+        .map((held) => ({ id: held.sent.id, text: held.sent.text, state: this.#stateOf(held) }))
+        .reverse(),
+    ].filter(() => of === WAREHOUSE);
+    const statuses: Record<string, string> = { PENDING: "QUEUED", SUCCEEDED: "FINISHED" };
+    const more = start + most < all.length;
+    return {
+      status: 200,
+      body: JSON.stringify({
+        res: all.slice(start, start + most).map(({ id, text, state }) => ({
+          query_id: id,
+          status: statuses[state] ?? state,
+          query_text: text,
+          warehouse_id: WAREHOUSE,
+          is_final: state !== "PENDING" && state !== "RUNNING",
+        })),
+        ...(more ? { next_page_token: String(start + most) } : {}),
+        has_next_page: more,
+      }),
     };
   }
 

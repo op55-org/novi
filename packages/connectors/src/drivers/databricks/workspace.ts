@@ -1,6 +1,8 @@
 import type http from "node:http";
 import https from "node:https";
+import type { Socket } from "node:net";
 import type { Readable } from "node:stream";
+import type { TLSSocket } from "node:tls";
 import { NoviError } from "@novi/core";
 import { trustedBeside } from "../../authorities.ts";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
@@ -43,8 +45,14 @@ export interface WorkspaceSettings {
 
 /** A pooled connection unused this long is closed, before a load balancer's own idle limit. */
 const IDLE_SOCKET_MS = 10_000;
-/** How long an answer may take to begin. The API says reading a statement's state may take five seconds. */
+/**
+ * How long an answer may take: to begin, where it holds the rows of a run,
+ * which has its own time limit, and to its last byte otherwise. The API
+ * says reading a statement's state may take five seconds.
+ */
 const ANSWER_MS = 60_000;
+/** How long the text of a refusal may take to arrive, once its headers have. */
+const REFUSAL_MS = 5000;
 /** How long the whole answer to a sign-in may take: whoever waits for the token waits for it. */
 const SIGN_IN_MS = 90_000;
 /** Connections for stopping statements, apart from those reading results. */
@@ -63,8 +71,13 @@ const RENEW_BEFORE_MS = 5 * 60_000;
 const TOKEN_MARGIN_MS = 10 * 60_000;
 /** How long a token is taken to live that does not say. */
 const TOKEN_LIFE_MS = 60 * 60_000;
-/** The scope a service principal's token is asked for: running statements and reading their results. */
-const SCOPE = "sql";
+/**
+ * What a token lets Novi do ("API scopes"): run statements and read their
+ * results, or read the history of queries. A service principal's token is
+ * asked for with the one scope a request needs, since a secret that may do
+ * less gives none with a scope it does not have.
+ */
+type Scope = "sql" | "query-history:read";
 /** How often a request the service is too busy for is sent, and the longest wait it is given in between. */
 const TRIES = 6;
 const LONGEST_WAIT_MS = 60_000;
@@ -76,6 +89,15 @@ export interface ApiRequest {
   body?: unknown;
   /** Which connections it uses: those that read results, or those kept for stopping statements. */
   lane?: "results" | "control";
+  /** What its token must allow; `sql` when absent. */
+  scope?: Scope;
+  /** Whether its answer must have arrived whole within `ANSWER_MS`, not its headers alone. */
+  bounded?: boolean;
+  /**
+   * Told whether the service may have done what it asks: true once it goes
+   * out on a connection that is up, and false again where it was refused.
+   */
+  taken?: (maybe: boolean) => void;
 }
 
 /** The error a request ends with when its signal stops it. */
@@ -109,7 +131,11 @@ const BROKEN = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "ERR_STREAM_PREMATUR
  * Whether a connection broke under a request or its answer: what was asked
  * may have been done, and may be asked again where it changes nothing.
  */
-export const broken = (error: unknown): boolean => BROKEN.has(String(errorField(error, "code")));
+const broken = (error: unknown): boolean => BROKEN.has(String(errorField(error, "code")));
+
+/** The error for an answer that did not arrive in the time it is given. */
+const slow = (): Error =>
+  Object.assign(new Error("Databricks did not answer."), { code: "ETIMEDOUT" });
 
 /** Whether an answer that had begun, the workspace's or its storage's, broke off before its end. */
 export const brokeOff = (error: unknown): boolean =>
@@ -126,8 +152,8 @@ export class Workspace {
    * name again as it connects, but connects to an address without a lookup.
    */
   #checked: Promise<void> | undefined;
-  /** The service principal's token, or the request for one, shared by whatever needs it. */
-  #token: Promise<{ value: string; renewAt: number }> | undefined;
+  /** The service principal's tokens, or the requests for them, shared by whatever needs one. */
+  readonly #tokens = new Map<Scope, Promise<{ value: string; renewAt: number }>>();
   /** The tokens given that an answer may still repeat, and until when it may (epoch milliseconds). */
   readonly #issued = new Map<string, number>();
 
@@ -147,6 +173,11 @@ export class Workspace {
         context,
       );
     this.#agents = { results: agent(settings.size), control: agent(CONTROL_CONNECTIONS) };
+  }
+
+  /** Whether it was closed, after which nothing more can be asked. */
+  get closed(): boolean {
+    return this.#closed;
   }
 
   /**
@@ -190,7 +221,7 @@ export class Workspace {
   /** Checks the host and signs in, so that what fails there fails before a request is sent. */
   async ready(): Promise<void> {
     await this.#reachable();
-    await this.#bearer();
+    await this.#bearer("sql");
   }
 
   /**
@@ -206,20 +237,23 @@ export class Workspace {
       Accept: "application/json",
       ...(payload === undefined ? {} : { "Content-Type": "application/json" }),
     };
+    const scope = request.scope ?? "sql";
     for (let renewed = false; ; renewed = true) {
-      const token = await this.#bearer();
+      const token = await this.#bearer(scope);
       const answer = await this.#send(request, payload, signal, {
         ...headers,
         Authorization: `Bearer ${token}`,
       });
       if (answer.statusCode === 200) return answer;
       const refusal = await readRefusal(answer, { reading: request.method === "GET" });
+      // A server in between that failed does not say whether the service took the request in.
+      request.taken?.(refusal.status >= 500 && refusal.status !== 503);
       if (refusal.status !== 401 || renewed || this.#settings.credentials.kind === "token") {
         throw refusal;
       }
       // Another request may have renewed it already.
-      const current = await this.#token?.catch(() => undefined);
-      if (current?.value === token) this.#token = undefined;
+      const current = await this.#tokens.get(scope)?.catch(() => undefined);
+      if (current?.value === token) this.#tokens.delete(scope);
     }
   }
 
@@ -251,12 +285,17 @@ export class Workspace {
 
   /** A small answer of the API, whole, as JSON; the request is sent once. */
   async whole(request: ApiRequest, signal?: AbortSignal): Promise<unknown> {
-    return readSmall(await this.open(request, signal));
+    return readSmall(await this.open({ ...request, bounded: true }, signal));
   }
 
   /** The same, asked for as `patiently` does. */
   async json(request: ApiRequest, signal?: AbortSignal): Promise<unknown> {
-    return readSmall(await this.patiently(request, signal));
+    return readSmall(await this.patiently({ ...request, bounded: true }, signal));
+  }
+
+  /** Asks for what may be asked for twice, and waits until the answer has ended, whatever it says. */
+  async tell(request: ApiRequest, signal?: AbortSignal): Promise<void> {
+    await readBody(await this.patiently({ ...request, bounded: true }, signal, true));
   }
 
   /**
@@ -293,33 +332,34 @@ export class Workspace {
   }
 
   /** The token a request carries: the one given, or the service principal's, renewed as it runs out. */
-  async #bearer(): Promise<string> {
+  async #bearer(scope: Scope): Promise<string> {
     const { credentials } = this.#settings;
     if (credentials.kind === "token") return credentials.token;
-    const held = this.#token;
+    const held = this.#tokens.get(scope);
     if (held !== undefined) {
       const token = await held;
       if (Date.now() < token.renewAt) return token.value;
-      if (this.#token === held) this.#token = undefined;
+      if (this.#tokens.get(scope) === held) this.#tokens.delete(scope);
     }
     // Whoever comes first asks; the others wait for the same answer. A failed request is not kept.
-    if (this.#token === undefined) {
-      const asked = this.#signIn(credentials);
-      this.#token = asked;
-      asked.catch(() => {
-        if (this.#token === asked) this.#token = undefined;
-      });
-    }
-    return (await this.#token).value;
+    const asking = this.#tokens.get(scope);
+    if (asking !== undefined) return (await asking).value;
+    const asked = this.#signIn(credentials, scope);
+    this.#tokens.set(scope, asked);
+    asked.catch(() => {
+      if (this.#tokens.get(scope) === asked) this.#tokens.delete(scope);
+    });
+    return (await asked).value;
   }
 
   /** Exchanges the service principal's secret for a token ("Manually generate OAuth M2M access tokens"). */
   async #signIn(
     credentials: Extract<Credentials, { kind: "principal" }>,
+    scope: Scope,
   ): Promise<{ value: string; renewAt: number }> {
     const answer = await this.#send(
       { method: "POST", path: "/oidc/v1/token" },
-      Buffer.from(`grant_type=client_credentials&scope=${SCOPE}`, "utf8"),
+      Buffer.from(`grant_type=client_credentials&scope=${encodeURIComponent(scope)}`, "utf8"),
       AbortSignal.timeout(SIGN_IN_MS),
       {
         Accept: "application/json",
@@ -385,21 +425,21 @@ export class Workspace {
       // one that has is back in the pool, and may carry another request.
       let answer: http.IncomingMessage | undefined;
       const abort = () => (answer === undefined ? outgoing.destroy(aborted()) : answer.destroy());
-      const timer = setTimeout(
-        () =>
-          outgoing.destroy(
-            Object.assign(new Error("Databricks did not answer."), { code: "ETIMEDOUT" }),
-          ),
-        ANSWER_MS,
-      );
+      const timer = setTimeout(() => (answer ?? outgoing).destroy(slow()), ANSWER_MS);
       timer.unref();
+      // What is written before a connection is up stays here if it fails; after, it may have arrived.
+      outgoing.once("socket", (socket: Socket) => {
+        const up = () => request.taken?.(true);
+        if (outgoing.reusedSocket || (socket as TLSSocket).authorized) up();
+        else socket.once("secureConnect", up);
+      });
       signal?.addEventListener("abort", abort, { once: true });
       outgoing.once("close", () => {
         clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
       });
       outgoing.once("response", (response: http.IncomingMessage) => {
-        clearTimeout(timer);
+        if (request.bounded !== true) clearTimeout(timer);
         answer = response;
         // Its reader sees an error as it reads; an answer nobody reads any
         // more must not end the process when it is closed.
@@ -469,8 +509,8 @@ export function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** An answer's whole body as JSON, at most `SMALL_ANSWER_BYTES`. */
-async function readSmall(answer: http.IncomingMessage): Promise<unknown> {
+/** An answer's whole body, at most `SMALL_ANSWER_BYTES`. */
+async function readBody(answer: http.IncomingMessage): Promise<string> {
   const pieces: Buffer[] = [];
   let held = 0;
   for await (const piece of answer as AsyncIterable<Buffer>) {
@@ -481,13 +521,18 @@ async function readSmall(answer: http.IncomingMessage): Promise<unknown> {
     }
     pieces.push(piece);
   }
-  return JSON.parse(Buffer.concat(pieces).toString("utf8"));
+  return Buffer.concat(pieces).toString("utf8");
 }
+
+/** The same as JSON. */
+const readSmall = async (answer: http.IncomingMessage): Promise<unknown> =>
+  JSON.parse(await readBody(answer));
 
 /**
  * The refusal an answer carries: `{"error_code": …, "message": …}` from the
  * API, `{"error": …, "error_description": …}` from its sign-in, or a page
- * of a server in between. At most `MESSAGE_BYTES` of it are kept.
+ * of a server in between. At most `MESSAGE_BYTES` of it are kept, and one
+ * that does not end within `REFUSAL_MS` is a refusal without its words.
  * `reading`: whether the request read what a statement started before gave;
  * `signingIn`: whether it was the sign-in's.
  */
@@ -498,7 +543,10 @@ async function readRefusal(
   const status = answer.statusCode ?? 0;
   const seconds = retryAfterSeconds(answer.headers["retry-after"], Date.now());
   const waitMs = seconds === null ? null : seconds * 1000;
+  const late = setTimeout(() => answer.destroy(slow()), REFUSAL_MS);
+  late.unref();
   const head = await readMessage(answer as AsyncIterable<Buffer>).catch(() => null);
+  clearTimeout(late);
   if (head === null) return new RefusedRequest({ ...request, status, message: "", waitMs });
   const text = head.text().trim();
   if (head.bytes > MESSAGE_BYTES) {

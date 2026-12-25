@@ -61,9 +61,10 @@ import { type Credentials, pause, Workspace, type WorkspaceSettings } from "./wo
  * cloud storage the service leaves them in, or from the workspace where
  * the data source is set so, one part at a time.
  *
- * The API takes no settings with a statement: it runs under the
- * warehouse's own time limit, and nothing keeps it from writing but the
- * account's grants (`capabilities.readOnly`) and the check of its text.
+ * The API takes no settings with a statement, a time limit included: one
+ * Novi cannot stop runs until the warehouse's own ends it, and nothing
+ * keeps one from writing but the account's grants (`capabilities.readOnly`)
+ * and the check of its text.
  */
 
 const ROWS_PER_BATCH = 2000;
@@ -77,6 +78,8 @@ const LISTING_MS = 10 * 60_000;
 const OWN_STOP_MS = 60_000;
 /** How long closing waits for the statements it stopped. */
 const CLOSE_MS = 5000;
+/** What the query history finds the statements of Novi's own by. */
+const OWN_LABEL = "novi";
 /** What a warehouse runs at once before it queues: Databricks advises one cluster for each ten ("SQL warehouse sizing"). */
 const STATEMENTS_AT_ONCE = 10;
 
@@ -373,7 +376,8 @@ class DatabricksConnection implements Connection {
     if (limit.signal?.aborted) abort();
     const { signal } = controller;
     const statement = new ServiceStatement(this.#workspace, {
-      text: `/* novi */ ${text}`,
+      label: OWN_LABEL,
+      text,
       warehouse: this.#settings.warehouse,
       params,
       kinds: [],
@@ -491,9 +495,8 @@ class DatabricksConnection implements Connection {
       statement: new ServiceStatement(
         this.#workspace,
         {
-          // The run's label leads, on a line of its own, so the query history names the run and the
-          // places errors name are found again (`placeIn`).
-          text: `/* ${label} */\n${text}`,
+          label,
+          text,
           warehouse: this.#settings.warehouse,
           params: request.params as SqlParam[],
           kinds: Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [],
@@ -706,7 +709,8 @@ function onlyReads(statement: Statement): void {
 /**
  * Where in the query a message says it failed: `line 1 pos 14`, the line
  * from 1 and the place in it from 0 ("Error handling in Databricks"), the
- * run's label being the first line of the statement as it was sent.
+ * run's label being the first line of the statement as it was sent
+ * (`ServiceStatement`).
  */
 function placeIn(text: string, message: string): DatabasePosition | undefined {
   const found = /\bline (\d+),? pos(?:ition)? (\d+)\b/.exec(message);
