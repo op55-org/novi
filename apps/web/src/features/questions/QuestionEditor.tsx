@@ -148,6 +148,8 @@ export interface QuestionEditorProps {
   initial: QuestionDraft;
   /** The saved question being looked at or changed, as last read; null for a new one. */
   question: Question | null;
+  /** The latest read of the saved question failed: what is shown may be behind, and says so. */
+  unread?: { retrying: boolean; onRetry: () => void } | undefined;
   /**
    * The dashboard a new question is built for: it belongs to that
    * dashboard, and the page goes back to it with the question placed, to be
@@ -201,6 +203,7 @@ const isTyping = (target: EventTarget | null) =>
 export function QuestionEditor({
   initial,
   question,
+  unread,
   forDashboard,
   startedIn,
   owned,
@@ -1108,6 +1111,14 @@ export function QuestionEditor({
           ) : null}
         </>
       ) : null}
+      {unread ? (
+        <p className="question-page__line" role="status">
+          {t("Novi could not read this question again.")}{" "}
+          <Button size="compact" variant="quiet" loading={unread.retrying} onClick={unread.onRetry}>
+            {t("Retry")}
+          </Button>
+        </p>
+      ) : null}
       {unkept ? <UnkeptLine /> : null}
     </>
   );
@@ -1563,7 +1574,7 @@ export function QuestionEditor({
  */
 export function UnkeptLine() {
   return (
-    <p className="question-page__unkept" role="status">
+    <p className="question-page__line" role="status">
       {t("This browser is not keeping your changes. Save before you close or reload this tab.")}
     </p>
   );

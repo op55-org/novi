@@ -148,13 +148,17 @@ export function SavedQuestionPage() {
       </Page>
     );
   }
-  if (question.isError) {
-    const error = question.error;
+  const error = question.error;
+  const forbidden = isNoviError(error) && error.code === "forbidden";
+  const gone = isNoviError(error) && error.code === "not-found";
+  // A read that fails once the question is shown leaves it shown, with what is being typed in it:
+  // only an answer that it is gone, or not theirs to see, takes the page.
+  if (question.data === undefined || forbidden || gone) {
     return (
       <Page title={t("Question")} width="full">
-        {isNoviError(error) && error.code === "forbidden" ? (
+        {forbidden ? (
           <NoAccess what={t("this question")} headingLevel={1} />
-        ) : isNoviError(error) && error.code === "not-found" ? (
+        ) : gone ? (
           <EmptyState
             title={t("This question is not available")}
             description={t("It does not exist, or you do not have access to it.")}
@@ -181,7 +185,18 @@ export function SavedQuestionPage() {
   // A draft from an address that says no revision is taken as started from the first one: saving
   // it then meets the conflict of anything saved since, never writing over it.
   const initial = editing ? { ...editing, revision: editing.revision ?? 1 } : asSaved;
-  return <QuestionEditor key={data.id} initial={initial} question={data} />;
+  return (
+    <QuestionEditor
+      key={data.id}
+      initial={initial}
+      question={data}
+      unread={
+        question.isError
+          ? { retrying: question.isRefetching, onRetry: () => void question.refetch() }
+          : undefined
+      }
+    />
+  );
 }
 
 /**

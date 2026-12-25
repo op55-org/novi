@@ -73,8 +73,9 @@
   margin-left: auto;
 }
 
-/* Work held in memory alone: a line at the end of the actions, under the save buttons. */
-.question-page__unkept {
+/* What the page says of itself: work held in memory alone, a question that could not be read
+   again. A line at the end of the actions, under the save buttons. */
+.question-page__line {
   flex-basis: 100%;
   margin: 0;
   color: var(--ink-2);
@@ -790,7 +791,7 @@
     margin-left: 0;
   }
 
-  .question-page__unkept {
+  .question-page__line {
     text-align: start;
   }
 
