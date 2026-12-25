@@ -354,7 +354,8 @@ function InviteDialog({
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
-      held={inviting}
+      // Once they are invited the link is there to copy, while the list is read again.
+      held={inviting && made === null}
       title={
         made?.link
           ? t("Invitation for {name}", { name: made.name })

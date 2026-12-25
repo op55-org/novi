@@ -36,6 +36,7 @@ describe("people", () => {
     await user.click(within(dialog).getByRole("combobox", { name: "Add to a group" }));
     await user.click(await screen.findByRole("option", { name: "Analysts" }));
     expect(within(dialog).getByRole("button", { name: "Remove from Analysts" })).toBeTruthy();
+    const reads = api.hold("GET", /\/users$/);
     await user.click(within(dialog).getByRole("button", { name: "Invite" }));
 
     const shown = await screen.findByRole("dialog", { name: "Invitation for Dario Ilić" });
@@ -45,6 +46,10 @@ describe("people", () => {
     expect(link.value).toMatch(/^http:\/\/novi\.test\/auth\/invitation#token=/);
     expect(link.readOnly).toBe(true);
     expect(within(shown).getByRole("button", { name: "Copy link" })).toBeTruthy();
+    // It is theirs to copy at once, while the list behind it is read again.
+    await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
+    expect(link.closest("[inert]")).toBeNull();
+    reads.end();
     expect(api.callsTo("POST", /^\/api\/v1\/users$/).at(-1)?.body).toEqual({
       name: "Dario Ilić",
       email: "dario@example.com",
