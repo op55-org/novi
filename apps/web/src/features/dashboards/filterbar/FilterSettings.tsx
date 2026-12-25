@@ -12,7 +12,7 @@ import {
   parameterValuesFor,
 } from "@novi/query";
 import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { t } from "../../../i18n/index.ts";
 import {
   Button,
@@ -41,6 +41,8 @@ import { operatorsOf, sourcesOf, valueWords } from "./words.ts";
 
 export interface FilterSettingsProps {
   parameter: Parameter;
+  /** Its own list as it was left for another source (`SetAside`); undefined when there is none. */
+  leftList: Parameter["values"];
   /** Every filter of the draft, for its place among them and unique names. */
   parameters: readonly Parameter[];
   /** Whether it is saved already: its address name then stays, so links to the dashboard keep working. */
@@ -88,6 +90,7 @@ function startingList(parameter: Parameter): OwnValues {
  */
 export function FilterSettings({
   parameter,
+  leftList,
   parameters,
   saved,
   cards,
@@ -111,15 +114,11 @@ export function FilterSettings({
     });
   const input = parameterValuesFor(parameter);
   const own = parameter.values?.source === "list" ? parameter.values : undefined;
-  // Trying another source and coming back finds the filter's list as it was left.
-  const lastList = useRef<{ of: string; list: OwnValues } | null>(null);
-  if (own) lastList.current = { of: parameter.id, list: own };
   const takeFrom = (from: ParameterSource) => {
     if (from === input.from) return;
-    const left = lastList.current?.of === parameter.id ? lastList.current.list : undefined;
     const values: Record<ParameterSource, Values | undefined> = {
       targets: { source: "targets" },
-      list: left ?? startingList(parameter),
+      list: leftList ?? startingList(parameter),
       typed: undefined,
     };
     change({ values: values[from] });

@@ -2462,6 +2462,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
             {panelFilter ? (
               <FilterSettings
                 parameter={panelFilter}
+                leftList={draft.setAside?.[panelFilter.id]?.list}
                 timeZone={timeZone}
                 parameters={draft.parameters}
                 saved={savedIds.has(panelFilter.id)}

@@ -1,4 +1,4 @@
-import type { FilterValues, Parameter } from "@novi/core";
+import type { Dashboard, FilterValues, Parameter } from "@novi/core";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,10 +25,10 @@ const held: FilterValues = {
 };
 
 /** The settings of `filter`, on a dashboard being edited; one of text is wired to a card's status. */
-async function settingsOf(filter: Parameter) {
+async function settingsOf(filter: Parameter, change = (board: Dashboard): Dashboard => board) {
   const api = new FakeDashboardApi();
   const question = QUESTIONS.orders.question;
-  api.board = dashboard({
+  const board = dashboard({
     parameters: [filter],
     cards: [
       questionCard(
@@ -44,6 +44,7 @@ async function settingsOf(filter: Parameter) {
       ),
     ],
   });
+  api.board = change(board);
   api.filterValues.set(filter.id, held);
   api.fieldValues.set(statusField.id, held);
   openDashboard(api);
@@ -340,6 +341,63 @@ describe("changing where a filter's choices come from", () => {
     await user.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(sources().textContent).toBe("Whatever is typed"));
     expect(await saved()).toEqual(status({ required: true, default: "Paid" }));
+  });
+
+  it("finds each filter's own list again once its settings were closed, and saves nothing for having looked", async () => {
+    const values: Parameter["values"] = {
+      source: "list",
+      options: [{ value: "Open", label: "Open now" }, { value: "Paid" }],
+    };
+    const { api, user, takeFrom, save } = await settingsOf(status({ values }), (board) => ({
+      ...board,
+      parameters: [
+        ...board.parameters,
+        parameter("Region", "text", {
+          id: "region",
+          values: { source: "list", options: [{ value: "EU" }] },
+        }),
+      ],
+    }));
+    /** Closes what is open and opens a filter's settings. */
+    const opened = async (name: string) => {
+      await user.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => expect(screen.queryByRole("button", { name: "Close" })).toBeNull());
+      await user.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+      return within(await screen.findByRole("dialog", { name }));
+    };
+    const choose = async (drawer: Awaited<ReturnType<typeof opened>>, name: string) => {
+      await user.click(drawer.getByRole("combobox", { name: "Choices" }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+    const field = (drawer: Awaited<ReturnType<typeof opened>>, name: string) =>
+      (drawer.getByRole("textbox", { name }) as HTMLInputElement).value;
+
+    await takeFrom("Whatever is typed");
+    const region = await opened("Region");
+    await choose(region, "Whatever is typed");
+    await choose(region, "A list of its own");
+    expect(field(region, "Choice 1")).toBe("EU");
+    expect(region.queryByRole("textbox", { name: "Choice 2" })).toBeNull();
+    const again = await opened("Status");
+    await choose(again, "The values of its columns");
+    await choose(again, "A list of its own");
+    expect([field(again, "Choice 1"), field(again, "Label of choice 1")]).toEqual([
+      "Open",
+      "Open now",
+    ]);
+    expect(field(again, "Choice 2")).toBe("Paid");
+    // It is as it was saved.
+    expect(save().hasAttribute("disabled")).toBe(true);
+    // A step back is the source before; the list is still there to choose.
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(again.getByRole("combobox", { name: "Choices" }).textContent).toBe(
+        "The values of its columns",
+      ),
+    );
+    await choose(again, "A list of its own");
+    expect(field(again, "Label of choice 1")).toBe("Open now");
+    expect(api.saves).toHaveLength(0);
   });
 
   it("says that the default is not in the list once it is taken off", async () => {

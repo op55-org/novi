@@ -668,7 +668,8 @@ function cleanOverrides(overrides: CardOverrides): CardOverrides {
  * The draft with a filter changed. A setting the filter's comparison does
  * not use (choices read from the data, several values) is set aside, and
  * is the filter's again when a comparison uses it, so a comparison changed
- * away and back loses nothing.
+ * away and back loses nothing. A list of its own left for another source is
+ * set aside too, for the settings to offer when a list is chosen again.
  */
 export function changeFilter(
   draft: DashboardDraft,
@@ -678,11 +679,14 @@ export function changeFilter(
   const { [id]: before, ...setAside } = draft.setAside ?? {};
   const parameters = draft.parameters.map((parameter) => {
     if (parameter.id !== id) return parameter;
-    const whole = { ...before, ...parameter, ...change };
+    const { list: left, ...unasked } = before ?? {};
+    const whole = { ...unasked, ...parameter, ...change };
     const next = cleanParameter(whole);
+    const list = ownList(parameter) ?? left;
     const unused: SetAside = {
       ...(whole.values && !next.values ? { values: whole.values } : {}),
       ...(whole.multiple && !next.multiple ? { multiple: true } : {}),
+      ...(list && next.values?.source !== "list" ? { list } : {}),
     };
     if (Object.keys(unused).length > 0) setAside[id] = unused;
     return next;
@@ -691,6 +695,11 @@ export function changeFilter(
   return Object.keys(setAside).length > 0
     ? { ...rest, parameters, setAside }
     : { ...rest, parameters };
+}
+
+/** A filter's own list; undefined when it has none, or nothing in it to keep. */
+function ownList({ values }: Parameter): Parameter["values"] {
+  return values?.source === "list" && values.options.length > 0 ? values : undefined;
 }
 
 /** A parameter without settings given as nothing. */
