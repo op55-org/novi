@@ -27,7 +27,7 @@ can open everything and see all rows.
 | --- | --- | --- |
 | The link from **Copy link** | Their own, after signing in | Nothing, unless they may open the collection. Then the rows they may see. |
 | An [email on a schedule](../dashboards/subscriptions.md) | Each recipient's | Their own rows. Someone who may see none of it gets no email. |
-| A [public link](../../running.md#public-links) | The administrator's who published it | What that administrator sees, with no account and no limit on rows. |
+| A [public link](../../running.md#public-links) | The administrator's who published it | What that administrator sees, of the columns they approved. They need no account, and no limit on rows holds for them. |
 | A [downloaded file](../questions/download.md), a picture, or an email passed on | Nobody's any more | Everything in it. |
 | An answer from an agent | That of the person whose token it is, less what the token leaves out | What that person may see. It then goes to the model the agent uses. |
 
@@ -35,13 +35,13 @@ can open everything and see all rows.
 filters, on a public link too. To keep rows from someone, limit the rows of
 their group.
 
-**What a region may see does not go on a public link.** One link shows every
-visitor the same. Give people who may see only part of the data an account.
+**A public link shows every visitor the same.** Someone who may see only
+their own region or customers needs an account.
 
-## When something is shared without being saved again
+## What changes it later
 
-- **Someone's groups change.** What they can open and see changes at their
-  next question.
+- **Someone's groups change, or what a group may see.** It holds from the next
+  question they ask or open.
 - **A question moves.** It takes the access of the collection it moves to.
 - **A file is replaced or added to.** Everyone who can see the table sees
   the new rows, and a public link that shows it can too.
