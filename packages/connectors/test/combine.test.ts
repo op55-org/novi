@@ -12,7 +12,6 @@ import {
   type KeptColumn,
   keep,
   keptInstant,
-  plainDecimal,
   type RunColumn,
   type RunEnd,
   type RunHandle,
@@ -127,9 +126,6 @@ describe("keeping an input", () => {
       null,
     ]);
     expect(column.lossy).toBe(true);
-    expect(plainDecimal("-12.500e1")).toBe("-125");
-    expect(plainDecimal("0012.0100")).toBe("12.01");
-    expect(plainDecimal("e5")).toBeUndefined();
   });
 
   it("keeps doubles, and what is not finite as missing", async () => {

@@ -1621,8 +1621,8 @@ What Databricks' documentation taught, none of it run against a warehouse:
 | --- | --- | --- |
 | Can a statement ask for its settings? | No: the API takes none, and an administrator may have set the session's zone and `ANSI_MODE` | The SQL depends on neither: instants are compared and counted, never converted; whole numbers are decimals; casts are `TRY_CAST` |
 | How is a name written? | Catalog, schema, table | `NativeSyntax.catalogs`: a schema is `catalog.schema`, each part quoted apart, and completion offers both |
-| What happens past a decimal's digits? | Places are dropped and the result rounded, without an error | Operands narrowed so that the result's type holds every digit, or refused before it runs (`databricks-exact.ts`) |
-| Does comparing round? | A common type past 38 digits drops places | Both sides made decimals of the most places first |
+| What happens past a decimal's digits? | Not documented for sums and products, whose type has at most 38; an overflow is an error, or missing where `ANSI_MODE` is off | Refused before it runs where the type of a result with places would pass 38 (`databricks-exact.ts`); an overflow raised as an error either way (`RAISE_ERROR`) |
+| Does comparing round? | A common type past 38 digits drops places | The constant brought to the column's own places, or two columns refused; the column never cast to a type it may not fit |
 | Do whole numbers wrap? | Where `ANSI_MODE` is off | Computed as decimals |
 | Is a doubled quote a quote? | No: two strings joined; a backslash escapes, but in raw strings (`r'…'`) | No constant of Novi's holds either; `NativeSyntax.rawStrings` |
 | Is `:name` always a placeholder? | Not after a value, where it is a path into it (`doc:owner`) | `placeholders.paths`: the template reader looks at what stands before it, for a language that says so |

@@ -38,14 +38,15 @@ import {
   spaced,
 } from "./common.ts";
 import {
-  alike,
-  BIN_PLACES,
-  decimalOf,
+  chosenExactly,
+  comparedExactly,
   digitsOf,
   exactArithmetic,
   exactSum,
   exactType,
+  floored,
   lessRemainder,
+  orPast,
   wideWhole,
 } from "./databricks-exact.ts";
 import { exactResults } from "./exact.ts";
@@ -67,8 +68,8 @@ import { exactResults } from "./exact.ts";
  *   `TIMESTAMP` is only compared, and counted in microseconds since 1970.
  * - Whole numbers are computed as decimals (`databricks-exact.ts`), which
  *   never wrap, text is cast with `TRY_CAST`, and a division by zero is
- *   made missing first. Where `ANSI_MODE` is off, a number past 38 digits
- *   is missing, where it is an error with the mode on.
+ *   made missing first. A number past 38 digits, which `ANSI_MODE` makes an
+ *   error and its absence missing, is an error either way (`orPast`).
  *
  * | Kind | Databricks value |
  * | --- | --- |
@@ -291,19 +292,18 @@ function roundDouble(context: CallContext): Compiled {
   };
 }
 
+/** The most places a decimal has beside which the engine compares a bin's edge, a `BIGINT`, exactly. */
+const EDGE_PLACES = 18;
+
 /**
- * Bins (`binWriter`): of whole numbers and decimals in decimals, which
- * lose no digit (`lessRemainder`), and of doubles, and in bins of a width
- * that is not whole, in doubles.
+ * Bins (`binWriter`): of whole numbers and decimals from the whole number
+ * not above each (`floored`), in decimals without places, which lose no
+ * digit; and of doubles, and in bins of a width that is not whole, in
+ * doubles.
  */
 const bin: FunctionWriter = (context) => {
   const number = first(context);
-  if (number.type === "decimal" && (digitsOf(number)?.scale ?? BIN_PLACES + 1) > BIN_PLACES) {
-    return context.unsupported(
-      `Databricks cannot put decimals of more than ${BIN_PLACES} places, or of a type it did not report, in bins exactly, so Novi does not offer bins of them.`,
-    );
-  }
-  const binning = context.call.binning;
+  const { binning } = context.call;
   const exactly =
     number.type !== "float" &&
     Number.isSafeInteger(binning?.width) &&
@@ -313,56 +313,28 @@ const bin: FunctionWriter = (context) => {
     const written = binWriter(undefined, undefined, () => false)({ ...context, args });
     return { ...written, databaseType: "DOUBLE" };
   }
+  const own = floored(number);
+  const less = (remainder: Sql) => lessRemainder(own, remainder, sql`${number.sql} IS NOT NULL`);
   const written = binWriter(
-    (_, remainder) => lessRemainder(number, remainder),
-    (value) => (value.type === "integer" ? wideWhole(value) : value.sql),
+    (_, remainder) => less(remainder).sql,
+    () => own.sql,
   )(context);
-  // A bin's start has the places of its numbers, and may need one more whole digit.
-  const digits = { precision: 38, scale: digitsOf(number)?.scale ?? 0 };
-  return { ...written, digits, databaseType: `DECIMAL(${digits.precision},${digits.scale})` };
+  // The same whatever the remainder is.
+  const { digits } = less(raw("0"));
+  // A filter on the bin compares the number with its edges: a whole edge is not above a number
+  // where it is not above the number's own whole part.
+  const places = digitsOf(number);
+  const beside =
+    number.type === "integer" ||
+    (places !== null && places.scale <= EDGE_PLACES && places.precision < 38);
+  const of = beside ? number : { sql: own.sql, type: number.type, digits: own.digits };
+  return {
+    ...written,
+    ...(written.binned === undefined ? {} : { binned: { ...written.binned, of } }),
+    digits,
+    databaseType: `DECIMAL(${digits.precision},0)`,
+  };
 };
-
-/**
- * A comparison whose exact numbers are compared exactly (`alike`), and
- * whose number constants are compared with them as exact digits: a column
- * of decimals compared with a double would be compared as a double, which
- * loses digits past 15 and keeps the engine from skipping files by the
- * column's range. A constant 38 digits do not hold stays a double.
- */
-const comparedExactly =
-  (writer: FunctionWriter): FunctionWriter =>
-  (context) => {
-    const exactly = context.args.some(
-      (arg) => arg.literal === undefined && (arg.type === "integer" || arg.type === "decimal"),
-    );
-    if (!exactly) return writer(context);
-    const args = context.args.map((arg): Compiled => {
-      const value = arg.literal?.value;
-      if (typeof value !== "number" || Number.isInteger(value)) return arg;
-      const digits = decimalOf(String(value));
-      if (digits === null) return arg;
-      return { ...arg, sql: param(String(value), "exact"), type: "decimal", digits };
-    });
-    return writer({ ...context, args: alike(args) });
-  };
-
-/**
- * `case` and `coalesce`, whose exact values are chosen between as `alike`
- * makes them: `values` says which arguments are values, a `case`'s
- * conditions being none.
- */
-const chosenExactly =
-  (writer: FunctionWriter, values: (index: number, count: number) => boolean): FunctionWriter =>
-  (context) => {
-    if (context.call.type !== "decimal") return writer(context);
-    const count = context.args.length;
-    const chosen = alike(context.args.filter((_, index) => values(index, count)));
-    let next = 0;
-    const args = context.args.map((arg, index) =>
-      values(index, count) ? (chosen[next++] ?? arg) : arg,
-    );
-    return writer({ ...context, args });
-  };
 
 /**
  * A writer whose whole numbers say what holds them: a function's own (a
@@ -390,7 +362,10 @@ const standard = (name: string): FunctionWriter => STANDARD_FUNCTIONS[name] as F
 const writers: Record<string, FunctionWriter> = {
   ...without(STANDARD_FUNCTIONS, "variance", "stddev"),
   ...Object.fromEntries(
-    ["=", "!=", "<", "<=", ">", ">=", "in"].map((name) => [name, comparedExactly(standard(name))]),
+    (["=", "!=", "<", "<=", ">", ">=", "in"] as const).map((name) => [
+      name,
+      comparedExactly(name, standard(name)),
+    ]),
   ),
   ...exactArithmetic(doubled),
   floor: whole("FLOOR"),
@@ -423,10 +398,14 @@ const writers: Record<string, FunctionWriter> = {
   round: (context) => {
     const value = first(context);
     if (value.type === "float") return roundDouble(context);
-    const digits = raw(String(roundDigits(context)));
+    const places = roundDigits(context);
     const number = value.type === "integer" ? wideWhole(value) : value.sql;
+    const rounded = sql`ROUND(${number}, ${raw(String(places))})`;
+    // Rounding up to tens may take a number of 38 digits to one of 39.
+    const own = digitsOf(value);
+    const past = places < 0 && (own === null || own.precision - own.scale === 38);
     return {
-      sql: sql`ROUND(${number}, ${digits})`,
+      sql: past ? orPast(rounded, sql`${number} IS NOT NULL`) : rounded,
       type: context.call.type,
       ...(value.type === "integer" ? { databaseType: "DECIMAL(38,0)" } : {}),
     };

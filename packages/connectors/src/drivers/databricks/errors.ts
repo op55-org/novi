@@ -2,6 +2,7 @@ import { NoviError } from "@novi/core";
 import {
   type DatabasePosition,
   databaseDetails,
+  numberOverflow,
   queryFailed,
   resourcesExhausted,
   unavailable,
@@ -183,6 +184,18 @@ export function requestError(
   return queryFailed(message, { code: code || status, secrets, bytes });
 }
 
+/** The conditions of a number past what its type holds, whose SQLSTATE is `22003`. */
+const OVERFLOWS = new Set([
+  "ARITHMETIC_OVERFLOW",
+  "BINARY_ARITHMETIC_OVERFLOW",
+  "INTERVAL_ARITHMETIC_OVERFLOW",
+  "CAST_OVERFLOW",
+  "NUMERIC_VALUE_OUT_OF_RANGE",
+  "DECIMAL_PRECISION_EXCEEDS_MAX_PRECISION",
+]);
+/** The same said by a statement of Novi's, where the warehouse would have made the number missing. */
+const RAISED_OVERFLOW = /^\s*\[USER_RAISED_EXCEPTION\]\s*ARITHMETIC_OVERFLOW\b/;
+
 /** A failed statement as a person is told of it; `position` finds the place its message names. */
 export function statementError(
   error: FailedStatement,
@@ -214,6 +227,9 @@ export function statementError(
       "Databricks stopped the query: it ran past the warehouse's own time limit. Narrow it with filters, or ask the workspace's administrator to raise the limit.",
       details,
     );
+  }
+  if (sqlState === "22003" || OVERFLOWS.has(condition) || RAISED_OVERFLOW.test(message)) {
+    return numberOverflow(message, named);
   }
   if (condition === "OP_NOT_SUPPORTED_READ_ONLY" || sqlState === "42KD1") {
     return new NoviError(

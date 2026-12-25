@@ -1254,6 +1254,28 @@ describe("what a person is told when Databricks refuses", () => {
       /ran out of memory/,
     ],
     [
+      "a number past what the warehouse holds, by its SQLSTATE",
+      { code: "BAD_REQUEST", sqlState: "22003", message: "[ARITHMETIC_OVERFLOW] Overflow." },
+      "query-failed",
+      /A number this question computes is past the largest/,
+    ],
+    [
+      "one by its condition alone",
+      { code: "BAD_REQUEST", message: "[NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION] 1E38" },
+      "query-failed",
+      /A number this question computes is past the largest/,
+    ],
+    [
+      "one the statement raised, where the warehouse would make it missing",
+      {
+        code: "BAD_REQUEST",
+        sqlState: "P0001",
+        message: "[USER_RAISED_EXCEPTION] ARITHMETIC_OVERFLOW: a number of more than 38 digits",
+      },
+      "query-failed",
+      /A number this question computes is past the largest/,
+    ],
+    [
       "a queue that is full",
       { code: "RESOURCE_EXHAUSTED", message: "Too many queries" },
       "datasource-unavailable",

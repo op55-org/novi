@@ -40,7 +40,6 @@ export {
   type KeptValue,
   keep,
   keptInstant,
-  plainDecimal,
 } from "./keep.ts";
 export {
   isLoopbackAddress,

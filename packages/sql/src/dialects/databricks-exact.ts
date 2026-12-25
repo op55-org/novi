@@ -1,40 +1,62 @@
-import type { CallContext, Compiled, FunctionWriter } from "../dialect.ts";
-import { param, raw, type Sql, sql } from "../sql.ts";
+import { plainDecimal } from "@novi/core";
+import type { CallContext, Comparison, Compiled, FunctionWriter } from "../dialect.ts";
+import { join, param, raw, type Sql, sql } from "../sql.ts";
 import { type Digits, literalDigits, tooManyDigits, WIDTH_UNKNOWN } from "./exact.ts";
 
 /**
- * Exact numbers on Databricks. A decimal holds 38 digits, and where the
- * type of a result needs more, the engine takes them from the digits after
- * the point and rounds, without an error ("DECIMAL type" and the pages of
- * `+`, `-`, and `*` in its SQL reference): a `DECIMAL(38, 18)` times
- * itself keeps six. Whole-number types wrap past their range where
- * `ANSI_MODE` is off, which a statement cannot ask. So whole numbers are
- * computed as decimals, and an operand is narrowed, its places kept, until
- * the result's type holds every digit: a value that does not fit is then
- * an error (`NUMERIC_VALUE_OUT_OF_RANGE`), or missing where `ANSI_MODE` is
- * off, and never a number rounded or wrapped.
+ * Exact numbers on Databricks. A decimal holds 38 digits. Two compared, or
+ * chosen between, are first given a common type, which past 38 digits drops
+ * places and rounds without an error ("SQL data type rules"); what a sum or
+ * a product then keeps is not documented. So what is written here has a type
+ * that holds every digit of its result, or none at all: it is refused before
+ * it runs, naming its columns. A stored value is never cast to a type it may
+ * not fit, which would fail for it, or make it missing.
+ *
+ * Whole numbers are computed as decimals, since their own types wrap past
+ * their range where `ANSI_MODE` is off, which a statement cannot ask. They
+ * have no places to lose, so only a result past 38 digits is wrong, which
+ * depends on the values: the engine fails for it with the mode on, and makes
+ * it missing with it off, where the statement raises the error itself
+ * (`orPast`).
  */
 
 /** The most digits a decimal has. */
 const MOST = 38;
 
-/** Digits of any whole number of 64 bits. */
-const WHOLE: Digits = { precision: 19, scale: 0 };
 /** Digits of a whole number computed here, or of a type that is not known. */
 const ANY_WHOLE: Digits = { precision: MOST, scale: 0 };
 
-/** The whole digits every factor of a narrowed product keeps, at least, where its type has them. */
-const KEPT_WHOLE = 12;
+/** The digits of each whole-number type, by its names. */
+const WHOLE_TYPES: Readonly<Record<string, number>> = {
+  TINYINT: 3,
+  BYTE: 3,
+  SMALLINT: 5,
+  SHORT: 5,
+  INT: 10,
+  INTEGER: 10,
+  BIGINT: 19,
+  LONG: 19,
+};
 
 /** The digits of a type as Databricks names it (`DECIMAL(10,2)`, `BIGINT`), where it is an exact number. */
 export function typeDigits(type: string): Digits | null {
-  const name = type.trim();
-  const decimal = /^(?:DECIMAL|DEC|NUMERIC)(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?$/i.exec(name);
+  const name = type.trim().toUpperCase();
+  const decimal = /^(?:DECIMAL|DEC|NUMERIC)(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?$/.exec(name);
   if (decimal !== null) {
     // Without a precision, a DECIMAL has ten digits.
     return { precision: Number(decimal[1] ?? 10), scale: Number(decimal[2] ?? 0) };
   }
-  return /^(?:TINYINT|BYTE|SMALLINT|SHORT|INT|INTEGER|BIGINT|LONG)$/i.test(name) ? WHOLE : null;
+  const precision = Object.hasOwn(WHOLE_TYPES, name) ? WHOLE_TYPES[name] : undefined;
+  return precision === undefined ? null : { precision, scale: 0 };
+}
+
+/** A number constant's digits as plain text, however it was written (`1e-7`); undefined for another. */
+function constantText(value: Compiled): string | undefined {
+  const { literal } = value;
+  if (typeof literal?.value === "number") return plainDecimal(String(literal.value));
+  return typeof literal?.value === "string" && literal.as === "number"
+    ? plainDecimal(literal.value)
+    : undefined;
 }
 
 /**
@@ -44,16 +66,11 @@ export function typeDigits(type: string): Digits | null {
 export function digitsOf(value: Compiled): Digits | null {
   if (value.type !== "integer" && value.type !== "decimal") return null;
   if (value.digits !== undefined) {
-    // A choice between values whose digits together pass 38 is of 38, their places kept (`alike`).
+    // Rounded up, a number of 38 digits may have one more, which its type has no room for.
     return { ...value.digits, precision: Math.min(MOST, value.digits.precision) };
   }
-  const literal = value.literal?.value;
-  if (
-    typeof literal === "number" ||
-    (typeof literal === "string" && value.literal?.as === "number")
-  ) {
-    return literalDigits(literal);
-  }
+  const constant = constantText(value);
+  if (constant !== undefined) return literalDigits(constant);
   const typed = value.databaseType === undefined ? null : typeDigits(value.databaseType);
   if (typed !== null) return typed;
   return value.type === "integer" ? ANY_WHOLE : null;
@@ -70,6 +87,11 @@ interface Operand {
   digits: Digits;
 }
 
+/** What two operands give, and whether some values of theirs give more than 38 digits. */
+interface Computed extends Operand {
+  past: boolean;
+}
+
 const isDecimalType = (type: string | undefined): boolean =>
   type !== undefined && /^(?:DECIMAL|DEC|NUMERIC)\b/i.test(type);
 
@@ -77,12 +99,9 @@ const isDecimalType = (type: string | undefined): boolean =>
 function operand(value: Compiled): Operand | null {
   const digits = digitsOf(value);
   if (digits === null) return null;
-  const literal = value.literal?.value;
-  if (literal !== undefined && literal !== null) {
-    // Bound as its own digits, whose type is then as narrow as they are.
-    const text = typeof literal === "number" ? BigInt(literal).toString() : String(literal).trim();
-    return { sql: param(text, "exact"), digits };
-  }
+  const constant = constantText(value);
+  // Bound as its own digits, whose type is then as narrow as they are.
+  if (constant !== undefined) return { sql: param(constant, "exact"), digits };
   if (value.type === "integer" && !isDecimalType(value.databaseType)) {
     return { sql: castTo(value.sql, digits), digits };
   }
@@ -104,95 +123,51 @@ const exact = (result: Operand, context: CallContext): Compiled => ({
 const wholeOf = (digits: Digits): number => digits.precision - digits.scale;
 
 /**
- * Exact numbers compared with each other, or chosen between, as the engine
- * must hold them to do it exactly. It takes them to their common type,
- * which has the most whole digits and the most places of any; where that
- * passes 38 digits it drops places and rounds ("SQL data type rules"), so a
- * whole number of 38 digits compared with 10.5 would be compared with 11.
- * There, those of fewer places are first made decimals of 38 digits with
- * the most places. Other values are as they are.
+ * `result`, which may pass 38 digits, with the error the engine gives for
+ * that raised where it made it missing instead: where `present` holds,
+ * nothing it is computed from is missing.
  */
-export function alike(values: readonly Compiled[]): Compiled[] {
-  const digits = values.map(digitsOf);
-  let whole = 0;
-  let scale = 0;
-  for (const each of digits) {
-    if (each === null) continue;
-    whole = Math.max(whole, wholeOf(each));
-    scale = Math.max(scale, each.scale);
-  }
-  if (scale === 0 || whole + scale <= MOST) return [...values];
-  const common: Digits = { precision: MOST, scale };
-  return values.map((value, index) => {
-    const own = digits[index];
-    if (own === null || own === undefined || own.scale === scale) return value;
-    return {
-      ...value,
-      sql: castTo(value.sql, common),
-      digits: common,
-      databaseType: decimalType(common),
-    };
-  });
+export const orPast = (result: Sql, present: Sql): Sql =>
+  sql`COALESCE(${result}, CASE WHEN ${present} THEN RAISE_ERROR('ARITHMETIC_OVERFLOW: a number of more than 38 digits') END)`;
+
+/** Whether none of the values is missing; a constant is not. */
+function allPresent(values: readonly Compiled[]): Sql {
+  const present = values
+    .filter(({ literal }) => literal === undefined)
+    .map((value) => sql`${value.sql} IS NOT NULL`);
+  return present.length === 0 ? raw("(1 = 1)") : join(present, " AND ");
 }
 
 /**
- * The sum or difference of two decimals, every place kept; null where no
- * decimal has room for the places. Its type has the most whole digits of
- * the two, one for a carry, and the most places. Where that passes 38
- * digits, both are first made decimals of 37 with those places.
+ * The sum or difference of two decimals, every place kept: its type has the
+ * most whole digits of the two, one for a carry, and the most places. Null
+ * where a decimal with places would need more than 38 digits for it.
  */
-export function addExact(a: Operand, b: Operand, operator: "+" | "-"): Operand | null {
+export function addExact(a: Operand, b: Operand, operator: "+" | "-"): Computed | null {
   const scale = Math.max(a.digits.scale, b.digits.scale);
-  const whole = Math.max(wholeOf(a.digits), wholeOf(b.digits));
-  const op = raw(` ${operator} `);
-  if (whole + 1 + scale <= MOST) {
-    return { sql: sql`(${a.sql}${op}${b.sql})`, digits: { precision: whole + 1 + scale, scale } };
-  }
-  if (scale === 0) {
-    // No places to lose: the result is a decimal of 38 digits, which fails past them.
-    return { sql: sql`(${a.sql}${op}${b.sql})`, digits: ANY_WHOLE };
-  }
-  if (scale >= MOST - 1) return null;
-  const narrowed: Digits = { precision: MOST - 1, scale };
+  const natural = Math.max(wholeOf(a.digits), wholeOf(b.digits)) + 1 + scale;
+  if (natural > MOST && scale > 0) return null;
   return {
-    sql: sql`(${castTo(a.sql, narrowed)}${op}${castTo(b.sql, narrowed)})`,
-    digits: { precision: MOST, scale },
+    sql: sql`(${a.sql}${raw(` ${operator} `)}${b.sql})`,
+    digits: { precision: Math.min(MOST, natural), scale },
+    past: natural > MOST,
   };
 }
 
 /**
- * The product of two decimals, every place kept: its type has the digits
- * of both and one more, and the places of both. Where that passes 38
- * digits, the factors keep their places and share the whole digits left,
- * the one declared with fewer keeping all of its own where it can. Null
- * where that leaves a factor fewer than `KEPT_WHOLE` it is declared with.
+ * The product of two decimals, every place kept: its type has the digits of
+ * both and one more, and the places of both. Null where a decimal with
+ * places would need more than 38 digits for it.
  */
-export function multiplyExact(a: Operand, b: Operand): Operand | null {
+export function multiplyExact(a: Operand, b: Operand): Computed | null {
   const scale = a.digits.scale + b.digits.scale;
-  const natural = a.digits.precision + b.digits.precision + 1;
-  if (natural <= MOST) {
-    return { sql: sql`(${a.sql} * ${b.sql})`, digits: { precision: natural, scale } };
-  }
-  if (scale === 0) return { sql: sql`(${a.sql} * ${b.sql})`, digits: ANY_WHOLE };
-  const left = MOST - 1 - scale;
-  const declared: [number, number] = [wholeOf(a.digits), wholeOf(b.digits)];
-  const half = Math.floor(left / 2);
-  const kept: [number, number] =
-    declared[0] <= half
-      ? [declared[0], left - declared[0]]
-      : declared[1] <= half
-        ? [left - declared[1], declared[1]]
-        : [left - half, half];
-  if (kept.some((whole, index) => whole < Math.min(KEPT_WHOLE, declared[index] as number))) {
-    return null;
-  }
-  const narrowed = (factor: Operand, whole: number): Sql =>
-    whole >= wholeOf(factor.digits)
-      ? factor.sql
-      : castTo(factor.sql, { precision: whole + factor.digits.scale, scale: factor.digits.scale });
+  const digits = a.digits.precision + b.digits.precision;
+  if (digits + 1 > MOST && scale > 0) return null;
   return {
-    sql: sql`(${narrowed(a, kept[0])} * ${narrowed(b, kept[1])})`,
-    digits: { precision: MOST, scale },
+    sql: sql`(${a.sql} * ${b.sql})`,
+    digits: { precision: Math.min(MOST, digits + 1), scale },
+    // The digit more is the type's: no product has more than its factors have together.
+    past: digits > MOST,
   };
 }
 
@@ -232,16 +207,20 @@ export function exactArithmetic(
       const [first, ...rest] = operands;
       if (first === undefined) throw new Error(`"${operator}" needs a value.`);
       if (rest.length === 0) return exact({ ...first, sql: sql`(- ${first.sql})` }, context);
-      let result = first;
+      let result: Computed = { ...first, past: false };
       for (const each of rest) {
         const next =
           operator === "*" ? multiplyExact(result, each) : addExact(result, each, operator);
         if (next === null) {
           return context.unsupported(tooManyDigits("Databricks", VERBS[operator], context));
         }
-        result = next;
+        result = { ...next, past: result.past || next.past };
       }
-      return exact(result, context);
+      // Once for them all: a step that is missing makes the next so.
+      return exact(
+        result.past ? { ...result, sql: orPast(result.sql, allPresent(args)) } : result,
+        context,
+      );
     };
   return {
     "+": steps("+"),
@@ -260,39 +239,60 @@ export function exactArithmetic(
 }
 
 /**
- * A total of exact numbers: the engine gives it ten more digits than the
- * values have, up to 38, and all their places, so it is exact, and fails
- * past 38 digits; whole numbers are totalled as decimals, since the
+ * The digits a total has beyond its values', and as many as it has at most
+ * where they have fewer ("sum aggregate function": `p + min(10, 31 - p)`).
+ */
+const TOTAL_DIGITS = 10;
+const TOTAL_MOST = 31;
+
+/**
+ * A total of exact numbers, which keeps all their places, so it is exact, or
+ * past its type. With ten digits more than its values it is past them only
+ * for ten thousand million rows of the largest there are; with fewer it may
+ * be, and says so. Whole numbers are totalled as decimals, since the
  * engine's total of them is a `BIGINT`.
  */
 export function exactSum(context: CallContext): Compiled {
   const value = context.args[0] as Compiled;
   const each = operand(value);
+  const past = (total: Sql, of: Sql) => orPast(total, sql`COUNT(${of}) > 0`);
   // A decimal whose digits are not known is totalled in its own type all the same.
-  if (each === null) return { sql: sql`SUM(${value.sql})`, type: context.call.type };
+  if (each === null) {
+    return { sql: past(sql`SUM(${value.sql})`, value.sql), type: context.call.type };
+  }
   const { precision, scale } = each.digits;
+  const total = sql`SUM(${each.sql})`;
+  const natural = precision + TOTAL_DIGITS;
   return exact(
-    { sql: sql`SUM(${each.sql})`, digits: { precision: Math.min(MOST, precision + 10), scale } },
+    {
+      sql: natural > TOTAL_MOST ? past(total, each.sql) : total,
+      digits: { precision: Math.min(MOST, natural), scale },
+    },
     context,
   );
 }
 
-/** The most places a decimal put in bins of a whole width may have (`exactBin`). */
-export const BIN_PLACES = 17;
+/**
+ * The largest whole number not above an exact number, as a decimal without
+ * places, which has room for every one; a whole number is its own. A bin of
+ * a whole width from a whole origin has the same start for both.
+ */
+export function floored(value: Compiled): Operand {
+  if (value.type === "integer") return operand(value) ?? { sql: value.sql, digits: ANY_WHOLE };
+  const digits = digitsOf(value);
+  const precision = digits === null ? MOST : Math.min(MOST, wholeOf(digits) + 1);
+  return { sql: sql`FLOOR(${value.sql})`, digits: { precision, scale: 0 } };
+}
 
 /**
- * `value - remainder`, for the bins of a whole width from a whole origin:
- * the remainder is a decimal of at most 21 whole digits (that of a
- * `BIGINT` width, and a carry) and the value's own places, so with
- * `BIN_PLACES` at most the difference keeps every digit.
+ * `number - remainder`, the start of the bin a whole number is in
+ * (`binWriter`): the remainder has at most the digits of a `BIGINT` width,
+ * and may take a number at the end of 38 digits past them.
  */
-export function lessRemainder(value: Compiled, remainder: Sql): Sql {
-  const each = operand(value);
-  if (each === null) throw new Error("A decimal's digits must be known to put it in bins.");
-  const { scale } = each.digits;
-  const less = addExact(each, { sql: remainder, digits: { precision: 21 + scale, scale } }, "-");
-  if (less === null) throw new Error("A decimal has too many places to put in bins.");
-  return less.sql;
+export function lessRemainder(number: Operand, remainder: Sql, present: Sql): Operand {
+  const less = addExact(number, { sql: remainder, digits: { precision: 21, scale: 0 } }, "-");
+  if (less === null) throw new Error("A whole number has no places to lose.");
+  return less.past ? { ...less, sql: orPast(less.sql, present) } : less;
 }
 
 /** The digits, as text, of an exact number as the narrowest decimal that holds them; null past 38. */
@@ -310,3 +310,238 @@ export function exactType(text: string): string | null {
   const digits = decimalOf(text);
   return digits === null ? null : decimalType(digits);
 }
+
+/** Whether a value is an exact number in the statement: some a person is shown as one are found in doubles. */
+const isExact = (value: Compiled): boolean =>
+  (value.type === "integer" || value.type === "decimal") &&
+  !/^(?:DOUBLE|FLOAT|REAL)$/i.test(value.databaseType ?? "");
+
+/** The most whole digits and the most places of several numbers. */
+interface Room {
+  whole: number;
+  scale: number;
+}
+
+const roomFor = (all: readonly Room[]): Room => ({
+  whole: Math.max(0, ...all.map(({ whole }) => whole)),
+  scale: Math.max(0, ...all.map(({ scale }) => scale)),
+});
+
+/** Whether one decimal holds every digit of each. */
+const holds = (...all: Room[]): boolean => {
+  const { whole, scale } = roomFor(all);
+  return whole + scale <= MOST;
+};
+
+const roomOf = (digits: Digits): Room => ({ whole: wholeOf(digits), scale: digits.scale });
+
+/** What the engine takes a value for beside a decimal: a `BIGINT` for one of twenty digits. */
+function engineRoom(value: Compiled, digits: Digits): Room {
+  const own = roomOf(digits);
+  const wide = own.whole === WHOLE_TYPES.BIGINT && !isDecimalType(value.databaseType);
+  return wide ? { ...own, whole: own.whole + 1 } : own;
+}
+
+/** A number constant, as exactly as it was written. */
+interface Constant {
+  text: string;
+  /** The room of the type it is bound as (`exactType`), or would be if any held it. */
+  room: Room;
+  /** Whether it is bound as a `BIGINT` as it stands. */
+  asBigint: boolean;
+}
+
+function constantOf(value: Compiled): Constant | null {
+  const text = constantText(value);
+  const digits = text === undefined ? null : (decimalOf(text) ?? literalDigits(text));
+  if (text === undefined || digits === null) return null;
+  return { text, room: roomOf(digits), asBigint: Number.isSafeInteger(value.literal?.value) };
+}
+
+const boundExactly = (value: Compiled, { text }: Constant): Compiled => ({
+  ...value,
+  sql: param(text, "exact"),
+  type: text.includes(".") ? "decimal" : "integer",
+});
+
+/**
+ * The largest number of `scale` places not above a constant, counted in
+ * those places, and whether it is the constant itself.
+ */
+function floorAt({ text }: Constant, scale: number): { units: bigint; same: boolean } {
+  const [whole = "", places = ""] = text.replace("-", "").split(".");
+  const kept = BigInt(`${whole}${places.slice(0, scale).padEnd(scale, "0")}`);
+  const same = !/[1-9]/.test(places.slice(scale));
+  if (!text.startsWith("-")) return { units: kept, same };
+  return { units: same ? -kept : -kept - 1n, same };
+}
+
+/** A count of `scale` places as plain digits. */
+function written(units: bigint, scale: number): string {
+  const digits = (units < 0n ? -units : units).toString().padStart(scale + 1, "0");
+  const at = digits.length - scale;
+  const text = scale === 0 ? digits : `${digits.slice(0, at)}.${digits.slice(at)}`;
+  return units < 0n ? `-${text}` : text;
+}
+
+const FLIPPED: Record<Comparison, Comparison> = {
+  "=": "=",
+  "<": ">",
+  "<=": ">=",
+  ">": "<",
+  ">=": "<=",
+};
+
+/**
+ * `value op constant` where no decimal holds both: asked of the numbers of
+ * the value's own type, which is as exact. No number of its places lies
+ * between a constant and the largest of them that is not above it; one past
+ * all that its type holds is above, or below, every value. `true` stands for
+ * every value there is, and `false` for none.
+ */
+function withinType(
+  operator: Comparison,
+  constant: Constant,
+  digits: Digits,
+): { operator: Comparison; text: string } | boolean {
+  const { units, same } = floorAt(constant, digits.scale);
+  const past = 10n ** BigInt(digits.precision);
+  const upward = operator === ">" || operator === ">=";
+  if (units >= past) return operator !== "=" && !upward;
+  if (units <= -past) return upward;
+  if (same) return { operator, text: written(units, digits.scale) };
+  if (operator === "=") return false;
+  return { operator: upward ? ">" : "<=", text: written(units, digits.scale) };
+}
+
+type Refusal = { refused: string };
+
+/** The stored values of a comparison or a choice, made decimals where that gives them room; else why not. */
+function alike(values: readonly Compiled[], verb: string, context: CallContext) {
+  const digits = values.map(digitsOf);
+  if (digits.some((each) => each === null)) return { refused: WIDTH_UNKNOWN } satisfies Refusal;
+  const known = digits as Digits[];
+  if (holds(...values.map((value, index) => engineRoom(value, known[index] as Digits)))) {
+    return [...values];
+  }
+  if (!holds(...known.map(roomOf))) {
+    return { refused: tooManyDigits("Databricks", verb, context) } satisfies Refusal;
+  }
+  return values.map((value): Compiled => {
+    const each = operand(value) as Operand;
+    return { ...value, sql: each.sql, databaseType: decimalType(each.digits) };
+  });
+}
+
+/**
+ * A comparison (`operator`, or `in`) of exact numbers, exactly: constants
+ * are the digits they were written with, never doubles, and the common type
+ * of what is compared holds every digit of each. Where none does, a constant
+ * is brought to the value's own type (`withinType`), and two columns are
+ * refused. The stored value is compared as it is, so the engine can still
+ * skip files by it.
+ */
+export const comparedExactly =
+  (operator: Comparison | "!=" | "in", writer: FunctionWriter): FunctionWriter =>
+  (context) => {
+    const stored = context.args.filter(({ literal }) => literal === undefined);
+    const constants = context.args.map((arg) =>
+      arg.literal === undefined ? null : constantOf(arg),
+    );
+    const given = constants.filter((each) => each !== null);
+    const nothing = stored.length + given.length < 2;
+    // A number in bins is compared as a range of the number (`compareBinned`).
+    if (nothing || !stored.every(isExact) || stored.some(({ binned }) => binned)) {
+      return writer(context);
+    }
+    const whole = stored.every(({ type }) => type === "integer");
+    if (whole && given.every(({ asBigint }) => asBigint)) return writer(context);
+
+    const values = alike(stored, "compare", context);
+    if ("refused" in values) return context.unsupported(values.refused);
+    const rooms = values.map((value) => engineRoom(value, digitsOf(value) as Digits));
+    const bigints = given.some(({ asBigint }) => asBigint) ? [{ whole: 20, scale: 0 }] : [];
+    const asGiven = holds(...rooms, ...bigints, ...given.map(({ room }) => room));
+    let next = 0;
+    const args = context.args.map((arg, index): Compiled => {
+      if (arg.literal === undefined) return values[next++] as Compiled;
+      const constant = constants[index] ?? null;
+      return constant === null || (asGiven && constant.asBigint)
+        ? arg
+        : boundExactly(arg, constant);
+    });
+    if (asGiven || holds(...rooms, ...given.map(({ room }) => room))) {
+      return writer({ ...context, args });
+    }
+    if (values.length > 1) {
+      return context.unsupported(tooManyDigits("Databricks", "compare", context));
+    }
+    const digits = digitsOf(values[0] as Compiled) as Digits;
+    const equalTo = (constant: Constant) => {
+      const own = withinType("=", constant, digits);
+      return typeof own === "object" ? { ...constant, text: own.text } : null;
+    };
+    if (operator === "in") {
+      // A constant that is none of the type's numbers is no value's, and is left out.
+      const listed = args.flatMap((arg, index) => {
+        const constant = constants[index] ?? null;
+        if (constant === null) return [arg];
+        const own = equalTo(constant);
+        return own === null ? [] : [boundExactly(arg, own)];
+      });
+      return writer({ ...context, args: listed });
+    }
+    const [left, right] = args as [Compiled, Compiled];
+    const flipped = left.literal !== undefined;
+    const [value, other] = flipped ? [right, left] : [left, right];
+    const constant = given[0] as Constant;
+    const base = operator === "!=" ? "=" : operator;
+    const asked = withinType(flipped ? FLIPPED[base] : base, constant, digits);
+    if (typeof asked === "object") {
+      const bound = boundExactly(other, { ...constant, text: asked.text });
+      if (operator === "!=") return writer({ ...context, args: [value, bound] });
+      return {
+        sql: sql`(${value.sql} ${raw(asked.operator)} ${bound.sql})`,
+        type: "boolean",
+      };
+    }
+    // True or false of every value; missing where it is, which `!=` counts as different.
+    const always = operator === "!=" ? raw("(1 = 1)") : sql`(${value.sql} IS NOT NULL)`;
+    return {
+      sql: asked || operator === "!=" ? always : raw("(1 = 0)"),
+      type: "boolean",
+      definite: true,
+    };
+  };
+
+/**
+ * `case` and `coalesce` of decimals, whose values are each made a decimal,
+ * so the type the engine gives the choice holds every digit of each, or
+ * refused. `values` says which arguments are values, a `case`'s conditions
+ * being none.
+ */
+export const chosenExactly =
+  (writer: FunctionWriter, values: (index: number, count: number) => boolean): FunctionWriter =>
+  (context) => {
+    if (context.call.type !== "decimal") return writer(context);
+    const { args } = context;
+    const isValue = (arg: Compiled, index: number) =>
+      values(index, args.length) && arg.literal?.value !== null;
+    const chosen = args.filter(isValue);
+    if (!chosen.every(isExact)) return writer(context);
+    const operands = chosen.map(operand);
+    if (operands.some((each) => each === null)) return context.unsupported(WIDTH_UNKNOWN);
+    const known = operands as Operand[];
+    if (!holds(...known.map(({ digits }) => roomOf(digits)))) {
+      return context.unsupported(tooManyDigits("Databricks", "choose between", context));
+    }
+    let next = 0;
+    return writer({
+      ...context,
+      args: args.map((arg, index): Compiled => {
+        if (!isValue(arg, index)) return arg;
+        const { sql: own, digits } = known[next++] as Operand;
+        return { ...arg, sql: own, digits, databaseType: decimalType(digits) };
+      }),
+    });
+  };

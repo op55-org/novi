@@ -1056,6 +1056,12 @@ offset. One written without is the clock of the session's zone, which the
 result does not name: Novi refuses it. Select it as text instead,
 `date_format(ordered_at, "yyyy-MM-dd'T'HH:mm:ssXXX")`.
 
+**Numbers.** A decimal holds 38 digits. Novi adds, multiplies, compares,
+and chooses between decimal columns where one decimal holds every digit of
+the result, and refuses otherwise, naming the columns: two of
+`DECIMAL(38, 18)` cannot be added. Declare columns with the digits they
+need (`DECIMAL(18, 2)`), or use **As a number** to compute approximately.
+
 **Text** compares by its bytes. A column of another collation (`STRING
 COLLATE UTF8_LCASE`) is read the same way, so `a` and `A` differ there
 too in Novi's questions.

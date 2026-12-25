@@ -7,6 +7,7 @@ import { compile, databricks, tryCompile } from "../src/index.ts";
 import { raw, render } from "../src/sql.ts";
 import { relations, schemaOf, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
+import { mulberry32, pick } from "./random.ts";
 
 /**
  * What must hold in Databricks statements themselves. Nothing stands in
@@ -58,7 +59,7 @@ describe("Databricks statements", () => {
       call("and", [
         call("=", [col("status"), lit("paid'); DROP TABLE orders; --")]),
         call(">", [col("total"), lit(10.5)]),
-        call(">", [col("total"), lit(1e300)]),
+        call(">", [col("total"), lit(3)]),
         call(">=", [col("created_at"), lit("2026-01-15T10:00:00Z", "datetime")]),
         call("in", [col("quantity"), lit(1), lit(2)]),
       ]),
@@ -73,12 +74,12 @@ describe("Databricks statements", () => {
     expect(params).toEqual([
       "paid'); DROP TABLE orders; --",
       "10.5",
-      1e300,
+      3,
       "2026-01-15T10:00:00.000Z",
       1,
       2,
     ]);
-    expect(kinds).toEqual(["text", "exact", "number", "instant", "integer", "integer"]);
+    expect(kinds).toEqual(["text", "exact", "integer", "instant", "integer", "integer"]);
   });
 
   it("write a value used twice once, and copy it into the editor as one tag", () => {
@@ -292,55 +293,61 @@ const number = (name: string, precision: number, scale: number) => ({
   digits: { precision, scale },
 });
 const written = (result: ReturnType<typeof addExact>) =>
-  result === null ? null : { text: render(result.sql, databricks).text, ...result.digits };
+  result === null
+    ? null
+    : { text: render(result.sql, databricks).text, ...result.digits, past: result.past };
+
+/** A plain decimal as a count of its last places. */
+const unitsOf = (text: string): { units: bigint; scale: number } => {
+  const [whole = "", places = ""] = text.split(".");
+  return { units: BigInt(`${whole}${places}`), scale: places.length };
+};
+const compareExactly = (a: string, b: string): number => {
+  const [x, y] = [unitsOf(a), unitsOf(b)];
+  const scale = Math.max(x.scale, y.scale);
+  const at = (each: typeof x) => each.units * 10n ** BigInt(scale - each.scale);
+  return at(x) === at(y) ? 0 : at(x) > at(y) ? 1 : -1;
+};
 
 describe("Databricks' exact numbers", () => {
-  it("add and subtract as they are while the result's type holds every digit", () => {
+  it("add and subtract while the result's type holds every digit, and narrow nothing to make it", () => {
     expect(written(addExact(number("a", 10, 2), number("b", 12, 5), "+"))).toEqual({
       text: "(a + b)",
       precision: 14,
       scale: 5,
+      past: false,
     });
     expect(written(addExact(number("a", 37, 10), number("b", 37, 10), "-"))).toEqual({
       text: "(a - b)",
       precision: 38,
       scale: 10,
+      past: false,
     });
-    // The engine would drop a place for the carry: both are made decimals it leaves whole.
-    expect(written(addExact(number("a", 38, 10), number("b", 19, 0), "-"))).toEqual({
-      text: "(CAST(a AS DECIMAL(37,10)) - CAST(b AS DECIMAL(37,10)))",
-      precision: 38,
-      scale: 10,
-    });
+    // The engine would drop a place for the carry.
+    expect(addExact(number("a", 38, 10), number("b", 19, 0), "-")).toBeNull();
+    expect(addExact(number("a", 38, 0), number("b", 2, 1), "+")).toBeNull();
+    // Whole numbers have no places to lose: only a result past 38 digits is wrong.
     expect(written(addExact(number("a", 38, 0), number("b", 38, 0), "+"))).toEqual({
       text: "(a + b)",
       precision: 38,
       scale: 0,
+      past: true,
     });
-    expect(addExact(number("a", 38, 38), number("b", 10, 2), "+")).toBeNull();
   });
 
-  it("multiply with every place kept, narrowing whole digits, or not at all", () => {
+  it("multiply with every place kept, or not at all", () => {
     expect(written(multiplyExact(number("a", 18, 2), number("b", 18, 4)))).toEqual({
       text: "(a * b)",
       precision: 37,
       scale: 6,
+      past: false,
     });
-    // The factor declared with fewer whole digits keeps them all; the other, what is left of 37.
-    expect(written(multiplyExact(number("a", 38, 2), number("b", 10, 2)))).toEqual({
-      text: "(CAST(a AS DECIMAL(27,2)) * b)",
-      precision: 38,
-      scale: 4,
-    });
-    expect(written(multiplyExact(number("a", 28, 4), number("b", 28, 4)))).toEqual({
-      text: "(CAST(a AS DECIMAL(19,4)) * CAST(b AS DECIMAL(18,4)))",
-      precision: 38,
-      scale: 8,
-    });
-    // Whole numbers have no places to lose.
-    expect(written(multiplyExact(number("a", 38, 0), number("b", 19, 0)))?.text).toBe("(a * b)");
-    // 36 places leave one whole digit for the two.
-    expect(multiplyExact(number("a", 38, 18), number("b", 38, 18))).toBeNull();
+    expect(multiplyExact(number("a", 38, 2), number("b", 10, 2))).toBeNull();
+    expect(multiplyExact(number("a", 28, 4), number("b", 28, 4))).toBeNull();
+    // Two of 64 bits have 38 digits together, which is all a decimal has.
+    const wide = written(multiplyExact(number("a", 19, 0), number("b", 19, 0)));
+    expect(wide).toEqual({ text: "(a * b)", precision: 38, scale: 0, past: false });
+    expect(written(multiplyExact(number("a", 38, 0), number("b", 19, 0)))?.past).toBe(true);
   });
 
   const amounts = (type: string) => withColumn("orders", "total", { databaseType: type });
@@ -356,35 +363,248 @@ describe("Databricks' exact numbers", () => {
       databricks,
       { reportTimeZone: "UTC", weekStart: 1 },
     );
+  /** Why an expression is refused, which it must be. */
+  const refusal = (expr: Expr, tables?: RelationInfo[]): string => {
+    const result = computed(expr, tables);
+    if (result.ok) throw new Error(`Expected a refusal, not ${result.request.text}`);
+    return result.diagnostics.map(({ message }) => message).join(" ");
+  };
 
   it("compute whole numbers as decimals, which never wrap", () => {
     const sum = computed(call("+", [col("quantity"), col("id")]));
-    expect(sum.ok && sum.request.text).toContain(
-      "(CAST(t0.`quantity` AS DECIMAL(19,0)) + CAST(t0.`id` AS DECIMAL(19,0)))",
+    expect(sum.ok && sum.request.text).toMatch(
+      /\(CAST\(t0\.`quantity` AS DECIMAL\(\d+,0\)\) \+ CAST\(t0\.`id` AS DECIMAL\(\d+,0\)\)\)/,
     );
     const total = compiled("orders", {
       aggregations: [{ name: "all", expr: call("sum", [col("quantity")]) }],
     });
-    expect(total.text).toContain("SUM(CAST(t0.`quantity` AS DECIMAL(19,0)))");
+    expect(total.text).toMatch(/SUM\(CAST\(t0\.`quantity` AS DECIMAL\(\d+,0\)\)\)/);
   });
 
-  it("refuse a product no decimal holds, naming its columns and another way", () => {
-    const squared = computed(call("*", [col("total"), col("total")]), amounts("DECIMAL(38,18)"));
-    expect(squared.ok).toBe(false);
-    if (!squared.ok) {
-      expect(squared.diagnostics.map((each) => each.message)).toEqual([
-        expect.stringMatching(/^Databricks cannot multiply “Total” exactly.*“As a number”/),
-      ]);
-    }
-    const unknown = computed(call("*", [col("total"), col("total")]), amounts("VARIANT"));
-    expect(unknown.ok).toBe(false);
-  });
-
-  it("compare exact numbers whose common type would round one of them as decimals that hold both", () => {
-    const wide = withColumn("orders", "total", { databaseType: "DECIMAL(38,0)" });
-    expect(whereOf("orders", call(">", [col("total"), lit(10.5)]), wide).where).toBe(
-      "WHERE (CAST(t0.`total` AS DECIMAL(38,1)) > CAST(:p1 AS DECIMAL(3,1)))",
+  it("raise a number past 38 digits, which a warehouse may be set to make missing instead", () => {
+    const raised =
+      "CASE WHEN PRESENT THEN RAISE_ERROR('ARITHMETIC_OVERFLOW: a number of more than 38 digits') END)";
+    const whole = amounts("DECIMAL(38,0)").map((each) => ({
+      ...each,
+      columns: each.columns.map((own) =>
+        own.name === "quantity" ? { ...own, databaseType: "INT" } : own,
+      ),
+    }));
+    const product = computed(call("*", [col("total"), col("total"), col("quantity")]), whole);
+    expect(product.ok && product.request.text).toContain(
+      `COALESCE(((t0.\`total\` * t0.\`total\`) * CAST(t0.\`quantity\` AS DECIMAL(10,0))), ${raised.replace(
+        "PRESENT",
+        "t0.`total` IS NOT NULL AND t0.`total` IS NOT NULL AND t0.`quantity` IS NOT NULL",
+      )}`,
     );
+    const total = (type: string) =>
+      compiled(
+        "orders",
+        { aggregations: [{ name: "all", expr: call("sum", [col("total")]) }] },
+        NY,
+        amounts(type),
+      ).text;
+    // A total has ten digits more than its values where they fit.
+    expect(total("DECIMAL(21,2)")).toContain("SUM(t0.`total`)");
+    expect(total("DECIMAL(21,2)")).not.toContain("RAISE_ERROR");
+    expect(total("DECIMAL(24,2)")).toContain(
+      `COALESCE(SUM(t0.\`total\`), ${raised.replace("PRESENT", "COUNT(t0.`total`) > 0")}`,
+    );
+    const tens = (type: string, places: number) => {
+      const result = computed(call("round", [col("total"), lit(places)]), amounts(type));
+      return result.ok && result.request.text.includes("RAISE_ERROR");
+    };
+    expect([
+      tens("DECIMAL(38,0)", -2),
+      tens("DECIMAL(38,0)", 2),
+      tens("DECIMAL(38,2)", -2),
+    ]).toEqual([true, false, false]);
+  });
+
+  it("refuse what no decimal holds, naming the columns and another way, and round nothing", () => {
+    const wide = amounts("DECIMAL(38,18)");
+    expect(refusal(call("*", [col("total"), col("total")]), wide)).toMatch(
+      /^Databricks cannot multiply “Total” exactly.*“As a number”/,
+    );
+    expect(refusal(call("+", [col("total"), col("total")]), wide)).toMatch(/cannot add “Total”/);
+    expect(refusal(call("+", [col("total"), col("quantity")]), amounts("DECIMAL(38,30)"))).toMatch(
+      /cannot add “Total” and “Quantity” exactly/,
+    );
+    expect(
+      refusal(call("coalesce", [col("total"), col("quantity")]), amounts("DECIMAL(38,30)")),
+    ).toMatch(/cannot choose between “Total” and “Quantity” exactly/);
+    expect(refusal(call("*", [col("total"), col("total")]), amounts("VARIANT"))).toMatch(
+      /did not say how many digits/,
+    );
+    // Each stays as it is where the choice's type holds both.
+    const chosen = computed(call("coalesce", [col("total"), lit(0)]), wide);
+    expect(chosen.ok && chosen.request.text).toContain(
+      "COALESCE(t0.`total`, CAST(:p1 AS DECIMAL(1,0)))",
+    );
+  });
+
+  it("are compared with a constant as they are stored, never cast to a type they may not fit", () => {
+    const wide = amounts("DECIMAL(38,0)");
+    const cases: [string, string, unknown[]][] = [
+      [">", "(t0.`total` > CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
+      [">=", "(t0.`total` > CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
+      ["<", "(t0.`total` <= CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
+      ["<=", "(t0.`total` <= CAST(:p1 AS DECIMAL(2,0)))", ["10"]],
+      ["=", "(1 = 0)", []],
+      ["!=", "(1 = 1)", []],
+    ];
+    for (const [operator, where, params] of cases) {
+      const found = whereOf("orders", call(operator, [col("total"), lit(10.5)]), wide);
+      expect({ operator, where: found.where, params: found.params }).toEqual({
+        operator,
+        where: `WHERE ${where}`,
+        params,
+      });
+    }
+    const listed = call("in", [col("total"), lit(10.5), lit(7), lit(1e300)]);
+    expect(whereOf("orders", listed, wide)).toMatchObject({
+      where: "WHERE (t0.`total` IN (CAST(:p1 AS DECIMAL(1,0))))",
+      params: ["7"],
+    });
+    // Exactly, however a small number is written.
+    const small = whereOf("orders", call(">", [col("total"), lit(1e-7)]), amounts("DECIMAL(12,2)"));
+    expect(small).toMatchObject({
+      where: "WHERE (t0.`total` > CAST(:p1 AS DECIMAL(8,7)))",
+      params: ["0.0000001"],
+    });
+    // A BIGINT beside many places is a decimal of twenty digits to the engine.
+    const places = whereOf("orders", call(">", [col("total"), lit(3)]), amounts("DECIMAL(38,30)"));
+    expect(places.where).toBe("WHERE (t0.`total` > CAST(:p1 AS DECIMAL(1,0)))");
+  });
+
+  it("are refused beside a column whose digits together pass 38", () => {
+    const both = (type: string) => {
+      const query = tableQuery("databricks", "orders", {
+        filters: [call(">", [col("total"), col("quantity")])],
+        fields: [col("id")],
+      });
+      const tables = withColumn("orders", "total", { databaseType: type }).map((each) => ({
+        ...each,
+        columns: each.columns.map((own) =>
+          own.name === "quantity" ? { ...own, databaseType: "BIGINT" } : own,
+        ),
+      }));
+      const result = tryCompile(resolve(query, metadataFrom(tables)), databricks, {
+        reportTimeZone: "UTC",
+        weekStart: 1,
+      });
+      return result.ok
+        ? result.request.text.split("\n").find((line) => line.startsWith("WHERE "))
+        : result.diagnostics.map(({ message }) => message).join(" ");
+    };
+    expect(both("DECIMAL(20,18)")).toBe("WHERE (t0.`total` > t0.`quantity`)");
+    expect(both("DECIMAL(20,19)")).toBe(
+      "WHERE (t0.`total` > CAST(t0.`quantity` AS DECIMAL(19,0)))",
+    );
+    expect(both("DECIMAL(20,20)")).toMatch(/cannot compare “Total” and “Quantity” exactly/);
+  });
+
+  it("match a constant as arithmetic without limits says, whatever the type and the constant", () => {
+    const random = mulberry32(20261225);
+    const digits = (count: number) =>
+      Array.from({ length: count }, () => Math.floor(random() * 10)).join("");
+    /** A number of a type, near the ends of what it holds as often as not. */
+    const numberOf = (precision: number, scale: number) => {
+      const all =
+        random() < 0.4
+          ? pick(random, ["9".repeat(precision), "0".repeat(precision)])
+          : digits(precision);
+      const text = `${all.slice(0, precision - scale) || "0"}${scale > 0 ? `.${all.slice(precision - scale)}` : ""}`;
+      return random() < 0.5 ? `-${text}` : text;
+    };
+    const constants = (value: string): string[] => {
+      const plain = value.replace("-", "");
+      const sign = value.startsWith("-") ? "-" : "";
+      const longer = `${plain}${plain.includes(".") ? "" : "."}${pick(random, ["5", "0001", "9"])}`;
+      return [value, `${sign}${longer}`, `${sign}1${plain}`, "0", "0.5", "-0.5"];
+    };
+    const compares: Record<string, (order: number) => boolean> = {
+      "=": (order) => order === 0,
+      "!=": (order) => order !== 0,
+      "<": (order) => order < 0,
+      "<=": (order) => order <= 0,
+      ">": (order) => order > 0,
+      ">=": (order) => order >= 0,
+    };
+    /** What a condition of these tests' says of a stored value, its casts checked to be of constants. */
+    const says = (condition: string, constant: string, value: string): boolean => {
+      if (condition === "(1 = 0)") return false;
+      if (condition === "(1 = 1)" || condition === "(t0.`total` IS NOT NULL)") return true;
+      const not = /^\((.*) IS NOT TRUE\)$/.exec(condition)?.[1];
+      if (not !== undefined) return !says(not, constant, value);
+      const bound = "CAST\\(:p1 AS DECIMAL\\(\\d+,\\d+\\)\\)";
+      const column = "t0\\.`total`";
+      const order = compareExactly(value, constant);
+      for (const [left, right, by] of [
+        [column, bound, order],
+        [bound, column, -order],
+      ] as const) {
+        const found = new RegExp(`^\\(${left} (=|<=?|>=?) ${right}\\)$`).exec(condition);
+        if (found !== null) return (compares[found[1] ?? ""] as (order: number) => boolean)(by);
+      }
+      throw new Error(`Not a comparison these tests read: ${condition}`);
+    };
+    const wrong: string[] = [];
+    let checked = 0;
+    for (const [precision, scale] of [
+      [38, 0],
+      [38, 2],
+      [38, 18],
+      [38, 37],
+      [38, 38],
+      [20, 5],
+      [5, 5],
+    ] as const) {
+      const tables = amounts(`DECIMAL(${precision},${scale})`);
+      for (let n = 0; n < 12; n++) {
+        const value = numberOf(precision, scale);
+        for (const constant of constants(value)) {
+          // What an exact constant may be: 38 digits in all.
+          if (constant.replace(/\D/g, "").length > 38) continue;
+          for (const [operator, holds] of Object.entries(compares)) {
+            const literal = lit(constant, "number");
+            for (const flipped of [false, true]) {
+              const sides = flipped ? [literal, col("total")] : [col("total"), literal];
+              const { where, params } = whereOf("orders", call(operator, sides), tables);
+              const order = compareExactly(value, constant);
+              const expected = holds(flipped ? -order : order);
+              checked += 1;
+              const said = says(where.replace(/^WHERE /, ""), String(params[0] ?? ""), value);
+              if (said !== expected) {
+                wrong.push(
+                  `${value} ${operator} ${constant}, flipped ${flipped}: ${where} ${params}`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(checked).toBeGreaterThan(3000);
+  });
+
+  it("are put in bins of a whole width from their whole part, whatever their places", () => {
+    const bin = call("bin", [col("total")], { width: 10, origin: 0 });
+    const inBin = (type: string) =>
+      whereOf("orders", call("=", [bin, lit(20)]), amounts(type)).where;
+    for (const [type, number] of [
+      ["DECIMAL(12,2)", "t0.`total`"],
+      // Beside a BIGINT, the engine would drop places of these.
+      ["DECIMAL(38,2)", "FLOOR(t0.`total`)"],
+      ["DECIMAL(38,30)", "FLOOR(t0.`total`)"],
+    ] as const) {
+      const start = computed(bin, amounts(type));
+      expect(start.ok && start.request.text, type).toContain(
+        "(FLOOR(t0.`total`) - (((FLOOR(t0.`total`) % :p1) + :p2) % :p1))",
+      );
+      expect(inBin(type), type).toBe(`WHERE ((${number} >= :p1) AND (${number} < :p2))`);
+    }
   });
 
   it("bind exact numbers as written, up to 38 digits", () => {
@@ -432,6 +652,13 @@ describe("Databricks' errors", () => {
     const past = /past the largest the database holds/;
     expect(mapped("[ARITHMETIC_OVERFLOW] Overflow", "22003").message).toMatch(past);
     expect(mapped("[NUMERIC_VALUE_OUT_OF_RANGE.WITH_SUGGESTION] 1").message).toMatch(past);
+    // As the statement raises it where a warehouse would make the number missing.
+    expect(
+      mapped(
+        "[USER_RAISED_EXCEPTION] ARITHMETIC_OVERFLOW: a number of more than 38 digits",
+        "P0001",
+      ).message,
+    ).toMatch(past);
     expect(mapped("[INSUFFICIENT_PERMISSIONS] no SELECT", "42501").code).toBe("forbidden");
     expect(mapped("Statement was canceled").code).toBe("query-cancelled");
     expect(mapped("[PARSE_SYNTAX_ERROR] near 'x'", "42601").code).toBe("query-failed");
