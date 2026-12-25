@@ -78,7 +78,7 @@ export function functionsOf(
     .sort();
   const withheld = Object.entries(dialect.withheld ?? {})
     .filter(([name]) => support.has(name))
-    .map(([name, types]) => [name, [...types]] as const);
+    .map(([name, types]): [string, BaseType[]] => [name, [...types]]);
   return {
     functions: names,
     ...(withheld.length > 0 ? { functionsWithheld: Object.fromEntries(withheld) } : {}),
