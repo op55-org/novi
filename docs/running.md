@@ -3338,7 +3338,7 @@ directory answers for a locked account:
 
 | Its answer | **Try it** says | Once unlocked, the right password |
 | --- | --- | --- |
-| Says that the account is locked, or refuses it by a rule (389 Directory Server; OpenLDAP's ppolicy overlay with `ppolicy_use_lockout`) | The directory refused them without judging the password | Signs them in at once: Novi counted nothing meanwhile. |
+| Says that the account is locked, or refuses it by a rule (OpenLDAP's ppolicy overlay with `ppolicy_use_lockout`; 389 Directory Server where it does so) | The directory refused them without judging the password | Signs them in at once: Novi counted nothing meanwhile. |
 | The same as for a wrong password (Active Directory; OpenLDAP without that setting) | The directory did not take the password | Signs them in at once, unless their tries used up **Wrong passwords in a row**. Then it does 30 minutes after the last one Novi sent on. |
 
 #### Passwords to change
@@ -3421,10 +3421,15 @@ activity log.
 
 **Emptying `NOVI_SIGN_IN_PROXIES` shuts out everyone who comes in only
 through the proxy, administrators among them.** Once the server has
-started with it empty, their sessions end and their
-[tokens](#when-a-token-stops) are refused, until it lists the proxy again.
-Novi refuses a change made on its own pages that would leave no
-administrator who can sign in; this one it cannot refuse.
+started with it empty, no one signs in through the proxy, and a session
+begun through it ends at its next request.
+[Tokens](#when-a-token-stops) are refused only for people with no password
+in Novi and no identity at another provider that works, and only until the
+list names an address again. Everyone else's tokens go on, also where
+[single sign-on is required](#requiring-single-sign-on) and their password
+signs them in nowhere: revoke those to stop them. Novi refuses a change
+made on its own pages that would leave no administrator who can sign in;
+this one it cannot refuse.
 
 - Before you empty it, see that an administrator can sign in another
   way: through another provider, or with a password while
