@@ -392,6 +392,74 @@ describe("a kind that sends the browser nowhere", () => {
     });
   });
 
+  describe("checked while another administrator changes it", () => {
+    const GOOD = "Novi can use this provider";
+
+    /** Acme's page, whose first server answers and whose other does not, and the change made elsewhere. */
+    async function checkingAcme() {
+      const user = userEvent.setup();
+      const api = new FakeSignInNovi();
+      const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+      api.check = ({ host }) =>
+        host === DIRECTORY.settings.host
+          ? { ok: true }
+          : { ok: false, problem: "Novi could not connect to it." };
+      const app = openApp(`/admin/sign-in/${acme.id}`, api);
+      const button = await screen.findByRole("button", { name: "Check" });
+      return {
+        user,
+        api,
+        check: () => user.click(button),
+        async changedElsewhere() {
+          api.changeElsewhere(acme.id, {
+            settings: { ...DIRECTORY.settings, host: "other.example.com" },
+          });
+          await act(() => app.queryClient.invalidateQueries());
+        },
+        shows: (host: string) => screen.findByDisplayValue(host),
+      };
+    }
+
+    it("drops what it found once the page shows the change, and checks that when asked", async () => {
+      const { api, check, changedElsewhere, shows } = await checkingAcme();
+      await check();
+      await screen.findByText(GOOD);
+      await changedElsewhere();
+      await shows("other.example.com");
+      expect(screen.queryByText(GOOD)).toBeNull();
+      await check();
+      expect(await screen.findByText("Novi could not connect to it.")).toBeTruthy();
+      expect(api.callsTo("POST", /\/check$/).at(-1)?.body).toMatchObject({
+        saved: { revision: 2 },
+      });
+    });
+
+    it("drops one still on its way", async () => {
+      const { api, check, changedElsewhere, shows } = await checkingAcme();
+      const held = api.wire.hold("POST", /\/check$/);
+      await check();
+      await waitFor(() => expect(held.count()).toBe(1));
+      expect(screen.getByText("Checking the provider…")).toBeTruthy();
+      await changedElsewhere();
+      await shows("other.example.com");
+      expect(screen.queryByText("Checking the provider…")).toBeNull();
+      held.end();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(screen.queryByText(GOOD)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("keeps what it found of a draft, which stays on the read it was started from", async () => {
+      const { user, check, changedElsewhere, shows } = await checkingAcme();
+      await user.type(screen.getByRole("textbox", { name: /^Name/ }), " directory");
+      await check();
+      await screen.findByText(GOOD);
+      await changedElsewhere();
+      await shows(DIRECTORY.settings.host);
+      expect(screen.getByText(GOOD)).toBeTruthy();
+    });
+  });
+
   it("says why this server cannot turn one on, or try it", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();

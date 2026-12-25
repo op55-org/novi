@@ -5831,7 +5831,8 @@ A trial carries the revision the page shows, and is refused with a
 conflict, before anything is sent anywhere, once that is not the saved
 one: a password goes only where the administrator saw it would. When the
 page reads a newer revision, it drops what a trial found and one still on
-its way.
+its way. **Check** of a saved provider's form is held to the same: its
+answer is shown beside the revision it was over, and beside no other.
 
 ### Requiring single sign-on
 

@@ -60,7 +60,8 @@ import { Rules } from "./Rules.tsx";
  *   it is on its way stays a change on top of what was saved.
  * - A secret is never shown: left alone it is kept, typed it is replaced.
  * - Check asks the provider about itself with the settings as typed; a
- *   change to the settings drops what it found.
+ *   change to them drops what it found, and so does another revision taken
+ *   into the form, with a check still on its way.
  * - Leaving the screen ends what was pending.
  */
 
@@ -96,6 +97,8 @@ type CheckState =
   | { state: "done"; result: ProviderCheck }
   | { state: "failed"; error: unknown };
 
+const IDLE: CheckState = { state: "idle" };
+
 export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: ProviderFormProps) {
   const queryClient = useQueryClient();
   const adding = saved === undefined;
@@ -108,7 +111,11 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const sending = useRef<Attempt | null>(null);
   const [saving, setSaving] = useState(false);
   const [tried, setTried] = useState(false);
-  const [check, setCheck] = useState<CheckState>({ state: "idle" });
+  /** The last check, and the revision of the saved provider it was over; none when adding one. */
+  const [checked, setChecked] = useState<{ over: number | undefined; now: CheckState }>({
+    over: undefined,
+    now: IDLE,
+  });
   const [saveError, setSaveError] = useState<unknown>(null);
   const [conflict, setConflict] = useState<{
     theirs: SignInProvider;
@@ -125,6 +132,10 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
   const resultId = useId();
 
   const { base, draft } = held;
+  const revision = base?.revision;
+  const check = checked.over === revision ? checked.now : IDLE;
+  // Over another revision, a check on its way is not of the settings the form shows.
+  useEffect(() => () => checks.end(), [revision, checks]);
   const choices = useMemo(
     () =>
       choicesFor(
@@ -170,12 +181,13 @@ export function ProviderForm({ kind, saved, groups, onSaved, cancel, trial }: Pr
 
   const changeSettings = (settings: ProviderDraft["settings"]) => {
     checks.end();
-    setCheck({ state: "idle" });
+    setChecked({ over: revision, now: IDLE });
     change({ settings });
   };
 
   const runCheck = () => {
     const attempt = checks.start();
+    const setCheck = (now: CheckState) => setChecked({ over: revision, now });
     setCheck({ state: "checking" });
     call(
       signInProviderRoutes.check,
