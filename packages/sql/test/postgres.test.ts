@@ -1,4 +1,4 @@
-import type { RelationInfo } from "@novi/core";
+import type { RelationInfo, Stage } from "@novi/core";
 import { call, col, custom, lit, metadataFrom } from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -206,7 +206,7 @@ forEachDialect(
             'SELECT DATE_TRUNC(\'month\', (t0."created_at" AT TIME ZONE CAST($1 AS text))) AS c0, t1."category" AS c1, SUM(t0."total") AS c2',
             'FROM "public"."orders" AS t0',
             `LEFT JOIN "public"."products" AS t1 ON (t0."product_id" = t1."id" AND CASE WHEN pg_catalog.pg_typeof((NULL::"public"."orders")."product_id") IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype) AND pg_catalog.pg_typeof(t1."id") IN ('pg_catalog.int2'::regtype, 'pg_catalog.int4'::regtype, 'pg_catalog.int8'::regtype) THEN t1."id" IS NOT NULL ELSE FALSE END)`,
-            'WHERE (t0."status" = CAST($2 AS text)) AND (((t0."created_at" >= CAST($3 AS timestamptz)) AND t0."created_at" < (CAST(CAST($4 AS text) AS timestamptz) + CAST(CAST($5 AS text) AS INTERVAL))))',
+            'WHERE (t0."status" = CAST($2 AS text)) AND (((t0."created_at" >= CAST($3 AS timestamptz)) AND (ISFINITE(t0."created_at") AND t0."created_at" < (CAST($4 AS timestamp) AT TIME ZONE \'UTC\'))))',
             "GROUP BY 1, 2",
             // Groups that tie on the sum are told apart by the groupings.
             "ORDER BY c2 DESC NULLS LAST, c0 ASC NULLS LAST, c1 ASC NULLS LAST",
@@ -217,11 +217,10 @@ forEachDialect(
           "America/New_York",
           "paid",
           "2026-01-01T05:00:00.000Z",
-          "275760-09-13T00:00:00.000Z",
-          "1 millisecond",
+          "275760-09-13T00:00:00.001",
         ]);
         // What each value stands for, as the compiler knew it, for engines with typed parameters.
-        expect(compiled.request.kinds).toEqual(["zone", "text", "instant", "text", "text"]);
+        expect(compiled.request.kinds).toEqual(["zone", "text", "instant", "local"]);
         expect(compiled.decoding).toEqual([
           { baseType: "datetime", time: "report-local" },
           { baseType: "string" },
@@ -231,6 +230,58 @@ forEachDialect(
           "created_at_month",
           "category",
           "sum_total",
+        ]);
+      });
+
+      it("counts and groups a time by whether it shows, and not again after a filter on it", () => {
+        const at = col("created_at");
+        const n = { name: "n", expr: call("count", []) };
+        const shows = (column: string) =>
+          `(ISFINITE(${column}) AND ${column} < (CAST($1 AS timestamp) AT TIME ZONE 'UTC'))`;
+        const statement = (stage: Stage) =>
+          compile(resolve(tableQuery("postgres", "orders", stage), metadata), postgres, {
+            reportTimeZone: "UTC",
+            weekStart: 1,
+          }).request.text.split("\n");
+        const from = 'FROM "public"."orders" AS t0';
+        const order = "ORDER BY c0 ASC NULLS LAST";
+        expect(statement({ aggregations: [{ name: "n", expr: call("count", [at]) }] })).toEqual([
+          `SELECT COUNT(CASE WHEN ${shows('t0."created_at"')} THEN t0."created_at" END) AS c0`,
+          from,
+        ]);
+        // By the column itself: grouped as stored, which its index serves, then each group once.
+        expect(statement({ breakouts: [{ name: "at", expr: at }], aggregations: [n] })).toEqual([
+          `SELECT CASE WHEN ${shows("g1.k0")} THEN g1.k0 END AS c0, SUM(g1.k1) AS c1`,
+          'FROM (SELECT t0."created_at" AS k0, COUNT(*) AS k1',
+          from,
+          "GROUP BY 1) AS g1",
+          "GROUP BY 1",
+          order,
+        ]);
+        expect(
+          statement({
+            breakouts: [{ name: "at", expr: call("time-bucket", [at], { unit: "month" }) }],
+            aggregations: [n],
+          }),
+        ).toEqual([
+          `SELECT CASE WHEN ${shows('t0."created_at"')} THEN DATE_TRUNC('month', (t0."created_at" AT TIME ZONE CAST($2 AS text))) END AS c0, COUNT(*) AS c1`,
+          from,
+          "GROUP BY 1",
+          order,
+        ]);
+        const range = call("time-range", [
+          at,
+          lit("2026-01-01", "date"),
+          lit("2026-02-01", "date"),
+        ]);
+        expect(
+          statement({ filters: [range], breakouts: [{ name: "at", expr: at }], aggregations: [n] }),
+        ).toEqual([
+          'SELECT t0."created_at" AS c0, COUNT(*) AS c1',
+          from,
+          'WHERE ((t0."created_at" >= CAST($1 AS timestamptz)) AND (t0."created_at" < CAST($2 AS timestamptz)))',
+          "GROUP BY 1",
+          order,
         ]);
       });
 

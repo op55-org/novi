@@ -13,6 +13,7 @@ import type {
 import { isTemporal, NoviError, SQL_LANGUAGE } from "@novi/core";
 import {
   hasErrors,
+  type JoinColumn,
   type ResolvedExpr,
   type ResolvedNamed,
   type ResolvedQuery,
@@ -22,7 +23,7 @@ import {
   type ScopeColumn,
   underlyingColumn,
 } from "@novi/query";
-import type { Compiled, Dialect, StoredRead, TimeRep } from "../dialect.ts";
+import type { Compiled, Dialect, Presence, StoredRead, TimeRep } from "../dialect.ts";
 import type { NativeSource } from "../native/columns.ts";
 import { nativeFragment } from "../native/render.ts";
 import { chunkSize, empty, ident, isEmpty, join, raw, type Sql, sql, word } from "../sql.ts";
@@ -36,6 +37,7 @@ import {
 } from "./expr.ts";
 import { splitGroups } from "./groups.ts";
 import { intoQuestion, withFiltersMoved } from "./move.ts";
+import { passedOn, presence, presentAt, readable } from "./presence.ts";
 import {
   GROUP_SHARED_SIZE,
   instantReads,
@@ -170,13 +172,23 @@ interface SubqueryColumn extends Carried {
  */
 type Carried = Pick<
   Compiled,
-  "type" | "time" | "reading" | "databaseType" | "digits" | "widthUnknown" | "bucket" | "nonFinite"
+  | "type"
+  | "time"
+  | "reading"
+  | "databaseType"
+  | "digits"
+  | "widthUnknown"
+  | "bucket"
+  | "nonFinite"
+  | "present"
 >;
 
 /**
  * The facts of `value` that a column holding it keeps (`Carried`). A
  * bucket keeps its unit, not the time it truncated, which is not read
- * where the column is.
+ * where the column is. A test that the value reads is still of the column
+ * it was kept in: what reads the value from another points it there
+ * (`readFrom`).
  */
 const carried = (value: Carried): Carried => ({
   type: value.type,
@@ -187,6 +199,14 @@ const carried = (value: Carried): Carried => ({
   widthUnknown: value.widthUnknown,
   bucket: value.bucket === undefined ? undefined : { unit: value.bucket.unit },
   nonFinite: value.nonFinite,
+  present: value.present,
+});
+
+/** A value a select passed on (`passedOn`), read from `column` of that select. */
+const readFrom = (column: Sql, value: Carried): Compiled => ({
+  sql: column,
+  ...carried(value),
+  present: presentAt(value.present, column),
 });
 
 /** Whether a value of `type` is a number whose width a dialect may need to know. */
@@ -325,6 +345,33 @@ const projection = (column: QueryColumn) =>
 
 const columnKey = (column: ScopeColumn): string =>
   `${fromKey(column)}\u0001${column.read.type === "table" ? column.read.info.name : column.read.index}`;
+
+/** The comparisons with a constant that a missing value never passes. */
+const PASSED_BY_VALUES = new Set(["=", "<", "<=", ">", ">=", "time-range"]);
+
+/**
+ * The columns of times that each row `filters` keep holds a value in that
+ * reads, by `columnKey`: those compared with a constant, or asked not to be
+ * missing. The filter has made the test (`presence.ts`), or its bounds
+ * prove it, so a grouping or a count of the column in the same step need
+ * not make it again.
+ */
+function readByFilters(filters: readonly ResolvedExpr[]): Set<string> {
+  const constant = (expr: ResolvedExpr) =>
+    expr.kind === "literal" &&
+    typeof expr.value === "string" &&
+    (expr.as === "date" || expr.as === "datetime");
+  const keys = new Set<string>();
+  for (const filter of filters) {
+    if (filter.kind !== "call") continue;
+    const compares = PASSED_BY_VALUES.has(filter.fn.name) && filter.args.some(constant);
+    if (!compares && filter.fn.name !== "not-null") continue;
+    for (const arg of filter.args) {
+      if (arg.kind === "column") keys.add(columnKey(arg.column));
+    }
+  }
+  return keys;
+}
 
 /**
  * The dependency level of each custom column: 0 when it reads no other
@@ -603,6 +650,9 @@ export class QueryCompiler {
         databaseType: column.databaseType,
         widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
         stored: true,
+        present: isTemporal(column.baseType)
+          ? this.presentIn(raw("NULL"), { ...column, databaseType: column.databaseType ?? null })
+          : undefined,
       })),
     };
   }
@@ -675,21 +725,21 @@ export class QueryCompiler {
       sql: read.sql,
       type: column.baseType,
       time: read.time,
-      stored: {
-        storage,
-        column: reference,
-        present: this.statement.dialect.time.ordered.has(storage)
-          ? storedPresence(
-              this.statement.dialect,
-              this.statement.settings,
-              reference,
-              info,
-              "reference",
-            )
-          : undefined,
-      },
+      stored: { storage, column: reference },
+      present: this.statement.dialect.time.ordered.has(storage)
+        ? this.presentIn(reference, info)
+        : undefined,
       databaseType,
       storedRead: through,
+    };
+  }
+
+  /** How to tell a time kept in `column` as `kept` says that reads from one that does not. */
+  private presentIn(column: Sql, kept: JoinColumn): Presence {
+    const { dialect, settings } = this.statement;
+    return {
+      column,
+      test: (held) => storedPresence(dialect, settings, held, kept, "reference"),
     };
   }
 
@@ -709,7 +759,7 @@ export class QueryCompiler {
       const text = this.storedText(reference, found.databaseType);
       if (text !== undefined) return text;
     }
-    const value: Compiled = { sql: reference, ...carried(found) };
+    const value = readFrom(reference, found);
     return (found.stored && this.storedRead(reference, value)) || value;
   }
 
@@ -1133,11 +1183,24 @@ export class QueryCompiler {
     );
 
     // A value that may not be finite is made missing where the step groups
-    // by it, sorts by it, or passes it to the step after. Where it leaves
-    // the statement, the result's reader makes it missing (as it does a
-    // hand-written question's), so the last step writes nothing more for it.
+    // by it, sorts by it, or passes it to the step after, and a time that
+    // reads as blank where the step groups by it (`presence.ts`). Where one
+    // leaves the statement, the result's reader makes it missing (as it does
+    // a hand-written question's), so the last step writes nothing more for it.
     // The inner step's aggregates leave it as they are, for the step around.
-    const values = stage.outputs.map((output) => compiler.compile(output.expr));
+    const tested = readByFilters(stage.filters);
+    const rows = new ExprCompiler(
+      this.statement,
+      {
+        ...reader,
+        column: (column) => {
+          const value = reader.column(column);
+          return tested.has(columnKey(column)) ? { ...value, present: undefined } : value;
+        },
+      },
+      { perGroup, inGroups: stage.breakouts.length > 0 },
+    );
+    const values = stage.outputs.map((output) => rows.compile(output.expr));
     const merged = layered
       ? undefined
       : this.groupedAsStored(stage, values, from, remaining, compiler);
@@ -1150,7 +1213,8 @@ export class QueryCompiler {
       const value = values[index] as Compiled;
       const grouping = stage.grouped && index < stage.breakouts.length;
       const asIs = asComputed(index) || (final && !grouping);
-      compiled.push(asIs ? value : bounded(value, dialect));
+      const made = asIs ? value : bounded(value, dialect);
+      compiled.push(asIs ? made : grouping ? readable(made) : passedOn(made));
     });
     /** An output the step sorts by, made missing where it is not finite. */
     const sortedOutput = (index: number): Compiled | undefined => {
@@ -1402,7 +1466,8 @@ export class QueryCompiler {
 
   /**
    * A step that groups by a column read as stored or missing
-   * (`StoredRead.present`: MySQL's dates that name no day), grouped first by
+   * (`StoredRead.present`: MySQL's dates that name no day; and
+   * `Compiled.present`: a time no result shows), grouped first by
    * the stored column, which an index or a sort key serves, and then by the
    * column as read in a select around it, which checks each group once and
    * merges those that are missing. Only where each other output is a count,
@@ -1422,7 +1487,8 @@ export class QueryCompiler {
       return undefined;
     const keys = values.slice(0, groupings);
     const stored = (value: Compiled) =>
-      value.stored !== undefined && value.storedRead?.present !== undefined;
+      value.stored !== undefined &&
+      (value.storedRead?.present !== undefined || presence(value) !== undefined);
     if (!keys.some(stored)) return undefined;
     const merges: string[] = [];
     for (const output of stage.outputs.slice(groupings)) {
@@ -1434,7 +1500,7 @@ export class QueryCompiler {
     const alias = this.statement.alias("g");
     const inner = values.map((value, index) => {
       const written =
-        index < groupings && stored(value) ? (value.stored?.column as Sql) : value.sql;
+        index < groupings && stored(value) ? (value.stored?.column as Sql) : readable(value).sql;
       return sql`${written} AS ${raw(this.statement.name("k", index))}`;
     });
     const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
@@ -1449,7 +1515,7 @@ export class QueryCompiler {
           sql: sql`${raw(merges[index - groupings] as string)}(${reference(index)})`,
         };
       }
-      if (!stored(value)) return { ...value, sql: reference(index) };
+      if (!stored(value)) return { ...value, sql: reference(index), present: undefined };
       // The column as read again, over the inner select's stored column.
       const column = reference(index);
       const read = dialect.storedRead?.(column, {
@@ -1461,7 +1527,13 @@ export class QueryCompiler {
         sourceZone: this.statement.settings.sourceTimeZone,
         type: value.type === "date" ? "date" : "datetime",
       });
-      return { ...value, sql: time.sql, stored: { storage, column }, storedRead: read };
+      return {
+        ...value,
+        sql: time.sql,
+        stored: { storage, column },
+        present: presentAt(value.present, column),
+        storedRead: read,
+      };
     });
     return { from: sql`(${join(body, "\n")}) AS ${raw(alias)}`, values: outer };
   }
@@ -1738,7 +1810,7 @@ export class QueryCompiler {
       const computed = new Map<number, Compiled>();
       stage.custom.forEach((named, index) => {
         if (levels[index] !== level || (lastCustom.get(index) ?? -1) <= level) return;
-        const value = compiler.compile(named.expr);
+        const value = passedOn(compiler.compile(named.expr));
         computed.set(index, value);
         select.push(sql`${value.sql} AS ${raw(customAlias(index))}`);
       });
@@ -1766,14 +1838,14 @@ export class QueryCompiler {
         if ((lastCustom.get(index) ?? -1) <= level) continue;
         const reference = sql`${raw(alias)}.${raw(customAlias(index))}`;
         this.merged.set(reference, this.mergedSize(value.sql));
-        known.set(index, { sql: reference, ...carried(value) });
+        known.set(index, readFrom(reference, value));
       }
-      const passedOn = level;
+      const passedAt = level;
       reader = {
         column: (column) => {
           const passed = columnAlias.get(columnKey(column));
           if (passed === undefined) return { sql: raw("NULL"), type: column.baseType };
-          if (!passesColumn(columnKey(column), passedOn)) {
+          if (!passesColumn(columnKey(column), passedAt)) {
             throw new Error(
               `The column ${column.name} is read after the select that passed it on last.`,
             );
@@ -1784,7 +1856,7 @@ export class QueryCompiler {
           if (original.storedText !== undefined && original.databaseType !== undefined) {
             return this.storedText(reference, original.databaseType) ?? original;
           }
-          const kept: Compiled = { sql: reference, ...carried(original) };
+          const kept = readFrom(reference, original);
           if (original.keyValue) kept.keyValue = sql`${raw(alias)}.${raw(`k${passed}`)}`;
           if (original.storedRead !== undefined) return this.storedRead(reference, kept) ?? kept;
           return kept;

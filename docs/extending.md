@@ -1145,7 +1145,10 @@ covers. What most often needs care:
   instant must be bound as its reading to compare with it as stored.
   Opt into `time.readableWithinCalendar` only if every ordered storage
   reads every value between two bounds in years 1 through 9999.
-  Open ranges still check whether the reader can display the value.
+  Open ranges still check whether the reader can display the value,
+  and so do counts and groups ("Times that show blank" in
+  [Time](architecture.md#time)): write the check so the engine works its
+  constants out once, not for each row.
   The shared tests allow the declared presence checks beside the bounds
   and require the bounds themselves to compare the bare column.
 - **Columns of SQL questions** (`nativeColumns`). Set `reference` to
@@ -1471,9 +1474,10 @@ number and each storage choice on the same physical type. The shared
 where non-null counts can produce a blank, in seconds and milliseconds.
 Use `keys.blankCalendar` for missing days, local times and instants the
 source can store. Both entries are required. Where an engine cannot
-store such a value, supply the reason as a string. Compare the rows
-shown with the rows a time filter admits. If the usual text fixture is not a time key, supply
-its declared type in `keys.clockType`.
+store such a value, supply the reason as a string. The shared
+`presence.test.ts` holds every filter, list, count, and group of these
+values to the rows the engine shows. If the usual text fixture is not a
+time key, supply its declared type in `keys.clockType`.
 Set `keys.visibleLargeEpoch` if the engine returns a visible time even
 for counts beyond the result calendar. Adjacent counts must match only
 themselves, even when the engine displays the same time for both.

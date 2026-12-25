@@ -213,7 +213,7 @@ export const DUCKDB: EngineDescriptor = {
     costs: {
       "count by day": {
         states: 2,
-        why: "a date may be infinite, which reads as missing: the days are grouped as stored, then each group read once and the infinite ones counted together",
+        why: "a date may be infinite, or lie past the last day a result shows, and reads as blank: the days are grouped as stored, then each group read once and those counted with the missing ones",
       },
       "first rows by a double kept in order": {
         aim: 1.6,

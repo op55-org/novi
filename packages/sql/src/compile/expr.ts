@@ -16,6 +16,7 @@ import { writerFor } from "../functions.ts";
 import { numberParam, param, raw, type Sql, sql } from "../sql.ts";
 import { affirmation } from "./functions.ts";
 import { placeWriter } from "./place.ts";
+import { readable } from "./presence.ts";
 import { AS_INSTANT } from "./share.ts";
 import { asInstant, timeOps } from "./time.ts";
 
@@ -216,6 +217,20 @@ function readsAsIs(call: ResolvedCall): boolean {
   }
 }
 
+/**
+ * The functions that tell a missing value from one that is there, so a
+ * value that reads as blank is given to them as missing (`readable`). A
+ * comparison makes the test itself, beside its bounds.
+ */
+const TELLS_MISSING = new Set([
+  "is-null",
+  "not-null",
+  "coalesce",
+  "count",
+  "count-distinct",
+  "approx-distinct",
+]);
+
 /** How a function's arguments are used, by position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
   switch (call.fn.name) {
@@ -359,7 +374,8 @@ export class ExprCompiler {
     if (writer) {
       const args = call.args.map((arg, index) => {
         const value = this.compile(arg, argumentUse(call, index));
-        return readsAsIs(call) ? value : bounded(value, dialect);
+        const read = TELLS_MISSING.has(call.fn.name) ? readable(value) : value;
+        return readsAsIs(call) ? read : bounded(read, dialect);
       });
       const context: CallContext = {
         call,

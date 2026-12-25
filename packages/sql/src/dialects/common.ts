@@ -8,7 +8,10 @@ import { param, raw, render, type Sql, sql, word } from "../sql.ts";
 
 /** Calendars starting inside the result clock but extending beyond its last day.
  * Casting a far-off DATE to timestamp could overflow. Keep each bound in
- * the column's type and include the whole of the last visible millisecond. */
+ * the column's type and include the whole of the last visible millisecond,
+ * by ending before the next one (every zone's last is a whole second).
+ * The bound is a constant the planner folds. Text cast to a time, or an
+ * interval added to one, would be worked out again for each row. */
 export const calendarPresent: NonNullable<Dialect["keyPresent"]> = (value, field, settings) => {
   const base = field.baseType,
     storage = field.temporalStorage;
@@ -20,12 +23,9 @@ export const calendarPresent: NonNullable<Dialect["keyPresent"]> = (value, field
   const clock = base === "date" ? settings.reportTimeZone : local ? settings.sourceTimeZone : "UTC";
   const [, end] = readableCalendar(clock);
   const last = new Date(end).toISOString().slice(1);
-  if (base === "date")
-    return sql`${value} <= CAST(${param(last.slice(0, last.indexOf("T")), "text")} AS date)`;
-  const bound = local
-    ? sql`CAST(${param(last.slice(0, -1), "text")} AS timestamp)`
-    : sql`CAST(${param(last, "text")} AS timestamptz)`;
-  return sql`${value} < (${bound} + CAST(${param("1 millisecond", "text")} AS INTERVAL))`;
+  if (base === "date") return sql`${value} <= ${param(last.slice(0, last.indexOf("T")), "date")}`;
+  const after = param(last.replace(".000Z", ".001"), "local");
+  return local ? sql`${value} < ${after}` : sql`${value} < (${after} AT TIME ZONE 'UTC')`;
 };
 
 /**

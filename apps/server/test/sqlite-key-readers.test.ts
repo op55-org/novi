@@ -6,6 +6,7 @@ import {
   metadataRoutes,
   questionRoutes,
   runRoutes,
+  type Stage,
   type StructuredQuery,
 } from "@novi/core";
 import { expect, it } from "vitest";
@@ -272,6 +273,67 @@ it("checks a SQLite calendar day as a day and a SQL output as the driver reads i
       const answer = await runResult(admin, runRoutes.adHoc, { body: { query } });
       expect.soft(answer.data, name).toEqual(expected);
     }
+  } finally {
+    await world.stop();
+  }
+}, 30000);
+
+it("counts and groups a time that shows blank with the missing ones", async () => {
+  const world = await buildSampleWorld();
+  try {
+    const { admin } = world.clients;
+    const tables = await prepare(world, (db) =>
+      db.exec(`
+ CREATE TABLE readings(id INTEGER, reading INTEGER);
+ INSERT INTO readings VALUES (1,1704067200),(2,'2024-01-01T00:00:00Z'),(3,'bad'),(4,x'61'),(5,NULL),(6,9000000000000),(7,0);
+ CREATE INDEX readings_reading ON readings(reading);`),
+    );
+    const field = tables
+      .find((t) => t.name === "readings")
+      ?.fields.find((f) => f.name === "reading");
+    if (!field) throw Error("Missing field");
+    await admin.ok(metadataRoutes.updateField, {
+      params: { id: field.id },
+      body: { expected: field, temporalStorage: "epoch-seconds" },
+    });
+    const reading = col("reading");
+    const count = [{ name: "n", expr: call("count", []) }];
+    const ask = async (stage: Stage) =>
+      (
+        await runResult(admin, runRoutes.adHoc, {
+          body: { query: { ...world.table("readings"), stages: [stage] }, fresh: true },
+        })
+      ).data;
+    const shown = 1704067200000;
+    const inOrder = [{ by: col("id"), direction: "asc" as const }];
+    expect(await ask({ fields: [col("id"), reading], orderBy: inOrder })).toEqual([
+      [1, 2, 3, 4, 5, 6, 7],
+      [shown, null, null, null, null, null, 0],
+    ]);
+    // Two are shown and five are blank, whichever way they are counted.
+    expect
+      .soft(await ask({ aggregations: [{ name: "n", expr: call("count", [reading]) }] }))
+      .toEqual([[2]]);
+    expect
+      .soft(await ask({ filters: [call("is-null", [reading])], aggregations: count }))
+      .toEqual([[5]]);
+    expect
+      .soft(await ask({ breakouts: [{ name: "v", expr: reading }], aggregations: count }))
+      .toEqual([
+        [0, shown, null],
+        [1, 1, 5],
+      ]);
+    expect
+      .soft(
+        await ask({
+          breakouts: [{ name: "v", expr: call("time-bucket", [reading], { unit: "year" }) }],
+          aggregations: count,
+        }),
+      )
+      .toEqual([
+        [0, shown, null],
+        [1, 1, 5],
+      ]);
   } finally {
     await world.stop();
   }

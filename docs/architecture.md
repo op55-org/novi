@@ -706,7 +706,9 @@ for each day or text, a range of days, and a join on whole numbers are
 planned as the plain statement a person would write: read from each
 engine's own plan (`test/plans.ts`), each table is read once, the
 aggregate states are the plain statement's (ClickHouse adds a count of
-rows beside a sum of 32-bit whole numbers, to know it fits 64 bits), and
+rows beside a sum of 32-bit whole numbers, to know it fits 64 bits; a
+count for each day keeps a total beside it where a stored date can show
+blank, since the days are grouped as stored and then merged), and
 no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
@@ -1405,7 +1407,8 @@ compiler checks ISO text and epoch counts with the configured reader
 beside the equality on stored values. The reading must fit the result
 clock. A dialect can supply a more direct test with `keyPresent`.
 An indexed time filter keeps its bound on the stored column and checks
-the reading alongside it so a missing reading cannot pass the bound.
+the reading alongside it so a missing reading cannot pass the bound
+("Times that show blank" in [Time](#time)).
 For example, ClickHouse can display the same time at the end of its
 clock for two different counts. Each count still matches only itself.
 PostgreSQL checks the clock range,
@@ -1549,6 +1552,29 @@ engines are held to it by tests over instants around clock changes.
 | R2. A local time has one reading | A reading the clock shows twice (when clocks go back) is the first of the two instants. A reading it skips (when clocks go forward) is read with the offset before the change, which lands after the jump: 02:30 on the night New York springs forward is 03:30 EDT. This holds for a change of any size (Troll's two hours, Lord Howe's half hour, Apia's skipped day). Every path agrees: reading a column, comparing it with a constant on the stored column or on its value, and core's `parseTime`. A reading a calculation makes (a time moved by days, the start of a bucket) is read the same way before anything else reads it. Times sort, and their least and greatest are taken, by their instants: readings near a skipped hour are not in their instants' order (02:30 that night is after 03:15). |
 | R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2100. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
+
+**Times that show blank.** An engine can keep a time no result shows: a day
+past the last one the result's calendar has, an infinite date, a count of
+seconds no clock holds, text in a SQLite column of dates. It shows blank,
+so it is missing (R5) to everything that tells a missing value from one
+that is there: a filter, a list of values, a count, and a group. One test
+decides (`packages/sql/src/compile/presence.ts`, from the dialect's
+reading of the column), so three rows of which one shows blank count two,
+and the blank is in one group with the rows that hold nothing.
+
+| Where | How the test is made |
+| --- | --- |
+| A comparison with a constant | Beside the bounds, which stay on the stored column for its index. Not at all where both bounds lie in the years 1 to 9999 and the column's type holds only times (`TimeDialect.readableWithinCalendar`) |
+| `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
+| A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
+| A group by a bucket of it | For each row |
+| The same column in a step a filter on it already narrows | Not again |
+
+The test goes with the value: a later step, a question built on this one,
+a column of one's own, and a bucket keep it. A SQL question's column is
+tested as its driver reads it. A time computed from one (moved, or taken
+apart) and the least and greatest of a column are not tested, and a sort
+of rows keeps the stored order, so an index still gives its ends.
 
 `addUnits` and `time-add` move minutes and hours as exact spans of the
 instant: an hour after 01:30 on the night New York springs forward is 03:30.
