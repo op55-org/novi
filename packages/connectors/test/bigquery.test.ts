@@ -117,6 +117,13 @@ async function failure(work: Promise<unknown>): Promise<NoviError> {
   throw new Error("Expected the work to fail.");
 }
 
+/** All an error says anywhere, to a person or to a log. */
+const everythingOf = (error: unknown): string => {
+  const { message, stack, cause } = error as Error;
+  const body = (error as NoviError).toBody?.();
+  return JSON.stringify([message, stack, String(cause ?? ""), body]);
+};
+
 /** What a run says of the stops it sends: give `lingering` to it. */
 function stops() {
   const sent: Promise<StopOutcome>[] = [];
@@ -513,10 +520,11 @@ describe("signing in", () => {
     expect(tokens.secrets).toEqual(["token-1", "token-2"]);
     minutes(5);
     expect(tokens.secrets).toEqual(["token-2"]);
-    // One it refuses works no more.
+    // One it refuses is asked for again, and hidden as long: a request that carried it may be out still.
     await tokens.refused("read", "token-2");
-    expect(tokens.secrets).toEqual([]);
+    expect(tokens.secrets).toEqual(["token-2"]);
     expect(await tokens.token("read")).toBe("token-3");
+    expect(tokens.secrets).toEqual(["token-2", "token-3"]);
   });
 
   it("asks once for a token many statements wait for", async () => {
@@ -788,7 +796,7 @@ describe("a statement", () => {
       ),
     );
     expect(error).toMatchObject({ code: "invalid-query" });
-    expect(error.message).toMatch(/CREATE TABLE AS SELECT/);
+    expect(error.message).toMatch(/^This statement would change/);
   });
 });
 
@@ -1166,8 +1174,8 @@ describe("stopping a statement", () => {
     // The run's 300 ms and the margin its job was given.
     expect(Date.now() - at).toBeGreaterThanOrEqual(2200);
     expect(outcome).toMatchObject({ confirmed: false });
-    expect(JSON.stringify(outcome)).toMatch(/refused the request to stop it \(accessDenied\)/);
-    expect(JSON.stringify(outcome)).not.toMatch(/really/);
+    expect(JSON.stringify(outcome)).toMatch(/refused the request to stop the statement/);
+    expect(JSON.stringify(outcome)).not.toMatch(/really|accessDenied/);
   });
 
   it("accounts for a statement whose name was lost on its way back", async () => {
@@ -1280,14 +1288,14 @@ describe("what BigQuery refuses", () => {
         "invalidQuery",
         "Cannot query over table 'novi-test.sales.events' without a filter over column(s) 'day', '_PARTITION_LOAD_TIME' that can be used for partition elimination",
         "query-failed",
-        /“sales\.events” is read only with a filter on “day” or “_PARTITION_LOAD_TIME”/,
+        /^A table this question reads is read only with a filter on “day” or “_PARTITION_LOAD_TIME”/,
       ],
       [
         400,
         "invalidQuery",
         "Cannot query over table 'novi-test.sales.events' without a filter that can be used for partition elimination.",
         "query-failed",
-        /“sales\.events” is read only with a filter on the column it is kept in parts by/,
+        /is read only with a filter on the column it is kept in parts by, which its description names/,
       ],
       [
         400,
@@ -1361,6 +1369,37 @@ describe("what BigQuery refuses", () => {
     }
   });
 
+  it("names the table and the columns to filter on where the names can be those", async () => {
+    const connection = await connect();
+    const said = async (text: string, table: string, column: string) => {
+      service.answers(text, {
+        fails: {
+          reason: "invalidQuery",
+          message: `Cannot query over table '${table}' without a filter over column(s) '${column}' that can be used for partition elimination`,
+        },
+      });
+      return (await failure(read(connection, text))).message;
+    };
+    const events = "SELECT * FROM `sales`.`events`";
+    expect(await said(events, "novi-test.sales.events", "day")).toMatch(
+      /^The table “events” is read only with a filter on “day”,/,
+    );
+    const token = service.to(/^POST .*\/queries$/)[0]?.headers.authorization?.slice(7) ?? "";
+    expect(token).toMatch(/^ya29\./);
+    for (const [table, column] of [
+      [token, "day"],
+      [`novi-test.sales.${token}`, "day"],
+      ["novi-test.sales.events", token],
+      ["novi-test.sales.events", `day ${token}`],
+      ["novi-test.sales.events", "day; see https://example.com/help"],
+      ["novi-test.sales.events", "d".repeat(301)],
+    ] as const) {
+      const message = await said(events, table, column);
+      expect(message).toMatch(/is read only with a filter on/);
+      expect(message).not.toMatch(/ya29|stand-in|example\.com|dddd|hidden/);
+    }
+  });
+
   it("names its place in the statement", async () => {
     const connection = await connect();
     const text = "SELECT\n\t'é😀', totl\nFROM t";
@@ -1407,6 +1446,146 @@ describe("what BigQuery refuses", () => {
     }
     expect(JSON.stringify(errors[0]?.details)).toContain("[hidden]");
   });
+
+  it("hides the token a refused request carried, though another replaced it meanwhile", async () => {
+    const connection = await connect({ maxConnections: 2 });
+    await read(connection, "SELECT 1 AS one");
+    const token = service.to(/^POST .*\/queries$/)[0]?.headers.authorization?.slice(7) ?? "";
+    service.answers("SELECT before", {});
+    service.next((seen) => seen.body.includes("SELECT before"), {
+      after: 400,
+      status: 400,
+      body: JSON.stringify(refusalBody(400, "invalidQuery", `Said back: ${token}`)),
+    });
+    const before = failure(read(connection, "SELECT before"));
+    await eventually(() => service.seen.some((seen) => seen.body.includes("SELECT before")));
+    // Google takes the token no more, which another statement finds out first.
+    service.forgetTokens();
+    expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
+    expect(service.to(/^POST .*\/queries$/).at(-1)?.headers.authorization).not.toContain(token);
+    const error = await before;
+    expect(JSON.stringify(error.details)).toContain("Said back: [hidden]");
+    expect(everythingOf(error)).not.toContain(token);
+  });
+
+  it("shows a reason the reference lists, and the status of any other", async () => {
+    const connection = await connect();
+    const code = async (status: number, reason: string) => {
+      service.answers("SELECT wrong", { fails: { status, reason, message: "No." } });
+      return (await failure(read(connection, "SELECT wrong"))).details?.databaseCode;
+    };
+    expect(await code(400, "invalidQuery")).toBe("invalidQuery");
+    expect(await code(418, "somethingNew")).toBe("418");
+    expect(await code(400, "a reason with more to say")).toBe("400");
+  });
+
+  it("lets no part of any answer say a token back, to a person or a log", async () => {
+    const id: WireField[] = [{ name: "id", type: "INTEGER", description: "A number" }];
+    /** A service of its own, and a connection to it, with what the acts below ask for. */
+    const fresh = async () => {
+      const one = await new BigqueryStandIn().start();
+      one.projects["novi-test"] = { sales: { tables: { orders: { schema: id } } } };
+      one.answers("SELECT 1 AS one", numbers(1));
+      one.answers("SELECT n", numbers(1200));
+      one.answers("SELECT 1/0", { runsFor: 50, fails: { reason: "invalidQuery", message: "No." } });
+      one.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY });
+      const driver = bigqueryDriver({ plainHttp: { port: one.port } });
+      const connection = await driver.connect({ key: one.key() }, context());
+      const end = async () => {
+        await connection.close();
+        await one.stop();
+      };
+      return { one, connection, end };
+    };
+    const running = async (connection: Connection, text: string, extra: Partial<RunOptions>) => {
+      const sent: Promise<StopOutcome>[] = [];
+      const reads: RunRead[] = [];
+      const outcome = await read(connection, text, {
+        timeoutMs: 10_000,
+        lingering: (stopped) => void sent.push(stopped),
+        reportRead: (one) => reads.push(one),
+        ...extra,
+      }).then(
+        ({ rows, handle }) => [rows, handle.columns, handle.engineId],
+        (error) => everythingOf(error),
+      );
+      return [outcome, await Promise.all(sent), reads];
+    };
+    const acts: Record<string, (connection: Connection) => Promise<unknown>> = {
+      test: (connection) => connection.test(),
+      list: async (connection) => {
+        const tables: IntrospectedTable[] = [];
+        for await (const page of connection.introspect()) tables.push(...page);
+        return tables;
+      },
+      describe: async (connection) => {
+        const { columns } = await connection.run(
+          { kind: "sql", text: "SELECT n", params: [], kinds: [], describeOnly: true },
+          options(),
+        );
+        return columns;
+      },
+      run: (connection) => running(connection, "SELECT n", {}),
+      fail: (connection) => running(connection, "SELECT 1/0", {}),
+      stop: (connection) => running(connection, "SELECT slow", { timeoutMs: 200 }),
+    };
+    type Place = { act: string; request: number; path: string[] };
+    const textsIn = (value: unknown): string[][] => {
+      if (typeof value === "string") return [[]];
+      if (typeof value !== "object" || value === null) return [];
+      return Object.entries(value).flatMap(([key, part]) =>
+        textsIn(part).map((path) => [key, ...path]),
+      );
+    };
+    // Every text of every answer to each act, as it goes well.
+    const places: Place[] = [];
+    for (const [act, work] of Object.entries(acts)) {
+      const { one, connection, end } = await fresh();
+      let request = 0;
+      one.alters((body, seen) => {
+        if (seen.host === SIGN_IN) return;
+        // A row's text a few times over says no more than once.
+        for (const path of textsIn(body)) {
+          if (path[0] !== "rows" || path[1] === "0") places.push({ act, request, path });
+        }
+        request += 1;
+      });
+      await work(connection).catch(() => undefined);
+      await end();
+    }
+    expect(new Set(places.map(({ act }) => act))).toEqual(new Set(Object.keys(acts)));
+    expect(places.length).toBeGreaterThan(40);
+    const leaks: Place[] = [];
+    const attempt = async (place: Place) => {
+      const { one, connection, end } = await fresh();
+      let request = 0;
+      let token = "";
+      one.alters((body, seen) => {
+        if (seen.host === SIGN_IN) return;
+        if (request++ !== place.request) return;
+        token = seen.headers.authorization?.slice(7) ?? "";
+        const holder = place.path
+          .slice(0, -1)
+          .reduce<unknown>((value, key) => (value as Record<string, unknown>)?.[key], body);
+        const last = place.path.at(-1) ?? "";
+        if (typeof holder === "object" && holder !== null) {
+          (holder as Record<string, unknown>)[last] = token;
+        }
+      });
+      const outcome = await acts[place.act]?.(connection).catch(everythingOf);
+      await end();
+      if (token === "" || JSON.stringify(outcome).includes(token)) leaks.push(place);
+    };
+    // Many at once: a stop that is not confirmed waits for its job's own limit.
+    const waiting = [...places];
+    const worker = async () => {
+      for (let place = waiting.shift(); place !== undefined; place = waiting.shift()) {
+        await attempt(place);
+      }
+    };
+    await Promise.all(Array.from({ length: 12 }, worker));
+    expect(leaks).toEqual([]);
+  }, 120_000);
 
   it("keeps the head of a long refusal, and says how long it was", async () => {
     const connection = await connect();
@@ -1776,6 +1955,12 @@ describe("testing the connection", () => {
   it("says where it runs, and what to grant where it may not", async () => {
     const connection = await connect();
     expect(await connection.test()).toEqual({ version: "Google BigQuery in US" });
+    // Said only where it is a place BigQuery has.
+    service.location = "somewhere; see https://example.com/help";
+    expect(await connection.test()).toEqual({ version: "Google BigQuery" });
+    service.location = "aws-us-east-1";
+    expect(await connection.test()).toEqual({ version: "Google BigQuery in aws-us-east-1" });
+    service.location = "US";
     service.next(isQuery, {
       status: 403,
       body: JSON.stringify(

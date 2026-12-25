@@ -1,15 +1,22 @@
 import http from "node:http";
 import https from "node:https";
 import { NoviError } from "@novi/core";
-import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
+import {
+  errorField,
+  messageOf,
+  networkMessage,
+  redact,
+  tlsMessage,
+  unavailable,
+} from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { readMessage } from "../../message.ts";
+import { MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { retryAfterSeconds } from "../../synced/fetch.ts";
 import type { ConnectContext } from "../../types.ts";
 import { type Scope, type ServiceAccount, type TokenAnswer, Tokens, tokenRequest } from "./auth.ts";
 import { isBusy, readRefusal, ServiceError } from "./failures.ts";
 import { type JsonObject, objectOf } from "./json.ts";
-import { UnreadableAnswer } from "./rows.ts";
+import { SaidBack, UnreadableAnswer } from "./rows.ts";
 import { SILENCE_MS, StalledAnswer, whileItComes } from "./silence.ts";
 
 /**
@@ -72,6 +79,15 @@ export interface ApiRequest {
    * is billed twice.
    */
   again: "safe" | "refused";
+}
+
+/**
+ * An answer that began well, and the token its request carried: nothing it
+ * says may hold it, whatever tokens replaced it meanwhile.
+ */
+export interface Answer {
+  stream: http.IncomingMessage;
+  token: string;
 }
 
 /** A path of the API, its parts encoded: a dataset's or a job's name is never read as more of the path. */
@@ -144,14 +160,14 @@ export class Rest {
   }
 
   /** Sends a request and resolves with its answer once it began well; a refusal rejects (`ServiceError`). */
-  async open(lane: Lane, request: ApiRequest): Promise<http.IncomingMessage> {
+  async open(lane: Lane, request: ApiRequest): Promise<Answer> {
     let renewed = false;
     for (let tried = 1; ; tried++) {
       let token = "";
       try {
         token = await this.#tokens.token(request.scope);
         if (request.signal?.aborted) throw aborted();
-        return await this.#send(lane, request, token);
+        return { stream: await this.#send(lane, request, token), token };
       } catch (error) {
         if (request.signal?.aborted || this.#closed) throw error;
         // A token may end before its time: its account's key was replaced, say. One other is asked for.
@@ -169,7 +185,8 @@ export class Rest {
 
   /** Sends a request and reads its whole answer, which is an object. */
   async json(lane: Lane, request: ApiRequest): Promise<JsonObject> {
-    return readObject(await this.open(lane, request));
+    const { stream, token } = await this.open(lane, request);
+    return readObject(stream, token);
   }
 
   #send(lane: Lane, request: ApiRequest, token: string): Promise<http.IncomingMessage> {
@@ -188,6 +205,7 @@ export class Rest {
           ? undefined
           : { type: "application/json", text: JSON.stringify(request.body) },
       signal: request.outlives === true ? undefined : request.signal,
+      secret: token,
     });
   }
 
@@ -207,6 +225,8 @@ export class Rest {
             text: tokenRequest(account, scope),
           },
           signal: undefined,
+          // What a refused sign-in says is only looked through, never shown (`refusal`).
+          secret: "",
         });
         return { status: 200, body: await readObject(answer) };
       } catch (error) {
@@ -229,6 +249,8 @@ export class Rest {
     headers: Record<string, string>;
     body: { type: string; text: string } | undefined;
     signal: AbortSignal | undefined;
+    /** What the request carries that a refusal may say back, and must not be read out of it. */
+    secret: string;
   }): Promise<http.IncomingMessage> {
     if (this.#closed) throw closedError();
     const { signal } = asked;
@@ -296,7 +318,8 @@ export class Rest {
     const head = await readMessage(whileItComes(response));
     const refused = readRefusal(head.text());
     const after = retryAfterSeconds(response.headers["retry-after"], Date.now());
-    throw new ServiceError(status, refused.reason, refused.message, {
+    const message = redact(refused.message, [asked.secret], head.bytes > MESSAGE_BYTES);
+    throw new ServiceError(status, refused.reason, message, {
       bytes: head.bytes,
       retryAfterMs: after === null ? undefined : after * 1000,
     });
@@ -387,8 +410,8 @@ function refusalBody(text: string): JsonObject {
   }
 }
 
-/** A whole answer as an object. */
-async function readObject(response: http.IncomingMessage): Promise<JsonObject> {
+/** A whole answer as an object; one that says back the token it was asked with is not one BigQuery sends. */
+async function readObject(response: http.IncomingMessage, token?: string): Promise<JsonObject> {
   const pieces: Buffer[] = [];
   let held = 0;
   for await (const piece of whileItComes(response)) {
@@ -399,9 +422,11 @@ async function readObject(response: http.IncomingMessage): Promise<JsonObject> {
     }
     pieces.push(piece);
   }
+  const text = Buffer.concat(pieces).toString("utf8");
+  if (token !== undefined && text.includes(token)) throw new SaidBack();
   let value: unknown;
   try {
-    value = JSON.parse(Buffer.concat(pieces).toString("utf8"));
+    value = JSON.parse(text);
   } catch {
     throw new UnreadableAnswer("The answer is not JSON.");
   }

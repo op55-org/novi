@@ -26,6 +26,13 @@ const isSpace = (byte: number): boolean =>
 /** An answer that ended before its JSON did, or that is not the JSON the reference describes. */
 export class UnreadableAnswer extends Error {}
 
+/** An answer that holds the token it was asked with, which is shown, kept, and logged nowhere. */
+export class SaidBack extends UnreadableAnswer {
+  constructor() {
+    super("The answer says its request's token back.");
+  }
+}
+
 /**
  * One page of a statement's results, read as it arrives: an object whose
  * `rows` member holds a row for each item. `open` reads up to the first row,
@@ -41,6 +48,7 @@ export class UnreadableAnswer extends Error {}
 export class PageReader {
   readonly #stream: Readable;
   readonly #room: RunRoom | null;
+  readonly #token: string | null;
   readonly #iterator: AsyncIterator<Buffer>;
   readonly #decoder = new TextDecoder();
   #piece: Buffer | null = null;
@@ -61,9 +69,11 @@ export class PageReader {
   #held = 0;
   #inRow = false;
 
-  constructor(stream: Readable, room?: RunRoom) {
+  /** `token` is what the request for the page carried: a page that holds it is refused (`SaidBack`). */
+  constructor(stream: Readable, room?: RunRoom, token?: string) {
     this.#stream = stream;
     this.#room = room ?? null;
+    this.#token = token ?? null;
     this.#iterator = whileItComes(stream);
   }
 
@@ -93,7 +103,9 @@ export class PageReader {
    * once `row` gave null, and what came before the rows until then.
    */
   envelope(): unknown {
-    const text = `${this.#decoder.decode(Buffer.concat(this.#around))}${this.#mode === "rows" ? "]}" : ""}`;
+    const text = this.#clean(
+      `${this.#decoder.decode(Buffer.concat(this.#around))}${this.#mode === "rows" ? "]}" : ""}`,
+    );
     try {
       return JSON.parse(text);
     } catch {
@@ -270,7 +282,13 @@ export class PageReader {
   #take(last: Buffer): string {
     const bytes = this.#pieces.length === 0 ? last : Buffer.concat([...this.#pieces, last]);
     this.#drop();
-    return this.#decoder.decode(bytes);
+    return this.#clean(this.#decoder.decode(bytes));
+  }
+
+  /** `text`, unless it says the request's token back. */
+  #clean(text: string): string {
+    if (this.#token !== null && text.includes(this.#token)) throw new SaidBack();
+    return text;
   }
 
   #stop<T extends typeof TOO_LONG | typeof NO_ROOM>(why: T): T {

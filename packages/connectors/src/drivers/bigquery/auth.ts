@@ -203,12 +203,14 @@ export class Tokens {
     return (await asked).value;
   }
 
-  /** Forgets a token BigQuery no longer takes, so the next request asks for another. */
+  /**
+   * Forgets a token BigQuery no longer takes, so the next request asks for
+   * another. It stays a secret until its end: requests that carried it are
+   * still being answered, and one refusal is not proof it opens nothing.
+   */
   async refused(scope: Scope, value: string): Promise<void> {
     const held = await this.#held.get(scope)?.catch(() => undefined);
-    if (held?.value !== value) return;
-    this.#held.delete(scope);
-    this.#known.delete(value);
+    if (held?.value === value) this.#held.delete(scope);
   }
 
   async #request(scope: Scope): Promise<Token> {

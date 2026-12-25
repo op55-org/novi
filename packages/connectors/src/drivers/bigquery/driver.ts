@@ -183,6 +183,13 @@ interface Settings {
   size: number;
 }
 
+/**
+ * Whether `text` is a location as BigQuery names them: a multi-region, a
+ * region (`europe-west3`), or one of another cloud's (`aws-us-east-1`).
+ */
+const isLocation = (text: string): boolean =>
+  /^(?:US|EU|(?:[a-z]{2,12}-){1,2}[a-z]{2,12}-?\d{1,2})$/i.test(text);
+
 /** A project's id, which one made long ago may begin with its organization's domain (`example.com:shop`). */
 function projectId(text: string, what: string): string {
   if (!/^(?:[a-z0-9.-]+:)?[a-z0-9-]{1,63}$/i.test(text)) {
@@ -211,7 +218,7 @@ function readSettings(config: FormValue): Settings {
     );
   }
   const location = textSetting(config, "location");
-  if (location !== undefined && !/^[a-z0-9-]{1,63}$/i.test(location)) {
+  if (location !== undefined && !isLocation(location)) {
     throw invalidSetting(
       "The location must be one of BigQuery's, such as EU, US, or europe-west3.",
     );
@@ -465,7 +472,8 @@ class BigqueryConnection implements Connection {
         "BigQuery took the connection's test and did not finish it in half a minute: the project may have none of its capacity free. Try again.",
       );
     }
-    const where = textOf(objectOf(answer.jobReference).location) ?? location;
+    const said = textOf(objectOf(answer.jobReference).location);
+    const where = said !== undefined && isLocation(said) ? said : location;
     return { version: `Google BigQuery${where === undefined ? "" : ` in ${where}`}` };
   }
 
@@ -736,9 +744,8 @@ class BigqueryConnection implements Connection {
       },
     });
     const planned = objectOf(objectOf(answer.statistics).query);
-    const type = textOf(planned.statementType);
-    if (type !== undefined && type !== "SELECT") {
-      throw notReadOnly(`This ${type.replaceAll("_", " ")} statement`);
+    if (planned.statementType !== undefined && planned.statementType !== "SELECT") {
+      throw notReadOnly();
     }
     if (planned.schema === undefined) throw new UnreadableAnswer("The plan names no columns.");
     return readFields(planned.schema);
@@ -833,7 +840,8 @@ class BigqueryConnection implements Connection {
     room: RunRoom,
     described = false,
   ): Promise<Opened> {
-    const page = new PageReader(await this.#rest.open("statements", request), room);
+    const { stream, token } = await this.#rest.open("statements", request);
+    const page = new PageReader(stream, room, token);
     lease.page = page;
     await page.open();
     const around = objectOf(page.envelope());
@@ -1177,14 +1185,11 @@ async function eachOf<T, R>(items: readonly T[], work: (item: T) => Promise<R>):
 const refusedAs = (error: unknown, reason: string): boolean =>
   error instanceof NoviError && error.details?.databaseCode === reason;
 
-/** Why a stop could not be confirmed, for an administrator: never with the service's own words. */
-function whyUnconfirmed(error: unknown): string {
-  const why =
-    error instanceof ServiceError
-      ? `BigQuery refused the request to stop it (${error.reason || error.status})`
-      : "the request to stop it was not answered";
-  return `Novi could not confirm that the statement stopped: ${why}. BigQuery ends it at the time limit it was given, which Novi waited for.`;
-}
+/** Why a stop could not be confirmed, for an administrator: one of Novi's own sentences, whatever BigQuery said. */
+const whyUnconfirmed = (error: unknown): string =>
+  error instanceof ServiceError
+    ? "BigQuery refused the request to stop the statement, so Novi could not confirm that it stopped. BigQuery ends it at the time limit it was given, which Novi waited for."
+    : "The request to stop the statement was not answered, so Novi could not confirm that it stopped. BigQuery ends it at the time limit it was given, which Novi waited for.";
 
 /** The error for rows that ended before their end. */
 const endedEarly = (): NoviError =>

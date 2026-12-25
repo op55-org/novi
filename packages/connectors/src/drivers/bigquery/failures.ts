@@ -4,6 +4,7 @@ import {
   databaseDetails,
   EngineInterrupted,
   queryFailed,
+  redact,
   resourcesExhausted,
   unavailable,
 } from "../../errors.ts";
@@ -17,11 +18,59 @@ import { listOf, objectOf, textOf } from "./json.ts";
  * every secret removed.
  */
 
-/** A request BigQuery refused, or a job it says failed. */
+/** The reasons the reference lists (docs/error-messages, "Error table"), under the status each comes with. */
+const REASONS: ReadonlySet<string> = new Set([
+  // 400
+  "badRequest",
+  "billingTierLimitExceeded",
+  "bytesBilledLimitExceeded",
+  "invalid",
+  "invalidQuery",
+  "invalidUser",
+  "jobBackendError",
+  "jobInternalError",
+  "jobRateLimitExceeded",
+  "preconditionFailed",
+  "required",
+  "resourceInUse",
+  "resourcesExceeded",
+  "storageUnusable",
+  "streamingDataUnavailable",
+  "tableUnavailable",
+  "timeout",
+  "userOwnedResourceError",
+  "vortexDataUnavailable",
+  // 401 and 403
+  "accessDenied",
+  "apiLimitExceeded",
+  "billingNotEnabled",
+  "blocked",
+  "policyViolation",
+  "quotaExceeded",
+  "rateLimitExceeded",
+  "responseTooLarge",
+  "termsOfServiceNotAccepted",
+  "unauthenticated",
+  // 404, 409, and 499
+  "abortd",
+  "duplicate",
+  "notFound",
+  "stopped",
+  // 500 to 503
+  "backendError",
+  "internalError",
+  "notImplemented",
+]);
+
+/**
+ * A request BigQuery refused, or a job it says failed. Its message is the
+ * service's own text, for `details.databaseMessage` and nowhere else; its
+ * reason is one the reference lists, so it may be shown and logged.
+ */
 export class ServiceError extends Error {
-  /** The HTTP status; 0 for a job's own error, which arrives in an answer of 200. */
+  /** The HTTP status it was refused with. */
   readonly status: number;
-  /** The reason BigQuery names (`accessDenied`), or empty. */
+  /** The reason BigQuery names (`accessDenied`); empty for none, and for one the reference does not list. */
   readonly reason: string;
   /** Bytes of the whole answer, where the message is only its head. */
   readonly bytes: number | undefined;
@@ -35,7 +84,7 @@ export class ServiceError extends Error {
   ) {
     super(message);
     this.status = status;
-    this.reason = reason;
+    this.reason = REASONS.has(reason) ? reason : "";
     this.bytes = more.bytes;
     this.retryAfterMs = more.retryAfterMs;
   }
@@ -122,19 +171,34 @@ export function placeIn(text: string, message: string): DatabasePosition | undef
   return { at, unit: "character" };
 }
 
-/** The last part of a table's name as BigQuery writes it (`shop.sales.orders`, `shop:sales.orders`). */
-const shortName = (name: string): string => name.split(/[.:]/).slice(-2).join(".");
+/** A column's name in a message, as BigQuery lets one be named: nothing longer, and no other sign. */
+const COLUMN = /^[\p{L}_][\p{L}\p{M}\p{N}_ -]{0,299}$/u;
 
-/** A table that is read only with a filter on what it is kept in parts by. */
-function partitionFilter(message: string): string | undefined {
+/**
+ * A table that is read only with a filter on what it is kept in parts by.
+ * The names are the service's words, so they are shown only where they can
+ * be: the table's where the statement itself holds it, and a column's where
+ * it is one. A secret is in neither.
+ */
+function partitionFilter(message: string, context: FailureContext): string | undefined {
   const named =
     /Cannot query over table '([^']+)' without a filter(?: over column\(s\) (.+?))? that can be used for partition elimination/.exec(
       message,
     );
   if (named === null) return undefined;
-  const columns = [...(named[2] ?? "").matchAll(/'([^']+)'/g)].map((match) => `“${match[1]}”`);
-  const which = columns.length === 0 ? "the column it is kept in parts by" : columns.join(" or ");
-  return `The table “${shortName(named[1] ?? "")}” is read only with a filter on ${which}, so that BigQuery does not read all of it. Add a filter on ${which}, such as the last 30 days.`;
+  const shown = (name: string) => redact(name, context.secrets) === name;
+  // Its own name, without the project and the dataset before it (`shop.sales.orders`).
+  const name = named[1]?.split(/[.:]/).at(-1) ?? "";
+  const table =
+    name !== "" && shown(name) && context.text?.includes(name)
+      ? `The table “${name}”`
+      : "A table this question reads";
+  const columns = [...(named[2] ?? "").matchAll(/'([^']+)'/g)].map((match) => match[1] ?? "");
+  const which =
+    columns.length > 0 && columns.every((column) => COLUMN.test(column) && shown(column))
+      ? columns.map((column) => `“${column}”`).join(" or ")
+      : "the column it is kept in parts by, which its description names";
+  return `${table} is read only with a filter on ${which}, so that BigQuery does not read all of it. Add one, such as the last 30 days.`;
 }
 
 /** What every error made of a refusal says of it apart: its text without secrets, and its reason. */
@@ -257,7 +321,7 @@ function knownFailure(error: ServiceError, context: FailureContext): NoviError |
   if (error.status >= 500 || reason === "backendError" || reason === "internalError") {
     return unavailable("BigQuery could not answer just now. Try again in a moment.");
   }
-  const filter = partitionFilter(message);
+  const filter = partitionFilter(message, context);
   if (filter !== undefined) return failed("query-failed", filter);
   if (/\boverflow\b|\bout of range\b|bad int64 value/i.test(message)) {
     return failed("query-failed", NUMBER_OVERFLOW);

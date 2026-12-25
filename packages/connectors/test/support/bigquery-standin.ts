@@ -25,12 +25,13 @@ import type { AddressInfo, Socket } from "node:net";
  * - A job is known by its project, its id, and its location, and is asked
  *   for in the location it ran in.
  *
- * A test makes it late, wrong, or lost with `next`.
+ * A test makes it late, wrong, or lost with `next`, and changes what a
+ * right answer says with `alters`.
  */
 
 /** JSON as it is written: a member that is undefined is left out. */
 export type Json = string | number | boolean | null | Json[] | JsonObject;
-type JsonObject = { [key: string]: Json | undefined };
+export type JsonObject = { [key: string]: Json | undefined };
 
 /** A request it was sent, as it arrived. */
 export interface Seen {
@@ -197,6 +198,7 @@ export class BigqueryStandIn {
   readonly #jobs = new Map<string, Job>();
   readonly #answers = new Map<string, Answer>();
   #instead: { matches: (seen: Seen) => boolean; what: Instead; times: number }[] = [];
+  readonly #changes: ((body: JsonObject, seen: Seen) => void)[] = [];
   /** Every request, in the order they arrived. */
   readonly seen: Seen[] = [];
   /** The most requests it was answering at once. */
@@ -263,6 +265,11 @@ export class BigqueryStandIn {
   /** Does `what` with the next request that `matches`, or the next `times`, in place of answering it. */
   next(matches: (seen: Seen) => boolean, what: Instead, times = 1): void {
     this.#instead.push({ matches, what, times });
+  }
+
+  /** Has every answer, refusals among them, changed by `change` before it is sent. */
+  alters(change: (body: JsonObject, seen: Seen) => void): void {
+    this.#changes.push(change);
   }
 
   /** Forgets every token, as Google does for a key that was replaced. */
@@ -337,6 +344,12 @@ export class BigqueryStandIn {
   }
 
   #answer(seen: Seen): { status: number; body: JsonObject } {
+    const answer = this.#rightAnswer(seen);
+    for (const change of this.#changes) change(answer.body, seen);
+    return answer;
+  }
+
+  #rightAnswer(seen: Seen): { status: number; body: JsonObject } {
     try {
       if (seen.host === "oauth2.googleapis.com") return this.#signIn(seen);
       return { status: 200, body: this.#api(seen) };
