@@ -205,6 +205,46 @@ describe("two columns that would print one destination", () => {
     ).toEqual(["buyer → City"]);
   });
 
+  it.each([
+    ["a non-breaking blank", "Home City", "Home\u00a0City"],
+    ["a joiner", "City", "City\u200d"],
+  ])("are told apart where only %s makes them differ", (_, one, other) => {
+    const places = (names: [string, string]) => ({
+      ...people,
+      columns: [...people.columns.slice(0, 2), city(names[0], one), city(names[1], other)],
+    });
+    const at = (names: [string, string]) => [
+      col(names[0], { join: "buyer" }),
+      col(names[1], { join: "buyer" }),
+      col(names[0], { via: ["user_id"] }),
+      col(names[1], { via: ["user_id"] }),
+    ];
+    // Under headings that look the same, the names the database wrote.
+    const written: [string, string] = ["home_city", "work_city"];
+    expect(labels(buyers, at(written), { tables: [places(written), trips] })).toEqual([
+      `buyer → ${one} (home_city)`,
+      `buyer → ${other} (work_city)`,
+      `via user_id → ${one} (home_city)`,
+      `via user_id → ${other} (work_city)`,
+    ]);
+    // Names that look the same say nothing, so the place does, and each stays as it is written.
+    const same: [string, string] = [one, other];
+    const placed = labels(buyers, at(same), { tables: [places(same), trips] });
+    expect(new Set(placed.map((label) => label.replace(/\u200d|\u00a0/g, ""))).size).toBe(4);
+    for (const [i, label] of placed.entries()) {
+      expect(label).toContain(` → ${i % 2 ? other : one}, `);
+      expect(label).toMatch(/, \d+(st|nd|rd|th)$/);
+    }
+    const listed = {
+      ...trips,
+      columns: [column("id", "integer"), city(one, one), city(other, other)],
+    };
+    expect(labels({}, [col(one), col(other)], { tables: [listed] })).toEqual([
+      `${one}, 2nd`,
+      `${other}, 3rd`,
+    ]);
+  });
+
   it("stay short where the join or the lookup already tells them apart", () => {
     expect(
       labels(buyers, [

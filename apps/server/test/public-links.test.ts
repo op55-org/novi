@@ -282,6 +282,14 @@ describe("a published copy", () => {
         { text: "Stock", place: 2, questionId },
         { text: "Stock (card 1)", questionId },
       ]);
+    // A joiner at the end of a title is kept, and shows a reader nothing.
+    const joined = ["Stock", "Stock\u200d"];
+    expect((await review(joined, 0)).controls[0]?.cards).toEqual([
+      { text: "Stock · Region", place: 1 },
+    ]);
+    expect((await review(joined, 1)).controls[0]?.cards).toEqual([
+      { text: "Stock\u200d · Region", place: 2 },
+    ]);
     // A card that shares its title with no other needs nothing more.
     expect((await review(["Stock", "Sales", "Returns"], 0)).controls[0]?.cards).toEqual([
       { text: "Stock · Region" },

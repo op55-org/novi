@@ -319,9 +319,15 @@ describe("what tells a card of a review apart", () => {
   const printed = (cards: Card[]) =>
     named(cards).map((name, i) =>
       ["", ...(cards[i]?.lands ?? [])].map((land) =>
-        JSON.stringify([[name?.text, land].filter(Boolean).join(" · "), name?.place]),
+        JSON.stringify([seen([name?.text, land].filter(Boolean).join(" · ")), name?.place]),
       ),
     );
+  /** Words as a reader sees them: a joiner is not there, and a non-breaking blank is a blank. */
+  const seen = (words: string) =>
+    words
+      .replace(/\u200c|\u200d|\ufe0f|\u00ad/g, "")
+      .replace(/\u00a0/g, " ")
+      .trim();
 
   // Each title spells what the review would print, or once printed, for another card.
   it.each([
@@ -337,6 +343,12 @@ describe("what tells a card of a review apart", () => {
     "Card 1",
     "1",
     "Stock\u00a0(card 1)",
+    "Stock\u200d",
+    "\u200cStock",
+    "Stock\ufe0f",
+    "Sto\u00adck",
+    "Stock\u200d · origin",
+    "Stock\u00a0· origin",
   ])("never lets the title %j print as another card", (title) => {
     const lands = ["origin", "Step 1 · origin", "· origin", "Card 1"];
     for (const cards of [
@@ -381,6 +393,11 @@ describe("what tells a card of a review apart", () => {
     expect(named([{ title: "Stock A" }, { title: "Stock\u00a0A" }])).toEqual([
       { text: "Stock A", place: 1 },
       { text: "Stock\u00a0A", place: 2 },
+    ]);
+    expect(named([{ title: "Stock" }, { title: "Stock\u200d" }, { title: "Sales" }])).toEqual([
+      { text: "Stock", place: 1 },
+      { text: "Stock\u200d", place: 2 },
+      { text: "Sales" },
     ]);
     // A card without a title has nothing else to be known by.
     expect(named([{ title: "" }, { title: "Sales" }])).toEqual([

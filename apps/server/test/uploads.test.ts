@@ -1308,7 +1308,9 @@ it("requires a real table name for SQL review and restricts a visitor's differen
 
 it("names the field each fixed or typed filter reaches and shows the rows that wire selects", async () => {
   const { table } = await save(
-    await ready("id,origin,destination\n1,York,Bath\n2,Bath,York"),
+    await ready(
+      "id,origin,destination,Home City,Home\u00a0City\n1,York,Bath,York,Bath\n2,Bath,York,Bath,York",
+    ),
     "Trips",
   );
   if (!table) throw Error("Missing Trips");
@@ -1334,11 +1336,15 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
   const cardId = newId();
   for (const values of [
     { source: "list" as const, options: [{ value: "York" }, { value: "Bath" }] },
+    { source: "targets" as const },
     undefined,
   ]) {
-    for (const [column, expected] of [
-      ["origin", 1],
-      ["destination", 2],
+    // Two headings that differ by a non-breaking blank are told by their places in the table.
+    for (const [column, expected, told] of [
+      ["origin", 1, "origin"],
+      ["destination", 2, "destination"],
+      ["Home City", 1, "Home City, 4th"],
+      ["Home\u00a0City", 2, "Home\u00a0City, 5th"],
     ] as const) {
       const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
       await admin.ok(dashboardRoutes.save, {
@@ -1366,11 +1372,12 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
         },
       });
       const link = await makeLink(admin, { kind: "dashboard", id });
-      expect
-        .soft(link.preview.contents.controls[0])
-        .toMatchObject({ cards: [{ text: `Trip numbers · ${column}` }], fields: [] });
+      expect.soft(link.preview.contents.controls[0]).toMatchObject({
+        cards: [{ text: `Trip numbers · ${told}` }],
+        fields: values?.source === "targets" ? [{ text: `Trips.${told}` }] : [],
+      });
       const page = await guest.ok(visitorRoutes.page, {}, link.options);
-      expect(JSON.stringify(page)).not.toMatch(/origin|destination/i);
+      expect(JSON.stringify(page)).not.toMatch(/origin|destination|home/i);
       const result = await answer(guest, link, page.publicationId, cardId);
       if (typeof result === "string") throw Error(result);
       expect(resultRows(result)).toEqual([{ id: expected }]);

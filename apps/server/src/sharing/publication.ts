@@ -1,4 +1,5 @@
 import {
+  asItLooks,
   type CardInput,
   type DashboardSnapshot,
   type HistoryTarget,
@@ -17,12 +18,14 @@ import {
 import {
   choiceLabels,
   columnHint,
+  columnWords,
   compareVersions,
   fieldPath,
   filterDestination,
   generatedName,
   type HistoryNames,
   hasValue,
+  type InputField,
   linkDestinations,
   listsTargets,
   outputColumns,
@@ -118,7 +121,8 @@ const cardWords = (title: string, land?: string) => [title, land].filter(Boolean
  * not enough, its place. It is not enough for a card without a title, for two that share one, and
  * for a card whose words, with what a filter lands on after them, are or begin like another's
  * ("Stock" on "Step 1 · Region" and "Stock · Step 1" on "Region"). A card has one answer for the
- * whole review, so the card a filter names is found again beside its query.
+ * whole review, so the card a filter names is found again beside its query. Words are compared as
+ * they look (`asItLooks`): a joiner at the end of a title tells a reader nothing.
  */
 export function cardNames(
   cards: readonly {
@@ -128,14 +132,15 @@ export function cardNames(
     lands?: readonly string[] | undefined;
   }[],
 ): ReadonlyMap<string, CardName> {
-  // Titles are compared as they look: a no-break space is a space to whoever reads it.
-  const looks = (words: string) => words.normalize("NFKC");
   const titles = new Map<string, number>();
-  for (const { title } of cards) titles.set(looks(title), (titles.get(looks(title)) ?? 0) + 1);
+  for (const { title } of cards) {
+    const look = asItLooks(title);
+    titles.set(look, (titles.get(look) ?? 0) + 1);
+  }
   return new Map(
     cards.map(({ id, title, place, lands = [] }) => {
-      const own = looks(title);
-      const words = lands.map((land) => looks(cardWords(title, land)));
+      const own = asItLooks(title);
+      const words = lands.map((land) => asItLooks(cardWords(title, land)));
       const ambiguous =
         own === "" ||
         titles.get(own) !== 1 ||
@@ -151,23 +156,32 @@ export function cardNames(
 const wireKey = (cardId: string, parameterId: string, target: ParameterTarget) =>
   JSON.stringify([cardId, parameterId, targetKey(target)]);
 
+/** Whether another of `words` looks like the one asked about. */
+function repeats(words: readonly string[]) {
+  const seen = new Set<string>();
+  const again = new Set<string>();
+  for (const look of words.map(asItLooks)) (seen.has(look) ? again : seen).add(look);
+  return (word: string) => again.has(asItLooks(word));
+}
+
 // Different sources may themselves have the same name.
 function choiceNames(fields: ChoiceFields) {
   const items = [...fields.values()];
-  const paths = new Map<string, number>();
-  for (const { path } of items) paths.set(path, (paths.get(path) ?? 0) + 1);
-  const labels = items.map(({ path, source }) =>
-    paths.get(path) === 1 ? path : `${source} · ${path}`,
-  );
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  for (const label of labels) {
-    if (seen.has(label)) repeated.add(label);
-    seen.add(label);
-  }
+  const samePath = repeats(items.map(({ path }) => path));
+  const labels = items.map(({ path, source }) => (samePath(path) ? `${source} · ${path}` : path));
+  const sameLabel = repeats(labels);
   return items.map(({ card }, i) => {
     const text = labels[i] ?? "";
-    return repeated.has(text) ? { ...card, text: cardWords(text, card.text) } : { text };
+    return sameLabel(text) ? { ...card, text: cardWords(text, card.text) } : { text };
+  });
+}
+
+/** A field's path, which no other column of its table looks the same as. */
+function columnPath(graph: SourceGraph, field: InputField) {
+  const table = graph.sources.get(field.datasourceId)?.metadata.get(field);
+  return fieldPath({
+    ...field,
+    column: columnWords(field.column, table?.relation.columns ?? []),
   });
 }
 
@@ -423,7 +437,7 @@ export async function publication(
         if (field.role !== "value") continue;
         const { datasourceId, schema, table, column } = field;
         names.set(JSON.stringify([datasourceId, schema, table, column, role]), {
-          path: direct ? fieldPath(field) : `${fieldPath(field)} · ${label}`,
+          path: direct ? columnPath(graph, field) : `${columnPath(graph, field)} · ${label}`,
           source: graph.sources.get(datasourceId)?.name ?? "",
         });
       }
