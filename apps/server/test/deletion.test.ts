@@ -420,7 +420,8 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
           .where(sql`${revisions.entityId} = ${arranged.stays}
             and ${revisions.revision} = ${before + 1}`);
         expect(snapshot?.automatic).toBe(false);
-        expect(JSON.stringify(snapshot?.snapshot)).not.toContain(arranged.id);
+        // Whatever letters the snapshot before it had.
+        expect(JSON.stringify(snapshot?.snapshot).toLowerCase()).not.toContain(arranged.id);
         // Its next save starts from what is stored.
         await showOn(world.analyst, arranged.stays, world.ids.ordersQuestion);
       }
@@ -689,6 +690,29 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     await changePerson(world.admin, viewer.id, { name: viewer.name });
     expect((await confirmDeletion(world.analyst, "question", id, counted)).status).toBe(200);
   });
+
+  it.skipIf(skipped)(
+    "another token in the place of the one that was shown is not ended",
+    async () => {
+      const { id } = await world.analyst.ok(collectionRoutes.create, {
+        body: { name: `One token ${newId()}`, parentId: world.ids.shared },
+      });
+      const limited = () => makeToken(world.analyst, ["content:read"], { collectionIds: [id] });
+      const first = await limited();
+      await trash(world.server, world.analyst, "collection", id);
+      const shown = await previewOf(world.analyst, "collection", id);
+      await world.analyst.ok(tokenRoutes.revoke, { params: { id: first.id } });
+      const second = await limited();
+      const refused = await confirmDeletion(world.analyst, "collection", id, shown);
+      expect(refused).toMatchObject({ status: 409, body: { error: { code: "conflict" } } });
+      const again = await previewOf(world.analyst, "collection", id);
+      // As many as before, and not the same.
+      expect(again.tokens).toBe(shown.tokens);
+      const [kept] = await db.select().from(accessTokens).where(eq(accessTokens.id, second.id));
+      expect(kept?.revokedAt).toBeNull();
+      expect((await confirmDeletion(world.analyst, "collection", id, again)).status).toBe(200);
+    },
+  );
 
   it.skipIf(skipped)("what was shown as held is not deleted once nothing holds it", async () => {
     const id = await question(`Held ${newId()}`, world.ids.shared);

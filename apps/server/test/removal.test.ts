@@ -838,6 +838,11 @@ describe("someone else's token limited to a removed person's own collection", ()
     // Their own is erased with them, and in no account.
     await makeToken(client, ["content:read"], { collectionIds: [own] });
     await changePerson(world.admin, id, { active: false });
+    // Also were it alive still, which deactivating them has ended.
+    await db
+      .update(accessTokens)
+      .set({ revokedAt: null, revokedBy: null })
+      .where(eq(accessTokens.userId, id));
     return { id, own };
   }
   const limitedTo = async (collectionIds: string[]) =>

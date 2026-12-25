@@ -237,16 +237,10 @@ const sealFor = (
   checker: AccessChecker,
   person: Person,
   theirs: RunningAs,
-  { plan, tokens }: TheirItems,
+  plan: DeletionPlan,
   told: RemovalTold,
 ): string =>
-  sealOf(
-    services,
-    checker,
-    ["person", person.id, person.revision, ...theirs.asFound, "alone", ...tokens],
-    plan,
-    told,
-  );
+  sealOf(services, checker, ["person", person.id, person.revision, ...theirs.asFound], plan, told);
 
 /** Subscriptions counted, and the first by the name of what each sends, where the reader may see it. */
 async function countedSubscriptions(
@@ -303,7 +297,7 @@ export function previewRemoval(
         ...told,
         items: { ...told.items, ...(await housekeptOf(snapshot, items.plan)) },
         revision: person.revision,
-        seal: sealFor(services, checker, person, theirs, items, told),
+        seal: sealFor(services, checker, person, theirs, items.plan, told),
       };
     },
     { isolationLevel: "repeatable read", accessMode: "read only" },
@@ -340,7 +334,7 @@ export async function removePerson(
     const theirs = await readRunningAs(tx, id, true);
     const items = await planItems(tx, person, theirs, now, true);
     const told = await toldOfRemoval(within, decide, theirs, items);
-    if (sealFor(services, decide, person, theirs, items, told) !== input.seal) {
+    if (sealFor(services, decide, person, theirs, items.plan, told) !== input.seal) {
       throw changed(person.name);
     }
     const { plan } = items;

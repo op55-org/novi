@@ -301,10 +301,10 @@ export const isHeld = (plan: DeletionPlan): boolean =>
 
 /**
  * What a plan takes and what the person was told of it, as a seal: a keyed
- * digest of everything it would delete or change, each as it is now, of
- * what holds it, and of every number and name in `told`, for this person
- * and this thing at this revision. So a confirmation holds only while the
- * plan is the one shown, and says of it what was shown.
+ * digest of everything it would delete or change, each as it is now, and of
+ * every number and name in `told`, what holds it among them, for this
+ * person and this thing at this revision. So a confirmation holds only
+ * while the plan is the one shown, and says of it what was shown.
  */
 export function sealOf(
   services: Pick<Services, "secrets">,
@@ -328,8 +328,6 @@ export function sealOf(
       plan.openLinks,
       plan.openDrafts,
       plan.tokens.ended,
-      plan.heldBy.questions,
-      plan.heldBy.links,
       plan.asFound,
       told,
     ]),
