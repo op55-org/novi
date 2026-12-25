@@ -10,7 +10,12 @@ import { drizzle as drizzlePglite } from "drizzle-orm/pglite";
 import pg from "pg";
 import type { Logger } from "../platform/logger.ts";
 import type { StopStep } from "../platform/stopping.ts";
-import { applicationDatabaseError, CommitUnknown, isConnectionLost } from "./errors.ts";
+import {
+  applicationDatabaseError,
+  CommitUnknown,
+  isConnectionLost,
+  isUnreachable,
+} from "./errors.ts";
 import { DATABASE_LIMITS } from "./limits.ts";
 import { fillQuestionDepths, fillQuestionReads } from "./question-reads.ts";
 import * as schema from "./schema.ts";
@@ -72,9 +77,12 @@ export interface NeededRelease {
  * Whether a server may serve its database, and when not, why, for its
  * operator. `needs` is set when a newer release has upgraded the database:
  * `reason` then names releases and schemas, so it is for the log, and
- * people are answered with `OLDER_SERVER_MESSAGE`.
+ * people are answered with `OLDER_SERVER_MESSAGE`. `unreachable` is set
+ * when the database gave no answer, which says nothing of its schema.
  */
-export type Readiness = { ok: true } | { ok: false; reason: string; needs?: NeededRelease };
+export type Readiness =
+  | { ok: true }
+  | { ok: false; reason: string; needs?: NeededRelease; unreachable?: true };
 
 /** Thrown when the database's schema is not one this release may use; the message says what to do. */
 export class SchemaError extends Error {
@@ -224,7 +232,11 @@ async function schemaState(db: Database): Promise<Readiness> {
   try {
     found = await inspectSchema(db);
   } catch (error) {
-    return { ok: false, reason: `The database could not be read: ${databaseFailure(error)}` };
+    return {
+      ok: false,
+      reason: `The database could not be read: ${databaseFailure(error)}`,
+      ...(isUnreachable(error) ? { unreachable: true as const } : {}),
+    };
   }
   switch (found.state) {
     case "current":
