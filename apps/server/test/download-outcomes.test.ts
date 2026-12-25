@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { downloadOutcome } from "../src/access/downloads.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import type { RunLimits } from "../src/pipeline/limits.ts";
+import { startCluster } from "./support/cluster.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, rawRequest, type SampleWorld } from "./support/sample-world.ts";
 import type { TestClient } from "./support/server.ts";
@@ -200,6 +201,23 @@ describe("a download's outcome", () => {
       { timeout: 30_000, interval: 50 },
     );
   });
+});
+
+it("is told by any server, not only the one that wrote the file", { timeout: 60_000 }, async () => {
+  const on = await startCluster({ servers: 2 });
+  try {
+    const written = await on.client(0, "admin").call(runRoutes.downloadAdHoc, {
+      body: { query: on.byRegion(), format: "csv" },
+    });
+    expect(written.status).toBe(200);
+    const id = written.headers.get(DOWNLOAD_ID_HEADER) ?? "";
+    expect(await outcomeOf(on.client(1, "admin"), id)).toEqual({
+      state: "whole",
+      rows: rowsOf(String(written.body), "csv").length,
+    });
+  } finally {
+    await on.stop();
+  }
 });
 
 describe("who is told how a download ended", () => {
