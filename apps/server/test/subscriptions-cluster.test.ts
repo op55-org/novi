@@ -72,7 +72,7 @@ it.each(
     ["stopped", "suspended"].map((state) => ({ database, state })),
   ),
 )(
-  "queues once and resumes after a server is $state during a handoff on $database",
+  "queues once, resumes after a server is $state during a handoff and leaves that copy unconfirmed on $database",
   async ({ database, state }) => {
     const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
     const handed = gate();
@@ -124,7 +124,7 @@ it.each(
       await dueSubscriptions(b);
       expect((await c.db.select().from(subscriptions))[0]?.result).toContain("Skipped");
       if (state === "stopped") {
-        // Dead with the relay's answer in hand, it goes on trying to write that down.
+        // Dead with the relay's answer on its way, it will never write that down.
         await c.kill(0);
         release.resolve();
       }
@@ -135,15 +135,16 @@ it.each(
       await b.jobs.runDue();
       release.resolve();
       if (state === "suspended") await sending;
-      expect((await c.db.select().from(subscriptions))[0]?.result).toBe("Sent");
+      expect((await c.db.select().from(subscriptions))[0]?.result).toBe(
+        "3 of 4 sent. 1 not confirmed. A message may have arrived.",
+      );
       const receipts = await c.db.select().from(deliveries);
-      expect(receipts).toHaveLength(4);
+      expect(receipts.map((r) => r.outcome).sort()).toEqual(["sent", "sent", "sent", "unknown"]);
       expect(receipts.every((r) => r.finishedAt !== null)).toBe(true);
+      // The relay took that copy, and nobody gets a second one.
       const sent = relay.messages.slice(1).map((m) => m.match(/^Message-ID: (.+)$/im)?.[1]);
-      expect(sent).toHaveLength(5);
+      expect(sent).toHaveLength(4);
       expect(new Set(sent).size).toBe(4);
-      expect(sent[1]).toBe(sent[2]);
-      expect(sent.filter((m) => m === sent[0])).toHaveLength(1);
     } finally {
       release.resolve();
       relay.close();
@@ -250,7 +251,7 @@ it.each(
     const c = await startCluster({ servers: 2, database, statementLimit: 4, delayMs: 1 });
     const held = gate(),
       release = gate(),
-      accepted = gate(),
+      again = gate(),
       resume = gate();
     const options: Parameters<typeof smtpServer>[0] = {};
     const relay = await smtpServer(options);
@@ -270,31 +271,30 @@ it.each(
       spy.mockImplementation(async function (this: Pictures, input) {
         const result = await original.call(this, input);
         readings++;
-        if ((attempt === "first" && readings === 1) || (attempt === "takeover" && readings === 2)) {
+        if ((attempt === "first" && readings === 1) || (attempt === "takeover" && readings === 3)) {
           held.resolve();
           await release.promise;
+        }
+        // The first server wrote down that the relay never answered, and is lost before its retry.
+        if (attempt === "takeover" && readings === 2) {
+          again.resolve();
+          await resume.promise;
         }
         return result;
       });
       options.received = async () => {
-        if (relay.messages.length !== 2) return;
-        if (attempt === "takeover") {
-          accepted.resolve();
-          await resume.promise;
-        }
-        if (attempt === "retry") {
-          held.resolve();
-          await release.promise;
-        }
+        if (relay.messages.length !== 2 || attempt !== "retry") return;
+        held.resolve();
+        await release.promise;
       };
-      options.dropAnswer = attempt === "retry";
+      options.dropAnswer = attempt !== "first";
       await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
       const first = a.jobs.runNext();
       const ended = () => {
         throw new Error("Sending ended before the reading was held.");
       };
       if (attempt === "takeover") {
-        await Promise.race([accepted.promise, first.then(ended)]);
+        await Promise.race([again.promise, first.then(ended)]);
         await c.db
           .update(jobs)
           .set({ leaseExpiresAt: new Date(0) })

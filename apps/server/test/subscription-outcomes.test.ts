@@ -10,7 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, expect, vi } from "vitest";
 import * as content from "../src/content/questions.ts";
 import type { Database } from "../src/db/database.ts";
-import { applicationDatabaseError, BUSY_MESSAGE } from "../src/db/errors.ts";
+import { applicationDatabaseError, BUSY_MESSAGE, CommitUnknown } from "../src/db/errors.ts";
 import {
   auditEvents,
   deliveries,
@@ -227,6 +227,34 @@ test("a copy the relay took is written down before a lost connection can have it
   expect.soft(after.reports).toHaveLength(2);
   const ids = after.reports.map((mail) => /^Message-ID:\s*(.*)$/im.exec(mail)?.[1]);
   expect(ids).toHaveLength(new Set(ids).size);
+});
+
+test("a handoff whose commit went unanswered was offered to nobody, and goes when the queue runs it again", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  const begin = w.db.transaction.bind(w.db);
+  let lost = 0;
+  vi.spyOn(w.db, "transaction").mockImplementation(async (work, options) => {
+    const value = await begin(work, options);
+    const handoff = options?.isolationLevel === "repeatable read" && !options.accessMode;
+    if (handoff && !lost++)
+      throw new CommitUnknown(
+        applicationDatabaseError(
+          Object.assign(new Error("terminating connection"), { code: "57P01" }),
+        ),
+      );
+    return value;
+  });
+  await w.send(id);
+  expect((await told(w)).reports).toEqual([]);
+  expect(await w.db.select().from(deliveries)).toMatchObject([
+    { outcome: "failed", finishedAt: null, retryTokenHash: null },
+  ]);
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(lost).toBe(2);
+  expect(after).toMatchObject({ owner: "Sent", activity: { delivered: 1, unknown: 0 } });
+  expect(after.reports).toHaveLength(1);
 });
 
 test("a copy written down while it is prepared again is not sent again", async (w) => {

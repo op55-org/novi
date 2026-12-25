@@ -1708,6 +1708,12 @@ export const deliveries = pgTable(
     id: uuid("id").primaryKey(),
     jobId: uuid("job_id").notNull(),
     subscriptionId: uuid("subscription_id").notNull(),
+    /**
+     * What the sender saw. Final beside `finishedAt`. Before that, `failed`
+     * says the copy was not taken and `unknown` that the answer never came,
+     * and either gives leave for one more handoff. An open receipt that says
+     * nothing may be of a copy the channel accepted.
+     */
     outcome: text("outcome").$type<"sent" | "failed" | "unknown">(),
     userId: uuid("user_id")
       .notNull()

@@ -357,10 +357,13 @@ export async function finishSending(
     : row.revision !== sending.revision || (await pauseReason(db, row))
       ? "changed"
       : "finished";
-  // An unfinished handoff may already be in the recipient's inbox.
+  // An open handoff may already be in the recipient's inbox, unless its sender wrote that it is not.
   await db
     .update(deliveries)
-    .set({ outcome: "unknown", finishedAt: services.clock.now() })
+    .set({
+      outcome: sql`coalesce(${deliveries.outcome}, 'unknown')`,
+      finishedAt: services.clock.now(),
+    })
     .where(and(eq(deliveries.jobId, jobId), isNull(deliveries.finishedAt)));
   const receipts = await db
     .select({ outcome: deliveries.outcome })

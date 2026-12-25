@@ -5,7 +5,7 @@ import { momentaryFailure } from "../db/errors.ts";
 import { deliveries, sendings, subscriptionStops, subscriptions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Services } from "../services.ts";
-import { contended, current, type Reader, sendCopies } from "./copy.ts";
+import { contended, current, mayGoAgain, type Reader, sendCopies } from "./copy.ts";
 import { pauseReason, recipients } from "./items.ts";
 import { Pictures } from "./pictures.ts";
 import { dueSubscriptions, finishSending, nothingUnsent } from "./schedule.ts";
@@ -92,8 +92,13 @@ export function registerReports(services: Services) {
         const readers: Reader[] = [];
         for (const { id: personId } of [...audience.slice(first), ...audience.slice(0, first)]) {
           const prior = receipts.get(personId);
-          if (prior?.finishedAt || prior?.retryTokenHash) continue;
-          if (!stops.has(personId)) readers.push({ personId, deliveryId: prior?.id ?? null });
+          if (prior && !mayGoAgain(prior)) continue;
+          if (!stops.has(personId))
+            readers.push({
+              personId,
+              deliveryId: prior?.id ?? null,
+              uncertain: prior?.outcome === "unknown",
+            });
           else if (!prior) unsent.stopped++;
         }
         const { channel, value } = await configured(services, row.spec.channel);

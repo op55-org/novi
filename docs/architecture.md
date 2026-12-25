@@ -6168,18 +6168,20 @@ fault met on the way: a definition that no longer fits, a statement that
 could not run, a drawing that could not be made. The reader is counted
 once, and each kind of fault once for each reader.
 
-The delivery is unique by job and user. A successor skips a finished
-delivery and retries an unfinished one with its original id. Writing the
-retry's token digest before that handoff prevents a third attempt even
-when the successor itself stops. Either stop link works if the key
-changes between the two attempts.
+The delivery is unique by job and user. A copy is handed over a second
+time, with its original id, only on what its sender wrote in the receipt:
+that the relay had it and never answered, or that the server stopped before
+the relay took it. An open receipt that says nothing may be of a copy the
+relay accepted, so a server that takes the sending over leaves it, and it
+counts as not confirmed. The second handoff empties the receipt again and
+writes its own token digest, which prevents a third. Either stop link works
+if the key changes between the two.
 
-Once the relay has answered, the receipt is written before anything else is
-done, tried again by itself until it is. No other reader's work can
-end the attempt in between and leave a copy the relay took to be sent
-again. The write needs no claim on the job, and goes on for 20 seconds after
-the run is stopped. A finished receipt never changes, and a retry whose
-receipt was finished meanwhile hands nothing over.
+What a sender saw is written before anything else is done, tried again by
+itself until it is, so no other reader's work can end the attempt in
+between. The write needs no claim on the job, and goes on for 20 seconds
+after the run is stopped. A finished receipt never changes, and a retry
+whose receipt was finished meanwhile hands nothing over.
 
 A sending has its own row for the original requester, item, due time and first
 start. At completion the worker consumes that row and records Activity

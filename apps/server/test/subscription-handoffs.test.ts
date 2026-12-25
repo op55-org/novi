@@ -1,7 +1,10 @@
 import { subscriptionRoutes as routes } from "@novi/core";
-import { expect, it } from "vitest";
-import { sendings, subscriptions } from "../src/db/schema.ts";
+import { eq } from "drizzle-orm";
+import { expect, it, vi } from "vitest";
+import { applicationDatabaseError } from "../src/db/errors.ts";
+import { auditEvents, deliveries, jobs, sendings, subscriptions } from "../src/db/schema.ts";
 import { CLUSTER_DATABASES } from "./support/cluster.ts";
+import { opening } from "./support/cluster-runs.ts";
 import { manualClock } from "./support/server.ts";
 import { confirmed } from "./support/subscribing.ts";
 import { type TwoServers, twoServers } from "./support/two-servers.ts";
@@ -21,6 +24,132 @@ const test = (name: string, run: (w: TwoServers) => Promise<void>) =>
     },
     90_000,
   );
+
+const DOUBTFUL = "0 of 1 sent. 1 not confirmed. A message may have arrived.";
+const sendNow = ({ admin, id }: TwoServers) =>
+  admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+const receipts = ({ c }: TwoServers) =>
+  c.db
+    .select({
+      outcome: deliveries.outcome,
+      finishedAt: deliveries.finishedAt,
+      retryTokenHash: deliveries.retryTokenHash,
+    })
+    .from(deliveries);
+/** The other server's turn: the first one's lease is over, and the job may be claimed at once. */
+async function takeOver({ b, c }: TwoServers) {
+  await c.db
+    .update(jobs)
+    .set({ leaseExpiresAt: new Date(0), runAt: new Date(0) })
+    .where(eq(jobs.kind, "subscription"));
+  await b.jobs.runDue();
+}
+
+test("a copy the relay took is left alone by the server that takes over while that cannot be written down", async (w) => {
+  const { a, c } = w;
+  await sendNow(w);
+  const begin = a.db.transaction.bind(a.db);
+  const undone = opening();
+  const answers = opening();
+  let lost = 0;
+  vi.spyOn(a.db, "transaction").mockImplementation(async (work, options) => {
+    // From then on this server's database does not answer it.
+    if (lost) await answers.promise;
+    try {
+      return await begin(async (tx) => {
+        const value = await work(tx);
+        if ((await tx.select().from(deliveries)).some((r) => r.outcome === "sent") && !lost++)
+          throw applicationDatabaseError(
+            Object.assign(new Error("terminating connection"), { code: "57P01" }),
+          );
+        return value;
+      }, options);
+    } finally {
+      if (lost) undone.open();
+    }
+  });
+  const first = a.jobs.runNext();
+  try {
+    await undone.promise;
+    expect(await w.state()).toMatchObject({ reports: 1, results: [] });
+    expect(await receipts(w)).toEqual([{ outcome: null, finishedAt: null, retryTokenHash: null }]);
+    await takeOver(w);
+    expect(await w.state()).toMatchObject({ reports: 1, results: [DOUBTFUL] });
+  } finally {
+    answers.open();
+    await first;
+  }
+  // The acceptance comes too late to change what everyone was told.
+  expect(lost).toBe(1);
+  expect(await w.state()).toMatchObject({ reports: 1, results: [DOUBTFUL] });
+  expect(await receipts(w)).toMatchObject([{ outcome: "unknown", retryTokenHash: null }]);
+  const [event] = await c.db
+    .select()
+    .from(auditEvents)
+    .where(eq(auditEvents.action, "subscription.send"));
+  expect(event?.details).toMatchObject({ recipients: 1, delivered: 0, unknown: 1, refused: 0 });
+});
+
+test("a copy the relay never had when its server stopped is sent by the next", async (w) => {
+  const { a, options, relay } = w;
+  const asked = () => relay.commands.filter((line) => line === "DATA").length;
+  const before = asked();
+  options.holdData = true;
+  await sendNow(w);
+  const first = a.jobs.runNext();
+  await vi.waitFor(() => expect(asked()).toBe(before + 1), { timeout: 30_000, interval: 20 });
+  await a.jobs.stop();
+  await first;
+  // Its server says so, and that is what lets the next one send it.
+  expect(await receipts(w)).toEqual([
+    { outcome: "failed", finishedAt: null, retryTokenHash: null },
+  ]);
+  options.holdData = false;
+  await takeOver(w);
+  expect(await w.state()).toMatchObject({ reports: 1, results: ["Sent"] });
+  expect(await receipts(w)).toMatchObject([{ outcome: "sent" }]);
+});
+
+test("a copy sent a second time and cut off again is not sent a third time", async (w) => {
+  const { a, b, c, options, relay } = w;
+  const asked = () => relay.commands.filter((line) => line === "DATA").length;
+  const before = asked();
+  options.holdData = true;
+  await sendNow(w);
+  const first = a.jobs.runNext();
+  await vi.waitFor(() => expect(asked()).toBe(before + 1), { timeout: 30_000, interval: 20 });
+  await a.jobs.stop();
+  await first;
+  options.holdData = false;
+  options.holdAnswer = true;
+  const second = takeOver(w);
+  // The first message is the channel's own test.
+  await vi.waitFor(() => expect(relay.messages).toHaveLength(2), { timeout: 30_000, interval: 20 });
+  await b.jobs.stop();
+  await second;
+  // What the first server wrote says nothing of the second copy.
+  expect(await receipts(w)).toEqual([
+    { outcome: null, finishedAt: null, retryTokenHash: expect.any(String) },
+  ]);
+  await c.db.update(jobs).set({ status: "failed" }).where(eq(jobs.kind, "subscription"));
+  await calendar.dueSubscriptions(a);
+  expect(await w.state()).toMatchObject({ reports: 1, results: [DOUBTFUL] });
+});
+
+test("a copy the relay had and had not answered when its server stopped is not sent again", async (w) => {
+  const { a, options, relay } = w;
+  options.holdAnswer = true;
+  await sendNow(w);
+  const first = a.jobs.runNext();
+  // The first message is the channel's own test.
+  await vi.waitFor(() => expect(relay.messages).toHaveLength(2), { timeout: 30_000, interval: 20 });
+  await a.jobs.stop();
+  await first;
+  expect(await receipts(w)).toEqual([{ outcome: null, finishedAt: null, retryTokenHash: null }]);
+  options.holdAnswer = false;
+  await takeOver(w);
+  expect(await w.state()).toMatchObject({ reports: 1, results: [DOUBTFUL] });
+});
 
 test("a save changes nothing when a report came due after its preview, and says so", async (w) => {
   const { a, b, c, admin, id, spec } = w;
