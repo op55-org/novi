@@ -267,8 +267,7 @@ describe("a pivot too wide for its grid", () => {
 
   it("keeps the titles and formats set for its columns, and says nothing of cells it has none of", async () => {
     const result = wide(171, 6, { additive: false });
-    const [first] = result.data;
-    if (!Array.isArray(first)) throw new Error("no rows");
+    const first = result.data[0] as string[];
     // A second row under the first heading: several values in a pivot's cell, two rows in a table.
     const region = result.data[1] as string[];
     region[1] = "Region 1";

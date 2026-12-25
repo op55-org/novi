@@ -138,10 +138,8 @@ function pivotShop() {
 function widePivotShop(headings: number, cut: boolean) {
   const shop = pivotShop();
   const amounts = Array.from({ length: 6 }, (_, i) => `amount${i + 1}`);
-  const [saved] = shop.api.questions.values();
-  if (saved === undefined) throw new Error("No question.");
   const wide = {
-    ...saved,
+    ...everyOrder,
     visualization: {
       type: "pivot",
       settings: { rows: "id", pivot: "status", measures: amounts, totals: false },
