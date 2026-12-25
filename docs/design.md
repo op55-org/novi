@@ -378,7 +378,9 @@ A question is shown, and edited, as a sentence of parts:
 A visitor sees the title, tabs, filters and cards in the dashboard grid.
 A single question uses the page for its answer. The visitor's system
 chooses light or dark. On a phone the filters open in a sheet, with cards
-in reading order. There is no navigation, sign-in prompt, branding, card
+in reading order. The grid is as wide as the page and never wider, here
+and wherever else it is put: a title or a line longer than its card is cut
+short in it. There is no navigation, sign-in prompt, branding, card
 menu, download, picture command or drill. A card that cannot answer says
 so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
 Reload if it cannot catch up. A closed link replaces everything with
