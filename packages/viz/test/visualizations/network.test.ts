@@ -164,7 +164,8 @@ describe("a network's links", () => {
     expect(noticeTexts(drawn.notices)).toEqual([
       "1 row links something to itself and is not shown.",
     ]);
-    expect(onThing(drawing, result, "Ana")).toEqual([{ column: "from", value: "Ana" }]);
+    // It says no links: a click must not open the one left out.
+    expect(onThing(drawing, result, "Ana")).toEqual([]);
   });
 
   it("past the most drawn are the thinnest, their rows counted", async () => {
@@ -181,6 +182,38 @@ describe("a network's links", () => {
     expect(noticeTexts(drawn.notices)).toEqual([
       `3 rows are not shown: their links are not among the ${MOST_LINKS} widest.`,
     ]);
+  });
+
+  it("are ordered by their rows' digits, where doubles add up to the same", async () => {
+    const wide = Array.from({ length: MOST_LINKS - 1 }, (_, at) => [
+      "Ana",
+      `W${at}`,
+      "9007199254741100",
+    ]);
+    const result = fixtures.makeResult(
+      [
+        { name: "from", displayName: "From", baseType: "string" },
+        { name: "to", displayName: "To", baseType: "string" },
+        {
+          name: "count",
+          displayName: "Messages",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: true,
+          encoding: "string",
+        },
+      ],
+      // Ben has 2^53; Cleo, one more, in two rows.
+      [
+        ["Ana", "Ben", "9007199254740992"],
+        ["Ana", "Cleo", "9007199254740992"],
+        ["Ana", "Cleo", "1"],
+        ...wide,
+      ],
+    );
+    const { things } = items((await chart(result)).drawing);
+    expect(things).toContain("Cleo");
+    expect(things).not.toContain("Ben");
   });
 
   it("need a width above zero", async () => {
@@ -217,17 +250,85 @@ describe("a network's things", () => {
     ]);
   });
 
-  it("stand for what starts from them when clicked, or where nothing does, for what ends there", async () => {
+  it("are clicked for the rows their number counts: those of what starts from them, or of what ends there", async () => {
     const result = messages([
       ["Ana", "Ben", 5],
-      ["Ben", "Cleo", 2],
+      ["Ana", "Cleo", 2],
+      ["Eve", "Cleo", 3],
       [null, "Dan", 1],
     ]);
     const { drawing } = await chart(result);
     expect(onThing(drawing, result, "Ana")).toEqual([{ column: "from", value: "Ana" }]);
-    expect(onThing(drawing, result, "Ben")).toEqual([{ column: "from", value: "Ben" }]);
     expect(onThing(drawing, result, "Cleo")).toEqual([{ column: "to", value: "Cleo" }]);
-    expect(onThing(drawing, result, "Dan")).toEqual([{ column: "to", value: "Dan" }]);
+    // One row: its amount too, whose measure says which rows it is of.
+    expect(onThing(drawing, result, "Ben")).toEqual([
+      { column: "to", value: "Ben" },
+      { column: "count", value: 5 },
+    ]);
+    expect(onThing(drawing, result, "Dan")).toEqual([
+      { column: "to", value: "Dan" },
+      { column: "count", value: 1 },
+    ]);
+  });
+
+  it("with links both ways name nothing: no grouping says either end", async () => {
+    const result = messages([
+      ["Ana", "Ben", 5],
+      ["Ben", "Cleo", 2],
+    ]);
+    const { drawing } = await chart(result);
+    expect(onThing(drawing, result, "Ben")).toEqual([]);
+  });
+
+  it("never select a link that is not drawn", async () => {
+    // Ben is said to have two rows from Ana; the third is from Ben to itself.
+    const loop = messages([
+      ["Ana", "Ben", 1],
+      ["Ana", "Ben", 1],
+      ["Ben", "Ben", 1],
+    ]);
+    const { drawing } = await chart(loop, { value: null });
+    expect(onThing(drawing, loop, "Ben")).toEqual([
+      { column: "from", value: "Ana" },
+      { column: "to", value: "Ben" },
+    ]);
+    // Ben's one link back is the thinnest of more than are drawn.
+    const thin = messages([
+      ["Ana", "Ben", 9],
+      ["Cleo", "Ben", 9],
+      ["Ben", "Ana", 1],
+      ...Array.from({ length: MOST_LINKS }, (_, at): [string, string, number] => [
+        "Eve",
+        `F${at}`,
+        5,
+      ]),
+    ]);
+    const cut = await chart(thin);
+    expect(items(cut.drawing).links).toHaveLength(MOST_LINKS);
+    expect(onThing(cut.drawing, thin, "Ben")).toEqual([{ column: "to", value: "Ben" }]);
+  });
+
+  it("are two where one is a text and the other a yes or no", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string" },
+        { name: "won", displayName: "Won", baseType: "boolean" },
+      ],
+      [
+        ["true", true],
+        ["false", true],
+      ],
+    );
+    const { drawn, drawing } = await chart(result, { source: "team", target: "won" });
+    expect(noticeTexts(drawn.notices)).toEqual([]);
+    expect(items(drawing).links).toHaveLength(2);
+    expect(items(drawing).things).toHaveLength(3);
+    const { titles = [] } = reported(drawing, { width: 640, height: 360 });
+    expect(titles.join("\n")).toMatch(/true → Yes/);
+    expect(onLink(drawing, result, [0])).toEqual([
+      { column: "team", value: "true" },
+      { column: "won", value: true },
+    ]);
   });
 
   it("are named as the grouping that holds them writes its values", async () => {

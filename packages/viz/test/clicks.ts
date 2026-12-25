@@ -19,7 +19,8 @@ import {
   type TileDrawing,
   toHercegTable,
 } from "../src/index.ts";
-import { FALSE_LABEL, TRUE_LABEL } from "../src/table.ts";
+import { originalRow } from "../src/issues.ts";
+import { FALSE_LABEL, MARK, TRUE_LABEL } from "../src/table.ts";
 import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
 import { isBranching, isInnermost } from "./branches.ts";
 import type { Rect } from "./drawn.ts";
@@ -188,9 +189,12 @@ export function chartClickFaults(
 
 /**
  * Faults of the things a network draws (`nodes`, as Herceg lists them) and
- * of the clicks on them: each thing the rows drawn name is there once and
- * no other, and stands for the rows that start from it, or where none
- * does, for those that end there.
+ * of the clicks on them: each thing the links drawn join is there once, and
+ * no other but one a row of the result names; and a click on it selects,
+ * of every row of the result, exactly those its number counts, the links
+ * drawn from it and to it (or where it has none, the rows that name it
+ * and nothing it is linked to). It may select nothing only where neither
+ * end those rows share, nor both, would select them alone.
  */
 function nodeFaults(
   drawing: ChartDrawing,
@@ -201,37 +205,52 @@ function nodeFaults(
 ): string[] {
   const { spec, table } = mark;
   const id = String(spec.id);
-  const from = fieldOf(spec, "source") ?? "";
-  const to = fieldOf(spec, "target") ?? "";
+  const [from, to] = mark.info.dimensions;
+  if (from === undefined || to === undefined) return [`${id} says no ends of its links`];
   const built = drawing.options.marks[index] as unknown as { nodes?: DataMark["table"] };
   const named = built.nodes;
   if (named === undefined) return [`${id} hands Herceg no table of its things`];
-  const starts = new Set<string>();
-  const ends = new Set<string>();
-  for (let row = 0; row < table.length; row++) {
-    starts.add(tableKey(table, from, row));
-    ends.add(tableKey(table, to, row));
-  }
-  // A row from a thing to itself names it, though its link is not drawn.
-  const loops = new Set<string>();
-  for (let row = 0; row < result.rowCount; row++) {
-    const start = valueIn(result, from, row);
-    if (start !== null && start === valueIn(result, to, row)) loops.add(resultKey(start));
-  }
+  // The rows of the result by their ends, and those of them that are drawn.
+  const ends = Array.from({ length: result.rowCount }, (_, row) =>
+    [from, to].map((field) => typedKey(valueIn(result, field, row))),
+  );
+  const drawnRows = new Set(
+    Array.from({ length: table.length }, (_, row) => originalRow(table, row)),
+  );
+  const isLink = ([a, b]: readonly string[]) => a !== b && a !== NONE_HELD && b !== NONE_HELD;
+  const linked = new Map<string, number[]>();
+  const alone = new Map<string, number[]>();
+  ends.forEach((pair, row) => {
+    if (!drawnRows.has(row)) return;
+    for (const name of new Set(pair)) {
+      if (name === NONE_HELD) continue;
+      const own = isLink(pair) ? linked : alone;
+      own.set(name, [...(own.get(name) ?? []), row]);
+    }
+  });
+  const inTwo = [from, to].map((field) => columnOf(result, field)?.baseType === "boolean");
+  const typed = inTwo[0] !== inTwo[1];
   const column = String(spec.node);
-  const drawn = nodes.map((node) => tableKey(named, column, node.rows[0] ?? -1));
-  const expected = new Set([...starts, ...ends].filter((name) => name !== NONE));
-  const missing = [...expected].filter((name) => !drawn.includes(name));
-  const strays = drawn.filter((name) => !expected.has(name) && !loops.has(name));
+  const drawn = nodes.map((node) => {
+    const key = tableKey(named, column, node.rows[0] ?? -1);
+    // Of a text and a yes or no that read alike, the second is under a key of Novi's own.
+    const own = String(named.value(column, node.rows[0] ?? -1));
+    const yes = typed ? own.startsWith(MARK) && !own.startsWith(MARK + MARK) : inTwo[0] === true;
+    return typedKey(yes ? own.replace(MARK, "") === TRUE_LABEL : key);
+  });
+  const names = new Set(ends.flat());
+  const missing = [...linked.keys(), ...alone.keys()].filter((name) => !drawn.includes(name));
+  const strays = drawn.filter((name) => !names.has(name));
   const faults: string[] = [];
   if (missing.length > 0) faults.push(`${id} draws no thing for ${missing.slice(0, 3).join(", ")}`);
-  if (strays.length > 0)
-    faults.push(`${id} draws ${strays.slice(0, 3).join(", ")}, in no row drawn`);
+  if (strays.length > 0) {
+    faults.push(`${id} draws ${strays.slice(0, 3).join(", ")}, in no row of the result`);
+  }
   if (new Set(drawn).size !== drawn.length) faults.push(`${id} draws a thing twice`);
   let wrong = 0;
   let first: string | undefined;
   nodes.forEach((node, at) => {
-    const name = drawn[at] ?? NONE;
+    const name = drawn[at] ?? NONE_HELD;
     const target = {
       kind: "item",
       mark: index,
@@ -243,23 +262,37 @@ function nodeFaults(
       provenance: { groups: [], condition: null, source: undefined },
       rows: () => ({ table: named, positions: Uint32Array.from(node.rows) }),
     } as unknown as ItemTarget;
-    const clicked = clickedValues({ target }, { result, drawing });
-    const field = starts.has(name) || loops.has(name) ? from : to;
-    const [only] = clicked;
-    if (
-      clicked.length !== 1 ||
-      only === undefined ||
-      only.column !== field ||
-      !("value" in only) ||
-      resultKey(only.value) !== name
-    ) {
+    const values = clickedValues({ target }, { result, drawing });
+    const counted = linked.get(name) ?? alone.get(name) ?? [];
+    const picks = (keep: (row: number) => boolean) =>
+      JSON.stringify(ends.flatMap((_, row) => (keep(row) ? [row] : [])));
+    const want = JSON.stringify(counted);
+    const ok =
+      values.length > 0
+        ? picks((row) => values.every((value) => selects(value, row, result))) === want
+        : counted.length === 0 ||
+          // Nothing is right where no end, nor both, would do.
+          ([[0], [1], [0, 1]] as const).every((parts) => {
+            const [one = 0] = counted;
+            const shared =
+              parts.length > 1 || counted.every((row) => ends[row]?.[parts[0]] === name);
+            const same = (row: number) =>
+              parts.every((part) => ends[row]?.[part] === ends[one]?.[part]);
+            return !shared || picks(same) !== want;
+          });
+    if (!ok) {
       wrong++;
-      first ??= `${name}: ${written(clicked)}`;
+      first ??= `${name}, of rows ${counted.slice(0, 5).join(", ") || "none"}: ${written(values)}`;
     }
   });
-  if (wrong > 0) faults.push(`${wrong} clicks on things of ${id} name other rows (${first})`);
+  if (wrong > 0) faults.push(`${wrong} clicks on things of ${id} select other rows (${first})`);
   return faults;
 }
+
+/** A name with its type, so the text "true" and a yes are two; none for a missing one. */
+const typedKey = (value: unknown): string =>
+  value === null || value === undefined ? NONE_HELD : `${typeof value}:${String(value)}`;
+const NONE_HELD = "none";
 
 /** The value axis a mark draws along. */
 const axisOf = (spec: Spec): string => (typeof spec.axis === "string" ? spec.axis : "left");

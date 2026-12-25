@@ -1,3 +1,4 @@
+import { type ClickedValue, valueAt } from "@novi/core";
 import {
   type ChartConfig,
   type ColumnInput,
@@ -22,10 +23,12 @@ import {
   requireAdditive,
 } from "../../charts/parts.ts";
 import { fromValue } from "../../click.ts";
-import { columnNamed, type VizColumn } from "../../columns.ts";
+import { columnNamed, family, type VizColumn } from "../../columns.ts";
 import type { BuildInput, ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { formatOf } from "../../fields.ts";
+import { amountsOf, compareDigits, exactColumn, sumDigits } from "../../exact.ts";
+import { formatOf, labelOf } from "../../fields.ts";
 import { IssueList, keptRows, rowsMeeting } from "../../issues.ts";
+import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -33,7 +36,7 @@ import {
   SettingsReader,
   titleSection,
 } from "../../settings.ts";
-import { EMPTY, type HercegTable, keyText, MARK } from "../../table.ts";
+import { EMPTY, type HercegTable, MARK } from "../../table.ts";
 import { wordsOf } from "../../words.ts";
 
 export interface NetworkSettings extends CommonSettings {
@@ -153,32 +156,33 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       value ? [{ column: value.name, need: "positive" }] : [],
       issues,
     );
-    const found = linksOf(input, { source, target, value }, kept, issues);
+    const { things, ...found } = linksOf(input, { source, target, value }, kept, issues);
     const width = value?.name ?? ROWS;
-    const links = keptRows(found.table, kept, [source.name, target.name, width]);
-    const names = [...found.totals.keys()];
+    const links = keptRows(found.table, kept, [
+      ...new Set([source.name, target.name, found.from, found.to, width]),
+    ]);
     const nodes = table({
-      [NODE]: category(names),
-      [SIZE]: Float64Array.from(found.totals.values()),
+      [NODE]: category(things.map(({ key }) => key)),
+      [SIZE]: exactColumn(
+        things.map(({ total }) => total),
+        things.length,
+      ).values,
     });
-    const starts = new Set(found.starts);
-    // A thing is written as the grouping that names it writes its values: "Yes" for true.
-    const asStart = valueNames(input.fields, source.name);
-    const asEnd = valueNames(input.fields, target.name);
     const say = wordsOf(context);
     const format =
       value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
+    // A thing is written as the grouping that names it writes its values: "Yes" for true.
+    const names = things.map(({ key, name, starts }) => ({
+      value: key,
+      text: valueNames(input.fields, starts ? source.name : target.name)(name),
+    }));
     const fields: FieldRule[] = [
       ...input.fields,
       { match: ROWS, label: say("Rows"), format: { maximumFractionDigits: 0 } },
       { match: SIZE, label: say("Size"), ...(format === undefined ? {} : { format }) },
-      {
-        match: NODE,
-        mappings: names.map((name) => ({
-          value: name,
-          text: (starts.has(name) ? asStart : asEnd)(name),
-        })),
-      },
+      { match: NODE, mappings: names },
+      { match: FROM, label: labelOf(input.fields, source), mappings: names },
+      { match: TO, label: labelOf(input.fields, target), mappings: names },
     ];
     if (value) {
       fields.push(
@@ -196,8 +200,8 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       marks: [
         graph(links, {
           id: "network",
-          source: source.name,
-          target: target.name,
+          source: found.from,
+          target: found.to,
           // Links of a row each are alike: a width would say nothing.
           ...(value !== undefined || found.repeated ? { value: width } : {}),
           directed: settings.arrows,
@@ -221,17 +225,13 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
           table: links,
           dimensions: [source.name, target.name],
           measures: value ? [value.name] : [],
-          // A thing stands for the links that start from it, or where none
-          // does, for those that end there: no filter says "either". A
-          // link is read by its rows, as any item is; one of rows both
+          // A link is read by its rows, as any item is; one of rows both
           // ways has neither end in common, and names nothing.
           click: (item) => {
             const picked = item.rows?.();
             if (picked === undefined || (picked.table as unknown) !== nodes) return undefined;
-            const name = names[picked.positions[0] ?? -1];
-            if (name === undefined) return [];
-            const column = starts.has(name) ? source : target;
-            return [fromValue(column, keyText(name), result.timeZone)];
+            const thing = things[picked.positions[0] ?? -1];
+            return thing === undefined ? [] : clicked(input, { source, target, value }, thing);
           },
         },
       },
@@ -257,16 +257,41 @@ const zooming = ({ height }: BuildInput<unknown>["context"]): ChartConfig["inter
 
 /** The fields of the links' and things' tables beside the result's: no column is named so. */
 const ROWS = `${MARK}rows`;
+const FROM = `${MARK}from`;
+const TO = `${MARK}to`;
 const SIZE = `${MARK}size`;
 const NODE = `${MARK}node`;
+
+interface Ends {
+  source: VizColumn;
+  target: VizColumn;
+  /** What a link's width adds up; its rows, where there is none. */
+  value: VizColumn | undefined;
+}
+
+/** A thing drawn. */
+interface Thing {
+  /** What it is told apart by, and its name's key in the grouping that names it. */
+  key: string;
+  name: string;
+  /** Whether a row drawn starts from it. */
+  starts: boolean;
+  /** What its links drawn add up to, in digits. */
+  total: string;
+  /** The rows of those links; of a thing drawn alone, those that name it and nothing it is linked to. */
+  rows: number[];
+  /** The end of all those rows it is at, if it is one: they start from it, or go to it. */
+  end: "source" | "target" | undefined;
+}
 
 interface Found {
   /** The rows' ends, none where the result has none, and the width each adds. */
   table: HercegTable;
-  /** Each thing drawn, in the order rows first name them, and what its links add up to. */
-  totals: Map<string, number>;
-  /** The things rows start from. */
-  starts: string[];
+  /** The table's fields that tell a link's ends apart. */
+  from: string;
+  to: string;
+  /** Each thing drawn, in the order rows first name them. */
+  things: Thing[];
   /** Whether some link is of several rows. */
   repeated: boolean;
 }
@@ -281,24 +306,22 @@ interface Found {
  */
 function linksOf(
   input: BuildInput<NetworkSettings>,
-  { source, target, value }: { source: VizColumn; target: VizColumn; value: VizColumn | undefined },
+  { source, target, value }: Ends,
   kept: Uint8Array,
   issues: IssueList,
 ): Found {
-  const from = endOf(input.table, source.name);
-  const to = endOf(input.table, target.name);
-  const widths = value
-    ? Float64Array.from(input.table.numbers(value.name))
-    : new Float64Array(kept.length).fill(1);
-  const pairs = new Map<string, { total: number; rows: number[] }>();
-  // Names in the order rows first hold them, with those of no link among them.
-  const order: { name: string; pair: string | undefined }[] = [];
-  const starts: string[] = [];
+  // The text "true" and a yes or no are two things, though a table holds both as "true".
+  const typed = family(source) !== family(target);
+  const from = endOf(input.table, source, typed);
+  const to = endOf(input.table, target, typed);
+  const each = value && input.table.numbers(value.name);
+  const digits = value && amountsOf(input.result, value.name);
+  const pairs = new Map<string, { total: string; rows: number[] }>();
+  // Ends in the order rows first hold them, with those of no link among them.
+  const order: { key: string; name: string; starts: boolean; row: number; pair?: string }[] = [];
   for (let row = 0; row < kept.length; row++) {
     if (!kept[row]) continue;
-    const a = from.nameOf(row);
-    const b = to.nameOf(row);
-    if (a !== undefined) starts.push(a);
+    const [a, b] = [from.at(row), to.at(row)];
     if (a === undefined || b === undefined) {
       const only = a ?? b;
       if (only === undefined) {
@@ -307,26 +330,33 @@ function linksOf(
         continue;
       }
       issues.add("no-link", a === undefined ? source.name : target.name, 1);
-      order.push({ name: only, pair: undefined });
+      order.push({ ...only, starts: a !== undefined, row });
       continue;
     }
-    if (a === b) {
+    if (a.key === b.key) {
       kept[row] = 0;
       issues.add("loop", target.name, 1);
-      order.push({ name: a, pair: undefined });
+      order.push({ ...a, starts: true, row: -1 });
       continue;
     }
     // Without arrows, a link one way and one back are the same.
-    const ends = input.settings.arrows || a < b ? [a, b] : [b, a];
-    const key = JSON.stringify(ends);
-    const pair = pairs.get(key) ?? { total: 0, rows: [] };
-    pair.total += widths[row] ?? 0;
-    pair.rows.push(row);
-    pairs.set(key, pair);
-    order.push({ name: a, pair: key }, { name: b, pair: key });
+    const ends = [a.key, b.key];
+    const pair = JSON.stringify(input.settings.arrows ? ends : ends.sort());
+    const held = pairs.get(pair);
+    if (held === undefined) pairs.set(pair, { total: "0", rows: [row] });
+    else held.rows.push(row);
+    order.push({ ...a, starts: true, row, pair }, { ...b, starts: false, row, pair });
+  }
+  for (const pair of pairs.values()) {
+    pair.total =
+      each && digits
+        ? sumDigits(pair.rows.map((row) => digits(each[row] ?? 0)))
+        : String(pair.rows.length);
   }
   if (pairs.size > MOST_LINKS) {
-    const thin = [...pairs].sort(([, one], [, other]) => other.total - one.total).slice(MOST_LINKS);
+    const thin = [...pairs]
+      .sort(([, one], [, other]) => compareDigits(other.total, one.total))
+      .slice(MOST_LINKS);
     for (const [key, pair] of thin) {
       pairs.delete(key);
       for (const row of pair.rows) kept[row] = 0;
@@ -335,40 +365,113 @@ function linksOf(
       });
     }
   }
-  const totals = new Map<string, number>();
-  for (const { name, pair } of order) {
-    if (pair === undefined || pairs.has(pair)) totals.set(name, 0);
-  }
-  for (const [key, { total }] of pairs) {
-    for (const name of JSON.parse(key) as string[]) {
-      totals.set(name, (totals.get(name) ?? 0) + total);
+  const things = new Map<
+    string,
+    Pick<Thing, "key" | "name" | "starts"> & { pairs: Set<string>; alone: number[] }
+  >();
+  for (const { key, name, starts, row, pair } of order) {
+    if (pair !== undefined && !pairs.has(pair)) continue;
+    let thing = things.get(key);
+    if (thing === undefined) {
+      thing = { key, name, starts, pairs: new Set(), alone: [] };
+      things.set(key, thing);
     }
+    // Named as the first of the two groupings that has a row from it writes it.
+    if (starts && !thing.starts) Object.assign(thing, { starts, name });
+    if (pair !== undefined) thing.pairs.add(pair);
+    else if (row >= 0) thing.alone.push(row);
   }
-  const columns: Record<string, ColumnInput> = {
-    [source.name]: from.column,
-    [target.name]: to.column,
-    [value?.name ?? ROWS]: widths,
-  };
+  const plain = [
+    [source.name, from.column],
+    [target.name, to.column],
+  ] as const;
   return {
-    table: table(columns, { origin: input.table }),
-    totals,
-    starts,
+    table: table(
+      recordByName<ColumnInput>([
+        ...plain,
+        ...(typed
+          ? ([
+              [FROM, from.typed],
+              [TO, to.typed],
+            ] as const)
+          : []),
+        [
+          value?.name ?? ROWS,
+          each ? Float64Array.from(each) : new Float64Array(kept.length).fill(1),
+        ],
+      ]),
+      { origin: input.table },
+    ),
+    from: typed ? FROM : source.name,
+    to: typed ? TO : target.name,
+    things: [...things.values()].map(({ pairs: own, alone, ...thing }) => {
+      const links = [...own].flatMap((pair) => pairs.get(pair) ?? []);
+      const rows = links.length > 0 ? links.flatMap((link) => link.rows) : alone;
+      const at = (end: typeof from) => rows.every((row) => end.at(row)?.key === thing.key);
+      return {
+        ...thing,
+        total: sumDigits(links.map(({ total }) => total)),
+        rows,
+        end: at(from) ? "source" : at(to) ? "target" : undefined,
+      };
+    }),
     repeated: [...pairs.values()].some((pair) => pair.rows.length > 1),
   };
 }
 
+/** The key a yes or no is told apart by from a text that reads the same: one of Novi's own. */
+const boolKey = (label: string): string => `${MARK}${label}`;
+
 /** One end of each row's link: its name's key, or none where the result has no value. */
-function endOf(source: HercegTable, name: string) {
-  const { codes, dictionary } = source.categories(name);
+function endOf(source: HercegTable, column: VizColumn, typed: boolean) {
+  const { codes, dictionary } = source.categories(column.name);
   const empty = dictionary.indexOf(EMPTY);
+  const own = Int32Array.from(codes, (code) => (code === empty ? -1 : code));
+  const keyOf = typed && family(column) === "boolean" ? boolKey : (label: string) => label;
   return {
-    column: encodedCategory(
-      Int32Array.from(codes, (code) => (code === empty ? -1 : code)),
-      [...dictionary],
-    ),
-    nameOf(row: number): string | undefined {
-      const code = codes[row] ?? -1;
-      return code < 0 || code === empty ? undefined : dictionary[code];
+    /** The names as the result's table holds them, and as they are told apart from the other end's. */
+    column: encodedCategory(own, [...dictionary]),
+    typed: encodedCategory(own, dictionary.map(keyOf)),
+    at(row: number): { key: string; name: string } | undefined {
+      const name = dictionary[own[row] ?? -1];
+      return name === undefined ? undefined : { key: keyOf(name), name };
     },
   };
+}
+
+/**
+ * What a click on a thing stands for: the rows its number counts and no
+ * others. They are said by the end it is at in all of them, or by both
+ * their ends, where that says exactly them. Nothing where neither does:
+ * no filter says "either end" of links both ways, and a row among them
+ * that is not drawn is said beside the drawing, never opened by a click.
+ */
+function clicked(
+  { result }: Pick<BuildInput<unknown>, "result">,
+  { source, target, value }: Ends,
+  { rows, end }: Thing,
+): ClickedValue[] {
+  const [first] = rows;
+  if (first === undefined || end === undefined) return [];
+  const own = new Set(rows);
+  const dataOf = (column: VizColumn) =>
+    result.data[result.columns.findIndex(({ name }) => name === column.name)] ?? [];
+  const mine = end === "source" ? source : target;
+  for (const columns of [[mine], [source, target]]) {
+    const held = columns.map((column) => {
+      const data = dataOf(column);
+      return { column, data, raw: valueAt(data, first) };
+    });
+    let exact = true;
+    for (let row = 0; exact && row < result.rowCount; row++) {
+      exact = held.every(({ data, raw }) => valueAt(data, row) === raw) === own.has(row);
+    }
+    if (!exact) continue;
+    const values = held.map(({ column, raw }) => fromValue(column, raw, result.timeZone));
+    // Of one row, its amount as well: whatever condition it counts by says its rows.
+    return value && rows.length === 1
+      ? [...values, fromValue(value, valueAt(dataOf(value), first), result.timeZone)]
+      : values;
+  }
+  return [];
 }
