@@ -6,11 +6,12 @@ import {
 } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { SignInError } from "../identity/providers.ts";
+import { logsWords } from "../platform/logger.ts";
 import type { Services } from "../services.ts";
 
 /**
  * Calling a part that is given sealed values opened (a channel, a sign-in
- * provider), whoever wrote it. What it throws may quote them: a relay's
+ * provider, a driver), whoever wrote it. What it throws may quote them: a relay's
  * answer, a request's address, a library's error. So nothing it throws
  * goes further as it is, to a person, a log, or a row.
  */
@@ -52,13 +53,41 @@ export function callPart<T>(services: Pick<Services, "logger">, call: PartCall, 
 }
 
 /**
- * A part's `NoviError` without `secrets`. One too short to take out of
- * ordinary words (`MIN_REMOVED_SECRET`) costs the words it is found in:
- * the message, or an entry of the details.
+ * What a part threw, as it may be thrown on and logged: without `secrets`,
+ * and with nothing it was caused by. A `NoviError` keeps its code and its
+ * details, and may be answered too. One the log tells by its code alone
+ * (`logsWords`) stays as it is, code and all.
  */
-function keptWords(error: NoviError, { secrets, failed }: PartCall): NoviError {
-  const short = secrets.filter((secret) => !keepsServiceWords([secret]));
-  const long = secrets.filter((secret) => secret.length >= MIN_REMOVED_SECRET);
+export function withoutItsSecrets(
+  error: unknown,
+  call: Pick<PartCall, "failed" | "secrets">,
+): unknown {
+  if (call.secrets.length === 0 || !logsWords(error)) return error;
+  if (isNoviError(error)) return keptWords(error, call);
+  const { short, long } = byLength(call.secrets);
+  const said = errorWithoutSecrets(error, long);
+  if (!holdsSecret(said.message, short)) return said;
+  const kept = new Error(call.failed);
+  kept.name = said.name;
+  return kept;
+}
+
+/** Secrets by whether one can be taken out of ordinary words (`MIN_REMOVED_SECRET`). */
+const byLength = (secrets: readonly string[]) => ({
+  short: secrets.filter((secret) => !keepsServiceWords([secret])),
+  long: secrets.filter((secret) => secret.length >= MIN_REMOVED_SECRET),
+});
+
+/**
+ * A part's `NoviError` without `secrets`. One too short to take out of
+ * ordinary words costs the words it is found in: the message, or an entry
+ * of the details.
+ */
+function keptWords(
+  error: NoviError,
+  { secrets, failed }: Pick<PartCall, "failed" | "secrets">,
+): NoviError {
+  const { short, long } = byLength(secrets);
   const { error: said } = (errorWithoutSecrets(error, long) as NoviError).toBody();
   const kept = Object.entries(said.details ?? {}).filter(
     (entry) => !holdsSecret(JSON.stringify(entry), short),

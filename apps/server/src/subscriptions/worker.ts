@@ -127,7 +127,10 @@ export function registerReports(services: Services) {
         // The random suffix rotates priority but stays the same on takeover.
         const first = Number.parseInt(run.id.slice(-8), 16) % Math.max(1, audience.length);
         const { channel, value, call } = await configured(services, row.spec.channel);
-        const part = <T>(run: () => T) => callPart(services, call, run);
+        /** Calls the channel; `tokens` are the unsubscribe tokens it may quote, sealed as its own values are. */
+        const part = <T>(run: () => T, tokens: readonly string[] = []) =>
+          callPart(services, { ...call, secrets: [...call.secrets, ...tokens] }, run);
+        const handed: string[] = [];
         const attachments = new Map<string, Buffer>();
         const session = part(() => channel.open(value, signal));
         const { budget } = session;
@@ -239,13 +242,16 @@ export function registerReports(services: Services) {
               signal.throwIfAborted();
               let outcome: "sent" | "failed" | "unknown" = "sent";
               try {
-                await part(() =>
-                  session.send(handoff.target, {
-                    id: deliveryId,
-                    report,
-                    token,
-                    origin: services.config.site.origin,
-                  }),
+                handed.push(token);
+                await part(
+                  () =>
+                    session.send(handoff.target, {
+                      id: deliveryId,
+                      report,
+                      token,
+                      origin: services.config.site.origin,
+                    }),
+                  [token],
                 );
               } catch (error) {
                 run.signal.throwIfAborted();
@@ -275,7 +281,7 @@ export function registerReports(services: Services) {
           }
         } finally {
           try {
-            part(() => session.close());
+            part(() => session.close(), handed);
           } finally {
             await pictures.close();
           }

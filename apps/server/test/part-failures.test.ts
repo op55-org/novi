@@ -1,11 +1,15 @@
+import type { Driver } from "@novi/connectors";
 import {
   authRoutes,
   DEFAULT_ADMISSION,
+  datasourceRoutes,
+  type FormValue,
   NoviError,
   signInProviderRoutes,
   subscriptionRoutes,
 } from "@novi/core";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { postgres } from "@novi/sql";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Channel, createChannelRegistry } from "../src/channels/registry.ts";
 import { auditEvents, sendings } from "../src/db/schema.ts";
 import {
@@ -16,17 +20,24 @@ import {
 import { memoryLogger } from "../src/platform/logger.ts";
 import { callPart } from "../src/services/parts.ts";
 import { Browser } from "./support/browser.ts";
+import { createFakeDriver, fakeState } from "./support/fake-driver.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
 
 /**
- * What a channel or a sign-in provider throws, whoever wrote it, against a
- * secret it was given: the secret reaches no answer, no log line, and no
+ * What a channel, a sign-in provider, or a driver throws, whoever wrote it,
+ * against a secret it was given: the secret reaches no answer, no log line, and no
  * row, in any form an error may quote it.
  */
 
 const KEY = "the gateway's own key";
-const inBase64 = Buffer.from(KEY).toString("base64");
+/** As a form's writer writes it, the apostrophe encoded too. */
+const inForm = (value: string) => new URLSearchParams({ value }).toString();
+const written = (value: string) => [
+  value,
+  Buffer.from(value).toString("base64"),
+  inForm(value).slice("value=".length),
+];
 
 /** What the part throws next, given its key; nothing when null. */
 let thrown: ((key: string) => Error) | null = null;
@@ -37,27 +48,36 @@ beforeEach(() => {
   thrown = null;
 });
 
-/** An error of Novi's kind that quotes the key in its words and in its details. */
+/** An error of Novi's kind that quotes the key in its words, and in its details and their names. */
 const quoting = (key: string) =>
-  new NoviError("unavailable", `The gateway did not take ${key}.`, {
-    details: { kind: "gateway", sent: `Bearer ${Buffer.from(key).toString("base64")}` },
+  new NoviError("unavailable", `The gateway did not take ${key}, sent as ${inForm(key)}.`, {
+    details: {
+      kind: `gateway ${key}`,
+      sent: `Bearer ${Buffer.from(key).toString("base64")}`,
+      fields: { [key]: "refused", list: [{ [inForm(key)]: 1 }] },
+    },
     cause: new Error(key),
   });
+/** Its words without the key. */
+const QUOTED = "The gateway did not take [hidden], sent as value=[hidden].";
 /** What a library throws when a header will not do. */
 class HeaderError extends TypeError {}
 const ordinary = (key: string) =>
   new HeaderError(`Invalid header: authorization ${key}`, { cause: new Error(key) });
 
-/** Fails when `kept` holds the key as it is or as it was sent. */
-function holdsNoKey(kept: unknown): void {
+/** Fails when `kept` holds the key, or another value of `values`, as it is or as it was sent. */
+function holdsNoKey(kept: unknown, values: readonly string[] = []): void {
   const text = JSON.stringify(kept);
-  expect(text).not.toContain(KEY);
-  expect(text).not.toContain(inBase64);
+  for (const form of [KEY, ...values].flatMap(written)) expect(text).not.toContain(form);
 }
 
 const keyControl = { kind: "secret" as const, key: "key", label: "Key", required: true };
 
 describe("a channel that throws what it was given", () => {
+  /** The unsubscribe tokens it was handed. */
+  const tokens: string[] = [];
+  /** Whether it throws when it is closed, rather than when it sends. */
+  let atClose = false;
   const wire: Channel = {
     id: "wire",
     name: "Wire",
@@ -69,10 +89,13 @@ describe("a channel that throws what it was given", () => {
       fail(value.key);
     },
     open: (value) => ({
-      async send() {
-        fail(value.key);
+      async send(_target, { token }) {
+        tokens.push(token);
+        if (!atClose) fail(`${value.key} ${token}`);
       },
-      close() {},
+      close() {
+        if (atClose) fail(`${value.key} ${tokens.at(-1)}`);
+      },
     }),
   };
   let world: SampleWorld;
@@ -96,8 +119,12 @@ describe("a channel that throws what it was given", () => {
     expect(body).toEqual({
       error: {
         code: "unavailable",
-        message: "The gateway did not take [hidden].",
-        details: { kind: "gateway", sent: "Bearer [hidden]" },
+        message: QUOTED,
+        details: {
+          kind: "gateway [hidden]",
+          sent: "Bearer [hidden]",
+          fields: { "[hidden]": "refused", list: [{ "value=[hidden]": 1 }] },
+        },
       },
     });
     holdsNoKey(world.server.logs.lines);
@@ -117,40 +144,47 @@ describe("a channel that throws what it was given", () => {
   });
 
   it.each([
-    ["a refusal of Novi's kind", quoting, "The gateway did not take [hidden]."],
-    ["anything else", ordinary, "Delivery failed."],
-  ])("keeps no key in a delivery's problem: %s", async (_what, error, problem) => {
-    const { db, jobs } = world.server.services;
-    const { id } = await admin.ok(subscriptionRoutes.save, {
-      body: {
-        edit: null,
-        spec: {
-          version: 1,
-          item: { kind: "question", id: world.ids.questions.byStatus },
-          channel: "wire",
-          tabId: null,
-          parameters: {},
-          people: [(await admin.me()).user.id],
-          groups: [],
-          csv: false,
-          schedule: { frequency: "hourly", minute: 5 },
+    ["a refusal of Novi's kind", quoting, false, "The gateway did not take [hidden] [hidden]"],
+    ["one as it is closed", quoting, true, "The gateway did not take [hidden] [hidden]"],
+    ["anything else", ordinary, false, "Delivery failed."],
+  ])(
+    "keeps no key and no token in a delivery's problem: %s",
+    async (_what, error, closing, problem) => {
+      const { db, jobs } = world.server.services;
+      const { id } = await admin.ok(subscriptionRoutes.save, {
+        body: {
+          edit: null,
+          spec: {
+            version: 1,
+            item: { kind: "question", id: world.ids.questions.byStatus },
+            channel: "wire",
+            tabId: null,
+            parameters: {},
+            people: [(await admin.me()).user.id],
+            groups: [],
+            csv: false,
+            schedule: { frequency: "hourly", minute: 5 },
+          },
         },
-      },
-    });
-    thrown = error;
-    await admin.ok(subscriptionRoutes.change, {
-      params: { id },
-      body: { action: "send", revision: 1 },
-    });
-    await jobs.runDue();
-    const kept = [
-      await db.select().from(sendings),
-      await db.select().from(auditEvents),
-      await admin.ok(subscriptionRoutes.list, { query: {} }),
-    ];
-    expect(JSON.stringify(kept)).toContain(problem);
-    holdsNoKey([kept, world.server.logs.lines]);
-  });
+      });
+      thrown = error;
+      atClose = closing;
+      tokens.length = 0;
+      await admin.ok(subscriptionRoutes.change, {
+        params: { id },
+        body: { action: "send", revision: 1 },
+      });
+      await jobs.runDue();
+      const kept = [
+        await db.select().from(sendings),
+        await db.select().from(auditEvents),
+        await admin.ok(subscriptionRoutes.list, { query: {} }),
+      ];
+      expect(JSON.stringify(kept)).toContain(problem);
+      expect(tokens).toHaveLength(1);
+      holdsNoKey([kept, world.server.logs.lines], tokens);
+    },
+  );
 });
 
 describe("a sign-in provider that throws what it was given", () => {
@@ -269,6 +303,93 @@ describe("a sign-in provider that throws what it was given", () => {
       expect(end.origin).toBe(ORIGIN);
       expect(end.searchParams.get("failed")).toBe("interrupted");
     }
+    holdsNoKey(server.logs.lines);
+  });
+});
+
+describe("a driver that throws what it was given", () => {
+  /** Which of its calls throws. */
+  let where: "connect" | "test" | "close" = "test";
+  const state = fakeState();
+  state.password = KEY;
+  const base = createFakeDriver(state, "vault");
+  const at = (call: typeof where, config: FormValue) => {
+    if (where === call) fail(config.password);
+  };
+  const driver: Driver = {
+    ...base,
+    async connect(config, context) {
+      at("connect", config);
+      const connection = await base.connect(config, context);
+      return {
+        ...connection,
+        async test() {
+          at("test", config);
+          return connection.test();
+        },
+        async close() {
+          at("close", config);
+          await connection.close();
+        },
+      };
+    },
+  };
+  const settings = { host: "h", database: "d", password: KEY };
+  let server: TestServer;
+  let admin: TestClient;
+  /** One source for each thing that throws, so none is asked over a connection already open. */
+  let ids: string[];
+  beforeAll(async () => {
+    server = await createTestServer({ engines: [{ driver, dialect: postgres }] });
+    admin = await server.setupAdmin();
+    ids = [];
+    for (const name of ["One", "Two", "Three", "Four"]) {
+      const body = { name, engine: "vault", settings };
+      ids.push((await admin.ok(datasourceRoutes.create, { body })).id);
+    }
+  }, 60_000);
+  afterAll(() => server.stop());
+
+  it.each(["connect", "test"] as const)(
+    "tells no secret of its form where it throws at %s",
+    async (call) => {
+      where = call;
+      for (const error of [quoting, ordinary]) {
+        thrown = error;
+        const told = [
+          await admin.call(datasourceRoutes.test, { body: { engine: "vault", settings } }),
+          await admin.call(datasourceRoutes.testSaved, { params: { id: ids.pop() ?? "" } }),
+        ];
+        for (const { status, body } of told) {
+          expect(status).toBeGreaterThanOrEqual(500);
+          expect(JSON.stringify(body)).toContain(
+            error === quoting ? QUOTED : "in a way the driver did not explain",
+          );
+        }
+        holdsNoKey([told.map(({ body }) => body), server.logs.lines]);
+      }
+      // What it said is in the log, without the key: the answer sends an administrator there.
+      expect(server.logs.lines).toContainEqual(
+        expect.objectContaining({
+          msg: "A connection test failed unexpectedly.",
+          error: expect.objectContaining({
+            name: "TypeError",
+            message: "Invalid header: authorization [hidden]",
+          }),
+        }),
+      );
+    },
+  );
+
+  it("tells none in the log where it throws as a tested connection is closed", async () => {
+    where = "close";
+    thrown = ordinary;
+    await admin.ok(datasourceRoutes.test, { body: { engine: "vault", settings } });
+    await vi.waitFor(() =>
+      expect(server.logs.lines).toContainEqual(
+        expect.objectContaining({ msg: "Closing a tested connection failed." }),
+      ),
+    );
     holdsNoKey(server.logs.lines);
   });
 });

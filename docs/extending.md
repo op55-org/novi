@@ -90,7 +90,7 @@ around it holds it to what is on the left; the rest is its author's.
 | Part | Novi holds it to | Its author keeps |
 | --- | --- | --- |
 | Any | A name no other part has | |
-| Engine | A run's limits of time, rows, and statements at once | Runs that can only read, every host reached through its `ConnectContext`, and every value bound |
+| Engine | A run's limits of time, rows, and statements at once, and its secrets kept out of what connecting and testing throw | Runs that can only read, every host reached through its `ConnectContext`, and every value bound |
 | Function | An infinity it gives read as missing, and being offered only where the engine that runs it has it | Every value bound: SQL written with `` sql`…` `` from its arguments, `raw` for fixed words alone |
 | Tool | Its scope, the budgets, its marked fields, and one allowance of rows and bytes for one call | The access module asked first (`context.checker`), and a data source read through `runForCall` alone |
 | Channel, sign-in provider | Its secrets kept out of whatever it throws | Every host reached through `outboundSocket`, `sendOutbound`, or `createOutbound`, with the operator's rules |
@@ -1154,7 +1154,8 @@ In short:
   dialect's `session` applied exactly.
 - **Errors in words a person can act on**: a `NoviError` with a code, a
   message that says what to do, and the database's own message in
-  `details`, never a password.
+  `details`, never a password. Of what `connect` and `test` throw, Novi
+  takes the form's secrets out before anyone or the log is told.
 
 #### One run, from request to last batch
 
@@ -2526,8 +2527,8 @@ gateway. Its connections go through `outboundSocket` of
   address and isolate the label's writing direction from its destination.
 - Return after acceptance. Translate failures to a `NoviError` with a
   message that says what to do and a fixed failure kind
-  (`details.kind`). Its form's secrets are taken out of the words;
-  anything else thrown is told as "Delivery failed.", its class alone in
+  (`details.kind`). Its form's secrets, and the unsubscribe token it was
+  given, are taken out of the words; anything else thrown is told as "Delivery failed.", its class alone in
   the log. Keep addresses, protocol replies and bodies out of both. Test against a local stand-in with refusal, time
   limit, cancellation, credential changes and a repeated delivery.
 

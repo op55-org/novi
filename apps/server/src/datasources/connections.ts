@@ -7,6 +7,7 @@ import {
   type Driver,
   type LoopbackPlace,
   parseDeclaration,
+  secretsOf,
   type SyncedContext,
   type SyncedSourceContext,
 } from "@novi/connectors";
@@ -24,6 +25,7 @@ import { type Clock, systemClock } from "../platform/clock.ts";
 import type { Logger } from "../platform/logger.ts";
 import type { SecretBox } from "../platform/secret-box.ts";
 import type { StopStep } from "../platform/stopping.ts";
+import { withoutItsSecrets } from "../services/parts.ts";
 import { type EngineRun, SourceHosts } from "./engine-hosts.ts";
 import { copyNotFound } from "./sync-folder.ts";
 
@@ -140,6 +142,30 @@ export function engineOf(engines: EngineRegistry, id: string): EngineDefinition 
     );
   }
   return engine;
+}
+
+/** Said of a driver's failure where its own words hold a secret too short to take out of them. */
+export const DRIVER_FAILED =
+  "The connection failed. What the driver said of it holds one of the data source's secrets, so it is not shown.";
+
+/**
+ * Connects with `config`, whose secrets are opened. What the driver throws
+ * may quote them (an address, a library's error), and goes to whoever asked
+ * for the connection and to the log: it is thrown on without them.
+ */
+async function connected(
+  { driver }: EngineDefinition,
+  config: FormValue,
+  context: Parameters<Driver["connect"]>[1],
+): Promise<Connection> {
+  try {
+    return await driver.connect(config, context);
+  } catch (error) {
+    throw withoutItsSecrets(error, {
+      failed: DRIVER_FAILED,
+      secrets: secretsOf(driver.form, config),
+    });
+  }
 }
 
 /** One pool: a connection opened for one generation of a source's settings (and copy). */
@@ -283,8 +309,8 @@ export function createConnectionManager(deps: {
   const open: ConnectionManager["open"] = async (id, config, timeZone) => {
     const engine = engineOf(deps.engines, id);
     const context = contextFor(engine, timeZone, null, null);
-    if (engine.synced === undefined) return engine.driver.connect(config, context);
-    return engine.driver.connect(config, {
+    if (engine.synced === undefined) return connected(engine, config, context);
+    return connected(engine, config, {
       ...context,
       synced: await syncedContext(context, null, null),
     });
@@ -389,9 +415,9 @@ export function createConnectionManager(deps: {
           driver: engine.driver,
           connection:
             engine.synced === undefined
-              ? engine.driver.connect(config, context)
+              ? connected(engine, config, context)
               : syncedContext(context, id, copy ?? null).then((synced) =>
-                  engine.driver.connect(config, { ...context, synced }),
+                  connected(engine, config, { ...context, synced }),
                 ),
           leases: 0,
           retired: false,

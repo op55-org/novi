@@ -78,6 +78,16 @@ function operationOf(query: string | undefined): string | undefined {
   return table === undefined ? verb : `${verb} ${table}`;
 }
 
+/** Whether an error is described by its code or its operation, and never by its words (`describeError`). */
+const isCoded = (chain: readonly object[]): boolean =>
+  chain.some((cause) => textOf(cause, "code") !== undefined || carriesStatement(cause));
+
+/**
+ * Whether a log line would hold an error's own words: whoever logs what was
+ * thrown by a part that was given secrets takes them out of those first.
+ */
+export const logsWords = (error: unknown): boolean => isNoviError(error) || !isCoded(causes(error));
+
 /**
  * What a log line says about an error.
  *

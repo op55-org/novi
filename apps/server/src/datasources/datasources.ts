@@ -1,4 +1,4 @@
-import type { Connection, Driver } from "@novi/connectors";
+import { type Connection, type Driver, secretsOf } from "@novi/connectors";
 import {
   type DatasourceDetail,
   type DatasourceSummary,
@@ -25,8 +25,9 @@ import { transaction } from "../db/transactions.ts";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
 import { audit } from "../services/audit.ts";
+import { withoutItsSecrets } from "../services/parts.ts";
 import type { Actor, Services } from "../services.ts";
-import { datasourceSecret } from "./connections.ts";
+import { DRIVER_FAILED, datasourceSecret } from "./connections.ts";
 import { checkFormValue, secretControlKeys, splitSecrets } from "./forms.ts";
 import { queueSync, syncKey } from "./sync.ts";
 import { copyState, startCopyOver, stopCopySync, syncAgain } from "./synced.ts";
@@ -587,34 +588,34 @@ export interface TestOptions {
 /**
  * Runs a connection test, connecting included, within a time limit from
  * the start: a database that never answers, at connecting or at testing,
- * is reported as unreachable when the limit passes. Surprises become an
- * actionable error; nothing is left to reject unobserved.
+ * is reported as unreachable when the limit passes. What the driver threw
+ * is answered and logged without `secrets`, the sealed values it was given.
+ * Surprises become an actionable error; nothing is left to reject
+ * unobserved.
  */
 async function runTest(
   services: Pick<Services, "logger">,
   work: Promise<{ version: string }>,
   timeoutMs: number,
+  secrets: readonly string[],
 ): Promise<{ version: string }> {
   // Whatever wins the race below, the other's end is observed.
   work.catch(() => {});
   let timer: NodeJS.Timeout | undefined;
+  const late = new NoviError(
+    "datasource-unavailable",
+    `The database did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds. Check the host and port, and that a firewall lets this server reach it.`,
+  );
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new NoviError(
-            "datasource-unavailable",
-            `The database did not answer within ${Math.max(1, Math.round(timeoutMs / 1000))} seconds. Check the host and port, and that a firewall lets this server reach it.`,
-          ),
-        ),
-      timeoutMs,
-    );
+    timer = setTimeout(() => reject(late), timeoutMs);
   });
   try {
     return await Promise.race([work, timeout]);
   } catch (error) {
-    if (isNoviError(error)) throw error;
-    services.logger.warn("A connection test failed unexpectedly.", { error });
+    if (error === late) throw late;
+    const told = withoutItsSecrets(error, { failed: DRIVER_FAILED, secrets });
+    if (isNoviError(told)) throw told;
+    services.logger.warn("A connection test failed unexpectedly.", { error: told });
     throw new NoviError(
       "datasource-unavailable",
       "The connection failed in a way the driver did not explain. The server log has details.",
@@ -625,11 +626,17 @@ async function runTest(
 }
 
 /** Closes a connection made for a test once it has opened, without anyone waiting; failures are logged. */
-function closeLater(services: Pick<Services, "logger">, connection: Promise<Connection>): void {
+function closeLater(
+  services: Pick<Services, "logger">,
+  connection: Promise<Connection>,
+  secrets: readonly string[],
+): void {
   connection.then(
     (open) =>
       open.close().catch((error: unknown) => {
-        services.logger.warn("Closing a tested connection failed.", { error });
+        services.logger.warn("Closing a tested connection failed.", {
+          error: withoutItsSecrets(error, { failed: DRIVER_FAILED, secrets }),
+        });
       }),
     () => {},
   );
@@ -676,15 +683,17 @@ export async function testSettings(
 ): Promise<{ version: string }> {
   const { driver, config, timeZone, stored } = await connectionForm(services, input);
   checkFormValue(driver.form, input.settings, stored);
+  const secrets = secretsOf(driver.form, config);
   const connection = services.connections.open(input.engine, config, timeZone);
   try {
     return await runTest(
       services,
       connection.then((open) => open.test()),
       options.timeoutMs ?? TEST_TIMEOUT_MS,
+      secrets,
     );
   } finally {
-    closeLater(services, connection);
+    closeLater(services, connection, secrets);
   }
 }
 
@@ -694,13 +703,17 @@ export async function testSaved(
   id: string,
   options: TestOptions = {},
 ): Promise<{ version: string }> {
-  await loadSource(services, id);
+  const source = await loadSource(services, id);
+  const secrets = Object.entries(source.secrets).map(([key, sealed]) =>
+    services.secrets.open(sealed, datasourceSecret(id, key)),
+  );
   const lease = services.connections.lease(id);
   try {
     return await runTest(
       services,
       lease.then((pool) => pool.connection.test()),
       options.timeoutMs ?? TEST_TIMEOUT_MS,
+      secrets,
     );
   } finally {
     lease.then(
