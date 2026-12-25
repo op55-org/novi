@@ -62,16 +62,16 @@ const number = (event: ActivityEvent, key: string): number => {
 
 /**
  * What became of a scheduled report, as it was recorded. A report that
- * reached everyone is recorded in one word beside its counts, which are said
- * here. A time that was skipped has none, nor has a group past the limit.
+ * reached everyone may be recorded as "Sent", alone or before a note, with
+ * its counts beside it, which are said here in the word's place. Every other
+ * result says its own counts, or has none to say.
  */
 function deliveryResult(event: ActivityEvent): string {
-  const { result } = event.details;
+  const { result, recipients: count, delivered: sent } = event.details;
   if (typeof result !== "string") return t("No result recorded");
-  const count = number(event, "recipients");
-  return result === "Sent" && count > 0
-    ? t("{sent} of {count} sent.", { sent: number(event, "delivered"), count })
-    : result;
+  if (!/^Sent(?= |$)/.test(result)) return result;
+  if (typeof count !== "number" || typeof sent !== "number" || count === 0) return result;
+  return t("{sent} of {count} sent.", { sent, count }) + result.slice("Sent".length);
 }
 
 /**

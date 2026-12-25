@@ -111,6 +111,16 @@ describe("the sentences", () => {
       "Ana Novak · Sales · 3 of 3 sent.",
     );
     expect(said({ result: "Sent" })).toBe("Ana Novak · Sales · Sent");
+    // A note recorded after the word keeps its place after the counts.
+    const note = "A question could not run. Open it in Novi and check its data source.";
+    expect(said({ result: `Sent ${note}`, recipients: 3, delivered: 3 })).toBe(
+      `Ana Novak · Sales · 3 of 3 sent. ${note}`,
+    );
+    expect(said({ result: `3 of 3 sent. ${note}`, recipients: 3, delivered: 3 })).toBe(
+      `Ana Novak · Sales · 3 of 3 sent. ${note}`,
+    );
+    for (const counts of [{}, { recipients: 3 }, { delivered: 3 }])
+      expect(said({ result: `Sent ${note}`, ...counts })).toBe(`Ana Novak · Sales · Sent ${note}`);
   });
 
   it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {
