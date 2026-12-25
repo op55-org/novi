@@ -12,6 +12,7 @@ import {
 } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { assertAdministratorRemains } from "./administrators.ts";
+import { joiningDomains } from "./admission.ts";
 import { SIGN_IN_LOCK } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 
@@ -52,20 +53,25 @@ async function cannotRequire(
 /**
  * Active people who could not sign in if single sign-on were required, as
  * far as Novi can tell: they have no identity at an enabled provider, and
- * no enabled provider joins accounts of their address's domain. (A
- * provider that joins them must also say their address is verified, and
- * any claim it requires must hold; Novi cannot know that until they try.)
+ * no enabled provider would join their account by its address, by the rule
+ * a sign-in is decided with (`addressStanding`). What cannot be known until
+ * they try is taken to go well: that a provider whose kind can say an
+ * address is verified says so, and that a claim it requires holds.
  */
-async function stranded(executor: Executor): Promise<SignInSettings["stranded"]> {
+async function stranded(
+  services: Pick<Services, "signIn">,
+  executor: Executor,
+): Promise<SignInSettings["stranded"]> {
   const providers = await executor
-    .select({ admission: signInProviders.admission })
+    .select({ type: signInProviders.type, admission: signInProviders.admission })
     .from(signInProviders)
     .where(eq(signInProviders.enabled, true));
   const joining = [
     ...new Set(
-      providers
-        .filter((provider) => provider.admission.rules.existingAccounts)
-        .flatMap((provider) => provider.admission.rules.domains),
+      providers.flatMap((provider) => {
+        const kind = services.signIn.redirect(provider.type);
+        return kind ? joiningDomains(provider.admission.rules, kind) : [];
+      }),
     ),
   ];
   const where = and(
@@ -74,7 +80,8 @@ async function stranded(executor: Executor): Promise<SignInSettings["stranded"]>
       select 1 from identities i join sign_in_providers p on p.id = i.provider_id
       where i.user_id = ${users.id} and p.enabled
     )`,
-    sql`not (lower(split_part(${users.email}, '@', 2)) = any(${sql.param(joining)}::text[]))`,
+    // An address joins only the account that has it verified.
+    sql`not (${users.emailVerified} and lower(split_part(${users.email}, '@', 2)) = any(${sql.param(joining)}::text[]))`,
   );
   const people = await executor
     .select({ id: users.id, name: users.name, email: users.email })
@@ -89,13 +96,17 @@ async function stranded(executor: Executor): Promise<SignInSettings["stranded"]>
   return { people, total: counted?.total ?? 0 };
 }
 
-async function describe(executor: Executor, subject: UserSubject): Promise<SignInSettings> {
+async function describe(
+  services: Pick<Services, "signIn">,
+  executor: Executor,
+  subject: UserSubject,
+): Promise<SignInSettings> {
   const required = await readSignInRequired(executor);
   return {
     required,
     revision: await readCounter(executor, SIGN_IN_SETTINGS_REVISION),
     cannotRequire: required ? null : await cannotRequire(executor, subject),
-    stranded: await stranded(executor),
+    stranded: await stranded(services, executor),
   };
 }
 
@@ -103,7 +114,7 @@ export function readSignInSettings(
   services: Services,
   subject: UserSubject,
 ): Promise<SignInSettings> {
-  return services.db.transaction((tx) => describe(tx, subject), {
+  return services.db.transaction((tx) => describe(services, tx, subject), {
     isolationLevel: "repeatable read",
     accessMode: "read only",
   });
@@ -151,6 +162,6 @@ export async function updateSignInSettings(
         entityId: null,
       });
     }
-    return describe(tx, actor.subject);
+    return describe(services, tx, actor.subject);
   });
 }

@@ -1721,10 +1721,13 @@ person signs them in as the one before.
 **Admin → Sign-in → Require single sign-on** turns off password sign-in,
 invitation links, and reset links for everyone. It is offered to an
 administrator who signed in through a provider that is on, in that
-session, so they know it works; before it turns on, it names the people
-who could not sign in. Sessions already open go on until they end. If the
-provider breaks while it is required, the recovery command still works:
-see [Locked out](#locked-out).
+session, so they know it works. Before it turns on, it names the people
+who could not sign in: they have not signed in through a provider that is
+on, and none would open their account by its address. For a provider that
+does not say an address is verified (no SAML provider does), that takes
+**Addresses at these domains are the provider's own**. Sessions already
+open go on until they end. If the provider breaks while it is required,
+the recovery command still works: see [Locked out](#locked-out).
 
 ## Email and subscriptions
 

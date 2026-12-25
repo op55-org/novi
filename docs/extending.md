@@ -2052,6 +2052,7 @@ Then `pnpm fixtures` writes its form into the web app's test fixture
 | `answers` | How the provider's answer reaches the callback: `{ by: "query" }`, a redirect whose query holds it and Novi's `state`; or `{ by: "form", state }`, a form a page of the provider's posts, `state` naming the field that returns Novi's. For a form the binding cookie is `SameSite=None`, so signing in needs `https`. |
 | `startsThere(settings)` (optional) | Whether an administrator lets sign-ins start at the provider. When it answers false, or is absent, an answer nobody here asked for is refused; when true, `complete` is given one with no attempt. |
 | `problems` | What a trial can find wrong with an answer: a name for the log, and words that tell an administrator what to change. |
+| `verifiesAddresses` | Whether the provider itself says that an address it gives is verified. Who is told they would be shut out by requiring single sign-on is worked out from it: false where the protocol has no word for it, and addresses then count only where the provider's rules vouch for them. |
 | `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML: `issuer` and `subjectAttribute`). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
 | `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
 | `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
@@ -2074,7 +2075,9 @@ What every kind must hold to:
   what it says too**: `email` held to `core`'s `emailSchema` (null when it
   refuses it), `emailVerified` true or false only when the provider says
   so, null when it says nothing. Who gets in, vouching, and joining are
-  shared; a kind never decides them.
+  shared; a kind never decides them. The table in
+  `sso-requirement.test.ts` holds the preview of requiring single sign-on
+  to what a sign-in does; add the kind to it.
 - **Numbers stay exact**: claims are parsed so a whole number a double
   cannot hold keeps its digits (`identity/oidc/exact.ts` shows how).
 - **A provider whose answer is not proved is refused**: signatures checked

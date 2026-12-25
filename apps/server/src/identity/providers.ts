@@ -194,6 +194,13 @@ export interface RedirectProvider {
     value: FormValue,
     secrets: Record<string, string>,
   ): Promise<FormValue>;
+  /**
+   * Whether an answer of this kind can say that an address is verified
+   * (`ExternalIdentity.emailVerified`). Where none can, an address counts
+   * only by the provider's rules, for a sign-in and for who is said to be
+   * able to sign in alike.
+   */
+  verifiesAddresses: boolean;
   /** Reads what the provider publishes about itself and says what is wrong, for an administrator. */
   check(services: Services, settings: FormValue): Promise<ProviderCheck>;
   /** What an administrator registers at the provider, in the order the form shows it. */

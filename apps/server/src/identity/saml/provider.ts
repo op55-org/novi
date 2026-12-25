@@ -253,6 +253,8 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
     form: FORM,
     // A name ID is unique at its issuer; another attribute names people by other words.
     identifies: ["issuer", "subjectAttribute"],
+    // SAML has no word for it.
+    verifiesAddresses: false,
     registration: (addresses) => [
       { label: "Assertion consumer service address", value: addresses.callback },
       { label: "Entity ID, and metadata address", value: entityIdOf(addresses) },

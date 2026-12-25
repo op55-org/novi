@@ -255,6 +255,8 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     form: FORM,
     // A subject is unique at its issuer, and a pairwise one (Entra ID's) at its client too.
     identifies: ["issuer", "clientId"],
+    // `email_verified`, which some providers leave out.
+    verifiesAddresses: true,
     registration: ({ callback }) => [{ label: "Callback address", value: callback }],
     answers: { by: "query" },
     problems: OIDC_PROBLEMS,

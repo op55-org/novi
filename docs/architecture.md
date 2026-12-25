@@ -5526,9 +5526,9 @@ too, for scheduled reports, and titles a chart's items the same way.
   trusted proxy header). A redirect kind declares its settings form, which
   the admin screen draws as it draws a database engine's, what an
   administrator registers at the provider, how its answers come back (in
-  the callback's query, or as a form a page posts), what a trial can find
-  wrong and its words, and four operations: `normalize` (check settings,
-  keep secrets apart), `check` (read what the provider publishes), `begin`
+  the callback's query, or as a form a page posts), whether it verifies
+  the addresses it gives, what a trial can find wrong and its words, and
+  four operations: `normalize` (check settings, keep secrets apart), `check` (read what the provider publishes), `begin`
   (where to send the browser), and `complete` (who came back). Everything
   else below is the same for every kind; only `identity/oidc/` names
   OpenID Connect, and only `identity/saml/` SAML.
@@ -5764,8 +5764,12 @@ already open, a password's included, go on until they end.
 - Only an administrator whose session began through a provider that is on
   may turn it on, so they know it works; at least one provider must be on.
 - Before it is turned on, the screen says who could not sign in: active
-  people without an identity at a provider that is on, whose address's
-  domain no such provider joins.
+  people without an identity at a provider that is on, whose account no
+  such provider would open by its address. That is judged by the rule a
+  sign-in is judged by, one function (`identity/admission.ts`): the
+  account's address is verified, and a provider that is on joins its
+  domain and either is of a kind that can say an address is verified
+  (OpenID Connect is, SAML is not) or vouches for that domain.
 - While it is on, the last provider that is on can be neither turned off
   nor deleted.
 
