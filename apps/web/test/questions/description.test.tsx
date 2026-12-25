@@ -231,6 +231,76 @@ describe("a question's description", () => {
     expect(api.questions.get(ID)).toMatchObject({ description: "Orders placed.", revision: 2 });
   });
 
+  describe("that could not be saved, once what was there is typed back", () => {
+    const failedOnce = async (original: string | null) => {
+      const api = shop(original);
+      const tab = openQuestion(api, `/question/${ID}`);
+      const user = userEvent.setup();
+      api.wire.interrupt("PATCH", PATCH, () => refuse(503, "unavailable", "Not now. Try again."));
+      if (original === null) {
+        const add = await offered(user, "Add a description");
+        if (!add) throw new Error("The menu does not offer a description.");
+        await user.click(add);
+      }
+      const text = await field();
+      if (original === null) await waitFor(() => expect(document.activeElement).toBe(text));
+      else await user.clear(text);
+      await user.keyboard("Unwanted text");
+      await user.tab();
+      await screen.findByText("Not now. Try again.");
+      return { api, tab, user, text };
+    };
+    /** The page is loaded again, and anything still waiting to be sent would have gone. */
+    const reloaded = async (api: FakeQuestionApi) => {
+      openQuestion(api, `/question/${ID}`, { reload: true });
+      await screen.findByText("42");
+      await new Promise((done) => setTimeout(done, 100));
+    };
+
+    it.each(["Orders placed.", null])(
+      "says nothing more of it, and a reload saves nothing: %s",
+      async (original) => {
+        const { api, tab, user, text } = await failedOnce(original);
+        await user.clear(text);
+        if (original !== null) await user.keyboard(original);
+        await user.tab();
+        await waitFor(() => expect(screen.queryByText("Not now. Try again.")).toBeNull());
+        expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+        expect(shown()?.value).toBe(original ?? undefined);
+        tab.unmount();
+        await reloaded(api);
+        expect(api.updates).toEqual([]);
+        expect(api.questions.get(ID)).toMatchObject({ description: original, revision: 1 });
+      },
+    );
+
+    it("saves nothing by a reload before the field was left, either", async () => {
+      const { api, tab, user, text } = await failedOnce("Orders placed.");
+      await user.clear(text);
+      await user.keyboard("Orders placed.");
+      tab.unmount();
+      await reloaded(api);
+      expect(api.updates).toEqual([]);
+      expect(api.questions.get(ID)?.description).toBe("Orders placed.");
+    });
+
+    it("is said again when something else is typed and fails", async () => {
+      const { api, user, text } = await failedOnce("Orders placed.");
+      await user.clear(text);
+      await user.keyboard("Orders placed.");
+      await user.tab();
+      await waitFor(() => expect(screen.queryByText("Not now. Try again.")).toBeNull());
+      api.wire.interrupt("PATCH", PATCH, () => refuse(503, "unavailable", "Still not. Try again."));
+      await user.type(text, " Refunds too.");
+      await user.tab();
+      await screen.findByText("Still not. Try again.");
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() =>
+        expect(api.updates).toEqual([{ revision: 1, description: "Orders placed. Refunds too." }]),
+      );
+    });
+  });
+
   it("goes in turn with a rename, each on top of the other", async () => {
     const api = shop("Orders placed.");
     openQuestion(api, `/question/${ID}`);

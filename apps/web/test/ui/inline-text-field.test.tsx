@@ -146,4 +146,37 @@ describe("InlineTextField", () => {
     await act(async () => {});
     expect(screen.queryByText("The server could not be reached.")).toBeNull();
   });
+
+  it("says nothing more of a failed save once the page finds nothing to save", async () => {
+    const user = userEvent.setup();
+    const sent: string[] = [];
+    function Reverting() {
+      const [draft, setDraft] = useState("Orders");
+      return (
+        <InlineTextField
+          aria-label="Name"
+          value={draft}
+          onChange={setDraft}
+          onSave={(text) => {
+            // As a page that saves only what differs from what is saved.
+            if (text === "Orders") return;
+            sent.push(text);
+            return Promise.reject(new Error("The server could not be reached."));
+          }}
+          onDrop={() => setDraft("Orders")}
+        />
+      );
+    }
+    render(<Reverting />);
+    const input = screen.getByRole("textbox", { name: "Name" });
+    await user.clear(input);
+    await user.keyboard("Sales{Enter}");
+    await screen.findByText("The server could not be reached.");
+    await user.clear(input);
+    await user.keyboard("Orders");
+    await user.tab();
+    expect(screen.queryByText("The server could not be reached.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(sent).toEqual(["Sales"]);
+  });
 });
