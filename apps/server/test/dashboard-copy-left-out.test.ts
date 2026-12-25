@@ -574,6 +574,67 @@ describe("a copy holds what its copier may see", () => {
     expect(read).toEqual([{ id: rows.find((row) => row.name === "Pay")?.id, revision: 0 }]);
   });
 
+  it("names none its chain no longer goes through, and is worked out for the copy", async () => {
+    const { admin, server, ids: known } = world;
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Orders with names", collectionId: original.collectionId },
+    });
+    // "End" reads a customer's name through a key it finds in "Middle", built on "First".
+    const first = await addOwnedQuestion(admin, board.id, {
+      name: "First",
+      query: world.table("orders"),
+    });
+    const middle = await addOwnedQuestion(admin, board.id, {
+      name: "Middle",
+      query: builtOn(first.id, {}),
+    });
+    const named = { fields: [col("name", { via: ["customer_id"] })] };
+    await addOwnedQuestion(admin, board.id, {
+      name: "End",
+      query: builtOn(middle.id, named),
+    });
+    const saved = await addOwnedQuestion(admin, board.id, {
+      name: "On a saved one",
+      query: builtOn(known.ordersQuestion, named),
+    });
+    const basis = async (id: string, name: string) =>
+      (await stored(id)).find((row) => row.name === name)?.readsBasis;
+    const readBy = async (id: string, name: string) =>
+      (await basis(id, name))?.questions.map((read) => read.id);
+    expect(await readBy(board.id, "End")).toContain(first.id);
+
+    // "Middle" is on the table itself now, and "First" is off the dashboard, in one save.
+    const document = documentOf(saved.dashboard);
+    const changed = await admin.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        ...document,
+        cards: document.cards.filter((card) => card.id !== first.cardId),
+        questions: document.questions
+          ?.filter((question) => question.id !== first.id)
+          .map((question) =>
+            question.id === middle.id ? { ...question, query: world.table("orders") } : question,
+          ),
+      },
+    });
+    // Copied before the job has worked "End" out again: it still says "First".
+    expect(await readBy(board.id, "End")).toContain(first.id);
+    const { dashboard: copy, leftOut } = await copyBy("admin", changed);
+    expect(leftOut).toBe(0);
+    expect(await namedElsewhere(copy.id)).toEqual([]);
+    expect(await basis(copy.id, "End")).toMatchObject({ questions: [], resolved: false });
+    // One in a collection is the copy's as it is the first one's.
+    expect(await basis(copy.id, "On a saved one")).toEqual(await basis(board.id, "On a saved one"));
+    expect(await readBy(copy.id, "On a saved one")).toEqual([known.ordersQuestion]);
+
+    await server.services.jobs.runDue();
+    const middleCopy = copy.questions.find((question) => question.name === "Middle")?.id;
+    expect(await basis(copy.id, "End")).toMatchObject({
+      questions: [{ id: middleCopy, revision: 1 }],
+      resolved: true,
+    });
+  });
+
   it("decides by what they may see when it is made, not when they read the page", async () => {
     const { admin, ids: known } = world;
     const una = await copiers.una.ok(dashboardRoutes.get, { params: { id: original.id } });

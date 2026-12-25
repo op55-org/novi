@@ -7,12 +7,13 @@ import {
   newId,
 } from "@novi/core";
 import { withQuestions } from "@novi/query";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, isNull } from "drizzle-orm";
 import { requireCopy } from "../access/actions.ts";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { namedReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions } from "../db/schema.ts";
 import { treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -86,15 +87,24 @@ async function ownQuestions(
  * copied with it. What its tables were worked out from holds for the copy
  * where each question read was at the revision copied; one that has changed
  * since is named at revision 0, which no question has, so the row stays due
- * to be worked out again (`content/reads.ts`).
+ * to be worked out again (`content/reads.ts`). One that was read then and
+ * is neither copied nor in a collection (`shared`) is a dashboard's that
+ * the chain no longer goes through: what is kept is of that chain and not
+ * of the copy, so the copy's row says it was never worked out, and the job
+ * its revision queues does it.
  */
 function copiedReads(
   row: QuestionRow,
   own: ReadonlyMap<string, QuestionRow>,
   copies: ReadonlyMap<string, string>,
+  shared: ReadonlySet<string>,
 ): Pick<QuestionRow, "readsBasis" | "builtOn"> {
+  const builtOn = row.builtOn?.map((id) => copies.get(id) ?? id) ?? null;
+  if (row.readsBasis?.questions.some(({ id }) => !copies.has(id) && !shared.has(id))) {
+    return { builtOn, readsBasis: namedReads(row.query).readsBasis };
+  }
   return {
-    builtOn: row.builtOn?.map((id) => copies.get(id) ?? id) ?? null,
+    builtOn,
     readsBasis:
       row.readsBasis === null
         ? null
@@ -107,6 +117,21 @@ function copiedReads(
             }),
           },
   };
+}
+
+/** Of the questions these rows' tables were worked out from, those in a collection. */
+async function sharedReads(tx: Executor, own: readonly QuestionRow[]): Promise<Set<string>> {
+  const mine = new Set(own.map((question) => question.id));
+  const read = new Set(
+    own.flatMap((question) => question.readsBasis?.questions.map(({ id }) => id) ?? []),
+  );
+  const others = [...read].filter((id) => !mine.has(id));
+  if (others.length === 0) return new Set();
+  const rows = await tx
+    .select({ id: questions.id })
+    .from(questions)
+    .where(and(inIds(questions.id, others), isNull(questions.dashboardId)));
+  return new Set(rows.map((row) => row.id));
 }
 
 type DashboardRow = typeof dashboards.$inferSelect;
@@ -288,6 +313,7 @@ async function writeCopy(
   // Every question is there before the cards that show it, and before any is recorded: one may
   // be built on another, and its depth is worked out from the rows there are.
   const ownById = new Map(own.map((question) => [question.id, question]));
+  const shared = await sharedReads(tx, own);
   const copied = own.map(
     (question): QuestionRow => ({
       id: inCopy(questionIds, question.id),
@@ -300,7 +326,7 @@ async function writeCopy(
       queryType: question.queryType,
       query: withQuestions(question.query, questionIds),
       readTables: question.readTables,
-      ...copiedReads(question, ownById, questionIds),
+      ...copiedReads(question, ownById, questionIds, shared),
       depth: null,
       visualization: question.visualization,
       resultColumns: question.resultColumns,
