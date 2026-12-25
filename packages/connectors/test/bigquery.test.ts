@@ -2,6 +2,7 @@ import { Readable } from "node:stream";
 import { type NoviError, type ParamKind, valueAt } from "@novi/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
+import { Catalog } from "../src/drivers/bigquery/catalog.ts";
 import { placeIn, readableBytes } from "../src/drivers/bigquery/failures.ts";
 import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
 import { Rest } from "../src/drivers/bigquery/rest.ts";
@@ -2364,9 +2365,15 @@ describe("listing tables", () => {
     expect(names(await all(connection))).toEqual(["a/kept"]);
     // A listing that ends says it covered everything; one that cannot must not end.
     service.next((seen) => seen.path.endsWith("/datasets"), {
-      body: JSON.stringify({ datasets: [], unreachable: ["europe-west5"] }),
+      body: JSON.stringify({
+        kind: "bigquery#datasetList",
+        datasets: [],
+        unreachable: ["europe-west5"],
+      }),
     });
-    expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
+    const unreached = await failure(all(connection));
+    expect(unreached.code).toBe("datasource-unavailable");
+    expect(unreached.message).toMatch(/one of its locations/);
     service.next(
       (seen) => seen.path.endsWith("/tables"),
       { status: 500, body: JSON.stringify(refusalBody(500, "internalError", "Oops")) },
@@ -2374,6 +2381,151 @@ describe("listing tables", () => {
     );
     expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
   }, 30_000);
+
+  it("leaves them out where the settings name them, too, and asks where one is kept", async () => {
+    service.projects["novi-test"] = {
+      here: { location: "EU", tables: { t: { schema: id } } },
+      there: { location: "US", tables: { t: { schema: id } } },
+    };
+    const connection = await connect({ location: "EU" });
+    const listed = await all(connection, { schemas: ["here", "there", "gone"] });
+    expect(names(listed)).toEqual(["here/t"]);
+    expect(service.to(/datasets\/(there|gone)\/tables/)).toEqual([]);
+    // A list that does not say where each is kept is not guessed at.
+    const asBefore = service.alters((body) => {
+      for (const item of (body.datasets ?? []) as JsonObject[]) delete item.location;
+    });
+    expect(names(await all(connection))).toEqual(["here/t"]);
+    asBefore();
+    const asked = service.alters((body, seen) => {
+      if (seen.path.endsWith("/datasets/here")) delete body.location;
+    });
+    expect(await failure(all(connection, { schemas: ["here"] }))).toMatchObject({
+      code: "datasource-unavailable",
+    });
+    asked();
+  });
+
+  it("fails where a page is not one of its list, and never ends as if there were nothing", async () => {
+    service.projects["novi-test"] = {
+      a: { tables: Object.fromEntries(["t1", "t2", "t3"].map((name) => [name, { schema: id }])) },
+    };
+    const connection = await connect();
+    const one = { projectId: "novi-test", datasetId: "a", tableId: "t1" };
+    const wrong: Record<string, (body: JsonObject, list: "datasets" | "tables") => void> = {
+      "nothing at all": (body) => {
+        for (const name of Object.keys(body)) delete body[name];
+      },
+      "another list": (body) => {
+        body.kind = "bigquery#modelList";
+      },
+      "a list that is text": (body, list) => {
+        body[list] = "bad";
+      },
+      "a list that is an object": (body, list) => {
+        body[list] = {};
+      },
+      "an item that is none": (body, list) => {
+        body[list] = [null];
+      },
+      "an item with no name": (body, list) => {
+        body[list] = [{ kind: "bigquery#table" }];
+      },
+      "an item of another project": (body, list) => {
+        const elsewhere = { ...one, projectId: "different-project" };
+        body[list] = [{ datasetReference: elsewhere, tableReference: elsewhere }];
+      },
+      "a token that is none": (body) => {
+        body.nextPageToken = 5;
+      },
+      "the page before it": (body) => {
+        body.nextPageToken = "again";
+      },
+    };
+    const page = (list: string) => (seen: Seen) => seen.path.endsWith(`/${list}`);
+    for (const list of ["datasets", "tables"] as const) {
+      for (const [name, change] of Object.entries(wrong)) {
+        service.seen.length = 0;
+        const asBefore = service.alters((body, seen) => {
+          if (page(list)(seen) && body.kind !== undefined) change(body, list);
+        });
+        // The token is one it gave, so that only its coming again is wrong.
+        if (name === "the page before it") {
+          service.next((seen) => seen.query.pageToken === "again", {
+            body: JSON.stringify({
+              kind: list === "tables" ? "bigquery#tableList" : "bigquery#datasetList",
+              nextPageToken: "again",
+            }),
+          });
+        }
+        const error = await failure(all(connection));
+        expect({ list, name, code: error.code }).toEqual({
+          list,
+          name,
+          code: "datasource-unavailable",
+        });
+        expect(service.seen.filter(page(list)).length).toBeLessThanOrEqual(2);
+        asBefore();
+      }
+    }
+    // It says there are some, and gives none.
+    const hidden = service.alters((body, seen) => {
+      if (!page("tables")(seen)) return;
+      delete body.tables;
+      delete body.nextPageToken;
+    });
+    expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
+    hidden();
+    // A table described as another.
+    const another = service.alters((body, seen) => {
+      if (seen.path.endsWith("/tables/t2")) body.tableReference = one;
+    });
+    expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
+    another();
+    expect(names(await all(connection))).toEqual(["a/t1", "a/t2", "a/t3"]);
+  });
+
+  it("goes over a large dataset in parts, holding some of its names at a time", async () => {
+    service.namesPerPage = 7;
+    // In no order, as the service may keep them.
+    const tables = Array.from({ length: 95 }, (_, index) => `t${(index * 37) % 95}`);
+    service.projects["novi-test"] = {
+      a: { tables: { first: { schema: id } } },
+      many: { tables: Object.fromEntries(tables.map((name) => [name, { schema: id }])) },
+    };
+    const account = readServiceAccount(service.key());
+    const rest = new Rest(
+      { account, host: BIGQUERY, size: 1, port: service.port, plain: true },
+      context(),
+    );
+    const catalog = new Catalog({
+      rest,
+      project: "novi-test",
+      others: [],
+      location: undefined,
+      failure: (error) => error as NoviError,
+      namesHeld: 10,
+    });
+    const listed = async (options: Parameters<Connection["introspect"]>[0] = {}) => {
+      const found: IntrospectedTable[] = [];
+      for await (const part of catalog.tables(options)) {
+        expect(part.length).toBeLessThanOrEqual(10);
+        found.push(...part);
+      }
+      return names(found);
+    };
+    const whole = ["a/first", ...[...tables].sort().map((name) => `many/${name}`)];
+    expect(await listed()).toEqual(whole);
+    // Ten at a time are ninety-five names in ten parts, each a pass over the list.
+    const passes = service.seen.filter(
+      (seen) => seen.path.endsWith("/many/tables") && seen.query.pageToken === undefined,
+    );
+    expect(passes).toHaveLength(10);
+    expect(await listed({ after: { schema: "many", name: "t5" } })).toEqual(
+      whole.filter((name) => name > "many/t5"),
+    );
+    rest.close();
+  });
 
   it("stops when it is told to", async () => {
     service.projects["novi-test"] = { a: { tables: { t: { schema: id } } } };

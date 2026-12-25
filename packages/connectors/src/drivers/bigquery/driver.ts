@@ -39,13 +39,12 @@ import {
   type SqlParam,
 } from "../../types.ts";
 import { readServiceAccount, type ServiceAccount } from "./auth.ts";
+import { Catalog } from "./catalog.ts";
 import { type FailureContext, ServiceError, sourceFailure, statementFailure } from "./failures.ts";
 import { API_HOST, isApiHost } from "./hosts.ts";
 import { isLocation, JobRun, jobReference } from "./job.ts";
-import { type JsonObject, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
+import { type JsonObject, objectOf, UnreadableAnswer } from "./json.ts";
 import {
-  type ApiRequest,
-  CATALOG_SOCKETS,
   closedError,
   type Lane,
   pathOf,
@@ -53,7 +52,7 @@ import {
   Rest,
 } from "./rest.ts";
 import { ResultPages } from "./results.ts";
-import { type Dataset, datasetOf, readTable, schemaName } from "./tables.ts";
+import { type Dataset, datasetOf, schemaName } from "./tables.ts";
 import { baseTypeOf, type Field, queryParameters, readFields, readRow } from "./types.ts";
 
 /**
@@ -79,10 +78,6 @@ const LONGEST_POLL_MS = 3000;
 const CELL_BYTES = 12;
 /** How long closing waits for the statements it stopped, in milliseconds. */
 const CLOSE_MS = 5000;
-/** Tables described before they are handed over. */
-const TABLES_PER_PAGE = 48;
-/** Names asked for at once in a listing: the most the reference says a page holds is by size. */
-const NAMES_PER_PAGE = "1000";
 /** The time limit of the statement that tests a connection, in milliseconds. */
 const TEST_LIMIT_MS = 30_000;
 const GIGABYTE = 2 ** 30;
@@ -323,6 +318,7 @@ class BigqueryConnection implements Connection {
   readonly #settings: Settings;
   readonly #context: ConnectContext;
   readonly #rest: Rest;
+  readonly #catalog: Catalog;
   /** The jobs of runs in flight, for closing to stop. */
   readonly #jobs = new Set<JobRun>();
   /** Stops and totals still being asked for, which closing waits for. */
@@ -348,6 +344,20 @@ class BigqueryConnection implements Connection {
       },
       context,
     );
+    this.#catalog = new Catalog({
+      rest: this.#rest,
+      project: settings.project,
+      others: settings.others,
+      location: settings.location,
+      failure: (error, project, signal) => {
+        if (signal?.aborted) {
+          return new NoviError("query-cancelled", "Reading the tables was cancelled.");
+        }
+        return error instanceof ServiceError
+          ? sourceFailure(error, this.#failure({ project }))
+          : this.#onTheWay(error);
+      },
+    });
     this.#slots = new ResourcePool<symbol>(settings.size, {
       create: async () => Symbol("statement"),
       destroy: () => undefined,
@@ -378,37 +388,11 @@ class BigqueryConnection implements Connection {
     );
   }
 
-  /** A request of Novi's own about the catalog, a refusal in words that name `project`. */
-  async #own(
-    request: Omit<ApiRequest, "method" | "scope" | "again">,
-    project: string,
-  ): Promise<JsonObject> {
-    try {
-      return await this.#rest.json("catalog", {
-        method: "GET",
-        scope: "read",
-        again: "safe",
-        ...request,
-      });
-    } catch (error) {
-      if (request.signal?.aborted) {
-        throw new NoviError("query-cancelled", "Reading the tables was cancelled.");
-      }
-      if (error instanceof ServiceError) throw sourceFailure(error, this.#failure({ project }));
-      throw this.#onTheWay(error);
-    }
-  }
-
   async test(): Promise<{ version: string }> {
-    const { project, others, location } = this.#settings;
+    const { project, others } = this.#settings;
     connectionProperties(this.#context.session);
     // Signs in, and finds each project; a project with no dataset to read answers with none.
-    for (const each of [project, ...others]) {
-      await this.#own(
-        { path: pathOf("projects", each, "datasets"), query: { maxResults: "1" } },
-        each,
-      );
-    }
+    for (const each of [project, ...others]) await this.#catalog.reach(each);
     // The account may run queries in the project, as a question's is run. One that reads no table is not billed.
     const job = this.#job(TEST_LIMIT_MS, "catalog", {});
     const timer = setTimeout(() => job.stop(), TEST_LIMIT_MS);
@@ -443,130 +427,14 @@ class BigqueryConnection implements Connection {
   /** The datasets whose names hold `search`, for the form. */
   async choices(search: string, limit: number, signal: AbortSignal): Promise<FormChoices> {
     const wanted = search.trim().toLowerCase();
-    const names = (await this.#datasets(signal))
+    const names = (await this.#catalog.datasets(signal))
       .map((place) => schemaName(place, this.#settings.project))
       .filter((name) => name.toLowerCase().includes(wanted));
     return { choices: names.slice(0, limit), more: Math.max(0, names.length - limit) };
   }
 
-  /** Every item of a listing, all its pages: `items` picks each page's. */
-  async #everything<T>(
-    path: string,
-    items: (page: JsonObject) => T[],
-    signal: AbortSignal | undefined,
-    project: string,
-  ): Promise<T[]> {
-    const all: T[] = [];
-    let pageToken: string | undefined;
-    do {
-      const page = await this.#own(
-        { path, query: { maxResults: NAMES_PER_PAGE, pageToken }, signal },
-        project,
-      );
-      // Said beside the names it could list: taken for all there are, the rest would be dropped.
-      if (listOf(page.unreachable).length > 0) {
-        throw unavailable(
-          "BigQuery could not list the datasets of one of its locations just now. Try again in a moment.",
-        );
-      }
-      for (const item of items(page)) all.push(item);
-      pageToken = textOf(page.nextPageToken);
-    } while (pageToken !== undefined);
-    return all;
-  }
-
-  /** The datasets of every project read, in the order of their schemas' names. */
-  async #datasets(signal: AbortSignal | undefined): Promise<Dataset[]> {
-    const { project, others, location } = this.#settings;
-    const found: Dataset[] = [];
-    for (const each of [project, ...others]) {
-      const listed = await this.#everything(
-        pathOf("projects", each, "datasets"),
-        (page) =>
-          listOf(page.datasets).flatMap((entry): Dataset[] => {
-            const { datasetReference, location: at } = objectOf(entry);
-            const dataset = textOf(objectOf(datasetReference).datasetId);
-            // A statement runs in one location and reads only what is kept there.
-            const elsewhere =
-              location !== undefined &&
-              textOf(at) !== undefined &&
-              textOf(at)?.toLowerCase() !== location.toLowerCase();
-            return dataset === undefined || elsewhere ? [] : [{ project: each, dataset }];
-          }),
-        signal,
-        each,
-      );
-      for (const place of listed) found.push(place);
-    }
-    return inOrder(found, (place) => schemaName(place, project));
-  }
-
-  async *introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
-    const { project } = this.#settings;
-    const { after, signal, schemas } = options;
-    const datasets =
-      schemas === undefined
-        ? await this.#datasets(signal)
-        : inOrder(
-            schemas.map((schema) => datasetOf(schema, project)),
-            (place) => schemaName(place, project),
-          );
-    for (const place of datasets) {
-      const schema = schemaName(place, project);
-      const reached = after?.schema ?? "";
-      if (schema < reached) continue;
-      const names = await this.#tableNames(place, signal);
-      const left = schema === reached ? names.filter((name) => name > (after?.name ?? "")) : names;
-      for (let at = 0; at < left.length; at += TABLES_PER_PAGE) {
-        const page = await eachOf(left.slice(at, at + TABLES_PER_PAGE), (name) =>
-          this.#table(place, name, signal),
-        );
-        const tables = page.filter((table) => table !== undefined);
-        if (tables.length > 0) yield tables;
-      }
-    }
-  }
-
-  /** The names of a dataset's tables, in order; none where it is no longer there. */
-  async #tableNames(place: Dataset, signal: AbortSignal | undefined): Promise<string[]> {
-    try {
-      const names = await this.#everything(
-        pathOf("projects", place.project, "datasets", place.dataset, "tables"),
-        (page) =>
-          listOf(page.tables).flatMap(
-            (entry) => textOf(objectOf(objectOf(entry).tableReference).tableId) ?? [],
-          ),
-        signal,
-        place.project,
-      );
-      return inOrder(names, (name) => name);
-    } catch (error) {
-      if (refusedAs(error, "notFound")) return [];
-      throw error;
-    }
-  }
-
-  /** A table's description; undefined for one dropped since it was listed, or that nothing here can read. */
-  async #table(
-    place: Dataset,
-    name: string,
-    signal: AbortSignal | undefined,
-  ): Promise<IntrospectedTable | undefined> {
-    const { project } = this.#settings;
-    try {
-      const table = await this.#own(
-        {
-          path: pathOf("projects", place.project, "datasets", place.dataset, "tables", name),
-          signal,
-        },
-        place.project,
-      );
-      return readTable(table, place, name, project);
-    } catch (error) {
-      if (refusedAs(error, "notFound") || refusedAs(error, "accessDenied")) return undefined;
-      if (error instanceof UnreadableAnswer) throw this.#onTheWay(error);
-      throw error;
-    }
+  introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {
+    return this.#catalog.tables(options);
   }
 
   async run(request: RunRequest, options: RunOptions): Promise<RunHandle> {
@@ -868,33 +736,3 @@ function connectionProperties(session: SessionNeeds): JsonObject[] {
   }
   return zone === undefined ? [] : [{ key: "time_zone", value: String(zone) }];
 }
-
-/** `items` once each, in the order of the names `nameOf` gives, as a listing goes and is gone on with. */
-function inOrder<T>(items: readonly T[], nameOf: (item: T) => string): T[] {
-  const byName = new Map(items.map((item) => [nameOf(item), item]));
-  return [...byName.keys()].sort().map((name) => byName.get(name) as T);
-}
-
-/** `work` for each of `items`, a few at once, the results in the items' order. */
-async function eachOf<T, R>(items: readonly T[], work: (item: T) => Promise<R>): Promise<R[]> {
-  const results: R[] = [];
-  let next = 0;
-  let failed = false;
-  const worker = async () => {
-    while (next < items.length && !failed) {
-      const index = next++;
-      try {
-        results[index] = await work(items[index] as T);
-      } catch (error) {
-        failed = true;
-        throw error;
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(CATALOG_SOCKETS, items.length) }, worker));
-  return results;
-}
-
-/** Whether a request of Novi's own was refused for `reason`. */
-const refusedAs = (error: unknown, reason: string): boolean =>
-  error instanceof NoviError && error.details?.databaseCode === reason;

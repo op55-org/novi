@@ -1050,7 +1050,10 @@ its path (`device.category`); a list is one column of JSON. Left out are
 views written in legacy SQL, which GoogleSQL cannot read, and tables with no
 columns. Each table is a request of its own, eight at a time, so a project of
 many thousands of tables takes minutes to list the first time; choose the
-datasets to sync in the data source's settings. A table a day
+datasets to sync in the data source's settings. A listing BigQuery does not
+answer in full fails, and what Novi knew of the tables stays as it was. With
+a location set, a dataset kept elsewhere is left out, also one the settings
+name. A table a day
 (`events_20240101`, `events_20240102`) is listed as that many tables: make a
 view over them (``SELECT * FROM `sales.events_*` ``) and ask that.
 

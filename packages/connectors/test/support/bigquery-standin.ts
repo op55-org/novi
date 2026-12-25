@@ -216,6 +216,8 @@ export class BigqueryStandIn {
   readonly #tokens = new Map<string, { scope: string; until: number }>();
   readonly #jobs = new Map<string, Job>();
   readonly #answers = new Map<string, Answer>();
+  /** The tokens it gave for the pages of its lists, each with the list's path, and the name each begins at. */
+  readonly #listed = new Map<string, number>();
   #instead: { matches: (seen: Seen) => boolean; what: Instead; times: number }[] = [];
   readonly #changes = new Set<(body: JsonObject, seen: Seen) => void>();
   /** Every request, in the order they arrived. */
@@ -483,6 +485,12 @@ export class BigqueryStandIn {
           datasetReference: { projectId: project, datasetId: dataset },
           location: datasets[dataset]?.location ?? this.location,
         }));
+      case "GET datasets/*":
+        return {
+          kind: "bigquery#dataset",
+          datasetReference: { projectId: project, datasetId: name },
+          location: this.#dataset(project, name).location ?? this.location,
+        };
       case "GET datasets/*/tables": {
         const dataset = this.#dataset(project, name);
         return this.#listing(seen, "tables", Object.keys(dataset.tables), (table) => ({
@@ -543,17 +551,23 @@ export class BigqueryStandIn {
   /** A page of names, in the order they were made in: the reference promises none. */
   #listing(
     seen: Seen,
-    member: string,
+    member: "datasets" | "tables",
     names: readonly string[],
     item: (name: string) => JsonObject,
   ): JsonObject {
     const most = Math.min(this.namesPerPage, Number(seen.query.maxResults ?? "50"));
-    const from = Number(seen.query.pageToken ?? "0");
+    const { pageToken } = seen.query;
+    const from = pageToken === undefined ? 0 : this.#listed.get(`${seen.path} ${pageToken}`);
+    if (from === undefined) throw invalid("Invalid value for: pageToken is not valid");
     const page = names.slice(from, from + most);
+    const next = `${Buffer.from(`${member} ${from + most}`).toString("base64")}+/=`;
+    if (from + most < names.length) this.#listed.set(`${seen.path} ${next}`, from + most);
     return {
-      kind: `bigquery#${member}List`,
+      kind: `bigquery#${member.slice(0, -1)}List`,
+      etag: "stand-in",
       ...(page.length === 0 ? {} : { [member]: page.map(item) }),
-      ...(from + most < names.length ? { nextPageToken: String(from + most) } : {}),
+      ...(from + most < names.length ? { nextPageToken: next } : {}),
+      ...(member === "tables" ? { totalItems: names.length } : {}),
     };
   }
 
