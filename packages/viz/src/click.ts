@@ -271,7 +271,8 @@ function resultRows(mark: MarkInfo, at: readonly number[]): number[] | undefined
     const members = mark.members?.[row];
     if (members !== undefined) for (const member of members) rows.add(member);
     else if (hasOriginalRows(mark.table) || resultOf(mark.table) !== undefined) {
-      rows.add(originalRow(mark.table, row));
+      const own = originalRow(mark.table, row);
+      if (own >= 0) rows.add(own);
     } else return undefined;
   }
   return [...rows];

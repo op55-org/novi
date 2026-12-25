@@ -326,7 +326,7 @@ export function hasOriginalRows(table: HercegTable): boolean {
   return positions.has(table);
 }
 
-/** A row's position before filtering and sorting with `rowsOf`. */
+/** A row's position before filtering and sorting with `rowsOf`; below zero for one the chart filled in. */
 export function originalRow(table: HercegTable, row: number): number {
   return positions.get(table)?.[row] ?? row;
 }

@@ -1,7 +1,9 @@
 import { addUnits, type ResultSet, valueAt, zonedToEpoch } from "@novi/core";
+import { category } from "herceg";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import { type ChartDrawing, clickedValues, type Drawing } from "../src/index.ts";
+import { tableOf } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { draw, itemClick, rowWhere } from "./helpers.ts";
 
@@ -35,6 +37,29 @@ describe("clickedValues", () => {
     expect(clickedValues(click, { result, drawing })).toEqual([
       { column: "product__category", value: "Garden" },
       { column: "sum_total", value: 287_115.9 },
+    ]);
+  });
+
+  it("reads a row a chart's own table draws from none of the result's as a group with no number", async () => {
+    const result = fixtures.revenueByCategory();
+    const drawn = chart((await draw("bar", result)).drawing);
+    const mark = drawn.marks.bar;
+    if (!mark) throw new Error("no bar mark");
+    const own = tableOf(
+      {
+        product__category: category(["Garden", "Nowhere"]),
+        sum_total: Float64Array.of(287_115.9, 0),
+      },
+      mark.table,
+      [rowWhere(mark.table, { product__category: "Garden" }), undefined],
+    );
+    const drawing = { ...drawn, marks: { bar: { ...mark, table: own } } };
+    const click = (row: number) =>
+      clickedValues(itemClick(own, { markId: "bar", row, groups: [] }), { result, drawing });
+    expect(click(0)).toContainEqual({ column: "sum_total", value: 287_115.9 });
+    expect(click(1)).toEqual([
+      { column: "product__category", value: "Nowhere" },
+      { column: "sum_total", of: [], whole: true },
     ]);
   });
 
