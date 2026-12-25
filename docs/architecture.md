@@ -5115,7 +5115,7 @@ worse than no chart.
 | A grouping's row with no value | A group of its own, drawn like any other: "(empty)" (the filter words are "is empty"; the column's missing text where its display gives one), in a neutral color of the chrome that is not a palette color, after the named groups unless the chart sorts by value (and on a tie with a named group when it does). A real "(empty)" stays a group of its own, and so does any text, whatever it holds: a chart's table holds a text as its key (`chartKey`), which no key of Novi's own (the empty group's, a pie's "Other", a flow's empty end) can be, and writes and clicks it as the text. No value, the empty group's key's own characters, a text beginning with them, "(empty)", and "null" are five groups of one chart, each drawn, named, colored, and clicked as itself. A click on it reports a missing value, so a drill filters by "is empty". This holds on category axes, series splits, slices, funnel steps, tree levels, heatmap axes, flows (a flow's empty start and empty end are two nodes), and a pivot's rows and columns. A network alone draws no empty group: a link to nothing is no link, and one "(empty)" node would tie together things that have nothing in common. |
 | A row with no place: no time on a time axis, no number on a number axis, no coordinates, no size | Not drawn. The drawing's `issues` count it ("3 rows have no Created at and are not shown"), the page shows them under the drawing, and the drawing's text alternative says them in the same words: a chart's description, and for every other drawing the notice itself. |
 | A missing measure | Never zero (below). |
-| A number that cannot be drawn: infinite; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
+| A number that cannot be drawn: infinite; too large for a double, or for an axis to reach; negative where only zero or more can be (a slice, a rectangle, a size); a flow of zero or less | Counted as missing places are. |
 | Rows sharing one place where a mark keeps one (a radar's spoke, a heatmap's cell); a flow closing a cycle | Summed where the measure adds up (the cell's color and the key read the sum, a click stands for the cell's groupings). Otherwise counted, saying which is shown ("2 rows have the same Month and Team as a later row; the later one is shown"). |
 | Rows sharing a pivot's cell, of a measure that does not add up | In a local pivot the cell says "Several values" and is counted ("2 rows share a cell, and values of Average cannot be combined"). |
 | A latitude or a longitude that no place has (beyond 90° or 180°) | Not drawn, and counted ("1 row has a Latitude that no place has and is not shown"). |
@@ -5208,23 +5208,37 @@ least and greatest value, so it never shows amounts no row has. It is
 offered wherever a box plot is, ranked under it, and lower still where no
 grouping gives its values twenty rows each on average; it is never chosen
 of itself. Settings: the median and quartiles drawn inside, and whether
-each is as wide as the others or by its number of rows. The 40 groups
-with the most rows are drawn, in the result's order, and a notice counts
-the rows of the others. A click stands for the group.
+each is as wide as the others or by its number of rows. The 20 groups
+with the most rows are drawn, at every size, in the result's order, and a
+notice counts the rows of the others. The quartiles and the median are
+worked out from the rows' digits, and written half way between two whole
+numbers as that ("4.5"). A click stands for the group.
 
 **A density** shows how many rows lie where two numbers meet, or what a
 measure of them adds up to, as cells colored by their amount.
 
 | It is given | It draws |
 | --- | --- |
-| Two numbers the question grouped into bins, and a measure that adds up | The question's own bins. Drawn automatically where they are the only groupings: the database has counted the rows, so this is the way to draw a table of any size. |
+| Two numbers the question grouped into bins, and a measure that adds up | The question's own bins. Drawn automatically where they are the only groupings: the database has counted the rows, so this is the way to draw a table of any size. Bins that reach over more than 200 across or 120 up are too small to see: the table is drawn automatically, and a density chosen by hand gathers them several to a cell. |
 | Rows with two numbers | Cells cut here, 1, 2, or 5 times a power of ten wide, on multiples of their width: from 8 across to 40, by twice the cube root of the rows, or about as many as a person asks, and three fifths as many up. Whole numbers get no cell narrower than one. Offered above a scatter for more than 2,000 rows, where points hide one another, and never drawn automatically. |
 
+- An axis takes a number of each row or one in bins: never a key, which
+  names rows, nor a number a summary has for each of its groups.
+- Which cell a row is in, what a cell adds up to, and what a click on it
+  says are worked out from the numbers' digits; doubles place the cells
+  and nothing else. A number too large to place is left out and counted.
 - The cells are the same at every size drawn, so a card, a page, and a
   picture agree, and a click's filter holds exactly the cell's rows: both
-  its ranges, the last closed where the greatest value lies on its end.
-- "Hexagons" are drawn of rows alone (Herceg's `hexbin`). No condition on
-  two numbers says which rows one holds, so a click on one names nothing.
+  its ranges, the last closed where the greatest value lies on its end,
+  and the range of the measure where rows without an amount lie between
+  the same edges. A cell of one of a summary's rows names its bins and its
+  measure, whose own condition says its rows; a cell that adds up several
+  names nothing, since no axis shows their other groups.
+- "Hexagons" are drawn of rows alone (Herceg's `hexbin`), each handed its
+  exact amount. No condition on two numbers says which rows one holds, so
+  a click on one names nothing, and the panel says so.
+- Where the result was cut short, the panel says to count rows by bins of
+  both numbers in the question.
 - "Contours" are of the cells' amounts, each spread by a normal curve a
   cell wide and folded back at the first and last cells, at round levels.
   The cells stay under them in the faintest color, so a row too far from
@@ -5245,12 +5259,15 @@ thing.
   nothing.
 - A link from a thing to itself is not drawn, and is counted; the thing is
   drawn. A row that names one thing alone draws it with no link.
-- The 250 widest links are drawn, and a notice counts the rows of the
-  others. For a larger network, filter the question, or group its things
-  into fewer.
-- A click on a link stands for its two ends, and on a thing for the rows
-  that start from it, or where none does, for those that end there: no
-  filter says "either end".
+- The 100 widest links are drawn, or as many of the widest as join 80
+  things, at every size; things with no link take what room is left.
+  Notices count the rows of the others. For a larger network, filter the
+  question, or group its things into fewer.
+- A click on a link stands for its two ends. A thing's size is what its
+  links drawn add up to, and a click on it opens those rows and no others:
+  by the end it is at in all of them, or by both ends where they are one
+  link's. Where neither says exactly them (links from it and to it, or one
+  of its own that is not drawn), it names nothing.
 - Things stand by their links, around a circle, or in layers from start to
   end. It zooms where it is drawn at 360 by 220 pixels or more. A swipe over
   a card's scrolls the page, and moves the network where it is drawn 400
@@ -5269,9 +5286,10 @@ fifty things at most.
 
 - Groups are in the result's order or the largest first, and take the
   colors of the outermost grouping, as a treemap's do.
-- The 60 largest innermost groups are drawn. The groups around the others
-  still add up all their rows, and a notice says how many rows are drawn
-  there alone.
+- It draws the largest groups, of whichever level, that take 40 rows, at
+  every size: outermost ones first for half the rows, since one left out is
+  found in no other group. The groups around the others still add up all
+  their rows, and a notice says how many rows are drawn there alone.
 - Names stand beside their points in room kept at both sides, cut short
   where it is too narrow, and left out where two would meet or under four
   letters would be left; the tooltip writes each whole, with the names that

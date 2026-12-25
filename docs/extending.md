@@ -196,7 +196,7 @@ const panel: SettingsPanel = {
 | Control `kind` | Stores |
 | --- | --- |
 | `text`, `number`, `toggle`, `choice` | A string, a number, a boolean, or one of the options' values. A `choice` of up to three short options shows side by side. |
-| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), and `additive` (numbers that add up), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
+| `column` | A column's name (`max: 1`), or a list of names. `accepts` filters by role, family, semantic type (those it takes, and with `exceptSemanticTypes` those it never takes, such as keys), `additive` (numbers that add up), and `exceptSummed` (never a number a summary has for each of its groups), and by what the result's values allow: `grouped` (times grouped by a unit, not single times), `minValues` (a grouping of at least that many values), `rowsPlaced` (a place of its own for each row, `"alone"` or within a split), and `summedAt` (a number that does not add up only where each place of another picker has one row). It offers only what `resolve` takes and the chart draws for this result (`offeredColumns`). `owns` names the settings written for the column it chooses (an axis title, a number's label, `seriesSettings` where its values are the series), which go with that column ([How settings are stored](#how-settings-are-stored)). |
 | `member` | One of the columns another picker holds (`of` names the picker): the measure a goal is for. `resolve` reads it with `reader.member` (below). |
 | `color` | A hex color, or nothing for the palette's. |
 | `format` | A Herceg field display: number or time format, missing text, thresholds. |
@@ -216,7 +216,9 @@ goal's label once there is a goal), `advanced` (under "More options"),
 and `help`: a few words,
 only where the format cannot be guessed or a wrong value does harm ("A
 share of the whole: 0.02 is 2%."). Name the control well instead of
-explaining it ([How much to say](design.md#how-much-to-say)). Shared
+explaining it ([How much to say](design.md#how-much-to-say)). Where the
+help depends on the answer, the control says `helpFromDrawing`, and the
+drawing gives the words by the setting's key (`settingHelp`). Shared
 sections: `titleSection()`, `axesSection()`, `seriesSection()`,
 `columnsSection()`, `legendControl()`.
 
@@ -237,7 +239,10 @@ result no longer has, with an issue. Where the setting chose what a part
 shows (`gone`), the visualization is not drawn, since drawing another
 column would draw something it was not saved as: the page says which and
 offers to choose again. Where it was one of a list that keeps the rest
-(`columnList` with a minimum of 0), it is `dropped`. `readCommon` reads the
+(`columnList` with a minimum of 0), it is `dropped`. What else of a stored
+list is not taken, a column chosen twice or those past its most, is said
+beside the drawing, as is a list too short for the chart, in whose place
+it draws the columns that fit. `readCommon` reads the
 title, description, and per-column settings every visualization has.
 
 **A choice among the columns another picker holds** is a `member`
