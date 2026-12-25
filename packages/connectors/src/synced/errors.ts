@@ -76,19 +76,15 @@ const NOT_KEPT = `Novi keeps none of the service's own words for this source: on
 
 /**
  * The forms of `secret` a service's honest echo takes as it is, each long
- * enough to find without mangling ordinary words: as sent; encoded for a
- * URL, once, twice, and as a form field (a blank as `+`); and in base64
+ * enough to find without mangling ordinary words: as sent; and in base64
  * (standard and for URLs), whole, and at each of the three places it can
  * begin inside a longer text, as in Basic authentication's `user:secret`:
- * the characters that hold only the secret's bits. Escaped for JSON, it is
- * found by `jsonEchoOf`. Forms shorter than `shortest` are left out.
+ * the characters that hold only the secret's bits. Forms a writer escapes
+ * character by character are found by `escapedEchoes`. Forms shorter than
+ * `shortest` are left out.
  */
 function echoesOf(secret: string, shortest = MIN_REMOVED_SECRET): string[] {
   const forms = new Set<string>([secret]);
-  const url = encodeURIComponent(secret);
-  forms.add(url);
-  forms.add(url.replaceAll("%20", "+"));
-  forms.add(encodeURIComponent(url));
   const bytes = Buffer.from(secret, "utf8");
   // Alone, whole with its padding; inside a longer text, the characters only its bits make.
   forms.add(bytes.toString("base64"));
@@ -144,10 +140,36 @@ function jsonEchoOf(secret: string): RegExp {
 }
 
 /**
+ * `secret` encoded for a URL or a form, once or twice, as any writer
+ * encodes it: each character as it is, or as its bytes in `%XX` (in either
+ * case), and a blank also as a form's `+`. Which characters are encoded is
+ * each writer's own: a form's writer (`URLSearchParams`) encodes `'()!~`,
+ * which `encodeURIComponent` leaves, a stricter one `*` too.
+ */
+function urlEchoOf(secret: string): RegExp {
+  let pattern = "";
+  for (const char of secret) {
+    const encoded = Array.from(
+      Buffer.from(char, "utf8"),
+      (byte) =>
+        `%(?:25)?${byte
+          .toString(16)
+          .padStart(2, "0")
+          .replace(/[a-f]/g, (digit) => `[${digit}${digit.toUpperCase()}]`)}`,
+    ).join("");
+    pattern += `(?:${literally(char)}|${encoded}${char === " " ? "|\\+|%2[bB]" : ""})`;
+  }
+  return new RegExp(pattern, "g");
+}
+
+/** The forms of `secret` a writer escapes character by character, whichever characters it chose. */
+const escapedEchoes = (secret: string): RegExp[] => [jsonEchoOf(secret), urlEchoOf(secret)];
+
+/**
  * Words a service had a part in (an error's message, which may quote the
  * service or name its projects), as Novi keeps or shows them: with every
- * secret taken out in each form an honest echo of it takes (`jsonEchoOf`,
- * then `echoesOf`),
+ * secret taken out in each form an honest echo of it takes
+ * (`escapedEchoes`, then `echoesOf`),
  * and at most `MAX_SERVICE_TEXT` characters. With a secret shorter than
  * `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
  * or a test's words are stored, logged, or answered, whatever the kind.
@@ -165,10 +187,16 @@ export function withoutSecrets(
   // Longest first, so a form that holds another is taken out whole.
   const forms = [...new Set(known.flatMap(echoesOf))].sort((a, b) => b.length - a.length);
   // Only what may be kept is looked at: enough past it that a secret begun inside is found whole,
-  // escaped for JSON (six characters for each of its own) or in any other form.
-  const longest = Math.max(forms[0]?.length ?? 0, 6 * (known[0]?.length ?? 0));
+  // escaped for JSON (six characters for each of its own), encoded twice for a URL (five for each
+  // byte), or in any other form.
+  const longest = Math.max(
+    forms[0]?.length ?? 0,
+    ...known.map((secret) => Math.max(6 * secret.length, 5 * Buffer.byteLength(secret, "utf8"))),
+  );
   let out = text.slice(0, 2 * (MAX_SERVICE_TEXT + longest));
-  for (const secret of known) out = out.replace(jsonEchoOf(secret), "[hidden]");
+  for (const secret of known) {
+    for (const echo of escapedEchoes(secret)) out = out.replace(echo, "[hidden]");
+  }
   for (const form of forms) out = out.split(form).join("[hidden]");
   const chars = Array.from(out);
   return chars.length <= MAX_SERVICE_TEXT
@@ -185,7 +213,8 @@ export function holdsSecret(text: string, secrets: readonly string[]): boolean {
   return secrets.some(
     (secret) =>
       secret !== "" &&
-      (jsonEchoOf(secret).test(text) || echoesOf(secret, 1).some((form) => text.includes(form))),
+      (escapedEchoes(secret).some((echo) => echo.test(text)) ||
+        echoesOf(secret, 1).some((form) => text.includes(form))),
   );
 }
 
@@ -249,13 +278,16 @@ export function secretsOf(form: FormSpec, config: FormValue): string[] {
   });
 }
 
-/** `value` with `withoutSecrets` applied to every string in it. */
+/** `value` with `withoutSecrets` applied to every string in it, the names of its entries too. */
 function jsonWithoutSecrets(value: Json, secrets: readonly string[]): Json {
   if (typeof value === "string") return withoutSecrets(value, secrets);
   if (Array.isArray(value)) return value.map((item) => jsonWithoutSecrets(item, secrets));
   if (value !== null && typeof value === "object") {
     return Object.fromEntries(
-      Object.entries(value).map(([key, item]) => [key, jsonWithoutSecrets(item, secrets)]),
+      Object.entries(value).map(([key, item]) => [
+        withoutSecrets(key, secrets),
+        jsonWithoutSecrets(item, secrets),
+      ]),
     );
   }
   return value;
@@ -280,7 +312,9 @@ export function errorWithoutSecrets(
     const numbers =
       isNoviError(error) && error.details !== undefined
         ? Object.fromEntries(
-            Object.entries(error.details).filter(([, value]) => typeof value === "number"),
+            Object.entries(error.details).filter(
+              ([key, value]) => typeof value === "number" && !holdsSecret(key, secrets),
+            ),
           )
         : {};
     return new NoviError(

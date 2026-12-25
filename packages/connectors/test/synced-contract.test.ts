@@ -285,7 +285,7 @@ describe("a kind's errors", () => {
     const refused = await testing(
       () =>
         new NoviError("datasource-unavailable", `The service said: ${echo}`, {
-          details: { said: echo, nested: [{ again: echo }] },
+          details: { said: echo, [echo]: 1, nested: [{ again: echo, [echo]: "named" }] },
         }),
     );
     expect(isNoviError(refused) && refused.code).toBe("datasource-unavailable");
@@ -311,6 +311,9 @@ describe("a kind's errors", () => {
     expect(Array.from(long.message).length).toBe(1000);
   });
 
+  /** As a form's writer writes a value. */
+  const formField = (value: string) => new URLSearchParams({ value }).toString().slice(6);
+
   /** Every form an honest echo of `secret` takes, by name. */
   function echoForms(secret: string): Record<string, string> {
     const base64 = (text: string) => Buffer.from(text, "utf8").toString("base64");
@@ -318,7 +321,15 @@ describe("a kind's errors", () => {
       "as sent": secret,
       "encoded for a URL": encodeURIComponent(secret),
       "encoded for a URL twice": encodeURIComponent(encodeURIComponent(secret)),
-      "in a form field": encodeURIComponent(secret).replaceAll("%20", "+"),
+      "in a form field": formField(secret),
+      "in a form field, in lower case": formField(secret).replace(/%[0-9A-F]{2}/g, (byte) =>
+        byte.toLowerCase(),
+      ),
+      "in a form field, encoded for a URL": encodeURIComponent(formField(secret)),
+      "encoded for a URL by a strict writer": encodeURIComponent(secret).replace(
+        /[!'()*]/g,
+        (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`,
+      ),
       "escaped for JSON": JSON.stringify(secret).slice(1, -1),
       "escaped for JSON, slashes too": JSON.stringify(secret).slice(1, -1).replaceAll("/", "\\/"),
       "escaped for JSON, all but letters and digits": secret.replace(
@@ -338,7 +349,7 @@ describe("a kind's errors", () => {
     };
   }
 
-  const secret = "pat-Abc+/123=xyz 0123456789";
+  const secret = "pat-Abc+/123=xyz 01'(~*!)é 789";
   it.each(Object.entries(echoForms(secret)))(
     "take a secret out of a service's words %s",
     (_form, echoed) => {
@@ -392,7 +403,7 @@ describe("a kind's errors", () => {
           test: async (signal) => {
             const answer = await context.fetch("https://feed.example/sign-in", { signal });
             throw new NoviError("datasource-unavailable", `The service said: ${answer.text}`, {
-              details: { said: answer.text, retryAfterSeconds: 30 },
+              details: { said: answer.text, retryAfterSeconds: 30, "tries for abc": 2 },
             });
           },
           tables: async () => [],
