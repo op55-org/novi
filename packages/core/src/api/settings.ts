@@ -21,8 +21,18 @@ export const auditKeptDaysSchema = z
   .max(MAX_KEPT_DAYS)
   .nullable();
 
-/** The most units of time a large table opens on. */
-export const MAX_LARGE_TABLE_UNITS = 10_000;
+/** The units of the period a large table opens on: the builder's own, of a day or longer. */
+const largeTableUnitSchema = timeUnitSchema.exclude(["minute", "hour"]);
+
+/**
+ * The most of each unit a large table opens on: about a hundred years, and
+ * of days as many as a relative period may hold. A period of any of them
+ * starts after 1900, the first year every engine holds a date and time of
+ * (ClickHouse's begin there), so a question that opens on it runs.
+ */
+export const LARGE_TABLE_PERIOD_LIMITS: {
+  readonly [U in z.infer<typeof largeTableUnitSchema>]: number;
+} = { day: 10_000, week: 5_200, month: 1_200, quarter: 400, year: 100 };
 
 /**
  * How many rows a table has, by its engine's estimate, before Novi counts
@@ -33,12 +43,19 @@ export const largeTableRowsSchema = z.number().int().min(1).max(Number.MAX_SAFE_
 /**
  * The period a question started on a large table opens on: this many whole
  * units before the current one, and the current one, so it stays recent.
- * Its units are those the builder's own periods are in, of a day or longer.
+ * Each unit has its own limit (`LARGE_TABLE_PERIOD_LIMITS`).
  */
-export const largeTablePeriodSchema = z.strictObject({
-  amount: z.number().int().min(1).max(MAX_LARGE_TABLE_UNITS),
-  unit: timeUnitSchema.exclude(["minute", "hour"]),
-});
+export const largeTablePeriodSchema = z
+  .strictObject({ amount: z.number().int().min(1), unit: largeTableUnitSchema })
+  .superRefine(({ amount, unit }, context) => {
+    const limit = LARGE_TABLE_PERIOD_LIMITS[unit];
+    if (amount <= limit) return;
+    context.addIssue({
+      code: "custom",
+      path: ["amount"],
+      message: `At most ${limit} ${unit}s.`,
+    });
+  });
 export type LargeTablePeriod = z.infer<typeof largeTablePeriodSchema>;
 
 export const instanceSettingsSchema = z.strictObject({
@@ -110,7 +127,8 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   // Reading ten million rows whole takes the slowest engine measured a second or two
   // (docs/architecture.md, "Proving it"); past that, opening a table is worth a period.
   largeTableRows: 10_000_000,
-  // Long enough to show weeks and a month-end, and at most two of a table's monthly partitions.
+  // Long enough to show weeks and a month-end. Of a table partitioned by month it reads two
+  // partitions, or three just after February (1 March reaches back to 30 January).
   largeTablePeriod: { amount: 30, unit: "day" },
 };
 

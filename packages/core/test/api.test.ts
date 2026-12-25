@@ -130,11 +130,39 @@ describe("the settings that say how large tables open", () => {
       null,
       { amount: 0, unit: "day" },
       { amount: 2.5, unit: "day" },
-      { amount: 10_001, unit: "day" },
+      { amount: "30", unit: "day" },
       // The builder's own periods are of days or longer.
       { amount: 6, unit: "hour" },
     ]) {
       expect(settings({ largeTablePeriod: period })).toBe(false);
+    }
+  });
+
+  it("take of each unit only as many as start where every engine still holds a time", () => {
+    // The clock goes on from here, and the start of a period with it; the farthest zones' days.
+    const now = Date.parse("2025-12-25T00:00:00Z");
+    // The earliest date and time ClickHouse holds, the latest of the engines' earliest.
+    const earliest = Date.parse("1900-01-01T00:00:00Z");
+    const units = Object.entries(core.LARGE_TABLE_PERIOD_LIMITS) as [core.TimeUnit, number][];
+    expect(units.map(([unit]) => unit)).toEqual(["day", "week", "month", "quarter", "year"]);
+    for (const [unit, amount] of units) {
+      expect([unit, settings({ largeTablePeriod: { amount, unit } })]).toEqual([unit, true]);
+      expect([unit, settings({ largeTablePeriod: { amount: amount + 1, unit } })]).toEqual([
+        unit,
+        false,
+      ]);
+      for (const zone of ["Pacific/Kiritimati", "Pacific/Niue"]) {
+        const { from } = core.resolveDateRange(
+          { type: "relative", direction: "last", amount, unit, includeCurrent: true },
+          now,
+          zone,
+        );
+        expect(from).toBeGreaterThan(earliest);
+      }
+    }
+    // What was saved, and then no question could run.
+    for (const unit of ["quarter", "year"]) {
+      expect(settings({ largeTablePeriod: { amount: 10_000, unit } })).toBe(false);
     }
   });
 });

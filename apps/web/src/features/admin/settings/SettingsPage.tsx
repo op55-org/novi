@@ -5,9 +5,9 @@ import {
   type InstanceSettings,
   isNoviError,
   type LargeTablePeriod,
+  LARGE_TABLE_PERIOD_LIMITS,
   largeTablePeriodSchema,
   MAX_KEPT_DAYS,
-  MAX_LARGE_TABLE_UNITS,
   MIN_AUDIT_KEPT_DAYS,
   metadataRoutes,
   type SettingsRead,
@@ -227,12 +227,13 @@ function rowsProblem({ none, rows }: LargeRows): string | undefined {
 }
 
 /** What is wrong with the period a large table opens on; nothing when none is large. */
-function periodProblem({ none }: LargeRows, { amount }: LargePeriod): string | undefined {
+function periodProblem({ none }: LargeRows, { amount, unit }: LargePeriod): string | undefined {
   if (none) return undefined;
   if (amount === null) return t("A number is needed.");
   if (amount < 1) return t("At least 1.");
-  return amount > MAX_LARGE_TABLE_UNITS
-    ? t("At most {n}.", { n: MAX_LARGE_TABLE_UNITS.toLocaleString(locale()) })
+  const limit = LARGE_TABLE_PERIOD_LIMITS[unit];
+  return amount > limit
+    ? t("At most {n} {units}.", { n: limit.toLocaleString(locale()), units: UNIT_WORDS[unit].many })
     : undefined;
 }
 
