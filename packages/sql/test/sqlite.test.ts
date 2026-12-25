@@ -141,14 +141,23 @@ describe.each<[string, BaseType]>([
         display: null,
         fingerprint: null,
       });
-      const metadata = metadataFrom([
-        {
-          schema: null,
-          name: "sales",
-          displayName: "Sales",
-          columns: [info("id", "integer", "INTEGER", true), info("price", baseType, declared)],
-        },
-      ]);
+      const metadata = {
+        ...metadataFrom([
+          {
+            schema: null,
+            name: "sales",
+            displayName: "Sales",
+            columns: [info("id", "integer", "INTEGER", true), info("price", baseType, declared)],
+          },
+          {
+            schema: null,
+            name: "prices",
+            displayName: "Prices",
+            columns: [info("price", baseType, declared), info("label", "string", "TEXT")],
+          },
+        ]),
+        keyTypes: sqlite.keyTypes,
+      };
       const price = col("price");
       const compiled = (...stages: Stage[]) =>
         compile(resolve(tableQuery("sqlite", "sales", ...stages), metadata), sqlite, {
@@ -173,6 +182,8 @@ describe.each<[string, BaseType]>([
             "INSERT INTO sales VALUES (1, 3.5), (2, ''), (3, '  '), (4, NULL), (5, 4), (6, -1.5)",
             [],
           );
+          await engine.raw(`CREATE TABLE prices (price ${declared}, label TEXT)`, []);
+          await engine.raw("INSERT INTO prices VALUES (4, 'four'), ('', 'none')", []);
         }
       });
 
@@ -220,6 +231,51 @@ describe.each<[string, BaseType]>([
               [null, 3],
             ]),
           );
+        }
+      });
+
+      it("is one group with the missing ones where a later step joins by it", async () => {
+        const n = [{ name: "n", expr: call("count", []) }];
+        const passed: Stage = { fields: [price] };
+        const grouped: Stage = { breakouts: [{ name: "price", expr: price }], aggregations: n };
+        const renamed: Stage = {
+          custom: [{ name: "same", expr: price }],
+          breakouts: [{ name: "price", expr: custom("same") }],
+          aggregations: n,
+        };
+        const joined: Stage = {
+          joins: [
+            {
+              source: { type: "table", schema: null, table: "prices" },
+              alias: "p",
+              strategy: "left",
+              on: call("=", [price, col("price", { join: "p" })]),
+            },
+          ],
+          fields: [price, col("n"), col("label", { join: "p" })],
+        };
+        for (const stages of [
+          [grouped, joined],
+          [passed, grouped, joined],
+          [passed, renamed, joined],
+          [passed, { ...grouped, limit: 9 }, joined],
+        ]) {
+          const [refused] = resolve(tableQuery("sqlite", "sales", ...stages), metadata).diagnostics;
+          // A decimal is no key SQLite matches exactly.
+          if (baseType === "decimal") {
+            expect(refused?.message).toMatch(/cannot be matched exactly/);
+            continue;
+          }
+          const found = (await rows(...stages)) ?? [];
+          expect(new Set(found)).toEqual(
+            new Set([
+              [-1.5, 1, null],
+              [3.5, 1, null],
+              [4, 1, "four"],
+              [null, 3, null],
+            ]),
+          );
+          expect(found).toHaveLength(4);
         }
       });
 
