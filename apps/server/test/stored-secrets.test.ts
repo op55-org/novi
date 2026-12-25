@@ -51,6 +51,9 @@ describe("stored secrets the server has no key for", () => {
     expect(said).toBe(
       "This server does not have the secret key some stored secrets were saved with, so it cannot read them: Password of the data source Warehouse. What needs one of them is refused. Add the key they were saved with to NOVI_SECRET_KEY, after the one there, separated by a comma. If that key is lost, so are they: an administrator enters each again.",
     );
+  });
+
+  it("names those of sign-in providers and delivery channels too", async () => {
     const { db, secrets } = server.services;
     const now = server.clock.now();
     const id = newId();
