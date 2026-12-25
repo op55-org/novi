@@ -419,6 +419,30 @@ describe("what a remote pivot can show", () => {
       pair.close();
     }
   });
+  it("orders text by its code points, as the databases do, on both axes and in the cells", async () => {
+    // UTF-16 writes the last with a unit below the one before it.
+    const texts = ["a", "\u{e000}", "\u{10000}"];
+    const pair = await models(
+      [
+        ...[...texts].reverse().map((text) => ({ down: text, across: text, word: null })),
+        ...[...texts].reverse().map((text) => ({ down: text, across: "Z", word: text })),
+      ],
+      [{ ...rate, name: "word", baseType: "string" }],
+    );
+    try {
+      const keys = () =>
+        texts.map((_, i) => {
+          const row = pair.model.row(i);
+          return row.kind === "row" ? row.key[0] : null;
+        });
+      expect(pair.remote.titles).toEqual(["Down", "Z", ...texts]);
+      expect(keys()).toEqual(texts);
+      await pair.sort({ across: "Z", aggregate: "word", order: "descending" });
+      expect(keys()).toEqual([...texts].reverse());
+    } finally {
+      pair.close();
+    }
+  });
   it("tells a statement too large for the database from every other end, and reads one that fits", async () => {
     const flags = Array.from({ length: 6 }, (_, i) => ({
       ...rate,

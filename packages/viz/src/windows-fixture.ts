@@ -581,7 +581,7 @@ export class WindowsFixture {
   }
 }
 
-/** Missing values last either way; numbers and booleans by value; text by UTF-16 code units. */
+/** Missing values last either way; numbers and booleans by value; text by its code points. */
 function compare(a: Value, b: Value, direction: "asc" | "desc", column?: ResultColumn): number {
   if (a === b) return 0;
   if (a === null) return 1;
@@ -592,8 +592,19 @@ function compare(a: Value, b: Value, direction: "asc" | "desc", column?: ResultC
     if (x !== undefined && y !== undefined)
       return direction === "asc" ? compareDigits(x, y) : compareDigits(y, x);
   }
-  const order = a < b ? -1 : a > b ? 1 : 0;
+  const order =
+    typeof a === "string" && typeof b === "string" ? compareText(a, b) : a < b ? -1 : a > b ? 1 : 0;
   return direction === "asc" ? order : -order;
+}
+
+/**
+ * Text in the order of its code points, which is the order of its UTF-8 an engine sorts by.
+ * `<` compares UTF-16, where a character past U+FFFF is before the last of those under it.
+ */
+function compareText(a: string, b: string): number {
+  let at = 0;
+  while (at < a.length && a[at] === b[at]) at++;
+  return (a.codePointAt(at) ?? -1) - (b.codePointAt(at) ?? -1);
 }
 
 const NUMBER_TYPES: ReadonlySet<string> = new Set(["integer", "float", "decimal"]);
