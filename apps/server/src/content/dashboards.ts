@@ -37,10 +37,11 @@ import {
   refusal,
   unseen,
 } from "../access/checker.ts";
-import { authorizeWire } from "../access/query-access.ts";
+import { authorizeWire, canSeeData, queryAccess } from "../access/query-access.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { readEachRow } from "../db/each-row.ts";
 import type { QuestionReads } from "../db/question-reads.ts";
 import { knownColumns } from "../db/result-columns.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
@@ -59,6 +60,7 @@ import {
   intoOf,
   makingOf,
   ownerDashboards,
+  questionPlace,
   questionTrash,
   trashWords,
 } from "./placement.ts";
@@ -198,36 +200,27 @@ export async function cardQuestions(
   const unavailable = new Map<string, string>();
   const trashed = new Map<string, string>();
   if (ids.length === 0) return { visible, unavailable, trashed };
-  const wanted = [...new Set(ids)];
-  let rows: QuestionRow[];
-  try {
-    rows = await services.db.select().from(questions).where(inIds(questions.id, wanted));
-  } catch (error) {
-    if (!isUnreadableDocument(error)) throw error;
-    // One this version cannot read is not shown; it says why to someone who may see where it is.
-    rows = [];
-    for (const id of wanted) {
-      try {
-        const [row] = await services.db.select().from(questions).where(eq(questions.id, id));
-        if (row) rows.push(row);
-      } catch (each) {
-        if (!isUnreadableDocument(each)) throw each;
-        const [place] = await services.db
-          .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
-          .from(questions)
-          .where(eq(questions.id, id));
-        if (place && contentAllows(await checker.questionContentLevel(place), "view")) {
-          unavailable.set(id, NEWER_QUESTION);
-        }
-      }
-    }
-  }
-  const owners = await ownerDashboards(services.db, rows);
+  const read = await readEachRow(services.db, questions, inIds(questions.id, [...new Set(ids)]));
+  const owners = await ownerDashboards(
+    services.db,
+    read.map(({ known }) => known),
+  );
+  const placeOf = (known: Partial<QuestionRow>) => questionPlace(known, owners) ?? "";
+  const levels = await checker.collectionLevels(read.flatMap(({ known }) => placeOf(known) || []));
+  // Nothing more is read of one the subject may not open.
+  const open = read.filter(({ known }) =>
+    contentAllows(levels.get(placeOf(known)) ?? "none", "view"),
+  );
   if (!checker.isAdmin) {
-    await scopeFor(services, checker).loadTablesOf(rows.map((row) => row.query));
+    await scopeFor(services, checker).loadTablesOf(open.flatMap(({ row }) => row?.query ?? []));
   }
-  for (const row of rows) {
-    if (!(await canSeeQuestion(services, checker, row))) continue;
+  for (const { row, known } of open) {
+    if (!row) {
+      // One this version cannot read is not shown; whoever may see where it is is told why.
+      if (known.id) unavailable.set(known.id, NEWER_QUESTION);
+      continue;
+    }
+    if (!canSeeData(await queryAccess(services, checker, row.query))) continue;
     const trash = await questionTrash(checker, row, owners.get(row.dashboardId ?? ""));
     if (isTrashed(trash) && row.dashboardId !== historyOf) {
       const words = trashWords(trash, row.dashboardId !== null);
@@ -235,7 +228,7 @@ export async function cardQuestions(
       trashed.set(row.id, words);
       continue;
     }
-    visible.set(row.id, { row, canEdit: (await checker.questionContentLevel(row)) === "edit" });
+    visible.set(row.id, { row, canEdit: levels.get(placeOf(row)) === "edit" });
   }
   return { visible, unavailable, trashed };
 }

@@ -34,6 +34,7 @@ import { authorizeQuery, canChangeQuery, canSeeData, queryAccess } from "../acce
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import { readEachRow } from "../db/each-row.ts";
 import { knownColumns } from "../db/result-columns.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
@@ -51,6 +52,7 @@ import {
   type OwnerDashboard,
   ownerDashboards,
   questionFacts,
+  questionPlace,
 } from "./placement.ts";
 import { questionReads } from "./reads.ts";
 import { writePlacedRevision, writeQuestionRevision } from "./revisions.ts";
@@ -101,23 +103,6 @@ export async function loadQuestion(
       throw unseen("question");
     }
     throw newerVersion("question");
-  }
-}
-
-/**
- * Questions by id, read together; null when this version cannot read a
- * document of one, so that each is to be read alone (`loadQuestion`).
- */
-async function loadQuestions(
-  executor: Executor,
-  ids: readonly string[],
-): Promise<Map<string, QuestionRow> | null> {
-  try {
-    const rows = await executor.select().from(questions).where(inIds(questions.id, ids));
-    return new Map(rows.map((row) => [row.id, row]));
-  } catch (error) {
-    if (!isUnreadableDocument(error)) throw error;
-    return null;
   }
 }
 
@@ -176,10 +161,6 @@ export async function describeQuestion(
   return question;
 }
 
-/** The collection that decides a question's access: its own, or its dashboard's; null for none. */
-const placeOf = (row: QuestionRow, owners: ReadonlyMap<string, OwnerDashboard>): string | null =>
-  row.collectionId ?? owners.get(row.dashboardId ?? "")?.collectionId ?? null;
-
 /**
  * Questions as the API returns them, in the order given, `owners` being
  * the dashboards they belong to. The people who changed them and who can
@@ -196,7 +177,7 @@ async function describeQuestions(
     rows.flatMap((row) => [row.createdBy, row.updatedBy]),
   );
   const audiences = await checker.collectionAudiences([
-    ...new Set(rows.flatMap((row) => placeOf(row, owners) ?? [])),
+    ...new Set(rows.flatMap((row) => questionPlace(row, owners) ?? [])),
   ]);
   const described: Question[] = [];
   for (const row of rows) {
@@ -222,7 +203,7 @@ async function describeQuestions(
       actions,
       canEditQuery: actions.edit && canChangeQuery(access),
       // One in no collection that is there is open to administrators alone.
-      audience: audiences.get(placeOf(row, owners) ?? "") ?? {
+      audience: audiences.get(questionPlace(row, owners) ?? "") ?? {
         kind: "groups",
         groups: [],
         more: 0,
@@ -460,18 +441,24 @@ export async function getQuestion(
   return read.question;
 }
 
+/** A question read with others, or why it is refused. */
+type ReadQuestion = { question: Question } | { id: string; error: NoviError };
+
 /**
  * Several questions, in the order asked: each decided apart, as reading it
  * alone is, and answered as the question or as why it is refused. What
- * they have in common is read once for all of them. None of them is
- * opened by it: a screen that shows many was opened itself, and a
- * dashboard's cards would leave no room for it among the recent items.
+ * they have in common is read once for all of them, and what one of them
+ * cannot give costs the others nothing. The questions are read first, then
+ * where each is, and then what decides it, so none is let out on access
+ * read before it was. None of them is opened by it: a screen that shows
+ * many was opened itself, and a dashboard's cards would leave no room for
+ * it among the recent items.
  */
 export async function readQuestions(
   services: Services,
   checker: AccessChecker,
   ids: readonly string[],
-): Promise<({ question: Question } | { id: string; error: NoviError })[]> {
+): Promise<ReadQuestion[]> {
   const refused = new Map<string, NoviError>();
   /** Decides one question; a refusal is that question's alone. */
   const decide = async (id: string, work: () => void | Promise<void>): Promise<void> => {
@@ -482,24 +469,29 @@ export async function readQuestions(
       refused.set(id, error);
     }
   };
-  const loaded = await loadQuestions(services.db, ids);
-  const rows: QuestionRow[] = [];
-  for (const id of new Set(ids)) {
-    await decide(id, async () => {
-      checker.requireReportItem("question", id);
-      const row = loaded ? loaded.get(id) : await loadQuestion(services.db, checker, id);
-      if (!row) throw unseen("question");
-      rows.push(row);
-    });
-  }
-  const owners = await ownerDashboards(services.db, rows);
-  const levels = await checker.collectionLevels(rows.flatMap((row) => placeOf(row, owners) ?? []));
+  const found = new Map(
+    (await readEachRow(services.db, questions, inIds(questions.id, ids))).map(
+      (each) => [each.known.id, each] as const,
+    ),
+  );
+  const owners = await ownerDashboards(
+    services.db,
+    [...found.values()].map(({ known }) => known),
+  );
+  const levels = await checker.collectionLevels(
+    [...found.values()].flatMap(({ known }) => questionPlace(known, owners) ?? []),
+  );
   const placed: QuestionRow[] = [];
-  for (const row of rows) {
-    await decide(row.id, () => {
-      const level = levels.get(placeOf(row, owners) ?? "") ?? "none";
+  for (const id of new Set(ids)) {
+    await decide(id, () => {
+      checker.requireReportItem("question", id);
+      const each = found.get(id);
+      if (!each) throw unseen("question");
+      const level = levels.get(questionPlace(each.known, owners) ?? "") ?? "none";
       if (!contentAllows(level, "view")) throw refusal(level, "view", "question");
-      placed.push(row);
+      // Only someone who may see where it is is told that it cannot be read.
+      if (!each.row) throw newerVersion("question");
+      placed.push(each.row);
     });
   }
   if (!checker.isAdmin) {

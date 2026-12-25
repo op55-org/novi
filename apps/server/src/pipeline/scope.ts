@@ -4,11 +4,16 @@ import { eq } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
-import { type OwnerDashboard, ownerDashboards, questionTrash } from "../content/placement.ts";
+import {
+  type OwnerDashboard,
+  ownerDashboards,
+  questionPlace,
+  questionTrash,
+} from "../content/placement.ts";
 import { newerVersion } from "../content/unreadable.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { isUnreadableDocument } from "../db/documents.ts";
+import { readEachRow } from "../db/each-row.ts";
 import { dataSources, questions } from "../db/schema.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import { SourceMetadata, type TableRef } from "./metadata.ts";
@@ -39,6 +44,8 @@ export class QueryScope {
   readonly checker: AccessChecker;
   readonly #sources = new Map<string, Promise<ScopeSource | undefined>>();
   readonly #metadata = new Map<string, SourceMetadata>();
+  /** Saved questions as read, by id: null for one that does not exist. */
+  readonly #read = new Map<string, ReadQuestion | null>();
   readonly #questions = new Map<string, Promise<StoredQuestion | undefined>>();
   readonly #viewable = new Map<string, Promise<boolean>>();
   #settings: Promise<InstanceSettings> | undefined;
@@ -78,7 +85,9 @@ export class QueryScope {
   /**
    * Loads together the tables that queries about to be decided name, of
    * each data source, so that deciding them one by one reads no table of
-   * its own but those reached through foreign keys. It decides nothing.
+   * its own but those reached through foreign keys. It decides and refuses
+   * nothing: a table that cannot be read refuses the query that reads it.
+   * Give it the queries of what the subject may otherwise see.
    */
   async loadTablesOf(queries: readonly Query[]): Promise<void> {
     const named = new Map<string, TableRef[]>();
@@ -90,7 +99,7 @@ export class QueryScope {
       add(query.datasourceId, needs.tables);
       for (const other of needs.sources) add(other.datasourceId, other.tables);
     }
-    for (const [datasourceId, refs] of named) await this.metadata(datasourceId).load(refs);
+    for (const [datasourceId, refs] of named) await this.metadata(datasourceId).prepare(refs);
   }
 
   /** The metadata loaded so far for a data source, with the subject's access to each table. */
@@ -114,79 +123,56 @@ export class QueryScope {
   /**
    * A saved question as stored, and whether it is in the trash (itself, its
    * dashboard, or a collection it is in, as `content/placement.ts` decides
-   * for everything); undefined when there is none.
+   * for everything); undefined when there is none. One whose documents this
+   * version cannot read is refused saying so, to someone who may see where
+   * it is; to anyone else it is as one that does not exist.
    */
   stored(id: string): Promise<StoredQuestion | undefined> {
     let stored = this.#questions.get(id);
     if (!stored) {
-      stored = this.db
-        .select()
-        .from(questions)
-        .where(eq(questions.id, id))
-        .then(
-          async ([row]) => row && this.#placed(row, await ownerDashboards(this.db, [row])),
-          (error: unknown) => this.#unreadable(id, error),
-        );
+      stored = this.#store(id);
       this.#questions.set(id, stored);
     }
     return stored;
   }
 
+  async #store(id: string): Promise<StoredQuestion | undefined> {
+    await this.loadQuestions([id]);
+    const read = this.#read.get(id);
+    if (!read) return undefined;
+    const { row, owner, place } = read;
+    if (row) return { row, trashed: isTrashed(await questionTrash(this.checker, row, owner)) };
+    const level = place === null ? "none" : await this.checker.collectionLevel(place);
+    if (contentAllows(level, "view")) throw newerVersion("question");
+    return undefined;
+  }
+
   /**
    * Reads together saved questions about to be asked for one by one (a
-   * dashboard's cards), as `stored` reads each. When this version cannot
-   * read a document of one, none is kept, and each is read when asked for,
-   * so that one alone is refused.
+   * dashboard's cards), each with where it is, which is read after it. It
+   * refuses nothing: `stored` decides each.
    */
   async loadQuestions(ids: readonly string[]): Promise<void> {
-    const missing = [...new Set(ids)].filter((id) => !this.#questions.has(id));
+    const missing = [...new Set(ids)].filter((id) => !this.#read.has(id));
     if (missing.length === 0) return;
-    let rows: QuestionRow[];
-    try {
-      rows = await this.db.select().from(questions).where(inIds(questions.id, missing));
-    } catch (error) {
-      if (!isUnreadableDocument(error)) throw error;
-      return;
-    }
-    const owners = await ownerDashboards(this.db, rows);
-    // One read of every path these need.
-    await this.checker.collectionLevels(
-      rows.flatMap(
-        (row) => row.collectionId ?? owners.get(row.dashboardId ?? "")?.collectionId ?? [],
-      ),
+    const rows = await readEachRow(this.db, questions, inIds(questions.id, missing));
+    const owners = await ownerDashboards(
+      this.db,
+      rows.map(({ known }) => known),
     );
-    const read = new Map(rows.map((row) => [row.id, row]));
-    for (const id of missing) {
-      const row = read.get(id);
-      const stored = row && (await this.#placed(row, owners));
-      if (!this.#questions.has(id)) this.#questions.set(id, Promise.resolve(stored));
-    }
-  }
-
-  /** A question's row with whether it is in the trash, `owners` holding the dashboard it belongs to. */
-  async #placed(
-    row: QuestionRow,
-    owners: ReadonlyMap<string, OwnerDashboard>,
-  ): Promise<StoredQuestion> {
-    const trash = await questionTrash(this.checker, row, owners.get(row.dashboardId ?? ""));
-    return { row, trashed: isTrashed(trash) };
-  }
-
-  /**
-   * A question whose documents this version cannot read: to someone who may
-   * see where it is, refused saying so; to anyone else, as one that does not
-   * exist.
-   */
-  async #unreadable(id: string, error: unknown): Promise<undefined> {
-    if (!isUnreadableDocument(error)) throw error;
-    const [place] = await this.db
-      .select({ collectionId: questions.collectionId, dashboardId: questions.dashboardId })
-      .from(questions)
-      .where(eq(questions.id, id));
-    if (place && contentAllows(await this.checker.questionContentLevel(place), "view")) {
-      throw newerVersion("question");
-    }
-    return undefined;
+    const read = new Map(
+      rows.map(({ row, known }) => [
+        known.id,
+        {
+          row,
+          owner: owners.get(known.dashboardId ?? ""),
+          place: questionPlace(known, owners),
+        },
+      ]),
+    );
+    // One read of every path these need.
+    await this.checker.collectionLevels([...read.values()].flatMap(({ place }) => place ?? []));
+    for (const id of missing) if (!this.#read.has(id)) this.#read.set(id, read.get(id) ?? null);
   }
 
   /**
@@ -203,13 +189,23 @@ export class QueryScope {
   canViewQuestion(row: QuestionRow): Promise<boolean> {
     let viewable = this.#viewable.get(row.id);
     if (!viewable) {
-      viewable = this.checker
-        .questionContentLevel(row)
-        .then((level) => contentAllows(level, "view"));
+      // Where it is was read with it, after its row (`loadQuestions`).
+      const place = this.#read.get(row.id)?.place;
+      viewable = (
+        place ? this.checker.collectionLevel(place) : this.checker.questionContentLevel(row)
+      ).then((level) => contentAllows(level, "view"));
       this.#viewable.set(row.id, viewable);
     }
     return viewable;
   }
+}
+
+/** A saved question's row (null when this version cannot read it) and where it is. */
+interface ReadQuestion {
+  row: QuestionRow | null;
+  owner: OwnerDashboard | undefined;
+  /** The collection that decides who sees it. */
+  place: string | null;
 }
 
 /** A saved question as stored, with whether it is in the trash. */
@@ -231,4 +227,9 @@ export function scopeFor(services: { db: Executor }, checker: AccessChecker): Qu
     scopes.set(checker, scope);
   }
   return scope;
+}
+
+/** Drops what a checker's request has loaded, when its access is read again (`access/steady.ts`). */
+export function forgetScope(checker: AccessChecker): void {
+  scopes.delete(checker);
 }

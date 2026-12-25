@@ -11,7 +11,7 @@ import {
   type StructuredQuery,
   searchRoutes,
 } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { namedReads } from "../src/db/question-reads.ts";
 import {
@@ -261,6 +261,30 @@ describe("several questions read together", () => {
         );
       }
       expect(together.questions).toEqual(alone);
+    }
+  });
+
+  it("cost the same when one is missing, hidden, or hidden and saved by a newer version", async () => {
+    const newer = await world.admin.ok(questionRoutes.create, {
+      body: { name: "Newer", collectionId: world.ids.finance, query: world.orders() },
+    });
+    await world.server.services.db.execute(
+      sql`update questions set query = jsonb_set(query, '{version}', '2') where id = ${newer.id}::uuid`,
+    );
+    const seen = made.slice(0, 23);
+    const reading = (last: string) =>
+      counted.measure(() =>
+        world.viewer.ok(questionRoutes.read, { body: { ids: [...seen, last] } }),
+      );
+    const all = await reading(made[23] ?? "");
+    for (const last of [newId(), world.ids.financeQuestion, newer.id]) {
+      const read = await reading(last);
+      expect(read.value.questions.map((each) => "question" in each)).toEqual([
+        ...seen.map(() => true),
+        false,
+      ]);
+      expect(read.value.questions.at(-1)).toMatchObject({ id: last, error: { code: "not-found" } });
+      expect(read.statements).toBe(all.statements);
     }
   });
 
