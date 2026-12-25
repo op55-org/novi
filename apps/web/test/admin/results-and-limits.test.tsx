@@ -2,7 +2,7 @@ import { CACHE_TTL_SECONDS_RANGE, STATEMENT_LIMIT_RANGE } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { engine } from "./engines.ts";
+import { ENGINES, engine } from "./engines.ts";
 import { FakeNovi, openApp, savedSource } from "./harness.tsx";
 
 /**
@@ -109,8 +109,9 @@ describe("how long results are kept, and queries at once", () => {
     openApp(`/admin/datasources/${source.id}`, api);
     await advanced(user);
     const { min, max } = STATEMENT_LIMIT_RANGE;
-    const said = `Enter a whole number from ${min} to ${max.toLocaleString()}.`;
-    for (const typed of [String(min - 1), String(max + 1), "2.5", "some"]) {
+    // The bound is in digits the field takes: a mark between thousands is refused.
+    const said = `Enter a whole number from ${min} to ${max}.`;
+    for (const typed of [String(min - 1), String(max + 1), "1,000", "2.5", "some"]) {
       await user.clear(atOnce());
       await user.type(atOnce(), typed);
       await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -125,6 +126,31 @@ describe("how long results are kept, and queries at once", () => {
     expect(screen.queryByText(said)).toBeNull();
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     await waitFor(() => expect(api.sources.get(source.id)?.statementLimit).toBe(max));
+  });
+
+  it("has a name no engine's own setting takes", () => {
+    const own = ["Keep results", "Queries at once"];
+    const taken = ENGINES.flatMap(({ id, form }) =>
+      form.sections
+        .flatMap((section) => section.controls)
+        .filter((control) => own.includes(control.label))
+        .map((control) => `${id}: ${control.label}`),
+    );
+    expect(taken).toEqual([]);
+  });
+
+  it.each([
+    ["sqlite", { path: "/data/files/shop.db" }],
+    ["duckdb", { path: "/data/files/shop.duckdb" }],
+  ])("stands beside the size of the pool, named for what it is: %s", async (id, settings) => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = savedSource(engine(id), { settings });
+    api.seed(source);
+    openApp(`/admin/datasources/${source.id}`, api);
+    await advanced(user);
+    expect(screen.getAllByRole("textbox", { name: "Queries at once" })).toHaveLength(1);
+    expect(screen.getByRole("textbox", { name: "Connections at most" })).toBeTruthy();
   });
 
   it("meets someone else's change as a conflict, and keeps both when asked", async () => {
