@@ -510,6 +510,8 @@ is offered as the data, or to join, beside the tables: `GET
 the source's questions the person may build on (`query` on every table
 each reads; for one in SQL, SQL on the source), and says of one in SQL
 whose columns are not known until it runs again (`columnsKnown: false`).
+The same holds of a builder's question whose column names are used up,
+by the rule a question built on it is refused by.
 The builder's list of data reads it as every list in parts: each source's
 first part, the next as the list is scrolled to its end, and what is
 typed in its search from the first part again.

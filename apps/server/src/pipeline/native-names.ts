@@ -284,6 +284,18 @@ export function availableColumns(row: Owner): QueryColumn[] {
   return first?.retiredNames ? columns.map(({ retiredNames: _, ...column }) => column) : columns;
 }
 
+/** Whether a question built on this one can read its columns: once it has run
+ * for SQL. A builder describes its own as they are read, unless its
+ * reservations withhold them. */
+export function offersColumns(row: Owner): boolean {
+  if (availableColumns(row).length) return true;
+  return (
+    row.query.type === "structured" &&
+    !currentLayout(row.resultColumns).length &&
+    reservations(row.resultColumns).retiredNames !== null
+  );
+}
+
 /** A published reference can outlive the SQL and even a change to a builder. */
 export function publishedKeys(live: Owner, columns: QueryColumn[]) {
   const book = history(live.id, live.resultColumns);
