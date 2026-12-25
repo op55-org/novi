@@ -1,5 +1,11 @@
-import type { Parameter, ParameterValue, ParameterValues, StructuredQuery } from "@novi/core";
-import { call, col, custom, lit } from "@novi/core";
+import type {
+  Parameter,
+  ParameterType,
+  ParameterValue,
+  ParameterValues,
+  StructuredQuery,
+} from "@novi/core";
+import { call, col, custom, lit, PARAMETER_COMPARISONS, PARAMETER_OPERATORS } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   applyParameters,
@@ -357,6 +363,39 @@ describe("exact numbers", () => {
     ).toEqual(call("in", [col("id"), lit(1), lit("9007199254740993", "number")]));
     for (const text of ["12abc", "0x10", "1e400", "Infinity", "1,5"]) {
       expect(parameterFilter(number, col("id"), text)).toEqual({ error: "Expected a number." });
+    }
+  });
+});
+
+describe("what each comparison can be given", () => {
+  const SAMPLES: Record<ParameterType, unknown[]> = {
+    text: ["a", "b", "c"],
+    number: [1, "2.5", 3],
+    boolean: [true, false, true],
+    date: ["2026-01-15", "2026-02-15", "2026-03-15"],
+    "date-range": ["last-7-day", "last-30-day", "current-1-month"],
+  };
+  const TAKES = { one: [1], several: [1, 2, 3], ends: [1, 2] };
+  const cases = Object.keys(SAMPLES).flatMap((type) =>
+    PARAMETER_OPERATORS.map((operator) => [type as ParameterType, operator] as const),
+  );
+  it.each(cases)("%s %s is what its condition takes, published or not", (type, operator) => {
+    const comparison = PARAMETER_COMPARISONS[type][operator];
+    const targets = { source: "targets" as const };
+    for (const multiple of [false, true]) {
+      const filter = parameter({ type, operator, multiple, values: targets });
+      const published = controlParameter(filter);
+      const taken = [1, 2, 3].filter((count) => {
+        const value = (count === 1 ? SAMPLES[type][0] : SAMPLES[type].slice(0, count)) as never;
+        const made = parameterFilter(filter, col("c"), value);
+        // What is left out of a control changes no condition.
+        expect(parameterFilter(published, col("c"), value)).toEqual(made);
+        return made !== null && !("error" in made);
+      });
+      const most = comparison?.takes === "several" && !multiple ? "one" : comparison?.takes;
+      expect(taken).toEqual(most ? TAKES[most] : []);
+      expect(published.multiple ?? false).toBe(multiple && comparison?.takes === "several");
+      expect(published.values).toEqual(comparison?.lists ? targets : undefined);
     }
   });
 });

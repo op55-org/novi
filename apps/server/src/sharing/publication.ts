@@ -28,6 +28,7 @@ import {
   queryWords,
   sameExpr,
   templateTags,
+  visitorMayAsk,
 } from "@novi/query";
 import { accessFor } from "../access/checker.ts";
 import { publishable } from "../access/public-links.ts";
@@ -533,6 +534,14 @@ export async function publication(
     ...document,
     contentHash: digestOf(publicationChoices(document)),
   });
+  // A visit starts from every default, so one its control would refuse closes the page as it opens.
+  const { parameters } = publishedLayout({ copy, publicationId: target.id });
+  const refused = parameters.find((p) => p.default !== undefined && !visitorMayAsk(p, p.default));
+  if (refused)
+    throw new NoviError(
+      "invalid-request",
+      `${board ? "The filter" : "The variable"} “${refused.name}” starts with a value it cannot take. Choose another default or clear it, save, then share again.`,
+    );
   const bytes = JSON.stringify(copy);
   if (Buffer.byteLength(bytes) > 8 * 1024 * 1024)
     throw new NoviError(

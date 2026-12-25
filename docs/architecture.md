@@ -336,6 +336,8 @@ until an administrator reviews and publishes each one again.
   Keep a filter's fixed list whatever its comparison, since it limits what
   a visitor may ask, and leave out what the comparison does not use:
   choices read from the data, and several values.
+  Refuse a copy, naming the control, when its default is a value the
+  control cannot take: a visit starts from the defaults.
   Show fixed choices or their sources separately. Keep distinct fields by
   source, schema, table, column and role. Quote dotted path segments and
   identify calculated lists by their expression. Name a field as a source
@@ -5704,14 +5706,16 @@ too, for scheduled reports, and titles a chart's items the same way.
   wired. A card the draft holds as saved keeps its saved answer when
   editing begins.
 - **What a filter can ask.** One table says which comparisons each kind of
-  filter makes and how many values each takes
+  filter makes, how many values each takes, and which can list the wired
+  columns' values to choose from
   (`PARAMETER_COMPARISONS` in `packages/core/src/parameter-input.ts`,
   below the query library because a save's contract reads it). The query
-  library answers from it for everything above (`parameterValuesFor`):
-  the settings offer those comparisons, the control takes that many
-  values, the words on the filter and in a subscription's message say the
-  comparison ("Not Yes", "At least 10"), and the condition asks for it. A save refuses anything else at the setting to
-  change, a run at the filter. A value is read one way too
+  library answers from it for everything above (`parameterValuesFor`,
+  `filterOptions`): the settings offer those comparisons, the control and
+  a public page take that many values, the words on the filter and in a
+  subscription's message say the comparison ("Not Yes", "At least 10"),
+  and the condition asks for it. A save refuses anything else at the
+  setting to change, a run at the filter. A value is read one way too
   (`readParameterValue`), from a control, the address, a default, or a
   run's request, for the builder's condition and a SQL variable alike. A
   number is its digits, up to 38 of them, and never passes through a

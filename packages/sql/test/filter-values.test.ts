@@ -203,8 +203,8 @@ const idsOf = (rows: readonly unknown[][]) => rows.map((row) => Number(row[0]));
 
 unit("every comparison a kind of filter makes has a row in the table", () => {
   const made = Object.entries(PARAMETER_COMPARISONS).flatMap(([type, comparisons]) =>
-    Object.entries(comparisons).flatMap(([operator, count]) =>
-      count === "several"
+    Object.entries(comparisons).flatMap(([operator, { takes }]) =>
+      takes === "several"
         ? [`${type} ${operator}`, `${type} ${operator} many`]
         : [`${type} ${operator}`],
     ),

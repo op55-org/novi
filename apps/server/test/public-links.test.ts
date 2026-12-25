@@ -13,6 +13,7 @@ import {
   newId,
   type Parameter,
   type ParameterValue,
+  type ParameterValues,
   permissionRoutes,
   type Query,
   questionRoutes,
@@ -554,6 +555,89 @@ describe("a published copy", () => {
         if (!taken) expect.soft(body).toMatchObject({ error: { code: "invalid-request" } });
       }
     }
+  });
+
+  describe("a number filter's saved exclusions", () => {
+    /** A dashboard of the orders, whose one filter leaves out what its total is. */
+    const exclusions = async (change: Partial<Parameter> = {}) => {
+      const { admin, ids } = w;
+      const { id } = await admin.ok(boards.create, {
+        body: { name: "Exclusions", collectionId: ids.shared },
+      });
+      const params = { id };
+      await admin.ok(boards.save, {
+        params,
+        body: {
+          ...documentOf(await admin.ok(boards.get, { params })),
+          parameters: [
+            {
+              id: "exclude",
+              slug: "exclude",
+              name: "Exclude",
+              type: "number",
+              operator: "not-equals",
+              multiple: true,
+              default: [80, 300],
+              ...change,
+            },
+          ],
+          cards: [
+            {
+              id: newId(),
+              tabId: null,
+              kind: "question",
+              questionId: ids.ordersQuestion,
+              x: 0,
+              y: 0,
+              w: 8,
+              h: 6,
+              wiring: [
+                {
+                  parameterId: "exclude",
+                  target: { type: "column", stage: 0, column: col("total") },
+                },
+              ],
+            },
+          ],
+        },
+      });
+      return { kind: "dashboard" as const, id };
+    };
+
+    it("are the ones a new link opens with, and a visitor changes", async () => {
+      const target = await exclusions();
+      const link = await makeLink(w.admin, target);
+      const [control] = link.preview.contents.controls;
+      expect(control?.parameter).toMatchObject({ multiple: true, default: [80, 300] });
+      const guest = w.server.client();
+      const page = await guest.ok(visit.page, {}, link.options);
+      expect(page.parameters).toEqual([control?.parameter]);
+      const rows = async (parameters: ParameterValues) => {
+        const read = await answer(
+          guest,
+          link,
+          page.publicationId,
+          page.cards[0]?.id ?? "",
+          parameters,
+        );
+        return typeof read === "string" ? read : read.rowCount;
+      };
+      expect(await rows({})).toBe(2);
+      expect(await rows({ exclude: [80] })).toBe(3);
+      expect(await rows({ exclude: [80, 300, "120.5"] })).toBe(1);
+      expect(await rows({ exclude: null })).toBe(4);
+    });
+
+    it("are refused a link, in words, where the filter's own list does not hold them", async () => {
+      const values = { source: "list" as const, options: [{ value: 80 }] };
+      const target = await exclusions({ values });
+      const error = await w.admin.fails(manage.preview, { body: target }, "invalid-request");
+      expect(error.message).toBe(
+        "The filter “Exclude” starts with a value it cannot take. Choose another default or clear it, save, then share again.",
+      );
+      const mended = await exclusions({ values, default: [80] });
+      expect((await makeLink(w.admin, mended)).preview.omitted).toEqual([]);
+    });
   });
 
   it("refuses to wire Is to an Is not SQL field filter on save", async () => {

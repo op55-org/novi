@@ -19,6 +19,7 @@ import {
   dateRangeSchema,
   NoviError,
   type ParameterKind,
+  parameterComparison,
   parameterCount,
   parameterItem,
   parameterLimit,
@@ -123,20 +124,21 @@ export function tagFits(parameter: ParameterKind, tag: TemplateTag): boolean {
  *
  * - `list` is its fixed choices, which restrict what may be chosen whatever
  *   the comparison.
- * - `targets` is whether it lists the values of the fields it filters: only
- *   for text and numbers compared whole. With neither, a value is typed.
- * - `several` is whether it can take several values, as
- *   `PARAMETER_COMPARISONS` has the comparison take them.
+ * - `targets` is whether it lists the values of the fields it filters. With
+ *   neither, a value is typed.
+ * - `several` is whether it can take several values.
+ *
+ * The last two are `PARAMETER_COMPARISONS`' to say, as is what the
+ * condition a value makes can take (`parameterFilter`), so no setting is
+ * left out that the condition uses, and none kept that it refuses.
  */
 export function filterOptions(parameter: ParameterKind & Pick<Parameter, "values">) {
-  const { type, values } = parameter;
-  const operator = parameterOperator(parameter);
-  const whole =
-    (type === "text" || type === "number") && (operator === "equals" || operator === "not-equals");
+  const { values } = parameter;
+  const comparison = parameterComparison(parameter);
   return {
     list: values?.source === "list" ? values.options : undefined,
-    targets: values?.source === "targets" && whole,
-    several: parameterCount(parameter) === "several",
+    targets: values?.source === "targets" && comparison?.lists === true,
+    several: comparison?.takes === "several",
   };
 }
 

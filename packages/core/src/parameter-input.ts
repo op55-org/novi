@@ -50,49 +50,66 @@ type ParameterOperator = (typeof PARAMETER_OPERATORS)[number];
  */
 export type ParameterCount = "one" | "several" | "ends";
 
+/** What one comparison of a kind of filter can be given. */
+export interface ParameterComparison {
+  takes: ParameterCount;
+  /**
+   * Whether the values of the fields it filters can be listed to choose
+   * from: only where a value is compared whole, and typed or picked by
+   * itself. A fixed list fits every comparison.
+   */
+  lists: boolean;
+}
+
+const one: ParameterComparison = { takes: "one", lists: false };
+const several: ParameterComparison = { takes: "several", lists: false };
+const ends: ParameterComparison = { takes: "ends", lists: false };
+const whole: ParameterComparison = { takes: "several", lists: true };
+
 /**
- * The comparisons each kind of filter makes, and how many values each
- * takes. What is not here no filter can ask: a save refuses it, a run
- * refuses it, and no screen offers it. A period (`date-range`) is one
- * value, and its two comparisons are one, "is within", under two names.
+ * The comparisons each kind of filter makes, how many values each takes,
+ * and which list the values of their fields. What is not here no filter
+ * can ask: a save refuses it, a run refuses it, and no screen offers it. A
+ * period (`date-range`) is one value, and its two comparisons are one, "is
+ * within", under two names.
  *
  * It is here, below the query library that builds the conditions, because
  * the contract of a save reads it too; everything above asks the library
  * (`parameterValuesFor`).
  */
 export const PARAMETER_COMPARISONS: Readonly<
-  Record<ParameterType, Readonly<Partial<Record<ParameterOperator, ParameterCount>>>>
+  Record<ParameterType, Readonly<Partial<Record<ParameterOperator, ParameterComparison>>>>
 > = {
-  text: {
-    equals: "several",
-    "not-equals": "several",
-    contains: "several",
-    "starts-with": "several",
-  },
+  text: { equals: whole, "not-equals": whole, contains: several, "starts-with": several },
   number: {
-    equals: "several",
-    "not-equals": "several",
-    between: "ends",
-    "greater-than": "one",
-    "less-than": "one",
+    equals: whole,
+    "not-equals": whole,
+    between: ends,
+    "greater-than": one,
+    "less-than": one,
   },
-  boolean: { equals: "one", "not-equals": "one" },
+  boolean: { equals: one, "not-equals": one },
   date: {
-    equals: "several",
-    "not-equals": "several",
-    between: "ends",
-    "greater-than": "one",
-    "less-than": "one",
+    equals: several,
+    "not-equals": several,
+    between: ends,
+    "greater-than": one,
+    "less-than": one,
   },
-  "date-range": { between: "one", equals: "one" },
+  "date-range": { between: one, equals: one },
 };
 
 /** What decides how a filter's value is read: its kind, its comparison, and whether it takes several. */
 export type ParameterKind = Pick<Parameter, "type" | "operator" | "multiple">;
 
+/** What a filter's comparison can be given; undefined for one its kind does not make. */
+export function parameterComparison(parameter: ParameterKind): ParameterComparison | undefined {
+  return PARAMETER_COMPARISONS[parameter.type][parameterOperator(parameter)];
+}
+
 /** How many values a filter's comparison takes; undefined for one its kind does not make. */
 export function parameterCount(parameter: ParameterKind): ParameterCount | undefined {
-  return PARAMETER_COMPARISONS[parameter.type][parameterOperator(parameter)];
+  return parameterComparison(parameter)?.takes;
 }
 
 /** The most values a filter takes at once. */
@@ -217,7 +234,8 @@ export function parameterIssue(
       message: `${name} cannot compare values this way. Choose another condition or remove this filter.`,
     };
   }
-  if (parameter.multiple && !Object.values(PARAMETER_COMPARISONS[type]).includes("several")) {
+  const comparisons = Object.values(PARAMETER_COMPARISONS[type]);
+  if (parameter.multiple && !comparisons.some(({ takes }) => takes === "several")) {
     return {
       path: ["multiple"],
       message: `${name} takes one value. Turn off several values or remove this filter.`,
