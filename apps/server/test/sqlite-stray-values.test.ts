@@ -1,14 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import {
+  call,
   col,
   datasourceRoutes,
   type Query,
   questionRoutes,
-  resultRows,
+  type ResultSet,
   runRoutes,
   type Stage,
 } from "@novi/core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   buildSampleWorld,
   rawRequest,
@@ -18,104 +19,181 @@ import {
 } from "./support/sample-world.ts";
 
 /**
- * A SQLite column can hold values of another kind than its declared type.
- * A number refuses the answer, in words for whoever ran it: what they call
- * the column, and what they can do about what they ran.
+ * A SQLite column can hold values of another kind than its declared type:
+ * a cell left blank by an import, a fraction under `INTEGER`, text under a
+ * type name SQLite does not know. A table that has them can still be read.
+ * A person's own SQL is asked to convert them.
  */
 
 let world: SampleWorld;
 let shop: DatabaseSync;
+/** SQL questions that ran while the file held nothing out of place. */
+const written: Record<string, string> = {};
 beforeAll(async () => {
   world = await buildSampleWorld();
   shop = new DatabaseSync(world.samplePath);
-  shop.exec(`CREATE TABLE visits (id INTEGER, amount_due INTEGER, paid BOOLEAN, day DATE);
-    INSERT INTO visits VALUES (1, 5, 1, '2026-01-02'), (2, '7 units', 'perhaps', 'soon');
-    CREATE VIEW open_visits AS SELECT id, amount_due FROM visits`);
+  shop.exec(`CREATE TABLE visits (id INTEGER, due INTEGER, hours INTEGER, code STRING, ref UUID);
+    INSERT INTO visits VALUES (1, 5, 2, 'A1', 'f00d-1');
+    CREATE TABLE notes (mark INTEGER);
+    INSERT INTO notes VALUES (1);
+    CREATE VIEW marks AS SELECT mark AS n FROM notes`);
   await world.clients.admin.ok(datasourceRoutes.sync, { params: { id: world.ids.source } });
   await world.server.services.jobs.runDue();
+  for (const [name, text] of Object.entries({
+    due: "SELECT id, due FROM visits",
+    hours: "SELECT id, hours FROM visits",
+    n: "SELECT n FROM marks",
+    names: "SELECT code, ref FROM visits",
+    ids: "SELECT id AS visit FROM visits",
+  })) {
+    written[name] = await save(`Written ${name}`, world.native(text));
+    await run(written[name]);
+  }
+  shop.exec(`INSERT INTO visits VALUES (2, '', 9.99, 'B2', 'f00d-2');
+    INSERT INTO notes VALUES ('all')`);
 }, 120_000);
 afterAll(async () => {
   shop?.close();
   await world?.stop();
 });
 
-const over = (table: string, stage: Stage): Query => ({ ...world.table(table), stages: [stage] });
 const save = async (name: string, query: Query) =>
   (
     await world.clients.admin.ok(questionRoutes.create, {
       body: { name, collectionId: world.ids.shared, query },
     })
   ).id;
-/** What a reader who may only see the question is told: of its run, and of its file. */
-async function refusals(id: string) {
-  const { viewer } = world.clients;
-  const run = await runError(viewer, runRoutes.question, { params: { id }, body: {} });
-  const file = await rawRequest(world.server, viewer, runRoutes.downloadQuestion, {
+const run = (id: string) =>
+  runResult(world.clients.viewer, runRoutes.question, { params: { id }, body: { fresh: true } });
+const file = (id: string) =>
+  rawRequest(world.server, world.clients.viewer, runRoutes.downloadQuestion, {
     params: { id },
     body: { revision: 1, format: "csv" },
   });
-  expect(file.status).toBe(422);
-  expect(await file.json()).toEqual({ error: run });
-  return run;
+const over = (table: string, stage: Stage): Query => ({ ...world.table(table), stages: [stage] });
+const built = (questionId: string, stage: Stage): Query => ({
+  ...world.table("visits"),
+  source: { type: "question", questionId },
+  stages: [stage],
+});
+/** Each column's name, kind and values, and whether it says one could not be read. */
+const shown = (result: ResultSet) =>
+  result.columns.map(({ name, baseType, lossy }, index) => [
+    name,
+    baseType,
+    result.data[index],
+    lossy ?? false,
+  ]);
+
+/** What a reader who may only see the question is told: of its run, and of its file. */
+async function refusal(id: string) {
+  const error = await runError(world.clients.viewer, runRoutes.question, {
+    params: { id },
+    body: { fresh: true },
+  });
+  const answer = await file(id);
+  expect(answer.status).toBe(422);
+  expect(await answer.json()).toEqual({ error });
+  return error;
 }
 
-it("names a table's field, and who can correct its values", async () => {
-  for (const stage of [
-    { fields: [col("id"), col("amount_due")] },
-    { breakouts: [{ name: "due", expr: col("amount_due") }] },
-  ] satisfies Stage[]) {
-    expect(await refusals(await save("Dues", over("visits", stage)))).toEqual({
-      code: "invalid-query",
-      message:
-        "“Amount due” in “Visits” holds text where its type is a whole number. Ask whoever keeps this data to correct the values, or leave the column out.",
-    });
-  }
-  const rest = await save("Visits", over("visits", { fields: [col("id")] }));
-  const result = await runResult(world.clients.viewer, runRoutes.question, {
-    params: { id: rest },
-    body: {},
-  });
-  expect(resultRows(result)).toEqual([{ id: 1 }, { id: 2 }]);
-});
-
-it("names a view's column as it names a table's, through a question built on it", async () => {
-  const id = await save("Open", over("open_visits", { fields: [col("amount_due")] }));
-  const built = await save("Built", {
-    ...world.table("visits"),
-    source: { type: "question", questionId: id },
-    stages: [{}],
-  });
-  for (const question of [id, built])
-    expect((await refusals(question)).message).toMatch(
-      /^“Amount due” in “Open visits” holds text where its type is a whole number\. Ask whoever keeps this data to correct/,
+describe("a question on tables and views alone", () => {
+  it("shows what can be read, and says that the rest could not", async () => {
+    const visits = await save(
+      "Visits",
+      over("visits", { fields: ["id", "due", "hours", "code", "ref"].map((name) => col(name)) }),
     );
+    expect(shown(await run(visits))).toEqual([
+      ["id", "integer", [1, 2], false],
+      ["due", "integer", [5, null], true],
+      ["hours", "integer", [2, 9.99], false],
+      ["code", "decimal", [null, null], true],
+      ["ref", "decimal", [null, null], true],
+    ]);
+    expect((await file(visits)).status).toBe(200);
+    const marks = await save("Marks", over("marks", { fields: [col("n")] }));
+    expect(shown(await run(marks))).toEqual([["n", "integer", [1, null], true]]);
+    expect((await file(marks)).status).toBe(200);
+  });
+
+  it("reads a table joined to a SQL question as it reads the table alone", async () => {
+    const joined = await save(
+      "Joined",
+      built(written.ids ?? "", {
+        fields: [col("visit"), col("due", { join: "v" }), col("hours", { join: "v" })],
+        joins: [
+          {
+            alias: "v",
+            strategy: "left",
+            source: { type: "table", schema: null, table: "visits" },
+            on: call("=", [col("visit"), col("id", { join: "v" })]),
+          },
+        ],
+        orderBy: [{ by: col("visit"), direction: "asc" }],
+      }),
+    );
+    expect(shown(await run(joined)).map((column) => column.slice(1))).toEqual([
+      ["integer", [1, 2], false],
+      ["integer", [5, null], true],
+      ["integer", [2, 9.99], false],
+    ]);
+  });
 });
 
-it("names a SQL question's output by its label, and says to convert it in the SQL", async () => {
-  const sql = world.native("SELECT id, amount_due AS owed FROM visits");
-  const words =
-    "“owed” holds text where its type is a whole number. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.";
-  const id = await save("Money owed", sql);
-  expect(await refusals(id)).toEqual({
-    code: "invalid-query",
-    message: `In “Money owed”, ${words}`,
-    details: { questionId: id },
+describe("a person's own SQL", () => {
+  it.each([
+    ["due", "“due” holds text"],
+    ["hours", "“hours” holds a floating-point number"],
+    ["n", "“n” holds text"],
+  ])("is refused for %s, by the name it gives, with what to do", async (name, holds) => {
+    const id = written[name] ?? "";
+    const words = `${holds} where its type is a whole number. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.`;
+    expect(await refusal(id)).toEqual({
+      code: "invalid-query",
+      message: `In “Written ${name}”, ${words}`,
+      details: { questionId: id },
+    });
+    const { query } = await world.clients.admin.ok(questionRoutes.get, { params: { id } });
+    expect(await runError(world.clients.admin, runRoutes.adHoc, { body: { query } })).toMatchObject(
+      { code: "invalid-query", message: words },
+    );
+    // So is a question built on it, whether it shows the column or adds it up.
+    for (const [title, stage] of [
+      ["Shown", { fields: [col(name)] }],
+      ["Added", { aggregations: [{ name: "total", expr: call("sum", [col(name)]) }] }],
+    ] satisfies [string, Stage][])
+      expect(await refusal(await save(`${title} ${name}`, built(id, stage)))).toMatchObject({
+        code: "invalid-query",
+        message: expect.stringMatching(new RegExp(`Written ${name}”.*“${name}”.*whole number`)),
+      });
   });
-  expect(
-    await runError(world.clients.admin, runRoutes.adHoc, { body: { query: sql } }),
-  ).toMatchObject({ code: "invalid-query", message: words });
-  const text = await runResult(world.clients.admin, runRoutes.adHoc, {
-    body: { query: world.native("SELECT CAST(amount_due AS TEXT) AS owed FROM visits") },
+
+  it("shows the values once the SQL converts them", async () => {
+    const query = world.native("SELECT CAST(due AS TEXT) AS due FROM visits");
+    const result = await runResult(world.clients.admin, runRoutes.adHoc, { body: { query } });
+    expect(shown(result)).toEqual([["due", "string", ["5", ""], false]]);
   });
-  expect(resultRows(text)).toEqual([{ owed: "5" }, { owed: "7 units" }]);
+
+  it("shows text under a type name that SQLite does not know", async () => {
+    const id = written.names ?? "";
+    const values = [
+      ["code", "string", ["A1", "B2"], false],
+      ["ref", "string", ["f00d-1", "f00d-2"], false],
+    ];
+    expect(shown(await run(id))).toEqual(values);
+    expect(await (await file(id)).text()).toMatch(/A1,f00d-1\r?\nB2,f00d-2/);
+    const on = await save("On names", built(id, { fields: [col("code"), col("ref")] }));
+    expect(shown(await run(on))).toEqual(values);
+    expect(await (await file(on)).text()).toMatch(/A1,f00d-1\r?\nB2,f00d-2/);
+  });
 });
 
 it("reads a flag and a day stored as another kind as missing", async () => {
-  const id = await save("Paid", over("visits", { fields: [col("id"), col("paid"), col("day")] }));
-  const result = await runResult(world.clients.viewer, runRoutes.question, {
-    params: { id },
-    body: {},
-  });
-  expect(result.data[1]).toEqual([true, null]);
-  expect(result.data[2]).toEqual([Date.UTC(2026, 0, 2), null]);
+  shop.exec(`CREATE TABLE stays (paid BOOLEAN, day DATE);
+    INSERT INTO stays VALUES (1, '2026-01-02'), ('perhaps', 'soon')`);
+  const id = await save("Stays", world.native("SELECT paid, day FROM stays"));
+  expect(shown(await run(id))).toEqual([
+    ["paid", "boolean", [true, null], true],
+    ["day", "date", [Date.UTC(2026, 0, 2), null], true],
+  ]);
 });

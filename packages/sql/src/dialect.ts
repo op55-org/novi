@@ -850,8 +850,9 @@ export interface NativeColumns {
   checkedTransfer?: Partial<Record<BaseType, string>>;
   /**
    * Validate a dynamic output at each read where its declaration cannot
-   * guarantee its kind. One of no known kind (`Compiled.mixed`) is validated
-   * only where something is computed from it, and then any value refuses it.
+   * guarantee its kind: always, where it has none and where it is a number.
+   * One of no known kind (`Compiled.mixed`) is validated only where something
+   * is computed from it, and then any value refuses it.
    */
   checkValue?: (
     value: Sql,

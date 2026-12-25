@@ -1212,22 +1212,28 @@ even unused duplicates can prevent the engine from reading the rows.
   declared numeric can hold text. For both, a scalar checks each value
   the outer query uses before the engine can coerce it. Missing values
   pass. Whole numbers can stand for floating-point numbers, and a
-  decimal column may store whole or floating-point numbers. The driver
-  checks declared numeric columns in every batch
-  ([the rule](running.md#sqlite)). A whole number stored
+  decimal column may store whole or floating-point numbers. A SQL
+  question's own statement goes to the driver marked as a person's
+  (`RunRequest.byHand`), and there the driver checks declared numeric
+  columns in every batch; one on tables and views alone is never
+  checked ([the rule](running.md#sqlite)). A whole number stored
   as a real passes to a whole-number sum as an integer, keeping the sum
   exact through 64 bits or refusing overflow. A real
   outside the safe integer range cannot stand for a whole number,
   even when it has no fractional part. Convert mixed values to text in
   SQL to keep them as written.
-- For an undeclared expression, the driver reports no fixed kind.
+- For an undeclared expression, and for a SQLite column whose declared
+  type says nothing of its values (`UUID`, `STRING`, `POINT`), the
+  driver reports no fixed kind.
   The collector infers it from all retained non-null values as they
   arrive, excluding every cell of a row cut by a limit. A fraction
   widens whole numbers to floating point when the numbers fit. Mixed
   kinds, including a fraction alongside a wide integer, travel as text
   of unknown kind. A direct file writes each value by its own kind.
   A builder checks against the kind saved from the SQL question's
-  answer, even when it reads past that answer's limit.
+  answer, even when it reads past that answer's limit. A sync still
+  lists a table's `UUID` column as the number SQLite's affinity makes of
+  it, so a question on the table alone shows its text as missing.
 - A builder that only selects a column of no one kind, groups by it,
   sorts by it, or counts where it is present passes each value as it is,
   text such as `0008` included, on screen and in files. The first use that

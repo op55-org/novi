@@ -15,7 +15,7 @@ import type {
 import { columnCollations } from "../column-collations.ts";
 import { readSettings } from "./driver.ts";
 import { checkSqliteStatement, wholeText } from "./statement.ts";
-import { sqliteColumnType } from "./types.ts";
+import { declaresKind, sqliteColumnType } from "./types.ts";
 
 const BATCH_SIZE = 2000;
 const BUSY_TIMEOUT_MS = 5000;
@@ -267,6 +267,7 @@ function open(path: string, context: ConnectContext): Connection {
         Array.isArray(request.kinds) ? request.kinds : [],
       );
       const select = checkSqliteStatement(text, context.syntax(SQL_LANGUAGE));
+      const check = request.byHand === true ? checkNumbers : () => undefined;
 
       const meter = new ByteMeter(options.maxBytes, options.maxRowBytes);
       try {
@@ -326,7 +327,7 @@ function open(path: string, context: ConnectContext): Connection {
               "The SQLite file’s tables changed. Run the question again.",
             );
           columns = resultColumns(metadata);
-          checkNumbers(columns, first);
+          check(columns, first);
         } catch (error) {
           cursor.return?.();
           throw error;
@@ -335,7 +336,7 @@ function open(path: string, context: ConnectContext): Connection {
           {
             async read() {
               const rows = read();
-              checkNumbers(columns, rows);
+              check(columns, rows);
               return rows.length ? rows : COMPLETE;
             },
             async release() {
@@ -378,14 +379,14 @@ function checkNumbers(columns: RunColumn[], rows: DriverValue[][]) {
 }
 
 // The first batch can end anywhere. Only a declaration is a promise
-// that a later batch must keep.
+// that a later batch must keep, and a type name that says nothing of the
+// values is none.
 function resultColumns(metadata: StatementColumnMetadata[]): RunColumn[] {
-  return metadata.map((column) => ({
-    name: column.name,
-    databaseType: column.type ?? "",
-    baseType: sqliteColumnType(column.type).baseType,
-    ...(column.type === null ? { inferFromValues: true as const } : {}),
-  }));
+  return metadata.map(({ name, type }) =>
+    type !== null && declaresKind(type)
+      ? { name, databaseType: type, baseType: sqliteColumnType(type).baseType }
+      : { name, databaseType: "", baseType: "unknown", inferFromValues: true },
+  );
 }
 
 function introspected(table: Table, ddl: unknown, revision: string): IntrospectedTable {

@@ -149,17 +149,17 @@ export function isExhausted(error: unknown): boolean {
 export interface StrayValue {
   /** The column's place in the answer, from 0. */
   column: number;
-  /** Its label as the engine reports it: a person's own in SQL they wrote, Novi's in a statement it compiled. */
+  /** Its label, as the person's SQL gives it. */
   label: string;
   declared: BaseType;
   found: BaseType;
 }
 
 /**
- * The refusal of an answer that holds a stray value. The driver knows the
- * column by its place alone. The server reads `details.strayValue` and,
- * knowing what ran, says what the person calls the column and what they
- * can do.
+ * The refusal of an answer to a person's own SQL (`RunRequest.byHand`) that
+ * holds a stray value. The driver says which column and which kinds. The
+ * server reads `details.strayValue`, and says it with the question's name
+ * and what to do.
  */
 export function strayValue(stray: StrayValue): NoviError {
   return new NoviError(

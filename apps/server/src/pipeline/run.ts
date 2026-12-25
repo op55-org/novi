@@ -185,7 +185,7 @@ import {
 import { type Attempt, readied, withRoom } from "./room.ts";
 import type { QueryScope } from "./scope.ts";
 import { DEFAULT_STATEMENT_LIMIT, type WorkClass } from "./shares.ts";
-import { graphErrors, graphTable, resolveSources, type SourceGraph } from "./sources.ts";
+import { graphErrors, resolveSources, type SourceGraph } from "./sources.ts";
 import type { Turn } from "./turns.ts";
 import { inOwnWords } from "./words.ts";
 
@@ -352,7 +352,14 @@ export interface RunDatasource {
 /** A statement ready for the driver, and how to read its rows. */
 export interface CompiledStatement {
   /** `kind` is the language's id: `sql` for the engine's SQL. */
-  request: { kind: string; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  request: {
+    kind: string;
+    text: string;
+    params: SqlParam[];
+    kinds: ParamKind[];
+    /** Set for a question written by hand run on its own (`RunRequest`). */
+    byHand?: true;
+  };
   /**
    * For a question written by hand run on its own: where each piece of its
    * text landed in `request.text`, to find in the text a place the engine
@@ -1389,6 +1396,7 @@ async function compileStatement(context: RunContext): Promise<void> {
         text: rendered.text,
         params: rendered.params,
         kinds: rendered.kinds,
+        byHand: true,
       },
       ...(rendered.marks ? { marks: rendered.marks } : {}),
       columns: null,
@@ -2623,29 +2631,14 @@ const strayValueSchema = z.object({
   found: baseTypeSchema,
 }) satisfies z.ZodType<StrayValue>;
 
-/**
- * An answer refused for a value that is not of its column's type, in words
- * for what ran. SQL can convert the column, under the label its author
- * gave it. A table's or a view's values are for whoever keeps the data.
- */
+/** An answer of a person's own SQL refused for a value that is not of its column's type, which the SQL can convert. */
 function strayRefusal(context: RunContext, stray: StrayValue): NoviError {
-  const { column: index, label, declared, found } = stray;
-  const holds = `holds ${kindWords[found]} where its type is ${kindWords[declared]}`;
-  const { statement, question, graph } = context;
-  if (!statement?.columns) {
-    const name = question && `“${question.name}”`;
-    return new NoviError(
-      "invalid-query",
-      `${name ? `In ${name}, ` : ""}“${nativeName(label, index)}” ${holds}. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.`,
-      question ? { details: { questionId: question.id } } : undefined,
-    );
-  }
-  const column = statement.columns[index];
-  const datasourceId = column?.field?.datasourceId ?? need(context.datasource, "load").id;
-  const table = column?.field && graph && graphTable(graph, { ...column.field, datasourceId });
+  const { column, label, declared, found } = stray;
+  const { question } = context;
   return new NoviError(
     "invalid-query",
-    `${column ? `“${column.displayName}”` : "A column"}${table ? ` in “${table.displayName}”` : ""} ${holds}. Ask whoever keeps this data to correct the values, or leave the column out.`,
+    `${question ? `In “${question.name}”, ` : ""}“${nativeName(label, column)}” holds ${kindWords[found]} where its type is ${kindWords[declared]}. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.`,
+    question ? { details: { questionId: question.id } } : undefined,
   );
 }
 

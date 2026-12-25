@@ -1070,11 +1070,11 @@ and Redshift's class 53 (but too many connections), ClickHouse's 241 and
 InfluxDB's messages.
 
 An engine that lets a column hold values of another kind than its
-declared type can refuse an answer over one with `strayValue`. The driver
-gives the column's place, its label and the two kinds, and no advice: a
-statement Novi compiled has names of Novi's own. The server names the
-column as the person knows it, and says to convert it in the SQL they
-wrote or whom to ask about a table.
+declared type can refuse an answer over one with `strayValue`, where the
+request says that the text is a person's own (`RunRequest.byHand`). The
+driver gives the column's place, its label and the two kinds; the server
+words the refusal with what the person can do in the SQL. In a statement
+Novi compiled, hand the value over as it is.
 
 The connection form has a label for each setting and a placeholder where
 the format helps. Help under a control is the exception, a few words

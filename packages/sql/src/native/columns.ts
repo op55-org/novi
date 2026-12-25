@@ -202,6 +202,8 @@ export interface ChangedKind {
   now: BaseType;
 }
 
+const NUMBERS: ReadonlySet<BaseType> = new Set(["integer", "float", "decimal"]);
+
 /** A missing or ambiguous used name, a changed kind, or a difference that makes positions unsafe. */
 export function changedColumn(
   read: NativeRead,
@@ -253,7 +255,8 @@ export function changedColumn(
     if (now.baseType === undefined) continue;
     const old = column.databaseType ?? "";
     const current = now.databaseType ?? "";
-    if (!current && !old && rules.checkValue) continue;
+    // Nothing is declared now, so the values are the check, as they are read.
+    if (!current && rules.checkValue && (!old || NUMBERS.has(column.baseType))) continue;
     if (
       now.baseType !== column.baseType ||
       (old !== current && !rules.compatible?.(column.baseType, old, current))

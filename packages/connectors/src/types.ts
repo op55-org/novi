@@ -463,6 +463,15 @@ export type RunRequest =
       kinds: readonly ParamKind[];
       /** Schema revisions that must still hold for grouping by a stored key. */
       groupingRevisions?: readonly string[];
+      /**
+       * The text is a person's own, not one Novi compiled from tables and
+       * fields. An engine whose columns can hold values of another kind than
+       * their declared type refuses such a value here (`strayValue`): whoever
+       * wrote the SQL can convert the column. In a compiled statement the
+       * value reads as missing where it cannot be read as its type, and the
+       * compiler has the dialect check what it reads of a SQL question.
+       */
+      byHand?: true;
       /** A dialect whose driver describes before running may ask it to stop after the description. */
       describeOnly?: true;
     }
