@@ -49,13 +49,22 @@ describe("the compose file", () => {
   const compose = composeFile();
   const novi = fields(compose, "services", "novi");
 
-  /** The environment of the server's container, for a `deploy/.env` that says `env`. */
-  function container(env: Record<string, string>): Record<string, string> {
+  /**
+   * The environment of the server's container, for a `deploy/.env` that says
+   * `file` and a shell that says `shell`. Compose fills in its own file from
+   * both, the shell's first; the container is given the lines of the first
+   * alone.
+   */
+  function container(
+    file: Record<string, string>,
+    shell: Record<string, string> = {},
+  ): Record<string, string> {
     expect(novi.env_file).toBe(".env");
     const own = Object.entries(fields(novi, "environment"));
+    const inputs = { ...file, ...shell };
     return {
-      ...env,
-      ...Object.fromEntries(own.map(([name, value]) => [name, interpolate(String(value), env)])),
+      ...file,
+      ...Object.fromEntries(own.map(([name, value]) => [name, interpolate(String(value), inputs)])),
     };
   }
 
@@ -95,6 +104,32 @@ describe("the compose file", () => {
       unnamed: 0,
     });
   });
+
+  it.each([
+    ["NOVI_ALLOWED_HOSTS", "analytics.invalid", "allowedHosts", ["analytics.invalid"]],
+    ["NOVI_TRUSTED_PROXIES", "192.0.2.0/24", "trustedProxies", ["192.0.2.0/24"]],
+    ["NOVI_LOG_LEVEL", "error", "logLevel", "error"],
+  ])(
+    "hands the server %s from the file and from the shell, each alone",
+    (name, given, as, read) => {
+      // The example has a blank line for two of them, which must not win over the shell.
+      const { [name]: _, ...unsaid } = filled;
+      for (const file of [filled, unsaid]) {
+        expect(loadConfig(container(file, { [name]: given }), "/app")).toMatchObject({
+          [as]: read,
+        });
+      }
+      expect(loadConfig(container({ ...filled, [name]: given }), "/app")).toMatchObject({
+        [as]: read,
+      });
+      // The shell's is the one Compose takes where both say something.
+      const both = container(
+        { ...filled, [name]: name === "NOVI_LOG_LEVEL" ? "warn" : "10.0.0.1" },
+        { [name]: given },
+      );
+      expect(loadConfig(both, "/app")).toMatchObject({ [as]: read });
+    },
+  );
 
   it.each(["NOVI_SITE_URL", "NOVI_SECRET_KEY"])("does not start without %s", (name) => {
     expect(() => container({ ...filled, [name]: "" })).toThrow(`Set ${name} in deploy/.env`);

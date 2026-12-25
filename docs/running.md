@@ -95,6 +95,10 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
   [named in its log](#when-novi-does-not-start). `NOVI_DATA_DIR` alone has
   no effect there: in the container the folder is `/data`, on the `files`
   volume, which is what a [backup](#backups) holds.
+- A setting given in the shell that runs `docker compose` wins over the
+  file's. It reaches Novi for those in the table, `NOVI_DATABASE_URL`,
+  `NOVI_HOST`, `NOVI_PORT`, and `NOVI_LOG_LEVEL`; write any other in
+  `deploy/.env`.
 - `NOVI_SITE_URL` must be exactly what is in the browser's address bar.
   Novi refuses sign-in and every change from any other origin, so a wrong
   value shows as "sign-in does not work".

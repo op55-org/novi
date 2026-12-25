@@ -31,13 +31,21 @@ services:
     # Every line of deploy/.env reaches the server, whichever setting it is.
     env_file: .env
     environment:
-      # Named here only where something is needed when deploy/.env leaves it
-      # out: a refusal to start without it, or this file's own value.
+      # Named here where something is needed when deploy/.env leaves it out (a
+      # refusal to start without it, or this file's own value), and where a
+      # value given in the shell must reach the server too: only what is
+      # named here does.
       NOVI_SITE_URL: ${NOVI_SITE_URL:?Set NOVI_SITE_URL in deploy/.env, for example https://bi.example.com}
       NOVI_SECRET_KEY: ${NOVI_SECRET_KEY:?Set NOVI_SECRET_KEY in deploy/.env; make one with openssl rand -base64 32}
       NOVI_DATABASE_URL: ${NOVI_DATABASE_URL:-postgres://novi:${NOVI_DB_PASSWORD}@db:5432/novi}
       NOVI_HOST: ${NOVI_HOST:-0.0.0.0}
       NOVI_PORT: ${NOVI_PORT:-3000}
+      # Blank, data sources may connect to any host but cloud metadata
+      # addresses. That includes the db service below: list the hosts of the
+      # databases people analyze.
+      NOVI_ALLOWED_HOSTS: ${NOVI_ALLOWED_HOSTS:-}
+      NOVI_TRUSTED_PROXIES: ${NOVI_TRUSTED_PROXIES:-}
+      NOVI_LOG_LEVEL: ${NOVI_LOG_LEVEL:-info}
       # The folder of the volume below, which the backup in docs/running.md
       # reads: the container's own, so deploy/.env does not move it.
       NOVI_DATA_DIR: /data
