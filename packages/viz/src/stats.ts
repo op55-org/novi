@@ -1,4 +1,10 @@
-import { type ColumnData, type ResultSet, typeFamily, valueAt } from "@novi/core";
+import {
+  type ColumnData,
+  type ResultColumn,
+  type ResultSet,
+  typeFamily,
+  valueAt,
+} from "@novi/core";
 import { carriedAsDigits, exactColumn } from "./exact.ts";
 import { ownValue, recordByName } from "./records.ts";
 
@@ -43,6 +49,12 @@ export interface ResultStats {
    * it all out: there may be some.
    */
   pairs?: Readonly<Record<string, readonly string[]>> | undefined;
+  /**
+   * In a result of one grouping, by the name of each number: the others that
+   * some row with a place holds beside it (a team's sales this year beside
+   * last year's). Statistics made without rows leave it all out.
+   */
+  together?: Readonly<Record<string, readonly string[]>> | undefined;
   /** By column name. */
   columns: Readonly<Record<string, ColumnStats>>;
 }
@@ -65,8 +77,53 @@ export function resultStats(result: ResultSet): ResultStats {
     truncated: result.truncated,
     uniqueGroups: uniqueGroups(result),
     pairs: pairs(result, columns),
+    together: together(result),
     columns,
   };
+}
+
+/** A result's columns with their data. */
+const heldBy = (result: ResultSet) =>
+  result.columns.flatMap((column, index) => {
+    const data = result.data[index];
+    return data === undefined ? [] : [{ column, data }];
+  });
+
+const isNumberHeld = (column: ResultColumn): boolean =>
+  column.role === "measure" && typeFamily(column.baseType) === "number";
+
+/** Whether a value stands nowhere: a missing one, or a number that is none or endless. */
+const none = (value: unknown): boolean =>
+  value === null || (typeof value === "number" && !Number.isFinite(value));
+
+/** Rows with no name share the empty name's place; those with no time or number have none. */
+const hasEmptyPlace = (column: ResultColumn): boolean =>
+  !["number", "temporal"].includes(typeFamily(column.baseType));
+
+/** The numbers some row holds beside each (`ResultStats.together`). */
+function together(result: ResultSet): Record<string, string[]> {
+  const found = recordByName<string[]>();
+  const held = heldBy(result);
+  const [name, second] = held.filter(({ column }) => column.role === "dimension");
+  if (name === undefined || second !== undefined) return found;
+  const placed = hasEmptyPlace(name.column);
+  const numbers = held.filter(({ column }) => isNumberHeld(column));
+  if (numbers.length < 2) return found;
+  // Which rows hold each number, read once however many pairs of them there are.
+  const rows = numbers.map(({ data }) =>
+    Uint8Array.from({ length: result.rowCount }, (_, row) =>
+      none(valueAt(data, row)) || (!placed && none(valueAt(name.data, row))) ? 0 : 1,
+    ),
+  );
+  for (const [index, { column }] of numbers.entries()) {
+    const own = rows[index];
+    found[column.name] = numbers.flatMap((other, at) =>
+      at !== index && own?.some((held, row) => held === 1 && rows[at]?.[row] === 1)
+        ? [other.column.name]
+        : [],
+    );
+  }
+  return found;
 }
 
 /** The numbers each grouping of two values has a pair of (`ResultStats.pairs`). */
@@ -75,22 +132,17 @@ function pairs(
   stats: Readonly<Record<string, ColumnStats>>,
 ): Record<string, string[]> {
   const found = recordByName<string[]>();
-  const held = result.columns.flatMap((column, index) => {
-    const data = result.data[index];
-    return data === undefined ? [] : [{ column, data }];
-  });
+  const held = heldBy(result);
   const groupings = held.filter(({ column }) => column.role === "dimension");
   if (groupings.length !== 2) return found;
-  const none = (value: unknown) => value === null || Number.isNaN(value);
   for (const split of groupings) {
     const own = ownValue(stats, split.column.name);
     if (own === undefined || own.distinctCapped || own.distinct !== 2) continue;
     const [other] = groupings.filter((grouping) => grouping !== split);
     if (other === undefined) continue;
-    // Rows with no name share the empty name's place; those with no time or number have none.
-    const placed = !["number", "temporal"].includes(typeFamily(other.column.baseType));
+    const placed = hasEmptyPlace(other.column);
     const numbers = held.filter(({ column, data }) => {
-      if (column.role !== "measure" || typeFamily(column.baseType) !== "number") return false;
+      if (!isNumberHeld(column)) return false;
       const sides = new Map<unknown, unknown>();
       for (let row = 0; row < result.rowCount; row++) {
         const [side, name] = [valueAt(split.data, row), valueAt(other.data, row)];

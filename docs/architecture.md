@@ -5277,18 +5277,20 @@ far.
 | Part | Is |
 | --- | --- |
 | Names | A grouping, a line for each value, in the result's order or by the change, the largest rise or fall first. A name longer than three tenths of the drawing's width is shortened. |
-| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two. |
+| Before, after: two numbers | In a result of one grouping. Unless chosen, the two whose names say so ("Last year", "This year"; "Plan", "Actual"), else the first two of one kind, else the first two: of those that some row holds both of, where any do. |
 | Before, after: one number | In a result of two groupings, one of just two values ("revenue by category and year"): the number at each. The earlier time or the lesser value is before, unless the values' words say otherwise; a person may swap them. With one value the chart says which is left, with more than two that it needs two. The axis' title and the swap a person sets belong to the columns compared and are stored with them, so a filter that takes a side away never turns them to another comparison. |
 | Left out | A row with no number, or with no value of the two, and a name's row with no other to compare with: each counted. |
-| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot. An arrow points the way its color says, so there is no legend. |
+| Colors | A rise and a fall take the colors of a waterfall's, which a person may set. A number that stayed is a gray dot, and no other is: a change too small to see is drawn as long as its arrowhead. An arrow points the way its color says, so there is no legend. |
 | The change | Is worked out from the digits of both numbers, orders the names, and is written in the tooltip as the number after is, a rise with a plus sign. |
 | The axis | Runs over the numbers, its ends rounded to ticks. It need not start at zero: an arrow's length is a difference, not an amount. Its title names both ends, in the arrows' direction ("Revenue: 2025 to 2026"), on a phone too, in words an emailed picture's fonts can write. |
 | Room | A line is at least 13 pixels high, so every arrow is named. The names past those that fit are left out and counted, the last of the order chosen. |
 | A click | Stands for its name and the number after; of an arrow between two rows, for both, by their name. |
 
 It is offered where a result has a grouping with a row for each value and
-two numbers, or a number and a second grouping of two values that some
-name has a number at both of (`ResultStats.pairs`); best where the numbers' names say before and after, or the two values are periods.
+two numbers that some row holds both of (`ResultStats.together`), or a
+number and a second grouping of two values that some name has a number at
+both of (`ResultStats.pairs`); best where the numbers' names say before
+and after, or the two values are periods.
 It is never chosen of itself: two numbers of a row need not measure the
 same thing, and two values need not be a before and an after.
 

@@ -132,6 +132,54 @@ describe("whether before and after fits", () => {
     ).toBe("Needs one row for each name: an arrow goes from one number to one other.");
   });
 
+  it("asks for a row that holds both numbers, and compares two that some row does", async () => {
+    const [before, after] = [number("before", "Before"), number("after", "After")];
+    const apart = teams([
+      ["Tea", 20, null],
+      ["Jam", null, 60],
+    ]);
+    expect(fit(apart)).toEqual({
+      fits: false,
+      reason: "Needs a row that holds both numbers compared; none here has both.",
+    });
+    // Neither does an infinite number, or the row of no month, have a place on the axis.
+    const endless = teams([
+      ["Tea", 20, Number.POSITIVE_INFINITY],
+      ["Jam", null, 60],
+    ]);
+    expect(fit(endless)).toMatchObject({ fits: false });
+    const month = { name: "month", baseType: "date", unit: "month" } as const;
+    const nowhere = fixtures.makeResult(
+      [month, before, after],
+      [
+        [null, 1, 2],
+        [Date.UTC(2026, 0, 1), 3, null],
+      ],
+    );
+    expect(fit(nowhere)).toMatchObject({ fits: false });
+    expect(
+      fit(
+        teams([
+          ["Tea", 20, null],
+          [null, 1, 2],
+        ]),
+      ),
+    ).toMatchObject({ fits: true });
+    // A third number that shares a row with one of them is compared in place of the other.
+    const three = fixtures.makeResult(
+      [TEAM, before, after, number("stock", "Stock")],
+      [
+        ["Tea", 20, null, 7],
+        ["Jam", null, 60, null],
+      ],
+    );
+    expect(fit(three)).toMatchObject({ fits: true });
+    const { settings, drawing } = await draw("change", three);
+    expect(settings).toMatchObject({ from: "before", to: "stock" });
+    if (drawing.kind !== "chart") throw new Error("not a chart");
+    expect(drawing.marks.arrows?.table.length).toBe(1);
+  });
+
   it("is never chosen of itself", () => {
     const result = revenueByYear();
     expect(registry.automatic(result.columns, resultStats(result))).not.toBe("change");

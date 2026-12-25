@@ -188,7 +188,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     // Two groupings: one names the arrows, and they go between the other's values.
     const paired = groupings.length > 1;
     const pair = paired ? pairOf(columns, stats) : undefined;
-    const ends = paired ? undefined : endsOf(columns);
+    const ends = paired ? undefined : endsOf(columns, stats);
     const first = (
       list: readonly (VizColumn | undefined)[],
       free: (column: VizColumn) => boolean,
