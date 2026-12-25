@@ -9,8 +9,10 @@ import {
   type RunEvent,
   resultRows,
   runRoutes,
+  visitorRoutes,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { makeLink, sharing } from "./support/public-links.ts";
 import {
   buildSampleWorld,
   type Person,
@@ -427,6 +429,78 @@ describe("a filter that needs a value", () => {
       expect(cardOutcome(events, other)).toBe("ok");
     }
     expect(cardOutcome(await runCards(id, [wired], { status: "Shipped" }), wired)).toBe("ok");
+  });
+
+  it("is not opened by a range with neither end, asked by someone signed in or a visitor", async () => {
+    const { admin } = world.clients;
+    const cardId = newId();
+    const range = (from: string | null, to: string | null) => ({
+      type: "absolute" as const,
+      from,
+      to,
+    });
+    const { id } = await saveDashboard(
+      admin,
+      world.ids.shared,
+      [
+        {
+          id: "period",
+          name: "Period",
+          slug: "period",
+          type: "date-range",
+          required: true,
+          default: range("2000-01-01", null),
+        },
+      ],
+      [
+        {
+          id: cardId,
+          questionId: world.ids.questions.plainOrders,
+          wiring: [
+            {
+              parameterId: "period",
+              target: { type: "column", stage: 0, column: col("created_at") },
+            },
+          ],
+        },
+      ],
+    );
+    await sharing(admin);
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    const visitor = world.server.client();
+    const page = await visitor.ok(visitorRoutes.page, {}, link.options);
+    const visited = (period: ReturnType<typeof range>) =>
+      visitor.call(
+        visitorRoutes.run,
+        {
+          body: {
+            publicationId: page.publicationId,
+            cardId: page.cards[0]?.id ?? "",
+            parameters: { period },
+          },
+        },
+        link.options,
+      );
+
+    for (const period of [range(null, null), range("", " ")]) {
+      expect(cardOutcome(await runCards(id, [cardId], { period }), cardId)).toMatchObject({
+        code: "invalid-query",
+        message: "Period: Choose at least one end of the range.",
+        details: { parameterId: "period" },
+      });
+      expect(await visited(period)).toMatchObject({
+        status: 400,
+        body: {
+          error: {
+            code: "invalid-request",
+            message: "Choose a question and filter values from this page.",
+          },
+        },
+      });
+    }
+    const since = range("2001-01-01", null);
+    expect(cardOutcome(await runCards(id, [cardId], { period: since }), cardId)).toBe("ok");
+    expect((await visited(since)).status).toBe(200);
   });
 
   it("of a SQL question's tag fails the question, naming the tag, unless it has a default", async () => {
