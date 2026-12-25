@@ -312,6 +312,9 @@ export function TableList({
                           })}
                         </span>
                       ) : null}
+                      {table.unread ? (
+                        <span className="dm-unsaved-mark">{t("Not read")}</span>
+                      ) : null}
                       {table.visible ? null : <span className="dm-hidden-mark">{t("Hidden")}</span>}
                       {unsaved.has(table.id) ? (
                         <span className="dm-unsaved-mark">{t("Not saved")}</span>

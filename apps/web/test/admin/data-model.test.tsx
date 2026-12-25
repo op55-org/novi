@@ -92,6 +92,29 @@ describe("the data model", () => {
     expect(screen.getByText("Choose a table")).toBeTruthy();
   });
 
+  it("marks a table the last sync could not read, says why, and leaves it to be edited", async () => {
+    const user = userEvent.setup();
+    const { api, source, orders, customers } = shop();
+    const why = "The metadata file is missing: <i>v3.json</i>";
+    api.seed(source, [customers, { ...orders, unread: true, unreadReason: why }]);
+    openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+    const list = await screen.findByRole("list", { name: "Tables" });
+    expect(within(list).getByRole("link", { name: /Orders/ }).textContent).toContain("Not read");
+    expect(within(list).getByRole("link", { name: /Customers/ }).textContent).not.toContain(
+      "Not read",
+    );
+    expect(await screen.findByText("The last sync could not read this table")).toBeTruthy();
+    expect(screen.getByText(why)).toBeTruthy();
+    const name = screen.getByRole("textbox", { name: "Display name of the table public.orders" });
+    await user.clear(name);
+    await user.type(name, "Sales orders{Enter}");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+
+    await user.click(within(list).getByRole("link", { name: /Customers/ }));
+    await screen.findByRole("textbox", { name: "Display name of the table public.customers" });
+    expect(screen.queryByText("The last sync could not read this table")).toBeNull();
+  });
+
   it("edits a table's name in place, marks the edit, and puts it back", async () => {
     const user = userEvent.setup();
     const { api, source, orders } = shop();

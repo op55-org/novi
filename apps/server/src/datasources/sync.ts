@@ -33,6 +33,11 @@ import { humanize, inferSemanticType } from "./naming.ts";
  *   table the round did not read is (including those of schemas no longer
  *   there, or no longer chosen). A table that returns under the same name
  *   is the same row, with its metadata and grants.
+ * - **A table the driver found and could not read is neither gone nor
+ *   changed** (`IntrospectedTable.unread`): what is recorded of it stays,
+ *   however many syncs in a row cannot read it, but for the mark that says
+ *   so (`tables.found`); one never recorded is not added. The round goes on
+ *   and ends as any other, naming such tables in the source's outcome.
  * - **A round reads one database, once.** It belongs to the connection and
  *   the schemas it began with, and it is over when it finishes, when either
  *   of those changes, or when the source is deleted; each of these raises
@@ -92,11 +97,22 @@ export interface SyncLimits {
   budgetMs: number;
 }
 
+/** What a round says of the tables it found and could not read. */
+type Unread = NonNullable<SyncProgress["unread"]>;
+
+/** How many of them a source's outcome names, and how much it says of each; the data model says the rest. */
+const UNREAD_NAMED = 10;
+const UNREAD_CHARACTERS = 200;
+
 type FieldRow = typeof fields.$inferSelect;
 
 const edited = <T extends string>(list: readonly string[], property: T) => list.includes(property);
 const tableKey = (schema: string | null, name: string) => JSON.stringify([schema, name]);
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+
+/** A driver's words as PostgreSQL can keep them: well-formed, without the one character it has no place for. */
+const storable = (text: string): string =>
+  Buffer.from(text.replaceAll("\0", ""), "utf8").toString("utf8");
 
 /** Whether a table's round is other than `round` (it was not read in this round). */
 const notReadIn = (round: number) =>
@@ -105,9 +121,10 @@ const notReadIn = (round: number) =>
 /**
  * Records one page of a listing: upserts its tables and their columns,
  * marking each read in `round`, and skips the tables the round already
- * read. Run in the page's transaction after `holdRound`: the source's row,
- * which every change to its tables and fields holds first
- * (`holdSource`), keeps what it reads here as it is until it commits.
+ * read. A table the driver could not read is only marked so. Run in the
+ * page's transaction after `holdRound`: the source's row, which every change
+ * to its tables and fields holds first (`holdSource`), keeps what it reads
+ * here as it is until it commits.
  */
 async function applyPage(
   tx: Executor,
@@ -116,8 +133,8 @@ async function applyPage(
   round: number,
   page: readonly IntrospectedTable[],
   literalNames: boolean,
-): Promise<{ read: number; changed: boolean }> {
-  if (page.length === 0) return { read: 0, changed: false };
+): Promise<PageResult> {
+  if (page.length === 0) return { read: 0, marked: 0, unread: [], changed: false };
   const names = [...new Set(page.map((table) => table.name))];
   const existing = await tx
     .select()
@@ -125,11 +142,27 @@ async function applyPage(
     .where(and(eq(tables.datasourceId, datasourceId), inTexts(tables.name, names)));
   const byKey = new Map(existing.map((row) => [tableKey(row.schema, row.name), row]));
   let changed = false;
+  let marked = 0;
+  const unread: PageResult["unread"] = [];
   const toRead: { tableId: string; table: IntrospectedTable }[] = [];
 
   for (const table of page) {
     const prior = byKey.get(tableKey(table.schema, table.name));
-    if (prior?.seenRound === round) continue;
+    const seen = prior?.seenRound === round;
+    // Read in this round. One that could not be is taken if this pass's listing can read it.
+    if (seen && prior.found.unread === undefined) continue;
+    if (table.unread !== undefined) {
+      const reason = storable(table.unread);
+      unread.push({ schema: table.schema, name: table.name, reason });
+      if (prior !== undefined && !seen) {
+        marked += 1;
+        await tx
+          .update(tables)
+          .set({ seenRound: round, found: { ...prior.found, unread: reason } })
+          .where(eq(tables.id, prior.id));
+      }
+      continue;
+    }
     const tableId = prior?.id ?? newId(now.getTime());
     toRead.push({ tableId, table });
     if (prior) {
@@ -174,7 +207,7 @@ async function applyPage(
     }
   }
 
-  if (toRead.length === 0) return { read: 0, changed };
+  if (toRead.length === 0) return { read: 0, marked, unread, changed };
   const fieldRows = await tx
     .select()
     .from(fields)
@@ -219,7 +252,48 @@ async function applyPage(
   // Stay under the statement parameter limit when the listing holds several wide tables.
   for (let i = 0; i < inserts.length; i += 1000)
     await tx.insert(fields).values(inserts.slice(i, i + 1000));
-  return { read: toRead.length, changed };
+  return { read: toRead.length, marked, unread, changed };
+}
+
+/** What a page of a listing came to. */
+interface PageResult {
+  /** Tables read that the round had not. */
+  read: number;
+  /** Recorded tables found to be unreadable that the round had not come to. */
+  marked: number;
+  /** Every table of the page that could not be read, recorded or not. */
+  unread: Unread["named"];
+  /** Whether a table or a field appeared, went, or changed shape. */
+  changed: boolean;
+}
+
+/** `before` with the unreadable tables of another page. */
+function withUnread(before: Unread | undefined, page: PageResult["unread"]): Unread | undefined {
+  if (page.length === 0) return before;
+  const named = before?.named ?? [];
+  const more = page.slice(0, UNREAD_NAMED - named.length).map(({ reason, ...table }) => {
+    const said = [...reason.replace(/\s+/g, " ").trim()];
+    const cut = said.length > UNREAD_CHARACTERS;
+    return {
+      ...table,
+      reason: cut ? `${said.slice(0, UNREAD_CHARACTERS).join("")}…` : said.join(""),
+    };
+  });
+  return { tables: (before?.tables ?? 0) + page.length, named: [...named, ...more] };
+}
+
+/** What an administrator reads about a sync that finished and could not read some tables. */
+function unreadMessage({ tables: count, named }: Unread): string {
+  const kept =
+    count === 1
+      ? "1 table could not be read. What Novi had of it is kept as it was, and the next sync tries it again."
+      : `${count.toLocaleString("en-US")} tables could not be read. What Novi had of them is kept as it was, and the next sync tries them again.`;
+  const each = named.map(
+    ({ schema, name, reason }) => `"${schema === null ? "" : `${schema}.`}${name}": ${reason}`,
+  );
+  const left = count - named.length;
+  if (left > 0) each.push(`and ${left.toLocaleString("en-US")} more.`);
+  return `${kept} ${each.join(" · ")}`;
 }
 
 /**
@@ -486,8 +560,13 @@ export async function syncDatasource(
   const before = source.progress;
   /** Tables the round has read, this pass's included. */
   let read = before?.tables ?? 0;
-  /** Tables this pass read that the round had not. */
+  /** Tables this pass came to, read or not, that the round had not. */
   let gained = 0;
+  /**
+   * Tables found that could not be read: the round's so far where the
+   * listing goes on after them, and none where it comes to them again.
+   */
+  let unread = resumes ? before?.unread : undefined;
   /** The last table listed: a listing that resumes begins after it. */
   let through = before?.through ?? null;
   /** The schemas this pass's listing has moved past: read in full in this round. */
@@ -513,6 +592,7 @@ export async function syncDatasource(
     schemas: passedBefore + passed.size,
     through,
     stoppedBy: why,
+    ...(unread === undefined ? {} : { unread }),
   });
 
   let pool: Awaited<ReturnType<Services["connections"]["lease"]>> | null = null;
@@ -562,28 +642,38 @@ export async function syncDatasource(
         for (const schema of finished) {
           if (await retireUnread(tx, now, datasourceId, round, schema)) changed = true;
         }
+        const all = withUnread(unread, result.unread);
         // Kept as it goes, so a pass that ends without a word still leaves its round to continue.
         await tx
           .update(dataSources)
-          .set({ syncProgress: { ...progress, tables: progress.tables + result.read } })
+          .set({
+            syncProgress: {
+              ...progress,
+              tables: progress.tables + result.read,
+              ...(all === undefined ? {} : { unread: all }),
+            },
+          })
           .where(eq(dataSources.id, datasourceId));
         if (changed) {
           await advanceMetadataGeneration(services, tx, datasourceId);
         }
-        return result.read;
+        return { ...result, all };
       });
       if (applied === null) {
         ended = true;
         break;
       }
-      read += applied;
-      gained += applied;
+      read += applied.read;
+      unread = applied.all;
+      // A listing that goes on after a table never comes to it again, recorded or not.
+      const advanced = applied.read + (resumes ? applied.unread.length : applied.marked);
+      gained += advanced;
       through = listed;
       if (signal?.aborted) {
         stoppedBy = "stopped";
         break;
       }
-      if (applied > 0 && Date.now() >= until) timeUp = true;
+      if (advanced > 0 && Date.now() >= until) timeUp = true;
     }
   } catch (error) {
     failure = error instanceof RoundTooOld ? null : error;
@@ -606,7 +696,7 @@ export async function syncDatasource(
         .set({
           syncStatus: "ok",
           lastSyncedAt: now,
-          lastSyncError: null,
+          lastSyncError: unread === undefined ? null : unreadMessage(unread),
           syncProgress: null,
           // The round is over: a pass of it still running elsewhere records nothing more.
           syncRound: round + 1,
@@ -616,7 +706,12 @@ export async function syncDatasource(
       return true;
     });
     if (!finished) return roundEnded();
-    services.logger.info("Synced a data source.", { datasourceId, tables: read });
+    services.logger.info("Synced a data source.", {
+      datasourceId,
+      tables: read,
+      // How many alone: why holds the engine's words.
+      ...(unread === undefined ? {} : { unread: unread.tables }),
+    });
     await queueProfile(services, services.db, datasourceId);
     return;
   }

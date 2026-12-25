@@ -973,6 +973,12 @@ In short:
   enforces it; a key it only declares is `declaredPrimaryKey`, and a
   foreign key it does not check has `enforced: false`; a sort key that is
   not unique is `sortKey`.
+- **One table that cannot be read does not end the listing.** List it with
+  `unread`, saying why in the engine's words (through `databaseDetails`, as
+  an error's) or your own, and go on: a sync keeps what it has of it. Never
+  list it without columns, which says they were dropped, nor leave it out,
+  which says the table was. Reject only where the catalog, a schema of it,
+  or the way there fails.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`
