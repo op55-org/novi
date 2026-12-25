@@ -14,6 +14,7 @@ import { type FormEvent, useState } from "react";
 import { apiKey, apiQuery, call, keptRead, useListParts } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, LeaveDialog, useFormSave } from "../../../app/saving.tsx";
+import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import {
   AdvancedOptions,
@@ -366,7 +367,10 @@ function AgentsForm({ saved }: { saved: AgentSettingsRead }) {
 /** Every token that is neither revoked nor expired, newest first, with whose it is. */
 function EveryonesTokens() {
   const queryClient = useQueryClient();
-  const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens);
+  const list = useListParts(agentAdminRoutes.tokens, { query: {} }, (answer) => answer.tokens, {
+    keep: true,
+  });
+  useUnread(list.unread);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   return (
     <section className="agents-tokens" aria-labelledby="agents-tokens-title">

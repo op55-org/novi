@@ -1,12 +1,13 @@
 import "../people/people.css";
 import "./groups.css";
-import type { GroupDetail, groupRoutes, RouteResponse } from "@novi/core";
+import type { GroupDetail } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams } from "@tanstack/react-router";
 import { Ellipsis, UserPlus, X } from "lucide-react";
 import { useMemo, useState } from "react";
-import { allUnread, type KeptRead, keptRead } from "../../../api/index.ts";
+import { keptRead } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
+import { useUnread } from "../../../app/shell/Page.tsx";
 import { formatRelative } from "../../../i18n/format.ts";
 import { t } from "../../../i18n/index.ts";
 import {
@@ -45,11 +46,6 @@ export function GroupPage() {
   const groups = useQuery(groupsQuery());
   const kept = keptRead(groups);
   const group = groups.data?.groups.find((candidate) => candidate.id === id);
-  const members = useQuery({
-    ...groupMembersQuery(id),
-    enabled: group?.canManageMembers ?? false,
-  });
-  const keptMembers = keptRead(members);
   const title = group?.name ?? t("Group");
   const crumbs = [
     <Link key="groups" to="/admin/groups" quiet>
@@ -58,12 +54,7 @@ export function GroupPage() {
     title,
   ];
   return (
-    <AdminScreen
-      area="groups"
-      title={title}
-      crumbs={crumbs}
-      unread={allUnread(kept.unread, keptMembers.unread)}
-    >
+    <AdminScreen area="groups" title={title} crumbs={crumbs} unread={kept.unread}>
       {kept.state === "pending" ? (
         <Loading label={t("Loading the group")}>
           <Skeleton width={240} height={28} />
@@ -92,21 +83,18 @@ export function GroupPage() {
           headingLevel={1}
         />
       ) : (
-        <GroupView key={group.id} group={group} members={keptMembers} />
+        <GroupView key={group.id} group={group} />
       )}
     </AdminScreen>
   );
 }
 
-function GroupView({
-  group,
-  members,
-}: {
-  group: GroupDetail;
-  /** Its members as read; read only where the person may change them. */
-  members: KeptRead<RouteResponse<typeof groupRoutes.members>>;
-}) {
+function GroupView({ group }: { group: GroupDetail }) {
   const navigate = useNavigate();
+  const members = keptRead(
+    useQuery({ ...groupMembersQuery(group.id), enabled: group.canManageMembers }),
+  );
+  useUnread(members.unread);
   const held = members.state === "shown" ? members.data.members : undefined;
   const list = useMemo(() => membersOf(held ?? []), [held]);
   const [dialog, setDialog] = useState<"add" | "rename" | "remove" | null>(null);

@@ -9,6 +9,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { apiQuery, keptRead } from "../../../api/index.ts";
+import { useUnread } from "../../../app/shell/Page.tsx";
 import { t } from "../../../i18n/index.ts";
 import { tRich } from "../../../i18n/rich.tsx";
 import {
@@ -161,19 +162,20 @@ function ChosenPerson({ id, onChange }: { id: string; onChange: () => void }) {
 }
 
 function Explanation({ userId, source }: { userId: string; source: { id: string; name: string } }) {
-  const access = useQuery(
-    apiQuery(permissionRoutes.explain, { params: { id: source.id, userId } }),
+  const access = keptRead(
+    useQuery(apiQuery(permissionRoutes.explain, { params: { id: source.id, userId } })),
   );
-  if (access.isPending) return <ListSkeleton label={t("Loading what they may do")} />;
-  if (access.data === undefined) {
-    return isNotFound(access.error) ? (
+  useUnread(access.unread);
+  if (access.state === "pending") return <ListSkeleton label={t("Loading what they may do")} />;
+  if (access.state === "lost") {
+    return access.why === "not-found" ? (
       <EmptyState title={t("This person or data source does not exist")} size="compact" />
     ) : (
       <ErrorState
         title={t("Novi could not work out what they may do")}
         error={access.error}
-        onRetry={() => void access.refetch()}
-        retrying={access.isRefetching}
+        onRetry={access.retry}
+        retrying={access.retrying}
       />
     );
   }

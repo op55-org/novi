@@ -11,8 +11,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useSearch } from "@tanstack/react-router";
 import { Copy, KeyRound, LogIn } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
-import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
+import { apiKey, apiQuery, call, keptRead, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
+import { useUnread } from "../../app/shell/Page.tsx";
 import { formatDate, formatRelative } from "../../i18n/format.ts";
 import { t } from "../../i18n/index.ts";
 import {
@@ -87,6 +88,9 @@ export function RevokeTokensChoice({
  */
 export function Tokens() {
   const list = useQuery(apiQuery(tokenRoutes.list));
+  // A token just made is shown once, in a dialog of this section: it stays through a failed read.
+  const kept = keptRead(list);
+  useUnread(kept.unread);
   const [making, setMaking] = useState(false);
   const [revoking, setRevoking] = useState<AccessToken | null>(null);
   const queryClient = useQueryClient();
@@ -101,7 +105,7 @@ export function Tokens() {
     void navigate({ to: "/account", search: {}, replace: true });
   }, [search.token, list.data, enabled]);
 
-  if (list.isPending) {
+  if (kept.state === "pending") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <Loading label={t("Loading your tokens")}>
@@ -110,22 +114,22 @@ export function Tokens() {
       </section>
     );
   }
-  if (list.isError) {
+  if (kept.state === "lost") {
     return (
       <section className="account__group" aria-label={t("Tokens")}>
         <ErrorState
           size="compact"
           align="start"
           title={t("Novi could not load your tokens")}
-          error={list.error}
-          onRetry={() => void list.refetch()}
-          retrying={list.isRefetching}
+          error={kept.error}
+          onRetry={kept.retry}
+          retrying={kept.retrying}
           headingLevel={2}
         />
       </section>
     );
   }
-  const { policy, tokens } = list.data;
+  const { policy, tokens } = kept.data;
   if (!policy.enabled && tokens.length === 0) return null;
   return (
     <section className="account__group" aria-label={t("Tokens")}>

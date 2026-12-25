@@ -1,7 +1,16 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect } from "react";
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
-import { authStatusQuery, type ReadAgain } from "../../api/index.ts";
+import { allUnread, authStatusQuery, type ReadAgain } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
 import { Breadcrumbs, Button } from "../../ui/index.ts";
 import { useMaybeShell } from "./context.ts";
@@ -13,6 +22,30 @@ export function useDocumentTitle(title: string): void {
   useEffect(() => {
     document.title = title ? `${title} · ${site}` : site;
   }, [title, site]);
+}
+
+type SaySection = (section: string, unread: ReadAgain | undefined) => void;
+
+/** Where a section of the page says that its own reading failed (`useUnread`). */
+const SectionContext = createContext<SaySection | null>(null);
+
+/**
+ * For a section of a page that reads what it shows by itself, and keeps it
+ * when reading it again fails (`keptRead`): the page's one line says so,
+ * and its Retry asks for this section too.
+ */
+export function useUnread(unread: ReadAgain | undefined): void {
+  const say = useContext(SectionContext);
+  const section = useId();
+  const latest = useRef(unread);
+  latest.current = unread;
+  const failed = unread !== undefined;
+  const retrying = unread?.retrying ?? false;
+  useEffect(() => {
+    if (!failed) return;
+    say?.(section, { retrying, retry: () => latest.current?.retry() });
+    return () => say?.(section, undefined);
+  }, [say, section, failed, retrying]);
 }
 
 export interface PageProps {
@@ -37,19 +70,29 @@ export function Page({ title, crumbs, width = "measure", unread, children }: Pag
   const shell = useMaybeShell();
   const target = shell?.crumbsTarget ?? null;
   const trail = crumbs !== undefined && crumbs.length > 1 ? crumbs : null;
+  const [sections, setSections] = useState<ReadonlyMap<string, ReadAgain>>(new Map());
+  const say = useCallback<SaySection>((section, again) => {
+    setSections((now) => {
+      const next = new Map(now);
+      if (again) next.set(section, again);
+      else next.delete(section);
+      return next;
+    });
+  }, []);
+  const behind = allUnread(unread, ...sections.values());
   return (
     <>
       {target && trail ? createPortal(<Breadcrumbs>{trail}</Breadcrumbs>, target) : null}
       <div className="app-page" data-width={width}>
-        {unread ? (
+        {behind ? (
           <p className="app-page__unread" role="status">
             {t("Novi could not read this page again.")}{" "}
-            <Button size="compact" variant="quiet" loading={unread.retrying} onClick={unread.retry}>
+            <Button size="compact" variant="quiet" loading={behind.retrying} onClick={behind.retry}>
               {t("Retry")}
             </Button>
           </p>
         ) : null}
-        {children}
+        <SectionContext.Provider value={say}>{children}</SectionContext.Provider>
       </div>
     </>
   );

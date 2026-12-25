@@ -508,6 +508,28 @@ it("keeps the draft revision across a fresh read and keeps the failed rename", a
   expect(api.table.name).toBe("Elsewhere");
 });
 
+it("keeps a name being typed when the table cannot be read again", async () => {
+  const api = new Files();
+  const user = userEvent.setup();
+  const app = openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Rename table"));
+  const name = await screen.findByRole("textbox", { name: "Table name" });
+  await user.type(name, " near");
+  const recover = api.wire.failWhile("GET", /\/uploaded-tables\/[^/]+$/, () =>
+    refuse(503, "unavailable", "Novi's server is restarting. Try again."),
+  );
+  await act(() => app.queryClient.refetchQueries());
+  const line = await screen.findByText("Novi could not read this page again.");
+  expect(document.activeElement).toBe(name);
+  await user.keyboard(" me");
+  recover();
+  await user.click(within(line).getByRole("button", { name: "Retry" }));
+  await waitFor(() =>
+    expect(screen.queryByText("Novi could not read this page again.")).toBeNull(),
+  );
+  expect((name as HTMLInputElement).value).toBe("Places near me");
+});
+
 it("disowns a stale preview even if the server replies after the current reading", async () => {
   const api = new Files();
   api.late = true;

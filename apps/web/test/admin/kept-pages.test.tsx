@@ -1,3 +1,4 @@
+import { ROOT_COLLECTION_ID } from "@novi/core";
 import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -119,11 +120,15 @@ const PAGES: Record<string, () => { api: Fake; path: string; shown: () => Promis
     path: "/admin/permissions",
     shown: async () => (await screen.findAllByText("Analysts"))[0] as Element,
   }),
-  "what one person may do": () => ({
-    api: permissions().api,
-    path: "/admin/permissions/access",
-    shown: () => screen.findByRole("searchbox", { name: "Search people" }),
-  }),
+  "what one person may do": () => {
+    const { api, source } = permissions();
+    const lena = api.addPerson({ name: "Lena Kovač", email: "lena@example.com" });
+    return {
+      api,
+      path: `/admin/permissions/access?person=${lena.id}&source=${source.id}`,
+      shown: () => screen.findByRole("table"),
+    };
+  },
   "the activity": () => ({
     api: permissions().api,
     path: "/admin/activity",
@@ -131,11 +136,24 @@ const PAGES: Record<string, () => { api: Fake; path: string; shown: () => Promis
   }),
   "the settings for subscriptions": () => {
     const api = new FakeBrowserNovi();
-    api.signedIn = api.addPerson("Ada", { isAdmin: true }).id;
+    const ada = api.addPerson("Ada", { isAdmin: true });
+    api.signedIn = ada.id;
+    api.reports.ready = true;
+    api.reports.add(ada.id, {
+      version: 1,
+      item: { kind: "dashboard", id: api.addThing("dashboard", "Sales", ROOT_COLLECTION_ID) },
+      channel: "test",
+      people: [ada.id],
+      groups: [],
+      csv: false,
+      schedule: { frequency: "daily", hour: 8, minute: 0 },
+      tabId: null,
+      parameters: {},
+    });
     return {
       api,
       path: "/admin/subscriptions",
-      shown: () => screen.findByRole("heading", { name: "All subscriptions" }),
+      shown: () => screen.findByRole("article", { name: /Sales/ }),
     };
   },
   "the permissions on collections": () => ({
@@ -172,6 +190,11 @@ const PAGES: Record<string, () => { api: Fake; path: string; shown: () => Promis
       shown: () => screen.findByRole("textbox", { name: /^Name/ }),
     };
   },
+  "the person's account": () => ({
+    api: office().api,
+    path: "/account",
+    shown: () => screen.findByRole("button", { name: "New token" }),
+  }),
   home: () => {
     const { api, ana } = office();
     const weekly = api.addThing("question", "Weekly report", ana.personalCollectionId);
