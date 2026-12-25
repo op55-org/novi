@@ -84,10 +84,11 @@ export async function chartToSave(
   }
   for (const { column, label } of await pickedColumns(chart)) {
     if (held.has(column) || chosenColumn(column, row, sign) !== null) continue;
-    const words = columnHint(column) ?? "Column";
+    const hint = columnHint(column);
+    const chosen = hint ? `“${hint}”` : "a column";
     throw new NoviError(
       "invalid-request",
-      `The chart of “${row.name}” has “${words}” as its “${label}” from an answer that is out of date. Run the question, choose the column again, and save.`,
+      `The chart of “${row.name}” has ${chosen} as its “${label}” from an answer that is out of date. Run the question, choose the column again, and save.`,
     );
   }
   if (!moved.size) return chart;

@@ -121,8 +121,11 @@ const stored = async (id: string) => {
   if (!row) throw Error("Missing question");
   return row.columns;
 };
-const store = (id: string, resultColumns: StoredColumns) =>
-  world.server.services.db.update(questions).set({ resultColumns }).where(eq(questions.id, id));
+const store = (id: string, resultColumns: StoredColumns, visualization?: Chart) =>
+  world.server.services.db
+    .update(questions)
+    .set({ resultColumns, visualization })
+    .where(eq(questions.id, id));
 
 /** The upgrade's own statements, on a database that already holds what the test made. */
 const upgrade = () =>
@@ -309,7 +312,14 @@ describe("a chart", () => {
 
   it("keeps the choice of a chart copied after an upgrade", async () => {
     const keys = priorKeys(["amount", "amount"]);
-    const original = await save(pair(), number(keys[1]));
+    const unknown = { name: "Sales", collectionId: world.ids.shared, query: pair() };
+    const error = await world.clients.admin.fails(
+      questionRoutes.create,
+      { body: { ...unknown, visualization: number(keys[1]) } },
+      "invalid-request",
+    );
+    expect(error.message).toMatch(/^The chart of “Sales” has a column as its “Number” from/);
+    const original = await save(pair());
     await store(
       original,
       keys.map(
@@ -322,6 +332,7 @@ describe("a chart", () => {
           role: "measure",
         }),
       ),
+      number(keys[1]),
     );
     await upgrade();
     expect(await drawn(original)).toBe(300);
