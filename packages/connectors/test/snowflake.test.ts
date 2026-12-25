@@ -1442,6 +1442,34 @@ describe("what Snowflake refuses", () => {
     }
   });
 
+  it("is told of the statement that was asked about, and of no other", async () => {
+    const about = (statementHandle: string | undefined) => ({
+      status: 422,
+      body: {
+        code: "000904",
+        sqlState: "42000",
+        message: "invalid identifier 'SOMEONE_ELSES'",
+        statementHandle,
+      },
+    });
+    const other = "01b71944-0001-b181-0000-0129032279f6";
+    // As it is asked after, and as a later partition of it is asked for.
+    for (const partition of [null, "1"]) {
+      for (const own of [true, false]) {
+        const service: StandIn = await standIn({
+          script: () => NUMBERS(4, { partitionRows: 2 }),
+          fault: (arrived) =>
+            arrived.method === "GET" && arrived.query.get("partition") === partition
+              ? about(own ? service.statements[0]?.handle : other)
+              : undefined,
+        });
+        const error = await runFailure(await connect(service));
+        expect(error.code).toBe("query-failed");
+        expect(JSON.stringify(error.toBody()).includes("SOMEONE_ELSES")).toBe(own);
+      }
+    }
+  });
+
   it("shows a code only where it is one", async () => {
     const error = await refusal("say anything", "at all", "Something failed.");
     expect(error.details).toEqual({ databaseMessage: "Something failed." });
