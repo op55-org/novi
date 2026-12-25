@@ -6,6 +6,7 @@ import type {
   JoinSource,
   Json,
   MetadataProvider,
+  NamedExpr,
   OrderBy,
   QueryColumn,
   RelationInfo,
@@ -41,7 +42,7 @@ import {
   type FunctionRegistry,
   paramAt,
 } from "./functions/registry.ts";
-import { type Calendar, heldPeriod, heldRange, isAutomatic, NOT_HELD } from "./held.ts";
+import { type Calendar, heldPeriod, heldRange, isAutomatic, isShown, NOT_HELD } from "./held.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
@@ -935,7 +936,7 @@ class Resolver {
           : `This data source cannot compute ${fn.displayName}.`,
       );
     }
-    const taken = isAutomatic(expr) ? this.automaticUnit(expr, args[0], path) : undefined;
+    const taken = isAutomatic(expr) ? this.automaticUnit(expr, args[0], path, scope.stage) : undefined;
     const options = this.options(
       fn,
       taken === undefined ? expr.options : { ...expr.options, unit: taken.unit },
@@ -1004,20 +1005,18 @@ class Resolver {
     call: Extract<Expr, { type: "call" }>,
     time: ResolvedExpr | undefined,
     path: readonly PathSegment[],
+    stage: number,
   ): { unit: TimeUnit; certain: boolean } | undefined {
     const query = this.asked;
     const [expr] = call.args;
-    // A step's grouping itself is at `stages[s].breakouts[b].expr`.
-    const [, stage, clause, index, ...within] = path;
-    if (clause !== "breakouts" || within.length !== 1 || !query || !expr || !time) return undefined;
-    if (typeof stage !== "number" || typeof index !== "number") return undefined;
+    const grouping = this.groupingAt(path);
+    if (!query || !expr || !time || !grouping) return undefined;
     const { timeZone, weekStart, unchosen } = this.choosing;
     const calendar: Calendar = {
       timeZone: timeZone ?? query.options?.timeZone ?? "UTC",
       weekStart: weekStart ?? (query.options?.weekStart as WeekStart | undefined) ?? 1,
     };
-    const name = query.stages[stage]?.breakouts?.[index]?.name;
-    const held = heldPeriod({ query, stage, expr }, name, this.metadata, calendar);
+    const held = heldPeriod({ query, stage, expr }, grouping.name, this.metadata, calendar);
     const known = knownTimes(time, this.stages, this.metadata);
     return {
       unit: fittingUnit(held, known, calendar),
@@ -1100,7 +1099,13 @@ class Resolver {
     if (problem) this.report(path, "wrong-arguments", problem);
   }
 
-  /** A `bin` call's width and origin, worked out from the range the bins divide when it gives a count. */
+  /**
+   * A `bin` call's width and origin, worked out from a range when it gives
+   * a count: for a step's grouping that is only shown (`isShown`), the
+   * range the question holds the column to; anywhere else, the column's own
+   * alone, so a condition or a formula written with the call says the same
+   * whatever else the question asks.
+   */
   binning(
     call: Extract<Expr, { type: "call" }>,
     arg: ResolvedExpr | undefined,
@@ -1114,8 +1119,12 @@ class Resolver {
     const count = options.count;
     if (typeof count !== "number" || this.choosing.unchosen) return undefined;
     const query = this.asked;
+    const grouping = this.groupingAt(path);
     const [expr] = call.args;
-    const held = query && expr ? heldRange({ query, stage, expr }, this.metadata) : NOT_HELD;
+    const held =
+      query && grouping && expr && isShown(query, stage, grouping.name)
+        ? heldRange({ query, stage, expr }, this.metadata)
+        : NOT_HELD;
     const profile = arg ? profileOf(arg, this.stages, this.metadata) : null;
     const range = fittingRange(held, profile);
     // What says the range is not all at hand here; where the question runs it is, and is judged.
@@ -1129,7 +1138,7 @@ class Resolver {
       );
       return undefined;
     }
-    if (!range.known && !unread && path[2] === "breakouts") {
+    if (!range.known && !unread && grouping) {
       this.diagnostics.push({
         path: formatPath(path),
         code: "bins-may-not-fit",
@@ -1138,6 +1147,14 @@ class Resolver {
       });
     }
     return binsFor(range.min, range.max, count);
+  }
+
+  /** The grouping whose whole expression is at `path`, `stages[s].breakouts[b].expr`; undefined anywhere else. */
+  groupingAt(path: readonly PathSegment[]): NamedExpr | undefined {
+    const [, stage, clause, index, ...within] = path;
+    if (clause !== "breakouts" || within.length !== 1) return undefined;
+    if (typeof stage !== "number" || typeof index !== "number") return undefined;
+    return this.asked?.stages[stage]?.breakouts?.[index];
   }
 }
 

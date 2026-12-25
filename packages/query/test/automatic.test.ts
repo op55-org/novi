@@ -23,6 +23,7 @@ import {
   NOT_HELD,
   outputColumns,
   type PeriodLength,
+  type ResolvedExpr,
   type ResolveOptions,
   resolve,
   unitNow,
@@ -447,6 +448,56 @@ describe("a number of bins in a question", () => {
       width: 5,
       origin: 0,
     });
+  });
+
+  it("means the same rows in a condition or a formula, whatever else the question asks", () => {
+    // A quantity goes from 0 to 100, so ten bins of it are ten wide: the one at 50 holds 50 to 59.
+    const known = metadataFrom([
+      {
+        ...orders,
+        columns: orders.columns.map((column) =>
+          column.name === "quantity" ? { ...column, fingerprint: profile(0, 100, true) } : column,
+        ),
+      },
+    ]);
+    const tens = call("bin", [col("quantity")], { count: 10 });
+    const inTens = { width: 10, origin: 0 };
+    const at50 = (expr: Expr) => call("=", [expr, lit(50)]);
+    const narrowed = upTo("quantity", 50, 55);
+    const widthOf = (expr: ResolvedExpr | undefined) =>
+      expr?.kind === "call" ? expr.binning : undefined;
+
+    const filtered = resolve(ordersQuery({ filters: [at50(tens), ...narrowed] }), known);
+    const [condition] = filtered.stages[0]?.filters ?? [];
+    expect(widthOf(condition?.kind === "call" ? condition.args[0] : undefined)).toEqual(inTens);
+
+    const own = { custom: [{ name: "tens", expr: tens }], filters: narrowed };
+    const formula = resolve(ordersQuery({ ...own, breakouts: [], aggregations: [] }), known);
+    expect(widthOf(formula.stages[0]?.custom[0]?.expr)).toEqual(inTens);
+    const byFormula = { ...own, breakouts: [{ name: "b", expr: custom("tens") }] };
+    expect(binning(ordersQuery(byFormula), known).binning).toEqual(inTens);
+
+    // So does a bin a later step tests, computes from, or counts; one it only shows fits its range.
+    const then = (...later: Stage[]): StructuredQuery => {
+      const query = bins({ filters: narrowed }, "quantity");
+      return { ...query, stages: [...query.stages, ...later] };
+    };
+    const b = col("b");
+    const fitted = { width: 0.5, origin: 50 };
+    for (const [later, expected] of [
+      [[], fitted],
+      [[{ filters: [call(">", [col("count"), lit(1)])] }], fitted],
+      [[{ fields: [b] }], fitted],
+      [[{ breakouts: [{ name: "again", expr: b }] }, { fields: [col("again")] }], fitted],
+      [[{ filters: [at50(b)] }], inTens],
+      [[{ breakouts: [{ name: "again", expr: b }] }, { filters: [at50(col("again"))] }], inTens],
+      [[{ custom: [{ name: "double", expr: call("*", [b, lit(2)]) }] }], inTens],
+      [[{ aggregations: [{ name: "top", expr: call("max", [b]) }] }], inTens],
+      [[{ breakouts: [{ name: "count", expr: col("count") }] }], inTens],
+      [[{ fields: [col("count")] }], inTens],
+    ] as [Stage[], unknown][]) {
+      expect([later, binning(then(...later), known).binning]).toEqual([later, expected]);
+    }
   });
 
   it("is written by the width it comes to for a run that cuts rows of no known range", () => {

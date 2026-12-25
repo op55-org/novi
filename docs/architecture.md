@@ -615,6 +615,12 @@ statement is run to find out.
   grouping. Filters joined by "or" hold it from the first of them to the
   last. A condition that is not a comparison with constants or a relative
   period holds nothing.
+- **Bins follow the filters only where they are shown**: a step's grouping
+  that the steps after pass on as it is (`isShown`). A number of bins in a
+  condition, in a formula, or in a grouping that a later step tests,
+  computes from, or leaves out divides the column's own range alone, so
+  "the bin at 50" is the same rows whatever else the question is filtered
+  to.
 - **A relative period counts by its length**, the most buckets it can
   hold wherever it lies ("the previous month" is 31 days), not by when it
   is. So the same period takes the same unit at any time, and the runs of
