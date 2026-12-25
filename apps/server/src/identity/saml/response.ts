@@ -83,6 +83,7 @@ export function readResponse(encoded: string, expected: Expected): Assertion {
   }
   return readAssertion(
     verifiedText(xml, assertion.element, assertion.signature, expected.certificates),
+    attributeOf(assertion.element, "ID"),
     expected,
   );
 }
@@ -182,11 +183,15 @@ function checkStatus(response: XmlElement): void {
   );
 }
 
-/** Reads the assertion that was signed, checks it against what is expected, and returns what it says. */
-function readAssertion(signed: VerifiedText, expected: Expected): Assertion {
+/**
+ * Reads the assertion that was signed, checks it against what is expected,
+ * and returns what it says. `found` is the ID of the one whose signature was
+ * verified: signed text of any other is refused.
+ */
+function readAssertion(signed: VerifiedText, found: string | null, expected: Expected): Assertion {
   const assertion = parsed(signed, 2 * MAX_LENGTH);
-  if (!isNamed(assertion, SAML, "Assertion")) throw untrusted("signature-place");
   const id = attributeOf(assertion, "ID");
+  if (!isNamed(assertion, SAML, "Assertion") || id !== found) throw untrusted("signature-place");
   if (!id || id.length > 1024 || attributeOf(assertion, "Version") !== "2.0") {
     throw untrusted("malformed");
   }

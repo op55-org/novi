@@ -60,7 +60,7 @@ const said = (changes: Partial<Said> = {}): Said => ({
   destination: CALLBACK,
   responseIssuer: "https://idp.example.test",
   responseInResponseTo: "_request",
-  assertionId: "_in-the-document",
+  assertionId: "_assertion",
   version: "2.0",
   issuer: "https://idp.example.test",
   audiences: [[NOVI]],
@@ -90,7 +90,6 @@ function confirmation(changes: Partial<Said["confirmations"][number]> = {}) {
 /** What the signed part says where nothing is wrong with it. */
 const inTheSigned = (changes: Partial<Said> = {}): Said =>
   said({
-    assertionId: "_in-the-signed",
     nameId: "in-the-signed",
     notOnOrAfter: minutes(3),
     confirmations: [confirmation({ notOnOrAfter: minutes(4) })],
@@ -121,7 +120,7 @@ describe("where the signed part and the document disagree", () => {
   it("everything of the person is the signed part's", () => {
     const assertion = read(said(), assertionXml(inTheSigned()));
     expect(assertion).toEqual({
-      id: "_in-the-signed",
+      id: "_assertion",
       // Its own end, and the clocks' allowance.
       until: new Date(minutes(4)),
       nameId: { value: "in-the-signed", format: PERSISTENT },
@@ -137,7 +136,7 @@ describe("where the signed part and the document disagree", () => {
       email: "signed@example.com",
       name: "Si Gned",
       claims: { NameID: "in-the-signed", team: ["a", "b"] },
-      once: { id: "_in-the-signed" },
+      once: { id: "_assertion", until: new Date(minutes(4)) },
     });
   });
 
@@ -174,6 +173,11 @@ describe("the signed part is read as the document is", () => {
   const good = () => assertionXml(inTheSigned());
   const refused: [name: string, text: () => string, problem: SamlProblem][] = [
     ["one that is no assertion", () => responseXml(inTheSigned(), good()), "signature-place"],
+    [
+      "one that is another assertion than the one found",
+      () => assertionXml(inTheSigned({ assertionId: "_another" })),
+      "signature-place",
+    ],
     ["one with a document type", () => `<!DOCTYPE a>${good()}`, "doctype"],
     [
       "one with a processing instruction",
@@ -182,7 +186,7 @@ describe("the signed part is read as the document is", () => {
     ],
     [
       "one with an ID twice",
-      () => good().replace("<saml:Subject>", '<saml:Subject id="_in-the-signed">'),
+      () => good().replace("<saml:Subject>", '<saml:Subject id="_assertion">'),
       "repeated-id",
     ],
     ["one cut short", () => good().slice(0, -5), "malformed"],
@@ -207,7 +211,7 @@ describe("the signed part is read as the document is", () => {
 it("without a disagreement reads what the provider signed", () => {
   const xml = writeResponse(said(), "both", signingWith(key));
   expect(readResponse(encodeResponse(xml), expected())).toMatchObject({
-    id: "_in-the-document",
+    id: "_assertion",
     nameId: { value: "in-the-document" },
   });
 });
