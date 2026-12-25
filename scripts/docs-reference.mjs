@@ -44,15 +44,13 @@ async function charts() {
     chosenFor.set(id, unique([...(chosenFor.get(id) ?? []), title]));
   }
   const row = async (definition) => {
-    const { shapes, needs } = await drawn(definition, {
-      ...fixtures,
-      resultStats: viz.resultStats,
-    });
-    const [first = "Any answer", ...rest] = shapes?.map(({ words }) => words) ?? [];
+    const shapes = await drawn(definition, { ...fixtures, resultStats: viz.resultStats });
+    const [first = "Any answer", ...rest] = (shapes ?? []).map(({ words, needs }) =>
+      needs.length === 0 ? words : `${words} (${needs.join(", ")})`,
+    );
     return [
       `**${definition.name}**`,
       `${[first, ...rest.map((words) => words.charAt(0).toLowerCase() + words.slice(1))].join("; ")}.`,
-      needs.map(needed).join(" "),
       (chosenFor.get(definition.id) ?? []).join("; "),
     ];
   };
@@ -65,7 +63,7 @@ async function charts() {
         .map(row),
     );
     sections.push(
-      `## ${group.label}\n\n${table(["Chart", "Draws, at the least", "Also needs", "Chosen by itself for"], rows)}`,
+      `## ${group.label}\n\n${table(["Chart", "Draws, at the least", "Chosen by itself for"], rows)}`,
     );
   }
   return `# Chart types
@@ -73,24 +71,21 @@ async function charts() {
 ${MARK}
 
 The charts of the picker, in its order. **Draws, at the least.** Each answer
-listed is enough by itself. One with more groupings or numbers may fit too:
-the picker says beside a chart why an answer does not. While the type is
-**Automatic**, Novi chooses; the last column has examples of what each
-chart is chosen for. [Choose a chart](../questions/charts.md) says when to
-use which.
+listed is drawn as it is, without the others, if it has what stands in
+brackets after it. Each was tried on the chart. One with more groupings or
+numbers may be drawn too: the picker says beside a chart why an answer is
+not. While the type is **Automatic**, Novi chooses; the last column has
+examples of what each chart is chosen for.
+[Choose a chart](../questions/charts.md) says when to use which.
 
 - A category is a grouping by names, such as a status or a country.
 - Rows are a table's own, before anything is summarized.
+- A number that adds up is a count or a sum, or in rows an amount. Averages,
+  distinct counts, and percentages do not add up.
 
 ${sections.join("\n\n")}
 `;
 }
-
-/** What a picker's reason asks for, without "Needs", which its column says. */
-const needed = (reason) => {
-  const words = reason.replace(/^Needs /, "");
-  return words.charAt(0).toUpperCase() + words.slice(1);
-};
 
 // -- Engines and functions ----------------------------------------------------
 

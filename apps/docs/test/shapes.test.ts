@@ -15,6 +15,7 @@ interface Column {
   role: string;
   kind: string;
   additive?: boolean;
+  semanticType?: string;
 }
 interface Result {
   columns: Column[];
@@ -28,10 +29,7 @@ interface Chart {
 }
 
 const { drawn } = (await import(pathToFileURL(join(ROOT, "scripts/docs/shapes.mjs")).href)) as {
-  drawn: (
-    chart: Chart,
-    tools: object,
-  ) => Promise<{ shapes: { words: string }[] | null; needs: string[] }>;
+  drawn: (chart: Chart, tools: object) => Promise<{ words: string; needs: string[] }[] | null>;
 };
 const tools = {
   makeResult: (columns: Column[], rows: unknown[][]): Result => ({ columns, rows }),
@@ -45,8 +43,8 @@ const read = async (suitability: Chart["suitability"], columns: Partial<Column>[
     suitability,
     example: async () => ({ result: { columns: example, rows: [] } }),
   };
-  const { shapes, needs } = await drawn(chart, tools);
-  return { shapes: shapes?.map(({ words }) => words) ?? null, needs };
+  const shapes = await drawn(chart, tools);
+  return shapes && Object.fromEntries(shapes.map(({ words, needs }) => [words, needs]));
 };
 
 const NAMES = { name: "country", baseType: "string", role: "dimension", kind: "breakout" };
@@ -65,38 +63,59 @@ it("names the least a chart draws, and no reason another answer is refused for",
       : names(columns).length > 1
         ? { fits: false, reason: "Needs a second grouping that is not a name." }
         : { fits: true };
-  expect(await read(one, [NAMES, NUMBER])).toEqual({
-    shapes: ["A number by a category"],
-    needs: [],
-  });
+  expect(await read(one, [NAMES, NUMBER])).toEqual({ "A number by a category": [] });
 });
 
-it("says what more a chart needs where one change to the values has it refused", async () => {
-  const adding = (columns: Column[], { rows }: Result): Fit => {
+it("says how many values a chart draws, and what its numbers have to be", async () => {
+  const slices = (columns: Column[], { rows }: Result): Fit => {
     if (!summed(columns) || names(columns).length !== 1 || numbers(columns).length === 0) {
       return { fits: false, reason: "Needs a name and a number." };
     }
     const at = columns.findIndex(({ role }) => role === "measure");
-    if (rows.some((row) => Number(row[at]) < 0)) {
-      return { fits: false, reason: "Needs numbers that are zero or more." };
-    }
-    if (rows.length < 2) return { fits: false, reason: "Needs two values." };
-    return numbers(columns).some(({ additive }) => additive)
-      ? { fits: true }
-      : { fits: false, reason: "Needs a number that adds up." };
+    return rows.some((row) => Number(row[at]) < 0) ||
+      rows.length < 3 ||
+      rows.length > 24 ||
+      !numbers(columns).some(({ additive }) => additive)
+      ? { fits: false, reason: "Needs something else." }
+      : { fits: true };
   };
-  expect(await read(adding, [NAMES, NUMBER])).toEqual({
-    shapes: ["A number by a category"],
-    needs: [
-      "Needs a number that adds up.",
-      "Needs numbers that are zero or more.",
-      "Needs two values.",
-    ],
+  expect(await read(slices, [NAMES, NUMBER])).toEqual({
+    "A number by a category": ["3 to 24 categories", "a number that adds up", "none below zero"],
+  });
+});
+
+it("says of one shape what that shape needs, not what another does", async () => {
+  // As a histogram: bins of what adds up, however few, or ten rows of any number.
+  const spread = (columns: (Column & { binning?: object })[], { rows }: Result): Fit =>
+    columns.some(({ binning }) => binning)
+      ? numbers(columns).some(({ additive }) => additive)
+        ? { fits: true }
+        : { fits: false, reason: "Needs a number that adds up." }
+      : !summed(columns) && numbers(columns).length > 0 && rows.length >= 10
+        ? { fits: true }
+        : { fits: false, reason: "Needs numbers in bins, or rows with a number to bin." };
+  const bins = { name: "bin", baseType: "float", role: "dimension", kind: "breakout", binning: {} };
+  expect(await read(spread, [bins, NUMBER])).toEqual({
+    "A number by bins": ["a number that adds up"],
+    "Rows with a number": ["10 or more rows"],
+  });
+});
+
+it("tries rows with the categories they share apart from how many there are", async () => {
+  const compared = (columns: Column[], { rows }: Result): Fit => {
+    const at = columns.findIndex(({ name }) => name === "category");
+    const some = new Set(rows.map((row) => row[at])).size;
+    return !summed(columns) && at !== -1 && numbers(columns).length > 0 && some >= 2
+      ? { fits: true }
+      : { fits: false, reason: "Needs two categories." };
+  };
+  expect(await read(compared, [{ ...NAMES, kind: "raw" }, { ...NUMBER, kind: "raw" }])).toEqual({
+    "Rows with a number and a category": ["2 or more categories"],
   });
 });
 
 it("says of a chart that draws anything that it does", async () => {
-  expect(await read(() => ({ fits: true }), [NUMBER])).toEqual({ shapes: null, needs: [] });
+  expect(await read(() => ({ fits: true }), [NUMBER])).toBeNull();
 });
 
 it("fails for a chart whose own example is of no shape it knows", async () => {

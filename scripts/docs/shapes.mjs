@@ -60,30 +60,30 @@ export const SHAPES = [
   { words: "Rows with a latitude and a longitude", of: ["latitude", "longitude"], rows: true },
 ];
 
-/**
- * One thing changed about the values of an answer, its shape kept: what a
- * chart refuses then is a need of its own, in the words its picker uses.
- */
-export const CHANGES = {
-  "numbers that do not add up": { averaged: true },
-  "numbers below zero": { negative: true },
-  "one group": { groups: 1 },
-  "two groups": { groups: 2 },
-  "a hundred groups": { groups: 100 },
-};
-
 const CATEGORY_NAMES = (index) => `Category ${index + 1}`;
 
-/** An answer of a shape: `groups` values of each grouping, or that many rows. */
+/** How many values each grouping of an answer has, and how many rows one of rows has, unless told. */
+const GROUPS = 6;
+const ROWS = 40;
+
+/**
+ * An answer of a shape: `groups` values of each grouping, or `rows` rows
+ * that share as many categories; with numbers that do not add up
+ * (`averaged`: averages in a summary, percentages in rows), or one below
+ * zero (`negative`).
+ */
 export function answerOf(shape, { makeResult, periods }, change = {}) {
-  const groups = change.groups ?? (shape.rows ? 40 : 6);
-  const months = periods({ year: 2020, month: 1 }, groups, "month");
+  const groups = change.groups ?? GROUPS;
+  const count = change.rows ?? ROWS;
+  const months = periods({ year: 2020, month: 1 }, shape.rows ? count : groups, "month");
   const parts = shape.of.map((name) => ({ name, ...PARTS[name] }));
-  const columns = parts.map(({ name, column, measure }) => ({
+  const columns = parts.map(({ name, column: { additive, ...column }, measure }) => ({
     ...column,
     kind: shape.rows ? "raw" : measure ? "aggregation" : "breakout",
     role: measure ? "measure" : "dimension",
-    ...(change.averaged && column.additive ? { additive: false } : {}),
+    // A summary says whether its numbers add up; a column of a table is judged by what it holds.
+    ...(additive && !shape.rows ? { additive: !change.averaged } : {}),
+    ...(additive && shape.rows && change.averaged ? { semanticType: "percentage" } : {}),
     // A column of the rows holds single times, truncated to no unit.
     ...(shape.rows && name === "month" ? { baseType: "datetime", unit: undefined } : {}),
   }));
@@ -99,8 +99,8 @@ export function answerOf(shape, { makeResult, periods }, change = {}) {
   const grouped = parts.filter((part) => part.many && !shape.rows);
   // Rows repeat their categories, as orders do; each kept time is its own.
   const rows = shape.rows
-    ? Array.from({ length: groups }, (_, row) =>
-        parts.map(({ name }) => (name === "category" ? value(name, row % 6) : value(name, row))),
+    ? Array.from({ length: count }, (_, row) =>
+        parts.map(({ name }) => value(name, name === "category" ? row % groups : row)),
       )
     : grouped.length === 0
       ? [parts.map(({ name }) => value(name, 0))]
@@ -158,20 +158,27 @@ export function shapeOf({ columns }) {
   };
 }
 
+/** What an answer is counted in, by its grouping. */
+const COUNTED = { category: "categories", month: "periods", bin: "bins" };
+/** The most that is tried of anything: a chart that takes as many is said to have no most. */
+const MANY = 100;
+
 /**
  * What a chart draws: the smallest shapes it accepts (every other one it
- * accepts holds one of them), null where it draws any; and what more it
- * needs of their values, in its own words: each is what it says when one
- * thing is changed about every such shape the change can be made to.
- * Fails where the chart's own example is of no shape found: `SHAPES` then
- * lacks one the page has to name.
+ * accepts holds one of them), null where it draws any. Each comes with
+ * what this chart needs of an answer of that shape, found by changing one
+ * thing about it and asking again: the fewest and the most rows, or values
+ * of its groupings, that it draws, and whether its numbers have to add up
+ * or be zero or more. So what is said of one shape is never said of
+ * another. Fails where the chart's own example is of no shape found:
+ * `SHAPES` then lacks one the page has to name.
  */
 export async function drawn(definition, tools) {
-  const refusal = (result) => {
-    const fit = definition.suitability(result.columns, tools.resultStats(result));
-    return fit.fits ? null : fit.reason;
+  const fits = (shape, change) => {
+    const result = answerOf(shape, tools, change);
+    return definition.suitability(result.columns, tools.resultStats(result)).fits;
   };
-  const accepted = SHAPES.filter((shape) => refusal(answerOf(shape, tools)) === null);
+  const accepted = SHAPES.filter((shape) => fits(shape));
   const smallest = accepted.filter(
     (shape) => !accepted.some((other) => other !== shape && holds(shape, other)),
   );
@@ -181,21 +188,57 @@ export async function drawn(definition, tools) {
       `Name the shape of ${definition.name}'s example in SHAPES (scripts/docs/shapes.mjs).`,
     );
   }
-  const needs = Object.values(CHANGES).flatMap((change) => {
-    const reasons = smallest
-      .filter((shape) => applies(change, shape))
-      .map((shape) => refusal(answerOf(shape, tools, change)));
-    return reasons.length > 0 && reasons.every((reason) => reason !== null) ? reasons : [];
-  });
-  return {
-    shapes: accepted.length === SHAPES.length ? null : smallest,
-    needs: [...new Set(needs)],
-  };
+  if (accepted.length === SHAPES.length) return null;
+  return smallest.map((shape) => ({ words: shape.words, needs: needsOf(shape, fits) }));
 }
 
-/** Whether a change can be made to a shape: rows have no groups, and text no sign. */
-function applies(change, shape) {
-  if (change.groups !== undefined) return shape.rows || shape.of.some((part) => PARTS[part].many);
-  if (change.averaged) return !shape.rows && shape.of.some((part) => PARTS[part].column.additive);
-  return shape.of.some((part) => PARTS[part].measure && part !== "text");
+/** What a chart needs of an answer of one shape, in words. */
+function needsOf(shape, fits) {
+  const needs = [];
+  const groupings = shape.of.filter((part) => PARTS[part].many);
+  const [grouping] = groupings;
+  if (grouping !== undefined && (!shape.rows || grouping === "category")) {
+    // With three groupings or more, a hundred values of each would be a million rows.
+    const most = groupings.length > 2 ? 20 : MANY;
+    const range = rangeOf(
+      (groups) => fits(shape, { groups, ...(shape.rows ? { rows: Math.max(ROWS, groups) } : {}) }),
+      GROUPS,
+      most,
+    );
+    needs.push(...rangeWords(range, groupings.length > 1 ? "of each" : COUNTED[grouping]));
+    // Fewer rows than that hold fewer categories, which is said already.
+    if (shape.rows) {
+      const rows = rangeOf((count) => fits(shape, { rows: count }), ROWS, MANY);
+      if (rows.least > range.least) needs.push(...rangeWords(rows, "rows"));
+    }
+  } else if (shape.rows) {
+    const rows = rangeOf((count) => fits(shape, { rows: count }), ROWS, MANY);
+    needs.push(...rangeWords(rows, "rows"));
+  }
+  const numbers = shape.of.filter((part) => PARTS[part].measure && part !== "text");
+  if (numbers.some((part) => PARTS[part].column.additive) && !fits(shape, { averaged: true })) {
+    needs.push(numbers.length > 1 ? "numbers that add up" : "a number that adds up");
+  }
+  if (numbers.length > 0 && !fits(shape, { negative: true })) needs.push("none below zero");
+  return needs;
+}
+
+/**
+ * The fewest and the most of something a chart draws, where it draws
+ * `usual`: each step down and up from there is tried, up to `limit`, which
+ * stands for no most.
+ */
+function rangeOf(fitsWith, usual, limit) {
+  let least = usual;
+  while (least > 1 && fitsWith(least - 1)) least--;
+  if (fitsWith(limit)) return { least, most: null };
+  let most = usual;
+  while (fitsWith(most + 1)) most++;
+  return { least, most };
+}
+
+/** A range in words, or none where any count will do. */
+function rangeWords({ least, most }, counted) {
+  if (most !== null) return [`${least} to ${most} ${counted}`];
+  return least > 1 ? [`${least} or more ${counted}`] : [];
 }
