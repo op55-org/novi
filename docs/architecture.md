@@ -110,7 +110,7 @@ The application database holds:
 | Group, membership | Built in: *Everyone* (every user, implicit) and *Administrators*. A group has a name, a description, and a revision raised by every change of either; a change names the revision it was started from, and one someone else's change has passed is refused. A membership has an origin: an administrator, or a sign-in provider. A person can be in a group for several origins at once, each kept and removed apart, and is a member while any holds. |
 | Sign-in provider | Type, name, the address of its callback (`slug`), settings, sealed secrets, whether it is on, admission rules, claim-to-group and claim-to-attribute mappings (each a versioned document), and a revision. |
 | Sign-in transaction | One attempt to sign in or try a provider: hashed state, nonce, sealed verifier, return path, hash of the browser's binding, the provider's revision, used and expiry times; a trial's posted answer, sealed, until it is completed. |
-| Sign-in answer | An answer good for one use that was used: the provider, a hash of its id, and when it would be refused for its age. |
+| Sign-in answer | An answer good for one use that was used: the provider, a hash of its id, and when it would be refused for its age. It goes an hour after that. |
 | Provided attribute | Which of a person's attributes a provider gives. |
 | Data source | Driver id, connection settings, encrypted secrets, options (time zone, cache lifetime, statements at once, sync schedule, the schemas to read). |
 | Table, field | Synced metadata and what admins say about it (see [Sync](#sync)). |
