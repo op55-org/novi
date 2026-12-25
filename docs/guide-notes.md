@@ -61,23 +61,25 @@ the screen they belong to.
   used recently are listed first.
 - Saved questions can be found, shared, and added to dashboards.
 - **How a time is grouped.** A new grouping by time is Automatic: Novi
-  takes the finest unit that fits a chart, at most 100 points, for the
-  period you are looking at. A day is by hour, a month by day, a year by
-  week. Change the period and the unit follows. The sentence says
-  "Automatic", and what it came to once the answer is there: "Created at:
-  Automatic (Week)".
+  takes the finest unit, from Minute to Year, that gives at most 100 points
+  for the period you are looking at. A day is by hour, a month by day, a
+  year by week. A period of more than a hundred years is by year, and has
+  more points than that. Change the period and the unit follows. The
+  sentence says "Automatic", and what it came to once the answer is there:
+  "Created at: Automatic (Week)".
 - To keep one unit, open the grouping in the sentence and choose it, from
   Minute to Year. It then stays, whatever the period. Automatic is a
   choice for grouping only: a filter or a column of your own names a unit.
 - With no filter on the time, Novi goes by how far the column's values
-  reach if it has read the whole table, and by month if it has not. It
-  never asks your database to find out. For a finer chart, filter to a
-  period or choose a unit. Someone who may see only some of a table's rows
-  is told nothing of the rest, so their chart may be by month where a
-  colleague's is by day.
-- "This hour" is one point where clocks change twice a year: on the night
-  they go back it holds 120 minutes, more than a chart takes. Choose Minute
-  to see them.
+  reach if it has read the whole table, and by month if it has not, however
+  many months there are. It never asks your database to find out. For a
+  finer chart, filter to a period or choose a unit. Someone who may see only
+  some of a table's rows is told nothing of the rest, so their chart may be
+  by month where a colleague's is by day.
+- "This hour" is one point, on any day, where clocks change by an hour: on
+  the night they go back it holds 120 minutes, more than a chart takes.
+  Choose Minute to see them. Where clocks never change, or change by half
+  an hour, it is by minute.
 - Clicking a point filters exactly the hour, day, or week it shows. The
   filter keeps that unit even when the chart later changes to another.
 - **Bins.** "About 10 bins" divides the range you filter to into bins of a
