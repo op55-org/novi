@@ -16,6 +16,7 @@ import { writerFor } from "../functions.ts";
 import { numberParam, param, raw, type Sql, sql } from "../sql.ts";
 import { affirmation } from "./functions.ts";
 import { placeWriter } from "./place.ts";
+import { readable } from "./presence.ts";
 import { AS_INSTANT } from "./share.ts";
 import { asInstant, timeOps } from "./time.ts";
 
@@ -216,6 +217,19 @@ function readsAsIs(call: ResolvedCall): boolean {
   }
 }
 
+/**
+ * The functions, beside those that ask only whether a value is there
+ * (`FunctionDef.presence`), that are given a value that reads as blank as
+ * missing (`readable`): those that tell a missing value from another, and a
+ * choice between values. What a choice gives is of no one column, so no
+ * test of a column can be made of it later.
+ */
+const TAKES_READABLE = new Set(["case", "coalesce", "count-distinct", "approx-distinct"]);
+
+/** Whether a call takes a value that reads as blank as missing. A comparison tests it itself, beside its bounds. */
+const takesReadable = (call: ResolvedCall): boolean =>
+  call.fn.presence === true || TAKES_READABLE.has(call.fn.name);
+
 /** How a function's arguments are used, by position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
   switch (call.fn.name) {
@@ -376,9 +390,13 @@ export class ExprCompiler {
     let compiled: Compiled;
     if (writer) {
       const args = call.args.map((arg, index) => {
-        const read = this.compile(arg, argumentUse(call, index));
-        const value = call.fn.presence ? read : this.ofOneKind(read);
-        return readsAsIs(call) ? value : bounded(value, dialect);
+        // From the column out: that the value is of one kind, that it reads, that it is
+        // finite. The first is asked of the value as the SQL question gave it, and refuses
+        // only one that is there; what reads as blank or is not finite is then missing.
+        const kept = this.compile(arg, argumentUse(call, index));
+        const value = call.fn.presence ? kept : this.ofOneKind(kept);
+        const read = takesReadable(call) ? readable(value) : value;
+        return readsAsIs(call) ? read : bounded(read, dialect);
       });
       const context: CallContext = {
         call,

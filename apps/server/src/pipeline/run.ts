@@ -18,6 +18,7 @@ import {
   type RunRoom,
   type StrayValue,
   stoppedError,
+  transportBytes,
 } from "@novi/connectors";
 import {
   type BaseType,
@@ -100,7 +101,7 @@ import {
 } from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { languageNames, queryLanguage } from "../engines.ts";
+import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
 import { invocationRecord } from "../identity/invocation.ts";
 import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
@@ -1759,6 +1760,7 @@ export function statementKey(context: RunContext, combined?: Json): string {
     datasourceId: source.id,
     settingsVersion: source.settingsVersion,
     metadataGeneration: source.metadataGeneration,
+    reading: readingRevision(need(context.driver, "load")),
     kind: statement.request.kind,
     text: statement.request.text,
     params: statement.request.params,
@@ -2464,7 +2466,10 @@ async function executeStatement(
               place: release,
               // One more than kept, so a result cut by the limit is known to be.
               maxRows: statement.maxRows + 1,
-              maxBytes: limits.maxResultBytes,
+              maxBytes:
+                context.input === null
+                  ? limits.maxResultBytes
+                  : transportBytes(inputLimits(context)),
               room,
               reportRead: readReporter(context),
               lingering: linger,
@@ -2751,6 +2756,17 @@ function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
   return columnRefusal(context.graph?.questions.get(read.id)?.row, { column, now: now.data });
 }
 
+/** What an input is held to, and how its values are read and checked as they are kept. */
+function inputLimits(context: RunContext) {
+  const statement = need(context.statement, "compile");
+  return {
+    transferChecks: context.dialect?.transferChecks,
+    maxRows: statement.maxRows,
+    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
+    decodings: statement.decoding ?? [],
+  };
+}
+
 /**
  * Keeps an input's values exactly, for the step that combines them, in its
  * run's room. Its rows past the most it may have are the statement's
@@ -2768,10 +2784,7 @@ async function keepInput(
   const statement = need(context.statement, "compile");
   const zones = need(context.zones, "load");
   const kept = await keepValues(handle, {
-    transferChecks: context.dialect?.transferChecks,
-    maxRows: statement.maxRows,
-    maxBytes: context.env.services.pipeline.limits.maxResultBytes,
-    decodings: statement.decoding ?? [],
+    ...inputLimits(context),
     labels: statement.columns?.map((column) => column.displayName),
     zones: { report: zones.report, source: zones.source },
     take: (rows) => input.take(rows),

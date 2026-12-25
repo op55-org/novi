@@ -37,6 +37,14 @@ export interface EngineDescriptor {
     blankEpoch: [NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
     /** A day, local time and instant read as missing, or why those cases do not exist. */
     blankCalendar: [NonNullable<SqlParam>, NonNullable<SqlParam>, NonNullable<SqlParam>] | string;
+    /** Types of time that keep more than one value read as missing, such as either infinity. */
+    blankEnds?: readonly {
+      name: string;
+      base: "date" | "datetime";
+      type: string;
+      storage: TemporalStorage;
+      blanks: readonly [NonNullable<SqlParam>, NonNullable<SqlParam>];
+    }[];
     /** The physical time type where the general text fixture is not a key. */
     clockType?: string;
     /** Whole counts beyond the result clock that the engine still displays as a time. */

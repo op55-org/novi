@@ -85,6 +85,12 @@ describe("an immutable delimited input", () => {
     const rows = await p.rows();
     expect(rows[0]?.slice(0, 3).map(String)).toEqual(p.values[0]?.slice(0, 3));
   });
+  it("shows a text's leading marks as they will be stored, whatever the number", async () => {
+    const codes = ["GB", "\ufeffGB", "\ufeff\ufeffGB"];
+    const p = await preview(`id,code\n${codes.map((code, i) => `${i},${code}`).join("\n")}`);
+    expect(p.values.map(([, code]) => code)).toEqual(codes);
+    expect((await p.rows()).map(([, code]) => code)).toEqual(codes);
+  });
   it("reads past the first thousand before accepting a type", async () => {
     const data = `n\n${"11\n".repeat(1100)}bad`;
     expect((await preview(data)).reading.columns[0]?.type).toBe("text");

@@ -734,7 +734,9 @@ for each day or text, a range of days, and a join on whole numbers are
 planned as the plain statement a person would write: read from each
 engine's own plan (`test/plans.ts`), each table is read once, the
 aggregate states are the plain statement's (ClickHouse adds a count of
-rows beside a sum of 32-bit whole numbers, to know it fits 64 bits), and
+rows beside a sum of 32-bit whole numbers, to know it fits 64 bits; a
+count for each day keeps a total beside it where a stored date can show
+blank, since the days are grouped as stored and then merged), and
 no arithmetic check for values ordinary tables do not hold is computed for each row;
 MariaDB's and MySQL's plans show the tables read and not where an
 expression is computed. Their text is at most 30 times the plain text.
@@ -1433,6 +1435,12 @@ refuses it before suggesting or checking keys. This includes a lookup
 through a field a saved question returns. A trial join that reaches a
 limit reports that limit. The picker omits choices it cannot add.
 
+Choosing other data can lead a question's lookups to other tables, since
+the same key may point elsewhere. What was chosen is judged first; then
+the parts that no longer fit are dropped and listed; then what is left is
+judged. So data is refused where a lookup that stays would read a table
+the person cannot build on, and one that goes refuses nothing.
+
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). One warning exists,
 `join-repeats-rows`: an explicit join that may match several rows of what
@@ -1446,11 +1454,17 @@ standard deviation, variance, and the `-if` and share forms) counts rows
 or reads a column that is not the join's own; minimum, maximum, and
 distinct counts are not. A summary whose aggregate the library cannot
 place (one a plugin adds) is not named, and the warning says other
-summaries may be changed too. A join matches at most one row when its
-condition equates the joined table's single-column primary key (or a
-saved question's one grouping) with something; joins through foreign
-keys always do. The answer is what SQL says; the page shows the warning
-where the library puts it, on the join, and adds none of its own.
+summaries may be changed too. A join is taken to match at most one row
+when its condition equates the joined table's single-column primary key
+(or a saved question's one grouping) with something. A lookup through a
+foreign key matches one row for each row of its target that holds the
+value: at most one where the target holds each value once, as a key's
+target is meant to. Novi does not check that it does, and gives no
+warning for a lookup. A target with two rows for one code repeats each
+row that has the code, or counts it twice in a summary (see [The
+compiler](#the-compiler)). The answer is what SQL says; the page shows
+the warning where the library puts it, on the join, and adds none of its
+own.
 
 Metadata reaches the library through a synchronous `MetadataProvider`:
 the server builds one from its database, the web app from the metadata
@@ -1509,7 +1523,8 @@ compiler checks ISO text and epoch counts with the configured reader
 beside the equality on stored values. The reading must fit the result
 clock. A dialect can supply a more direct test with `keyPresent`.
 An indexed time filter keeps its bound on the stored column and checks
-the reading alongside it so a missing reading cannot pass the bound.
+the reading alongside it so a missing reading cannot pass the bound
+("Times that show blank" in [Time](#time)).
 For example, ClickHouse can display the same time at the end of its
 clock for two different counts. Each count still matches only itself.
 PostgreSQL checks the clock range,
@@ -1654,6 +1669,57 @@ engines are held to it by tests over instants around clock changes.
 | R3. Buckets are clock buckets | A bucket of an hour or longer holds the instants whose reading on the report zone's clock falls in it: the two 01:00 hours of the night New York's clocks go back are one bucket, and an hour the clock skips holds nothing and is stepped over. A bucket is its first moment: the first instant the clock reads its first reading or later, which where a change skips that reading is the change (Chatham's clock goes from 02:45 to 03:45, so its 03:00 hour that night starts at the change and holds 03:45 to 03:59). It is that moment wherever it is used: shown, compared, moved, taken apart, joined on, and read in a later step. No engine names a zone's changes, so a statement finds the change from how far into one the zone's buckets can start (`skippedLabelDistances`: 15 minutes in Chatham, none in most zones), read once per zone over 1800 to 2100. A bucket need not be one stretch of instants: where a change sends readings back across one of its edges, its readings come again after another bucket's (Chatham's clock going back from 03:45 to 02:45 crosses 03:00, so the 02:00 hour comes, then part of 03:00, then 02:00 again). A filter on a bucket, and a click on one, select exactly the rows the bucket holds. Minutes are exact spans of sixty seconds. `startOf`, `shiftBucket`, `bucketEnd`, `bucketIsSpan`, relative periods, bucket filters, and drills all use this one definition. |
 | R4. A date and a time compare by day | A date and time compared with a date is compared with that day in the report zone: "created at is January 15" is the half-open range of instants of that day, "after January 15" starts at the next midnight. A date compared with an instant, a constant or one computed, is compared with the instant's day the same way: a day equals every instant in it. |
 
+**Times that show blank.** An engine can keep a time no result shows: a day
+past the last one the result's calendar has, an infinite date, a count of
+seconds no clock holds, text in a SQLite column of dates. It shows blank,
+so it is missing (R5) to everything that tells a missing value from one
+that is there: a filter, a list of values, a count, and a group. One test
+decides (`packages/sql/src/compile/presence.ts`, from the dialect's
+reading of the column), so three rows of which one shows blank count two,
+and the blank is in one group with the rows that hold nothing.
+
+| Where | How the test is made |
+| --- | --- |
+| A comparison with a constant | Beside the bounds, which stay on the stored column for its index. Not at all where both bounds lie in the years 1 to 9999 and the column's type holds only times (`TimeDialect.readableWithinCalendar`) |
+| `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
+| A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
+| A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
+| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time was reached too soon |
+| A group by a bucket of it | For each row |
+| The same column in a step a filter on it already narrows | Not again |
+
+Only PostgreSQL reads the first groups that way (`Dialect.keyAbsent`,
+`QueryCompiler.firstGroups`), whose B-tree gives a time in order. Missing
+values sort last, so a blank time only ever moves a group later: groups
+reached with no blank time among them are the first ones, each whole. So
+are all of them where the limit is not reached, those that are one once
+read merged, and as many as asked for that read in the one time that
+sorts first, where `-infinity` comes before them.
+
+Elsewhere what was reached is left and the rows are read again, in two
+parts: the first groups of those whose every such time reads, which an
+index lets stop again, and the groups of those where one is blank or
+missing, found by ranges of the column. The second part reads every row
+where no index leads with the column.
+
+| Read | What stops at the limit |
+| --- | --- |
+| A table, its joins, or a saved question of them | Both readings, as above |
+| A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
+| A step or question a limit has narrowed | Nothing: its rows are grouped once |
+| A step that groups with no limit of its own, such as one a later step filters by its count | Nothing: every row is read, since a blank group is whole only then |
+
+A later join on something grouped reads the column it came from, such as
+the UUID behind its text. That column goes through both groupings beside
+it, and a time's own only where the time reads, so it never splits the
+blank group.
+
+The test goes with the value: a later step, a question built on this one,
+a column of one's own, and a bucket keep it. A SQL question's column is
+tested as its driver reads it. A time computed from one (moved, or taken
+apart) and the least and greatest of a column are not tested, and a sort
+of rows keeps the stored order, so an index still gives its ends.
+
 `addUnits` and `time-add` move minutes and hours as exact spans of the
 instant: an hour after 01:30 on the night New York springs forward is 03:30.
 Days, weeks, months, quarters, and years move the reading on the report
@@ -1744,6 +1810,7 @@ written in, registered with the server as one entry
 | `capabilities` | What it supports and how firmly (below). |
 | `defaultStatementLimit` | How many statements a source of the engine runs at once, all servers together, unless an administrator sets another number: `DEFAULT_STATEMENT_LIMIT` (16), or fewer for a warehouse with a fixed number of slots. |
 | `statementLimitPerServer` | Whether each server reads its own copy of a source's data (a synced source's copy on that server's disk), so the limit holds on each server instead of being divided among them; false where the servers read one database. |
+| `readingRevision` | The revision of how the engine's values are read, 1 where left out: part of what every saved result and combining input is known by, so none is served once its engine's values read as something else. Raised by whoever changes that. |
 | `connect(config, context)` | Opens a pool and returns a connection with the members below. The context checks hosts and files, gives the source's time zone, what the dialect needs of every session (`session`: functions to register, settings to send), and a work folder of the source's own where the driver lets the engine write temporary files. |
 | `test()` | Checks reachability, credentials, and that the account allows what the dialect needs, with errors a person can act on. |
 | `introspect(options)` | Lists schemas, tables, columns, keys, and the columns each table is partitioned and sorted by, in pages, with schema filters; where it declares `resumesListing`, from after a given table (`after`), each page at the cost of a page. |
@@ -3141,7 +3208,13 @@ apply.
 lifetime (`cacheTtlSeconds`). Authorization always comes before a lookup,
 so a change of access applies to the next run. A run sent with `fresh`
 (Refresh, auto-refresh) skips the lookup and replaces the entry for every
-server; it is authorized as any run.
+server; it is authorized as any run. A saved result, an input kept for a
+question over several data sources included, is known by its statement and
+by how its values were read: its engine's `readingRevision`
+([Drivers](#drivers)), and a version of what the server does with every
+engine's values alike. So servers of two releases on one database never
+read each other's answers as meaning something else, and an upgrade that
+changes a reading leaves the answers saved before it to expire unread.
 
 | | Embedded mode | PostgreSQL mode |
 | --- | --- | --- |
@@ -3826,18 +3899,26 @@ it needs, including through saved questions. Other columns need no check.
 
 Each input runs its checks as it reads the rows. Where decoding could
 lose information the same statement supplies evidence before that loss.
-DuckDB reads VARCHAR bytes with a decoder that keeps a leading U+FEFF,
-including when reading from the combining database.
+DuckDB's text is decoded from its bytes with a decoder that keeps a
+leading U+FEFF, wherever it is read: in a result, within a list or a
+struct, from the combining database, in the names of a catalog, in the
+preview of an uploaded file and the parts of a split table.
 SQLite checks text against the original bytes, flags for 0 or 1, days
 for a date alone or a fixed midnight suffix and integers for whole numbers. Counts of seconds and
 milliseconds must be whole. A DATE column set to read those counts
 supplies an instant, even when the counts include a time of day.
 Both inputs must use one [time format](extending.md#stored-column-comparisons)
 throughout so an equal reading identifies exactly one stored spelling.
+An input with no value in the column, readable or not, shows none, so
+only this comparison is left out for it: the join then keeps the other
+side's rows without a match.
 MariaDB checks the number behind a flag.
 ClickHouse marks valid UTF-8 before converting its answer to JSON so
-malformed bytes cannot pass as a real replacement character. The mark
-is removed before counting the input's bytes.
+malformed bytes cannot pass as a real replacement character. The mark is
+Novi's and is not charged to the limit on an input's bytes: the dialect
+declares its size (`TransferCheck.marker`), the driver may read as much
+more as the rows asked for can be marked with (`transportBytes`), and the
+keeper takes each mark off and counts the text alone.
 
 A verdict belongs to one column of one input. The ordered checks are
 part of the statement cache key. A failed or absent required check

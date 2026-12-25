@@ -66,6 +66,8 @@ export interface KeptColumn {
   transferCheck?: string;
   /** The stored form all present values share, when the check names one. */
   spelling?: string;
+  /** No row had a value, readable or not: the column shows nothing of the form its values take. */
+  empty?: true;
 }
 
 /**
@@ -118,7 +120,11 @@ export interface KeepOptions {
    * this, so the engine stops there.
    */
   maxRows: number;
-  /** The most bytes to keep; past them reading stops, as at `maxRows`. */
+  /**
+   * The most bytes to keep; past them reading stops, as at `maxRows`. Run
+   * the statement with `transportBytes` of these options, so its driver
+   * does not end the rows short of them.
+   */
   maxBytes: number;
   /** What the compiler promises of each column, in order. */
   decodings: readonly ColumnDecoding[];
@@ -137,6 +143,34 @@ export interface KeepOptions {
   deadline?: number | undefined;
   /** As `HoldOptions.room`. */
   room?: RunRoom | undefined;
+}
+
+/** The check a decoding names, where the source's dialect has it. */
+function checkOf(
+  checks: KeepOptions["transferChecks"],
+  name: string | undefined,
+): TransferCheck | undefined {
+  return name && checks && Object.hasOwn(checks, name) ? checks[name] : undefined;
+}
+
+/**
+ * The most a driver may read for an input kept under `options`
+ * (`RunOptions.maxBytes`): the person's limit, and apart from it what the
+ * checks' own markers can add (`TransferCheck.marker`) in the rows the
+ * statement may return. A driver counts what arrives, markers and all, so
+ * it is the bound on memory; `keep` charges each text without its marker,
+ * so it is what holds the input to the person's limit. Rows a driver cuts
+ * at this bound are past the person's limit without their markers too.
+ */
+export function transportBytes(
+  options: Pick<KeepOptions, "maxRows" | "maxBytes" | "decodings" | "transferChecks">,
+): number {
+  let marked = 0;
+  for (const { transferCheck } of options.decodings) {
+    marked += checkOf(options.transferChecks, transferCheck)?.marker?.bytes ?? 0;
+  }
+  // The statement is asked for one row more than is kept.
+  return options.maxBytes + marked * (options.maxRows + 1);
 }
 
 /** Reads a run's rows into kept columns, and always releases the handle. */
@@ -198,8 +232,8 @@ export async function holdRows(handle: RunHandle, options: HoldOptions): Promise
 
 /** One column's reader for `readColumns`. */
 interface ColumnReader {
-  /** The string it keeps excludes bytes added solely to validate a transfer. */
-  readonly decodesText?: boolean;
+  /** Its texts arrive with a marker of Novi's (`TransferCheck.marker`), and are kept without it. */
+  readonly marked?: boolean;
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined;
   add(kept: KeptValue | undefined): void;
@@ -279,7 +313,7 @@ async function readColumns(
           const reader = keepers[c] as ColumnReader;
           const kept = reader.read(value);
           values.push(kept);
-          const charged = reader.decodesText && typeof kept === "string" ? kept : value;
+          const charged = reader.marked && typeof kept === "string" ? kept : value;
           rowBytes += Math.max(valueBytes(charged), heldBytes(kept ?? null));
         }
         if (bytes + batchBytes + rowBytes > options.maxBytes) {
@@ -436,8 +470,9 @@ class Keeper implements ColumnReader {
   readonly #values: KeptValue[] = [];
   #finer = false;
   #lossy = false;
+  #empty = true;
   #spelling: string | undefined;
-  readonly decodesText: boolean;
+  readonly marked: boolean;
   readonly #check: TransferCheck | undefined;
   readonly #checkName: string | undefined;
 
@@ -450,11 +485,8 @@ class Keeper implements ColumnReader {
     checks: Readonly<Record<string, TransferCheck>> | undefined,
   ) {
     this.#checkName = decoding?.transferCheck;
-    this.#check =
-      this.#checkName && checks && Object.hasOwn(checks, this.#checkName)
-        ? checks[this.#checkName]
-        : undefined;
-    this.decodesText = !!this.#check?.decode;
+    this.#check = checkOf(checks, this.#checkName);
+    this.marked = this.#check?.marker !== undefined;
     this.#name = name;
     this.#label = label;
     this.#databaseType = databaseType;
@@ -468,6 +500,7 @@ class Keeper implements ColumnReader {
   /** A value as it is kept; undefined where it cannot be read as the column's type. */
   read(value: DriverValue): KeptValue | undefined {
     if (value === null) return null;
+    this.#empty = false;
     if (this.#check) {
       const checked = this.#check.accepts(value, this.#zones.source);
       if (!checked) return;
@@ -476,7 +509,9 @@ class Keeper implements ColumnReader {
         this.#spelling = checked.spelling;
         value = checked.value;
       }
-      if (typeof value === "string" && this.#check.decode) value = this.#check.decode(value);
+      if (typeof value === "string" && this.#check.marker) {
+        value = this.#check.marker.remove(value);
+      }
     }
     const kept = this.#read(value);
     // A non-null key can still be lost in conversion, for instance a
@@ -631,6 +666,7 @@ class Keeper implements ColumnReader {
       finer: this.#finer,
       lossy: this.#lossy,
       ...(this.#spelling !== undefined && !this.#lossy ? { spelling: this.#spelling } : {}),
+      ...(this.#empty ? { empty: true as const } : {}),
       ...(this.#check && this.#checkName && !this.#lossy ? { transferCheck: this.#checkName } : {}),
     };
   }

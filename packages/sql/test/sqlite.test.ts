@@ -136,6 +136,15 @@ forEachEngine(
                     kind: "raw",
                     role: "dimension",
                   },
+                  {
+                    name: "day",
+                    displayName: "day",
+                    reportedName: "day",
+                    baseType: "date",
+                    databaseType: "DATE",
+                    kind: "raw",
+                    role: "dimension",
+                  },
                 ],
               },
             }),
@@ -153,7 +162,7 @@ forEachEngine(
                   type: "native",
                   language: "sql",
                   datasourceId: DATASOURCE,
-                  text: "SELECT 1 AS amount UNION ALL SELECT '0008' UNION ALL SELECT NULL",
+                  text: "SELECT 1 AS amount, '2024-01-05' AS day UNION ALL SELECT '0008', 'soon' UNION ALL SELECT NULL, NULL",
                   tags: [],
                 },
                 values: {},
@@ -191,6 +200,73 @@ forEachEngine(
             expect(rows).toHaveLength(expected.length);
           }
         }
+      });
+
+      it("is passed on as it is beside a day that reads as blank, which is taken as missing", async () => {
+        const day = col("day");
+        const both = [
+          { name: "amount", expr: amount },
+          { name: "day", expr: day },
+        ];
+        const counted = [
+          { name: "amounts", expr: call("count", [amount]) },
+          { name: "days", expr: call("count", [day]) },
+          { name: "different", expr: call("count-distinct", [day]) },
+        ];
+        const own = custom("own");
+        for (const [stages, expected] of [
+          [
+            [{ breakouts: both, aggregations: [{ name: "n", expr: call("count", []) }] }],
+            [
+              [1n, "day", 1n],
+              ["0008", null, 1n],
+              [null, null, 1n],
+            ],
+          ],
+          [
+            [
+              {
+                breakouts: [{ name: "day", expr: day }],
+                aggregations: [{ name: "n", expr: call("count", [amount]) }],
+              },
+            ],
+            [
+              ["day", 1n],
+              [null, 1n],
+            ],
+          ],
+          [[{ aggregations: counted }], [[2n, 1n, 1n]]],
+          [[{ fields: [amount, day] }, { aggregations: counted }], [[2n, 1n, 1n]]],
+          [
+            [
+              {
+                custom: [{ name: "own", expr: day }],
+                aggregations: [{ name: "n", expr: call("count", [own]) }],
+              },
+            ],
+            [[1n]],
+          ],
+          [[{ fields: [amount], filters: [call("is-null", [day])] }], [["0008"], [null]]],
+        ] as [Stage[], unknown[][]][]) {
+          for (const rows of await run(stages)) {
+            // A day is read as the engine keeps it, so any that is there is said to be one.
+            const place = stages[0]?.breakouts?.findIndex(({ name }) => name === "day") ?? -1;
+            const said = rows.map((row) =>
+              row.map((value, i) => (i === place && value !== null ? "day" : value)),
+            );
+            expect(new Set(said)).toEqual(new Set(expected));
+            expect(said).toHaveLength(expected.length);
+          }
+        }
+        // What refuses the one refuses it beside the other, and the day alone is of one kind.
+        const byDay = { breakouts: [{ name: "day", expr: day }] };
+        for (const stages of [
+          [{ ...byDay, aggregations: [{ name: "total", expr: call("sum", [amount]) }] }],
+          [{ ...byDay, aggregations: [{ name: "n", expr: call("count-distinct", [amount]) }] }],
+        ] as Stage[][])
+          await expect(run(stages)).rejects.toMatchObject({ nativeSource: 0, nativeColumn: 0 });
+        await expect(run([{ breakouts: both }], true)).rejects.toMatchObject({ nativeColumn: 0 });
+        for (const rows of await run([byDay], true)) expect(rows).toHaveLength(2);
       });
 
       it("is refused by whatever computes from it, in its own step or a later one", async () => {

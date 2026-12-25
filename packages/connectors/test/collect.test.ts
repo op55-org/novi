@@ -1,4 +1,10 @@
-import { type ColumnData, type ColumnDecoding, valueAt, zonedToEpoch } from "@novi/core";
+import {
+  type ColumnData,
+  type ColumnDecoding,
+  SQLITE_FUNCTIONS,
+  valueAt,
+  zonedToEpoch,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   type CollectedColumn,
@@ -268,6 +274,33 @@ describe("floats and decimals", () => {
       expect(result.nonFinite).toBe(true);
       expect(result.lossy).toBeUndefined();
     }
+  });
+});
+
+describe("SQLite's own test of whether a number reads", () => {
+  // Registered by name, so its type says nothing of what it takes.
+  const read = SQLITE_FUNCTIONS.scalar.novi_read_number as (value: DriverValue) => unknown;
+  const present = (value: DriverValue) => read(value) !== null;
+  const largest = BigInt(Number.MAX_VALUE);
+  // Text keeps a leading no-break space as text in a column of numbers.
+  const kept = ["7", "-7.5", "1e3", String(largest), `\u00a0${largest - 1n}`, "9".repeat(300)];
+  const past = [String(largest + 2n ** 970n), `-${"9".repeat(400)}`, `\u00a0${"9".repeat(309)}`];
+
+  it("holds for what a result shows, and for no other", async () => {
+    for (const value of [...kept, ...past, "1e400", "x", "", "0x10", 7n, 7.5, 1 / 0]) {
+      for (const type of ["float", "decimal"] as const) {
+        const shown = valueAt((await one(type, [value])).data, 0) !== null;
+        expect(present(value), `${type} ${String(value).slice(0, 20)}`).toBe(shown);
+      }
+    }
+  });
+
+  it("takes a whole number with its digits up to the largest double", async () => {
+    expect((await one("integer", kept.slice(3))).data).toEqual(
+      kept.slice(3).map((text) => text.trim()),
+    );
+    expect(kept.map(present)).toEqual(kept.map(() => true));
+    expect(past.map(present)).toEqual(past.map(() => false));
   });
 });
 
