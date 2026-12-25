@@ -192,6 +192,20 @@ describe("the registry", () => {
     await expect(own.load("missing")).rejects.toThrow(/missing/);
   });
 
+  it("takes a visualization that throws as it is loaded for one that failed to, and tries again", async () => {
+    const table = registry.get("table");
+    if (table === undefined) throw new Error("No table");
+    let loads = 0;
+    const load = (): never => {
+      loads += 1;
+      throw new Error("internal");
+    };
+    const own = createVisualizationRegistry([{ ...table, id: "broken", load }]);
+    await expect(own.load("broken")).rejects.toThrow("internal");
+    await expect(own.load("broken")).rejects.toThrow("internal");
+    expect(loads).toBe(2);
+  });
+
   it("are each in one of the picker's built-in groups, with a name and an icon", () => {
     const groups = new Set(VISUALIZATION_GROUPS);
     for (const definition of builtinVisualizations()) {
