@@ -216,7 +216,7 @@ describe("a question's description", () => {
     await readAgain();
     // What was on screen is there still, the field with its keyboard, and a line says why it may
     // be behind.
-    expect(screen.getByText("Novi could not read this question again.")).toBeDefined();
+    await screen.findByText("Novi could not read this question again.");
     expect(screen.getByText("42")).toBeDefined();
     expect(shown()).toBe(text);
     expect(document.activeElement).toBe(text);
@@ -225,7 +225,9 @@ describe("a question's description", () => {
     recover();
     await readAgain();
     await screen.findByDisplayValue("Orders, counted");
-    expect(screen.queryByText("Novi could not read this question again.")).toBeNull();
+    await waitFor(() =>
+      expect(screen.queryByText("Novi could not read this question again.")).toBeNull(),
+    );
     expect(document.activeElement).toBe(text);
     expect(text.value).toBe("Unfinished edit, now finished");
     await user.tab();
@@ -247,6 +249,7 @@ describe("a question's description", () => {
         queryKey: apiKey(questionRoutes.get, { params: { id: ID } }),
       }),
     );
+    await screen.findByText("Novi could not read this question again.");
     recover();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(shown()?.value).toBe("Orders placed, refunds included."));

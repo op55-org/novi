@@ -522,6 +522,7 @@ describe("the collection picker", () => {
       api.wire.failWhile("GET", /^\/api\/v1\/collections\/[^/]+$/, refused),
     ];
     const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findAllByRole("button", { name: "New" });
     const dialog = await newCollection(user, tab);
     const picker = within(dialog).getByRole("button", { name: /Where it goes/ });
     await waitFor(() => expect(picker.textContent).toBe("Novi could not load the collections."));

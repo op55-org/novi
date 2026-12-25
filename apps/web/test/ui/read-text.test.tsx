@@ -40,18 +40,12 @@ describe("text to be read", () => {
     );
   });
 
-  it("breaks anywhere in a choice's name and what is said of it", () => {
+  it("breaks anywhere in a choice's name", () => {
+    // What is said of the choice is inside its name's box and takes the rule from it, which the
+    // tests' DOM does not work out: the `long-text` walkthrough measures it.
     worn = wearStyles("ui/base.css", "ui/floating.css");
-    render(
-      <div className="ui-item">
-        <span className="ui-item__label">
-          {`Choice ${RUN}`}
-          <span className="ui-item__description">{`About ${RUN}`}</span>
-        </span>
-      </div>,
-    );
-    expect(breaks(screen.getByText(`About ${RUN}`))).toBe("anywhere");
-    expect(breaks(screen.getByText(`Choice ${RUN}`))).toBe("anywhere");
+    render(<span className="ui-item__label">{RUN}</span>);
+    expect(breaks(screen.getByText(RUN))).toBe("anywhere");
   });
 
   it("wraps in a dashboard's name", () => {
