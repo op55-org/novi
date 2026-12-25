@@ -256,7 +256,7 @@ describe("filter editors, by type", () => {
     const amount = within(popover).getByRole("spinbutton", { name: "How many" });
     await user.clear(amount);
     await user.type(amount, "6.5{Enter}");
-    expect(within(popover).getByRole("alert").textContent).toBe("Write a whole number.");
+    expect(within(popover).getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
     const buttons = within(popover).getAllByRole("button", { name: "Add filter" });
     await user.click(buttons[buttons.length - 1] as HTMLElement);
     expect(words(view.query())).toBe("Orders");

@@ -609,6 +609,23 @@
 }
 
 @media (pointer: coarse) {
+  .dash-card__actions,
+  .dash-expanded__bar {
+    --control-height: 44px;
+    --control-height-compact: 44px;
+  }
+
+  /* Into the room above and below a card's title, so its drawing keeps its own. */
+  .dash-card__actions {
+    position: relative;
+    z-index: 1;
+    margin-block: calc(var(--space-2) * -1);
+  }
+
+  .dash-expanded__bar .ui-segmented__option {
+    min-height: 44px;
+  }
+
   .dash-tabs__tab > button[role="tab"],
   .dash-card__link a,
   .dash-card__text a {

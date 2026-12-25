@@ -1,23 +1,40 @@
-import { builtinVisualizations, createVisualizationRegistry } from "@novi/viz";
+import {
+  builtinVisualizations,
+  createVisualizationRegistry,
+  type VisualizationRegistry,
+} from "@novi/viz";
 import { render } from "@testing-library/react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { afterEach, beforeEach, vi } from "vitest";
-import { VisualizationRegistryProvider } from "../../src/features/visualization/index.ts";
+import {
+  SignedInProvider,
+  VisualizationRegistryProvider,
+} from "../../src/features/visualization/index.ts";
 import { TooltipProvider } from "../../src/ui/index.ts";
 
 /** One registry for the visualization tests, as the app makes at its root. */
 export const registry = createVisualizationRegistry(builtinVisualizations());
 
-/**
- * Renders under the registry's provider and the tooltips', as the app does;
- * `rerender` renders under them too.
- */
-export function renderWithRegistry(element: ReactElement) {
-  const provided = (inner: ReactElement) => (
-    <VisualizationRegistryProvider registry={registry}>
-      <TooltipProvider>{inner}</TooltipProvider>
-    </VisualizationRegistryProvider>
+/** What the app's root gives every page of someone signed in: that they are, the visualizations, and tooltips. */
+export function AppRoot({
+  visualizations = registry,
+  children,
+}: {
+  visualizations?: VisualizationRegistry;
+  children: ReactNode;
+}) {
+  return (
+    <SignedInProvider signedIn>
+      <VisualizationRegistryProvider registry={visualizations}>
+        <TooltipProvider>{children}</TooltipProvider>
+      </VisualizationRegistryProvider>
+    </SignedInProvider>
   );
+}
+
+/** Renders under the app's root; `rerender` renders under it too. */
+export function renderWithRegistry(element: ReactElement) {
+  const provided = (inner: ReactElement) => <AppRoot>{inner}</AppRoot>;
   const view = render(provided(element));
   return { ...view, rerender: (next: ReactElement) => view.rerender(provided(next)) };
 }

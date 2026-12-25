@@ -1,5 +1,5 @@
 import type { Json } from "@novi/core";
-import type { StoredSettings } from "@novi/viz";
+import { ownValue, type StoredSettings } from "@novi/viz";
 
 /**
  * Editing stored settings, which stay sparse: a setting is stored only
@@ -20,7 +20,7 @@ export function storedAt(settings: StoredSettings, path: SettingPath): Json | un
   let value: Json | undefined = settings as JsonObject;
   for (const key of path) {
     if (!isObject(value)) return undefined;
-    value = value[key];
+    value = ownValue(value, key);
   }
   return value;
 }
@@ -35,7 +35,7 @@ export function setAt(settings: StoredSettings, path: SettingPath, value: Json):
   const [key, ...rest] = path;
   if (key === undefined) return settings;
   if (rest.length === 0) return { ...settings, [key]: value };
-  const inner = settings[key];
+  const inner = storedAt(settings, [key]);
   return { ...settings, [key]: setAt(isObject(inner) ? inner : {}, rest, value) as JsonObject };
 }
 
@@ -45,7 +45,7 @@ export function setAt(settings: StoredSettings, path: SettingPath, value: Json):
  */
 export function removeAt(settings: StoredSettings, path: SettingPath): StoredSettings {
   const [key, ...rest] = path;
-  if (key === undefined || !(key in settings)) return settings;
+  if (key === undefined || !Object.hasOwn(settings, key)) return settings;
   const copy: Record<string, Json> = { ...settings };
   if (rest.length === 0) {
     delete copy[key];

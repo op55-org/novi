@@ -62,6 +62,24 @@ describe("stored settings stay sparse", () => {
   });
 });
 
+describe("settings of a series or a column with a name every object answers to", () => {
+  it.each(["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"])(
+    "%s has only what was stored for it",
+    (name) => {
+      const path = ["seriesSettings", name, "color"];
+      expect(storedAt({ seriesSettings: {} }, ["seriesSettings", name])).toBeUndefined();
+      expect(isChanged(stored, ["seriesSettings", name])).toBe(false);
+      expect(removeAt(stored, ["seriesSettings", name])).toBe(stored);
+      expect(removeAt(stored, path)).toBe(stored);
+      const next = setAt(stored, path, "#3060d0");
+      expect(storedAt(next, path)).toBe("#3060d0");
+      expect(Object.keys(next.seriesSettings as object)).toEqual(["Books", "Toys", name]);
+      expect(JSON.parse(JSON.stringify(next))).toEqual(next);
+      expect(removeAt(next, path)).toEqual(stored);
+    },
+  );
+});
+
 describe("a visualization as it is stored", () => {
   it("keeps the version of its settings, and leaves out 1", () => {
     expect(storedVisualization("bar", { sort: "desc" }, undefined)).toEqual({

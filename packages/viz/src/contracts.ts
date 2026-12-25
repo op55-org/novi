@@ -158,7 +158,7 @@ export interface SettingIssue {
    * the results” is shown."
    */
   message: string;
-  /** Values of the message's placeholders, other than `{column}`. */
+  /** Values of the message's placeholders; `{column}` is `column`'s name where it is not among them. */
   values?: MessageValues | undefined;
   /**
    * Where `unfit` because a picker apart from this one holds the column
@@ -217,6 +217,7 @@ export interface BuildInput<S> {
  * | `cut-off` | Are drawn past an end a person set for the value axis, and cut off there. |
  * | `shared` | Share a pivot's cell with another row, where their measure does not add up: the cell says it holds several values, and theirs are not shown. |
  * | `gathered` | Are drawn as one part with others: a pie's smaller slices, as "Other". |
+ * | `goal-outside` | Are drawn without the goal set for them, which their axis cannot show. |
  */
 export type DrawingIssueReason =
   | "missing"
@@ -238,7 +239,8 @@ export type DrawingIssueReason =
   | "not-finite"
   | "size-key"
   | "unnamed"
-  | "unbalanced";
+  | "unbalanced"
+  | "goal-outside";
 
 /**
  * Rows of the result a drawing does not show as they are, and why: the
@@ -340,6 +342,12 @@ export interface ChartDrawing {
    */
   annotations?: readonly string[] | undefined;
   /**
+   * The lines among them that say something of the whole chart (a goal),
+   * in words: for its description, the keyboard's reading, a picture, and a
+   * report, which say what is drawn and nothing else.
+   */
+  lines?: readonly DrawnLine[] | undefined;
+  /**
    * The time column along the x axis, where brushing across the plot
    * selects a range of it (read with a `BrushClick`); absent where a brush
    * would mean nothing.
@@ -348,6 +356,18 @@ export interface ChartDrawing {
   truncated: boolean;
   /** Rows not drawn as they are, and why. */
   issues?: DrawingIssue[] | undefined;
+}
+
+/** A line drawn across a chart, and what is said of it. */
+export interface DrawnLine {
+  /** Its mark's `id`, one of the drawing's `annotations`. */
+  id: string;
+  /** What is written on it, empty for nothing. */
+  label: string;
+  /** What it is, whole: "Goal for Conversion: 15.0%". */
+  words: string;
+  /** Whether its mark says as much in the chart's own description; the drawing's says the words where not. */
+  described: boolean;
 }
 
 /** A table of the result's rows: what the web app makes a Herceg grid model of (see `gridModelOptions`). */

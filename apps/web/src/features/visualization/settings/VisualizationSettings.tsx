@@ -18,7 +18,7 @@ import {
 } from "@novi/viz";
 import { ChevronRight } from "lucide-react";
 import { Collapsible } from "radix-ui";
-import { type ReactNode, useContext, useEffect, useId, useMemo, useState } from "react";
+import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
@@ -82,6 +82,9 @@ export function VisualizationSettings({
   const drawn = result === undefined ? null : drawnType(registry, type, result);
   const implementation = useImplementation(registry, drawn);
   const module = useDrawingModule();
+
+  const latestOnChange = useRef(onChange);
+  latestOnChange.current = onChange;
 
   const ready = implementation.status === "ready" ? implementation.value : null;
   // The settings as the visualization reads them: brought up from an older version; none from a newer.
@@ -182,6 +185,8 @@ export function VisualizationSettings({
         ),
         storedVersionOf(ready),
       ),
+    // As the page stored them, not brought up to this version.
+    hold: () => () => latestOnChange.current(stored, version),
   };
   return (
     <div className={["viz-panel", className].filter(Boolean).join(" ")}>

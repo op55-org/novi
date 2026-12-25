@@ -29,7 +29,6 @@ import {
   Button,
   cx,
   EmptyState,
-  ErrorState,
   LinkButton,
   Popover,
   PopoverContent,
@@ -46,6 +45,7 @@ import type {
   VisualizationRun,
 } from "./contracts.ts";
 import type { DrawOutcome } from "./drawing/index.tsx";
+import { Failure } from "./Failure.tsx";
 import { VisualizationIcon } from "./icons.tsx";
 import { keptView, orderKey, pivotViewShape } from "./keptView.ts";
 import { type Loaded, useDrawingModule, useImplementation } from "./loading.ts";
@@ -54,8 +54,6 @@ import { VisualizationSkeleton } from "./Skeleton.tsx";
 import { drawnType as drawnTypeOf, visualizationState } from "./state.ts";
 
 export interface VisualizationProps {
-  /** Keep technical errors out of public pages, including closed disclosures. */
-  visitor?: boolean;
   /** The state of the query's run, as the page knows it. The visualization never fetches. */
   run: VisualizationRun;
   /** The stored visualization: a registered id, or "auto" to choose from the result. */
@@ -149,7 +147,6 @@ export interface VisualizationProps {
  * does not draw again.
  */
 export const Visualization = memo(function Visualization({
-  visitor,
   run,
   type,
   settings,
@@ -460,15 +457,14 @@ export const Visualization = memo(function Visualization({
       break;
     case "error":
       content = (
-        <div className="viz-state">
-          <ErrorState
-            size={errorSize}
-            align={small ? "center" : undefined}
-            title={small ? t("Could not run") : t("This question could not run")}
-            error={state.error}
-            onRetry={onRetry}
-          />
-        </div>
+        <Failure
+          size={errorSize}
+          title={small ? t("Could not run") : t("This question could not run")}
+          advice={t("Try refreshing the page.")}
+          error={state.error}
+          ownMessage
+          onRetry={onRetry}
+        />
       );
       break;
     case "empty":
@@ -503,17 +499,13 @@ export const Visualization = memo(function Visualization({
             : null;
       if (failed !== null) {
         content = (
-          <div className="viz-state">
-            <ErrorState
-              size={errorSize}
-              align={small ? "center" : undefined}
-              title={small ? t("Could not load") : t("Novi could not load this visualization")}
-              description={t("Try loading the chart again.")}
-              hideDetails={visitor}
-              error={visitor ? undefined : failed.error}
-              onRetry={failed.retry}
-            />
-          </div>
+          <Failure
+            size={errorSize}
+            title={small ? t("Could not load") : t("Novi could not load this visualization")}
+            advice={t("Try loading the chart again.")}
+            error={failed.error}
+            onRetry={failed.retry}
+          />
         );
       } else if (newer) {
         content = (
@@ -559,16 +551,12 @@ export const Visualization = memo(function Visualization({
         );
       } else if (outcome.status === "failed") {
         content = (
-          <div className="viz-state">
-            <ErrorState
-              size={errorSize}
-              align={small ? "center" : undefined}
-              title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
-              description={t("Try refreshing the page.")}
-              hideDetails={visitor}
-              error={visitor ? undefined : outcome.error}
-            />
-          </div>
+          <Failure
+            size={errorSize}
+            title={small ? t("Could not draw") : t("Novi could not draw this visualization")}
+            advice={t("Try refreshing the page.")}
+            error={outcome.error}
+          />
         );
       } else if (module.status === "ready") {
         const { DrawingView } = module.value;

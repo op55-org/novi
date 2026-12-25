@@ -38,7 +38,7 @@ describe("a port that is not one", () => {
     await user.clear(port);
     await user.type(port, "54x");
     await user.click(screen.getByRole("button", { name: "Test connection" }));
-    expect(screen.getByText("Write a whole number.")).toBeTruthy();
+    expect(screen.getByText("Type the number with digits only, like 1000.")).toBeTruthy();
     await user.type(screen.getByRole("textbox", { name: "Name" }), "!");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(document.activeElement).toBe(port);

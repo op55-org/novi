@@ -54,6 +54,7 @@
   expect=role=button[name="Show all"]
   expect=css=.viz-chart
   wait=600
+  targets=44::.question-result__bar
   shot=05-folded
   click=role=button[name="Show all"]
   expect=role=button[name="Show less"]

@@ -95,7 +95,11 @@ describe("settings", () => {
     });
   });
 
-  it.each(["1.5", "25k"])("does not save %s rows as part of them", async (typed) => {
+  it.each([
+    ["1.5", "Type a whole number, like 1000."],
+    ["25k", "Type the number with digits only, like 1000."],
+    ["1 2", "Type the number with digits only, like 1000."],
+  ])("does not save %s rows as part of them", async (typed, why) => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();
     openApp("/admin/settings", api);
@@ -103,7 +107,7 @@ describe("settings", () => {
     await user.clear(count);
     await user.type(count, `${typed}{Enter}`);
     const rows = screen.getByRole("group", { name: "Rows of a large table" });
-    expect(within(rows).getByRole("alert").textContent).toBe("Write a whole number.");
+    expect(within(rows).getByRole("alert").textContent).toBe(why);
     // Another change does not carry it along.
     await user.type(screen.getByRole("textbox", { name: "Site name" }), "!");
     await user.click(screen.getByRole("button", { name: "Save changes" }));
@@ -145,7 +149,7 @@ describe("settings", () => {
     const amount = within(period).getByRole("spinbutton", { name: "How many" });
     await user.clear(amount);
     await user.type(amount, "3.5{Enter}");
-    expect(within(period).getByRole("alert").textContent).toBe("Write a whole number.");
+    expect(within(period).getByRole("alert").textContent).toBe("Type a whole number, like 1000.");
     await user.clear(amount);
     await user.type(amount, "101");
     await user.click(within(period).getByRole("combobox", { name: "Unit" }));
