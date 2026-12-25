@@ -31,7 +31,7 @@ import { guardSignedIn, guardSignedOut } from "./guard.ts";
 import type { KeptWork } from "./keep.ts";
 import { NotFoundPage } from "./NotFound.tsx";
 import { RootError, RouteError } from "./RouteError.tsx";
-import { readAhead, stopReadingAhead } from "./readAhead.ts";
+import { askOnEntering, readAhead, stopReadingAhead } from "./readAhead.ts";
 import { parseExactJson } from "./search.ts";
 import type { Session } from "./session.ts";
 import { AdminLayout } from "./shell/AdminLayout.tsx";
@@ -189,13 +189,8 @@ const questionRoute = createRoute({
     q: draftSearch(search.q),
     "~values": parameterValuesSchema.safeParse(search["~values"]).data,
   }),
-  // Asked for even where the page holds it from a dashboard just left: reading a question alone is
-  // what records it as opened. What is held shows meanwhile.
   loader: ({ params, ...opening }) =>
-    readAhead(opening, {
-      ...apiQuery(questionRoutes.get, { params: { id: params.id } }),
-      staleTime: 0,
-    }),
+    askOnEntering(opening, apiQuery(questionRoutes.get, { params: { id: params.id } })),
   component: lazyRouteComponent(
     () => import("../features/questions/index.tsx"),
     "SavedQuestionPage",

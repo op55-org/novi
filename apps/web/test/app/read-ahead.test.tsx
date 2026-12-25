@@ -1,8 +1,8 @@
-import { questionRoutes, ROOT_COLLECTION_ID } from "@novi/core";
+import { questionRoutes, ROOT_COLLECTION_ID, searchRoutes } from "@novi/core";
 import { act, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { apiQuery } from "../../src/api/index.ts";
+import { apiKey, call, questionQuery } from "../../src/api/index.ts";
 import { FakeBrowserNovi } from "./fake.ts";
 import { openTab } from "./harness.tsx";
 
@@ -37,6 +37,7 @@ vi.mock("../../src/features/questions/index.tsx", async (importOriginal) => {
 
 const DASHBOARD = /^\/api\/v1\/dashboards\/[^/]+$/;
 const QUESTION = /^\/api\/v1\/questions\/[^/]+$/;
+const READ_TOGETHER = /^\/api\/v1\/questions\/read$/;
 
 beforeEach(() => {
   sessionStorage.clear();
@@ -80,20 +81,85 @@ describe("a page whose code is on its way", () => {
   });
 });
 
-describe("a question the app holds already", () => {
-  it("is asked for once more when it is opened, which is what records that it was", async () => {
+describe("a question the app holds, or is reading, for another page", () => {
+  /** The app at a collection, with what a dashboard's page does to have the questions of its cards. */
+  async function beside() {
+    code.questions.arrive();
     const { api, question } = office();
     const tab = openTab(api, `/collection/${ROOT_COLLECTION_ID}`);
     await tab.page().findByRole("link", { name: "Orders by week" });
-    // As a dashboard's page leaves the questions of its cards: read a moment ago.
+    const client = tab.app.queryClient();
+    return {
+      api,
+      tab,
+      question,
+      entry: () => client.getQueryState(apiKey(questionRoutes.get, { params: { id: question } })),
+      readForCard: () => client.fetchQuery(questionQuery(client, question)),
+      open: (id = question) =>
+        act(() => void tab.app.router().navigate({ to: "/question/$id", params: { id } })),
+      recent: async () => (await call(searchRoutes.recents)).items.map((item) => item.name),
+    };
+  }
+
+  it("shows nothing of it until its own request is answered, which records it as opened", async () => {
+    const { api, tab, entry, readForCard, open, recent } = await beside();
+    await act(readForCard);
+    expect(entry()?.status).toBe("success");
+    expect(await recent()).not.toContain("Orders by week");
+
+    const own = api.wire.hold("GET", QUESTION);
+    open();
+    await waitFor(() => expect(own.count()).toBe(1));
+    expect(entry()?.data).toBeUndefined();
+    await waitFor(() => expect(tab.path()).toMatch(/^\/question\//));
+    expect(tab.page().queryByRole("heading", { name: "Orders by week" })).toBeNull();
+
+    own.end();
+    await tab.page().findByRole("heading", { name: "Orders by week" });
+    expect(api.callsTo("GET", QUESTION)).toHaveLength(1);
+    expect(await recent()).toContain("Orders by week");
+  });
+
+  it("is not opened by an answer from before the person lost it", async () => {
+    const { api, tab, entry, readForCard, open } = await beside();
+    const ana = api.signedIn ?? "";
+    const card = api.wire.hold("POST", READ_TOGETHER);
+    const reading = readForCard().catch((error: unknown) => error);
+    await waitFor(() => expect(card.count()).toBe(1));
+    api.grant(ana, ROOT_COLLECTION_ID, "none");
+
+    open();
+    await tab.page().findByRole("heading", { name: "This question is not available" });
+    card.end();
+
+    // Whoever waited for the card's read has the answer to the page's.
+    expect(await reading).toMatchObject({ code: "not-found" });
+    expect(entry()?.data).toBeUndefined();
+    expect(tab.page().queryByRole("heading", { name: "Orders by week" })).toBeNull();
+  });
+
+  it("is asked for when it is opened from another question, and not when its address changes", async () => {
+    const { api, tab, question, readForCard, open } = await beside();
+    const other = api.addThing("question", "Refunds by week", ROOT_COLLECTION_ID);
+    open(other);
+    await tab.page().findByRole("heading", { name: "Refunds by week" });
+    await act(readForCard);
+    const asked = (id: string) => api.callsTo("GET", new RegExp(`/questions/${id}$`)).length;
+    expect(asked(question)).toBe(0);
+
+    open();
+    await tab.page().findByRole("heading", { name: "Orders by week" });
+    expect(asked(question)).toBe(1);
+
     await act(() =>
-      tab.app.queryClient().fetchQuery(apiQuery(questionRoutes.get, { params: { id: question } })),
+      tab.app.router().navigate({
+        to: "/question/$id",
+        params: { id: question },
+        search: { "~values": { region: "EMEA" } },
+      }),
     );
-    const before = api.callsTo("GET", QUESTION).length;
-
-    act(() => void tab.app.router().navigate({ to: "/question/$id", params: { id: question } }));
-
-    await waitFor(() => expect(api.callsTo("GET", QUESTION)).toHaveLength(before + 1));
+    await act(() => tab.app.router().invalidate());
+    expect(asked(question)).toBe(1);
   });
 });
 

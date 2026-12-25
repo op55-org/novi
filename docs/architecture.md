@@ -6702,8 +6702,11 @@ Every response carries one (`apps/server/src/http/security.ts`).
   (`app/readAhead.ts`), under the entry the page reads, so the two trips
   to the server are one wait. A link that is only pointed at loads the
   code and reads nothing, since opening is recorded; a page left before
-  its code came stops the read. A question held from a dashboard just
-  left shows at once and is asked for all the same, for the same reason.
+  its code came stops the read. A question is asked for by itself each
+  time it is opened, since dashboards and other questions read questions
+  beside their own: what the app holds of it, or is still reading, is
+  dropped, and its page shows the answer to its own request alone, which
+  decides that the person may see it and records it as opened.
 - Server state is cached by TanStack Query. An unsaved question, and
   unsaved changes to a saved one, are the person's own: each draft (the
   query, its visualization, and the revision of the saved question it was

@@ -898,10 +898,19 @@ export class FakeBrowserNovi {
       return this.onCollection(who, method, collection[1], collection[2], body, query);
     const read = /^\/api\/v1\/(questions|dashboards)\/([^/]+)$/.exec(path);
     if (read?.[2] && method === "GET") {
-      const row = this.things.get(read[2]);
-      if (!row || read[1] !== `${row.type}s` || this.level(who, row.collectionId) === "none")
-        return refuse(404, "not-found", "There is no such item.");
-      return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+      const answer = this.readThing(who, read[1] ?? "", read[2]);
+      if (answer.status === 200) this.opened(who, read[2]);
+      return answer;
+    }
+    // As the server: each decided and answered as reading it alone is, and none of them opened.
+    if (route === "POST /api/v1/questions/read") {
+      const questions = (body.ids as string[]).map((id) => {
+        const answer = this.readThing(who, "questions", id);
+        return answer.status === 200
+          ? { question: answer.body }
+          : { id, ...(answer.body as Record<string, unknown>) };
+      });
+      return ok({ questions });
     }
     const thing = /^\/api\/v1\/(questions|dashboards)\/([^/]+)\/([a-z]+)$/.exec(path);
     if (thing?.[2]) return this.onThing(who, thing[2], thing[3], body);
@@ -970,7 +979,7 @@ export class FakeBrowserNovi {
     if (method === "GET") {
       if (level === "none") return this.refusal(level, "collection");
       if (action === undefined) {
-        this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
+        this.opened(who, id);
         return ok(this.describe(who, id));
       }
       if (action === "children") {
@@ -1119,6 +1128,18 @@ export class FakeBrowserNovi {
         : null,
       questions: [],
     });
+  }
+
+  private readThing(who: string, kind: string, id: string): Answer {
+    const row = this.things.get(id);
+    if (!row || kind !== `${row.type}s` || this.level(who, row.collectionId) === "none")
+      return refuse(404, "not-found", "There is no such item.");
+    return ok(row.type === "dashboard" ? this.dashboard(who, row) : this.question(who, row));
+  }
+
+  /** Puts what someone opened first among their recent items. */
+  private opened(who: string, id: string): void {
+    this.recents.set(who, [id, ...(this.recents.get(who) ?? []).filter((each) => each !== id)]);
   }
 
   private onThing(
