@@ -36,12 +36,12 @@ describe("the metadata fakes", () => {
   describe("searching the tables of every source", () => {
     const ANA = "01a24000-0000-7000-8000-000000000001";
     const BEN = "01a24000-0000-7000-8000-000000000002";
-    /** Tables by display name and the last figure of their ids. */
+    /** Tables by display name and the last figure of their ids; their own names go the other way. */
     const named = (...names: [displayName: string, id: number][]) =>
       names.map(([displayName, id]) => ({
         ...orders,
         id: `0193a000-0000-7000-9000-00000000000${id}`,
-        name: `t${id}`,
+        name: `t${9 - id}`,
         displayName,
       }));
     const search = (

@@ -149,8 +149,8 @@ describe("how long results are kept, and queries at once", () => {
     api.seed(source);
     openApp(`/admin/datasources/${source.id}`, api);
     await advanced(user);
-    expect(screen.getAllByRole("textbox", { name: "Queries at once" })).toHaveLength(1);
-    expect(screen.getByRole("textbox", { name: "Connections at most" })).toBeTruthy();
+    expect(screen.getAllByLabelText("Queries at once")).toHaveLength(1);
+    expect(screen.getAllByLabelText("Connections at most")).toHaveLength(1);
   });
 
   it("meets someone else's change as a conflict, and keeps both when asked", async () => {
