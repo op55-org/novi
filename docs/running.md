@@ -2088,7 +2088,7 @@ is starting.`), whatever `NOVI_LOG_LEVEL` is, and **Admin → Settings**
 shows it to administrators.
 
 **Check links after upgrading.** The stored links and questions stay as
-saved. Novi checks each link when it is read. In **Administration → Data
+saved. Novi checks each link when it is read. In **Admin → Data
 model**, open each source, clear the search and schema filter, and go
 through the whole table list, including further pages. Open each table
 marked **Links to fix** and expand every field marked **Check link**.
@@ -2140,7 +2140,7 @@ no server runs so that they agree:
 
 | | Holds | Embedded | PostgreSQL |
 | --- | --- | --- | --- |
-| The database | People, groups, questions, dashboards, permissions, settings, and passwords encrypted with the secret key | In the data directory | The `db` service, or your own |
+| The database | People with their password hashes, groups, questions, dashboards, permissions, public links, subscriptions, and settings; everyone's sessions, tokens for agents, and links to set a password; the passwords and tokens of data sources, sign-in providers, and the email relay, encrypted with the secret key | In the data directory | The `db` service, or your own |
 | The files | [Uploaded files](#uploaded-files) and the tables made of them, the copies of synced sources, and SQLite and DuckDB files put in the `files` folder | In the data directory | The `files` volume |
 | The secret key | What opens those passwords | `secret.key` in the data directory | `NOVI_SECRET_KEY` in `deploy/.env` |
 
@@ -2148,14 +2148,17 @@ no server runs so that they agree:
   without its key no password.
 - Folders of your own are separate: `NOVI_SYNC_DIR`, when it is outside the
   data directory (keep all of it, with its `.novi-installation.json` and its
-  `uploads` folder), and those in `NOVI_FILE_ROOTS`.
+  `uploads` folder), and those in `NOVI_FILE_ROOTS`. Give a container's
+  `NOVI_SYNC_DIR` a volume or a folder of the host mounted at that path:
+  what a container writes anywhere else is gone when it is replaced.
 - An embedded installation started with `NOVI_SECRET_KEY` set has no
   `secret.key`: the key is only in that setting. Keep it with your other
   settings.
-- Keep a backup as carefully as the passwords in it. In embedded mode the
-  database and the key that opens it are in one file: encrypt it, or keep
-  it where only you can read it. In PostgreSQL mode, keep `deploy/.env`
-  apart from the rest.
+- Keep both archives, the database's and the files', as carefully as the
+  data itself: the first has what lets people in, the second the uploads
+  and copies in the clear. Encrypt them, or keep them where only you can
+  read them. In embedded mode one archive has both and the key too. In
+  PostgreSQL mode, keep `deploy/.env` apart from the rest.
 - Restore with the version that made the backup, or a later one.
 
 ### Backing up one server
@@ -2173,8 +2176,9 @@ From a checkout, stop Novi and keep the whole of `apps/server/.novi`.
 
 ### Restoring one server
 
-On the machine it was made on or another, into an empty volume. The first
-two lines remove what is there:
+On the machine it was made on or another, into an empty volume. Keep people
+out until you have gone through [what came back](#after-restoring). The
+first two lines remove what is there:
 
 ```sh
 docker rm -f novi
@@ -2203,9 +2207,11 @@ its own tools (`pg_dump` of its version or a later one) or snapshots.
 
 ### Restoring with PostgreSQL
 
-Put `deploy/.env` back first: the servers need the same
-`NOVI_SECRET_KEY`. The database is made anew, so nothing of what was in it
-is left:
+Keep people out until you have gone through
+[what came back](#after-restoring): stop the proxy in front of Novi, and
+leave `NOVI_PUBLISH` at this machine only. Put `deploy/.env` back first:
+the servers need the same `NOVI_SECRET_KEY`. The database is made anew, so
+nothing of what was in it is left:
 
 ```sh
 docker compose -f deploy/compose.yaml stop novi
@@ -2229,9 +2235,25 @@ Acme*).
 | Restored without | What happens |
 | --- | --- |
 | `secret.key`, in embedded mode | The server does not start, and says so. Put the file back, or set `NOVI_SECRET_KEY` to the key. If the key is lost, set it to a new one (`openssl rand -base64 32`): what is lost then is in the next line. |
-| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts, and people sign in with their passwords; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions and signing in through a provider too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters the secret again. Its form says which cannot be read. |
+| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts, and people sign in with their passwords; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions and signing in through a provider too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters the secret again. The form of a data source or a sign-in provider says which cannot be read. |
 | The files | Questions on uploaded tables and synced sources are refused, saying that the copy is not there. **Start the copy over** makes a synced source's again. Nothing makes an uploaded file's again, and new ones are refused while the installation looks for the old. |
 | The same folder | A data source on a file keeps the file's whole path, the sample's too. Restore to the same folder (`/data` in the image), or give each its new path under **Admin → Data sources**. |
+
+**Before people come back.** A restored installation is as it was when the
+backup was made, so what was ended or taken away since is back. Go
+through it while only you can reach the server:
+
+| Is back | What to do |
+| --- | --- |
+| Reports whose time was in the last 6 hours: a server that starts sends them, though the lost one did. Later ones go at their times. | Before its first start, set `NOVI_ALLOWED_HOSTS` to the hosts Novi needs without the relay's. Pause or stop reports under **Admin → Subscriptions**, then set it back. |
+| Tokens for agents, revoked ones too | Turn **Agents may connect** off under **Admin → Agents**: no token works until it is on again. Revoke those that should be gone in its list. |
+| Public links, stopped ones too | Turn sharing off under **Admin → Public links**, and choose **Stop sharing** for those that should be gone. |
+| Accounts as they were: people deactivated since, administrators, old passwords | Under **Admin → People**, deactivate them again. Give someone whose password had to change a reset link. |
+| Sessions, for as long as they last | **Sign out everywhere** on the page of each person who may have one. Turning a sign-in provider off ends every session begun through it. |
+| Links to set a password that have not run out: a reset's for 24 hours | They stop working when the person is deactivated or is given another. |
+| Groups, permissions, and row policies | Compare them with what you know was changed. **Admin → Activity** ends at the backup. |
+
+Novi has no one action that ends every session at once.
 
 **Single sign-on alone, and the key lost.** Where everyone must sign in
 through a provider and its secret is lost, no one can. Run
@@ -2256,11 +2278,14 @@ Before an upgrade, or for one that agrees:
    aws ecs wait services-stable --cluster <Cluster> --services <Service>
    ```
 
-2. Take a snapshot of the database:
+2. Take a snapshot of the database, under a name of its own: one the
+   account has already is refused. `$stack` is the name you gave the
+   installation.
 
    ```sh
-   aws rds create-db-snapshot --db-instance-identifier <Database> --db-snapshot-identifier novi-before-upgrade
-   aws rds wait db-snapshot-available --db-snapshot-identifier novi-before-upgrade
+   snapshot="$stack-$(date -u +%Y%m%d-%H%M%S)"
+   aws rds create-db-snapshot --db-instance-identifier <Database> --db-snapshot-identifier "$snapshot"
+   aws rds wait db-snapshot-available --db-snapshot-identifier "$snapshot"
    ```
 
 3. In the AWS Backup console, choose **Create on-demand backup** for the
@@ -2268,10 +2293,12 @@ Before an upgrade, or for one that agrees:
 4. Update the stack to the new version, or start the servers again, with
    `--desired-count 2` in the first command.
 
-A snapshot of RDS is restored as a new instance, and AWS Backup restores
-files into a folder of their own (`aws-backup-restore_…`) on the file
-system. Moving the stack onto them is by hand and has not been tried:
-practice it before you need it.
+Restore while people cannot reach the site: allow only your own address
+in the load balancer's security group until you have gone through [what
+came back](#after-restoring). A snapshot of RDS is restored as a new
+instance, and AWS Backup restores files into a folder of their own
+(`aws-backup-restore_…`) on the file system. Moving the stack onto them
+is by hand and has not been tried: practice it before you need it.
 
 ## Locked out
 
@@ -2298,6 +2325,15 @@ docker compose -f deploy/compose.yaml exec novi node apps/server/src/main.ts rec
 docker stop -t 30 novi
 docker run --rm -v novi:/data novi recovery-link you@example.com
 docker start novi
+```
+
+On AWS, the stack's [migration task](#a-new-version-on-aws) runs it: add
+this to `aws ecs run-task`. The link is in the log group, in the stream
+that begins with `migrate`, where it works for an hour for anyone who can
+read the log:
+
+```sh
+--overrides '{"containerOverrides":[{"name":"migrate","command":["recovery-link","you@example.com"]}]}'
 ```
 
 ## When Novi does not start
@@ -2357,8 +2393,9 @@ behind an Application Load Balancer, RDS for PostgreSQL as the application
 database, EFS for the files its servers share, and secrets in Secrets
 Manager.
 
-It has not been created on an account yet: its shape is checked by a test,
-and what it makes is written from AWS's documentation. Follow
+It has not been created on an account yet, and no command of this section
+has been run against one. A test reads its shape, the statements of its
+policies included; that AWS refuses what they refuse is not tried. Follow
 [Proving the shared files](#proving-the-shared-files) before you rely on
 it.
 
@@ -2376,8 +2413,14 @@ private ones in different zones, for the servers and the database. Given
 more private subnets, the servers run in the first two, where they reach
 the shared files.
 
+- The public subnets are to be in the same two zones as those two private
+  ones: the load balancer sends no request to a server in a zone it is not
+  enabled in.
+
 - The VPC needs DNS resolution and DNS hostnames on: a server finds the
-  shared files by name.
+  shared files by name. A new file system's name can take a minute or two
+  to be found, so create the stack with no server, as below, and start
+  them after.
 - The private subnets need a way out to pull the image and read secrets: a
   NAT gateway, or VPC endpoints for ECR (`ecr.api` and `ecr.dkr`), S3 (a
   gateway endpoint; image layers come from it, and the
@@ -2386,11 +2429,15 @@ the shared files.
 - Keep other machines out of the public subnets. Novi believes the
   forwarding header of anything in them (`TrustedProxies`).
 
-1. Make the secret key and keep its ARN. With a KMS key of your own, pass
-   that key's ARN to the stack as `SecretKeyKmsKeyArn`.
+1. Choose a name for this installation, one of its own in the account and
+   Region: its stack, its secret, and its snapshots are named by it, as
+   `$stack` in the commands here. Make the secret key and keep its ARN.
+   With a KMS key of your own, pass that key's ARN to the stack as
+   `SecretKeyKmsKeyArn`.
 
    ```sh
-   aws secretsmanager create-secret --name novi/secret-key \
+   stack=novi
+   aws secretsmanager create-secret --name "$stack/secret-key" \
      --secret-string "$(openssl rand -base64 32)"
    ```
 
@@ -2405,21 +2452,31 @@ the shared files.
    docker push <registry>/novi:<version>
    ```
 
-3. Create the stack. `TrustedProxies` is the public subnets' CIDR blocks.
+3. Create the stack, with no server yet. `TrustedProxies` is the public
+   subnets' CIDR blocks.
 
    ```sh
-   aws cloudformation deploy --stack-name novi \
+   aws cloudformation deploy --stack-name "$stack" \
      --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
-     --parameter-overrides \
+     --parameter-overrides DesiredCount=0 \
        VpcId=vpc-... PublicSubnets=subnet-a,subnet-b PrivateSubnets=subnet-c,subnet-d \
        TrustedProxies=10.0.0.0/24,10.0.1.0/24 SiteHost=bi.example.com \
        CertificateArn=arn:aws:acm:... Image=<registry>/novi:<version> \
        SecretKeyArn=arn:aws:secretsmanager:...
    ```
 
-4. Point the site's DNS name at the stack's `LoadBalancerDnsName` output.
-5. Find the setup link in the stack's log group and open it.
-6. Let Novi into the databases it should read: allow the stack's
+4. Two minutes later, start the servers:
+
+   ```sh
+   aws cloudformation deploy --stack-name "$stack" \
+     --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
+     --parameter-overrides DesiredCount=2
+   ```
+
+5. Point the site's DNS name at the stack's `LoadBalancerDnsName` output.
+6. Find the setup link in the stack's log group and open it.
+7. [Set an alarm](#things-to-know) on what the shared files hold.
+8. Let Novi into the databases it should read: allow the stack's
    `ServiceSecurityGroup` in their security groups.
 
 `ServerSize` chooses each server's CPU and memory (`medium`, 1 vCPU with
@@ -2448,7 +2505,7 @@ the allowed hosts (`AllowedHosts`), and the log level (`LogLevel`). Any
 
    ```sh
    aws s3 cp novi.env s3://acme-config/novi.env
-   aws cloudformation deploy --stack-name novi \
+   aws cloudformation deploy --stack-name "$stack" \
      --template-file deploy/aws/novi.yaml --capabilities CAPABILITY_IAM \
      --parameter-overrides SettingsFileArn=arn:aws:s3:::acme-config/novi.env
    ```
@@ -2477,9 +2534,21 @@ names, and replace the servers.
 
 Do this once on a new stack, before anyone depends on it. It shows that a
 file uploaded to one server is answered by another, and by one that did
-not exist when it was uploaded. `<Cluster>`, `<Service>`, and
+not exist when it was uploaded. `<Cluster>`, `<Service>`, `<LogGroup>`, and
 `<SharedFiles>` are the stack's outputs
-(`aws cloudformation describe-stacks --stack-name novi --query "Stacks[0].Outputs"`).
+(`aws cloudformation describe-stacks --stack-name "$stack" --query "Stacks[0].Outputs"`).
+
+**Which server answered.** Every answer has an id in its `X-Request-Id`
+header, and the server that gave it logs the id in a stream named for its
+task (`novi/novi/<task id>`). In the browser's developer tools, open
+**Network**, choose the request whose address ends in `/run`, and copy
+that header. Then ask the log, a few seconds later:
+
+```sh
+aws logs filter-log-events --log-group-name <LogGroup> \
+  --start-time "$(( ($(date +%s) - 900) * 1000 ))" \
+  --filter-pattern '{ $.requestId = "<the id>" }' --query "events[].logStreamName" --output text
+```
 
 1. In Novi, choose **New**, then **Upload a file**, and give it this one
    (`cities.csv`). Name the table Cities and choose **Create table**:
@@ -2493,31 +2562,38 @@ not exist when it was uploaded. `<Cluster>`, `<Service>`, and
 2. The table opens with both rows. **Save** it as a question, and keep its
    page open. Reloading that page asks again: no result is kept of a data
    source unless you set it.
-3. List the two servers' tasks, and stop the first:
+3. List the two servers' tasks. The last part of each ARN is the task's
+   id:
 
    ```sh
    aws ecs list-tasks --cluster <Cluster> --service-name <Service> --query taskArns --output text
+   ```
+
+4. Reload the question, and ask the log who answered. Repeat until each of
+   the two tasks has: both rows are there each time. One reload says
+   nothing of the other server.
+5. Stop the first task, wait for the one that takes its place, and list
+   the tasks again to learn its id:
+
+   ```sh
    aws ecs stop-task --cluster <Cluster> --task <the first ARN>
-   ```
-
-4. Within the next minute, before another has taken its place, reload the
-   question. The second server answers alone: it shows both rows.
-5. Wait for the replacement, then stop the second task:
-
-   ```sh
    aws ecs wait services-stable --cluster <Cluster> --services <Service>
-   aws ecs stop-task --cluster <Cluster> --task <the second ARN>
    ```
 
-6. Reload the question. The replacement answers alone, from a file that
-   was uploaded before it existed: it shows both rows.
-7. Upload the file a second time, as Cities 2. This server writes to the
-   folder the first one made.
-8. See that the files are encrypted and backed up:
+6. Reload the question until the log says that the new task answered. It
+   shows both rows, of a file uploaded before it existed.
+7. Upload the file a second time, as Cities 2, and see in the same way that
+   both tasks answer a question on it.
+8. See that the files are encrypted, that backups are on, and that one has
+   been completed. The first is taken within a day; to see one sooner,
+   choose **Create on-demand backup** in the AWS Backup console.
 
    ```sh
-   aws efs describe-file-systems --file-system-id <SharedFiles> --query "FileSystems[0].Encrypted"
+   aws efs describe-file-systems --file-system-id <SharedFiles> \
+     --query "FileSystems[0].[Encrypted,FileSystemArn]" --output text
    aws efs describe-backup-policy --file-system-id <SharedFiles>
+   aws backup list-recovery-points-by-resource --resource-arn <the FileSystemArn> \
+     --query "RecoveryPoints[?Status=='COMPLETED'].[CreationDate,RecoveryPointArn]" --output text
    ```
 
 If a server says **This data source's copy is not in this server's folder
@@ -2569,6 +2645,28 @@ aws ecs describe-tasks --cluster <Cluster> --tasks "$task" \
   (`aws efs delete-file-system`). A stack created again makes a new, empty
   one.
 - **What the shared files cost** is what they hold and what is read and
-  written: a source that syncs every hour writes its whole copy every hour.
+  written: a source that syncs every hour writes its whole copy every hour,
+  and each copy is kept for a while after the next replaces it. Free space
+  bounds nothing here, since the file system grows with what is written:
+  the disk check that stops a sync elsewhere never does. Each source's
+  largest copy (in its advanced options) and the [upload
+  limits](#uploaded-files) bound one source each, not their sum. So set an
+  alarm on what is held, and a budget for Amazon EFS in AWS Budgets, which
+  also counts what is read and written:
+
+  ```sh
+  aws cloudwatch put-metric-alarm --alarm-name "$stack-shared-files" \
+    --namespace AWS/EFS --metric-name StorageBytes \
+    --dimensions Name=FileSystemId,Value=<SharedFiles> Name=StorageClass,Value=Total \
+    --statistic Maximum --period 3600 --evaluation-periods 1 \
+    --threshold 100000000000 --comparison-operator GreaterThanThreshold \
+    --alarm-actions <the ARN of an SNS topic that reaches you>
+  ```
+
+- **Replacing a private subnet.** A file system has one mount target in
+  each zone, so an update that gives one of the first two private subnets a
+  successor in the same zone fails: the new mount target is made before the
+  old one is removed. Move it in two updates: first to a subnet of a third
+  zone (with a public subnet there too), then to the new one.
 - Treat the template as a starting point and review it against your
   account's own rules before relying on it.
