@@ -71,6 +71,12 @@ variables Novi's own entry point does ([Running Novi](running.md)).
   build spreads Novi's first.
 - **A name is one part's.** A part whose id, type, or name is one of
   Novi's own, or is given twice, stops the start, in words that say which.
+- **Taking a new release of Novi is building again on it.** A release may
+  add a part with an id or a name one of the build's has, shown names
+  included. Novi then does not start, says which part of the build has
+  which name, and changes nothing. The build's own part is the one to
+  rename: a new shown name leaves what is saved as it is, and what was
+  saved under an id is found by that id alone.
 - **What the packages export is what a build may use**: `@novi/server`,
   `@novi/core`, `@novi/query`, `@novi/sql`, `@novi/connectors`,
   `@novi/viz`, and `@novi/web/app`, `@novi/web/public`, and
