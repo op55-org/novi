@@ -223,7 +223,9 @@ const said = (figure) =>
 
 /**
  * Steps through a drawing's items, along what it reads first and then down
- * to the next: some step says another item, and `i` reads the place.
+ * to the next: some step says another item, and `i` reads the place. Every
+ * key says an amount, but Down where nothing is next: it says the name of
+ * what it is on, so that the key is heard.
  */
 async function step(figure, what) {
   const { keyboard } = figure.page();
@@ -237,7 +239,7 @@ async function step(figure, what) {
   }
   console.log(`  ${what} by the keyboard: ${heard.join(" | ")}`);
   assert.ok(
-    heard.every((text) => /\d/.test(text)),
+    heard.every((text, at) => (steps[at] === "ArrowDown" ? text !== "" : /\d/.test(text))),
     `${what} says no amount at some step: ${heard.join(" | ")}`,
   );
   assert.ok(
@@ -353,14 +355,14 @@ async function readCards(page, where) {
   }
 }
 
-/** Swipes a finger up over an element, by `by` pixels. */
+/** Swipes a finger down over an element, by `by` pixels. */
 async function swipe(page, element, by = 160) {
   const box = await element.boundingBox();
   const session = await page.context().newCDPSession(page);
   await session.send("Input.synthesizeScrollGesture", {
     x: box.x + box.width / 2,
     y: box.y + box.height / 2,
-    yDistance: -by,
+    yDistance: by,
     gestureSourceType: "touch",
     speed: 600,
   });
@@ -472,11 +474,12 @@ async function walk() {
       await shot(held, `dashboard-4-${where}`);
       const network = cardOf(held, "Views from source to page").locator("[role=figure]");
       await network.scrollIntoViewIfNeeded();
-      // In the middle of the window, so there is page to scroll either way.
+      // In the middle of the window, or as near it as the page's end lets it
+      // be: there is page above it to scroll back to.
       await network.evaluate((node) => node.scrollIntoView({ block: "center" }));
       const from = (await network.boundingBox()).y;
       await swipe(held, network);
-      const moved = from - (await network.boundingBox()).y;
+      const moved = (await network.boundingBox()).y - from;
       console.log(`  on a ${where}, a swipe over the network scrolled the page ${moved} pixels`);
       assert.ok(moved > 80, `A swipe over a network on a ${where} moved the page ${moved} pixels`);
       if (where === "tablet") {
