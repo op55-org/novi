@@ -150,14 +150,44 @@ describe("packing Herceg", { timeout: 60_000 }, () => {
     expect(existsSync(out)).toBe(false);
   });
 
-  it("refuses a compiler that does not say where it took imports from", () => {
+  it.each([
+    [
+      "the other package's build, by its place",
+      "../../herceg/dist/index.js",
+      "packages/herceg/dist/index.d.ts",
+    ],
+    ["the other package's source", "../../herceg/declared.js", "packages/herceg/declared.d.ts"],
+    ["a build of its own from before", "../dist/size.js", "packages/react/dist/size.d.ts"],
+    ["a copy kept elsewhere", "../../../old/lib/index.js", "old/lib/index.d.ts"],
+    ["a package named for its types alone", "herceg", "node_modules/herceg/dist/index.d.ts"],
+  ])("refuses declarations of %s", (_, named, given) => {
+    write(given, "export type Size = 17;\nexport declare const size: 24;\n");
+    if (given.startsWith("old/")) write("old/package.json", { name: "herceg", version: "0.0.8" });
+    const quoted = JSON.stringify(named);
+    const asks = named.startsWith(".")
+      ? `import type { Size } from ${quoted};`
+      : `/// <reference types=${quoted} />\ntype Size = 17;`;
+    write(
+      "packages/react/src/index.ts",
+      `${asks}\nimport { size } from "herceg";\nexport const height: number = size;\nexport const old: Size = 17;\n`,
+    );
+    const { status, stderr } = pack();
+    expect(status, stderr).toBe(1);
+    expect(stderr).toContain("@herceg/react was compiled against declarations");
+    expect(stderr).toContain(`${quoted} in packages/react/src/index.ts: ${join(checkout, given)}`);
+    // The import that took what was staged is not among them.
+    expect(stderr.match(/ in packages\/react\/src\/index\.ts: /g)).toHaveLength(1);
+    expect(existsSync(out)).toBe(false);
+  });
+
+  it("refuses a compiler that does not say what it read", () => {
     const tsc = join(checkout, "node_modules/.bin/tsc");
     rmSync(tsc);
     const silent = `exec node "${join(TYPESCRIPT, "bin/tsc")}" "$@" > /dev/null`;
     writeFileSync(tsc, `#!/bin/sh\n${silent}\n`, { mode: 0o755 });
     const { status, stderr } = pack();
     expect(status).toBe(1);
-    expect(stderr).toContain("The compiler did not say where imports resolve");
+    expect(stderr).toContain("The compiler did not say which files it read");
     expect(existsSync(out)).toBe(false);
   });
 
@@ -166,7 +196,7 @@ describe("packing Herceg", { timeout: 60_000 }, () => {
     const { status, stderr } = pack();
     expect(status).toBe(1);
     expect(stderr).toMatch(/packages\/react\/src\/index\.ts\(1,14\): error TS2322/);
-    expect(stderr).not.toContain("Resolving module");
+    expect(stderr).not.toContain("Imported via");
     expect(existsSync(out)).toBe(false);
   });
 });

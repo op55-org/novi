@@ -169,21 +169,25 @@ describe("a number field", () => {
     expect(field.value).toBe("600");
   });
 
+  const DIGITS = "This has too many digits to keep. Type up to 15.";
+  const SIZE = "This is too large, or too close to zero, to keep.";
   it.each([
-    ["9007199254740993", "past 2^53"],
-    ["0.12345678901234567891", "more digits than a double holds"],
-    ["12345678901234567890e2", "digits before an exponent"],
-    ["1e999", "past the largest"],
-    ["1e-999", "below the smallest"],
-  ])("does not take %s, which it could not keep as written (%s)", async (typed) => {
+    ["9007199254740993", "past 2^53", DIGITS],
+    ["0.12345678901234567891", "more digits than a double holds", DIGITS],
+    ["12345678901234567890e2", "digits before an exponent", DIGITS],
+    ["1e999", "past the largest", SIZE],
+    ["1.7976931348623159e308", "just past the largest", SIZE],
+    ["1e-999", "below the smallest", SIZE],
+    ["4e-324", "nearest to 5e-324", SIZE],
+    ["6e-324", "nearest to 5e-324 too", SIZE],
+    ["-1.23456e-320", "where digits run out", SIZE],
+  ])("does not take %s, which it could not keep as written (%s)", async (typed, _, says) => {
     const { user, field, held } = setup(5);
     await user.clear(field);
     await user.type(field, typed);
     expect(field.value).toBe(typed);
     expect(held()).toBe("5");
-    expect(screen.getByRole("alert").textContent).toBe(
-      "This has too many digits to keep. Type up to 15.",
-    );
+    expect(screen.getByRole("alert").textContent).toBe(says);
   });
 
   it.each([
@@ -193,6 +197,10 @@ describe("a number field", () => {
     ["0.30000000000000004", "0.30000000000000004"],
     ["90000000000000000000", "90000000000000000000"],
     ["0.0000001", "1e-7"],
+    ["1.00e-3", "0.001"],
+    ["5e-324", "5e-324"],
+    ["1.7976931348623157e+308", "1.7976931348623157e+308"],
+    ["-0.000", "0"],
     [" 42 ", "42"],
   ])("takes %s", async (typed, held) => {
     const page = setup(5);

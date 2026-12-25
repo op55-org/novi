@@ -86,7 +86,7 @@ export const dotPlot: VisualizationDefinition = {
 | `icon` | Shapes on a 24 by 24 grid, stroked as Lucide's icons are: `["path", { d }]`, `["circle", { cx, cy, r }]`, `rect`, `line`, `polyline`, `polygon`, `ellipse`; `fill: "currentColor"` for a solid dot. Any Lucide icon is its `node` without the keys (keep Lucide's license notice: `visualizations/ICONS-LICENSE.txt`). The web app draws only shapes and their geometry. |
 | `group` | A built-in group (`GROUPS.tables`, `numbers`, `timeAndComparison`, `partOfWhole`, `distributionAndRelation`, `flowAndOther`), or one of its own, `{ id, label }`, which the picker shows after the built-in groups. |
 | `skeleton` | The loading skeleton's shape: `"bars"` (the default), `"rows"`, `"number"`, `"round"`, or `"block"`. |
-| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. |
+| `suitability(columns, stats)` | `fit(score)` with a score in (0, 1], higher listed first, or `misfit(reason)` with what the result would need, in words a person can act on ("Needs a number to measure."). A fit may also ask to be the automatic choice (below). Light and synchronous: the picker calls every fit when a result arrives. Write it with `shapeOf` (the result's groupings, names, times, measures, numbers, and rows), `distinct`, `zeroOrMore`, `NEEDS_NUMBER`, and `NEEDS_GROUPING`; `isAdditiveMeasure` and `NEEDS_ADDITIVE` where it adds values up; `axisGrouping` and `covering` for a chart along an axis. It fits only what `build` draws: the [suite](#tests) draws every result each visualization says it fits. One that throws is offered as not fitting, and where a question chose it, fails as one that throws while it draws. |
 | `load()` | A dynamic `import()` of the implementation, so its code (and Herceg's parts it uses) loads when the visualization is first drawn. |
 | `example()` | A result it draws, a name for it, and settings a person set, loaded only when asked for. The developer gallery and the web app's tests draw every registered visualization on its own example, so adding one changes no shared sample. `shopExample` makes one from the sample shop's results (`@novi/viz/fixtures`). |
 
@@ -261,32 +261,37 @@ control and one call in `resolve`. A goal, for one of a chart's measures:
 
 <!-- held by packages/viz/src/settings.ts -->
 ```ts
-const goalFor = reader.member("goalFor", measures, goal !== null, {
-  message: "The goal was set for {column}; it is drawn for {instead}.",
-  title,
-});
+const goalFor = reader.member("goalFor", measures);
+const goalMoved = reader.moved("goalFor", measures, title);
 ```
 
 | Argument | Is |
 | --- | --- |
 | `key` | The control's key. |
 | `names` | The columns the picker resolved to, in its order (its `of` in the control is that picker's key). |
-| `used` | Whether the chart reads the choice as the other settings stand: here, only with a goal set. A stored column the picker does not hold is said only where this is true, since nothing is then read for another column. |
-| `says` | Optional: what is said of it. `message` is in English, with the stored column as `{column}` and the one read as `{instead}`; `title(column)` is what the chart calls a column, so the notice and the chart use one name. Left out, the panel's own words say the column can no longer be used there. |
+| `title` | What the chart calls a column of the result, so a notice and the chart use one name. |
 
-It returns the stored column while the picker holds it, else the first,
-or null where the picker holds none. What is stored stays stored, so the
-choice holds again once the picker holds its column. Name measures to
-people with `measureNames`, which tells those of one name apart in the
-chart's order; the notice numbers what the picker holds first, as the
-chart does, and then the result's others.
+`member` returns the stored column while the picker holds it, else the
+first, or null where the picker holds none. What is stored stays stored,
+so the choice holds again once the picker holds its column. `moved`
+returns the names of both where another column is read in the stored one's
+place, else null. Say it from `build`, where the drawing does read the
+other: a chart's `settingIssues` are said beside the drawing, in its
+description, and in the settings panel ("The goal was set for {column}; it
+is drawn for {instead}."), and a goal that is not drawn has none. Name
+measures to people with `measureNames`, which tells those of one name
+apart in the chart's order; `moved` numbers what the picker holds first,
+as the chart does, and then the result's others.
 
 **`build(input)`** returns a drawing from the result, its Herceg table
 (`input.table`, made once per run), the field rules (`input.fields`, for
 formats), the statistics, the resolved settings, and the context (size,
 locale, `mode` interactive or static, `theme`, `translate`). It throws a
 `NoviError` `"unsupported"` only where this result cannot be drawn this
-way; the app shows that as the visualization not fitting. Every Herceg
+way; the app shows that as the visualization not fitting, with its message
+for people signed in. A visitor of a published page reads only that it
+does not fit: nothing a definition throws is shown to one, nor the reason
+`suitability` gives. Every Herceg
 mark of a chart has an `id`: one drawn of the result's rows is in `marks`
 with its table; any other (a goal line, values written on marks, a
 donut's total) is named in `annotations`, since it stands for no row.

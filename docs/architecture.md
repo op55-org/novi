@@ -4909,20 +4909,25 @@ says how.
   drawn for the first, a notice names both (one the chart draws by the
   name the chart gives it), and it is drawn for its own again once the
   chart draws that. Every chart with a goal draws it with
-  `goalOf` (`charts/goal.ts`), which decides the rest:
+  `goalOf` (`charts/goal.ts`), which decides the rest and gives all that
+  is said of it with the line, so nothing speaks of one that is not drawn:
   - *Whether it is drawn.* The axis must be able to show it: a
     logarithmic one has no zero or below, the ends a person set hold
     still, and a stack to 100% shows shares of its places. An end left
     open grows to hold the goal. One the axis cannot show is not drawn or
-    described as drawn, and a notice says so with its value: "Goal
+    described as drawn, and one notice says so with its value: "Goal
     (1,500,000) is outside what the chart shows."
   - *What is said of it*, once, in the drawing's `lines`: its name, whose
     it is where the chart draws several measures, and its value in that
     measure's format, a share on a stack to 100% ("Goal for Conversion:
     15.0%"). The line's label says it all where there is room, and the
-    goal's name alone where there is not. The chart's description, the
-    keyboard's reading of a place (`i`), a picture's description, and a
-    report's text say it whole.
+    goal's name alone where there is not. Where values are written on the
+    marks it leaves out the value ("Goal for Conversion"), and there is no
+    label where only Novi's own line, which keeps off no other text, can
+    say the goal: on a stack to 100%, beside another format, or without
+    room for the measure. The chart's description, the keyboard's reading
+    of a place (`i`), a picture's description, and a report's text say it
+    whole, once.
 - **A pair of a number and a value** is a series of its own: its key is
   `pairKey(measure, value)` (`["sum_cost","North"]`), and it takes a name
   and a color of its own. Herceg's scale and names take it by its parts
@@ -5037,7 +5042,8 @@ says how.
   or the whole ("0.03%", "99.996%"), then as a bound ("<0.001%",
   ">99.999%"); a hair past the goal reads 100%. A stack to 100% leaves
   its bars' shares, labels and tooltips alike, to Herceg, which writes
-  them by that rule. The suite's reading of a
+  them by that rule, and a goal on one is written by it too, one past
+  the whole always as past it (">100%"). The suite's reading of a
   written number allows a format's rounding, never to zero or across it
   (`says`), and reads a bound as the share it bounds (`shareBound`).
 - **A number is a number however it travels** (`exact.ts`). What a column
@@ -7104,13 +7110,17 @@ Every response carries one (`apps/server/src/http/security.ts`).
   Pages give it a run, the stored type, and sparse settings; everything
   else comes from the registry the app provides at its root. Herceg and
   each visualization's code load when a result is first drawn.
-  Whatever fails (the run, loading the code, making the drawing, painting
-  it) is shown by one component, `Failure`: what a drawing throws or
-  reports is held by the boundary around it (`DrawBoundary`). It says
+  Whatever fails (the run, choosing what draws it, loading the code,
+  making the drawing, painting it) is shown by one component, `Failure`:
+  what a definition throws as it is asked whether it fits, and what a
+  drawing throws or reports, is held by the boundary around each
+  (`DrawBoundary`), so the cards beside it stand. It says
   what an error holds only under a root that says whoever is looking is
   signed in (`SignedInProvider`, beside the registry): the app's does, and
   a published page's, or one that says nothing, reads what failed and what
-  to do. Nor is an error written to a visitor's console, where React puts
+  to do. The same holds where a visualization does not fit or was saved
+  with a column that is gone: why is a definition's words, or a column's
+  name, and is said to whoever is signed in. Nor is an error written to a visitor's console, where React puts
   what a boundary caught (`publicRoot`).
 - Results are kept out of React state: Herceg tables are cached by run id,
   a dashboard's cards each read their own run from the page's runner, and

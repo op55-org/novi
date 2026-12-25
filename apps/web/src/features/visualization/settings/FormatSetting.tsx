@@ -143,7 +143,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
       {() => (
         <div className="viz-format">
           {kind === "number" ? (
-            <NumberFormat display={display} update={update} hold={context.hold} />
+            <NumberFormat display={display} update={update} hold={() => context.hold(path)} />
           ) : kind === "temporal" ? (
             <TimeFormat display={display} update={update} />
           ) : null}
@@ -161,7 +161,7 @@ export function FormatSetting({ label, help, path, column, context }: FormatSett
             )}
           </FormatField>
           {kind === "number" ? (
-            <Thresholds display={display} update={update} hold={context.hold} />
+            <Thresholds display={display} update={update} hold={() => context.hold(path)} />
           ) : null}
         </div>
       )}
@@ -174,7 +174,7 @@ type Update = (patch: { [key: string]: Json | undefined }) => void;
 interface NumbersProps {
   display: Display;
   update: Update;
-  hold: PanelContext["hold"];
+  hold: () => () => void;
 }
 
 function NumberFormat({ display, update, hold }: NumbersProps) {

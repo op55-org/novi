@@ -385,6 +385,12 @@ export interface ChartDrawing {
    */
   lines?: readonly DrawnLine[] | undefined;
   /**
+   * What became of settings that only drawing decides (a goal's measure
+   * the chart does not draw), in English as `resolve` gives its issues:
+   * the page, the panel, and exports say them as they say those.
+   */
+  settingIssues?: readonly SettingIssue[] | undefined;
+  /**
    * The time column along the x axis, where brushing across the plot
    * selects a range of it (read with a `BrushClick`); absent where a brush
    * would mean nothing.
@@ -401,10 +407,8 @@ export interface DrawnLine {
   id: string;
   /** What is written on it, empty for nothing. */
   label: string;
-  /** What it is, whole: "Goal for Conversion: 15.0%". */
+  /** What it is, whole: "Goal for Conversion: 15.0%". Its mark says as much, once, in the chart's description. */
   words: string;
-  /** Whether its mark says as much in the chart's own description; the drawing's says the words where not. */
-  described: boolean;
 }
 
 /** A table of the result's rows: what the web app makes a Herceg grid model of (see `gridModelOptions`). */

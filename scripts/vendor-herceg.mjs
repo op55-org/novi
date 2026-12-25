@@ -8,8 +8,8 @@
 // staging directory, a later one against the declarations of those staged
 // before it, so the checkout's own dist/ is neither packed nor read (it may
 // be older than the checkout's head), and the checkout is not written to.
-// An import of one of the packages that the compiler takes from anywhere
-// else fails the packing, naming the import and what it was given.
+// A file of one of the packages that the compiler reads from anywhere else,
+// however it was asked for, fails the packing, naming it and what asked.
 
 import { execFileSync } from "node:child_process";
 import {
@@ -32,7 +32,9 @@ const { values, positionals } = parseArgs({
   options: { out: { type: "string" } },
   allowPositionals: true,
 });
-const checkout = resolve(positionals[0] ?? process.env.HERCEG_DIR ?? join(root, "..", "Herceg"));
+const given = resolve(positionals[0] ?? process.env.HERCEG_DIR ?? join(root, "..", "Herceg"));
+// The compiler names files by their real path.
+const checkout = existsSync(given) ? realpathSync(given) : given;
 const vendor = resolve(values.out ?? join(root, "vendor"));
 
 const PACKAGES = [
@@ -49,45 +51,79 @@ function run(command, args, cwd) {
 }
 
 /**
- * Compiles a package, and gives the compiler's own account of the
- * packages' imports: which name, from which file, taken from where.
+ * Compiles a package, and gives the compiler's own account of the files it
+ * read: each file's path, and why it was read, a line for each reason.
  */
 function compile(config) {
-  let trace;
+  let account;
   try {
-    trace = execFileSync("npx", ["tsc", "-p", config, "--traceResolution"], {
+    account = execFileSync("npx", ["tsc", "-p", config, "--explainFiles"], {
       cwd: checkout,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "inherit"],
       maxBuffer: Number.POSITIVE_INFINITY,
     });
   } catch (error) {
-    // The compiler writes its errors among the resolutions it traces.
+    // The compiler writes its errors before that account.
     const errors = String(error.stdout ?? "")
       .split("\n")
       .filter((line) => /\berror TS\d+/.test(line));
     throw new Error(errors.length > 0 ? errors.join("\n") : error.message);
   }
-  const imports = [];
-  let from = "";
-  let resolutions = 0;
-  for (const line of trace.split("\n")) {
-    const asked = /^=+ Resolving module '.+' from '(.+)'\. =+\s*$/.exec(line);
-    if (asked) from = asked[1];
-    const [, name, to] =
-      /^=+ Module name '(.+?)' was successfully resolved to '(.+?)'(?: with .*)?\. =+\s*$/.exec(
-        line,
-      ) ?? [];
-    if (name === undefined) continue;
-    resolutions += 1;
-    if (PACKAGES.some((each) => name === each.name || name.startsWith(`${each.name}/`))) {
-      imports.push({ name, from, to });
-    }
+  const files = [];
+  for (const line of account.split("\n")) {
+    if (line.trim() === "") continue;
+    // A file, and under it, set in, why it was read.
+    if (/^\s/.test(line)) files.at(-1)?.reasons.push(line.trim());
+    else files.push({ path: resolve(checkout, line.trim()), reasons: [] });
   }
-  if (resolutions === 0) {
-    throw new Error("The compiler did not say where imports resolve, so none can be checked.");
+  if (files.length === 0 || files.every(({ reasons }) => reasons.length === 0)) {
+    throw new Error("The compiler did not say which files it read, so none can be checked.");
   }
-  return imports;
+  return files;
+}
+
+const inside = (folder, path) => path.startsWith(folder + sep);
+
+/** The name of the package a file is part of: the nearest one with a name above it. */
+function packageOf(path) {
+  for (let folder = dirname(path); folder !== dirname(folder); folder = dirname(folder)) {
+    const manifest = join(folder, "package.json");
+    if (!existsSync(manifest)) continue;
+    const { name } = JSON.parse(readFileSync(manifest, "utf8"));
+    if (typeof name === "string") return name;
+  }
+  return undefined;
+}
+
+/**
+ * The files read of either package that are neither the source being
+ * compiled (`source`, without what was built of it) nor staged before it.
+ * Which package a file is of is by where it is, not by how an import of it
+ * is written.
+ */
+function strayFiles(files, source) {
+  return files.filter(
+    ({ path }) =>
+      !inside(staging, path) &&
+      (!inside(source, path) || inside(join(source, "dist"), path)) &&
+      PACKAGES.some(({ name }) => name === packageOf(path)),
+  );
+}
+
+/** What asked for a stray file, for each: the ones asked for by another stray are left out. */
+function askedFor(strays) {
+  const paths = new Set(strays.map(({ path }) => path));
+  const lines = strays.flatMap(({ path, reasons }) =>
+    reasons.map((reason) => {
+      const [, , name, file] = /\bvia (['"])(.+?)\1 from file '(.+?)'/.exec(reason) ?? [];
+      if (file === undefined) return { line: `  ${path}: ${reason}` };
+      const from = resolve(checkout, file);
+      return { line: `  "${name}" in ${relative(checkout, from)}: ${path}`, from };
+    }),
+  );
+  const first = lines.filter(({ from }) => from === undefined || !paths.has(from));
+  return [...new Set((first.length > 0 ? first : lines).map(({ line }) => line))];
 }
 
 if (!existsSync(join(checkout, "packages/herceg/package.json"))) {
@@ -103,7 +139,6 @@ if (!existsSync(join(checkout, "node_modules/typescript/package.json"))) {
 
 const commit = run("git", ["rev-parse", "HEAD"], checkout);
 const dirty = run("git", ["status", "--porcelain"], checkout) !== "";
-// The compiler names files by their real path.
 const staging = realpathSync(mkdtempSync(join(tmpdir(), "novi-vendor-")));
 
 const packed = [];
@@ -130,13 +165,10 @@ try {
         compilerOptions: { outDir: join(stage, "dist"), paths: staged },
       }),
     );
-    const strays = compile(config).filter(({ to }) => !to.startsWith(staging + sep));
+    const strays = strayFiles(compile(config), source);
     if (strays.length > 0) {
-      const each = strays.map(
-        ({ name: asked, from, to }) => `  "${asked}" in ${relative(checkout, from)}: ${to}`,
-      );
       throw new Error(
-        `${name} was compiled against declarations that are not the ones being packed:\n${[...new Set(each)].join("\n")}`,
+        `${name} was compiled against declarations that are not the ones being packed:\n${askedFor(strays).join("\n")}`,
       );
     }
     for (const [entry, target] of Object.entries(manifest.exports ?? {})) {
