@@ -22,12 +22,16 @@ import {
  * Reading a SAML response: whether to believe it, and what it says of who
  * signed in.
  *
- * It is read twice, for two purposes that are kept apart. The response as
- * it came is only ever a reason to refuse: an error, an encrypted or a
- * second assertion, a signature out of place, another destination. Then
- * each signature is verified, and the assertion is read from the canonical
- * text the signature covers and from nothing else, so nothing moved,
- * copied, or added around it is ever read as part of it.
+ * **Who a person is, is read only from the bytes the assertion's signature
+ * covers.** So a response is read twice, for two purposes that are kept
+ * apart. As it came, it is only ever a reason to refuse: an error, an
+ * encrypted or a second assertion, a signature missing or out of place,
+ * another destination. Then its signatures are verified, and the assertion
+ * is read (`readAssertion`) from the text the verifier hands back as
+ * signed, by the same parser with the same options, and from nothing else:
+ * nothing moved, copied, or added around it is ever read as part of it. A
+ * `VerifiedText` is the only thing that reading takes, and only the
+ * verifier makes one.
  */
 
 /** What the response must match. */

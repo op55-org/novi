@@ -2080,7 +2080,8 @@ What every kind must hold to:
 - **A provider whose answer is not proved is refused**: signatures checked
   against keys the provider publishes, the answer bound to the attempt
   (its state or relay state, its nonce or request id), its audience this
-  client, its time window held.
+  client, its time window held. Who the person is comes from what was
+  verified, and from nothing beside it.
 - **Settings are checked where they are entered** (`normalize`) and again
   where they are used; an address is `https` unless it is a loopback
   address the operator allows over `http`.

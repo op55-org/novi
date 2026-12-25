@@ -5634,6 +5634,14 @@ believed for its own signature and the browser that brings it. Its `ID` is
 the transaction's nonce and its `RelayState` the state, both random and
 apart.
 
+**Who a person is, is read only from the bytes the assertion's signature
+covers**, as the verifier hands them back, by the same parser with the
+same options: never from the document as it arrived. That document can
+only be a reason to refuse. So nothing moved, copied, or put around a
+signed assertion is ever read as part of it, and the assertion is parsed a
+second time for that. In code, the reader of an assertion takes a type
+only the verifier makes (`VerifiedText`).
+
 **The answer** is believed only when all of this holds:
 
 | Rule | How |
@@ -5644,7 +5652,7 @@ apart.
 | Every other signature in it verifies too | The response may have one of its own, held to the same rules; nothing is read from what it covers. One anywhere else is a refusal. |
 | By an algorithm on the list | RSA with SHA-256 or SHA-512, or RSA-PSS with SHA-256; digests SHA-256 or SHA-512. |
 | With a certificate the administrator gave | One the answer carries is never a key: it only tells a trial that the provider has a new one. |
-| What is read is what was signed | The assertion is parsed from the canonical text whose digest was verified, never from the document it came in. That text has no comments, so none can cut a name short. |
+| What is read is what was signed | The rule above: the canonical text whose digest was verified. It has no comments, so none can cut a name short. |
 | It is from this provider, for this Novi | Issuer (the assertion's, and the response's where given), audience (every restriction), recipient, and destination, compared exactly. A condition Novi does not know is a refusal. |
 | It is in time | `NotBefore` and `NotOnOrAfter` of the conditions and of the bearer confirmation, which must have an end, on the database's clock with 60 seconds' allowance either way. |
 | It answers this browser's request | `InResponseTo` names the request of the transaction its `RelayState` and the browser's cookie find, which is used up first. |

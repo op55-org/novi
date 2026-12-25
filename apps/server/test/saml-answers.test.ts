@@ -1,3 +1,4 @@
+import { ADMIN_GROUP_ID, meRoutes } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
@@ -44,7 +45,10 @@ let world: SamlWorld;
 let forger: SamlKey;
 
 beforeAll(async () => {
-  world = await samlWorld({ admission: { newPeople: "anyone" } });
+  world = await samlWorld({
+    admission: { newPeople: "anyone" },
+    groupMappings: [{ claim: "groups", value: "novi-admins", groupId: ADMIN_GROUP_ID }],
+  });
   forger = samlKey();
 });
 afterAll(() => world.stop());
@@ -762,6 +766,81 @@ describe("reads what was signed, whole:", () => {
     // It has no address then, which Novi's rules ask of a new person.
     expect(landing).toMatchObject({ signedIn: false, problem: null });
     expect(await subjects()).not.toContain("nested-value");
+  });
+
+  // What stands in the document and under no signature: the assertion is the provider's own, and
+  // the rest says more of the person than it does.
+  const statement = (of: string) =>
+    `<saml:AttributeStatement xmlns:saml="${SAML}">${of}</saml:AttributeStatement>`;
+  const administrators =
+    '<saml:Attribute Name="groups"><saml:AttributeValue>novi-admins</saml:AttributeValue></saml:Attribute>';
+  const someoneElse = `<saml:Subject xmlns:saml="${SAML}"><saml:NameID>administrator</saml:NameID></saml:Subject>`;
+  const unsigned: [string, (xml: string) => string][] = [
+    [
+      "beside the assertion",
+      (xml) =>
+        xml.replace(
+          "<saml:Assertion ",
+          `${someoneElse}${statement(administrators)}<saml:Assertion `,
+        ),
+    ],
+    [
+      "after the assertion",
+      (xml) =>
+        xml.replace(
+          "</saml:Assertion>",
+          `</saml:Assertion>${someoneElse}${statement(administrators)}`,
+        ),
+    ],
+    [
+      "among the response's extensions",
+      (xml) =>
+        xml.replace(
+          "<samlp:Status>",
+          `<samlp:Extensions>${someoneElse}${statement(administrators)}</samlp:Extensions><samlp:Status>`,
+        ),
+    ],
+    // Within the assertion, and in the one part of its signature that no signature covers.
+    [
+      "in what its signature says of the key",
+      (xml) =>
+        xml.replace("</ds:KeyInfo>", `${someoneElse}${statement(administrators)}</ds:KeyInfo>`),
+    ],
+    [
+      "in a group's name, cut short by a comment",
+      (xml) => xml.replace("novi-admins.former", "novi-admins<!-- -->.former"),
+    ],
+  ];
+
+  it.each(unsigned)("what stands %s gives nobody anything", async (name, add) => {
+    const own = `unsigned-${name.replaceAll(/[^a-z]+/g, "-")}`;
+    const landing = await answerWith((kit) => {
+      const genuine = kit.genuine({
+        nameId: own,
+        attributes: {
+          email: `${own}@example.com`,
+          groups: ["novi-admins.former"],
+        },
+      });
+      const more = add(genuine);
+      expect(more).not.toBe(genuine);
+      return more;
+    });
+    expect(landing).toMatchObject({ failed: null, signedIn: true });
+    const me = await landing.browser.ok(meRoutes.get, {});
+    expect(me).toMatchObject({ user: { email: `${own}@example.com` }, isAdmin: false });
+    expect(await subjects()).toContain(own);
+    expect(await subjects()).not.toContain("administrator");
+  });
+
+  it("and what the provider signs does give it", async () => {
+    const landing = await answerWith((kit) =>
+      kit.genuine({
+        nameId: "signed-administrator",
+        attributes: { email: "signed-admin@example.com", groups: ["novi-admins"] },
+      }),
+    );
+    expect(await landing.browser.ok(meRoutes.get, {})).toMatchObject({ isAdmin: true });
   });
 });
 
