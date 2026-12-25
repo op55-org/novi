@@ -6,7 +6,6 @@ import {
   type Query,
   type QueryColumn,
   type Question,
-  type QuestionInfo,
   questionRoutes,
   type StructuredQuery,
 } from "@novi/core";
@@ -15,8 +14,9 @@ import { type QueryClient, useQueries } from "@tanstack/react-query";
 import { useMemo } from "react";
 import { apiQuery } from "../../api/index.ts";
 import {
+  fetchQuestions,
   type QuestionMetadata,
-  questionInfo,
+  questionInfos,
   questionMetadata,
   readQuestionTables,
   useMetadataReadings,
@@ -141,26 +141,18 @@ export async function withMetadata(
 ): Promise<CardQuestion & { failed?: unknown }> {
   if (question.query.type !== "structured") return { question, metadata: undefined };
   const query = question.query;
-  const sourceIds = [...new Set(requiredMetadata(query).questions)];
   try {
-    const [datasources, sources] = await Promise.all([
+    const [datasources, inputs] = await Promise.all([
       queryClient.fetchQuery(apiQuery(datasourceRoutes.list)),
-      Promise.all(
-        sourceIds.map((sourceId) =>
-          queryClient.fetchQuery(apiQuery(questionRoutes.get, { params: { id: sourceId } })),
-        ),
-      ),
+      fetchQuestions(queryClient, requiredMetadata(query).questions),
     ]);
-    const columns: Record<string, QuestionInfo> = {};
-    for (const source of sources) {
-      if (source) columns[source.id] = questionInfo(source);
-    }
-    const plan = await readQuestionTables(queryClient, query, (id) => columns[id]);
+    const sources = questionInfos(inputs);
+    const plan = await readQuestionTables(queryClient, query, (id) => sources[id]);
     const listed = datasources.datasources;
     const datasource = listed.find((entry) => entry.id === question.datasourceId);
     return {
       question,
-      metadata: questionMetadata(datasource, plan.held, columns, listed, functions),
+      metadata: questionMetadata(datasource, plan.held, sources, listed, functions),
     };
   } catch (failed) {
     return { question, metadata: undefined, failed };

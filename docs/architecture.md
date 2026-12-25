@@ -1222,7 +1222,7 @@ every edit on generated queries broken in each of these ways.
 | `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
-| `listingAt(query, stage, context)` | The functions that may be offered at a step: those of the engine that runs it, which is the data source's until the question joins another data source's rows, and the combining engine's from there on (`stepEngine`). The builder lists operators, summaries, groupings, and a formula's functions with it. |
+| `listingAt(query, stage, context)` | The functions that may be offered at a step: those of the engine that runs it, which is the data source's until the question joins another data source's rows or reads a saved question that does, at any depth, and the combining engine's from there on (`stepEngine`). The builder lists operators, summaries, groupings, and a formula's functions with it. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
 | `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (the one that gives a chart-sized number of points over the field's range preferred), bins, or its values. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
@@ -3482,6 +3482,13 @@ show the filter moved exactly where the rows answer alike.
   (from the split on) against the combining engine's
   (`ResolveOptions.combines`), with its own words ("… cannot be computed
   where data sources are combined").
+  A question built on a combined one is combined from its start, and one
+  that joins it from that join on, however many saved questions are
+  between (`QuestionInfo.combined`). The server knows it of a question
+  once planned (`isCombined`); the browser, which holds the saved
+  questions and not every table under them, is told the same of them as
+  they are saved (`combinedQuestions`), so it reads a saved question with
+  every one it is built on.
 - **Time.** Every input runs in the question's report zone and week
   start, each reading times stored without a zone in its own source's
   zone. The rest reads such times in one zone: where it computes with such
