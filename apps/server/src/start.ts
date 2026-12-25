@@ -7,6 +7,7 @@ import { isNoviError, NoviError } from "@novi/core";
 import { sql } from "drizzle-orm";
 import { createApp, type NoviApp } from "./app.ts";
 import {
+  askedLogLevel,
   type Config,
   ConfigError,
   loadConfig,
@@ -178,20 +179,28 @@ export function unknownWords({ names, unnamed }: UnknownSettings): string | null
   return `Novi ${RELEASE} does not know ${count === 1 ? "this setting, so it does" : "these settings, so they do"} nothing: ${listed.join(", ")}. Check the spelling against the settings in the guide to running Novi.`;
 }
 
+/**
+ * What every start says first: which Novi it is, whatever the log level, so
+ * that whatever goes wrong after it, the log says that; then, as a warning
+ * at the level asked for, the settings it does not know, a mistyped name
+ * being often why one that is needed seems to be missing.
+ */
+function sayStart(logger: Logger, mode?: Config["mode"]): void {
+  createLogger({ level: "info" }).info(`Novi ${RELEASE} is starting.`, {
+    release: RELEASE,
+    ...(mode === undefined ? {} : { mode }),
+  });
+  const unknown = unknownSettings(process.env);
+  const words = unknownWords(unknown);
+  if (words !== null) logger.warn(words, { settings: unknown.names });
+}
+
 async function runServer(
   config: Config,
   logger: Logger,
   engines: readonly EngineDefinition[],
 ): Promise<void> {
-  // First of all, and whatever the log level is, so that whatever goes wrong
-  // after it, the log says which Novi it was.
-  createLogger({ level: "info" }).info(`Novi ${RELEASE} is starting.`, {
-    release: RELEASE,
-    mode: config.mode,
-  });
-  const unknown = unknownSettings(process.env);
-  const words = unknownWords(unknown);
-  if (words !== null) logger.warn(words, { settings: unknown.names });
+  sayStart(logger, config.mode);
   const runtime = await openRuntime(config, logger);
   logger.info(runtime.description, { mode: config.mode });
   if (config.baseMapLoopbackHttp.length > 0) {
@@ -450,10 +459,10 @@ export async function startNovi(options: StartOptions): Promise<void> {
   try {
     config = loadConfig(process.env);
   } catch (error) {
-    process.stderr.write(`${error instanceof ConfigError ? error.message : String(error)}\n`);
-    // A mistyped name is often why a setting that is needed seems to be missing.
-    const unknown = unknownWords(unknownSettings(process.env));
-    if (unknown !== null) process.stderr.write(`${unknown}\n`);
+    const logger = createLogger({ level: askedLogLevel(process.env) });
+    sayStart(logger);
+    if (error instanceof ConfigError) logger.error(error.message);
+    else logger.error("Novi could not start.", { error });
     process.exit(1);
   }
   const logger = createLogger({ level: config.logLevel });

@@ -2114,7 +2114,7 @@ until they are replaced.
 | From the moment the new version's migration… | A server of the old version… |
 | --- | --- |
 | begins | finishes the changes it had begun; one it begins waits for the migration. |
-| commits | refuses every change it begins, and within 5 seconds answers every request but `/api/v1/health/*` (its API, `/mcp`, and sign-in callbacks) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
+| commits | refuses every change it begins, and within 5 seconds answers every request to its API, `/mcp`, and sign-in callbacks but `/api/v1/health/live` (the pages themselves still load) with 503: *This Novi server is waiting to be replaced and serves nothing until then. Try again in a few minutes. If it still says this, tell whoever runs Novi: the server's log says what it needs.* Readiness says the same. Anyone can read these words, so they name neither version nor schema; the log's line does (*A newer release of Novi upgraded the database; this server refuses requests.*, with both under `reason`). A sign-in through a provider that returns to it in those 5 seconds gets the same words at once. Its background work pauses: a job under way stops within 30 seconds, and a server of the new version takes it up once its lease runs out (2 minutes). |
 
 1. [Back up](#backups).
 2. Start the new image in place of the old one. It brings its database up
@@ -2390,6 +2390,7 @@ is free again). The line never holds a password or the whole
 | … failed: there is no such database. | Create it, or correct its name in `NOVI_DATABASE_URL`. |
 | … failed: the user may not do this. | Give the user ownership of the database, or the rights to create and change tables in it. |
 | Migration *name* failed: … The database was left as it was | Nothing of the upgrade was kept. Fix what the line names and start again, or restore the backup and start the release that made it. |
+| Novi cannot start because of its configuration: … | Correct each setting it lists; it says what each should be. A value that may hold a secret, a URL with a password in it, is not repeated. |
 | The database was upgraded by Novi *X* … | This server is older than its database. Start Novi *X* or later ([New versions](#new-versions)). |
 | The database was upgraded by a newer build of Novi *X* … this server is an older build of Novi *X* … | Two images of one version, made from different commits. The line names each one's newest database schema. Start the image that upgraded the database, or a later one. |
 | … listening on *host:port* failed: another process is listening on that port. | Stop that process, or set `NOVI_PORT` to a free port. |
@@ -2405,7 +2406,8 @@ upgrade by a newer version, it names neither version: the log does
 
 **A setting that does nothing.** At every start a server names, in one
 line at `warn` level, each variable beginning with `NOVI_` that is not a
-setting it knows: a mistyped name, or one of another version. With
+setting it knows: a mistyped name, or one of another version. A start that
+is refused for its settings says so too. With
 `NOVI_LOG_LEVEL` at `error` the line is not written. It gives names only,
 never values; a name that is not written as a setting's is (capitals,
 digits, and underscores, at most 40 characters) may hold a value pasted
@@ -2579,7 +2581,8 @@ not exist when it was uploaded. `<Cluster>`, `<Service>`, `<LogGroup>`, and
 header, and the server that gave it logs the id in a stream named for its
 task (`novi/novi/<task id>`). In the browser's developer tools, open
 **Network**, choose the request whose address ends in `/run`, and copy
-that header. Then ask the log, a few seconds later:
+that header. Then ask the log, a few seconds later (the line is written at
+the level `info`, which is the usual one):
 
 ```sh
 aws logs filter-log-events --log-group-name <LogGroup> \

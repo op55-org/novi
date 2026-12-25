@@ -184,6 +184,22 @@ export function decodeSecretKey(text: string): Buffer | null {
 const intIn = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
 /**
+ * What a refused setting was given, for whoever runs Novi; not said of one
+ * that may hold a secret put in the wrong place: a URL with someone's name
+ * and password in it, a key.
+ */
+const given = (value: string): string =>
+  value.includes("@") || (value.length >= 32 && !value.includes("."))
+    ? "a value not shown here (it may hold a secret)"
+    : `"${value}"`;
+
+/** The log level `env` asks for, whatever else in it is wrong; `info` where it asks for none there is. */
+export function askedLogLevel(env: Record<string, string | undefined>): LogLevel {
+  const asked = env.NOVI_LOG_LEVEL?.trim();
+  return LOG_LEVELS.find((level) => level === asked) ?? "info";
+}
+
+/**
  * Reads the configuration from `env`. Throws a `ConfigError` listing every
  * variable that is wrong and what it should be.
  */
@@ -194,7 +210,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     if (raw === undefined || raw.trim() === "") return fallback;
     const parsed = schema.safeParse(raw.trim());
     if (parsed.success) return parsed.data;
-    problems.push(`${name} is "${raw}"; ${hint}`);
+    problems.push(`${name} is ${given(raw)}; ${hint}`);
     return fallback;
   };
 
@@ -214,15 +230,17 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
       url = new URL(siteText);
     } catch {
       problems.push(
-        `NOVI_SITE_URL is "${siteText}"; it must be the address people open, such as https://bi.example.com.`,
+        `NOVI_SITE_URL is ${given(siteText)}; it must be the address people open, such as https://bi.example.com.`,
       );
     }
     if (url) {
       if (url.protocol !== "http:" && url.protocol !== "https:") {
-        problems.push(`NOVI_SITE_URL is "${siteText}"; it must start with https:// or http://.`);
+        problems.push(
+          `NOVI_SITE_URL is ${given(siteText)}; it must start with https:// or http://.`,
+        );
       } else if (url.pathname !== "/" || url.search !== "" || url.hash !== "") {
         problems.push(
-          `NOVI_SITE_URL is "${siteText}"; Novi must be served at the root of its host, so give only the origin (such as https://bi.example.com).`,
+          `NOVI_SITE_URL is ${given(siteText)}; Novi must be served at the root of its host, so give only the origin (such as https://bi.example.com).`,
         );
       } else if (url.username !== "" || url.password !== "") {
         problems.push(`NOVI_SITE_URL must not contain a user name or password.`);
@@ -271,7 +289,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   for (const item of allowedHosts) {
     if (!isAddressOrNetwork(item) && !/^[A-Za-z0-9.*-]+(:\d+)?$/.test(item)) {
       problems.push(
-        `NOVI_ALLOWED_HOSTS: "${item}" is not a host name, an address, or a network such as 10.0.0.0/8.`,
+        `NOVI_ALLOWED_HOSTS: ${given(item)} is not a host name, an address, or a network such as 10.0.0.0/8.`,
       );
     }
   }
@@ -279,7 +297,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   for (const item of trustedProxies) {
     if (!isAddressOrNetwork(item)) {
       problems.push(
-        `NOVI_TRUSTED_PROXIES: "${item}" is not an address or a network such as 10.0.0.0/8.`,
+        `NOVI_TRUSTED_PROXIES: ${given(item)} is not an address or a network such as 10.0.0.0/8.`,
       );
     }
   }

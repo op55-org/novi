@@ -262,14 +262,40 @@ describe("starting embedded", () => {
     } finally {
       await new Promise<void>((resolve) => taken.close(() => resolve()));
     }
-    // One that cannot start for want of a setting says the same on standard error.
-    const missing = await run({
-      NOVI_DATABASE_URL: "postgres://novi@127.0.0.1:1/novi",
-      [pasted]: "x",
-    });
-    expect(missing.output).toContain("this setting, so it does nothing: 1 whose name");
-    expect(missing.output).not.toContain("not-for-logs");
   }, 90_000);
+
+  it.each(["debug", "info", "warn", "error"])(
+    "says as much at %s when a setting is refused as when it starts",
+    async (level) => {
+      const { code, output } = await run({
+        NOVI_LOG_LEVEL: level,
+        NOVI_PORT: "none",
+        NOVI_ALLOWED_HOSTS: "postgres://novi:not-for-logs@db.internal/novi",
+        NOVI_PROT: "x",
+        ["NOVI_DATABASE_URL: postgres://novi:not-for-logs@db/novi"]: "x",
+      });
+      expect(code).toBe(1);
+      const lines = logged(output);
+      expect(lines[0]).toMatchObject({ msg: `Novi ${RELEASE} is starting.`, release: RELEASE });
+      expect(lines.map((line) => line.level)).toEqual(
+        level === "error" ? ["info", "error"] : ["info", "warn", "error"],
+      );
+      expect(output.includes("NOVI_PROT, 1 more whose name")).toBe(level !== "error");
+      expect(lines.at(-1)?.msg).toContain('NOVI_PORT is "none"; it must be a port number');
+      expect(lines.at(-1)?.msg).toContain("NOVI_ALLOWED_HOSTS: a value not shown here");
+      expect(output).not.toContain("not-for-logs");
+      // In the log, and nowhere beside it.
+      expect(output).not.toMatch(/^Novi /m);
+    },
+    60_000,
+  );
+
+  it("takes a log level that is none for the usual one", async () => {
+    const { code, output } = await run({ NOVI_LOG_LEVEL: "loud", NOVI_PROT: "x" });
+    expect(code).toBe(1);
+    expect(logged(output).map((line) => line.level)).toEqual(["info", "warn", "error"]);
+    expect(output).toContain("NOVI_LOG_LEVEL is");
+  }, 60_000);
 
   it("names a mistyped setting beside the one that seems to be missing", async () => {
     const { code, output } = await run({
