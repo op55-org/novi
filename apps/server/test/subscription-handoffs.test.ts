@@ -1,8 +1,11 @@
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { subscriptionRoutes as routes } from "@novi/core";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { expect, it, vi } from "vitest";
 import { applicationDatabaseError } from "../src/db/errors.ts";
 import { auditEvents, deliveries, jobs, sendings, subscriptions } from "../src/db/schema.ts";
+import * as calendar from "../src/subscriptions/schedule.ts";
 import { CLUSTER_DATABASES } from "./support/cluster.ts";
 import { opening } from "./support/cluster-runs.ts";
 import { manualClock } from "./support/server.ts";
@@ -44,6 +47,10 @@ async function takeOver({ b, c }: TwoServers) {
     .where(eq(jobs.kind, "subscription"));
   await b.jobs.runDue();
 }
+const sweep = async ({ b }: TwoServers) => {
+  await calendar.dueSubscriptions(b);
+  await b.jobs.runDue();
+};
 
 test("a copy the relay took is left alone by the server that takes over while that cannot be written down", async (w) => {
   const { a, c } = w;
@@ -149,6 +156,42 @@ test("a copy the relay had and had not answered when its server stopped is not s
   options.holdAnswer = false;
   await takeOver(w);
   expect(await w.state()).toMatchObject({ reports: 1, results: [DOUBTFUL] });
+});
+
+/** The statements of the migration that adds how far a subscription is settled. */
+async function settlingMigration() {
+  const file = (path: string) =>
+    readFile(fileURLToPath(new URL(`../drizzle/${path}`, import.meta.url)), "utf8");
+  const journal = JSON.parse(await file("meta/_journal.json")) as { entries: { tag: string }[] };
+  const tag = journal.entries.find((e) => e.tag.endsWith("_subscription_settled"))?.tag;
+  if (!tag) throw new Error("No migration adds it.");
+  return (await file(`${tag}.sql`)).split("--> statement-breakpoint");
+}
+
+test("a minute sent before an upgrade by a server whose clock is ahead is not sent after it", async (w) => {
+  const { a, c, spec } = w;
+  // The database's clock is behind the sender's, by a minute or two here.
+  const due = new Date(60_000 * Math.ceil((Date.now() + 60_000) / 60_000));
+  const schedule = {
+    frequency: "daily" as const,
+    hour: due.getUTCHours(),
+    minute: due.getUTCMinutes(),
+  };
+  await c.db.update(subscriptions).set({
+    spec: { ...spec, schedule },
+    nextAt: due,
+    settledAt: new Date(due.getTime() - 60_000),
+  });
+  w.clock.set(new Date(due.getTime() + 10_000));
+  await sweep(w);
+  expect(await w.state()).toMatchObject({ reports: 1, results: ["Sent"] });
+  await c.db.execute(sql`alter table subscriptions drop column settled_at`);
+  for (const statement of await settlingMigration()) await c.db.execute(sql.raw(statement));
+  // Abidjan keeps UTC, so the minute just sent is one of its calendar's too.
+  a.clock = manualClock(new Date(due.getTime() - 10_000));
+  expect((await w.zone("Africa/Abidjan")).status).toBe(200);
+  await sweep(w);
+  expect(await w.state()).toMatchObject({ reports: 1, results: ["Sent"] });
 });
 
 test("a save changes nothing when a report came due after its preview, and says so", async (w) => {
