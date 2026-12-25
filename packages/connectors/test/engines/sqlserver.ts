@@ -1,11 +1,15 @@
 import type { FormValue, SessionNeeds } from "@novi/core";
-import { readServerSettings } from "../../src/drivers/server-settings.ts";
-import { Session } from "../../src/drivers/sqlserver/session.ts";
-import { boundValue } from "../../src/drivers/sqlserver/values.ts";
 import { runLabel, sqlserverDriver } from "../../src/index.ts";
 import { sharedCertificates } from "../support/certificates.ts";
 import type { ConformanceDescriptor, Engine, Lacking } from "../support/conformance.ts";
 import { contextFor } from "../support/languages.ts";
+import {
+  randomName,
+  randomPassword,
+  readAddress,
+  type SqlServerAddress,
+  SqlServerAdmin,
+} from "../support/sqlserver-admin.ts";
 import { NO_CERTIFICATE, type StandInTable, startSqlServer } from "../support/sqlserver-standin.ts";
 import type { TdsAnswer, TdsAsked, TdsError } from "../support/tds-standin.ts";
 import type { TdsValue } from "../support/tds-types.ts";
@@ -55,27 +59,55 @@ const denseRows = (count: number) => `SELECT CAST(n.g % 2 AS bigint) AS x FROM $
 /** Ten thousand million rows of a join, counted: no row before it ends. */
 const SLOW = `SELECT COUNT_BIG(*) AS n FROM ${Array.from({ length: 10 }, (_, place) => `digits AS d${place}`).join(" CROSS JOIN ")} WHERE ${Array.from({ length: 10 }, (_, place) => `d${place}.d`).join(" + ")} = 95`;
 
+/** A table or a view of the fixture's: what makes it, what fills it, and what removes it. */
+interface Fixture {
+  create: string;
+  fill?: string[];
+  remove: string;
+}
+
 /** The fixture, in T-SQL, in the schema `schema`. */
-export const fixture = (schema: string): string[] => [
-  `CREATE TABLE ${schema}.customers (id int NOT NULL PRIMARY KEY, name nvarchar(100) NOT NULL)`,
-  `EXECUTE sys.sp_addextendedproperty N'MS_Description', N'People who buy', N'SCHEMA', N'${schema}', N'TABLE', N'customers'`,
-  `EXECUTE sys.sp_addextendedproperty N'MS_Description', N'Full name', N'SCHEMA', N'${schema}', N'TABLE', N'customers', N'COLUMN', N'name'`,
-  `CREATE TABLE ${schema}.orders (id int NOT NULL PRIMARY KEY,
+const fixture = (schema: string): Fixture[] => [
+  {
+    create: `CREATE TABLE ${schema}.customers (id int NOT NULL PRIMARY KEY, name nvarchar(100) NOT NULL)`,
+    fill: [
+      `EXECUTE sys.sp_addextendedproperty N'MS_Description', N'People who buy', N'SCHEMA', N'${schema}', N'TABLE', N'customers'`,
+      `EXECUTE sys.sp_addextendedproperty N'MS_Description', N'Full name', N'SCHEMA', N'${schema}', N'TABLE', N'customers', N'COLUMN', N'name'`,
+      `INSERT INTO ${schema}.customers VALUES (1, N'Ann Okafor'), (2, N'Bo Lindqvist'), (3, N'O''Brien; DROP TABLE customers')`,
+    ],
+    remove: `DROP TABLE IF EXISTS ${schema}.customers`,
+  },
+  {
+    create: `CREATE TABLE ${schema}.orders (id int NOT NULL PRIMARY KEY,
      customer_id int NULL REFERENCES ${schema}.customers (id), total decimal(12, 2) NULL, created_at datetime2(3) NULL)`,
-  `CREATE VIEW ${schema}.big_orders AS SELECT id, customer_id, total, created_at FROM ${schema}.orders WHERE total > 100`,
-  `CREATE TABLE ${schema}.types_demo (id int NOT NULL PRIMARY KEY, small_int smallint NULL, big_int bigint NULL,
+    fill: [
+      `INSERT INTO ${schema}.orders VALUES (1, 1, 25.5, '2024-01-02T10:00:00'), (2, 1, 150, '2024-02-03T11:00:00'),
+     (3, 2, 300.25, '2024-03-04T12:00:00')`,
+    ],
+    remove: `DROP TABLE IF EXISTS ${schema}.orders`,
+  },
+  {
+    create: `CREATE VIEW ${schema}.big_orders AS SELECT id, customer_id, total, created_at FROM ${schema}.orders WHERE total > 100`,
+    remove: `DROP VIEW IF EXISTS ${schema}.big_orders`,
+  },
+  {
+    create: `CREATE TABLE ${schema}.types_demo (id int NOT NULL PRIMARY KEY, small_int smallint NULL, big_int bigint NULL,
      ratio float NULL, amount decimal(12, 2) NULL, wide decimal(38, 6) NULL, flag bit NULL, day date NULL,
      local_ts datetime2(3) NULL, instant datetimeoffset(3) NULL, clock time(0) NULL, bytes varbinary(10) NULL,
      doc nvarchar(200) NULL, label nvarchar(50) NULL, price money NULL, seen datetime NULL)`,
-  `CREATE TABLE ${schema}.digits (d int NOT NULL PRIMARY KEY)`,
-  `INSERT INTO ${schema}.digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)`,
-  `INSERT INTO ${schema}.customers VALUES (1, N'Ann Okafor'), (2, N'Bo Lindqvist'), (3, N'O''Brien; DROP TABLE customers')`,
-  `INSERT INTO ${schema}.orders VALUES (1, 1, 25.5, '2024-01-02T10:00:00'), (2, 1, 150, '2024-02-03T11:00:00'),
-     (3, 2, 300.25, '2024-03-04T12:00:00')`,
-  `INSERT INTO ${schema}.types_demo VALUES
+    fill: [
+      `INSERT INTO ${schema}.types_demo VALUES
      (1, 42, 9007199254740993, 1.25, 12345.67, 12345678901234567890.123, 1, '2024-03-10', '2024-03-10T12:30:00',
       '2024-03-10T12:30:00+00:00', '13:45:30', 0x0102, N'{"a": 1}', N'héllo', 922337203685477.5807, '2024-03-10T12:30:00.007'),
      (2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`,
+    ],
+    remove: `DROP TABLE IF EXISTS ${schema}.types_demo`,
+  },
+  {
+    create: `CREATE TABLE ${schema}.digits (d int NOT NULL PRIMARY KEY)`,
+    fill: [`INSERT INTO ${schema}.digits VALUES (0), (1), (2), (3), (4), (5), (6), (7), (8), (9)`],
+    remove: `DROP TABLE IF EXISTS ${schema}.digits`,
+  },
 ];
 
 /** The bounds of each type of time, as it is written and as a result gives it. */
@@ -188,70 +220,67 @@ export const PASSWORD = "secret-password";
 // ---------------------------------------------------------------------------
 
 /**
- * The fixture on the server `url` names (`mssql://user:password@host:1433/database`,
- * with `?trust=1` where no authority signed its certificate), whose user
- * may create a schema and a user in the database: a schema and a reader of
- * this process's own, dropped after.
+ * The fixture on the server at `address`, whose user may create a schema
+ * and a user in the database: a schema and a reader of this run's own,
+ * whose password nobody knows, both removed after, whatever becomes of the
+ * run. `waitMs` is `SqlServerAdmin.close`'s.
  */
-async function startServer(url: string): Promise<Engine> {
-  const target = new URL(url);
-  const config = {
-    host: target.hostname,
-    port: Number(target.port || 1433),
-    database: decodeURIComponent(target.pathname.replace(/^\//, "")),
-    user: decodeURIComponent(target.username),
-    password: decodeURIComponent(target.password),
-    tls: target.searchParams.has("trust") ? "require" : "verify",
-    maxConnections: 1,
-  };
-  const context = sqlserverContext();
-  const admin = await Session.open(readServerSettings(config, { port: 1433 }), context);
-  const schema = `novi_conformance_${process.pid}`;
-  const reader = `novi_reader_${process.pid}`;
-  // Letters of each kind, and digits: what a server's password policy asks for.
-  const password = `Secret-password-${process.pid}`;
-  const [[edition] = []] = await admin.ask("SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)");
+export async function startServer(address: string, waitMs?: number): Promise<Engine> {
+  const admin = new SqlServerAdmin(readAddress(address));
+  try {
+    return await onServer(readAddress(address), admin);
+  } catch (error) {
+    await admin.close(waitMs).catch((left: unknown) => {
+      throw new AggregateError(
+        [error, left],
+        "The fixture was not made, and not all of it was removed.",
+      );
+    });
+    throw error;
+  }
+}
+
+async function onServer(address: SqlServerAddress, admin: SqlServerAdmin): Promise<Engine> {
+  const schema = randomName("novi_conformance");
+  const reader = randomName("novi_reader");
+  const password = randomPassword();
+  const [[edition] = []] = await admin.rows("SELECT CAST(SERVERPROPERTY('EngineEdition') AS int)");
   // Azure SQL Database keeps a user's password in the database; a server keeps a login's.
   const contained = edition === 5;
-  if (!contained) await admin.batch(`CREATE LOGIN ${reader} WITH PASSWORD = '${password}'`);
-  await admin.batch(
+  if (!contained) {
+    await admin.make(
+      `CREATE LOGIN ${reader} WITH PASSWORD = '${password}'`,
+      `IF SUSER_ID(N'${reader}') IS NOT NULL DROP LOGIN ${reader}`,
+    );
+  }
+  await admin.make(
     contained
       ? `CREATE USER ${reader} WITH PASSWORD = '${password}', DEFAULT_SCHEMA = ${schema}`
       : `CREATE USER ${reader} FOR LOGIN ${reader} WITH DEFAULT_SCHEMA = ${schema}`,
+    `DROP USER IF EXISTS ${reader}`,
   );
-  await admin.batch(`CREATE SCHEMA ${schema}`);
-  for (const statement of fixture(schema)) await admin.batch(statement);
+  await admin.make(`CREATE SCHEMA ${schema}`, `DROP SCHEMA IF EXISTS ${schema}`);
+  for (const { create, remove, fill = [] } of fixture(schema)) {
+    await admin.make(create, remove);
+    for (const statement of fill) await admin.rows(statement);
+  }
   // What docs/running.md asks an administrator to run.
-  await admin.batch(`GRANT SELECT ON SCHEMA::${schema} TO ${reader}`);
-  const read = { ...config, user: reader, password };
+  await admin.rows(`GRANT SELECT ON SCHEMA::${schema} TO ${reader}`);
+  const config = { ...address, user: reader, password, maxConnections: 1 };
   return engine({
-    config: read,
-    missing: { ...read, database: `novi_missing_${process.pid}` },
-    context,
+    config,
+    missing: { ...config, database: randomName("novi_missing") },
+    context: sqlserverContext(),
     schema,
     running: async (runId) => {
-      const [[count, rows] = []] = await admin.ask(
+      const [[count, rows] = []] = await admin.rows(
         `SELECT COUNT(*), CAST(MAX(row_count) AS int) FROM sys.dm_exec_requests
 WHERE CONVERT(varchar(128), context_info) LIKE @p1 + '%' AND session_id <> @@SPID`,
-        [boundValue(runLabel(runId), "text")],
+        [runLabel(runId)],
       );
       return Number(count) === 0 ? null : Math.max(1, Number(rows));
     },
-    stop: async () => {
-      for (const statement of [
-        "DROP VIEW $.big_orders",
-        "DROP TABLE $.orders",
-        "DROP TABLE $.customers",
-        "DROP TABLE $.types_demo",
-        "DROP TABLE $.digits",
-        "DROP SCHEMA $",
-        `DROP USER ${reader}`,
-        ...(contained ? [] : [`DROP LOGIN ${reader}`]),
-      ]) {
-        await admin.batch(statement.replace("$", schema));
-      }
-      admin.close();
-    },
+    stop: () => admin.close(),
   });
 }
 
