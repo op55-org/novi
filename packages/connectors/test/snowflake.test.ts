@@ -602,6 +602,31 @@ describe("a statement sent to Snowflake", () => {
     expect(sent).not.toContain("PRIVATE KEY");
   });
 
+  it("binds a double as one, whole or past the digits an exact number has", async () => {
+    const service = await standIn({ script: () => NUMBERS(1) });
+    const connection = await connect(service);
+    const values = [1e300, -1e300, 5e-324, 2, 2 ** 53, Number.MAX_SAFE_INTEGER];
+    const handle = await connection.run(
+      {
+        kind: "sql",
+        text: "SELECT ?, ?, ?, ?, ?, ?",
+        params: values,
+        kinds: ["number", "number", "number", "number", "number", "integer"],
+      },
+      { runId: nextId(), signal: new AbortController().signal, timeoutMs: 20_000 },
+    );
+    expect(await rowsOf(handle)).toEqual([[0]]);
+    const { bindings } = JSON.parse(service.requests[0]?.body ?? "");
+    expect(Object.values(bindings)).toEqual([
+      { type: "REAL", value: "1e+300" },
+      { type: "REAL", value: "-1e+300" },
+      { type: "REAL", value: "5e-324" },
+      { type: "REAL", value: "2" },
+      { type: "REAL", value: "9007199254740992" },
+      { type: "FIXED", value: "9007199254740991" },
+    ]);
+  });
+
   it("holds no connection while it runs, and is asked after less and less often", async () => {
     const service = await standIn({ script: () => NUMBERS(1, { runsFor: 1200 }) });
     const connection = await connect(service);

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type http from "node:http";
 import { setTimeout as pause } from "node:timers/promises";
+import type { ParamKind } from "@novi/core";
 import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import { AnswerReader, unreadableAnswer } from "./answer.ts";
@@ -32,6 +33,8 @@ const UNCONFIRMED =
 export interface Submission {
   text: string;
   params: readonly SqlParam[];
+  /** What each of `params` is (`RunRequest.kinds`); one not told goes by its value. */
+  kinds: readonly ParamKind[];
   /** Absent only while the form asks what there is to choose from. */
   database: string | undefined;
   warehouse: string | undefined;
@@ -45,19 +48,18 @@ export interface Submission {
 /**
  * A value with the type the API binds it as ("Using bind variables in a
  * statement"); every value travels as text. The statement casts each to the
- * type it compares as, so the type here says only what the text is.
+ * type it compares as, so the type here says only what the text is. A
+ * double is a `REAL` though it is whole: a `FIXED` has 38 digits, and 1e300
+ * written out has 301.
  */
-function bound(value: SqlParam): { type: string; value: string | null } {
+function bound(value: SqlParam, kind?: ParamKind): { type: string; value: string | null } {
   if (typeof value === "boolean") return { type: "BOOLEAN", value: String(value) };
   if (typeof value === "number") {
-    return { type: Number.isInteger(value) ? "FIXED" : "REAL", value: plain(value) };
+    const whole = kind !== "number" && Number.isSafeInteger(value);
+    return { type: whole ? "FIXED" : "REAL", value: String(value) };
   }
   return { type: "TEXT", value };
 }
-
-/** A whole number as digits: JavaScript writes one from 10^21 on with an exponent. */
-const plain = (value: number): string =>
-  Number.isInteger(value) ? BigInt(value).toString() : String(value);
 
 export class Statement {
   readonly #api: Api;
@@ -116,7 +118,8 @@ export class Statement {
    * then, since nothing of it runs.
    */
   async #submit(): Promise<http.IncomingMessage | null> {
-    const { text, params, database, warehouse, role, parameters, limitMs } = this.#submission;
+    const { text, params, kinds, database, warehouse, role, parameters, limitMs } =
+      this.#submission;
     const path = `${STATEMENTS}?requestId=${randomUUID()}&async=true`;
     let response: http.IncomingMessage;
     try {
@@ -134,7 +137,7 @@ export class Statement {
             ? {}
             : {
                 bindings: Object.fromEntries(
-                  params.map((value, index) => [String(index + 1), bound(value)]),
+                  params.map((value, index) => [String(index + 1), bound(value, kinds[index])]),
                 ),
               }),
           parameters,

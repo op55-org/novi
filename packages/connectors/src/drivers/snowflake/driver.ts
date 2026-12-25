@@ -2,6 +2,7 @@ import {
   type FormSpec,
   type FormValue,
   NoviError,
+  type ParamKind,
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
@@ -371,6 +372,7 @@ class SnowflakeConnection implements Connection {
   #submission(
     text: string,
     params: readonly SqlParam[],
+    kinds: readonly ParamKind[],
     limitMs: number,
     parameters: Submission["parameters"],
   ): Submission {
@@ -378,6 +380,7 @@ class SnowflakeConnection implements Connection {
     return {
       text,
       params,
+      kinds,
       database,
       warehouse,
       role,
@@ -420,7 +423,7 @@ class SnowflakeConnection implements Connection {
       if (options.anywhere !== true) await untilStopped(this.#session(), control);
       const sent = new Statement(
         this.#api,
-        this.#submission(text, params, control.engineLimit(), { query_tag: "novi" }),
+        this.#submission(text, params, [], control.engineLimit(), { query_tag: "novi" }),
       );
       statement = sent;
       this.#running.add(sent);
@@ -520,6 +523,7 @@ class SnowflakeConnection implements Connection {
     }
     const { text } = request;
     const params = request.params as SqlParam[];
+    const kinds = Array.isArray(request.kinds) ? (request.kinds as ParamKind[]) : [];
     checkSession(this.#context.session);
     checkReads(checkStatement(text, { syntax: this.#context.syntax(SQL_LANGUAGE), reads: READS }));
     const label = runLabel(options.runId);
@@ -545,7 +549,7 @@ class SnowflakeConnection implements Connection {
     }
     const statement = new Statement(
       this.#api,
-      this.#submission(text, params, control.engineLimit(), {
+      this.#submission(text, params, kinds, control.engineLimit(), {
         // Named in Snowflake's query history.
         query_tag: label,
         ...(maxRows === undefined ? {} : { rows_per_resultset: maxRows }),

@@ -21,7 +21,6 @@ import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.
 import { type CharTable, foldTable, lowerTable, upperTable } from "./case.ts";
 import {
   dateTrunc,
-  doubleDivide,
   doubleQuotient,
   engineError,
   errorField,
@@ -47,7 +46,7 @@ import {
   roundFifteenDigits,
   roundSmallDigits,
 } from "./shown-doubles.ts";
-import { exactWriters, holdsDigits, isDecfloat } from "./snowflake-exact.ts";
+import { divideDoubles, exactWriters, holdsDigits, isDecfloat } from "./snowflake-exact.ts";
 import { readingToUtc, shownReading, zoneReading } from "./utc-conversions.ts";
 
 /**
@@ -539,7 +538,7 @@ export const snowflake: Dialect = {
   },
   aggregateConflict: null,
   orderKey: nullsLast,
-  divide: (a, b) => doubleDivide(snowflake, a, b),
+  divide: (a, b) => divideDoubles(a, b, (value) => snowflake.finite(value)),
   quotient: doubleQuotient,
   // `/` of NUMBERs is a fraction, rounded; less its remainder, the dividend divides evenly.
   intDivide: (a, b) => whole(sql`(${a} - (${a} % ${b})) / ${b}`),

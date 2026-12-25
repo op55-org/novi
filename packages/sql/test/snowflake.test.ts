@@ -443,9 +443,74 @@ describe("Snowflake's exact numbers", () => {
     }
   });
 
-  it("compute in DECFLOAT what is kept in it", () => {
-    expect(written(times(col("price"), col("price")), priced("DECFLOAT(38)"))).toContain(
-      '(t0."price" * t0."price")',
+  it("refuse arithmetic Snowflake would round past a DECFLOAT's 38 digits", () => {
+    const tables = priced("DECFLOAT(38)");
+    const price = col("price");
+    const rounded = /keeps 38 digits of these numbers and rounds what needs more/;
+    const two = lit(2);
+    // (x + 2) - x is 1 where x is 38 nines.
+    for (const expr of [
+      call("-", [call("+", [price, two]), price]),
+      call("+", [price, two]),
+      call("-", [two, price]),
+      times(price, price),
+      times(call("-", [price]), two),
+      times(call("coalesce", [price, col("vendor_id")]), two),
+      call("+", [call("round", [price, two]), two]),
+    ]) {
+      expect(refusal(expr, tables), JSON.stringify(expr)).toMatch(rounded);
+    }
+    const summed = (name: string) =>
+      tryCompile(
+        resolve(
+          tableQuery("snowflake", "products", {
+            aggregations: [{ name: "v", expr: call(name, [price]) }],
+          }),
+          metadataFrom(tables),
+        ),
+        snowflake,
+        { reportTimeZone: "UTC", weekStart: 1 },
+      );
+    const total = summed("sum");
+    expect(total.ok ? "" : total.diagnostics[0]?.message).toMatch(rounded);
+    for (const name of ["min", "max", "avg", "median"]) expect(summed(name).ok, name).toBe(true);
+  });
+
+  it("compute with a DECFLOAT what adds no digits to it, and in doubles once told to", () => {
+    const tables = priced("DECFLOAT(38)");
+    const price = col("price");
+    expect(written(call("-", [price]), tables)).toContain('(- t0."price")');
+    expect(written(call("abs", [price]), tables)).toContain('ABS(t0."price")');
+    expect(written(call("round", [price, lit(2)]), tables)).toContain('ROUND(t0."price", 2)');
+    const double = 'CAST(t0."price" AS FLOAT)';
+    expect(written(times(call("to-number", [price]), price), tables)).toContain(` * ${double})`);
+    expect(written(call("/", [price, lit(3)]), tables)).toContain(`(${double} / CAST(`);
+  });
+
+  it("divide in doubles, whatever its operands are bound or stored as", () => {
+    const text = (expr: Expr) => {
+      const made = compiled("events", {
+        custom: [{ name: "v", expr }],
+        fields: [{ type: "custom", name: "v" } as never],
+      }).text;
+      return made.slice("SELECT ".length, made.indexOf(' AS "v"'));
+    };
+    const constant = (digits: string) => `CAST(CAST(? AS NUMBER(${digits})) AS FLOAT)`;
+    // Of two NUMBER(2, 1), Snowflake gives seven places: 0.3529412.
+    expect(text(call("/", [lit(1.2), lit(3.4)]))).toBe(
+      `(${constant("2, 1")} / ${constant("2, 1")})`,
+    );
+    const amount = 't0."amount"';
+    expect(text(call("/", [col("amount"), lit(3.4)]))).toBe(`(${amount} / ${constant("2, 1")})`);
+    // What is computed from constants is a NUMBER though Novi calls it a double.
+    const either = call("coalesce", [lit(1.2), lit(3.4)]);
+    expect(text(call("/", [either, lit(3)]))).toMatch(
+      /^\(CAST\(COALESCE\(.*\) AS FLOAT\) \/ CAST\(.*AS FLOAT\)\)$/,
+    );
+    expect(text(times(either, lit(3)))).toMatch(/^\(CAST\(COALESCE\(.*\) AS FLOAT\) \* /);
+    // A divisor that may not be finite is made missing before it is a double.
+    expect(text(call("/", [lit(1.2), col("amount")]))).toContain(
+      ` / NULLIF((CASE WHEN ${amount} > CAST('-inf' AS FLOAT) AND ${amount} < CAST('inf' AS FLOAT) THEN ${amount} END), 0))`,
     );
   });
 

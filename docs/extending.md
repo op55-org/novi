@@ -1627,6 +1627,9 @@ answers:
 | How does a result write its times? | Described two ways, as seconds and as nanoseconds, which near 1970 look alike; a statement may set the format | One form asked for with every statement, and no other read (`TIME_FORMATS`) |
 | Can one statement hold another that writes? | `->>` pipes one into the next; `WITH … AS PROCEDURE … CALL` | Both refused |
 | What do products of decimals keep? | At most 12 places, or the larger operand's, rounded | Computed as `DECFLOAT` where they would lose any |
+| What does a quotient of decimals keep? | Six places more than the dividend has, up to 12 | Both cast to doubles, constants too, which are bound as `NUMBER`s |
+| Does its widest exact type fail past its digits? | `NUMBER` does; `DECFLOAT` rounds to 38 | Sums, differences, products, and totals of a `DECFLOAT` column are refused before they run |
+| What is a number bound as? | `FIXED` holds 38 digits; `REAL` takes an exponent | By the kind the compiler gave it: a double is a `REAL` though it is whole |
 | What type has a choice among numbers of different places? | Not documented; `ROUND` to two places gives a number of two | Each is cast to the most places of any before one is chosen |
 | How does it round a double? | "A floating point number might not round as expected" | As its 15 significant digits, a small one's too (`shown-doubles.ts`) |
 | Do session parameters change functions? | `WEEK_START` changes `DATE_TRUNC('week')` and `DAYOFWEEK`; `TIMESTAMP_TYPE_MAPPING` changes what `TIMESTAMP` is | ISO days; full type names |

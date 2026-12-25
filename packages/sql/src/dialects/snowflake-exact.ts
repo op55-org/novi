@@ -1,7 +1,7 @@
 import { roundDigits } from "../compile/functions.ts";
 import type { CallContext, Compiled, FunctionWriter } from "../dialect.ts";
 import { join, raw, type Sql, sql } from "../sql.ts";
-import { fullDigits } from "./common.ts";
+import { fullDigits, quotientOf } from "./common.ts";
 
 /**
  * Exact numbers in Snowflake. A `NUMBER` has at most 38 digits, and a
@@ -15,6 +15,14 @@ import { fullDigits } from "./common.ts";
  * `DECFLOAT` where the product may need more: that holds 38 significant
  * digits at any place, and the cast back to a `NUMBER` with the product's
  * places fails past 38 digits, so nothing is rounded unsaid.
+ *
+ * A column that is a `DECFLOAT` itself may hold its 38 digits at any place,
+ * and Snowflake rounds a result that would need more, without an error
+ * (docs.snowflake.com/en/sql-reference/data-types-numeric): 99…9 (38 nines)
+ * plus 2, less 99…9, is not 2. Which values do is known only once they are
+ * read, so a sum, a difference, a product, or a total of such a column is
+ * refused before it runs. What adds no digits is not: a sign, a rounding, a
+ * least or greatest, a choice, a comparison.
  */
 
 /** The most digits a `NUMBER` has, and the most of them that follow the point. */
@@ -27,6 +35,9 @@ const WIDTH_UNKNOWN =
   "The database did not say how many digits follow the point in these numbers, so Novi does not multiply them here: the database could drop digits without saying so.";
 const TOO_MANY_PLACES =
   "Together these numbers have more digits after the point than Snowflake computes exactly. Round one of them first, or use “As a number” on one of them to compute approximately.";
+
+const ROUNDED_UNSAID =
+  "The database keeps 38 digits of these numbers and rounds what needs more without saying so, so Novi does not add or multiply them here. Use “As a number” on them to compute approximately.";
 
 /** How a `DECFLOAT` is named by the driver: `DECFLOAT(38)`. */
 const DECFLOAT = /^DECFLOAT\b/i;
@@ -74,25 +85,40 @@ function widest(written: Compiled, values: readonly Compiled[]): Compiled {
 }
 
 /**
- * An operand of arithmetic in doubles: a column of doubles as it is, and
- * anything else, a constant included (bound as a `NUMBER` where its digits
- * fit one), as a double, so no step is computed as `NUMBER`s and loses
- * places.
+ * An operand of arithmetic in doubles: a stored column of doubles as it is,
+ * and anything else as a double, so no step is computed as `NUMBER`s and
+ * loses places. A constant is bound as a `NUMBER` where its digits fit one,
+ * and what is computed from constants and exact numbers may be one too,
+ * whatever Novi calls its type.
  */
 const asDouble = (value: Compiled): Sql =>
-  value.type === "float" && value.literal === undefined
+  value.type === "float" && value.storedRead !== undefined
     ? value.sql
     : sql`CAST(${value.sql} AS FLOAT)`;
+
+/**
+ * `a / b` in doubles, missing where `b` is zero, or is not finite (`finite`
+ * makes it missing). Of two `NUMBER`s Snowflake keeps six places more than
+ * the first has, up to 12, and rounds the rest away, so 1.2 / 3.4 would be
+ * 0.3529412.
+ */
+export function divideDoubles(a: Compiled, b: Compiled, finite: (value: Sql) => Sql): Sql {
+  const divisor = asDouble(b.nonFinite === true ? { ...b, sql: finite(b.sql) } : b);
+  return quotientOf(asDouble(a), divisor, b, (value) => sql`NULLIF(${value}, 0)`);
+}
 
 const infix = (operands: readonly Sql[], operator: string): Sql =>
   sql`(${join(operands, ` ${operator} `)})`;
 
-/** `+` and `-`: exact, or failed past 38 digits, by Snowflake's own rules. */
+/** `+` and `-`: exact, or failed past 38 digits, by Snowflake's own rules; refused of a `DECFLOAT`. */
 const sum =
   (operator: "+" | "-"): FunctionWriter =>
   (context) => {
     const { args, call } = context;
     const float = call.type === "float";
+    if (!float && args.length > 1 && args.some(isDecfloat)) {
+      return context.unsupported(ROUNDED_UNSAID);
+    }
     const operands = args.map((arg) => (float ? asDouble(arg) : arg.sql));
     const [only] = operands;
     const written: Compiled = {
@@ -109,16 +135,7 @@ const sum =
 const product: FunctionWriter = (context) => {
   const { args, call } = context;
   if (call.type === "float") return { sql: infix(args.map(asDouble), "*"), type: "float" };
-  if (args.some(isDecfloat)) {
-    return {
-      sql: infix(
-        args.map((arg) => arg.sql),
-        "*",
-      ),
-      type: call.type,
-      databaseType: COMPUTED_DECFLOAT,
-    };
-  }
+  if (args.some(isDecfloat)) return context.unsupported(ROUNDED_UNSAID);
   const places = args.map(placesOf);
   if (places.some((each) => each === undefined)) return context.unsupported(WIDTH_UNKNOWN);
   const fractions = places.map((each) => each ?? 0).filter((each) => each > 0);
@@ -217,7 +234,10 @@ export function exactWriters(
     abs: keeping(writers.abs),
     min: keeping(writers.min),
     max: keeping(writers.max),
-    sum: keeping(writers.sum),
+    sum: (context) =>
+      isDecfloat(context.args[0] as Compiled)
+        ? context.unsupported(ROUNDED_UNSAID)
+        : widest(writers.sum(context), context.args),
     floor: whole(writers.floor),
     ceil: whole(writers.ceil),
     round: (context) => {
