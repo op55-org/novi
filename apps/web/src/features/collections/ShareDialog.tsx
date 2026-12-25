@@ -152,7 +152,9 @@ export function ShareDialog({
 
   // Who can open it where it is, with its data where some of them cannot see it; the
   // collection's audience alone where the server's account could not be read.
-  const publicLinks = open && allowed.data?.allowed && !allowed.isError;
+  // A later reading that fails takes nothing away: the review being written and an address shown
+  // once are inside. The server decides each act by itself.
+  const publicLinks = open && allowed.data?.allowed;
   const sentence =
     place.data === undefined || (atHere.isPending && !atHere.isError) ? null : (
       <p className="app-share__who" role="status">

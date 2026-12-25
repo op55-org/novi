@@ -10,7 +10,7 @@ import {
   visitorRoutes as visit,
 } from "@novi/core";
 import { reviewValuesError, sameExpr } from "@novi/query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiKey } from "../src/api/index.ts";
@@ -130,23 +130,22 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     allowed,
     multiple: false,
     required: false,
+    variables: ["Region"],
   };
   const reviewInputs = [
     {
       id: target.id,
       name,
-      parameters: [
-        {
-          name: "Region",
-          id: "region",
+      get parameters() {
+        return state.variables.map((name) => ({
+          name,
+          id: name.toLowerCase(),
           type: "text" as const,
-          slug: "region",
+          slug: name.toLowerCase(),
           required: true,
-          get multiple() {
-            return state.multiple;
-          },
-        },
-      ],
+          multiple: state.multiple,
+        }));
+      },
     },
   ];
   const reviewed = new Map<string, unknown>();
@@ -273,14 +272,19 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
     await waitFor(() => expect(wire.callsTo("GET", /public-links$/)).toHaveLength(1));
     return { wire, state };
   }
-  openQuestion(api, `/question/${target.id}`);
+  const { queryClient } = openQuestion(api, `/question/${target.id}`);
   vi.stubGlobal("fetch", (url: RequestInfo | URL, init?: RequestInit) =>
     String(url).includes("/public-links") ? wire.fetch(url, init) : api.fetch(url, init),
   );
   fireEvent.click(await screen.findByRole("button", { name: "Share" }));
   await waitFor(() => expect(wire.calls.length).toBeGreaterThan(0));
-  return { wire, state };
+  return { wire, state, queryClient };
 }
+/** The person comes back to the window, which reads what is out of date again. */
+const returnToWindow = () => act(() => void window.dispatchEvent(new Event("visibilitychange")));
+const field = (label: string) => screen.getByLabelText<HTMLInputElement>(label);
+/** Whether the values asked for wait for an answer, taking no change. */
+const checking = (label: string) => field(label).closest("fieldset")?.disabled;
 describe("public links in Share", () => {
   useBoxes(1200, 800);
   it("matches the server's SQL review requests and accepts the same content after an edit is reverted", async () => {
@@ -586,6 +590,147 @@ describe("public links in Share", () => {
         .getAllByRole("listitem")
         .map((item) => item.textContent),
     ).toEqual(values);
+  });
+
+  it("keeps a typed value while the preview is asked again, and never asks for it unasked", async () => {
+    const link = { ...example };
+    const { wire, state, queryClient } = await share(true, link);
+    state.required = true;
+    const asked = () => wire.callsTo("POST", /preview$/);
+    fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
+    fireEvent.change(await dialog.findByLabelText("Region"), { target: { value: "East" } });
+    // Both are read again when the window is; only the list of links is out of date.
+    const lists = wire.callsTo("GET", /public-links$/).length;
+    returnToWindow();
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBe(lists + 1));
+    expect(asked()).toHaveLength(1);
+    expect(field("Region").value).toBe("East");
+
+    // Asked twice more by the page, the first answer overtaken: the field waits with its text.
+    const gate = wire.hold("POST", /preview$/);
+    const again = () =>
+      act(() => void queryClient.resetQueries({ queryKey: ["review-public-link"] }));
+    again();
+    await waitFor(() => expect(asked()).toHaveLength(2));
+    again();
+    await waitFor(() => expect(asked()).toHaveLength(3));
+    await waitFor(() => expect(gate.count()).toBe(1));
+    expect(field("Region").value).toBe("East");
+    await waitFor(() => expect(checking("Region")).toBe(true));
+    click("Review SQL");
+    act(() => gate.release());
+    await waitFor(() => expect(checking("Region")).toBe(false));
+    expect(asked()).toHaveLength(3);
+    expect(field("Region").value).toBe("East");
+
+    // A review on its way takes no second press, and its answer comes late.
+    click("Review SQL");
+    await waitFor(() => expect(gate.count()).toBe(1));
+    await waitFor(() => expect(checking("Region")).toBe(true));
+    click("Review SQL");
+    expect(field("Region").value).toBe("East");
+    act(() => gate.release());
+    await dialog.findByText(/Region · .*East/);
+    expect(asked()).toHaveLength(4);
+    expect(asked()[3]?.body?.reviewValues).toEqual({ [target.id]: { region: "East" } });
+
+    // Someone else published first: the review starts again with what was typed.
+    link.revision++;
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await dialog.findByText(/changed while/);
+    await waitFor(() => expect(gate.count()).toBe(1));
+    expect(field("Region").value).toBe("East");
+    gate.end();
+    await waitFor(() => expect(checking("Region")).toBe(false));
+    click("Review SQL");
+    await dialog.findByText(/Region · .*East/);
+    fireEvent.click(dialog.getByRole("button", { name: "Publish changes" }));
+    await waitFor(() => expect(screen.queryByText("Values used for this review")).toBeNull());
+    expect(link.revision).toBe(3);
+  });
+
+  it("keeps a typed value after a review that failed", async () => {
+    const { wire, state } = await share();
+    state.required = true;
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "East" } });
+    wire.interrupt("POST", /preview$/, () => refuse(503, "unavailable", "Try again later."));
+    click("Review SQL");
+    await screen.findByText("Try again later.");
+    fireEvent.change(field("Region"), { target: { value: "West" } });
+    returnToWindow();
+    expect(field("Region").value).toBe("West");
+    click("Review SQL");
+    await screen.findByText(/Region · .*West/);
+    expect(wire.callsTo("POST", /preview$/).map((c) => c.body?.reviewValues)).toEqual([
+      undefined,
+      { [target.id]: { region: "East" } },
+      { [target.id]: { region: "West" } },
+    ]);
+  });
+
+  it("asks for the variables the SQL has now, keeping what was typed for them", async () => {
+    const { wire, state } = await share();
+    state.required = true;
+    state.variables = ["Region", "City"];
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "East" } });
+    fireEvent.change(field("City"), { target: { value: "York" } });
+    state.variables = ["City"];
+    click("Review SQL");
+    await waitFor(() => expect(screen.queryByLabelText("Region")).toBeNull());
+    expect(field("City").value).toBe("York");
+    click("Review SQL");
+    await screen.findByText(/City · .*York/);
+    expect(wire.callsTo("POST", /preview$/).at(-1)?.body?.reviewValues).toEqual({
+      [target.id]: { city: "York" },
+    });
+  });
+
+  it("asks for a value the SQL needs only once it is confirmed", async () => {
+    const { state } = await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    fireEvent.change(field("Label"), { target: { value: "Stores" } });
+    state.required = true;
+    click("Make public link");
+    fireEvent.change(await screen.findByLabelText("Region"), { target: { value: "East" } });
+    expect(field("Label").value).toBe("Stores");
+    click("Review SQL");
+    await screen.findByText(/Region · .*East/);
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+  });
+
+  it("leaves a label being typed alone when the preview asks for values", async () => {
+    const { wire, state } = await share();
+    const user = userEvent.setup();
+    state.required = true;
+    const gate = wire.hold("POST", /preview$/);
+    await user.click(await screen.findByRole("button", { name: "Make a link" }));
+    await waitFor(() => expect(gate.count()).toBe(1));
+    await user.type(screen.getByLabelText("Label"), "Board ");
+    gate.end();
+    await screen.findByLabelText("Region");
+    await user.keyboard("pack");
+    expect(field("Label").value).toBe("Board pack");
+  });
+
+  it("keeps an address shown once when a later reading of the permission fails", async () => {
+    const { wire } = await share();
+    fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+    await screen.findByText("Shop · Orders");
+    fireEvent.change(field("Label"), { target: { value: "Stores" } });
+    click("Make public link");
+    await screen.findByDisplayValue(/public#novi_pub_test$/);
+    wire.interrupt("GET", /allowed$/, () => refuse(503, "unavailable", "Try again later."));
+    const lists = wire.callsTo("GET", /public-links$/).length;
+    returnToWindow();
+    await waitFor(() => expect(wire.callsTo("GET", /allowed$/)).toHaveLength(2));
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBeGreaterThan(lists));
+    await act(() => new Promise((done) => setTimeout(done)));
+    expect(screen.getByDisplayValue(/public#novi_pub_test$/)).toBeTruthy();
   });
 
   it.each(["content", "address", "publisher", "comparison", "input definition"])(

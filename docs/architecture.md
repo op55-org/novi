@@ -362,6 +362,8 @@ until an administrator reviews and publishes each one again.
   of a multiple selection, and bind them into the seal. Check the exact
   keys by question and require each value. An empty list cannot satisfy a
   required input. Review values are neither saved nor used as visitor defaults.
+  The dialog keeps what was typed while the preview is asked again, and only
+  the person's own act asks: not a return to the window or the network.
   Rebuild and authorize the graph in another snapshot. Match the exact SQL
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation

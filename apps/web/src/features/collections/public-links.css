@@ -6,6 +6,11 @@
   gap: var(--space-3);
   overflow-wrap: anywhere;
 }
+fieldset.sharing__summary {
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
 .sharing__settings {
   max-width: 460px;
   gap: var(--space-4);
