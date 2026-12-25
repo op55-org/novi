@@ -174,10 +174,7 @@ try {
 
     const visitor = await open(null);
     await visitor.goto(`/public#${link.token}`);
-    const title = visitor.getByRole("heading", { name: name("C") });
-    await fits(visitor, "public-dashboard", title);
-    const tall = await lines(title);
-    if (phone && tall !== 3) faults.push(`390: a card's title takes ${tall} lines, not three`);
+    await fits(visitor, "public-dashboard", visitor.getByRole("heading", { name: name("C") }));
     await visitor.context().close();
   }
   assert.deepEqual(faults, []);

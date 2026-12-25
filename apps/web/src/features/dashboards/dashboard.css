@@ -549,19 +549,6 @@
     height: 420px;
   }
 
-  /* A phone's column is all the width there is: a title wraps, to three lines so its answer keeps
-     its place, and a heading wraps whole. */
-  .dash-card__title {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 3;
-    white-space: normal;
-  }
-
-  .dash-card__heading {
-    white-space: normal;
-  }
-
   .dash-grid__item[data-phone-height="auto"] .dash-card {
     min-height: 56px;
   }

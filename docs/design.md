@@ -109,8 +109,7 @@ is used for SQL only.
   the page: a name, a description, or a value may be one long run of
   letters. `base.css` says so for every heading and paragraph, and a grid
   that holds such text has columns that may shrink (`minmax(0, 1fr)`).
-  A card's title, whose height is the card's, is one line cut short, and
-  up to three on a phone. The `long-text` walkthrough measures the pages.
+  The `long-text` walkthrough measures the pages.
 
 ## Logo
 
