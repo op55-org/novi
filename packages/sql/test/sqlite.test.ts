@@ -201,24 +201,22 @@ describe.each<[string, BaseType]>([
           rows({ fields: [price], orderBy: [{ by: price, direction }] });
         expect(await sorted("asc")).toEqual([[-1.5], [3.5], [4], [null], [null], [null]]);
         expect(await sorted("desc")).toEqual([[4], [3.5], [-1.5], [null], [null], [null]]);
-        const more = { custom: [{ name: "more", expr: call("+", [price, lit(1)]) }] };
-        for (const [value, stages] of [
-          ["price", [{ breakouts: [{ name: "v", expr: price }] }]],
-          ["more", [{ ...more, breakouts: [{ name: "v", expr: custom("more") }] }]],
-          ["later", [{ fields: [price] }, { breakouts: [{ name: "v", expr: price }] }]],
-        ] as const) {
-          const add = value === "more" ? 1 : 0;
-          const counted = stages.map((stage) => ({
-            ...stage,
-            ...("breakouts" in stage
-              ? { aggregations: [{ name: "n", expr: call("count", []) }] }
-              : {}),
-          })) as Stage[];
-          expect(new Map((await rows(...counted)) as [unknown, unknown][])).toEqual(
+        const counted = {
+          aggregations: [{ name: "n", expr: call("count", []) }],
+        };
+        const more = { name: "more", expr: call("+", [price, lit(1)]) };
+        const cases: [added: number, stages: Stage[]][] = [
+          [0, [{ breakouts: [{ name: "v", expr: price }], ...counted }]],
+          [1, [{ custom: [more], breakouts: [{ name: "v", expr: custom("more") }], ...counted }]],
+          [0, [{ fields: [price] }, { breakouts: [{ name: "v", expr: price }], ...counted }]],
+        ];
+        for (const [added, stages] of cases) {
+          const groups = (await rows(...stages)) ?? [];
+          expect(new Map(groups.map(([value, count]) => [value, count]))).toEqual(
             new Map<unknown, unknown>([
-              [-1.5 + add, 1],
-              [3.5 + add, 1],
-              [4 + add, 1],
+              [-1.5 + added, 1],
+              [3.5 + added, 1],
+              [4 + added, 1],
               [null, 3],
             ]),
           );
