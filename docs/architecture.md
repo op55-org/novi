@@ -1264,31 +1264,31 @@ and planning costs vary. Cache hits incur none of these source calls.
 
 ### Parameters
 
-Parameters belong to dashboards (and native questions through their tags):
-a label, a type (text, number, boolean, date, date range), an operator, a
-default, and whether several values are allowed. A value must be what the
-type names: a `date` takes a day (`2026-01-15`), not an instant; a `date
-range` takes a range whose ends are days or instants; a parameter without
-`multiple` takes one value (a `between` takes its two ends). A value that
-does not fit is an error the person sees, never an empty result. A parameter is wired to
-each card by a *target*: a column in the input scope of one stage of a
-structured query (it becomes a filter in that stage, so a date filter on a
-question grouped by month goes where the date still exists), or a template
-tag of a native one. A SQL field filter must agree with the dashboard
-on the comparison as well as the type, and any tag must take as many
-values as the filter may ask for (`tagMismatch`): a save refuses a new
-wire that does not. The editor marks a mismatch and
-keeps the wire so changing the comparison back restores the selection.
-A wire saved before, a published copy's, and a scheduled report's are read
-by the same rule: without a value nothing is compared and the card runs;
-with one it is refused, naming the filter, and never runs the SQL's own
-comparison under the dashboard's name for it.
-A value tag only takes the value.
+Parameters belong to dashboards (and native questions through their
+tags): a label, a type (text, number, boolean, date, date range), an
+operator, a default, and whether several values are allowed. A value
+must be what the type names: a `date` takes a day (`2026-01-15`), not an
+instant; a `date range` takes a range whose ends are days or instants; a
+parameter without `multiple` takes one value (a `between` takes its two
+ends). A value that does not fit is an error the person sees, never an
+empty result. A parameter is wired to each card by a *target*: a column
+in the input scope of one stage of a structured query (it becomes a
+filter in that stage, so a date filter on a question grouped by month
+goes where the date still exists), or a template tag of a native one. A
+SQL field filter must agree with the dashboard on the comparison as well
+as the type, and any tag must take as many values as the filter may ask
+for (`tagMismatch`): a save refuses a new wire that does not. The editor
+marks a mismatch and keeps the wire so changing the comparison back
+restores the selection. A wire saved before, a published copy's, and a
+scheduled report's are read by the same rule: without a value nothing is
+compared and the card runs; with one it is refused, naming the filter,
+and never runs the SQL's own comparison under the dashboard's name for
+it. A value tag only takes the value.
 The widget, settings, review and server ask one rule which settings a
 comparison uses (`filterOptions`). A fixed list restricts what may be
-chosen whatever the comparison. Without one, number comparisons other than
-"Equal to" and "Not equal to" take typed bounds, and text patterns take
-typed values, several where allowed, without listing field values.
+chosen whatever the comparison. Without one, number comparisons other
+than "Equal to" and "Not equal to" take typed bounds, and text patterns
+take typed values, several where allowed, without listing field values.
 Range boundaries in a repeated local hour include the UTC offset.
 
 Values are sent by parameter id:
@@ -5720,43 +5720,63 @@ too, for scheduled reports, and titles a chart's items the same way.
   editing begins.
 - **What a filter can ask.** One table says which comparisons each kind of
   filter makes, how many values each takes, and which can list the wired
-  columns' values to choose from
-  (`PARAMETER_COMPARISONS` in `packages/core/src/parameter-input.ts`,
-  below the query library because a save's contract reads it). The query
-  library answers from it for everything above (`parameterValuesFor`,
-  `filterOptions`): the settings offer those comparisons, the control and
-  a public page take that many values, the words on the filter and in a
-  subscription's message say the comparison ("Not Yes", "At least 10"),
-  and the condition asks for it. A save refuses anything else at the
-  setting to change, a run at the filter. A value is read one way too
-  (`readParameterValue`), from a control, the address, a default, or a
-  run's request, for the builder's condition and a SQL variable alike. A
-  number is its digits, up to 38 of them, and never passes through a
-  JavaScript number, so `9.007199254740993e15` asks for
-  `9007199254740993`. A default that is not edited stays as it was given.
+  columns' values to choose from (`PARAMETER_COMPARISONS` in
+  `packages/core/src/parameter-input.ts`, below the query library because
+  a save's contract reads it). The query library answers from it for
+  everything above (`parameterValuesFor`, `filterOptions`): the settings
+  offer those comparisons, the control and a public page take that many
+  values, the words on the filter and in a subscription's message say the
+  comparison ("Not Yes", "At least 10"), and the condition asks for it. A
+  save refuses anything else at the setting to change, a run at the
+  filter. The table is of what a filter asks; a SQL question's field
+  filter makes the comparison its author gave it, so one wired to a filter
+  must make the same one ([Parameters](#parameters)).
+  A setting the comparison has no use for (choices read from the data,
+  several values) is set aside in the editor's draft (`changeFilter` in
+  `features/dashboards/editor.ts`): neither shown nor saved, and the
+  filter's again when its comparison is changed back.
+  A value is read one way too (`readParameterValue`), from a control, the
+  address, a default, or a run's request, for the builder's condition and
+  a SQL variable alike. A default that is not edited stays as it was
+  given.
+- **How a number is read** (`numberValue` in core, and `numberLiteral` in
+  the query library for the value a statement is given). A number may
+  travel as a double, and does where that changes nothing:
+
+  | Given as | Is |
+  | --- | --- |
+  | A JSON number | The double it already is. An id past 2^53 must be given as text |
+  | Text without an exponent (`1.50`, `9007199254740993`) | Its digits, up to 38. The statement is given a double where the double is written back the same (`0.1`), and otherwise the digits, bound exactly; whole numbers past 2^53 always as digits |
+  | A whole number with an exponent (`9.007199254740993e15`) | Its digits (`9007199254740993`), as above |
+  | A fraction with an exponent, or a number past 38 digits (`1.5e-7`, `1e300`, 2⁻³⁸ written out) | The double, where it is that number; else its digits, up to 38 |
+  | What neither 38 digits nor a double is | Refused: by a save where it is a default, and by a run |
+
+  The address carries a number as a JSON number under the same rule, and
+  as text otherwise.
 - **Choosing filter values.** The filter bar, the default picker, and
   subscription settings use the same choices. A fixed list offers only
   its options, with their labels, without a request, and keeps the
-  filter's kind. Each end of a between filter is chosen separately. A date
-  range names a whole period, a yes or no choice is a boolean, and
-  numbers compare by their exact digits, so `1.00` and `1` are the same
-  choice; two options that are the same choice are refused on save, as is
-  one the filter cannot read. The list restricts what the page offers and
-  what a click or a brush on a chart sets: a value it does not hold opens
-  the click's other choices, with no filter among them. It does not
-  restrict the address or a signed-in request, which take any value of
-  the filter's kind: a list is a convenience, never a rule on who may see
-  what (that is a row policy). Only a [public page](#public-links) is held
-  to it by the server. A default outside the list stays visible
-  for the editor to clear or replace before saving.
+  filter's kind. Each end of a between filter is chosen separately. A
+  date range names a whole period, a yes or no choice is a boolean, and
+  numbers compare by the digits they are read as, so `1.00` and `1` are
+  the same choice; two options that are the same choice are refused on
+  save, as is one the filter cannot read. The list restricts what the
+  page offers and what a click or a brush on a chart sets: a value it
+  does not hold opens the click's other choices, with no filter among
+  them. It does not restrict the address or a signed-in request, which
+  take any value of the filter's kind: a list is a convenience, never a
+  rule on who may see what (that is a row policy). Only a [public
+  page](#public-links) is held to it by the server. A default outside
+  the list stays visible for the editor to clear or replace before
+  saving.
   A free-form filter requests no list, and neither does one whose
   comparison is typed: the values of the wired columns (`targets`) are
-  listed for text and numbers compared whole ("Is", "Not equal to"). That
-  list comes from the dashboard's values route, with the other filters'
-  values. For a filter
-  added or changed in the editor, including changes to its wiring or a
-  wired question's query, the editor asks the first wired field it can
-  identify, with the person's own access.
+  listed for text and numbers compared whole ("Is", "Not equal to").
+  That list comes from the dashboard's values route, with the other
+  filters' values. For a filter added or changed in the editor,
+  including changes to its wiring or a wired question's query, the
+  editor asks the first wired field it can identify, with the person's
+  own access.
 - **Loading.** Cards in view run first, in one stream of the dashboard's
   run route; cards within a window's height of it follow in batches of
   four, one stream at a time, so a dashboard of many cards never starts
