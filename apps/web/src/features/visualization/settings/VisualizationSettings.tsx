@@ -23,6 +23,7 @@ import { type ReactNode, useContext, useEffect, useId, useMemo, useRef, useState
 import { sameValue } from "../../../app/drafts.ts";
 import { locale, t } from "../../../i18n/index.ts";
 import { ErrorState, SkeletonText } from "../../../ui/index.ts";
+import { DrawBoundary } from "../drawing/DrawBoundary.tsx";
 import { statsOf, useDrawingModule, useImplementation } from "../loading.ts";
 import { useVisualizationRegistry, VizResourcesContext } from "../registry.tsx";
 import { isChanged, removeAt, type SettingPath, setAt, storedAt } from "../sparse.ts";
@@ -71,7 +72,26 @@ const SERIES_CONTEXT = { width: 640, height: 400, mode: "interactive", theme: "a
  * visualization draws with now, marked where someone changed it, with a
  * way back to automatic one by one.
  */
-export function VisualizationSettings({
+export function VisualizationSettings(props: VisualizationSettingsProps) {
+  const registry = useVisualizationRegistry();
+  const { result, type, settings, version, className } = props;
+  // What a failure is of: with another answer, type, or settings it is tried again.
+  const asked = useMemo(() => ({}), [registry, result, type, settings, version]);
+  return (
+    <DrawBoundary
+      guarding={asked}
+      title={t("Novi could not show these settings")}
+      frame={(failure) => (
+        <div className={["viz-panel", className].filter(Boolean).join(" ")}>{failure}</div>
+      )}
+    >
+      {() => <Panel {...props} />}
+    </DrawBoundary>
+  );
+}
+
+/** The panel inside its guard: a definition is code that can throw as it reads its settings. */
+function Panel({
   result,
   type,
   settings: stored,
