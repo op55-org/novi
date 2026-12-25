@@ -354,6 +354,27 @@ describe("hexagons", () => {
   });
 });
 
+describe("the key of a density's colors", () => {
+  it("is in a line above the drawing, beside a low one, and gone where it would leave the cells less than half", async () => {
+    const result = fixtures.ordersByTotalAndDiscountBins();
+    const keyed = async (width: number, height: number, shape = "squares") => {
+      const drawn = await draw("density", result, { shape }, { ...staticContext(), width, height });
+      if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
+      const { options } = drawn.drawing;
+      if (options.legend === false) return "none";
+      const [bar] = (options.guides ?? []) as unknown as { place?: { side?: string } }[];
+      return bar?.place?.side ?? "legend";
+    };
+    expect(await keyed(640, 360)).toBe("legend");
+    expect(await keyed(200, 160)).toBe("top");
+    expect(await keyed(166, 62)).toBe("right");
+    // The smallest card of a dashboard, on a desktop and on a tablet.
+    expect(await keyed(125, 62)).toBe("none");
+    expect(await keyed(92, 62)).toBe("none");
+    expect(await keyed(92, 62, "contours")).toBe("none");
+  });
+});
+
 describe("a density's fit", () => {
   const score = (result: ResultSet, id = "density") => {
     const suitability = registry.get(id)?.suitability(result.columns, resultStats(result));

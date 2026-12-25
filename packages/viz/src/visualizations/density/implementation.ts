@@ -334,6 +334,12 @@ const TITLED_HEIGHT = 220;
 /** Pixels high a drawing is at least for its key to lie above it; in a lower one it stands beside. */
 const KEY_ABOVE_HEIGHT = 150;
 
+/**
+ * Pixels wide a drawing is at least for a key beside it, which takes some 60
+ * with its amounts: in a narrower one it would leave the cells less than half.
+ */
+const KEY_BESIDE_WIDTH = 150;
+
 /** Pixels a ramp takes in a legend's line beside its name: the ramp, its two ends written, and gaps. */
 const RAMP_LINE = 220;
 
@@ -341,18 +347,20 @@ const RAMP_LINE = 220;
  * The key of the colors as one bar with its amounts along it, where a
  * legend would not do: contours, whose bands it names each apart, in as
  * many rows as a small card has for the drawing itself; and cells of a
- * drawing narrower than a ramp's one line, which it cuts at the edge.
+ * drawing narrower than a ramp's one line, which it cuts at the edge. The
+ * smallest cards have none: the tooltip says each amount.
  */
 function keyOf(
   input: BuildInput<DensitySettings>,
   value: VizColumn | undefined,
-): Pick<ChartConfig, "guides"> {
+): Pick<ChartConfig, "guides" | "legend"> {
   const { settings, context, stats } = input;
   const contours = settings.shape === "contours";
   const name = contours ? smoothedLabel(input, value) : amountLabel(input, value);
   if (!contours && estimateText(name, "12px sans-serif") + RAMP_LINE <= context.width) return {};
   const format = value && valueAxisFormat([value], settings.columns, stats);
   const above = context.height >= KEY_ABOVE_HEIGHT;
+  if (!above && context.width < KEY_BESIDE_WIDTH) return { legend: false };
   return {
     guides: [
       colorbar({

@@ -5210,7 +5210,9 @@ measure of them adds up to, as cells colored by their amount.
   the others for a contour is still seen, and it is the cells the pointer
   reads and clicks. One bar keys the levels.
 - Colors run from nothing to the largest amount, or by logarithms from the
-  least, as a heatmap's do.
+  least, as a heatmap's do. The key stands above the cells, or beside them
+  in a low card; the smallest cards have none, and the tooltip says each
+  amount.
 
 **A network** draws the names of two groupings as things and each pair in
 a row as a link between them (Herceg's `graph`), as wide as a measure
