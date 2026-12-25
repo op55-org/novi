@@ -359,8 +359,9 @@ async function hover(page, figure, names) {
 }
 
 /**
- * That going along each of `rows`' lines, a little off its middle as a hand
- * is, reads that row, on a chart that names a line for each.
+ * That going along each of `rows`' lines, a little over its middle and a
+ * little under it as a hand does, reads that row, on a chart that names a
+ * line for each.
  */
 async function follow(page, figure, where, rows, names) {
   const box = await figure.boundingBox();
@@ -368,15 +369,17 @@ async function follow(page, figure, where, rows, names) {
   for (const [name] of rows) {
     const label = await figure.locator("svg text", { hasText: name }).first().boundingBox();
     assert.ok(label, `${name} is not written`);
-    const y = label.y + label.height / 2 + 2;
-    let read = false;
-    for (let x = box.x + label.width; x < box.x + box.width && !read; x += 4) {
-      await page.mouse.move(x, y);
-      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
-      const words = await tooltip(figure);
-      read = words.includes(name) && names(words);
+    for (const off of [-1.5, 1.5]) {
+      const y = label.y + label.height / 2 + off;
+      let read = false;
+      for (let x = box.x + label.width; x < box.x + box.width && !read; x += 4) {
+        await page.mouse.move(x, y);
+        await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
+        const words = await tooltip(figure);
+        read = words.includes(name) && names(words);
+      }
+      if (!read) fault(where, `no words ${off < 0 ? "over" : "under"} the middle of ${name}`);
     }
-    if (!read) fault(where, `no words on the line of ${name}`);
   }
 }
 
