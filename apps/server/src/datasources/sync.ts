@@ -657,6 +657,9 @@ export async function syncDatasource(
     const passed = walk.end();
     const { leftOut } = walk;
     const partly = leftAnyOut(leftOut);
+    const outcome: Partial<typeof dataSources.$inferInsert> = partly
+      ? { syncStatus: "unfinished", lastSyncError: leftOutWords(leftOut) }
+      : { syncStatus: "ok", lastSyncedAt: now, lastSyncError: null };
     const finished = await transaction(services.db, async (tx) => {
       if (!(await holds(tx)) || !(await holdRound(tx, datasourceId, round))) return false;
       let changed = false;
@@ -672,9 +675,7 @@ export async function syncDatasource(
       await tx
         .update(dataSources)
         .set({
-          ...(partly
-            ? { syncStatus: "unfinished", lastSyncError: leftOutWords(leftOut) }
-            : { syncStatus: "ok", lastSyncedAt: now, lastSyncError: null }),
+          ...outcome,
           syncProgress: null,
           // The round is over: a pass of it still running elsewhere records nothing more.
           syncRound: round + 1,
