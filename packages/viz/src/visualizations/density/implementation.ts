@@ -131,6 +131,7 @@ export const implementation: VisualizationImplementation<DensitySettings> = {
             kind: "choice",
             key: "shape",
             label: "Cells",
+            helpFromDrawing: true,
             options: [
               { value: "squares", label: "Squares" },
               { value: "hexagons", label: "Hexagons" },

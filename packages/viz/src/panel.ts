@@ -86,11 +86,16 @@ export function shownWhen<C extends VizColumn>(
   );
 }
 
-/** A form's control as a panel takes it: shown by a `PanelVisibility`. */
+/**
+ * A form's control as a panel takes it: shown by a `PanelVisibility`, and
+ * for some, with help that depends on the answer, which the drawing gives
+ * (`ChartDrawing.settingHelp`): the panel draws to read it.
+ */
 type PanelFormControl<C> = C extends unknown
   ? Omit<C, "visibleWhen"> & {
       visibleWhen?: PanelVisibility | undefined;
       requires?: keyof VizResources;
+      helpFromDrawing?: boolean | undefined;
     }
   : never;
 

@@ -103,7 +103,10 @@ export function VisualizationSettings({
   const needsDrawing =
     ready?.panel.sections.some((section) =>
       section.controls.some(
-        (control) => control.kind === "per-series" || ("requires" in control && control.requires),
+        (control) =>
+          control.kind === "per-series" ||
+          ("requires" in control && control.requires) ||
+          ("helpFromDrawing" in control && control.helpFromDrawing),
       ),
     ) ?? false;
   const drawing = useMemo(() => {

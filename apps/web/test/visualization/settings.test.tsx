@@ -154,6 +154,18 @@ describe("the settings panel", () => {
     expect(saved['["sum_cost","North"]']?.title).toBe("Northern costs");
   });
 
+  it("says beside a choice what the drawing of this answer has to say of it", async () => {
+    const orders = fixtures.rawOrders(60);
+    const start = { x: "total", y: "discount" };
+    renderWithRegistry(<Page result={orders} type="density" start={start} />);
+    const panel = within(screen.getByTestId("panel"));
+    const cells = await panel.findByRole("radiogroup", { name: /^Cells/ });
+    expect(panel.queryByText("A click on a hexagon opens nothing.")).toBeNull();
+    await userEvent.setup().click(within(cells).getByRole("radio", { name: "Hexagons" }));
+    expect(stored()).toEqual({ ...start, shape: "hexagons" });
+    expect(await panel.findByText("A click on a hexagon opens nothing.")).toBeDefined();
+  });
+
   it("says nothing can be set while there is no result yet", () => {
     renderWithRegistry(
       <VisualizationSettings result={undefined} type="auto" settings={{}} onChange={() => {}} />,
