@@ -129,11 +129,18 @@ export function outsideList(parameter: Parameter, value: ParameterValue | undefi
 /**
  * Whether whoever opened a public link may ask a published filter for a
  * value: one its comparison can use and, where the publisher fixed a list,
- * one the list holds, whatever the comparison. The server refuses any other;
- * the page asks this too, so a value kept from an earlier publication is let
- * go before it is sent.
+ * one the list holds, whatever the comparison. The filter's own default may
+ * be asked whole though its list lacks it: the review showed it, and the
+ * page opens with it. The server refuses any other; the page asks this too,
+ * so a value kept from an earlier publication is let go before it is sent.
+ *
+ * It is a rule for a stranger alone. Someone signed in reads by their own
+ * access, whatever a list offers (`outsideList`).
  */
 export function visitorMayAsk(parameter: Parameter, value: ParameterValue): boolean {
   const filter = parameterFilter(parameter, col("value"), value);
-  return !(filter && "error" in filter) && !outsideList(parameter, value);
+  if (filter && "error" in filter) return false;
+  return (
+    !outsideList(parameter, value) || parameterValuesFor(parameter).same(value, parameter.default)
+  );
 }

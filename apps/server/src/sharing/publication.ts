@@ -25,6 +25,7 @@ import {
   linkDestinations,
   listsTargets,
   outputColumns,
+  outsideList,
   queryWords,
   sameExpr,
   templateTags,
@@ -534,9 +535,12 @@ export async function publication(
     ...document,
     contentHash: digestOf(publicationChoices(document)),
   });
-  // A visit starts from every default, so one its control would refuse closes the page as it opens.
+  // A visit starts from every default. One its comparison cannot use closes the page as it opens,
+  // and one its list lacks could never be chosen again.
   const { parameters } = publishedLayout({ copy, publicationId: target.id });
-  const refused = parameters.find((p) => p.default !== undefined && !visitorMayAsk(p, p.default));
+  const refused = parameters.find(
+    (p) => p.default !== undefined && (!visitorMayAsk(p, p.default) || outsideList(p, p.default)),
+  );
   if (refused)
     throw new NoviError(
       "invalid-request",

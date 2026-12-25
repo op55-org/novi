@@ -486,6 +486,7 @@ describe("a published copy", () => {
       { id: "like", type: "text", operator: "contains", values: list("EM") },
       { id: "is", type: "text", values: list("EMEA") },
       { id: "listed", type: "text", values: { source: "targets" } },
+      { id: "typed", type: "text" },
     ];
     await admin.ok(boards.save, {
       params,
@@ -539,8 +540,12 @@ describe("a published copy", () => {
       ["like", "E", false],
       ["is", "EMEA", true],
       ["is", "APAC", false],
+      ["is", "EMEA ", false],
+      ["is", "emea", false],
       // Without a fixed list, any value of its kind.
       ["listed", "APAC", true],
+      ["typed", "Nowhere", true],
+      ["typed", { type: "absolute", from: null, to: "2026-01-01" }, false],
     ];
     const { publicationId } = page;
     const cardId = page.cards[0]?.id ?? "";
@@ -552,9 +557,93 @@ describe("a published copy", () => {
       ];
       for (const { status, body } of answers) {
         expect.soft(status, `${filter} ${JSON.stringify(value)}`).toBe(taken ? 200 : 400);
-        if (!taken) expect.soft(body).toMatchObject({ error: { code: "invalid-request" } });
+        if (!taken)
+          expect.soft(body).toMatchObject({
+            error: {
+              code: "invalid-request",
+              message: "Choose a question and filter values from this page.",
+            },
+          });
       }
     }
+  });
+
+  it("answers the default a publisher approved though the filter's list lacks it, and nothing beside it", async () => {
+    const { admin, ids, server } = w;
+    const { id } = await admin.ok(boards.create, {
+      body: { name: "Approved", collectionId: ids.shared },
+    });
+    const params = { id };
+    const values = { source: "list" as const, options: [{ value: "EMEA" }] };
+    const areas = { type: "text" as const, values, required: true };
+    await admin.ok(boards.save, {
+      params,
+      body: {
+        ...documentOf(await admin.ok(boards.get, { params })),
+        parameters: [
+          { ...areas, id: "area", name: "Area", slug: "area", default: "EMEA" },
+          { ...areas, id: "areas", name: "Areas", slug: "areas", multiple: true, default: ["EMEA"] },
+        ],
+        cards: [
+          {
+            id: newId(),
+            tabId: null,
+            kind: "question",
+            questionId: ids.ordersQuestion,
+            x: 0,
+            y: 0,
+            w: 8,
+            h: 6,
+            wiring: ["area", "areas"].map((parameterId) => ({
+              parameterId,
+              target: { type: "column", stage: 0, column: col("region") },
+            })),
+          },
+        ],
+      },
+    });
+    const link = await makeLink(admin, { kind: "dashboard", id });
+    // A copy approved before a default had to be on its filter's list.
+    const [row] = await server.services.db
+      .select()
+      .from(publicLinks)
+      .where(eq(publicLinks.id, link.id));
+    const copy = structuredClone(row?.copy);
+    const [area, several] = copy?.dashboard?.parameters ?? [];
+    if (!copy || !area || !several) throw new Error("Missing copy");
+    area.default = "APAC";
+    several.default = ["APAC", "AMER"];
+    await server.services.db.update(publicLinks).set({ copy }).where(eq(publicLinks.id, link.id));
+
+    const guest = server.client();
+    const { publicationId, cards } = await guest.ok(visit.page, {}, link.options);
+    const cardId = cards[0]?.id ?? "";
+    const opened = await answer(guest, link, publicationId, cardId);
+    expect(opened).toMatchObject({ rowCount: expect.any(Number) });
+    const cases: [parameters: ParameterValues, taken: boolean][] = [
+      [{ area: "APAC" }, true],
+      [{ areas: ["APAC", "AMER"] }, true],
+      [{ area: "APAC", areas: ["APAC", "AMER"] }, true],
+      [{ area: "EMEA", areas: ["EMEA"] }, true],
+      [{ area: "AMER" }, false],
+      [{ areas: ["APAC"] }, false],
+      [{ areas: ["APAC", "EMEA"] }, false],
+    ];
+    for (const [parameters, taken] of cases) {
+      const body = { publicationId, parameters };
+      const answers = [
+        await guest.call(visit.run, { body: { ...body, cardId } }, link.options),
+        await guest.call(visit.values, { body: { ...body, filterId: "area" } }, link.options),
+      ];
+      expect(
+        answers.map(({ status }) => status),
+        JSON.stringify(parameters),
+      ).toEqual(taken ? [200, 200] : [400, 400]);
+    }
+    // What the page opens with is what it answers when that is sent.
+    expect(
+      await answer(guest, link, publicationId, cardId, { area: "APAC", areas: ["APAC", "AMER"] }),
+    ).toMatchObject({ rowCount: typeof opened === "string" ? opened : opened.rowCount });
   });
 
   describe("a number filter's saved exclusions", () => {

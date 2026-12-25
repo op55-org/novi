@@ -107,6 +107,20 @@ it.each([
   [{ type: "date", operator: "greater-than" }, ["2026-01-15"], "2026-01-14", false],
   [{ type: "boolean" }, ["true"], true, true],
   [{ type: "boolean" }, ["true"], false, false],
+  // Text is compared exactly as it is stored, and a number by its digits.
+  [{ type: "text" }, ["York"], "York ", false],
+  [{ type: "text" }, ["York"], "york", false],
+  [{ type: "text", multiple: true }, ["York"], ["York", ""], false],
+  [{ type: "number" }, ["9007199254740993"], "9.007199254740993e15", true],
+  [{ type: "number" }, ["9007199254740993"], "9007199254740992", false],
+  [{ type: "date-range" }, ["2026-01-01~2026-01-31"], "2026-01-01~2026-02-28", false],
+  // The default the publisher approved is taken whole, on the list or not.
+  [{ type: "text", default: "Leeds" }, ["York"], "Leeds", true],
+  [{ type: "text", default: "Leeds" }, ["York"], "London", false],
+  [{ type: "number", default: 7 }, [1], "7.0", true],
+  [{ type: "text", multiple: true, default: ["Leeds", "Hull"] }, ["York"], ["Leeds", "Hull"], true],
+  [{ type: "text", multiple: true, default: ["Leeds", "Hull"] }, ["York"], ["Leeds"], false],
+  [{ type: "text", multiple: true, default: ["Leeds"] }, ["York"], ["Leeds", "York"], false],
   // No value, and a filter without a list, are not limited; a value of another kind is refused.
   [{ type: "number", operator: "greater-than" }, [10], null, true],
   [{ type: "number", operator: "greater-than" }, null, 11, true],
@@ -116,7 +130,8 @@ it.each([
     source: "list" as const,
     options: options.map((value) => ({ value })),
   };
-  const filter = parameter({ ...spec, ...(values ? { values } : {}) });
+  const asked = spec as Partial<Parameter> & Pick<Parameter, "type">;
+  const filter = parameter({ ...asked, ...(values ? { values } : {}) });
   expect(visitorMayAsk(filter, value as ParameterValue)).toBe(may);
 });
 

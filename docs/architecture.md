@@ -392,7 +392,8 @@ until an administrator reviews and publishes each one again.
   requests and triggers one fresh document read. Keep compatible choices
   by filter id. A failed read or another conflict waits for Reload.
   Refuse a filter value its comparison cannot use or its fixed list does
-  not hold (`visitorMayAsk`, which the page asks before it keeps a choice).
+  not hold (`visitorMayAsk`, which the page asks before it keeps a choice),
+  except the filter's own default, which the review showed.
   A filter that is not required can still be cleared.
   Saved queries resolve only inside the copy. Project live metadata onto
   approved fields before expanding builders, joins, filter choices and
