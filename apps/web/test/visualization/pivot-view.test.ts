@@ -87,24 +87,18 @@ it.each([
   expect(kept.bounded("axes", "later")).toBeNull();
 });
 
-it("reads no answer of a pivot on once a statement of it was too large", () => {
+it("keeps a refusal for size to the answer it was given for", () => {
   const kept = keptView();
   const large = { why: "too-large", message: "Too large." };
-  kept.tooLarge("axes", "1", "Too large.", false);
+  kept.tooLarge("axes", "1", "Too large.");
   const told = kept.version();
   // The card and its expanded view hear of one refusal, and the grid hears of it more than once.
-  kept.tooLarge("axes", "1", "Too large.", false);
+  kept.tooLarge("axes", "1", "Too large.");
   expect(kept.version()).toBe(told);
-  for (const run of ["1", "later"]) expect(kept.bounded("axes", run)).toEqual(large);
+  expect(kept.bounded("axes", "1")).toEqual(large);
   expect(kept.bounded("other axes", "1")).toBeNull();
-});
-
-it("reads the next answer of a pivot on where a person's sort made it too large", () => {
-  const kept = keptView();
-  kept.tooLarge("axes", "1", "Too large.", true);
-  expect(kept.bounded("axes", "1")).toEqual({ why: "too-large", message: "Too large." });
-  expect(kept.bounded("axes", "later")).toBeNull();
-  // Refused without the sort too, it is too large for every answer.
-  kept.tooLarge("axes", "later", "Too large.", false);
-  expect(kept.bounded("axes", "last")).not.toBeNull();
+  // The next answer can be smaller. Refused in its turn, it is bounded too.
+  expect(kept.bounded("axes", "2")).toBeNull();
+  kept.tooLarge("axes", "2", "Too large.");
+  expect(kept.bounded("axes", "2")).toEqual(large);
 });

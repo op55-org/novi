@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DATASOURCE } from "../questions/fixtures.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
+import { windowAsk } from "../windows.ts";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
   cardRows,
@@ -120,7 +121,9 @@ function pivotShop() {
   api.answer = () => ({
     ...resultOf(
       columns,
-      rows.slice(0, 2000).map((row) => [row.id, row.status ?? "", row.amount]),
+      windows.rows
+        .slice(0, 2000)
+        .map((row) => [Number(row.id), String(row.status), Number(row.amount)]),
     ),
     truncated: true,
     readsOn: true,
@@ -320,7 +323,7 @@ describe("a dashboard card's table the row limit cut", () => {
     expect(windows.asked.slice(before).map((a) => a.window.part)).toEqual(["across", "totals"]);
   });
 
-  it("draws the first rows in the card and its expanded view where a page of the pivot is too large, and in the next answer too", async () => {
+  it("draws the first rows in the card and its expanded view where a page of the pivot is too large, and asks once for each answer since", async () => {
     const { api, windows } = pivotShop();
     openDashboard(api);
     const region = await card();
@@ -344,15 +347,29 @@ describe("a dashboard card's table the row limit cut", () => {
         expect(view.querySelector(".viz__notice")?.textContent).toMatch(large);
       }
     });
-    // The next answer is as large: it is not asked for part by part to be refused again.
-    const [runs, calls] = [api.runs.length, api.windowCalls.length];
+    // One of the two asked, and neither asks again of this answer.
+    const refused = api.windowCalls.length;
     await user.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Every order" })).toBeNull());
-    await user.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(api.runs.length).toBeGreaterThan(runs));
-    await waitFor(() => expect(region.querySelector(".viz")?.getAttribute("data-busy")).toBeNull());
-    expect(region.querySelector(".viz__notice")?.textContent).toMatch(large);
-    expect(api.windowCalls).toHaveLength(calls);
+    expect(api.windowCalls).toHaveLength(refused);
+    const refresh = () => user.click(screen.getByRole("button", { name: "Refresh" }));
+    const openings = () =>
+      api.windowCalls.slice(refused).filter(({ body }) => windowAsk(body).window.part === "across");
+    // As large as before: its size is asked for once, and it is bounded again.
+    await refresh();
+    await waitFor(() => expect(openings()).toHaveLength(1));
+    await waitFor(() => expect(region.querySelector(".viz__notice")?.textContent).toMatch(large));
+    expect(region.querySelector(".viz-reading")).toBeNull();
+    // The source shrinks to two headings, which fit: every group is read again.
+    windows.rows = windows.rows.map((row) => ({
+      ...row,
+      status: row.status === "Refunded" ? "Paid" : row.status,
+    }));
+    await refresh();
+    await within(region).findByText(/3,000 rows/);
+    expect(openings()).toHaveLength(2);
+    expect(region.querySelector(".viz-reading")).not.toBeNull();
+    expect(region.textContent).not.toMatch(/too large/);
   });
 
   it("reads on through the card's window route, at the revisions the page read", async () => {

@@ -65,12 +65,11 @@ export interface KeptView {
    */
   drew(key: string, runId: string): void;
   /**
-   * A window of these axes needs a statement larger than the engine takes,
-   * which `message` says. Every answer's is as large, so none is read on
-   * again, except where a person's own sort was in it (`sorted`): the next
-   * answer is read without.
+   * A window of this answer's axes needs a statement larger than the
+   * engine takes, which `message` says. It holds for this answer alone:
+   * another can have fewer headings, and is asked for once in its turn.
    */
-  tooLarge(key: string, runId: string, message: string, sorted: boolean): void;
+  tooLarge(key: string, runId: string, message: string): void;
   /**
    * Why the pivot stays the rows this answer holds, or null while it reads
    * on: it is too large, or the reading that retried a loss lost records in
@@ -120,7 +119,7 @@ export function keptView(): KeptView {
   let left: LeftView | null = null;
   let count = 0;
   let loss: { key: string; runId: string; repeated: boolean } | undefined;
-  let refused: { key: string; runId: string | null; message: string } | undefined;
+  let refused: { key: string; runId: string; message: string } | undefined;
   const drawers: ViewDrawer[] = [];
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -129,7 +128,7 @@ export function keptView(): KeptView {
   };
   const current = (): LeftView | null => drawers.at(-1)?.look() ?? left;
   const bounded = (key: string, runId: string): Bounded | null => {
-    if (refused?.key === key && (refused.runId ?? runId) === runId)
+    if (refused?.key === key && refused.runId === runId)
       return { why: "too-large", message: refused.message };
     const lost = loss?.key === key && loss.runId === runId && loss.repeated;
     return lost ? { why: "headings" } : null;
@@ -145,9 +144,9 @@ export function keptView(): KeptView {
     drew(key, runId) {
       if (loss?.key === key && loss.runId !== runId) loss = undefined;
     },
-    tooLarge(key, runId, message, sorted) {
+    tooLarge(key, runId, message) {
       if (bounded(key, runId)?.why === "too-large") return;
-      refused = { key, runId: sorted ? runId : null, message };
+      refused = { key, runId, message };
       changed();
     },
     bounded,

@@ -4368,12 +4368,14 @@ larger than its engine takes, such as ClickHouse's 128 KiB
 refuses it before it is sent, for a reason of its own (`details.reading`
 is `too-large`), since asking again is refused again. On that reason
 alone (`ReadingTooLarge`) the page draws the bounded pivot from the
-answer's rows, and says their limit and what to choose less of. It asks
-for no window of the next answer either, unless the statement held a sort
-a person chose: the next answer is read on without it. A pivot of more
-values than a view takes (`VIEW_PIVOT_MEASURES`) is bounded before it
-asks. Access refused and a reading that expired never bring back rows the
-page holds.
+answer's rows, and says their limit and what to choose less of. The
+refusal belongs to the answer it was given for: neither the card nor
+Expand asks again of that one, and the next, which can have fewer
+headings, is asked for once in its turn. A sort a person chose that was
+in the refused statement is not kept, so the next answer is read on
+without it. A pivot of more values than a view takes
+(`VIEW_PIVOT_MEASURES`) is bounded before it asks. Access refused and a
+reading that expired never bring back rows the page holds.
 
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
