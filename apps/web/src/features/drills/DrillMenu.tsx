@@ -3,7 +3,7 @@ import type { StructuredQuery } from "@novi/core";
 import type { Drill } from "@novi/query";
 import { ChevronRight, Filter, RotateCw, Rows3, Split, ZoomIn } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { type ReactNode, useRef } from "react";
+import { type ReactNode, useLayoutEffect, useRef } from "react";
 import { t } from "../../i18n/index.ts";
 import { useFloatingContainer, useItemsLoading } from "../../ui/index.ts";
 import type { ScreenRect } from "../visualization/index.ts";
@@ -63,6 +63,37 @@ const ICONS: Record<Drill["kind"], ReactNode> = {
 };
 
 /**
+ * Ends the tap that opened the menu where it is. A chart hears a tap as the
+ * finger lifts, before the browser is done with it: a mouse press and a
+ * click follow at the same place. The press puts the focus on the chart,
+ * which closes a menu, and the click would choose an entry opened under the
+ * finger. A touch that ends with none begun since the menu opened is that
+ * tap, and preventing its end keeps both from being sent.
+ */
+function useTapEnded(open: boolean) {
+  useLayoutEffect(() => {
+    if (!open) return;
+    const ended = new AbortController();
+    const { signal } = ended;
+    document.addEventListener("touchstart", () => ended.abort(), {
+      capture: true,
+      passive: true,
+      signal,
+    });
+    document.addEventListener(
+      "touchend",
+      (event) => {
+        event.preventDefault();
+        ended.abort();
+      },
+      // Not passive: a passive listener cannot prevent anything.
+      { capture: true, passive: false, signal },
+    );
+    return () => ended.abort();
+  }, [open]);
+}
+
+/**
  * The menu a click on a result opens, at the place clicked: the page's own
  * actions, then filter by the value, see the rows, zoom in, split by
  * another column. Escape closes it and gives the focus back to what had it
@@ -90,6 +121,7 @@ export function DrillMenu({
   const giveBack = useRef(returnTo);
   if (returnTo !== null) giveBack.current = returnTo;
   useItemsLoading(content, waiting);
+  useTapEnded(open);
   return (
     <DropdownMenu.Root
       open={open}
