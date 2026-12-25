@@ -6,7 +6,7 @@ import {
   type SessionNeeds,
   SQL_LANGUAGE,
 } from "@novi/core";
-import { ByteMeter, droppedRow } from "../../batch-bytes.ts";
+import { ByteMeter } from "../../batch-bytes.ts";
 import { integerSetting, requiredText, secretSetting, textSetting } from "../../config.ts";
 import { invalidSetting, notReadOnly, unavailable } from "../../errors.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
@@ -15,8 +15,6 @@ import { ResourcePool } from "../../pool.ts";
 import {
   type BatchSource,
   BatchStream,
-  COMPLETE,
-  cutBy,
   RunControl,
   runLabel,
   untilStopped,
@@ -27,11 +25,8 @@ import type {
   ConnectContext,
   Connection,
   Driver,
-  DriverValue,
   IntrospectedTable,
   IntrospectOptions,
-  RunColumn,
-  RunEnd,
   RunHandle,
   RunOptions,
   RunRequest,
@@ -42,28 +37,23 @@ import { unreadableAnswer } from "./answer.ts";
 import { Api, closed, hostOf } from "./api.ts";
 import { type CatalogRow, listTables, quotedName } from "./catalog.ts";
 import { Result } from "./result.ts";
+import { PartitionRows } from "./rows.ts";
 import { Secrets } from "./secrets.ts";
 import { readPrivateKey, Tokens } from "./sign-in.ts";
 import { Statement, type Submission } from "./statement.ts";
-import {
-  resultTypeName,
-  snowflakeBaseType,
-  TIME_FORMATS,
-  UnreadableValue,
-  valueReader,
-} from "./types.ts";
+import { TIME_FORMATS, UnreadableValue } from "./types.ts";
 
 /**
  * Snowflake over its SQL API (docs.snowflake.com/en/developer-guide/sql-api),
  * with no client library: HTTPS requests signed in with the user's key pair
  * (`sign-in.ts`). Each run is one statement, sent to run on its own and
  * asked after until it ends (`statement.ts`), its values bound, its rows
- * read a partition at a time as they arrive (`answer.ts`, `result.ts`).
+ * read a partition at a time (`answer.ts`, `result.ts`) and handed on once
+ * the partition has said whose they are (`rows.ts`).
  *
  * Written from the documentation; nothing here has run against an account.
  */
 
-const ROWS_PER_BATCH = 2000;
 /** The longest row of a statement of Novi's own (the catalog, the connection test). */
 const OWN_ROW_BYTES = 16 * 1024 * 1024;
 /** The most of all the rows of one, in characters: they are held together. */
@@ -567,72 +557,42 @@ class SnowflakeConnection implements Connection {
     });
     const { room } = control;
     const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, room);
-    let result: Result;
-    let columns: RunColumn[];
-    let readers: ((value: unknown) => DriverValue)[];
+    const failed = (error: unknown) =>
+      error instanceof UnreadableValue
+        ? new NoviError("query-failed", `${error.message} Convert the column to text in the query.`)
+        : this.#translate(error, text);
+    const start = async (): Promise<PartitionRows> => {
+      const result = await Result.open(statement, await statement.run(), maxRows, room);
+      const rows = new PartitionRows(result, meter, room);
+      // Before the columns are given on too: they are of the same answer.
+      await rows.load();
+      return rows;
+    };
+    let rows: PartitionRows;
     try {
-      const opened = statement
-        .run()
-        .then((answer) => Result.open(statement, answer, maxRows, room));
-      result = await untilStopped(opened, control);
-      columns = result.description.columns.map((column) => {
-        const databaseType = resultTypeName(column);
-        return { name: column.name, databaseType, baseType: snowflakeBaseType(databaseType) };
-      });
-      readers = columns.map((column) => valueReader(column.databaseType));
+      rows = await untilStopped(start(), control);
     } catch (error) {
       control.dispose();
       this.#release(lease, false);
-      throw control.settle(this.#translate(error, text));
+      throw control.settle(failed(error));
     }
-    let end: RunEnd | null = null;
     const source: BatchSource = {
       read: async () => {
-        if (end !== null) return end;
-        const batch: DriverValue[][] = [];
-        meter.begin();
-        while (batch.length < ROWS_PER_BATCH) {
-          const row = await result.row(meter.rowLimit);
-          if (row === null) {
-            end = result.end ?? COMPLETE;
-            break;
-          }
-          // A row past what the run may still read is not taken in.
-          if (row === TOO_LONG) {
-            end = cutBy("bytes");
-            break;
-          }
-          // One its room could not take was dropped: the rows end with it.
-          if (row === NO_ROOM) {
-            const dropped: DriverValue[] = columns.map(() => null);
-            droppedRow(dropped, result.dropped);
-            batch.push(dropped);
-            break;
-          }
-          const values = readers.map((read, index) => read(row[index]));
-          batch.push(values);
-          if (!meter.add(values)) break;
-        }
-        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
+        await rows.load();
+        const next = rows.next();
+        return "batch" in next ? control.counted(next.batch, next.bytes) : next;
       },
       release: async (complete) => {
-        result.destroy();
+        rows.destroy();
         this.#release(lease, complete);
       },
-      translate: (error) =>
-        error instanceof UnreadableValue
-          ? new NoviError(
-              "query-failed",
-              `${error.message} Convert the column to text in the query.`,
-            )
-          : this.#translate(error, text),
+      translate: failed,
     };
     return {
-      columns,
+      columns: rows.columns,
       batches: new BatchStream(source, control, null),
       engineId: statement.handle,
-      // A row read in part; a whole one is handed over in the batch it was read for.
-      readAhead: () => ({ rows: 0, bytes: result.held }),
+      readAhead: () => rows.held,
     };
   }
 
@@ -697,7 +657,11 @@ async function allRows(statement: Statement, columns: readonly string[]): Promis
   for (;;) {
     const row = await result.row(OWN_ROW_BYTES);
     if (row === null) {
-      if (result.end?.complete === true) return rows;
+      if (result.end === null) {
+        await result.next();
+        continue;
+      }
+      if (result.end.complete) return rows;
       throw unavailable(
         "Snowflake answered with only part of what Novi asked its catalog for, so Novi used none of it. Try again.",
       );

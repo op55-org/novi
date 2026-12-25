@@ -135,7 +135,8 @@ function readDescription(value: unknown, secrets: Secrets): Description {
  */
 export class AnswerReader {
   readonly #stream: Readable;
-  readonly #room: RunRoom | null;
+  /** Null without one, and once no more rows are kept: what is read then is within `READ_SLACK`. */
+  #room: RunRoom | null;
   readonly #secrets: Secrets;
   readonly #iterator: AsyncIterator<Buffer>;
   /** The piece being scanned, and where its unread part starts. */
@@ -171,7 +172,7 @@ export class AnswerReader {
   /** What the answer says of the whole result, once it was read. */
   description: Description | null = null;
 
-  /** Takes the text of each row given, where one is set. */
+  /** Takes the text of each row, given or passed over, where one is set. */
   digest: Hash | null = null;
 
   /** Bytes of the row `NO_ROOM` was given for, as far as it had arrived. */
@@ -217,14 +218,17 @@ export class AnswerReader {
   /**
    * The next row's values; null once the rows have ended and the answer
    * with them; `TOO_LONG` for a row of more than `limit` bytes and `NO_ROOM`
-   * for one the room could not take, after either of which nothing more is
-   * read. Rejects where the answer stops before its end, and with the
-   * room's refusal.
+   * for one the room could not take, which are read past: after either only
+   * `toEnd` may be asked for. Rejects where the answer stops before its end,
+   * and with the room's refusal.
    */
   async row(limit: number): Promise<unknown[] | null | typeof TOO_LONG | typeof NO_ROOM> {
     if (!(await this.#toRow())) return null;
     const text = await this.#value(limit);
-    if (typeof text !== "string") return text;
+    if (typeof text !== "string") {
+      await this.#passRow();
+      return text;
+    }
     this.given += text.length;
     this.digest?.update(text);
     const row = parse(text);
@@ -232,9 +236,24 @@ export class AnswerReader {
     return row;
   }
 
-  /** Reads past the rows that are left, keeping nothing of them, to the end of the answer. */
-  async toEnd(): Promise<void> {
-    while (await this.#toRow()) await this.#pass();
+  /** Reads past the rows that are left, keeping nothing of them, to the end of the answer; how many they were. */
+  async toEnd(): Promise<number> {
+    this.#room = null;
+    let rows = 0;
+    for (; await this.#toRow(); rows++) await this.#passRow();
+    return rows;
+  }
+
+  /** Passes over a row, or over what is left of one a part of which is held. */
+  async #passRow(): Promise<void> {
+    const past = new ReadPast(unreadableAnswer);
+    for (const piece of this.#pieces) {
+      this.digest?.update(piece);
+      if (past.read(piece, 0) !== null) throw unreadableAnswer();
+    }
+    this.#drop();
+    this.#room = null;
+    await this.#pass(past, this.digest);
   }
 
   /** Goes to where the next row starts; false once the rows have ended, and the answer with them. */
@@ -288,7 +307,10 @@ export class AnswerReader {
       this.description = readDescription(parse(text), this.#secrets);
     } else if (name === "code") this.code = textOf(await this.#parsed());
     else if (name === "statementHandle") this.handle = textOf(await this.#parsed());
-    else await this.#pass();
+    else {
+      await this.#peek();
+      await this.#pass();
+    }
   }
 
   /**
@@ -344,12 +366,11 @@ export class AnswerReader {
   }
 
   /** Passes over the next value, of any size, keeping nothing of it. */
-  async #pass(): Promise<void> {
-    await this.#peek();
-    const past = new ReadPast(unreadableAnswer);
+  async #pass(past = new ReadPast(unreadableAnswer), digest: Hash | null = null): Promise<void> {
     for (;;) {
       if (this.#piece !== null) {
         const end = past.read(this.#piece, this.#offset);
+        digest?.update(this.#piece.subarray(this.#offset, end ?? this.#piece.length));
         if (end !== null) {
           this.#offset = end;
           return;
@@ -364,7 +385,9 @@ export class AnswerReader {
   /**
    * The JSON value that starts at the next byte, as text. Brackets are
    * counted outside strings, and text the JSON grammar does not allow is
-   * left for the parser to refuse, which reads every value kept.
+   * left for the parser to refuse, which reads every value kept. Of one that
+   * is too long, or that the room could not take, what was kept stays held,
+   * and the rest unread.
    */
   async #value(limit: number): Promise<string | typeof TOO_LONG | typeof NO_ROOM> {
     let depth = 0;
@@ -408,22 +431,22 @@ export class AnswerReader {
           }
         }
         const part = piece.subarray(from, end < 0 ? length : end);
-        if (this.#held + part.length > limit) return this.#stop(TOO_LONG);
+        if (this.#held + part.length > limit) return TOO_LONG;
         if (end >= 0) {
           this.#offset = end;
           const whole = this.#pieces.length === 0 ? part : Buffer.concat([...this.#pieces, part]);
           this.#drop();
           return whole.toString("utf8");
         }
-        this.#piece = null;
         if (part.length > 0) {
           if (this.#room !== null && !this.#room.take(part.length)) {
             this.dropped = this.#held + part.length;
-            return this.#stop(NO_ROOM);
+            return NO_ROOM;
           }
           this.#pieces.push(part);
           this.#held += part.length;
         }
+        this.#piece = null;
       }
       if (this.#done) throw endedEarly();
       await this.#readOn();
@@ -450,12 +473,6 @@ export class AnswerReader {
       this.#piece = value;
       this.#offset = 0;
     }
-  }
-
-  /** Stops reading: what is held is dropped, and the stream is not read further. */
-  #stop<T extends typeof TOO_LONG | typeof NO_ROOM>(why: T): T {
-    this.destroy();
-    return why;
   }
 
   /** Forgets the pieces held, given back in the room. */

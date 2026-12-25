@@ -583,13 +583,16 @@ describe("an answer of the SQL API", () => {
     }
   });
 
-  it("gives no row longer than it was asked for, and reads nothing after it", async () => {
-    const long = `{"resultSetMetaData":{"numRows":3,"rowType":[]},"data":[["1"],["${"x".repeat(5000)}"],["3"]]}`;
+  it("gives no row longer than it was asked for, and is read past it to its end all the same", async () => {
+    const long = `{"resultSetMetaData":{"numRows":3,"rowType":[]},"data":[["1"],["${"x".repeat(5000)}"],["3"]],"code":"000604"}`;
     const answer = reader(long, 100);
     await answer.head();
     expect(await answer.row(1000)).toEqual(["1"]);
     expect(await answer.row(1000)).toBe(TOO_LONG);
     expect(answer.held).toBe(0);
+    // One row was left, and what follows the rows is known.
+    expect(await answer.toEnd()).toBe(1);
+    expect(answer.code).toBe("000604");
   });
 
   it("counts a row in its room as it is kept, and drops one the room cannot take", async () => {
@@ -613,6 +616,9 @@ describe("an answer of the SQL API", () => {
     await dropped.head();
     expect(await dropped.row(Number.POSITIVE_INFINITY)).toBe(NO_ROOM);
     expect(dropped.dropped).toBeGreaterThan(READ_SLACK);
+    expect(small.taken).toBe(0);
+    // What is only read past needs no room.
+    expect(await dropped.toEnd()).toBe(0);
     expect(small.taken).toBe(0);
   });
 });
@@ -862,7 +868,7 @@ describe("the rows of a statement", () => {
     expect(await read(5001)).toEqual({ rows: 5000, end: { complete: true } });
   });
 
-  it("past the run's own limit are not read, though Snowflake sends them", async () => {
+  it("past the run's own limit are given to no one, though Snowflake sends them", async () => {
     // In the answer that holds the limit's last row, and in partitions after it.
     for (const partitionRows of [10, 2]) {
       const service = await standIn({
@@ -1022,10 +1028,99 @@ describe("the rows of a statement", () => {
       rewrite: (text) =>
         text.replace('"numRows":5000', '"numRows":2').replace('"rowCount":5000', '"rowCount":2'),
     });
-    const { batches } = await run(await connect(service), "SELECT 1");
-    const error = await failure(batches[Symbol.asyncIterator]().next());
+    const error = await failure(run(await connect(service), "SELECT 1"));
     expect(error.code).toBe("query-failed");
   });
+
+  it("are given, their columns too, only once their partition has said whose they are, whatever ends the reading", async () => {
+    const other = "01b71944-0001-b181-0000-0129032279f6";
+    const last = (text: string, more: string) => text.replace(/\}$/, `,${more}}`);
+    // What only the end of an answer says, of the first partition and of a later one.
+    const wrong: Record<string, (text: string, partition: string | null) => string> = {
+      "another statement's": (text, partition) =>
+        partition === null
+          ? text.replace(/"statementHandle":"[^"]*"/, `"statementHandle":"${other}"`)
+          : last(text, `"statementHandle":"${other}"`),
+      cancelled: (text, partition) =>
+        partition === null ? text.replace('"090001"', '"000604"') : last(text, '"code":"000604"'),
+      "a row short": (text) => text.replace(/,\["\d*x*"\]\]/, "]"),
+      "no JSON after a row": (text) => text.replace(/\["\d*x*"\]\]/, '["1" "2"]]'),
+      "of other counts or columns": (text, partition) =>
+        partition === null
+          ? text.replace('"numRows":8', '"numRows":9')
+          : last(
+              text,
+              '"resultSetMetaData":{"numRows":8,"rowType":[{"name":"OTHER","type":"TEXT"}]}',
+            ),
+    };
+    const wide = "x".repeat(2 * READ_SLACK);
+    const limits: Record<string, Partial<RunOptions>> = {
+      none: {},
+      "a row": { maxRows: 1 },
+      "a few bytes": { maxBytes: 5 },
+      "the bytes of a row": { maxBytes: 60 },
+    };
+    for (const [end, options] of Object.entries(limits)) {
+      for (const [what, change] of Object.entries(wrong)) {
+        const service = await standIn({
+          // The third row of four is longer than what a limit of bytes lets be read.
+          script: () => ({
+            columns: [{ name: "T", type: "TEXT" }],
+            rows: { count: 8, row: (at) => [at === 2 ? wide : String(at)] },
+            partitionRows: 4,
+          }),
+          ignoresRowLimit: true,
+          rewrite: (text, arrived) =>
+            arrived.method === "GET" && !arrived.query.has("partition") ? change(text, null) : text,
+        });
+        const work = run(await connect(service), "SELECT 1", options);
+        await expect(work, `${what}, cut by ${end}`).rejects.toBeInstanceOf(NoviError);
+      }
+    }
+    // The rows of the first partition are its own; none of the second's are given.
+    for (const [what, change] of Object.entries(wrong)) {
+      const service = await standIn({
+        script: () => NUMBERS(8, { partitionRows: 4 }),
+        ignoresRowLimit: true,
+        rewrite: (text, arrived) =>
+          arrived.query.get("partition") === "1" ? change(text, "1") : text,
+      });
+      const { batches } = await run(await connect(service), "SELECT 1", { maxRows: 5 });
+      const rows = batches[Symbol.asyncIterator]();
+      expect((await rows.next()).value, what).toHaveLength(4);
+      await expect(rows.next(), what).rejects.toBeInstanceOf(NoviError);
+    }
+  });
+
+  it("are held a partition at a time, counted in the run's room until they are handed on", async () => {
+    const service = await standIn({ script: () => NUMBERS(9000, { partitionRows: 4500 }) });
+    const connection = await connect(service);
+    const room = new RecordingRoom(READ_SLACK);
+    const handle = await run(connection, "SELECT 1", { room });
+    expect(handle.readAhead().rows).toBe(4500);
+    expect(room.taken).toBe(handle.readAhead().bytes);
+    const rows = handle.batches[Symbol.asyncIterator]();
+    const left: number[] = [];
+    for (let next = await rows.next(); !next.done && left.length < 4; next = await rows.next()) {
+      expect(room.taken).toBe(handle.readAhead().bytes);
+      left.push(handle.readAhead().rows);
+    }
+    expect(left).toEqual([2500, 500, 0, 2500]);
+    await rows.return?.();
+    expect(room.taken).toBe(0);
+    expect(room.overdrawn).toBe(0);
+    // A download has no room that bounds it: a partition past any Snowflake is asked for is refused.
+    const wide = "x".repeat(1_000_000);
+    const endless = await standIn({
+      script: () => ({
+        columns: [{ name: "T", type: "TEXT" }],
+        rows: { count: 200, row: () => [wide] },
+      }),
+    });
+    expect((await failure(run(await connect(endless), "SELECT 1"))).message).toMatch(
+      /at once than Novi holds/,
+    );
+  }, 30_000);
 
   it("are no result where some are missing", async () => {
     const short = (text: string, arrived: Arrived) =>
@@ -1286,7 +1381,7 @@ describe("stopping a statement at Snowflake", () => {
     expect(Date.now() - from).toBeGreaterThanOrEqual(2950);
   });
 
-  it("is not confirmed by rows that turn out to be another statement's", async () => {
+  it("is not confirmed by an answer that turns out to be another statement's", async () => {
     const service = await standIn({
       script: () => NUMBERS(5000),
       // The answer that holds the rows alone, which says whose they are after them.
@@ -1299,17 +1394,13 @@ describe("stopping a statement at Snowflake", () => {
           : text,
     });
     const connection = await ready(service);
-    const controller = new AbortController();
     const sent: Promise<StopOutcome>[] = [];
     const from = Date.now();
-    const work = run(connection, "SELECT 1", {
-      signal: controller.signal,
+    const error = await runFailure(connection, "SELECT 1", {
       timeoutMs: 1000,
       lingering: (each) => sent.push(each),
     });
-    const { batches } = await work;
-    expect((await batches[Symbol.asyncIterator]().next()).done).toBe(false);
-    controller.abort();
+    expect(error.code).toBe("query-failed");
     expect(await Promise.all(sent)).toMatchObject([{ confirmed: false }]);
     expect(Date.now() - from).toBeGreaterThanOrEqual(2950);
   });

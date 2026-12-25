@@ -175,7 +175,7 @@ grown to, not what it might grow to.
 | Results as sent (each value's JSON text), counted as they grow: running statements' rows, those their drivers read ahead included, results being written until their client has taken them, and a download of a question over several data sources until its file is read. In memory a value takes up to about twice its text, and a large one is held again while it is read and while it is written: up to three times the count in all (measured below) | `NOVI_QUERY_HELD_RESULTS_MB`: four times `NOVI_QUERY_MAX_RESULT_MB` (256 MB) by default. One person holds at most half, except that a person's only result may grow to its own limit: set below twice `NOVI_QUERY_MAX_RESULT_MB`, one large result can hold more than half, and all of it when set no higher than that limit. |
 | Beyond that, for each statement running: what its driver holds uncounted (below) | The engine |
 | For each answer or file being written: what waits for its client to read, 256 kB and a piece of 64 kB, and the response's piece the socket has not taken yet | Fixed |
-| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); not counted with the results above | 4 MB and a row, or twice that; a data source's `statementLimit` bounds how many are open |
+| For each download of one data source's rows: the batch read for it and not yet written, which ends with the row that takes it past 4 MB (a row is 64 MB at most), and as much again where the driver reads the next batch ahead (PostgreSQL's family); from Snowflake, the rows of the partition being read; not counted with the results above | 4 MB and a row, or twice that; 128 MB from Snowflake, past which the download is refused; a data source's `statementLimit` bounds how many are open |
 | Cached results in its own memory | `NOVI_QUERY_CACHE_MB` (128 MB) |
 
 Give Node's heap at least three times `NOVI_QUERY_HELD_RESULTS_MB`, plus
@@ -1120,10 +1120,12 @@ cancelled at Snowflake ([Stopping queries](#stopping-queries)). A server
 of Novi's that dies cannot cancel what it had running: those statements
 run on, and the warehouse with them, until that limit; their query tag
 finds them in the query history, where an administrator may end them.
-Rows past the question's limit are neither made nor read; the rows a
-result is cut before are not asked for. The time a statement waits for a
-suspended warehouse to start, or in its queue, counts against the
-question's limit.
+Rows past the question's limit are not made. Snowflake sends a result in
+partitions, and says after the rows of each whose they are: Novi reads a
+partition to its end before it shows a row of it, holding at most what
+the question may, and asks for none after the one a result is cut in.
+The time a statement waits for a suspended warehouse to start, or in its
+queue, counts against the question's limit.
 
 **Checking Novi against an account.** With a user whose role may create
 schemas in the database (not `NOVI_READER`), and its key in a file without

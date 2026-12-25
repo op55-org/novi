@@ -1611,7 +1611,10 @@ written in, registered with the server as one entry
   once their library has parsed it. ClickHouse's and InfluxDB's read the response's lines
   on only with room for another piece, and Snowflake's the rows of its
   JSON, each answer held to the statement it names, its code, and the rows
-  it announced (`drivers/snowflake/result.ts`). SQLite and DuckDB read in their
+  it announced (`drivers/snowflake/result.ts`). Snowflake writes those after
+  the rows, so its driver holds a partition's rows, counted in the room,
+  until the partition was read to its end, whatever cut them short, and
+  only then gives on the first (`drivers/snowflake/rows.ts`). SQLite and DuckDB read in their
   [engine hosts](#engine-hosts), outside the server's memory: with each
   batch it asks for, the server says what room the run has left, the host
   hands over the rows that fit and keeps the rest, and the server counts

@@ -30,10 +30,13 @@ import type { Statement } from "./statement.ts";
  * statement's is refused, not shown.
  *
  * Partitions are asked for by number, each once, up to the last the first
- * answer announced: no address an answer gives is followed. What Snowflake
- * writes after the rows, its handle among it, is known only once they were
- * read: a result found then to be another statement's fails, and until then
- * nothing says that the statement is over.
+ * answer announced: no address an answer gives is followed.
+ *
+ * What Snowflake writes after the rows, its handle among it, is known only
+ * once they were read. So no row of a partition is to be believed, or handed
+ * on, before `row` has said that the partition ended: whatever cuts the rows
+ * short, a limit of the run's or a row nobody has room for, the rest of the
+ * partition is read past to its end (`cut`), and held to the same.
  */
 export class Result {
   readonly #statement: Statement;
@@ -43,14 +46,14 @@ export class Result {
   readonly description: Description;
   #reader: AnswerReader;
   #partition = 0;
-  /** Rows read of this partition, and of all. */
+  /** Rows of this partition read, or read past, and rows given of all. */
   #read = 0;
   #total = 0;
   /** Characters of the rows of the partitions before this one. */
   #before = 0;
   /** The digests of the partitions read whose answers described the result, where it has several. */
   readonly #given = new Set<string>();
-  /** How the rows ended, once `row` gave null. */
+  /** How the rows ended, once a partition ended with them; null while there is another (`next`). */
   end: RunEnd | null = null;
   /** Whether reading was given up. */
   #destroyed = false;
@@ -71,7 +74,7 @@ export class Result {
 
   /**
    * Reads up to the first row of the answer `response` to `statement`, of
-   * whose rows at most `most` are read.
+   * whose rows at most `most` are given.
    */
   static async open(
     statement: Statement,
@@ -113,6 +116,11 @@ export class Result {
     return this.#before + this.#reader.given;
   }
 
+  /** Goes on to the partition after the one that ended. */
+  next(): Promise<void> {
+    return this.#open(this.#partition + 1);
+  }
+
   async #open(partition: number): Promise<void> {
     const response = await this.#statement.partition(partition);
     this.#before += this.#reader.given;
@@ -139,73 +147,77 @@ export class Result {
     }
   }
 
-  /** Holds a partition that was read to its end to what it has said by then. */
-  #checkEnd(): void {
-    const { digest } = this.#reader;
-    // The first answer has to say whose it is and how it ended; Snowflake
-    // documents that a later partition says neither.
-    checkAnswer(this.#statement, this.#reader, this.#partition === 0);
-    checkColumns(this.description, this.#reader);
-    if (digest === null || this.#read === 0) return;
-    const rows = digest.digest("base64");
-    if (this.#given.has(rows)) throw unreadableAnswer();
-    this.#given.add(rows);
-  }
-
   /** The rows this partition was said to hold. */
   get #announced(): number {
     return this.description.partitions[this.#partition] ?? 0;
   }
 
-  /** Whether every row announced was read: what is left of the answer is only its end. */
-  get #allRead(): boolean {
-    return (
-      this.#partition === this.description.partitions.length - 1 && this.#read === this.#announced
-    );
+  /** Holds a partition that was read to its end to what it has said by then, and says how the rows ended. */
+  #close(): void {
+    const { digest, code } = this.#reader;
+    const { partitions, rowCount } = this.description;
+    // The first answer has to say whose it is and how it ended; Snowflake
+    // documents that a later partition says neither.
+    checkAnswer(this.#statement, this.#reader, this.#partition === 0);
+    checkColumns(this.description, this.#reader);
+    if (this.#read > this.#announced) throw unreadableAnswer();
+    if (digest !== null && this.#read > 0) {
+      const rows = digest.digest("base64");
+      if (this.#given.has(rows)) throw unreadableAnswer();
+      this.#given.add(rows);
+    }
+    if (code === TOO_LARGE) {
+      this.end ??= cutBy("bytes");
+      return;
+    }
+    if (this.#read < this.#announced) throw endedEarly();
+    const all = partitions.reduce((sum, rows) => sum + rows, 0);
+    if (all !== rowCount) throw all < rowCount ? endedEarly() : unreadableAnswer();
+    // Snowflake does not say whether the limit left rows out.
+    if (this.#total >= this.#most) this.end ??= cutBy("rows");
+    else if (this.#partition === partitions.length - 1) this.end ??= COMPLETE;
+  }
+
+  /** Ends the rows here, cut by `cut`: reads past the rest of the partition, and holds it to what it says. */
+  async cut(cut: "rows" | "bytes"): Promise<void> {
+    this.end = cutBy(cut);
+    this.#read += await this.#reader.toEnd();
+    this.#close();
   }
 
   /**
-   * The next row's values; null once there are no more, `end` saying how
-   * they ended; `TOO_LONG` and `NO_ROOM` as `AnswerReader.row` gives them.
-   * No row past the run's own limit is read, whatever Snowflake sends.
+   * The next row's values; null once the partition has ended, was held to
+   * all it said, and either was the last (`end`) or has another after it
+   * (`next`). `TOO_LONG` and `NO_ROOM` as `AnswerReader.row` gives them: the
+   * rows have ended with that one, and the partition as `cut` ends it. No
+   * row past the run's own limit is given, whatever Snowflake sends.
    */
   async row(limit: number): Promise<unknown[] | null | typeof TOO_LONG | typeof NO_ROOM> {
-    const { columns, partitions, rowCount } = this.description;
-    while (this.end === null) {
-      if (this.#total >= this.#most && !this.#allRead) {
-        this.end = cutBy("rows");
-        break;
-      }
-      const row = await this.#reader.row(limit);
-      if (row === TOO_LONG || row === NO_ROOM) return row;
-      if (row !== null) {
-        if (this.#read >= this.#announced) throw unreadableAnswer();
-        // Read as a missing value, a cell that is neither would hide what is there.
-        if (
-          row.length !== columns.length ||
-          row.some((cell) => cell !== null && typeof cell !== "string")
-        ) {
-          throw new UnreadableRow();
-        }
-        this.#read++;
-        this.#total++;
-        return row;
-      }
-      this.#checkEnd();
-      if (this.#reader.code === TOO_LARGE) {
-        this.end = cutBy("bytes");
-        break;
-      }
-      if (this.#read < this.#announced) throw endedEarly();
-      if (this.#partition + 1 < partitions.length) await this.#open(this.#partition + 1);
-      else {
-        if (this.#total < rowCount) throw endedEarly();
-        if (this.#total > rowCount) throw unreadableAnswer();
-        // Snowflake does not say whether the limit left rows out.
-        this.end = this.#total >= this.#most ? cutBy("rows") : COMPLETE;
-      }
+    if (this.#total >= this.#most && this.#read < this.#announced) {
+      await this.cut("rows");
+      return null;
     }
-    return null;
+    const row = await this.#reader.row(limit);
+    if (row === null) {
+      this.#close();
+      return null;
+    }
+    this.#read++;
+    if (row === TOO_LONG || row === NO_ROOM) {
+      await this.cut("bytes");
+      return row;
+    }
+    // One past those announced is not kept until the partition ends.
+    if (this.#read > this.#announced) throw unreadableAnswer();
+    // Read as a missing value, a cell that is neither would hide what is there.
+    if (
+      row.length !== this.description.columns.length ||
+      row.some((cell) => cell !== null && typeof cell !== "string")
+    ) {
+      throw new UnreadableRow();
+    }
+    this.#total++;
+    return row;
   }
 
   destroy(): void {
