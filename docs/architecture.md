@@ -5831,7 +5831,11 @@ and by the admin screens to explain):
 - A row policy is checked like any expression on its table before it is
   applied; one that does not resolve to a condition refuses the run. One
   with a function its data source's engine cannot compute is refused as it
-  is saved, and the permissions page does not offer it.
+  is saved, by the group and the table it is for, and the permissions page
+  does not offer the function. One stored so (the engine or the build had
+  the function when it was saved) is marked on that page with the function
+  that is missing, and holds back a save of the source's grants until its
+  condition is changed or removed in that save.
 - Whole-source access, which native queries need, is what one group gives
   on the source itself, lowered by that group's narrower grants and
   policies.

@@ -1,5 +1,11 @@
 import type { Expr, Field, RelationInfo } from "@novi/core";
-import { type FunctionRegistry, filterText, resolveTableExpression } from "@novi/query";
+import {
+  type FunctionRegistry,
+  filterText,
+  resolveTableExpression,
+  uncomputable,
+} from "@novi/query";
+import { useId } from "react";
 import { useFunctions } from "../../../functions.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Phrase, PhraseAdd } from "../../../ui/index.ts";
@@ -59,7 +65,12 @@ export interface RowPolicyProps {
   onChange: (policy: Expr | undefined) => void;
 }
 
-/** The rows a grant shows: all of them until limited, then the conditions they must meet. */
+/**
+ * The rows a grant shows: all of them until limited, then the conditions
+ * they must meet. A condition the data source cannot compute, which the
+ * server refuses to save, is marked and says why until it is changed or
+ * removed.
+ */
 export function RowPolicy({
   label,
   policy,
@@ -70,7 +81,10 @@ export function RowPolicy({
   onChange,
 }: RowPolicyProps) {
   const functions = useFunctions();
+  const problemId = useId();
   const conditions = conditionsOf(policy);
+  const problems = conditions.map((each) => uncomputable(each, relation, { functions, supports }));
+  const wrong = [...new Set(problems.filter((each) => each !== undefined))].join(" ");
   const replace = (index: number, next: Expr | null) => {
     const list = [...conditions];
     if (next === null) list.splice(index, 1);
@@ -99,7 +113,7 @@ export function RowPolicy({
     </PhraseAdd>
   );
   if (conditions.length === 0) return <p className="perm-policy">{add}</p>;
-  return (
+  const sentence = (
     <p className="perm-policy">
       <span>{t("only rows where")}</span>{" "}
       {conditions.map((condition, index) => {
@@ -109,7 +123,15 @@ export function RowPolicy({
             {index > 0 ? <span> {t("and")} </span> : null}
             <Phrase
               kind={t("Row condition")}
-              label={t("Rows of {what}: {condition}", { what: label, condition: text })}
+              label={
+                problems[index] === undefined
+                  ? t("Rows of {what}: {condition}", { what: label, condition: text })
+                  : t("Rows of {what}: {condition}, has a problem", {
+                      what: label,
+                      condition: text,
+                    })
+              }
+              describedBy={problems[index] === undefined ? undefined : problemId}
               done={false}
               onRemove={() => replace(index, null)}
               editor={({ close }) => (
@@ -134,5 +156,14 @@ export function RowPolicy({
       })}{" "}
       {add}
     </p>
+  );
+  if (wrong === "") return sentence;
+  return (
+    <>
+      {sentence}
+      <p className="perm-policy__problem" id={problemId}>
+        {wrong}
+      </p>
+    </>
   );
 }

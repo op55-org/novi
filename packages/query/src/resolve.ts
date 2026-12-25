@@ -127,6 +127,21 @@ export function resolveTableExpression(
   return { expr: resolved, diagnostics: resolver.diagnostics };
 }
 
+/**
+ * Why an expression over a table's columns, such as a row policy, cannot be
+ * computed there, in words that name the function: one the engine lacks
+ * (`supports`), or that there is none of. Undefined when it calls none.
+ */
+export function uncomputable(
+  expr: Expr,
+  relation: RelationInfo,
+  options: ResolveOptions,
+): string | undefined {
+  return resolveTableExpression(expr, relation, options).diagnostics.find(
+    ({ code }) => code === "unsupported-function" || code === "unknown-function",
+  )?.message;
+}
+
 /** The engine a step of a question runs on, by what it can compute (`stepEngine`). */
 export interface StepEngine {
   /** The functions it can run; undefined where that is not known, and every function is taken to run. */

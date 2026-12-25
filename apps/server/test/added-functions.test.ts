@@ -1,6 +1,7 @@
 import {
   call,
   col,
+  type DataGrant,
   type Expr,
   lit,
   permissionRoutes,
@@ -10,7 +11,9 @@ import {
 } from "@novi/core";
 import { define, onText, param } from "@novi/query";
 import { createFunctions, type FunctionWriter, type Sql, sql } from "@novi/sql";
+import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { dataGrants } from "../src/db/schema.ts";
 import {
   buildSampleWorld,
   type Person,
@@ -124,6 +127,19 @@ describe("a question that calls an added function", () => {
   });
 });
 
+/** The one grant on the sample source of the group of this name. */
+async function grantOf(name: string): Promise<DataGrant> {
+  const { groups, grants } = await world.clients.admin.ok(permissionRoutes.data, {
+    params: { id: world.ids.source },
+  });
+  const group = groups.find((each) => each.name === name);
+  const [grant, ...more] = grants.filter((each) => each.groupId === group?.id);
+  if (grant === undefined || more.length > 0) throw new Error(`Not one grant of ${name}.`);
+  return grant;
+}
+const same = (a: DataGrant, b: DataGrant) =>
+  a.groupId === b.groupId && JSON.stringify(a.scope) === JSON.stringify(b.scope);
+
 describe("a row policy written with an added function", () => {
   it("limits what its group reads", async () => {
     const { admin } = world.clients;
@@ -153,8 +169,7 @@ describe("a row policy written with an added function", () => {
     const { admin } = world.clients;
     const params = { id: world.ids.source };
     const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
-    const onOrders = grants.find((each) => JSON.stringify(each.rowPolicy)?.includes("customer_id"));
-    expect(onOrders).toBeDefined();
+    const limited = await grantOf("OrdersOnly");
     const status = col("status");
     const alike = call("sounds-like", [status, lit("paid")]);
     const cases: [Expr, string][] = [
@@ -171,18 +186,68 @@ describe("a row policy written with an added function", () => {
         params,
         body: {
           revision,
-          grants: grants.map((each) => (each === onOrders ? { ...each, rowPolicy } : each)),
+          grants: grants.map((each) => (same(each, limited) ? { ...each, rowPolicy } : each)),
         },
       });
       expect(answered).toBe(400);
       expect(body).toMatchObject({
         error: {
           code: "invalid-request",
-          message: `The row policy on Orders cannot be saved: ${why} Compare the column another way.`,
+          message: `The row policy of OrdersOnly on Orders cannot be saved: ${why} Change that condition or remove it, then save again.`,
         },
       });
     }
     // Nothing of a refused change is kept.
     expect((await admin.ok(permissionRoutes.data, { params })).revision).toBe(revision);
+  });
+
+  it("holds back a change to another grant until it is mended, and both are saved at once", async () => {
+    const { admin } = world.clients;
+    const params = { id: world.ids.source };
+    const limited = await grantOf("OrdersOnly");
+    const viewers = await grantOf("Viewers");
+    /** Saves the change one came for, what Viewers may do, and OrdersOnly's policy as given. */
+    const save = async (level: DataGrant["level"], rowPolicy: Expr | undefined) => {
+      const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
+      return admin.call(permissionRoutes.replaceData, {
+        params,
+        body: {
+          revision,
+          grants: grants.map((each) => {
+            if (same(each, viewers)) return { ...each, level };
+            return same(each, limited) ? { ...each, rowPolicy } : each;
+          }),
+        },
+      });
+    };
+    const lacking = call("sounds-like", [col("status"), lit("paid")]);
+    /** A policy as it was saved when the source's engine had the function. */
+    const store = () =>
+      world.server.services.db
+        .update(dataGrants)
+        .set({ rowPolicy: lacking })
+        .where(and(eq(dataGrants.groupId, limited.groupId), eq(dataGrants.scope, "table")));
+
+    await store();
+    const refused = await save("query", lacking);
+    expect(refused.status).toBe(400);
+    expect(refused.body).toMatchObject({
+      error: {
+        message:
+          "The row policy of OrdersOnly on Orders cannot be saved: This data source cannot compute Sounds like. Change that condition or remove it, then save again.",
+      },
+    });
+
+    // Changed to a condition the engine computes.
+    const paid = call("=", [col("status"), lit("paid")]);
+    expect((await save("query", paid)).status).toBe(200);
+    expect((await grantOf("Viewers")).level).toBe("query");
+    expect((await grantOf("OrdersOnly")).rowPolicy).toEqual(paid);
+
+    // Removed.
+    await store();
+    expect((await save("view", undefined)).status).toBe(200);
+    expect((await grantOf("Viewers")).level).toBe("view");
+    expect((await grantOf("OrdersOnly")).rowPolicy).toBeUndefined();
   });
 });

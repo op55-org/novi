@@ -215,27 +215,6 @@ export function policyOptions(
   };
 }
 
-/** What a policy that calls such a function is refused with, by its diagnostic. */
-const UNCOMPUTED: ReadonlySet<string> = new Set(["unknown-function", "unsupported-function"]);
-
-/**
- * Refuses, as it is saved, a policy with a function its data source cannot
- * compute: applied, it would keep every row from the people it limits.
- */
-export function checkPolicyCalls(
-  policy: Expr,
-  table: Pick<LoadedTable, "displayName" | "relation">,
-  options: ResolveOptions,
-): void {
-  const { diagnostics } = resolveTableExpression(policy, table.relation, options);
-  const problem = diagnostics.find((diagnostic) => UNCOMPUTED.has(diagnostic.code));
-  if (problem === undefined) return;
-  throw new NoviError(
-    "invalid-request",
-    `The row policy on ${table.displayName} cannot be saved: ${problem.message} Compare the column another way.`,
-  );
-}
-
 /**
  * Which of these tables' row policies cannot be applied for a person with
  * `attributes`, and why: by table id, what a run of theirs that reads the

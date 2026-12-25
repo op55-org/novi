@@ -185,6 +185,12 @@
   color: var(--ink);
 }
 
+/* Why a condition of it cannot be computed. */
+.perm-policy__problem {
+  color: var(--danger);
+  font: var(--text-small);
+}
+
 /* A row policy whose table is on its way holds a line of the policy's height. */
 .perm-policy.ui-skeleton {
   display: block;

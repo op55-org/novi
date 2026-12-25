@@ -18,6 +18,7 @@ import {
   type SourceSchema,
   type UserAttributes,
 } from "@novi/core";
+import { uncomputable } from "@novi/query";
 import { and, asc, count, countDistinct, eq, gt, ilike, isNotNull, sql } from "drizzle-orm";
 import { tableSummaries } from "../datasources/metadata.ts";
 import { inIds, inTexts } from "../db/arrays.ts";
@@ -35,7 +36,7 @@ import {
 } from "../db/schema.ts";
 import { transaction, treeChange } from "../db/transactions.ts";
 import { loadRelations } from "../pipeline/metadata.ts";
-import { checkPolicyCalls, policyOptions } from "../pipeline/policies.ts";
+import { policyOptions } from "../pipeline/policies.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
@@ -470,11 +471,19 @@ export async function replaceDataGrants(
     checkGrantTables(datasourceId, input.grants, tableById, (id) =>
       columnRows.filter((row) => row.tableId === id).map((row) => row.name),
     );
+    // Applied, a policy the engine cannot compute would refuse every run of the people it limits.
     const relations = await loadRelations(tx, datasourceId, policyTables);
-    const listing = policyOptions(services, source.engine);
-    for (const { rowPolicy, scope } of input.grants) {
+    const options = policyOptions(services, source.engine);
+    for (const { groupId, rowPolicy, scope } of input.grants) {
       const table = scope.kind === "table" ? relations.get(scope.tableId) : undefined;
-      if (rowPolicy !== undefined && table) checkPolicyCalls(rowPolicy, table, listing);
+      if (rowPolicy === undefined || table === undefined) continue;
+      const problem = uncomputable(rowPolicy, table.relation, options);
+      if (problem === undefined) continue;
+      const [group] = await groupSummaries(tx, [groupId]);
+      throw new NoviError(
+        "invalid-request",
+        `The row policy of ${group?.name ?? "a group"} on ${table.displayName} cannot be saved: ${problem} Change that condition or remove it, then save again.`,
+      );
     }
 
     const bumped = await tx
