@@ -591,7 +591,9 @@ describe("who can open a collection", () => {
     ).toBe("true");
     expect(described("Team")).toBeNull();
     expect(document.getElementById(described("Board") ?? "")?.textContent).toBe("Ana and Bo");
-    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe("Only you");
+    expect(document.getElementById(described("My items") ?? "")?.textContent).toBe(
+      "You and admins",
+    );
 
     // The new collection dialog's picker says it of what is chosen and of each choice.
     const dialog = await newCollection(user, tab);
@@ -602,10 +604,26 @@ describe("who can open a collection", () => {
     const mine = within(tree).getByRole("button", { name: "My items" });
     expect(mine.getAttribute("aria-describedby")).not.toBeNull();
     expect(document.getElementById(mine.getAttribute("aria-describedby") ?? "")?.textContent).toBe(
-      "Only you",
+      "You and admins",
     );
     await user.click(mine);
-    expect(picker.textContent).toContain("Only you");
+    expect(picker.textContent).toContain("You and admins");
+  });
+
+  it.each([
+    { reader: "its owner", isAdmin: false, says: "Only you and administrators can open it" },
+    {
+      reader: "an administrator",
+      isAdmin: true,
+      says: "Only its owner and administrators can open it",
+    },
+  ])("names administrators on a person's own items, to $reader", async ({ isAdmin, says }) => {
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    const ada = api.addPerson("Ada", { isAdmin: true });
+    api.signedIn = isAdmin ? ada.id : ana.id;
+    const tab = openTab(api, `/collection/${ana.personalCollectionId}`);
+    expect(await tab.page().findByText(says)).toBeTruthy();
   });
 
   it("is found by the server's search, a part at a time, with where each is", async () => {
