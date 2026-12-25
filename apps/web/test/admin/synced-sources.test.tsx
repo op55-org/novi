@@ -101,18 +101,21 @@ describe("a data source Novi copies", () => {
       lastSyncedAt: NOW,
       lastError: "Stopped. Questions read the copy before until it finishes.",
       progress: { tables: 3, schemas: 0, through: null, stoppedBy: "requested" as const, rows: 40 },
-      queued: true,
+      job: "queued" as const,
     };
     const source = copied(api, { sync: stopped });
-    // It waits for longer than one answer: another server has the copy half made.
-    api.syncSteps = [stopped, stopped, "running", "ok"];
+    // It waits for longer than one answer: another server has the copy half made. Then a server
+    // takes the job, a moment before it says so on the source.
+    api.syncSteps = [stopped, stopped, { ...stopped, job: "running" }, "running", "ok"];
     openApp(`/admin/datasources/${source.id}`, api);
     expect(await screen.findByText("Waiting to sync")).toBeTruthy();
     expect(screen.queryByText("Sync stopped")).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
     expect(screen.getByRole("button", { name: "Stop sync" })).toBeTruthy();
     expect(await screen.findByText("Syncing", {}, { timeout: 12_000 })).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 8000 })).toBeTruthy();
+    expect(screen.queryByText("Sync stopped")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();
+    expect(await screen.findByText(/^Synced/, {}, { timeout: 12_000 })).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Sync now" })).toBeTruthy();
   }, 30_000);
 
@@ -124,17 +127,22 @@ describe("a data source Novi copies", () => {
       lastSyncedAt: NOW,
       lastError: "The service refused the token.",
       progress: null,
-      queued: true,
+      job: "queued" as const,
     };
-    const source = copied(api, { sync: failed });
-    api.syncSteps = [failed, "ok"];
+    // The attempt before has failed, and its job has yet to say that another follows.
+    const source = copied(api, { sync: { ...failed, job: "running" } });
+    api.syncSteps = [failed, failed, "ok"];
     openApp(`/admin/datasources/${source.id}`, api);
     expect(await screen.findByText("Sync failed")).toBeTruthy();
     expect(
-      screen.getByText(/The service refused the token\..*Another sync is waiting/),
+      await screen.findByText(
+        /The service refused the token\..*Another sync is waiting/,
+        {},
+        { timeout: 8000 },
+      ),
     ).toBeTruthy();
-    expect(await screen.findByText(/^Synced/, {}, { timeout: 8000 })).toBeTruthy();
-  }, 15_000);
+    expect(await screen.findByText(/^Synced/, {}, { timeout: 12_000 })).toBeTruthy();
+  }, 30_000);
 
   it("is not offered a time zone, nor a sync more often than its service allows", async () => {
     const user = userEvent.setup();

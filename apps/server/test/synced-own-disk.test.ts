@@ -200,7 +200,7 @@ for (const database of CLUSTER_DATABASES) {
         const { sync } = await w.on
           .client(server, "admin")
           .ok(datasourceRoutes.get, { params: { id: w.id } });
-        expect(sync).toMatchObject({ status: "incomplete", queued: true });
+        expect(sync).toMatchObject({ status: "incomplete", job: "queued" });
       }
       await waited(w, 14);
       await left();
@@ -225,7 +225,7 @@ for (const database of CLUSTER_DATABASES) {
       const { datasources } = await w.on.client(1, "admin").ok(datasourceRoutes.list, {});
       const listed = datasources.find((each) => each.id === w.id);
       expect(listed?.sync).toMatchObject({ status: "ok" });
-      expect(listed?.sync).not.toHaveProperty("queued");
+      expect(listed?.sync).not.toHaveProperty("job");
     });
 
     it("begin again on another server once theirs is gone, not merely paused, and say so", async () => {

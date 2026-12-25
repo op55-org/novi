@@ -173,12 +173,15 @@ export const syncStateSchema = z.strictObject({
    */
   progress: syncProgressSchema.nullable(),
   /**
-   * True while a sync asked for, or due, waits for a server to begin it:
-   * seconds, or minutes where it waits for the one server that has the next
-   * copy half made, or for its next attempt. Absent when none waits, and
-   * for anyone but an administrator.
+   * The source's sync job, until it has ended; absent when there is none,
+   * and for anyone but an administrator. `queued` while it waits for a
+   * server to begin it: seconds, or minutes where it waits for the one
+   * server that has the next copy half made, or for its next attempt.
+   * `running` from when a server takes it until how it ended is recorded:
+   * a moment before `status` says so and a moment after, in which `status`
+   * is the sync's before, or an attempt's that another may follow.
    */
-  queued: z.boolean().optional(),
+  job: z.enum(["queued", "running"]).optional(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
 

@@ -1950,6 +1950,11 @@ After a source is added, and on a schedule, Novi:
    - The admin screens follow a sync through every pass the server will
      continue, saying how many tables and schemas it has read, until it
      ends; one that stopped and will not go on says why and what to do.
+   - A server takes a sync's job, says so on the source, says there how the
+     pass went, and ends the job or puts it back for another attempt: four
+     writes, one after another. So a source alone does not say whether its
+     sync goes on: administrators also get its job until it has ended
+     (`sync.job`, read before the source), and the screens ask until then.
 2. **Profiles** fields from a sample: distinct count, share missing,
    smallest and largest. That decides whether a filter offers a list or a
    search, suggests bin widths, and marks low-cardinality text as a

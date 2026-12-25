@@ -147,46 +147,57 @@ async function loadSource(services: Pick<Services, "db">, id: string): Promise<S
  * is (a host and port, a file); how far it got names its tables. Those are
  * for administrators: anyone else gets the state alone.
  */
-function syncState(row: SourceRow, administers: boolean, queued: boolean): SyncState {
+function syncState(row: SourceRow, administers: boolean, job: SyncState["job"]): SyncState {
   return {
     status: row.syncStatus,
     startedAt: row.syncStartedAt?.toISOString() ?? null,
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     lastError: administers ? row.lastSyncError : null,
     progress: administers ? row.syncProgress : null,
-    ...(administers && queued ? { queued } : {}),
+    ...(administers && job !== undefined ? { job } : {}),
   };
 }
 
-/** What only administrators read of the sources `ids`: their tables counted, and whose sync waits. */
-interface Administered {
-  tables: ReadonlyMap<string, number>;
-  /** Sources with a sync no server has begun yet. */
-  queued: ReadonlySet<string>;
+/** Where each sync job that has not ended stands, by its source's `syncKey`. */
+type SyncJobs = ReadonlyMap<string, NonNullable<SyncState["job"]>>;
+
+/**
+ * The sync jobs that have not ended, of every source or of `id`, for an
+ * administrator; none for anyone else. A server takes a job before it says
+ * so on the source, and says how the sync went there before it ends the
+ * job, so this is read before the sources are: a source read after a job
+ * that has ended is as that job left it.
+ */
+async function syncJobs(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  id?: string,
+): Promise<SyncJobs> {
+  const found: Map<string, NonNullable<SyncState["job"]>> = new Map();
+  if (!checker.isAdmin) return found;
+  const rows = await services.db
+    .select({ key: jobs.dedupeKey, status: jobs.status })
+    .from(jobs)
+    .where(
+      and(
+        eq(jobs.kind, "sync"),
+        inTexts(jobs.status, ["queued", "running"]),
+        id === undefined ? undefined : eq(jobs.dedupeKey, syncKey(id)),
+      ),
+    );
+  for (const { key, status } of rows) {
+    if (key !== null && (status === "queued" || status === "running")) found.set(key, status);
+  }
+  return found;
 }
 
-async function administered(
+/** How many active tables each source has, for administrators' summaries; none for anyone else. */
+async function tableCounts(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   ids: readonly string[],
-): Promise<Administered> {
-  if (!checker.isAdmin || ids.length === 0) return { tables: new Map(), queued: new Set() };
-  const waiting = await services.db
-    .select({ key: jobs.dedupeKey })
-    .from(jobs)
-    .where(and(inTexts(jobs.dedupeKey, ids.map(syncKey)), eq(jobs.status, "queued")));
-  const keys = new Set(waiting.map(({ key }) => key));
-  return {
-    tables: await tableCounts(services, ids),
-    queued: new Set(ids.filter((id) => keys.has(syncKey(id)))),
-  };
-}
-
-/** How many active tables each source has, for administrators' summaries. */
-async function tableCounts(
-  services: Pick<Services, "db">,
-  ids: readonly string[],
 ): Promise<Map<string, number>> {
+  if (!checker.isAdmin || ids.length === 0) return new Map();
   const rows = await services.db
     .select({ datasourceId: tables.datasourceId, tables: count() })
     .from(tables)
@@ -199,7 +210,7 @@ async function summarize(
   services: Pick<Services, "engines" | "pipeline">,
   checker: AccessChecker,
   row: SourceRow,
-  known: Administered,
+  known: { tables: ReadonlyMap<string, number>; syncs: SyncJobs },
 ): Promise<DatasourceSummary> {
   const engine = services.engines.get(row.engine);
   const driver = engine?.driver;
@@ -217,7 +228,7 @@ async function summarize(
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
       canWriteNative: source.native,
     },
-    sync: syncState(row, checker.isAdmin, known.queued.has(row.id)),
+    sync: syncState(row, checker.isAdmin, known.syncs.get(syncKey(row.id))),
     capabilities: driver?.capabilities ?? null,
     keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
@@ -283,13 +294,12 @@ export async function describeDatasource(
   checker: AccessChecker,
   id: string,
 ): Promise<DatasourceDetail> {
+  const syncs = await syncJobs(services, checker, id);
   const row = await loadSource(services, id);
-  const summary = await summarize(
-    services,
-    checker,
-    row,
-    await administered(services, checker, [id]),
-  );
+  const summary = await summarize(services, checker, row, {
+    syncs,
+    tables: await tableCounts(services, checker, [id]),
+  });
   const copy = await copyState(services, id, services.syncedKinds.get(row.engine));
   return detail(services, summary, row, copy);
 }
@@ -299,12 +309,16 @@ export async function listDatasources(
   services: Pick<Services, "engines" | "db" | "pipeline">,
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
+  const syncs = await syncJobs(services, checker);
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
-  const known = await administered(
-    services,
-    checker,
-    rows.map((row) => row.id),
-  );
+  const known = {
+    syncs,
+    tables: await tableCounts(
+      services,
+      checker,
+      rows.map((row) => row.id),
+    ),
+  };
   const out: DatasourceSummary[] = [];
   for (const row of rows) {
     if (!(await checker.hasAnyDataAccess(row.id))) continue;
