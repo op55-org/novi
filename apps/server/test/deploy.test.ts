@@ -115,7 +115,7 @@ describe("the compose file", () => {
     "hands the server %s from the file and from the shell, each alone",
     (name, given, as, read) => {
       // The example has a blank line for two of them, which must not win over the shell.
-      const { [name]: _, ...unsaid } = filled;
+      const unsaid = Object.fromEntries(Object.entries(filled).filter(([key]) => key !== name));
       for (const file of [filled, unsaid]) {
         expect(loadConfig(container(file, { [name]: given }), "/app")).toMatchObject({
           [as]: read,
