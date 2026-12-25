@@ -311,6 +311,12 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **A card's title and a section's heading can always be read whole**, to
+  tell two cards apart. On a phone, where cards stand in one column, they
+  take as many lines as they need, and the card grows by those lines: its
+  answer is as tall as under a title of one. At wider sizes they stand on
+  one line; one cut short there shows its whole text to a pointer over it,
+  and a screen reader always reads it whole.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
@@ -390,10 +396,9 @@ A visitor sees the title, tabs, filters and cards in the dashboard grid.
 A single question uses the page for its answer. The visitor's system
 chooses light or dark. On a phone the filters open in a sheet, with cards
 in reading order. The grid is as wide as the page and never wider, here
-and wherever else it is put: a title or a line longer than its card is cut
-short in it. There is no navigation, sign-in prompt, branding, card
-menu, download, picture command or drill. A card that cannot answer says
-so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
+and wherever else it is put, whatever its cards hold. There is no
+navigation, sign-in prompt, branding, card menu, download, picture command
+or drill. A card that cannot answer says so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
 Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 

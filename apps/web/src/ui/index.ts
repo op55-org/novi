@@ -77,3 +77,4 @@ export {
   useToast,
 } from "./Toast.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";
+export { wholeOnHover } from "./wholeOnHover.ts";
