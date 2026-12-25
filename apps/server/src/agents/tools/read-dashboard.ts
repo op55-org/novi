@@ -1,5 +1,6 @@
 import { type Dashboard, readDashboardInput, readDashboardOutput } from "@novi/core";
 import { getDashboard } from "../../content/dashboards.ts";
+import { BODY_LIMIT_BYTES } from "../../http/body.ts";
 import { appLink } from "../answers.ts";
 import { defineTool } from "../registry.ts";
 
@@ -12,6 +13,7 @@ export const readDashboard = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
   input: readDashboardInput,
   output: readDashboardOutput,
   async handler(context, input) {
@@ -22,20 +24,44 @@ export const readDashboard = defineTool({
       input.dashboardId,
       { remember: false },
     );
+    const { content, leftOut } = withinCall(dashboardContent(dashboard));
     return {
       data: {
         dashboard: {
           id: dashboard.id,
-          ...dashboardContent(dashboard),
+          ...content,
           collectionId: dashboard.collectionId,
           revision: dashboard.revision,
         },
       },
       link: appLink(context.site, `/dashboard/${dashboard.id}`),
-      note: "",
+      note: leftOut && `${leftOut} Read each with read_question.`,
     };
   },
 });
+
+/**
+ * A dashboard's content as one call may answer with it. Its cards always
+ * fit. The questions that belong to it are saved a part at a time where
+ * they take more than one save may send, and then so are they read: they
+ * are listed without their documents, and `leftOut` says so.
+ */
+export function withinCall(content: ReturnType<typeof dashboardContent>) {
+  if (Buffer.byteLength(JSON.stringify(content), "utf8") <= BODY_LIMIT_BYTES) {
+    return { content, leftOut: "" };
+  }
+  const questions = content.questions.map((question) => ({
+    ...question,
+    description: null,
+    query: null,
+    drawing: null,
+  }));
+  return {
+    content: { ...content, questions },
+    leftOut:
+      "The questions that belong to this dashboard are too large for one answer: their descriptions, queries and drawings are left out.",
+  };
+}
 
 /** Content common to a dashboard and one version of it, under the same disclosure rules. */
 export function dashboardContent(

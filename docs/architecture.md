@@ -6378,10 +6378,18 @@ nullable).
 | Rows | Rows of data | Never in such a result: the tools that answer with rows are not offered |
 | Novi's own | Notes, links into the app, cursors | Kept |
 
-What was left out is named in the result's note. An answer of any tool
-past 512 KB (`ANSWER_BYTES_PER_CALL`) is refused, in words that say what
-to ask for instead: room for the largest question that can be saved, and
-not for the largest dashboard.
+What was left out is named in the result's note.
+
+An answer past 512 KB (`ANSWER_BYTES_PER_CALL`) is refused, in words that
+say what to ask for instead. A tool that answers with one whole thing kept
+in Novi, of which there is no smaller part to ask for, declares `whole`
+and has 5 MB (`WHOLE_BYTES_PER_CALL`): what one save may send, with what
+the answer says beside it. So whatever a person can save, an agent with
+their rights can read: a question, a dashboard, a version of either, a
+page of their history, a table's description. A dashboard whose own
+questions take more than one save may send, which only a client that saves
+them a part at a time can make, is answered with its cards and those
+questions' names, and each question is read on its own.
 
 Once a result has left for an outside client, Novi no longer controls it;
 making a token says so.

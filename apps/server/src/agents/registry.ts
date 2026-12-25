@@ -16,7 +16,12 @@ import type { UserSubject } from "../identity/subject.ts";
 import { inOwnWords, isInOwnWords } from "../pipeline/words.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
-import { ANSWER_BYTES_PER_CALL, ROW_BYTES_PER_CALL, type RowAllowance } from "./answers.ts";
+import {
+  ANSWER_BYTES_PER_CALL,
+  ROW_BYTES_PER_CALL,
+  type RowAllowance,
+  WHOLE_BYTES_PER_CALL,
+} from "./answers.ts";
 import { BudgetSpent, firstRefusal, NO_USAGE, takeCall, type Usage } from "./budgets.ts";
 import { unclassified, type Withheld, withhold } from "./disclosure.ts";
 
@@ -83,6 +88,12 @@ export interface ToolDefinition<I extends z.ZodType = z.ZodType, O extends z.Zod
   discloses: AgentResultKind;
   /** Whether it changes nothing (`readOnly`), and whether calling it twice does what once does. */
   effects: { readOnly: boolean; idempotent: boolean };
+  /**
+   * Answers with one whole thing kept in Novi, such as a dashboard, of
+   * which there is no smaller part to ask for: its answer may take
+   * `WHOLE_BYTES_PER_CALL` rather than `ANSWER_BYTES_PER_CALL`.
+   */
+  whole?: true;
   input: I;
   output: O;
   handler(context: ToolContext, input: z.output<I>): Promise<z.output<O>>;
@@ -377,10 +388,11 @@ export async function callTool(
       }
       const text = JSON.stringify(checked.data);
       const bytes = Buffer.byteLength(text, "utf8");
-      if (bytes > ANSWER_BYTES_PER_CALL) {
+      const room = tool.whole ? WHOLE_BYTES_PER_CALL : ANSWER_BYTES_PER_CALL;
+      if (bytes > room) {
         throw refuse(
           "invalid-request",
-          `The answer takes ${Math.ceil(bytes / 1024)} KB, and one call may answer with ${ANSWER_BYTES_PER_CALL / 1024} KB. Ask for less: one part of it rather than the whole, a smaller limit, fewer columns, or a summary. A person can open the whole in Novi.`,
+          `The answer takes ${Math.ceil(bytes / 1024)} KB, and one call may answer with ${room / 1024} KB. Ask for less: one part of it rather than the whole, a smaller limit, fewer columns, or a summary. A person can open the whole in Novi.`,
         );
       }
       usage.bytes += bytes;

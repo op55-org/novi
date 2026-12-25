@@ -14,6 +14,7 @@ export const describeTable = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
   input: describeTableInput,
   output: describeTableOutput,
   async handler(context, input) {

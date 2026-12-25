@@ -12,6 +12,7 @@ export const readHistory = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
   input: readHistoryInput,
   output: readHistoryOutput,
   async handler(context, input) {

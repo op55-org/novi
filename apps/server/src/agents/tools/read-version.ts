@@ -2,7 +2,7 @@ import { readVersionInput, readVersionOutput } from "@novi/core";
 import { readVersion as versionOf } from "../../content/versions.ts";
 import { toolColumn } from "../answers.ts";
 import { defineTool } from "../registry.ts";
-import { dashboardContent } from "./read-dashboard.ts";
+import { dashboardContent, withinCall } from "./read-dashboard.ts";
 
 /** One revision, with the disclosure of a read of the current thing. */
 export const readVersion = defineTool({
@@ -13,6 +13,7 @@ export const readVersion = defineTool({
   scope: "content:read",
   discloses: "metadata",
   effects: { readOnly: true, idempotent: true },
+  whole: true,
   input: readVersionInput,
   output: readVersionOutput,
   async handler(context, input) {
@@ -40,7 +41,7 @@ export const readVersion = defineTool({
       };
     }
     const board = version.dashboard;
-    const content = dashboardContent(board);
+    const { content, leftOut } = withinCall(dashboardContent(board));
     return {
       data: {
         ...made,
@@ -54,7 +55,7 @@ export const readVersion = defineTool({
           layout: board.cards.map(({ id, x, y, w, h }) => ({ id, x, y, w, h })),
         },
       },
-      note: "",
+      note: leftOut && `${leftOut} Read each with read_version, by its id and revision.`,
     };
   },
 });

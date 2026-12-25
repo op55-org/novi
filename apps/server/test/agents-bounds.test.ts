@@ -1,11 +1,14 @@
 import type { Client } from "@modelcontextprotocol/client";
 import {
+  AUTO_VISUALIZATION,
   call,
   col,
   custom,
+  type Dashboard,
   dashboardRoutes,
   holds,
   lit,
+  MAX_DASHBOARD_BYTES,
   newId,
   type StructuredQuery,
   toolNoteSchema,
@@ -16,14 +19,16 @@ import { ANSWER_BYTES_PER_CALL, ROW_BYTES_PER_CALL } from "../src/agents/answers
 import { builtinTools } from "../src/agents/builtin.ts";
 import { createToolRegistry, defineTool } from "../src/agents/registry.ts";
 import { type CallAnswer, runForCall } from "../src/agents/runs.ts";
+import { BODY_LIMIT_BYTES } from "../src/http/body.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
+import { documentOf } from "./support/dashboards.ts";
 import { buildSampleWorld, type SampleWorld } from "./support/sample-world.ts";
 
 /**
  * What one call may answer with, held by the registry and by the one way a
  * tool reads: one allowance of rows and bytes however many reads the call
  * makes, and an answer no larger than a call may hold, whoever wrote the
- * tool.
+ * tool. What a person may save is not refused for its size.
  */
 
 const ROWS_PER_CALL = 50;
@@ -171,35 +176,106 @@ describe("an answer larger than one call may hold", () => {
     expect(bytes).toBeLessThan(1024);
   });
 
-  it("is refused of Novi's own tools too", async () => {
-    const { admin } = world.clients;
-    const { user } = await admin.me();
-    const board = await admin.ok(dashboardRoutes.create, {
-      body: { name: "Handbook", collectionId: user.personalCollectionId },
-    });
-    const pages = Math.ceil(ANSWER_BYTES_PER_CALL / 20_000) + 1;
-    await admin.ok(dashboardRoutes.save, {
+  it("is not a dashboard as large as one may be saved", async () => {
+    const board = await handbook("Handbook");
+    // Just within `MAX_DASHBOARD_BYTES`, and more than any other tool may answer with.
+    const pages = Math.floor(MAX_DASHBOARD_BYTES / 21_000);
+    const text = "a".repeat(20_000);
+    await world.clients.admin.ok(dashboardRoutes.save, {
       params: { id: board.id },
       body: {
-        revision: board.revision,
-        name: "Handbook",
-        description: null,
-        tabs: [],
-        parameters: [],
-        questions: [],
+        ...documentOf(board),
         cards: Array.from({ length: pages }, (_, index) => ({
-          id: newId(),
+          ...at(index),
           kind: "text" as const,
-          tabId: null,
-          x: 0,
-          y: 4 * index,
-          w: 12,
-          h: 4,
-          text: "a".repeat(20_000),
+          text,
         })),
       },
     });
-    const { answer } = await answerOf("read_dashboard", { dashboardId: board.id });
-    expect(answer.error?.message).toMatch(/^The answer takes \d+ KB, and one call may answer/);
+    const { answer, bytes } = await answerOf("read_dashboard", { dashboardId: board.id });
+    expect(answer).toMatchObject({ note: "" });
+    expect(bytes).toBeGreaterThan(ANSWER_BYTES_PER_CALL);
+    const { cards } = (answer.data as { dashboard: { cards: { text: string }[] } }).dashboard;
+    expect(cards.map((card) => card.text === text)).toEqual(Array(pages).fill(true));
+  });
+
+  it("is read a question at a time of a dashboard saved a part at a time", async () => {
+    const { admin } = world.clients;
+    const letters = "a".repeat(95_000);
+    const query: StructuredQuery = {
+      ...world.table("orders"),
+      stages: [
+        {
+          custom: [
+            { name: "text", expr: call("concat", [lit(letters), lit(letters), col("status")]) },
+          ],
+          fields: [col("id"), custom("text")],
+        },
+      ],
+    };
+    const own = Array.from({ length: 28 }, (_, index) => ({
+      id: newId(),
+      name: `Letters ${index + 1}`,
+      description: "Many letters",
+      query,
+      visualization: AUTO_VISUALIZATION,
+    }));
+    const shown = own.map((question, index) => ({
+      ...at(index),
+      kind: "question" as const,
+      questionId: question.id,
+      overrides: {},
+      wiring: [],
+    }));
+    const save = async (board: Dashboard, cards: typeof shown, questions: typeof own) =>
+      admin.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: { ...documentOf(board), cards, questions },
+      });
+    const half = own.length / 2;
+    const first = await save(
+      await handbook("Letters"),
+      shown.slice(0, half),
+      own.slice(0, half),
+    );
+    const board = await save(first, shown, own.slice(half));
+    expect(Buffer.byteLength(JSON.stringify(board.questions))).toBeGreaterThan(BODY_LIMIT_BYTES);
+
+    const names = own.map(({ id, name }) => ({ id, name, query: null, description: null }));
+    const now = await answerOf("read_dashboard", { dashboardId: board.id });
+    expect(now.answer).toMatchObject({
+      data: { dashboard: { questions: names } },
+      note: expect.stringMatching(/left out\. Read each with read_question\.$/),
+    });
+    const one = await answerOf("read_question", { questionId: own[20]?.id });
+    expect(one.answer).toMatchObject({ data: { question: { query } } });
+
+    const past = await answerOf("read_version", {
+      kind: "dashboard",
+      id: board.id,
+      revision: board.revision,
+    });
+    expect(past.answer).toMatchObject({
+      data: { dashboard: { questions: names } },
+      note: expect.stringMatching(/left out\. Read each with read_version, by its id and revision\.$/),
+    });
+    const version = await answerOf("read_version", {
+      kind: "question",
+      id: own[20]?.id,
+      revision: 1,
+    });
+    expect(version.answer).toMatchObject({ data: { question: { query } } });
   });
 });
+
+/** A dashboard with nothing on it, in the administrator's own collection. */
+async function handbook(name: string): Promise<Dashboard> {
+  const { admin } = world.clients;
+  const { user } = await admin.me();
+  return admin.ok(dashboardRoutes.create, {
+    body: { name, collectionId: user.personalCollectionId },
+  });
+}
+
+/** The nth card's id and place, each under the one before it. */
+const at = (index: number) => ({ id: newId(), tabId: null, x: 0, y: 4 * index, w: 12, h: 4 });
