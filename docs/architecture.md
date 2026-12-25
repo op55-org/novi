@@ -313,9 +313,9 @@ it and a new route, field, or tool has it:
 | `source` | Values a data source compares its own with, and a query in its language | In an `unsaved` request it may hold U+0000 and is sent as it is: many engines hold U+0000 in text, and only the engine can say what matches. In a question or a dashboard it is saved, and refused as any text is |
 | `password` | A password checked against its hash | A wrong password is told as wrong, whatever it holds. A password being chosen is held to the rule |
 
-Half a character is refused in a run too: every driver would send U+FFFD
-in its place, a value nobody asked for. So are the names in a query, which
-Novi looks up in its own database. An engine that takes no U+0000 refuses
+Half a character is refused in a run too: no engine can be sent one, and
+most drivers would send U+FFFD in its place, a value nobody asked for. So
+are the names in a query, which Novi looks up in its own database. An engine that takes no U+0000 refuses
 the value, and that is a refusal of the query, not a source that cannot
 be reached. Where an engine's library or protocol would end a statement's
 text at U+0000 and run what comes before it, the driver refuses the

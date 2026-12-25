@@ -56,8 +56,8 @@ function refusalOf(text: string, nul = false): string | null {
  *   Many engines hold U+0000 in text, so in an `unsaved` request it may
  *   hold one, and the engine or its driver answers for it. Saved, in a
  *   question or as a filter's default, it is held to the rule like any
- *   text. Half a character is refused everywhere: a driver could only send
- *   another in its place.
+ *   text. Half a character is refused everywhere: UTF-8 has no way to
+ *   write one, so a driver sends another in its place or fails.
  * - `password`: a password Novi checks against its hash. It is never
  *   saved, and one that is wrong is told so, whatever it holds.
  */
