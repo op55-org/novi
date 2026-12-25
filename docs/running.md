@@ -1887,7 +1887,8 @@ and messages.
    filter needs the same comparison as the dashboard filter. Check whether a value is
    required or several are allowed, and read the fixed choices or the
    fields that supply them. Look for the calculation or join path beside a
-   field and the source or card when names match. For SQL, check the text and each variable’s field, type,
+   field and the source or card when names match. A card that could be
+   taken for another is marked with its place on the dashboard. For SQL, check the text and each variable’s field, type,
    comparison and default. Check every value used for the review before
    confirming. On replacement, compare the old and proposed queries.
    Anyone with the address can see answers as the publisher and change

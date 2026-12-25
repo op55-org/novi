@@ -333,8 +333,12 @@ until an administrator reviews and publishes each one again.
   and each card with the column, step, join path, saved output or SQL
   variable it filters. Tell columns that would read alike there, in the
   table, a join or a lookup, by the name a person or the database wrote,
-  or by place where Novi made the name. Number cards with matching titles
-  by position.
+  or by place where Novi made the name. Where a card's words, its title
+  and what the filter lands on, could be another card's, send its place on
+  the dashboard, tab by tab, as a piece of its own (`cardNames`). The page
+  marks it beside the words and never writes it into them, so no title can
+  pass for it. The same mark follows the card to its query, to the choices
+  it supplies and to the list of cards left out.
   Show fixed choices or their sources separately. Keep distinct fields by
   source, schema, table, column and role. Quote dotted path segments and
   identify calculated lists by their expression. Name a field as a source
