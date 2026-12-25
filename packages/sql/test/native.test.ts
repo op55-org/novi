@@ -135,6 +135,28 @@ describe("renderNative", () => {
     );
   });
 
+  it("refuses a variable no value fits as a save does, once it has a value", () => {
+    const field = { schema: "public", table: "orders", column: "created_at" };
+    const when = { name: "when", type: "date-range" as const };
+    const period = "2025-01-01~2025-01-31";
+    const refused = (tag: TemplateTag, values: ParameterValues) =>
+      errorOf(() =>
+        renderNative(native("select 1 where {{when}}", [tag]), values, postgres, options),
+      );
+    const compared: TemplateTag = { ...when, kind: "field-filter", field, operator: "less-than" };
+    expect(refused(compared, { when: period })).toBe(
+      "invalid-query: When cannot compare values this way. Choose another condition.",
+    );
+    expect(refused({ ...compared, default: period }, {})).toMatch(/When cannot compare values/);
+    // Without one it compares nothing.
+    expect(renderNative(native("{{when}}", [compared]), {}, postgres, options).text).toBe("1 = 1");
+    for (const values of [{}, { when: period }]) {
+      expect(refused({ ...when, kind: "value" }, values)).toBe(
+        "invalid-query: When cannot take a range of dates as a value. Make it a field filter, or choose another type.",
+      );
+    }
+  });
+
   it("reads a template as its language declares: no optional clauses, values only, or no tags", () => {
     const declared = (syntax: Partial<NativeLanguage["syntax"]>): NativeLanguage => ({
       id: "declared",

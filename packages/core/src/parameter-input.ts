@@ -340,16 +340,41 @@ export function tagItem(type: ParameterType, raw: unknown): string | number | bo
 }
 
 /**
- * What is wrong with the default of a SQL question's variable, at its
- * place in it: one no run could use, so saving it would leave the question
- * unable to run as it opens.
+ * What keeps every value from a SQL question's variable, at the place in it
+ * to mend: a comparison its type does not make, or a period where one value
+ * goes. A save, a filter wired to it, and a run that has a value for it all
+ * ask this.
+ */
+export function tagMisfit(tag: TemplateTag): { path: string[]; message: string } | undefined {
+  if (tag.kind === "field-filter") {
+    return parameterCount(tag) !== undefined
+      ? undefined
+      : {
+          path: ["operator"],
+          message: `${tagLabel(tag)} cannot compare values this way. Choose another condition.`,
+        };
+  }
+  return tag.type !== "date-range"
+    ? undefined
+    : {
+        path: ["type"],
+        message: `${tagLabel(tag)} cannot take a range of dates as a value. Make it a field filter, or choose another type.`,
+      };
+}
+
+/**
+ * What is wrong with a SQL question's variable, at its place in it: one no
+ * value fits (`tagMisfit`), or a default no run could use, so saving it
+ * would leave the question unable to run as it opens.
  */
 export function tagIssue(tag: TemplateTag): { path: string[]; message: string } | undefined {
+  const misfit = tagMisfit(tag);
+  if (misfit) return misfit;
   const value = tag.default;
   if (value === undefined || isBlank(value)) return undefined;
   const values = Array.isArray(value) ? value : [value];
   const taken =
-    tag.kind === "field-filter" || tag.type === "date-range"
+    tag.kind === "field-filter"
       ? readable(tag, value)
       : (tag.multiple === true || values.length <= 1) &&
         values.every((item) => tagItem(tag.type, item) !== undefined);

@@ -8,6 +8,7 @@ import {
   type ParameterType,
   type Query,
   type QueryColumn,
+  tagMisfit,
 } from "@novi/core";
 import {
   filterTargets,
@@ -160,6 +161,8 @@ export async function authorizeWire(
         throw refuse(
           `${named} takes ${TAKES[parameter.type]}, and {{${tag.name}}} takes ${TAKES[tag.type]}.`,
         );
+      case "variable":
+        throw refuse(`${named} cannot be wired to {{${tag.name}}}. ${tagMisfit(tag)?.message}`);
       case "comparison":
         throw refuse(`Choose the same comparison for ${named} and {{${tag.name}}}.`);
       case "count":

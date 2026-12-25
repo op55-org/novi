@@ -24,6 +24,7 @@ import {
   parameterLimit,
   parameterOperator,
   readParameterValue,
+  tagMisfit,
   typeFamily,
 } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
@@ -112,20 +113,27 @@ export interface ParameterWiring {
 const tagKind = ({ kind, type, operator, multiple }: TemplateTag): ParameterKind =>
   kind === "field-filter" ? { type, operator, multiple } : { type, multiple };
 
+/** A comparison by what it does: a period's two names are one. */
+const comparisonOf = (parameter: ParameterKind) =>
+  parameter.type === "date-range" && parameterCount(parameter) !== undefined
+    ? "between"
+    : parameterOperator(parameter);
+
 /**
  * How a filter and a SQL variable disagree; null when the filter can be
- * wired to it. A variable takes values of its type alone. A field filter
- * compares by itself, so the comparison is one both make (a period's two
- * names are one). Neither takes more values than it says, and a filter that
- * may ask for more does not fit.
+ * wired to it. A variable takes values of its type alone, and none where
+ * none could fit it (`tagMisfit`: `variable`). A field filter compares by
+ * itself, so the comparison is one both make. Neither takes more values
+ * than it says, and a filter that may ask for more does not fit.
  */
 export function tagMismatch(
   parameter: ParameterKind,
   tag: TemplateTag,
-): "type" | "comparison" | "count" | null {
+): "type" | "variable" | "comparison" | "count" | null {
   if (parameter.type !== tag.type) return "type";
-  if (tag.kind === "field-filter" && parameter.type !== "date-range") {
-    if (parameterOperator(parameter) !== parameterOperator(tag)) return "comparison";
+  if (tagMisfit(tag) !== undefined) return "variable";
+  if (tag.kind === "field-filter" && comparisonOf(parameter) !== comparisonOf(tag)) {
+    return "comparison";
   }
   return parameterLimit(parameter) > parameterLimit(tagKind(tag)) ? "count" : null;
 }
@@ -133,20 +141,23 @@ export function tagMismatch(
 /**
  * Why a run cannot give a SQL variable a filter's value, for whoever reads
  * the card; null when it can. Without a value nothing is compared. A filter
- * that may ask for several, wired before to a variable that takes one,
- * still gives it one.
+ * that may ask for several, wired while the variable took several, still
+ * gives one that takes one a single value.
  */
 function valueRefusal(parameter: Parameter, tag: TemplateTag, value: ParameterValue) {
   const mismatch = hasValue(value) ? tagMismatch(parameter, tag) : null;
   if (mismatch === null) return null;
-  const mend = "or ask the dashboard's owner to mend it.";
   if (mismatch !== "count") {
-    return `The filter “${parameter.name}” does not fit this card, so the card did not run. Clear the filter to see the card, ${mend}`;
+    // A plain variable, or one that must have a value, would not run without one either.
+    const clears = tag.kind === "field-filter" && !tag.required && !parameter.required;
+    return `The filter “${parameter.name}” does not fit this card, so the card did not run. ${
+      clears ? "Clear the filter to see the card, or ask" : "Ask"
+    } the dashboard's owner to mend it.`;
   }
   const given = Array.isArray(value) ? value.filter((item) => hasValue(item)).length : 1;
   return given <= parameterLimit(tagKind(tag))
     ? null
-    : `This card takes one value of the filter “${parameter.name}”, so it did not run. Choose one to see the card, ${mend}`;
+    : `This card takes one value of the filter “${parameter.name}”, so it did not run. Choose one to see the card, or ask the dashboard's owner to mend it.`;
 }
 
 /**

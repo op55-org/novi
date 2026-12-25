@@ -1056,10 +1056,13 @@ engine does not take is refused.
 A tag whose name is absent from the values takes its default; one given as
 missing (null, blank text, a list of nothing else) has no value, so its clause or
 field filter is dropped even when it has a default. A `required` tag
-without a value is refused, naming it. A save refuses a default no run
-could use, at the tag (`tagIssue`: a word for a number, a number neither
-38 digits nor a double holds, several where it takes one); a question
-stored with one still opens, to be mended.
+without a value is refused, naming it. No value fits a tag whose type
+does not make its comparison, or a value tag that is a period
+(`tagMisfit`): a save refuses it at the tag, a filter cannot be wired to
+it, and a run that has a value for it fails in the same words. A save
+refuses a default no run could use too (`tagIssue`: a word for a number, a
+number neither 38 digits nor a double holds, several where it takes one).
+A question stored with either still opens, to be mended.
 
 A native question renders the same wherever it is used: built on by
 another question it becomes a common table expression, rendered with the
@@ -1339,14 +1342,26 @@ in the input scope of one stage of a structured query (it becomes a
 filter in that stage, so a date filter on a question grouped by month
 goes where the date still exists), or a template tag of a native one. A
 SQL field filter must agree with the dashboard on the comparison as well
-as the type, and any tag must take as many values as the filter may ask
-for (`tagMismatch`): a save refuses a new wire that does not. The editor
-marks a mismatch and keeps the wire so changing the comparison back
-restores the selection. A wire saved before, a published copy's, and a
-scheduled report's are read by the same rule: without a value nothing is
-compared and the card runs; with one it is refused, naming the filter,
-and never runs the SQL's own comparison under the dashboard's name for
-it. A value tag only takes the value.
+as the type (a period's `between` and `equals` are one comparison), and
+any tag must take as many values as the filter may ask for
+(`tagMismatch`): a save refuses a new wire that does not. A value tag only
+takes the value. The editor marks a mismatch ("No longer matches") and
+keeps the wire, so changing the comparison back restores the selection.
+
+A change to a question can leave a wire that fitted when it was made
+unfit. The wire stays: nobody's dashboard becomes impossible to save, or
+loses a connection, by a change to a question it reads.
+
+| What | With a wire that no longer fits |
+| --- | --- |
+| A save that leaves the wire and what its filter asks as they were | Keeps it |
+| A save that changes either, or makes the wire on another card | Refused, naming the filter |
+| A run without a value for the filter | Runs: nothing is compared |
+| A run with a value the tag still takes: one, of a filter that may ask for several | Runs |
+| A run with any other value | Refused, naming the filter. It never runs the SQL's own comparison under the dashboard's name for it |
+
+A published copy's wires and a scheduled report's run by the same rules.
+
 The widget, settings, review and server ask one rule which settings a
 comparison uses (`filterOptions`). A fixed list restricts what may be
 chosen whatever the comparison. Without one, number comparisons other

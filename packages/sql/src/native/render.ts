@@ -9,7 +9,7 @@ import type {
   TemplateTag,
   WeekStart,
 } from "@novi/core";
-import { col, isDateOnly, NoviError, parseTime, tagItem } from "@novi/core";
+import { col, isDateOnly, NoviError, parseTime, tagItem, tagMisfit } from "@novi/core";
 import {
   builtinFunctions,
   type Diagnostic,
@@ -137,6 +137,12 @@ export function nativeFragment(
     // filter's condition is written by its dialect, which only an engine's SQL has.
     if (!language.syntax.tagKinds.includes(tag.kind)) {
       problems.push(tagProblem(tag.name, tagKindRefused(tag, language)));
+      return raw("NULL");
+    }
+    // Without a value a field filter compares nothing, however it would; a value there must be.
+    const misfit = tag.kind === "value" || hasValue(value) ? tagMisfit(tag) : undefined;
+    if (misfit !== undefined) {
+      problems.push(tagProblem(tag.name, misfit.message));
       return raw("NULL");
     }
     if (tag.kind === "field-filter") {
@@ -267,11 +273,6 @@ function exactNumber(text: string): Sql | undefined {
 
 /** One value as a parameter of the tag's type. */
 function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
-  const label = tag.displayName ?? tag.name;
-  if (tag.type === "date-range") {
-    problems.push(tagProblem(tag.name, `${label} is a range: use it as a field filter.`));
-    return raw("NULL");
-  }
   const item = tagItem(tag.type, value);
   if (typeof item === "number") return numberParam(item);
   if (typeof item === "boolean") return param(item, "boolean");
@@ -287,6 +288,7 @@ function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
       if (instant !== null) return param(instant, "instant");
     }
   }
+  const label = tag.displayName ?? tag.name;
   problems.push(tagProblem(tag.name, `${label} does not accept ${JSON.stringify(value)}.`));
   return raw("NULL");
 }
