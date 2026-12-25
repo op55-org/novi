@@ -74,13 +74,22 @@ describe("the page's menu", () => {
 
   it("offers someone who may only see it a copy, into their own items", async () => {
     const actions = { rename: false, edit: false, move: false, trash: false, restore: false };
-    const { api, user } = shop({ actions });
+    const { api, user } = shop({ actions }, (fake) => {
+      fake.collections.push({
+        ...place(MINE, "Mine"),
+        personalOwnerId: fake.person?.user.id ?? null,
+        audience: { kind: "personal" },
+      });
+    });
     await user.click(await screen.findByRole("button", { name: "More" }));
     expect(await screen.findByRole("menuitem", { name: "Make a copy" })).toBeDefined();
     expect(screen.queryByRole("menuitem", { name: "Move" })).toBeNull();
     expect(screen.queryByRole("menuitem", { name: "Move to trash" })).toBeNull();
     await user.click(screen.getByRole("menuitem", { name: "Make a copy" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Copy “Shop overview”" }));
+    // Its field says where the copy goes, and who can open that, before it is made.
+    const where = dialog.getByRole("button", { name: /Where it goes/ });
+    await waitFor(() => expect(where.textContent).toBe("My items, Only you"));
     await user.click(dialog.getByRole("button", { name: "Make a copy" }));
     await waitFor(() => expect(sent(api, "copy")).toMatchObject([{ collectionId: MINE }]));
   });

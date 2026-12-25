@@ -16,7 +16,11 @@ import {
   TextField,
   useToast,
 } from "../../ui/index.ts";
-import { CollectionPicker } from "../collections/CollectionPicker.tsx";
+import {
+  CollectionPicker,
+  type PickedCollection,
+  useShownCollection,
+} from "../collections/CollectionPicker.tsx";
 import { invalidateContent, withWhoCanChange } from "../collections/dialogs.tsx";
 
 export interface NewDashboardDialogProps {
@@ -72,6 +76,8 @@ export function NewDashboardDialog({
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [collection, setCollection] = useState<string | null>(collectionId);
+  const [picked, setPicked] = useState<PickedCollection | null>(null);
+  const place = useShownCollection(open ? collection : null, picked);
   const [tried, setTried] = useState(false);
 
   // What each field was offered with. One offered with something else while the dialog is open (a
@@ -91,7 +97,10 @@ export function NewDashboardDialog({
       collection: collectionId,
     };
     offered.current = next;
-    if (before === null) setTried(false);
+    if (before === null) {
+      setTried(false);
+      setPicked(null);
+    }
     setName((now) => (before === null || now === before.name ? next.name : now));
     setDescription((now) =>
       before === null || now === before.description ? next.description : now,
@@ -127,14 +136,15 @@ export function NewDashboardDialog({
       ? errorMessage(withWhoCanChange(create.error))
       : undefined;
   const collectionError =
-    tried && collection === null
+    tried && !place.reading && place.shown === null
       ? t("Choose where the dashboard goes.")
       : (fieldError("collectionId") ?? refusedPlace);
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (!choice.success) return;
+    // Whoever can open the place will see the dashboard: it goes only where the field says it does.
+    if (!choice.success || place.shown === null) return;
     const chosen: StartChoice = {
       ...choice.data,
       description: choice.data.description ?? null,
@@ -183,14 +193,20 @@ export function NewDashboardDialog({
           />
         </Field>
         <Field label={t("Where it goes")} error={collectionError} required>
-          <CollectionPicker value={collection} onValueChange={setCollection} />
+          <CollectionPicker
+            value={collection}
+            onValueChange={(id, chosen) => {
+              setCollection(id);
+              setPicked(chosen);
+            }}
+          />
         </Field>
         <DialogError
           error={create.error && placeRefused === undefined ? withWhoCanChange(create.error) : null}
         />
         <DialogFooter>
           <Button onClick={close}>{t("Cancel")}</Button>
-          <Button type="submit" variant="primary" loading={create.busy}>
+          <Button type="submit" variant="primary" loading={create.busy || place.reading}>
             {words?.confirm ?? (onStart ? t("Open editor") : t("Create dashboard"))}
           </Button>
         </DialogFooter>
