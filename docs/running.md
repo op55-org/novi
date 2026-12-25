@@ -563,6 +563,10 @@ depends on the declared type:
 | A number | Refuses the run that returns the column, on screen or as a file, and names the column. A whole number fits every number type. A fraction does not fit a whole-number column, nor does a number stored as a floating-point value past 2^53. |
 | A flag, a date or a time | Reads as missing. |
 
+A type name SQLite does not know, such as `STRING` or `UUID`, is a
+number's here, as it is to SQLite, so a column of text declared with one
+is refused.
+
 A number is refused because the ways to read it would not agree. For
 `'7 units'` the rows would show a missing value and a file the text,
 while SQLite's own `sum` adds 7.
