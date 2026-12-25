@@ -1,4 +1,4 @@
-import { isNoviError, type Question, questionRoutes } from "@novi/core";
+import { isNoviError, type NoviError, type Question, questionRoutes } from "@novi/core";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import { apiQuery } from "../../api/index.ts";
@@ -32,9 +32,14 @@ export function useReadQuestion(): (id: string) => Promise<Question> {
   );
 }
 
-/** A refusal or missing choice has no retry until the list offers it again. */
+/** Whether a choice is refused or missing: it has no retry until the list offers it again. */
+export function isWithheld(error: unknown): error is NoviError {
+  return isNoviError(error) && (error.code === "forbidden" || error.code === "not-found");
+}
+
+/** Why a choice could not be read. */
 export function sourceFailure(error: unknown, name: string): string {
-  return isNoviError(error) && (error.code === "forbidden" || error.code === "not-found")
+  return isWithheld(error)
     ? error.message
     : t("Novi could not read “{name}”. Try again.", { name });
 }

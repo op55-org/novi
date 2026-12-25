@@ -9,7 +9,6 @@ import {
   largeTablePeriodSchema,
   MAX_KEPT_DAYS,
   MIN_AUDIT_KEPT_DAYS,
-  metadataRoutes,
   type SettingsAdministered,
   settingsForEveryone,
   settingsRoutes,
@@ -19,7 +18,7 @@ import { UNIT_WORDS } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { type FormEvent, useMemo, useState } from "react";
-import { apiKey, apiQuery, authStatusQuery, call, tablesKey } from "../../../api/index.ts";
+import { apiQuery, authStatusQuery, call } from "../../../api/index.ts";
 import { keepFieldChangesSince, sameValue } from "../../../app/drafts.ts";
 import { ConflictDialog, isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
 import { locale, t } from "../../../i18n/index.ts";
@@ -290,12 +289,6 @@ function SettingsForm({ saved }: { saved: SettingsAdministered }) {
         queryClient.setQueryData(authStatusQuery().queryKey, (status) =>
           status ? { ...status, siteName: next.siteName } : status,
         );
-        // Each table the page holds says whether it is large, as the setting was when it was read.
-        if (next.largeTableRows !== from.largeTableRows) {
-          for (const queryKey of [tablesKey(), apiKey(metadataRoutes.table)]) {
-            queryClient.removeQueries({ queryKey });
-          }
-        }
         // What was sent is saved; what changed since it was sent stays a change.
         const now = cache(next);
         setBase(now);

@@ -415,15 +415,16 @@ export function useTables(addresses: readonly TableAddress[], options: { enabled
 }
 
 /**
- * Reads the entries of `addresses` that are not held or are stale, and
- * gives each: the table, or null where it is not there for the person.
- * When `signal` ends first, the answer is disowned, and the reads nobody
- * else waits for are stopped.
+ * Reads the entries of `addresses` that are not held or are stale, or with
+ * `current` every one of them, and gives each: the table, or null where it
+ * is not there for the person. When `signal` ends first, the answer is
+ * disowned, and the reads nobody else waits for are stopped.
  */
 export async function fetchTables(
   queryClient: QueryClient,
   addresses: readonly TableAddress[],
   signal?: AbortSignal,
+  { current = false }: { current?: boolean } = {},
 ): Promise<(TableMetadata | null)[]> {
   if (signal?.aborted) throw abortReason(signal);
   const waiting = waitersOf(queryClient);
@@ -447,7 +448,12 @@ export async function fetchTables(
     });
   };
   const reads = Promise.all(
-    addresses.map((address) => queryClient.fetchQuery(tableQuery(queryClient, address))),
+    addresses.map((address) =>
+      queryClient.fetchQuery({
+        ...tableQuery(queryClient, address),
+        ...(current ? { staleTime: 0 } : {}),
+      }),
+    ),
   );
   return new Promise((resolve, reject) => {
     const abort = () => {

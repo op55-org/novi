@@ -19,6 +19,7 @@ import {
   setSource,
   underlyingColumn,
 } from "@novi/query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { ArrowDownWideNarrow, ArrowUpNarrowWide, ChevronLeft, ChevronRight } from "lucide-react";
 import {
@@ -33,8 +34,8 @@ import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
-import { useReadOpeningSettings } from "../opening.ts";
-import { sourceFailure, useReadQuestion } from "../sources.ts";
+import { readOpening } from "../opening.ts";
+import { isWithheld, sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
 import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
 import { MeasureFormula } from "./formulas.tsx";
@@ -457,11 +458,12 @@ export function SourceEditor({ close }: { close: () => void }) {
   const env = useSentenceEnvironment();
   const navigate = useNavigate();
   const readQuestion = useReadQuestion();
-  const readOpening = useReadOpeningSettings();
+  const queryClient = useQueryClient();
   const attempts = useAttempts();
   const source = env.query.source;
   const [runFirst, setRunFirst] = useState<{ id: string; name: string } | null>(null);
-  const [problem, setProblem] = useState<string | undefined>();
+  // Why a choice was not made, and the choice, where making it again may work.
+  const [problem, setProblem] = useState<{ text: string; retry?: DataOption } | undefined>();
   // The choice being opened: its tables are read before the question changes.
   const [working, setWorking] = useState<DataOption | undefined>();
 
@@ -483,24 +485,29 @@ export function SourceEditor({ close }: { close: () => void }) {
         await readQuestion(option.question.id);
         next = { type: "question", questionId: option.question.id };
       }
-      // A question that holds nothing yet opens on the new table as a new one would.
-      const opening = option.kind === "table" ? await readOpening() : undefined;
+      // A question untouched since it opened opens on the new table as a new one does, by the
+      // table and the settings as they are now. Any other keeps what it holds, and needs neither.
+      const known =
+        next.type === "table" && env.context.asOpened
+          ? await readOpening(queryClient, env.query.datasourceId, next, attempt.signal)
+          : undefined;
       if (!attempt.current()) return;
       const result = await env.apply(
-        (query, context) => setSource(query, next, { ...context, opening }),
+        (query, context) => setSource(query, next, { ...context, opening: known?.opening }),
         attempt.signal,
       );
       if (!attempt.current() || result === undefined) return;
       setWorking(undefined);
       if (result.refused !== undefined) {
-        setProblem(result.refused);
+        setProblem({ text: result.refused });
         return;
       }
       close();
     } catch (error) {
       if (!attempt.current()) return;
       setWorking(undefined);
-      setProblem(sourceFailure(error, name));
+      const text = sourceFailure(error, name);
+      setProblem(isWithheld(error) ? { text } : { text, retry: option });
     }
   };
 
@@ -537,10 +544,21 @@ export function SourceEditor({ close }: { close: () => void }) {
       />
       {problem ? (
         <p className="question-filter__error" role="alert">
-          {problem}
+          {problem.text}
         </p>
       ) : null}
       <div className="question-editor__aside">
+        {problem?.retry ? (
+          <Button
+            size="compact"
+            variant="secondary"
+            onClick={() => {
+              if (problem.retry) void choose(problem.retry);
+            }}
+          >
+            {t("Retry")}
+          </Button>
+        ) : null}
         <Button
           size="compact"
           variant="quiet"

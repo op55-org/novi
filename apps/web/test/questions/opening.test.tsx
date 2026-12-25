@@ -1,8 +1,15 @@
 import type { StructuredQuery, TableMetadata } from "@novi/core";
-import { call, col, DEFAULT_INSTANCE_SETTINGS } from "@novi/core";
+import {
+  call,
+  col,
+  DEFAULT_INSTANCE_SETTINGS,
+  settingsForEveryone,
+  settingsRoutes,
+} from "@novi/core";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { apiQuery, tableKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -44,6 +51,8 @@ const recent = (period: { amount: number; unit: string } = { amount: 30, unit: "
   });
 
 const PHRASE = "Filter: Created at is in the previous 30 days and today";
+/** Where the page holds Orders. */
+const ORDERS = tableKey({ datasourceId: DATASOURCE, schema: null, table: "orders" });
 
 function shop(...tables: TableMetadata[]) {
   const api = new FakeQuestionApi();
@@ -156,6 +165,59 @@ describe("a new question on a large table", () => {
     await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
   });
 
+  it.each([
+    ["long ago", 1],
+    ["just now", undefined],
+  ])(
+    "opens a table read %s by how it is now, not as the page holds it",
+    async (_when, updatedAt) => {
+      const api = shop();
+      const { router, queryClient } = openQuestion(api, "/question/new");
+      await screen.findByRole("option", { name: "Orders" });
+      // Small when the page read it, and large since.
+      queryClient.setQueryData(ORDERS, orders, updatedAt === undefined ? {} : { updatedAt });
+      const held = api.wire.hold("POST", /\/tables\/fields$/);
+      await act(async () => router.history.push(address("orders")));
+      await waitFor(() => expect(held.count()).toBeGreaterThan(0));
+      await screen.findByText("Opening the table");
+      expect(api.runs).toHaveLength(0);
+      held.end();
+      await screen.findByRole("button", { name: PHRASE });
+      await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
+    },
+  );
+
+  it.each([
+    ["the settings", "GET", /\/settings$/],
+    ["the table", "POST", /\/tables\/fields$/],
+  ] as const)(
+    "does not open by what it holds of %s when they cannot be read now",
+    async (_what, method, path) => {
+      const api = shop();
+      const { router, queryClient } = openQuestion(api, "/question/new");
+      await screen.findByRole("option", { name: "Orders" });
+      queryClient.setQueryData(ORDERS, large);
+      queryClient.setQueryData(apiQuery(settingsRoutes.get).queryKey, {
+        ...settingsForEveryone({
+          ...DEFAULT_INSTANCE_SETTINGS,
+          largeTablePeriod: { amount: 9, unit: "month" },
+          revision: 0,
+          limits: { downloadRows: 1_000_000, combineValues: 100_000 },
+        }),
+      });
+      const restore = api.wire.failWhile(method, path, () =>
+        refuse(503, "unavailable", "Novi could not read this now."),
+      );
+      await act(async () => router.history.push(address("orders")));
+      await screen.findByRole("heading", { name: "Novi could not open this table" });
+      expect(api.runs).toHaveLength(0);
+      restore();
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await screen.findByRole("button", { name: PHRASE });
+      await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
+    },
+  );
+
   it("keeps the question it opened when a sync changes the table meanwhile", async () => {
     const api = shop();
     const { router, queryClient } = openQuestion(api, address("orders"));
@@ -175,11 +237,22 @@ describe("a new question on a large table", () => {
 describe("choosing a large table for a question already open", () => {
   useBoxes(1200, 800);
 
-  const chooseOrders = async (user: ReturnType<typeof userEvent.setup>) => {
-    await user.click(screen.getByRole("button", { name: "Data: Customers" }));
+  const choose = async (user: ReturnType<typeof userEvent.setup>, from: string, to: string) => {
+    await user.click(screen.getByRole("button", { name: `Data: ${from}` }));
     const data = await screen.findByRole("dialog", { name: "Data" });
-    await user.click(await within(data).findByRole("option", { name: "Orders" }));
+    await user.click(await within(data).findByRole("option", { name: to }));
+    return data;
+  };
+  const chooseOrders = async (user: ReturnType<typeof userEvent.setup>) => {
+    await choose(user, "Customers", "Orders");
     await screen.findByRole("button", { name: "Data: Orders" });
+  };
+  /** Another large table, with the same time. */
+  const archive: TableMetadata = {
+    ...large,
+    id: "0193b000-0000-7000-8000-00000000be02",
+    name: "archive",
+    displayName: "Archive",
   };
 
   it("opens it on its period when the question held nothing but its data", async () => {
@@ -192,6 +265,80 @@ describe("choosing a large table for a question already open", () => {
     await waitFor(() => expect(asked(api).at(-1)).toEqual({ filters: [recent()] }));
     // It was never asked for whole on the way.
     expect(api.runs.filter((run) => sourceOf(run.query) === "orders")).toHaveLength(1);
+  });
+
+  it("opens it by how it is now, not as the page holds it", async () => {
+    const api = shop();
+    const { queryClient } = openQuestion(api, address("customers"));
+    await screen.findByRole("button", { name: "Data: Customers" });
+    await waitFor(() => expect(asked(api)).toEqual([{}]));
+    // Small when the page read it, and large since.
+    queryClient.setQueryData(ORDERS, orders);
+    await chooseOrders(userEvent.setup());
+    await screen.findByRole("button", { name: PHRASE });
+    await waitFor(() => expect(asked(api).at(-1)).toEqual({ filters: [recent()] }));
+    expect(api.runs.filter((run) => sourceOf(run.query) === "orders")).toHaveLength(1);
+  });
+
+  it("changes nothing when it cannot know how the table opens, and offers Retry", async () => {
+    const api = shop();
+    openQuestion(api, address("customers"));
+    await screen.findByRole("button", { name: "Data: Customers" });
+    await waitFor(() => expect(asked(api)).toEqual([{}]));
+    const restore = api.wire.failWhile("GET", /\/settings$/, () =>
+      refuse(503, "unavailable", "The settings could not be read."),
+    );
+    const user = userEvent.setup();
+    const data = await choose(user, "Customers", "Orders");
+    expect((await within(data).findByRole("alert")).textContent).toBe(
+      "Novi could not read “orders”. Try again.",
+    );
+    expect(asked(api)).toEqual([{}]);
+    expect(screen.getByRole("button", { name: "Data: Customers" })).toBeDefined();
+    restore();
+    await user.click(within(data).getByRole("button", { name: "Retry" }));
+    await screen.findByRole("button", { name: PHRASE });
+    await waitFor(() => expect(asked(api)).toEqual([{}, { filters: [recent()] }]));
+  });
+
+  it("does not bring back a period the person removed", async () => {
+    const api = shop(large, archive, customers);
+    const { router } = openQuestion(api, address("orders"));
+    const user = userEvent.setup();
+    (await screen.findByRole("button", { name: PHRASE })).focus();
+    await user.keyboard("{Delete}");
+    await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }, {}]));
+    await choose(user, "Orders", "Archive");
+    await screen.findByRole("button", { name: "Data: Archive" });
+    await waitFor(() => expect(sourceOf(api.runs.at(-1)?.query)).toBe("archive"));
+    expect(asked(api).at(-1)).toEqual({});
+    expect(screen.queryByRole("button", { name: /^Filter: / })).toBeNull();
+
+    // Back at the question as it opened, other data opens as new again.
+    router.history.back();
+    await screen.findByRole("button", { name: "Data: Orders" });
+    router.history.back();
+    await screen.findByRole("button", { name: PHRASE });
+    await choose(user, "Orders", "Archive");
+    await screen.findByRole("button", { name: "Data: Archive" });
+    expect(await screen.findByRole("button", { name: PHRASE })).toBeDefined();
+    await choose(user, "Archive", "Customers");
+    await screen.findByRole("button", { name: "Data: Customers" });
+    await waitFor(() => expect(sourceOf(api.runs.at(-1)?.query)).toBe("customers"));
+    expect(asked(api).at(-1)).toEqual({});
+  });
+
+  it("gives a saved question of a whole table no period on another", async () => {
+    const api = shop();
+    const source = { type: "table" as const, schema: null, table: "customers" };
+    const query: StructuredQuery = { ...ordersQuery(), source, stages: [{}] };
+    api.questions.set(ID, savedQuestion(ID, "My customers", query));
+    openQuestion(api, `/question/${ID}`);
+    await screen.findByRole("button", { name: "Data: Customers" });
+    await chooseOrders(userEvent.setup());
+    await waitFor(() => expect(sourceOf(api.runs.at(-1)?.query)).toBe("orders"));
+    expect(asked(api).at(-1)).toEqual({});
+    expect(screen.queryByRole("button", { name: /^Filter: / })).toBeNull();
   });
 
   it("adds nothing to what the person made", async () => {

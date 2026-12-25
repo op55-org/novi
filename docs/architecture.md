@@ -3945,7 +3945,7 @@ sentence does not show.
 | --- | --- |
 | A large table | The engine's row estimate as sync read it, never a count, against the instance's setting (`largeTableRows`, 10 million at first; null when no table is large). The server compares them (`isLargeTable`) and tells the page the answer with the table (`TableMetadata.large`). |
 | Its main time column | What its driver reports ([Drivers](#drivers)), or what an administrator chose in the data model, none included. It must still be a column of the table that holds dates or times, and not be hidden. |
-| The period | The instance's setting (`largeTablePeriod`, the previous 30 days at first), with the day, week, month, quarter or year it is now. It is relative: a question saved with it goes on reading the latest days. |
+| The period | The instance's setting (`largeTablePeriod`, the previous 30 days at first), with the day, week, month, quarter or year it is now. It is relative: a question saved with it goes on reading the latest days. Each unit has its own limit, about a hundred years (`LARGE_TABLE_PERIOD_LIMITS`), so that every engine holds the time it starts at. |
 
 Without any one of them the question opens on the whole table.
 
@@ -3980,14 +3980,20 @@ giving it no main time column.
 the rule, and nothing else says what large means:
 
 - It applies where a person starts from a table: Browse data, the list of
-  data, a recent table, and choosing another table for a question that
-  still holds nothing but what it opened with (`setSource`). A question
-  with anything of the person's in it keeps what it has and is given
-  nothing. A saved question, a question on a question, SQL, and a
-  dashboard's card are never given a period.
-- The page reads the table and the settings before it opens the question,
-  and runs nothing until then. When either cannot be read it says so, with
-  Retry, and does not open the whole table instead. A new question's
+  data, a recent table, and choosing another table for a question that is
+  untouched since it opened (`setSource`). A saved question, a question on
+  a question, SQL, and a dashboard's card are never given a period.
+- Untouched is kept with the draft and not read off what it asks
+  (`QuestionDraft.asOpened`, `EditContext.asOpened`): a draft carries it
+  through undo, back and forward, and a reload, and any edit of what the
+  question asks ends it. So a period the person removed stays removed on
+  the next table, one they changed stays theirs though it is the setting's
+  own by then, and a saved question of a whole table stays whole.
+- The page reads the table and the settings from the server for each
+  opening, whatever it holds of them from before (`readOpening`), and runs
+  nothing until then. When either cannot be read it says so, with Retry,
+  and does not open the whole table instead, nor by an earlier setting. A
+  question already open is left as it is. A new question's
   address names the table alone (`?q=start.`), so someone else who opens
   it gets the period their settings and access come to; for as long as
   the page is open, back and forward find the question it opened as.

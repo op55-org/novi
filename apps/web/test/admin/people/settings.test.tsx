@@ -2,7 +2,7 @@ import { settingsRoutes } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiQuery, tablesKey } from "../../../src/api/index.ts";
+import { apiQuery } from "../../../src/api/index.ts";
 import { openApp, refuse } from "../harness.tsx";
 import { FakePeopleNovi } from "./fake.ts";
 
@@ -161,23 +161,6 @@ describe("settings", () => {
       revision: 0,
       largeTablePeriod: { amount: 100, unit: "year" },
     });
-  });
-
-  it("forgets the tables it holds when what counts as large changes, and only then", async () => {
-    const user = userEvent.setup();
-    const api = new FakePeopleNovi();
-    const { queryClient } = openApp("/admin/settings", api);
-    const held = [...tablesKey("shop"), null, "orders"];
-    queryClient.setQueryData(held, null);
-    await user.type(await screen.findByRole("textbox", { name: "Site name" }), "!");
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(api.settingsRevision).toBe(1));
-    await screen.findByText("Saved");
-    expect(queryClient.getQueryState(held)).toBeDefined();
-    await user.click(screen.getByRole("checkbox", { name: "No table is large" }));
-    await user.click(screen.getByRole("button", { name: "Save changes" }));
-    await waitFor(() => expect(api.settingsRevision).toBe(2));
-    await waitFor(() => expect(queryClient.getQueryState(held)).toBeUndefined());
   });
 
   it("counts no table as large, and then has no period to say", async () => {
