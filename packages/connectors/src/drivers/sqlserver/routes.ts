@@ -1,7 +1,8 @@
-import { isIP } from "node:net";
 import { type FormControl, type FormSpec, type FormValue, NoviError } from "@novi/core/engine";
+import { parseAddress, unwrapAddress } from "../../addresses.ts";
 import { textSetting } from "../../config.ts";
 import { invalidSetting } from "../../errors.ts";
+import { addressAllowed, type HostRule, nameAllowed, parseRule } from "../../host-rules.ts";
 import {
   readServerSettings,
   type ServerFormOptions,
@@ -19,28 +20,26 @@ import {
  * | The host | Why |
  * | --- | --- |
  * | The source's own, on any port | A listener, or a proxy, of the same machine. |
- * | One under the same domain, which is what follows the source's first label | `sales.database.windows.net` is sent on to `….worker.database.windows.net`; a listener to a replica beside it. |
- * | One the source names | For any other. |
+ * | One under the same domain, which is what follows the source's first label and has two labels at least | `sales.database.windows.net` is sent on to `….worker.database.windows.net`; a listener to a replica beside it. |
+ * | One the source names, itself or by its domain (`host-rules.ts`) | For any other. |
  *
  * The operator's own rules for hosts hold for each of them too
  * (`ConnectContext.resolveHost`).
  */
 
 export interface SqlServerSettings extends ServerSettings {
-  /** The hosts, besides the source's own domain, that the server may send Novi on to. */
-  routes: readonly string[];
+  /** The hosts, besides the source's own and those beside it, that the server may send Novi on to. */
+  routes: readonly HostRule[];
 }
 
 const ROUTES_KEY = "routedHosts";
 const ROUTES_LABEL = "Hosts this server may send the connection on to";
-/** A name of a host, or an address. */
-const HOST = /^[a-z0-9_](?:[a-z0-9_.-]*[a-z0-9_])?$/;
 
 const ROUTES: FormControl = {
   key: ROUTES_KEY,
   kind: "text",
   label: ROUTES_LABEL,
-  placeholder: "replica.example.com",
+  placeholder: "replica.example.com or .example.com",
   multiline: true,
   advanced: true,
 };
@@ -71,36 +70,36 @@ export function readSqlServerSettings(
   }
   const routes = (textSetting(config, ROUTES_KEY) ?? "")
     .split(/[\s,]+/)
-    .filter((host) => host !== "")
-    .map(plain);
-  const wrong = routes.find((host) => !HOST.test(host) && isIP(host) === 0);
-  if (wrong !== undefined) {
-    throw invalidSetting(
-      `Under “${ROUTES_LABEL}”, “${wrong.slice(0, 100)}” is not the name of a host. Enter one host a line, without a port.`,
-    );
-  }
+    .filter((entry) => entry !== "")
+    .map((entry) => {
+      const rule = parseRule(plain(entry));
+      if (rule !== null) return rule;
+      throw invalidSetting(
+        `Under “${ROUTES_LABEL}”, “${entry.slice(0, 100)}” names no host. Enter one a line, without a port: replica.example.com, or .example.com for every host of a domain.`,
+      );
+    });
   return { ...settings, routes };
 }
 
 /**
- * The domain a host is under: what follows its first label. None for an
- * address, and none where one label is left, since `example.com` is not
- * beside every other name under `.com`.
+ * The hosts beside one: every host under what follows its first label. None
+ * for an address, and none where that is one label, since `example.com` is
+ * not beside every other name under `com`.
  */
-function domainOf(host: string): string | null {
-  const domain = isIP(host) === 0 ? host.slice(host.indexOf(".") + 1) : "";
-  return host.includes(".") && domain.includes(".") ? domain : null;
+function beside(host: string): HostRule[] {
+  const suffix = host.includes(".") ? host.slice(host.indexOf(".")) : "";
+  if (parseAddress(host) !== null || !suffix.slice(1).includes(".")) return [];
+  return [{ kind: "domain", suffix, includeSelf: false }];
 }
 
 /** Whether the source's name and password may be given to `host`, which its server sent Novi on to. */
 export function mayGoOnTo({ host: own, routes }: SqlServerSettings, host: string): boolean {
   const [from, to] = [plain(own), plain(host)];
-  const domain = domainOf(from);
-  return (
-    to === from ||
-    routes.includes(to) ||
-    (domain !== null && isIP(to) === 0 && to.endsWith(`.${domain}`))
-  );
+  if (to === from) return true;
+  const address = parseAddress(to);
+  return address === null
+    ? nameAllowed(to, [...beside(from), ...routes])
+    : addressAllowed(unwrapAddress(address), routes);
 }
 
 /** The refusal to sign in at `host`; `again` where the server Novi was sent on to sent it on once more. */

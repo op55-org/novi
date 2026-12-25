@@ -187,9 +187,14 @@ onStandIn("a server that sends Novi on to another", () => {
     // Under the domain it is in.
     ["sales.db.test", "replica.db.test", {}],
     ["sales.db.test", "abc12.worker.db.test", {}],
-    // One the source names.
+    ["db.example.com", "node.example.com", {}],
+    // One the source names, as `NOVI_ALLOWED_HOSTS` would.
     ["first.test", "second.test", { routedHosts: "other.test\nsecond.test" }],
+    ["first.test", "other.test", { routedHosts: ".other.test" }],
+    ["first.test", "node.other.test", { routedHosts: "third.test, .other.test" }],
+    ["first.test", "node.other.test", { routedHosts: "*.other.test" }],
     ["first.test", "127.0.0.1", { routedHosts: "127.0.0.1" }],
+    ["first.test", "127.0.0.1", { routedHosts: "127.0.0.0/8" }],
   ])("signs in from %s at %s, with %j", async (from, to, settings) => {
     expect(await sentOn(from, to, settings)).toEqual({ refused: null, logins: [1, 1] });
   });
@@ -201,8 +206,16 @@ onStandIn("a server that sends Novi on to another", () => {
     ["sales.db.test", "sales.otherdb.test", {}],
     ["sales.db.test", "127.0.0.1", {}],
     ["127.0.0.1", "second.test", {}],
-    // One label is no domain of anyone's.
+    // One label is no domain of anyone's, and a host is not the domain of what is under it.
+    ["example.com", "other.com", {}],
     ["first.test", "replica.first.test", {}],
+    // What the source names, and no more.
+    ["first.test", "node.second.test", { routedHosts: "second.test" }],
+    ["first.test", "other.test", { routedHosts: "*.other.test" }],
+    ["first.test", "node.another.test", { routedHosts: ".other.test" }],
+    ["first.test", "127.0.0.1", { routedHosts: "10.0.0.0/8" }],
+    // A network names the hosts the server gives by their address: this one's is in it.
+    ["first.test", "second.test", { routedHosts: "127.0.0.0/8" }],
   ])("does not sign in from %s at %s, with %j", async (from, to, settings) => {
     const { refused, logins } = await sentOn(from, to, settings);
     expect(logins).toEqual([1, 0]);

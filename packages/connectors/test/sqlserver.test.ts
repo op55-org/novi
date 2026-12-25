@@ -97,6 +97,15 @@ describe("SQL Server's form", () => {
       expect({ host, code: error.code }).toEqual({ host, code: "invalid-request" });
     }
   });
+
+  it("says which of the hosts the server may send Novi on to it cannot read", async () => {
+    for (const entry of ["db.test:1433", "https://db.test", "10.0.0.0/64"]) {
+      const settings = standInSettings(1433, { routedHosts: `replica.test, ${entry}` });
+      const error = await failure(sqlserverDriver().connect(settings, sqlserverContext()));
+      expect(error.code).toBe("invalid-request");
+      expect(error.message).toContain(`“${entry}” names no host`);
+    }
+  });
 });
 
 describe("what a statement may be", () => {

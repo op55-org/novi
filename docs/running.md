@@ -762,7 +762,7 @@ protocol with another SQL, and testing the connection refuses them.
 | User name, Password | | A SQL Server sign-in that can only read (below). Windows and Microsoft Entra sign-ins are not supported yet. |
 | Encryption (TLS) | Encrypted and verified | [Encryption](#encryption), without the choice "Off": every SQL Server can encrypt. One that was given no certificate makes its own, which nothing can verify: give it one, or choose "Encrypted, certificate not checked", and anyone in the path could pose as the server. |
 | CA certificate (PEM) (advanced) | | [Encryption](#encryption). Azure's certificates need none. |
-| Hosts this server may send the connection on to (advanced) | None | One host a line, without a port. Only for a server that answers a sign-in with a host of another domain than its own (below). |
+| Hosts this server may send the connection on to (advanced) | None | One a line, without a port, written as in [`NOVI_ALLOWED_HOSTS`](#what-data-sources-may-reach). Only for a server that answers a sign-in with a host of another domain than its own (below). |
 | Connections at most (advanced) | 5 | How many statements each Novi server runs on it at once. |
 
 - **A named instance** (`sql.example.com\SALES`) listens on a port of its
@@ -826,14 +826,29 @@ Where the operator limits hosts, add the host to `NOVI_ALLOWED_HOSTS`
   sending-on, and names the host it was sent to. The operator's rules for
   hosts hold for that host too, and with "Encrypted and verified" its
   certificate must be for its own name.
+- A parent domain has two labels at least: a source at `example.com` is
+  sent on only to itself or to a host named in the setting, never to
+  another under `com`. Novi keeps no list of the endings names are sold
+  under, so a source at `example.co.uk` may be sent on to any host under
+  `co.uk`: give the server a name under a domain of your own.
+- In the setting, name the one host (`replica.example.net`) where its name
+  stays the same. A domain (`.example.net`, the domain and every host under
+  it) trusts them all with the password: name one only where the server
+  chooses among hosts, or their names change. An address or a network
+  (`10.0.0.0/8`) holds for a host the server gives by its address.
 - Azure sends Novi on where the server's connection policy is "Redirect",
   and with the policy "Default" when Novi's server runs in Azure. The
   machine of an Azure SQL Database is under `.database.windows.net`, as
-  its server is, so the source needs no more than its own host. A Managed
-  Instance has a domain of its own (`….<zone>.database.windows.net`): if
-  it sends Novi out of it, the refusal names the host to add. Where the
+  its server is, so the source needs no more than its own host. Where the
   operator limits hosts, allow `.database.windows.net` rather than the one
-  host. The ports to open from Novi's server:
+  host.
+- A Managed Instance is under a domain of its own
+  (`….<zone>.database.windows.net`). Whether Azure sends a client on from
+  there to a machine elsewhere under `.database.windows.net` is
+  unconfirmed. If it does, Novi refuses and names the machine; the setting
+  then needs the domain `.database.windows.net`, since machines change,
+  and that trusts every server in it.
+- The ports to open from Novi's server to Azure:
 
   | Connection | Policy | Ports |
   | --- | --- | --- |
