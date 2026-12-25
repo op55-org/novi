@@ -1,5 +1,6 @@
 import {
   questionRoutes,
+  REPORT_LIMITS,
   ROOT_COLLECTION_ID,
   subscriptionRoutes as routes,
   settingsRoutes,
@@ -164,10 +165,30 @@ test("two zone changes between sweeps send the minute once, by the zone it was d
   expect(await w.state()).toEqual({ next, results: ["Sent"], reports: 1 });
 });
 
+test("two zones saved by a server 20 seconds behind the one that sent send the minute once", async (w) => {
+  const { a, b } = w;
+  const behind = manualClock();
+  a.clock = behind;
+  behind.advance(50_000);
+  w.clock.advance(70_000);
+  await calendar.dueSubscriptions(b);
+  await b.jobs.runDue();
+  expect(await w.state()).toEqual({ next: tomorrow, results: ["Sent"], reports: 1 });
+  expect((await w.zone("Asia/Tokyo")).status).toBe(200);
+  expect((await w.state()).next).toBe("2026-03-03T00:01:00.000Z");
+  expect((await w.zone("Europe/London")).status).toBe(200);
+  expect.soft((await w.state()).next).toBe(tomorrow);
+  behind.advance(20_000);
+  await Promise.all([calendar.dueSubscriptions(a), calendar.dueSubscriptions(b)]);
+  await a.jobs.runDue();
+  await b.jobs.runDue();
+  expect(await w.state()).toEqual({ next: tomorrow, results: ["Sent"], reports: 1 });
+});
+
 test("a failure on the second page undoes the first page and the setting", async (w) => {
   const { c, id, admin } = w;
-  await c.db.execute(sql`insert into subscriptions(id,owner_id,spec,zone,next_at)
-    select gen_random_uuid(),owner_id,spec,zone,next_at from subscriptions cross join generate_series(1,501)
+  await c.db.execute(sql`insert into subscriptions(id,owner_id,spec,zone,settled_at,next_at)
+    select gen_random_uuid(),owner_id,spec,zone,settled_at,next_at from subscriptions cross join generate_series(1,501)
     where id=${id}`);
   await c.db.execute(sql`update subscriptions set spec=jsonb_set(spec,'{schedule}','{}'::jsonb)
     where id=(select id from subscriptions order by id desc limit 1)`);
@@ -223,6 +244,25 @@ for (const conflicts of [1, 5])
     expect((await c.db.select().from(subscriptions))[0]?.failures).toBe(0);
     expect(await minute()).toBe(before + 2);
   });
+
+test("two servers count what one person sends by hand together", async (w) => {
+  const { a, b, c, admin, spec, id } = w;
+  const { id: other } = await admin.ok(routes.save, { body: { edit: null, spec } });
+  const send = (server: number, subscription: string) =>
+    c.client(server, "admin").call(routes.change, {
+      params: { id: subscription },
+      body: { action: "send", revision: 1 },
+    });
+  for (let n = 1; n < REPORT_LIMITS.byHandPerHour; n++) {
+    expect((await send(n % 2, n % 2 ? id : other)).status).toBe(200);
+    await a.jobs.runDue();
+    await b.jobs.runDue();
+  }
+  // One place is left, and both ask for it.
+  const answers = await Promise.all([send(0, id), send(1, other)]);
+  expect(answers.map((answer) => answer.status).sort()).toEqual([200, 429]);
+  expect(await c.db.select().from(sendings)).toHaveLength(1);
+});
 
 test("a report handed over while a zone is being saved waits for it and goes once", async (w) => {
   const { a, b, c, admin, id } = w;

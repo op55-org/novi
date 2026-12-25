@@ -106,6 +106,11 @@ describe("the sentences", () => {
     expect(said({ result: "1 of 2 sent. 1 stopped receiving.", recipients: 2, delivered: 1 })).toBe(
       "Ana Novak · Sales · 1 of 2 sent. 1 stopped receiving.",
     );
+    // Everyone got it, which is recorded in one word beside the counts.
+    expect(said({ result: "Sent", recipients: 3, delivered: 3 })).toBe(
+      "Ana Novak · Sales · 3 of 3 sent.",
+    );
+    expect(said({ result: "Sent" })).toBe("Ana Novak · Sales · Sent");
   });
 
   it("says what a change of the settings changed, from what to what, and a secret one only as changed", () => {

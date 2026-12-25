@@ -1,6 +1,6 @@
 import { setTimeout as wait } from "node:timers/promises";
 import { NoviError, newId } from "@novi/core";
-import { and, eq, gt, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import { type ReportAccess, sameReportAccess } from "../access/report.ts";
 import { deliveryPerson } from "../access/subscriptions.ts";
 import type { Channel, Sending } from "../channels/registry.ts";
@@ -44,6 +44,10 @@ export const contended = (error: unknown) => isTransientConflict(error) || isWai
 const PREPARATIONS = 3;
 /** The pause before a report the database held up is prepared again. */
 const CONTENTION_PAUSE_MS = 1000;
+/** Between tries to write down what the relay answered: the first pause, doubling to the longest. */
+const RECEIPT_PAUSE_MS = { first: 100, longest: 5000 };
+/** How long a run that was ended goes on trying to write that down. The queue waits 30 seconds. */
+const RECEIPT_GRACE_MS = 20_000;
 
 /** One reader of a sending. */
 export interface Reader {
@@ -166,6 +170,8 @@ async function sendCopy(
     );
     const handoff = await handOver(context, subject, reading.access, { id, token, uncertain });
     if (handoff === "changed" || handoff === "ended") return handoff;
+    // The server this sending was taken over from has written down what the relay told it.
+    if (handoff === "settled") return null;
     if (typeof handoff === "string") {
       count(handoff);
       return null;
@@ -242,34 +248,52 @@ function handOver(
           subscriptionId: row.id,
           userId: subject.userId,
         });
-      else
-        await tx
+      else {
+        const [open] = await tx
           .update(deliveries)
           .set({ retryTokenHash: hashToken(token) })
-          .where(eq(deliveries.id, id));
+          .where(and(eq(deliveries.id, id), isNull(deliveries.finishedAt)))
+          .returning({ id: deliveries.id });
+        if (!open) return "settled" as const;
+      }
       return { target };
     },
     { isolationLevel: "repeatable read" },
   );
 }
 
-/** A copy that went is never prepared again because its receipt met other work. */
+/**
+ * Writes down what became of a copy, and returns only once it is written:
+ * whatever comes next may end this attempt, and a later one sends again to
+ * whoever has an unfinished receipt. It needs no claim on the job. What the
+ * relay said stays so when the run was stopped or another server has it, so
+ * it is tried for a while after that too. A finished receipt is left as it is.
+ */
 async function finishReceipt(
   { services, run }: CopyContext,
   id: string,
   outcome: "sent" | "failed" | "unknown",
 ) {
-  try {
-    await transaction(services.db, async (tx) => {
-      await current(tx, run);
-      await tx
-        .update(deliveries)
-        .set({ outcome, finishedAt: services.clock.now() })
-        .where(eq(deliveries.id, id));
-    });
-  } catch (error) {
-    if (!contended(error)) throw error;
-    // Left unfinished, the receipt ends as one nobody could confirm.
-    services.logger.warn("A report's receipt could not be finished.", { jobId: run.id });
-  }
+  let ended: number | null = null;
+  for (let pause = RECEIPT_PAUSE_MS.first; ; pause = Math.min(pause * 2, RECEIPT_PAUSE_MS.longest))
+    try {
+      await transaction(services.db, async (tx) => {
+        await tx
+          .update(deliveries)
+          .set({ outcome, finishedAt: services.clock.now() })
+          .where(and(eq(deliveries.id, id), isNull(deliveries.finishedAt)));
+      });
+      return;
+    } catch (error) {
+      if (pause === RECEIPT_PAUSE_MS.first)
+        services.logger.warn("A report's receipt could not be written yet.", {
+          jobId: run.id,
+          error,
+        });
+      if (run.signal.aborted) {
+        ended ??= performance.now();
+        if (performance.now() - ended > RECEIPT_GRACE_MS) throw error;
+      }
+      await wait(pause);
+    }
 }

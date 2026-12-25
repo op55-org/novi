@@ -1732,7 +1732,8 @@ owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
 download. A file over a limit is omitted with a note. A chart whose text
 is outside the packaged fonts travels as a table that says so, with the
-chart's title, description and columns. Wide tables show an
+chart's title, description and columns. A card and its chart both keep
+their names, and a name they share is said once. Wide tables show an
 excerpt. Pivots repeat the row label beside each set of measures and
 keep the totals. Open the item in Novi to see omitted rows or values.
 No remote image or tracking request is needed to open the message. A forwarded copy
@@ -1759,12 +1760,18 @@ never in a gap. For daily, weekly and monthly schedules a skipped clock
 time moves to the first real minute after the gap. A repeated time runs
 once. A day beyond the end of the month falls on its last day.
 
-Every time promised is sent once or recorded in Activity as not sent. An
-edit that keeps the schedule keeps the time promised, even one that came
-due a moment before: it goes at the next 30-second check, as last saved.
-A new schedule first sends what was already due under the old one. A
-pause records a time that was already due as skipped. When the item or
-its owner pauses delivery, Activity names the first time passed over.
+Every time promised is sent once or recorded in Activity as not sent.
+After an outage, one report or one record stands for all the times missed
+together. When the item or its owner pauses delivery, Activity names the
+first time passed over. Times that pass while a subscription is paused are
+promised to nobody. A pause or a stop records a time that was already due
+as skipped.
+
+An edit that keeps the schedule keeps the time promised, even one that
+came due a moment before: it goes at the next 30-second check, as last
+saved. A new schedule first sends what was already due under the old one.
+The editor says when a report is due and goes with the saved changes. A
+second edit before that report starts gives it up, and Activity says so.
 
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
@@ -1778,8 +1785,8 @@ Until it ends:
 
 | What | Meanwhile |
 | --- | --- |
-| Creating, editing, pausing or stopping a subscription, and **Send now** | Waits for the save. |
-| Reports being sent | The next copy to be handed over waits, and so does recording the end of a sending. |
+| Creating a subscription | Waits for the save. |
+| Changing one, **Send now**, handing over its next copy and recording the end of its sending | Waits once the save has reached it. The save goes through them 500 at a time. |
 | Times that come due | The save queues them, or the first check after it does. |
 | Lists, questions and dashboards | Go on. |
 
@@ -1791,6 +1798,7 @@ zone and their times. Save again.
 | Limit | What to do |
 | --- | --- |
 | 25 subscriptions per owner | Stop an unused schedule first. |
+| 10 reports an hour sent by hand per person | Wait as long as **Send now** says. Schedules go on. |
 | 100 distinct recipients per subscription | Choose fewer people or smaller groups. |
 | 20 cards per dashboard tab sent | Split the dashboard into tabs. |
 | 120 places per minute across all servers, including tests | Stagger times to suit this and the relay's own limit. |
@@ -1834,7 +1842,8 @@ advice beside the result and choose **Resume**. An unanswered handoff can
 count even if it arrived.
 
 Account shows an owner the totals and what they can mend. Admin and
-Activity give administrators the whole result:
+Activity give administrators the whole result. A report that reached
+everyone is **Sent**, with its counts in Activity:
 
 | Result in Admin | What happened | What to do | Counts toward the pause |
 | --- | --- | --- | --- |
@@ -1843,7 +1852,7 @@ Activity give administrators the whole result:
 | No confirmed destination | Their address has not been used to sign in. | [Confirm it](#choose-what-leaves-novi). | No |
 | The item or access to it changed while being prepared | Three readings each met a change before they were handed over. What was read is discarded. | Send again once the edits are done. | No |
 | Novi’s database was busy | The handoff met other changes to the same rows in each of three tries. Nothing went to the relay. | Send again. If it repeats, look at the load on Novi’s own database. | No |
-| This report has more than 100 recipients | Its groups grew. Nobody was read for or sent to. | The owner chooses a smaller group. | Yes |
+| More than 100 recipients | Its groups grew. Whoever got a copy before that is counted first. Nobody else is read for, and no total is given. | The owner chooses a smaller group before the next one. | Only when nobody got a copy |
 | No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
 | Not reached | The relay refused the message. | Check the relay and the address. | Yes |
 | Not confirmed | The relay never answered. The message may have arrived. | Ask the reader before sending again. | Yes |
@@ -1858,6 +1867,9 @@ original item and requester even if the subscription changed or ended.
 arrives, Novi retries once with the same Message-ID. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
+
+Once the relay answers, Novi records it before it goes on to the next
+reader, and keeps trying while its own database cannot take the write.
 
 A server that takes over a job skips completed deliveries. If the first
 server stopped after the relay accepted a message but before it recorded
