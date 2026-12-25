@@ -272,13 +272,14 @@ describe("a new question on a large table", () => {
       await screen.findByText("Opening the table");
       await waitFor(() => expect(held.count()).toBe(2));
       expect(api.runs).toHaveLength(0);
-      // Its own answer comes first, and the earlier one after it changes nothing.
+      // Its own answer opens it. The earlier one comes after, with what the sentence reads
+      // besides (the tables its keys lead to), and changes nothing.
       held.release(1);
+      await waitFor(() => expect(screen.queryByText("Opening the table")).toBeNull());
+      await act(async () => held.end());
       await screen.findByRole("button", { name: PHRASE });
       await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
-      await act(async () => held.end());
       expect(queryClient.getQueryData<TableMetadata>(ORDERS)?.large).toBe(true);
-      expect(screen.getByRole("button", { name: PHRASE })).toBeDefined();
       expect(api.runs).toHaveLength(1);
     },
   );
