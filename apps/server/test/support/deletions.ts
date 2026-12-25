@@ -3,12 +3,13 @@ import {
   collectionRoutes,
   type DeletionPreview,
   dashboardRoutes,
+  type Json,
   newId,
   questionRoutes,
   type SubscriptionSpec,
 } from "@novi/core";
-import { idsIn } from "../../src/agents/drafts.ts";
 import type { Database, DatabaseHandle } from "../../src/db/database.ts";
+import { type DashboardDraftDocument, draftUses } from "../../src/db/draft-documents.ts";
 import { deliveries, drafts, sendings, subscriptions } from "../../src/db/schema.ts";
 import { documentOf } from "./dashboards.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./postgres.ts";
@@ -222,13 +223,14 @@ export async function draft(
     shows?: string[];
     into?: string;
     publishedAs?: string;
+    description?: string;
   },
 ): Promise<string> {
   const id = newId();
-  const document = {
+  const document: DashboardDraftDocument = {
     version: 1,
     name: "Drafted",
-    description: null,
+    description: input.description ?? null,
     parameters: [],
     tabs: [],
     cards: (input.shows ?? []).map((questionId, index) => ({
@@ -247,8 +249,8 @@ export async function draft(
     id,
     userId: input.userId,
     kind: input.kind ?? "dashboard",
-    document,
-    uses: idsIn(document),
+    document: document as unknown as Record<string, Json>,
+    uses: draftUses({ kind: "dashboard", document }),
     replacesId: input.replaces ?? null,
     replacesRevision: input.replaces === undefined ? null : 1,
     collectionId: input.into ?? null,

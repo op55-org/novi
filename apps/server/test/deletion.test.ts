@@ -499,6 +499,20 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
   });
 
+  it.skipIf(skipped)("a draft that only mentions it stays, and is not counted", async () => {
+    const id = await question(`Mentioned ${newId()}`, world.ids.shared);
+    const made = { userId: analystId, now: world.server.clock.now() };
+    const mentions = await draft(db, { ...made, description: `Compare with ${id}` });
+    const shows = await draft(db, { ...made, shows: [id] });
+    await trash(world.server, world.analyst, "question", id);
+    expect((await deleteForGood(world.analyst, "question", id)).drafts).toBe(1);
+    const left = await db
+      .select({ id: drafts.id })
+      .from(drafts)
+      .where(inArray(drafts.id, [mentions, shows]));
+    expect(left).toEqual([{ id: mentions }]);
+  });
+
   it.skipIf(skipped)("a change to what goes with it, by the same ids, is refused too", async () => {
     const id = await question(`Watched ${newId()}`, world.ids.shared);
     const board = await dashboard("Shows it", world.ids.shared);

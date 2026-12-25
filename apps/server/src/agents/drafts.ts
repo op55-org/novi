@@ -1,21 +1,13 @@
 import {
   AUTO_VISUALIZATION,
-  cardInputSchema,
   type Draft,
   type DraftSummary,
   draftPath,
   type Json,
   NoviError,
   newId,
-  ownedQuestionSchema,
-  parameterSchema,
-  type Query,
-  querySchema,
-  tabSchema,
-  visualizationSchema,
 } from "@novi/core";
 import { and, eq, getTableColumns, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
-import { z } from "zod";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -24,9 +16,15 @@ import { canSeeQuestion, type WithinChange } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
+import {
+  type DashboardDraftDocument,
+  dashboardDocumentSchema,
+  draftUses,
+  type QuestionDraftDocument,
+  questionDocumentSchema,
+} from "../db/draft-documents.ts";
 import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
-import { namedReads } from "../db/question-reads.ts";
 import { dashboards, drafts, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
@@ -63,28 +61,6 @@ const ACCOUNT_PATH = "/account";
 /** How long after an opening another opening is not written down: one person's page, opened again. */
 const OPENING_KEPT_MS = 60 * 60_000;
 
-/** A question draft as stored. */
-const questionDocumentSchema = z.strictObject({
-  version: z.literal(1),
-  name: z.string(),
-  description: z.string().nullable(),
-  query: querySchema,
-  visualization: visualizationSchema,
-});
-export type QuestionDraftDocument = z.infer<typeof questionDocumentSchema>;
-
-/** A dashboard draft as stored: its document without a revision, and its own questions. */
-const dashboardDocumentSchema = z.strictObject({
-  version: z.literal(1),
-  name: z.string(),
-  description: z.string().nullable(),
-  parameters: z.array(parameterSchema),
-  tabs: z.array(tabSchema),
-  cards: z.array(cardInputSchema),
-  questions: z.array(ownedQuestionSchema),
-});
-export type DashboardDraftDocument = z.infer<typeof dashboardDocumentSchema>;
-
 export type DraftRow = typeof drafts.$inferSelect;
 
 /** Saves a draft for the acting agent's person; returns its id, link, and expiry. */
@@ -103,15 +79,11 @@ export async function saveDraft(
   const userId = context.subject.userId;
   // Typed documents are JSON; they are checked against their schemas when read back.
   const document = { version: 1, ...draft.document } as unknown as Record<string, Json>;
+  const uses = draftUses(draft);
   await transaction(context.services.db, async (tx) => {
     // What it uses is there, and stays until the draft names it: a deletion finds it by that.
     const needed = {
-      questions: [
-        ...(draft.kind === "question"
-          ? builtOn(draft.document.query)
-          : shownQuestions(draft.document)),
-        ...(draft.kind === "question" && replaces ? [replaces.id] : []),
-      ],
+      questions: [...uses, ...(draft.kind === "question" && replaces ? [replaces.id] : [])],
       dashboards: draft.kind === "dashboard" && replaces ? [replaces.id] : [],
       collections: collectionId === null ? [] : [collectionId],
     };
@@ -146,7 +118,7 @@ export async function saveDraft(
       userId,
       kind: draft.kind,
       document,
-      uses: idsIn(document),
+      uses,
       replacesId: replaces?.id ?? null,
       replacesRevision: replaces?.revision ?? null,
       collectionId,
@@ -164,27 +136,6 @@ export async function saveDraft(
     link: appLink(context.site, draftPath(id)),
     expiresAt: expiresAt.toISOString(),
   };
-}
-
-/** A uuid wherever a document writes one, in a value or inside a text. */
-const WRITTEN_ID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
-
-/** Every id a draft's document writes, for `drafts.uses`. */
-export function idsIn(document: Record<string, Json>): string[] {
-  const written = JSON.stringify(document).match(WRITTEN_ID) ?? [];
-  return [...new Set(written.map((id) => id.toLowerCase()))];
-}
-
-/** The saved questions a query is built on, directly. */
-const builtOn = (query: Query): readonly string[] => namedReads(query).builtOn ?? [];
-
-/** The saved questions a dashboard's draft shows or builds on, but those that are its own. */
-function shownQuestions(document: Omit<DashboardDraftDocument, "version">): string[] {
-  const own = new Set(document.questions.map((question) => question.id));
-  return [
-    ...document.cards.flatMap((card) => (card.kind === "question" ? [card.questionId] : [])),
-    ...document.questions.flatMap((question) => builtOn(question.query)),
-  ].filter((id) => !own.has(id));
 }
 
 /** A stored draft's question document; refused, never guessed at, when it does not read. */

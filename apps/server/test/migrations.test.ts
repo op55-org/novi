@@ -947,6 +947,91 @@ describe("drafts saved before openings were written down", () => {
   });
 });
 
+describe("drafts saved before the questions they use were written down", () => {
+  const id = (last: string) => `0193a000-0000-7000-8000-0000000001${last}`;
+  const [bo, source, shown, base, mentioned, own] = ["11", "12", "13", "14", "15", "16"].map(id);
+  const [board, question, foreign] = ["21", "22", "23"].map(id);
+
+  /** Gives the database drafts as the release before saved them, upgrades it, and checks what each uses. */
+  async function readsWhatTheyUse(query: Query, upgrade: () => Promise<void>) {
+    await query(
+      `INSERT INTO users (id, email, name, sort_key, attributes, created_at, updated_at)
+       VALUES ($1, 'bo@example.com', 'Bo', 'bo', '{}', now(), now())`,
+      [bo],
+    );
+    const builtOn = {
+      type: "structured",
+      version: 1,
+      datasourceId: source,
+      source: { type: "question", questionId: base },
+      stages: [{}],
+    };
+    const visualization = { type: "table", version: 1, settings: {} };
+    const card = (at: string, questionId: unknown) => ({
+      id: id(at),
+      tabId: null,
+      kind: "question",
+      questionId,
+      x: 0,
+      y: 0,
+      w: 6,
+      h: 4,
+    });
+    const texts = { name: `After ${mentioned}`, description: `See the note on ${mentioned}.` };
+    const documents: [unknown, string, unknown][] = [
+      [
+        board,
+        "dashboard",
+        {
+          version: 1,
+          ...texts,
+          parameters: [],
+          tabs: [],
+          cards: [
+            card("31", shown),
+            card("32", own),
+            { ...card("33", ""), kind: "text", questionId: undefined, text: `As ${mentioned} did` },
+          ],
+          questions: [{ id: own, ...texts, query: builtOn, visualization }],
+        },
+      ],
+      [question, "question", { version: 1, ...texts, query: builtOn, visualization }],
+      // Of a version this release does not know: it is not guessed at, and does not open either.
+      [foreign, "question", { version: 99, questionId: mentioned }],
+    ];
+    for (const [draft, kind, document] of documents) {
+      await query(
+        `INSERT INTO drafts (id, user_id, kind, document, tool, created_at, expires_at)
+         VALUES ($1, $2, $3, $4, 'draft', now(), '2030-01-01T00:00:00Z')`,
+        [draft, bo, kind, JSON.stringify(document)],
+      );
+    }
+    await upgrade();
+    const rows = await query("SELECT id::text AS id, uses::text AS uses FROM drafts ORDER BY id");
+    expect(rows.rows).toEqual([
+      { id: board, uses: `{${shown},${base}}` },
+      { id: question, uses: `{${base}}` },
+      { id: foreign, uses: null },
+    ]);
+  }
+
+  it("upgrades an embedded database", async () => {
+    const { client } = await databaseBefore("0048_delete_for_good");
+    const database = embeddedDatabase(client);
+    await readsWhatTheyUse(
+      (text, params) => client.query(text, params),
+      () => database.migrate(),
+    );
+  });
+
+  it.skipIf(POSTGRES_URL === null)("upgrades a PostgreSQL database", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, "0048_delete_for_good");
+    const database = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => database.close());
+    await readsWhatTheyUse(query, () => database.migrate());
+  });
+});
+
 describe("a synced copy made by the release before syncs owned their copies", () => {
   const source = "0193a000-0000-7000-8000-0000000000e1";
   const ENTRIES: SyncedTable = {

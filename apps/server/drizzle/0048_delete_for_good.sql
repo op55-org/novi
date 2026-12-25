@@ -1,5 +1,4 @@
-ALTER TABLE "drafts" ADD COLUMN "uses" uuid[] DEFAULT '{}'::uuid[] NOT NULL;--> statement-breakpoint
-UPDATE "drafts" SET "uses" = coalesce((SELECT array_agg(DISTINCT found[1]::uuid) FROM regexp_matches("document"::text, '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}', 'gi') AS found), '{}'::uuid[]);--> statement-breakpoint
+ALTER TABLE "drafts" ADD COLUMN "uses" uuid[];--> statement-breakpoint
 ALTER TABLE "revisions" ADD COLUMN "automatic" boolean DEFAULT false NOT NULL;--> statement-breakpoint
 ALTER TABLE "stored_results" ADD COLUMN "question_id" uuid;--> statement-breakpoint
 ALTER TABLE "stored_results" ADD CONSTRAINT "stored_results_question_id_questions_id_fk" FOREIGN KEY ("question_id") REFERENCES "public"."questions"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint

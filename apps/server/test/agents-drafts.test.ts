@@ -486,6 +486,7 @@ describe("a dashboard drafted and published", () => {
     const questionId = newId();
     const drafted = (await callOk(analyst, "draft_dashboard", {
       name: "Drafted overview",
+      description: `Read beside ${newId()}`,
       cards: [
         { id: newId(), tabId: null, kind: "heading", text: "Orders", x: 0, y: 0, w: 12, h: 1 },
         { id: newId(), tabId: null, kind: "question", questionId, x: 0, y: 1, w: 6, h: 4 },
@@ -514,6 +515,12 @@ describe("a dashboard drafted and published", () => {
       params: { id: drafted.draft.id },
     });
     expect(draft).toMatchObject({ kind: "dashboard", name: "Drafted overview" });
+    // What it depends on is what it shows: not its own question, nor an id its description writes.
+    const [saved] = await world.server.services.db
+      .select({ uses: drafts.uses })
+      .from(drafts)
+      .where(eq(drafts.id, drafted.draft.id));
+    expect(saved?.uses).toEqual([world.ids.questions.plainOrders]);
     if (draft.kind !== "dashboard") throw new Error("Not a dashboard's draft.");
     // Each card comes with its question as the dashboard's page shows it.
     expect(

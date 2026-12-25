@@ -1897,8 +1897,7 @@
           "name": "uses",
           "type": "uuid[]",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::uuid[]"
+          "notNull": false
         },
         "replaces_id": {
           "name": "replaces_id",

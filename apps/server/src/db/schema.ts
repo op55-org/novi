@@ -1342,14 +1342,15 @@ export const drafts = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     kind: text("kind", { enum: DRAFT_KINDS }).notNull(),
-    /** The draft as the tool took it, with the version of its shape (`agents/drafts.ts`). */
+    /** The draft as the tool took it, with the version of its shape (`db/draft-documents.ts`). */
     document: document(jsonObjectSchema, "draft")("document").notNull(),
     /**
-     * Every id its document writes (`agents/drafts.ts`, `idsIn`), the
-     * questions it shows and reads among them, so a question deleted for
-     * good finds the drafts that go with it without reading their documents.
+     * The saved questions it shows or is built on (`db/draft-documents.ts`,
+     * `draftUses`), so a question deleted for good finds the drafts that go
+     * with it without reading their documents. Null for a draft nobody
+     * worked them out for, which this release cannot read.
      */
-    uses: uuid("uses").array().notNull().default(sql`'{}'::uuid[]`),
+    uses: uuid("uses").array(),
     /** The question or dashboard it would replace, and the revision it was made from. */
     replacesId: uuid("replaces_id"),
     replacesRevision: integer("replaces_revision"),
