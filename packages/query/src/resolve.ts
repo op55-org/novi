@@ -39,6 +39,7 @@ import {
   paramAt,
 } from "./functions/registry.ts";
 import { joinColumn, joinFits, keyField, keyMatch, LINK_UNAVAILABLE } from "./keys.ts";
+import { combinesWith } from "./plan.ts";
 import { repeatedRows } from "./repeats.ts";
 import type {
   Binning,
@@ -299,7 +300,7 @@ class Resolver {
     if (source.type === "table") return source.datasourceId !== undefined;
     const question = this.metadata.question(source.questionId);
     if (question === undefined) return false;
-    return question.combined === true || this.otherSource(question.datasourceId) !== undefined;
+    return combinesWith(question, this.own);
   }
 
   /**

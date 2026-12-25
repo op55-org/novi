@@ -3,8 +3,11 @@ import type {
   CustomExpr,
   Expr,
   Join,
+  JoinSource,
   NamedExpr,
   OrderBy,
+  Query,
+  QuestionInfo,
   Stage,
   StructuredQuery,
   TextDeparture,
@@ -185,6 +188,60 @@ export function isCombined(graph: PlanGraph): boolean {
 }
 
 /**
+ * Whether reading a saved question makes a question of `own` combined: one
+ * of another data source, or one that is combined itself.
+ */
+export function combinesWith(
+  read: Pick<QuestionInfo, "datasourceId" | "combined">,
+  own: string,
+): boolean {
+  return read.combined === true || (read.datasourceId !== undefined && read.datasourceId !== own);
+}
+
+/**
+ * Which of `saved`, by id, read more than one data source at any depth: as
+ * `isCombined` answers of each once resolved, told from the questions as
+ * they are saved. It is what a metadata provider says of a question
+ * (`QuestionInfo.combined`) where the tables under it are not at hand. A
+ * question is told by those of its own questions that are in `saved`, so
+ * the caller gives every one it is built on, at any depth.
+ */
+export function combinedQuestions(saved: ReadonlyMap<string, Query>): ReadonlySet<string> {
+  const told = new Map<string, boolean>();
+  const isTold = (id: string): boolean => {
+    const known = told.get(id);
+    if (known !== undefined) return known;
+    // A question that reads itself is refused before it runs; false stops the loop here.
+    told.set(id, false);
+    const query = saved.get(id);
+    const combined =
+      query?.type === "structured" &&
+      sourcesOf(query).some((source) => {
+        if (source.type === "table") return source.datasourceId !== undefined;
+        const read = saved.get(source.questionId);
+        return (
+          read !== undefined &&
+          combinesWith(
+            { datasourceId: read.datasourceId, combined: isTold(source.questionId) },
+            query.datasourceId,
+          )
+        );
+      });
+    told.set(id, combined);
+    return combined;
+  };
+  return new Set([...saved.keys()].filter(isTold));
+}
+
+/** What a question reads directly: its source, and what each join does. */
+function sourcesOf(query: StructuredQuery): JoinSource[] {
+  return [
+    query.source,
+    ...query.stages.flatMap((stage) => (stage.joins ?? []).map((join) => join.source)),
+  ];
+}
+
+/**
  * A filter's choices: the distinct values of one column in the rows of a
  * question's last step, before that step summarizes.
  */
@@ -299,7 +356,11 @@ class Planner {
     if (relation.type !== "question") return false;
     const question = this.graph.questions.get(relation.questionId);
     if (question === undefined) return relation.datasource !== undefined;
-    return question.datasourceId !== own || this.questionCombined(relation.questionId);
+    const { datasourceId } = question;
+    return combinesWith(
+      { datasourceId, combined: this.questionCombined(relation.questionId) },
+      own,
+    );
   }
 
   questionCombined(id: string): boolean {
