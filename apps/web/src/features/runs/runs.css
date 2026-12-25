@@ -22,9 +22,6 @@
 /* What is said of files a limit cut, under the answer they were downloaded from. */
 .run-downloads {
   flex: none;
-  /* On a small card a long line scrolls rather than hide the drawing. */
-  max-height: 50%;
-  overflow: auto;
   color: var(--ink);
   font: var(--text-small);
 }

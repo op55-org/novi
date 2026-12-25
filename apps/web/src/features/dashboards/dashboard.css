@@ -249,6 +249,13 @@
   min-height: 0;
 }
 
+/* Where the height is given, a long line scrolls rather than hide the drawing. */
+.dash-card__body > .run-downloads,
+.dash-expanded__answer > .run-downloads {
+  max-height: 50%;
+  overflow: auto;
+}
+
 /* An answer to another revision of the card's question: quieter, until it runs again. */
 .dash-card__body[data-stale] .viz__body {
   opacity: 0.55;
