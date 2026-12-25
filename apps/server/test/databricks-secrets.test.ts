@@ -16,7 +16,7 @@ import { createTestServer, type TestClient, type TestServer } from "./support/se
  * A Databricks workspace that repeats what Novi signs in with, in the
  * answer to a sign-in, in an error's code, and in a cell: through the whole
  * pipeline, to the person who may write SQL on the source and so sees the
- * database's own words, and to the server's log.
+ * database's own words, to a sync's saved status, and to the server's log.
  */
 
 let workspace: DatabricksWorkspace;
@@ -32,6 +32,24 @@ beforeAll(async () => {
 afterAll(async () => {
   await server?.stop();
   await workspace?.stop();
+});
+
+it("keeps no credential in a sync's saved status, where a name of the workspace's holds one", async () => {
+  workspace.statement = () => result([["it", "STRING"]], [["main"]]);
+  const { id } = await admin.ok(datasourceRoutes.create, {
+    body: {
+      name: "Lakehouse, one catalog",
+      engine: "databricks",
+      settings: { ...workspace.settings, catalogs: "main" },
+      schemas: [`dev.${SECRET}`],
+      access: "query",
+      profiling: false,
+    },
+  });
+  await server.services.jobs.runDue();
+  const { sync } = await admin.ok(datasourceRoutes.get, { params: { id } });
+  expect(sync.lastError).toMatch(/The schema “dev\.\[hidden\]” is not in the catalogs/);
+  expect(JSON.stringify([sync, server.logs.lines])).not.toContain(SECRET);
 });
 
 it("shows neither a person nor the log what the workspace repeats of a credential", async () => {
