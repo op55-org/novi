@@ -123,6 +123,19 @@ textarea.ui-input[data-code] {
   font-variant-numeric: tabular-nums;
 }
 
+/* Why what a number field holds is no number: on a line of its own under whatever row the field is in. */
+.ui-number__problem {
+  flex: 1 0 100%;
+  grid-column: 1 / -1;
+  order: 1;
+  color: var(--danger);
+  font: var(--text-small);
+}
+
+:has(> .ui-number__problem) {
+  flex-wrap: wrap;
+}
+
 /* A trigger that opens a list: a select, a combobox. */
 .ui-input--trigger {
   justify-content: space-between;

@@ -94,6 +94,60 @@ describe("settings", () => {
     });
   });
 
+  it.each(["1.5", "25k"])("does not save %s rows as part of them", async (typed) => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const count = await screen.findByRole("spinbutton", { name: "Rows" });
+    await user.clear(count);
+    await user.type(count, `${typed}{Enter}`);
+    const rows = screen.getByRole("group", { name: "Rows of a large table" });
+    expect(within(rows).getByRole("alert").textContent).toBe("Write a whole number.");
+    // Another change does not carry it along.
+    await user.type(screen.getByRole("textbox", { name: "Site name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(document.activeElement).toBe(count);
+    expect((count as HTMLInputElement).value).toBe(typed);
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    await user.clear(count);
+    await user.type(count, "25000{Enter}");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      siteName: "Novi!",
+      largeTableRows: 25_000,
+    });
+  });
+
+  it("says the whole of the period, and holds each unit to its own limit", async () => {
+    const user = userEvent.setup();
+    const api = new FakePeopleNovi();
+    openApp("/admin/settings", api);
+    const period = await screen.findByRole("group", {
+      name: "A large table opens on the previous",
+    });
+    expect(within(period).getByText("and today")).toBeTruthy();
+    const amount = within(period).getByRole("spinbutton", { name: "How many" });
+    await user.clear(amount);
+    await user.type(amount, "3.5{Enter}");
+    expect(within(period).getByRole("alert").textContent).toBe("Write a whole number.");
+    await user.clear(amount);
+    await user.type(amount, "101");
+    await user.click(within(period).getByRole("combobox", { name: "Unit" }));
+    await user.click(screen.getByRole("option", { name: "years" }));
+    expect(within(period).getByText("and this year")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(within(period).getByText("At most 100 years.")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/)).toHaveLength(0);
+    await user.clear(amount);
+    await user.type(amount, "100{Enter}");
+    expect(await screen.findByText("Saved")).toBeTruthy();
+    expect(api.callsTo("PATCH", /settings/).at(-1)?.body).toEqual({
+      revision: 0,
+      largeTablePeriod: { amount: 100, unit: "year" },
+    });
+  });
+
   it("forgets the tables it holds when what counts as large changes, and only then", async () => {
     const user = userEvent.setup();
     const api = new FakePeopleNovi();

@@ -28,6 +28,25 @@ function warehouse(api: FakeNovi) {
   return source;
 }
 
+describe("a port that is not one", () => {
+  it("is neither tested nor saved as the part of it that is a number", async () => {
+    const user = userEvent.setup();
+    const api = new FakeNovi();
+    const source = warehouse(api);
+    openApp(`/admin/datasources/${source.id}`, api);
+    const port = await screen.findByRole("spinbutton", { name: /Port/ });
+    await user.clear(port);
+    await user.type(port, "54x");
+    await user.click(screen.getByRole("button", { name: "Test connection" }));
+    expect(screen.getByText("Write a whole number.")).toBeTruthy();
+    await user.type(screen.getByRole("textbox", { name: "Name" }), "!");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(document.activeElement).toBe(port);
+    expect(api.callsTo("POST", /test/)).toHaveLength(0);
+    expect(patches(api)).toHaveLength(0);
+  });
+});
+
 describe("a change someone else saved first", () => {
   it("keeps my draft on the revision it started from, and meets the server's conflict", async () => {
     const user = userEvent.setup();

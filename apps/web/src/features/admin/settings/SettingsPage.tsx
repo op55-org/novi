@@ -4,8 +4,8 @@ import {
   DEFAULT_INSTANCE_SETTINGS,
   type InstanceSettings,
   isNoviError,
-  type LargeTablePeriod,
   LARGE_TABLE_PERIOD_LIMITS,
+  type LargeTablePeriod,
   largeTablePeriodSchema,
   MAX_KEPT_DAYS,
   MIN_AUDIT_KEPT_DAYS,
@@ -434,7 +434,7 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
               }
               invalid={largePeriodError !== undefined}
               min={1}
-              max={MAX_LARGE_TABLE_UNITS}
+              max={LARGE_TABLE_PERIOD_LIMITS[draft.largePeriod.unit]}
               integer
             />
             <Select
@@ -449,6 +449,11 @@ function SettingsForm({ saved }: { saved: SettingsRead }) {
                 label: UNIT_WORDS[unit].many,
               }))}
             />
+            <span>
+              {draft.largePeriod.unit === "day"
+                ? t("and today")
+                : t("and this {unit}", { unit: UNIT_WORDS[draft.largePeriod.unit].one })}
+            </span>
           </div>
         </FieldSet>
       )}

@@ -250,6 +250,19 @@ describe("filter editors, by type", () => {
     expect(words(view.query())).toBe("Orders where Created at is in the previous 6 months");
   });
 
+  it("dates: no part of what is not a whole number of units", async () => {
+    const view = renderSentence();
+    const { user, popover } = await filterOn("Created at");
+    const amount = within(popover).getByRole("spinbutton", { name: "How many" });
+    await user.clear(amount);
+    await user.type(amount, "6.5{Enter}");
+    expect(within(popover).getByRole("alert").textContent).toBe("Write a whole number.");
+    const buttons = within(popover).getAllByRole("button", { name: "Add filter" });
+    await user.click(buttons[buttons.length - 1] as HTMLElement);
+    expect(words(view.query())).toBe("Orders");
+    expect((amount as HTMLInputElement).value).toBe("6.5");
+  });
+
   it("true or false: two choices", async () => {
     const view = renderSentence();
     const { user, popover } = await filterOn("Gift");
