@@ -503,17 +503,30 @@ const NO_VALUE: Partial<Record<BaseType, string>> = {
   string: "nvarchar(1)",
   float: "float",
   boolean: "bit",
-  decimal: "decimal(1, 0)",
   date: "date",
   datetime: "datetime2(0)",
   time: "time(0)",
+};
+
+/**
+ * The type of a missing value in a choice, which takes no digit from the
+ * others: beside a `decimal(38, 38)`, a whole digit of its own would cost
+ * the choice a place.
+ */
+const missingType = ({ call, args }: CallContext): string => {
+  if (call.type !== "decimal") return NO_VALUE[call.type] ?? "int";
+  const places = args.some(
+    (arg) =>
+      arg.type === "decimal" && (arg.digits ?? typeDigits(arg.databaseType ?? ""))?.scale !== 0,
+  );
+  return places ? "decimal(1, 1)" : "decimal(1, 0)";
 };
 
 /** `writer` with each constant that is missing written with the type of the choice it is a value of. */
 const typedMissing =
   (writer: FunctionWriter): FunctionWriter =>
   (context) => {
-    const missing = sql`CAST(NULL AS ${raw(NO_VALUE[context.call.type] ?? "int")})`;
+    const missing = sql`CAST(NULL AS ${raw(missingType(context))})`;
     return writer({
       ...context,
       args: context.args.map((arg) =>

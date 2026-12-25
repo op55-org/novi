@@ -632,7 +632,11 @@ class Expression {
     switch (name) {
       case "FLOOR":
       case "CEILING":
-        return first.kind === "decimal" ? { kind: "loose", from: name } : OTHER;
+        return first.kind === "decimal" ? { kind: "loose", from: name } : first;
+      case "LEN":
+      case "DATALENGTH":
+        // A `bigint`, of the types that hold the longest text and bytes.
+        return { kind: "integer", precision: 19 };
       case "SUM":
         if (first.kind === "money") return this.#reader.arithmetic(name, first, first);
         return first.kind === "decimal"

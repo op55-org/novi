@@ -7,7 +7,7 @@ import {
   lit,
   metadataFrom,
   NoviError,
-  parseTime,
+  parseIsoText,
   startOf,
   zonedParts,
   zonedToEpoch,
@@ -354,7 +354,7 @@ describe("SQL Server's rules of types", () => {
     ["MIN(t0.[name])", /MIN of text under/],
     [
       `CASE WHEN t0.[name] = CAST((N'a' COLLATE ${EXACT}) AS varchar(20)) AND 1 = 1 THEN 1 END`,
-      /takes other texts for equal/,
+      /a value cut by Latin1_General_100_BIN2 is compared with one in Greek_CI_AS/,
     ],
     ["t0.[wide] * t0.[wide]", /keeps 6 of 20 places/],
     ["SUM(t0.[wide]) + CAST(1 AS decimal(38, 0))", /keeps 0 of 10 places/],
@@ -373,6 +373,7 @@ describe("SQL Server's rules of types", () => {
     // A carry past 38 digits is an error, and no place is lost.
     "SUM(t0.[wide]) + SUM(t0.[wide])",
     "CAST(t0.[price] AS decimal(19, 4)) * CAST(2 AS decimal(1, 0))",
+    "COALESCE(LEN((t0.[name] COLLATE Latin1_General_100_BIN2)), FLOOR(t0.[wide]))",
   ])("are kept by %s", (expression) => {
     expect(brokenRules(`SELECT ${expression} AS c0 FROM [s].[t] AS t0`, [], [], types)).toEqual([]);
   });
@@ -470,6 +471,20 @@ describe("SQL Server's rules of types", () => {
     }
     expect(broken.slice(0, 3)).toEqual([]);
     expect(kept).toBeGreaterThan(800);
+  });
+
+  it.each([
+    ["decimal(38,38)", "decimal(1, 1)"],
+    ["decimal(38,0)", "decimal(1, 0)"],
+  ])("have a missing value beside a %s take none of its digits", (type, missing) => {
+    const { text, params, kinds } = compiledOn(relationOf("t", [["x", type]]), {
+      custom: [
+        { name: "v", expr: call("case", [call("is-null", [col("x")]), lit(null), col("x")]) },
+      ],
+      fields: [],
+    });
+    expect(text).toContain(`THEN CAST(NULL AS ${missing}) ELSE t0.[x] END`);
+    expect(brokenRules(text, params, kinds, () => type)).toEqual([]);
   });
 
   it("have smallmoney computed in the digits it holds, so a product keeps all eight places", () => {
@@ -752,7 +767,7 @@ forEachEngine(
         const rows = await run(engine, request, decoding, zones);
         await engine.raw(`DROP TABLE ${SQLSERVER.schema}.written`, []);
         expect(rows.map(([id, at]) => [WRITTEN[Number(id)], at])).toEqual(
-          WRITTEN.map((text) => [text, parseTime(text, "UTC") ?? null]),
+          WRITTEN.map((text) => [text, parseIsoText(text, "UTC")]),
         );
       }
     });
@@ -837,7 +852,10 @@ forEachEngine(
         const total = await value({
           aggregations: [{ name: "v", expr: call("sum", [col("wide")]) }],
         });
-        const twice = { name: "v", expr: call("+", [call("sum", [col("wide")]), lit(0.5)]) };
+        const twice = {
+          name: "v",
+          expr: call("+", [call("sum", [col("wide")]), lit("0.5", "number")]),
+        };
         // One digit more than 38 is an error, and never a total without its places.
         const carried = await value({ aggregations: [twice] }).catch(() => "too large");
         await engine.raw(`DROP TABLE ${SQLSERVER.schema}.fees`, []);
