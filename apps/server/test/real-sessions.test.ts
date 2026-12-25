@@ -678,8 +678,16 @@ describe.skipIf(!hasPostgres)(`waits that run out ${ON_REAL_SESSIONS}`, () => {
       () => poolLog.lines.filter((line) => line.code === "57P01").length >= ended.length,
       "the server sees its connections closed",
     );
+    const saidBefore = server.logs.lines.length;
     const answer = await renameWhileHeld();
     expect(answer).toMatchObject(tryAgain);
+    // Its wait for the row was ended by that limit, and by nothing else that answers so.
+    expect(
+      server.logs.lines
+        .slice(saidBefore)
+        .filter((line) => String(line.msg).startsWith("A request could not finish"))
+        .map((line) => (line.error as { sqlState?: string }).sqlState),
+    ).toEqual(["55P03"]);
     expect((await admin.ok(datasourceRoutes.get, { params: { id: sourceId } })).name).toBe("Shop");
   });
 });

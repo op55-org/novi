@@ -13,8 +13,9 @@ import {
   runRoutes,
 } from "@novi/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { STOP_MS } from "../src/start.ts";
 import { freePort } from "./support/ports.ts";
-import { inRounds, waitFor } from "./support/waiting.ts";
+import { counting, inRounds, waitFor } from "./support/waiting.ts";
 
 /**
  * Stopping a real server (`node src/main.ts`, embedded mode, a data
@@ -30,7 +31,7 @@ const SLOW =
 const MANY =
   "with recursive c(x) as (select 1 union all select x + 1 from c where x < 100000000) select x, printf('%0100d', x) as pad from c";
 /** How long the server answers not ready before it stops serving, in seconds. */
-const NOT_READY_SECONDS = 3;
+const NOT_READY_SECONDS = 5;
 
 let child: ChildProcess | null = null;
 let dataDir: string | null = null;
@@ -183,21 +184,27 @@ describe("a server that stops with a run and a download in flight", () => {
             "The statements are not under way in their hosts",
           );
     const signalled = performance.now();
+    const rounds = counting(100);
     server.kill("SIGTERM");
-    // Not ready before it stops serving: it says so, and goes on answering.
+    // Not ready as soon as it begins to stop, asked once, and goes on answering for a while.
     await waitFor(
-      async () => (await fetch(`${base}${routeUrl(healthRoutes.ready.path)}`)).status === 503,
-      "a server that stops says it is not ready",
+      () => lines.some((line) => line.msg === "Novi is stopping."),
+      "the server's word that it stops",
     );
+    const ready = await fetch(`${base}${routeUrl(healthRoutes.ready.path)}`);
     const live = await fetch(`${base}${routeUrl(healthRoutes.live.path)}`);
     const ending = await exited;
     const tookMs = performance.now() - signalled;
+    const took = rounds();
     const events = await stream;
 
+    expect(ready.status).toBe(503);
     expect(live.status).toBe(200);
     expect(tookMs).toBeGreaterThanOrEqual(NOT_READY_SECONDS * 1000);
-    // Past the longest a stop takes (`STOP_MS`) the server ends without saying this.
+    // It ended within the longest a stop takes, and not because that ran out.
+    expect(took).toBeLessThan((NOT_READY_SECONDS * 1000 + STOP_MS) / 100);
     expect(lines.map((line) => line.msg)).toContain("Novi stopped.");
+    expect(lines.map((line) => line.msg)).not.toContain("Stopping took too long; Novi ends now.");
     // The run was cancelled, and its stream ended saying the server is restarting.
     const last = events.at(-1);
     expect(last?.type).toBe("error");

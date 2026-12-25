@@ -4,6 +4,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { healthRoutes, routeUrl } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type FreshDatabase,
@@ -330,24 +331,30 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   it("goes on while every connection it has is ended again and again under requests and syncs", async () => {
     await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     const asked: Promise<{ status: number }>[] = [];
+    let ended: Record<string, unknown>[] = [];
     for (let round = 0; round < 30; round++) {
       asked.push(call("GET", `/api/v1/datasources/${sourceId}`));
       asked.push(call("GET", "/api/v1/datasources"));
-      await session.query(
-        "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name like 'novi%'",
+      ended = await session.query(
+        "select pid, pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name like 'novi%'",
       );
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     // Each was answered: as it should have been, or told to try again.
     for (const answer of await Promise.all(asked)) expect([200, 503]).toContain(answer.status);
-    // It goes on: past the connections ended last, every request is answered.
-    let answered = 0;
+    // It goes on: once it has seen the last of them go, each request is answered, the first too.
+    const pids = ended.map((row) => row.pid);
     await waitFor(async () => {
-      const { status } = await call("GET", `/api/v1/datasources/${sourceId}`);
-      expect([200, 503]).toContain(status);
-      answered = status === 200 ? answered + 1 : 0;
-      return answered === 3;
-    }, "three requests answered one after another");
+      await session.query("select pg_stat_clear_snapshot()");
+      const left = await session.query("select 1 from pg_stat_activity where pid = any($1)", [
+        pids,
+      ]);
+      return left.length === 0;
+    }, "the end of the last connections");
+    // Saying it is up asks nothing of the database, and is said after what its sockets had to say.
+    const live = await fetch(`${server.origin}${routeUrl(healthRoutes.live.path)}`);
+    expect(live.status).toBe(200);
+    for (let round = 0; round < 3; round++) await answers();
     expect(server.output()).not.toMatch(/Unhandled|triggerUncaughtException/);
     const levels = server
       .output()
