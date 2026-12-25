@@ -121,14 +121,12 @@ interface Edit {
 }
 
 /**
- * A number, typed plainly: digits, a point, a sign, an exponent, and of a
- * whole number digits and a sign alone. No unit, currency, or mark or blank
- * between thousands, whose meaning depends on who types it. An entry is
- * taken whole or not at all: while it reads as a number the page is given
- * it, and one that does not leaves the page the value from before the edit.
- * It stays in the field to be mended, with what to type under it, and a
- * form is not sent around it. Escape drops the edit, a number or not, back
- * to what the page held as it began: what Enter finished, after Enter.
+ * A number, typed plainly: digits, a point, a sign, an exponent, and no
+ * unit, currency, or mark between thousands, whose meaning depends on who
+ * types it. An entry is taken whole or not at all: while it reads as a
+ * number the page is given it, and one that does not leaves the page the
+ * value from before the edit. It stays in the field to be mended, with what
+ * to type under it, and a form is not sent around it. Escape drops the edit.
  * Arrow keys step the value within its bounds.
  */
 export function NumberField({
@@ -154,8 +152,6 @@ export function NumberField({
     problem === null || (problem === "unfinished" && !edit?.done)
       ? null
       : problemText(problem, integer);
-  /** The number the text in the field is; undefined for one that is none. */
-  const shown = entry === null ? value : "value" in entry ? entry.value : undefined;
   const problemId = useId();
   const field = useFieldControl({
     id: rest.id,
@@ -288,7 +284,7 @@ export function NumberField({
         autoComplete="off"
         role="spinbutton"
         data-unread={problem === null ? undefined : ""}
-        aria-valuenow={shown ?? undefined}
+        aria-valuenow={value ?? undefined}
         aria-valuemin={min}
         aria-valuemax={max}
         className={cx("ui-input", className)}

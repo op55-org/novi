@@ -301,15 +301,6 @@ describe("a number field", () => {
     expect(holdsUnreadNumber(null)).toBe(false);
   });
 
-  it("says to a screen reader the number in the field, and none for an entry that is none", async () => {
-    const { user, field } = setup(5, { finished: true });
-    expect(field.getAttribute("aria-valuenow")).toBe("5");
-    await user.type(field, "0");
-    expect(field.getAttribute("aria-valuenow")).toBe("50");
-    await user.type(field, "k");
-    expect(field.getAttribute("aria-valuenow")).toBeNull();
-  });
-
   it("steps from what is typed, within its bounds", async () => {
     const { user, field, held } = setup(5, { max: 11 });
     await user.clear(field);
