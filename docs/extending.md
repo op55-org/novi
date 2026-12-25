@@ -71,13 +71,23 @@ variables Novi's own entry point does ([Running Novi](running.md)).
   build spreads Novi's first.
 - **A name is one part's.** A part whose id, type, or name is one of
   Novi's own, or is given twice, stops the start, in words that say which.
-- **What a build adds is held to the rules Novi's own is**, by the code
-  around it where that can be, and otherwise by what it is written with:
-  each section says which.
 - **What the packages export is what a build may use**: `@novi/server`,
   `@novi/core`, `@novi/query`, `@novi/sql`, `@novi/connectors`,
   `@novi/viz`, and `@novi/web/app`, `@novi/web/public`, and
   `@novi/web/no-eval`. A file inside a package may change without notice.
+
+### What a part must keep
+
+A part is compiled into Novi and trusted as Novi's own source is. The code
+around it holds it to what is on the left; the rest is its author's.
+
+| Part | Novi holds it to | Its author keeps |
+| --- | --- | --- |
+| Any | A name no other part has | |
+| Engine | A run's limits of time, rows, and statements at once | Runs that can only read, every host reached through its `ConnectContext`, and every value bound |
+| Function | An infinity it gives read as missing, and being offered only where the engine that runs it has it | Every value bound: SQL written with `` sql`…` `` from its arguments, `raw` for fixed words alone |
+| Tool | Its scope, the budgets, its marked fields, and one allowance of rows and bytes for one call | The access module asked first (`context.checker`), and a data source read through `runForCall` alone |
+| Channel, sign-in provider | Its secrets kept out of whatever it throws | Every host reached through `outboundSocket`, `sendOutbound`, or `createOutbound`, with the operator's rules |
 
 ### The web app of a build
 
