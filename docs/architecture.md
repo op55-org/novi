@@ -35,7 +35,7 @@ drawn by [Herceg](https://github.com/op55-org/herceg).
 | Breadth of data | Many database engines behind one driver contract, with SQL written per dialect by one compiler: transactional databases, warehouses, and time-series stores. |
 | Large data | Tables of billions of rows are normal. The database does the reading; Novi asks well, asks once, never scans behind a person's back, and handles only bounded answers ([Large data](#large-data)). |
 | Breadth of charts | Every chart Herceg draws is reachable from a registry of visualizations; adding one is its own folder and one registration, and a chart Herceg does not draw can draw itself ([Adding a chart type](extending.md#adding-a-chart-type)). |
-| Customizable | Dashboards, cards, charts, field displays, and themes are settings, not code. |
+| Customizable | Dashboards, cards, charts, and field displays are settings, not code. |
 | Safe to share | Single sign-on, groups, permissions on content and on data, row policies, audit events. |
 | Self-hosted | One server with child processes for embedded engines, in one container. An embedded database for trying it; PostgreSQL for production. |
 | Modular | Drivers, dialects, functions, visualizations, and sign-in providers are registries with public contracts. |
@@ -133,9 +133,12 @@ The application database holds:
 - Ids are UUIDv7 made by the server.
 - Queries, visualization settings, and parameters are JSON columns checked
   by `core`'s schemas. Queries and revision snapshots carry a `version`; a
-  version this release does not know is refused. Planned: a version on
-  visualization settings and on a dashboard's parameters, and upgrades as
-  functions with tests (no stored document has needed one yet).
+  version this release does not know is refused. A visualization's
+  settings are stored with the version its implementation reads and are
+  brought up through that implementation's steps before they are read;
+  settings from a newer version are not drawn
+  ([Adding a chart type](extending.md#adding-a-chart-type)). Planned: a
+  version on a dashboard's parameters.
 - Saving a question or dashboard sends the revision it was read at; a save
   over a newer revision is refused with `conflict`. So does a change to a
   collection, a person, the instance settings (a counter kept with them), or
@@ -3862,11 +3865,11 @@ bounded.
 | A statement runs once | Identical statements share one execution: within a dashboard, across requests, and across servers, claimed in the application database with a lease. Each person waiting can leave on their own, and the statement is cancelled when nobody is waiting on any server. Results are cached, for sources that allow it, in the application database for every server (sealed, bounded, least recently used evicted), with small ones also in each server's memory; an entry about to expire while in demand is recomputed once. Refresh replaces it for everyone. | Exists ([Several servers](#several-servers)) |
 | Limits hold however many servers run | How many statements a source runs at once is a setting of the source (a warehouse with five slots is given five), divided among the servers that are up, by demand, with part of it kept for people's questions ahead of downloads and maintenance. | Exists ([Several servers](#several-servers)) |
 | Waiting is visible and stoppable | A run says whether it is queued or running, sends a heartbeat, reports rows and bytes read where the engine does, and carries Novi's id for it into the engine's own log. Cancelling asks the engine to stop the statement; a driver says whether its engine confirms that, only drops the connection, or may run on. | Exists in the server (what a run read and its id in the engine where the engine gives them); showing what a run read and what a driver says of cancelling is planned |
-| Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | In progress |
+| Fast approximations are offered, never substituted | An approximate distinct count is its own measure, offered where the engine has one. Novi never swaps an exact function for an approximate one. | Exists |
 | Cost is visible | Where an engine bills by data read: the bytes each run read and was billed for, and, where the engine can enforce one, a limit on what a statement may read. | Planned |
 | Lists are read in parts | Search, a collection's items, the collection tree, the trash, people, and a data source's tables come a part at a time (`cursor` and `limit` in, `nextCursor` out), from where the part before ended in a total order (keyset paging, `db/pages.ts`), each order served by an index that the part's read starts at. Names are ordered as people read them, the same on every database: a name's sort key (`core`'s `nameSortKey`, stored beside the name) sets case and accents aside and compares runs of digits by their value ("Report 9" before "Report 10"), as [Names in order](#names-in-order) describes; ties go by the name itself, then the id. What a part holds and where it stops depend only on what the person may see: it holds the next `limit` things they may see, and its `nextCursor` says that another follows. Lists decide access in their statements, from what the access module gives them (`access/statements.ts`): for a person, each collection that carries a grant of their groups with whether they have the level there (a collection's level is that of the nearest such collection on its stored path, `collections.path`), their own tree, and each data source, schema, and table their data grants name; and every table each question reads, so a question on data the person may not see, at any depth of what it is built on, is not read either ([Lists](#lists) under Access says how). What is read is judged again with the access module, read in batches until the part is full and one more visible thing is found, or candidates run out. Search with words matches part of a name or description, which no index serves in either database without an extension an administrator would install, so it reads each kind's rows not in the trash for each part: at 70,000 collections and 200,000 questions on PostgreSQL, a part took about 0.04 s for an administrator and 0.13 s for others. A list that comes in more than one order is ordered by the server: a collection's items take `sort` (`name`, collections first; `type`; `updated`) and `direction` (`asc`, `desc`), and the web app starts the list again when the order changes. A cursor is sealed with the installation's key, padded to one length whatever it holds, and bound to its list, its order, and the person it was given to: it holds the key of the last candidate judged, which can be something the person may not see, so nobody can read it, and it goes on in no other list or order and for nobody else. Nothing that comes in parts is sorted in the browser, and a part arriving never moves what the person is looking at or where their focus is: a list scrolls only when the keyboard moves its choice. A listing reads only the columns it shows and judges access on, never a dashboard's documents or a question's drawing. A data source's tables are listed without their fields; one table, or a batch of them, comes with its fields. The collection tree comes a level at a time: its tops (the root, each collection whose parent the person may not see, and their own personal collection), then what a collection holds, in parts, each node saying whether it holds one the person may see; the sidebar and the collection picker open it so. Other people's personal collections, and what is in them, are never a list's candidates: search, the trash, and the tree leave them out in the database's own reading, and an administrator opens one by going to it. A list of ids goes to the database as one array, never one parameter each, whatever its length. | Exists |
 | Documents are bounded | A name holds only characters that are shown, in the direction they are written: no control characters (line breaks, tabs), line or paragraph separators, characters that change the direction of text (embeddings, overrides, isolates, marks), or other format characters (a zero-width space, a soft hyphen), except the joiners scripts and emoji need (U+200C, U+200D) and a subdivision flag's tags; one rule in `core` (`names.ts`) for every name, whose refusal names each character to remove. The rule holds names written inside documents too: a filter's label, a tab's name, a card's title, a heading, a column's or a series' name in a chart, a table's and a field's name, and the refusal says which of these it is. Names saved before the rule are kept, run, and shown as text; saving one again asks for it to be changed. A name's sort key is at most 512 bytes, so a cursor always fits. A question's query and drawing may take up to 256 KB as JSON (someone who may change a question but not see its data is held to the chart settings they send alone, so with its query it may take twice that), a dashboard's document 1 MB (its own questions held to the question's limit), and collections nest at most 30 deep; past a limit, a save is refused saying what the limit is. History is bounded too: a hundred snapshots of one thing, none older than a year but its last, and a dashboard's snapshot holds its own questions by id and revision, so a save of its layout writes about a kilobyte. | Exists |
-| Tables read on in the database | A table the row limit cut reads on as a person scrolls, a window at a time, each window a run through the pipeline; it sorts and totals in the database, never counts unasked, and bounds how far one window skips ([Large tables](#large-tables)). Groups are read in the database too, and wait for a control to choose them. | Exists |
+| Tables read on in the database | A table the row limit cut reads on as a person scrolls, a window at a time, each window a run through the pipeline; it sorts and totals in the database, never counts unasked, and bounds how far one window skips ([Large tables](#large-tables)). Groups are read in the database too, chosen with "Group rows by" in the table's settings. | Exists |
 | Repeated answers are prepared | [Summary tables](#summary-tables) and scheduled refresh of dashboards, spread out so that refreshes do not arrive together. | Planned, after the first release |
 
 ### Names in order
@@ -5410,7 +5413,9 @@ too, for scheduled reports, and titles a chart's items the same way.
   on a value sets the filters wired to that column reached the same way,
   never one wired through another key to the same table; the query
   library decides what is the same field (`sameField`). A filter's
-  values are its own list, or come from the wired columns, through the
+  values are its own list (taken by the API and from an agent's draft;
+  the filter's settings do not offer one yet), or come from the wired
+  columns, through the
   query pipeline, with search, when it lists them (`targets`, as a
   category or a number is added); a free-form filter lists none (see
   "Value lists").
@@ -6355,8 +6360,9 @@ refuse come from its declaration: `check_query` and `run_query` refuse a
 language the engine does not take, and a question built without SQL on an
 engine with no dialect, in the pipeline's words, naming the languages it
 takes. A dashboard's own question written by hand keeps its language
-through a draft and its publishing; `draft_question` takes questions built
-without SQL only.
+through a draft and its publishing; `draft_question` takes a new question
+written in SQL from a token with `data:sql`, and does not replace a saved
+one written in SQL yet.
 
 A tool that holds rows is not offered where results may hold metadata
 alone. A call goes through `callTool`: the call is counted against the
@@ -6726,10 +6732,15 @@ Every response carries one (`apps/server/src/http/security.ts`).
 | Home | `/` | Recent items; onboarding when empty. Pinning is planned. |
 | Browse data | `/browse` | Data sources and their tables; a table opens as a new question. |
 | Collections | `/collection/:id` | Folders of questions and dashboards. |
+| Trash | `/trash` | What was put in the trash, to restore. |
+| Upload | `/upload` | Delimited text made into a table ([Uploaded files](#uploaded-files)). |
 | Question | `/question/new`, `/question/:id` | The question sentence, the result as a chart or a table with its settings, drills, and saving. A question written in SQL opens in the SQL editor for whoever may write SQL on its source (`/question/new?mode=sql` starts one); others see its answer and its variables' controls, and its text under More. |
 | Public page | `/public` | A separate entry for [a published copy](#public-links), with no application navigation. |
 | Dashboard | `/dashboard/:id` | Viewing, filtering, and editing on one page. |
-| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
+| Draft | `/drafts/:id` | Opens an agent's draft on the page that holds it, as unsaved changes. |
+| Account | `/account` | A person's own name, password, theme, sessions, tokens for agents, and drafts. |
+| Unsubscribe | `/unsubscribe` | Stops a report by email for the address its link was sent to, without signing in. |
+| Admin | `/admin/*` | Data sources, data model, people, groups, permissions, sign-in, settings, subscriptions, public links, agents, activity. A data source whose tables are read offers "Ask a question" about it first (its tables on Browse data), then describing its tables. |
 | Sign-in | `/auth/*`, `/setup` | |
 
 - History on a question or dashboard reads ten changes at a time. A
@@ -6902,9 +6913,9 @@ Every response carries one (`apps/server/src/http/security.ts`).
   frame holds the choice and nothing of the form beneath it. A form or a set of grants being changed
   keeps the read it started from, and follows newer reads only while it
   has no changes; it is saved with that read's revision, which the server
-  checks: permissions, people, settings, and a data source's connection.
-  A data source's other properties carry no revision, so its form reads
-  them again just before saving and compares. Each takes a save's answer
+  checks: permissions, people, settings, and a data source, whose
+  connection and other properties each carry a revision of their own.
+  Each takes a save's answer
   through one helper (`app/drafts.ts`), as the question page and the
   dashboard's editor do: what changed since the save was sent, a field
   put back included, stays a change. A save sends only what changed. On
