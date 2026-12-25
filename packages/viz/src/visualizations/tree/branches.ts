@@ -1,4 +1,4 @@
-import { compareDigits } from "../../exact.ts";
+import { compareDigits, sumDigits } from "../../exact.ts";
 import { EMPTY } from "../../table.ts";
 
 /** The groups of a hierarchy, each with those inside it, and where each stands in a drawing of them. */
@@ -8,8 +8,9 @@ export interface Branch {
   keys: readonly string[];
   /** Every row under it. */
   rows: number[];
-  /** What its rows add up to, in digits. */
+  /** What its rows add up to, in digits, and the double nearest that. */
   total: string;
+  near: number;
   children: Branch[];
   /** The group it lies in; none for the first drawn. */
   parent: Branch | undefined;
@@ -19,11 +20,14 @@ export interface Branch {
   place: number;
 }
 
+/** Largest first. Doubles tell most groups apart, in their digits' order, and far sooner. */
+const larger = (a: Branch, b: Branch): number => b.near - a.near || compareDigits(b.total, a.total);
+
 /**
- * The hierarchy of rows, `keysOf` giving each row's group at every level:
- * one group holding all where the outermost level has several. Groups are
- * in the order rows first hold them, the empty one last, or the largest
- * first.
+ * The hierarchy of rows, `keysOf` giving each row's group at every level,
+ * and `sum` what the rows of an innermost one add up to: one group holding
+ * all where the outermost level has several. Groups are in the order rows
+ * first hold them, the empty one last, or the largest first.
  */
 export function branchesOf(
   rows: readonly number[],
@@ -35,6 +39,7 @@ export function branchesOf(
     keys,
     rows: [],
     total: "0",
+    near: 0,
     children: [],
     parent,
     depth: 0,
@@ -63,11 +68,14 @@ export function branchesOf(
   }
   const isEmpty = (branch: Branch) => Number(branch.keys.at(-1) === EMPTY);
   const settle = (branch: Branch) => {
-    branch.total = sum(branch.rows);
     for (const child of branch.children) settle(child);
+    branch.total =
+      branch.children.length === 0
+        ? sum(branch.rows)
+        : sumDigits(branch.children.map((child) => child.total));
+    branch.near = Number(branch.total);
     branch.children.sort(
-      (a, b) =>
-        (order === "value" ? compareDigits(b.total, a.total) : 0) || isEmpty(a) - isEmpty(b),
+      (a, b) => (order === "value" ? larger(a, b) : 0) || isEmpty(a) - isEmpty(b),
     );
   };
   settle(all);
@@ -86,8 +94,7 @@ export function branchesOf(
  * the rows, since one left out there is not to be found in any other.
  */
 export function foldSmallest(root: Branch, most: number): number {
-  const largest = (some: readonly Branch[]) =>
-    [...some].sort((a, b) => compareDigits(b.total, a.total));
+  const largest = (some: readonly Branch[]) => [...some].sort(larger);
   // No group is larger than the one around it, which comes before it here.
   const first = largest(root.children).slice(0, Math.ceil(most / 2));
   const drawn = new Set([root]);
