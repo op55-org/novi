@@ -452,7 +452,9 @@ class DatabricksConnection implements Connection {
       const missing = catalogs.find((name) => !found.has(name));
       if (missing !== undefined) {
         throw unavailable(
-          `There is no catalog named "${missing}" in this workspace, or the account Novi signs in with may not see it. Check the name, or grant the account USE CATALOG on it.`,
+          this.#workspace.shown(
+            `There is no catalog named "${missing}" in this workspace, or the account Novi signs in with may not see it. Check the name, or grant the account USE CATALOG on it.`,
+          ),
         );
       }
     }
@@ -471,6 +473,7 @@ class DatabricksConnection implements Connection {
         this.#ask(text, params, { ms: LISTING_MS, signal: options.signal, rows }),
       this.#settings.catalogs,
       options,
+      this.#workspace.shown,
     );
   }
 
@@ -600,7 +603,7 @@ class DatabricksConnection implements Connection {
         baseType: databricksBaseType(type),
       })),
       batches: new BatchStream(source, control, null),
-      engineId: statement.id,
+      engineId: statement.id === null ? null : this.#workspace.shown(statement.id),
       // A row read in part; a whole one is handed over in the batch it was read for.
       readAhead: () => ({ rows: 0, bytes: result.held }),
     };

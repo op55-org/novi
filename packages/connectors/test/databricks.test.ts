@@ -1667,6 +1667,77 @@ describe("what Databricks repeats of a credential", () => {
     holdsNoSecret(await failure(rowsOf(connection)));
   });
 
+  it("is hidden in the names an error says, which a sync's status keeps, however they are written", async () => {
+    // A host is in lower case, and so are Unity Catalog's names: a credential in one is too.
+    const token = `${TOKEN}-ABC`;
+    const hidesIt = (error: NoviError) => {
+      const said = `${JSON.stringify(error.toBody())}${inspect(error, { depth: null })}`;
+      expect(said).toContain("[hidden]");
+      expect(said.toLowerCase()).not.toContain(token.toLowerCase());
+    };
+    const connection = await connect({ token, results: "storage" });
+    // The stand-in takes the token it knows alone: these answers are given to any.
+    let sent = 0;
+    const link = `https://${token}.example.test/part?X-Signature=of-a-link`;
+    standin.interfere = ({ method }) => ({
+      status: 200,
+      body: {
+        statement_id: "01ef-1",
+        ...(method === "POST"
+          ? { status: { state: "PENDING" } }
+          : {
+              status: { state: "SUCCEEDED" },
+              manifest: {
+                format: "JSON_ARRAY",
+                schema: {
+                  column_count: 1,
+                  columns: [{ name: "n", position: 0, type_text: "INT" }],
+                },
+                total_chunk_count: 1,
+                total_row_count: 1,
+                truncated: false,
+              },
+              result: {
+                external_links: [
+                  { chunk_index: 0, row_offset: 0, row_count: 1, external_link: link },
+                ],
+              },
+            }),
+      },
+    });
+    const refused = await failure(rowsOf(connection));
+    expect(refused.message).toMatch(/cloud storage at \[hidden\]\.example\.test/);
+    hidesIt(refused);
+    standin.interfere = () => {
+      sent += 1;
+      return undefined;
+    };
+    for (const schemas of [[`dev.${token}`], [token], [`${token.toLowerCase()}.sales`]]) {
+      const named = await connect({ token, catalogs: "main" });
+      const listing = async () => {
+        for await (const _ of named.introspect({ schemas })) {
+          // Refused before anything is listed.
+        }
+      };
+      hidesIt(await failure(listing()));
+    }
+    expect(sent).toBe(0);
+    // As long as a name is, an error holds no more of it than of any text of an engine's.
+    const long = await connect({ catalogs: "main" });
+    const listing = async () => {
+      for await (const _ of long.introspect({ schemas: [`dev.${"x".repeat(100_000)}`] })) {
+        // The same.
+      }
+    };
+    expect(Buffer.byteLength((await failure(listing())).message)).toBeLessThanOrEqual(16 * 1024);
+    // A catalog somebody typed the token for.
+    standin.answer = () => ({ columns: [["it", "STRING"]], rows: [] });
+    standin.interfere = () => undefined;
+    const missing = await failure((await connect({ catalogs: TOKEN })).test());
+    expect(missing.message).toMatch(/no catalog named "\[hidden\]"/);
+    holdsNoSecret(missing);
+  });
+
   it("is written to no log: the driver writes none, and words a stop's reason itself", async () => {
     const reasons: StopOutcome[] = [];
     const lines = await written(contextWith(), async (heard) => {
@@ -2026,7 +2097,7 @@ describe("Databricks' tables", () => {
         truncated: rows.length > most,
       };
     };
-    const pages = listTables(ask, [], {});
+    const pages = listTables(ask, [], {}, (text) => text);
     const first = await pages.next();
     expect(first.value).toHaveLength(500);
     // The schemas' names, the tables' names, and what describes the first 500.

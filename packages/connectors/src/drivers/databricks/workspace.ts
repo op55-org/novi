@@ -8,7 +8,7 @@ import { trustedBeside } from "../../authorities.ts";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
 import { UnreadableAnswer } from "../../json-rows.ts";
-import { MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { engineText, MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { OutboundError, openOutbound, prepareOutbound, STORAGE_CALLER } from "../../outbound.ts";
 import { retryAfterSeconds } from "../../synced/fetch.ts";
 import type { ConnectContext } from "../../types.ts";
@@ -194,6 +194,16 @@ export class Workspace {
     return [...own, ...this.#issued.keys()];
   }
 
+  /**
+   * Text the service gave, or that repeats a name of its, as an error may
+   * hold it: every secret hidden, also in lower case, as a host and Unity
+   * Catalog's names are written, and its length bounded.
+   */
+  shown = (text: string): string => {
+    const secrets = this.#secrets;
+    return engineText(text, [...secrets, ...secrets.map((secret) => secret.toLowerCase())]);
+  };
+
   /** A failure as a `NoviError` a person can act on, with every secret removed. */
   translate = (error: unknown, position?: Parameters<typeof statementError>[2]): unknown => {
     if (error instanceof NoviError) return error;
@@ -204,7 +214,7 @@ export class Workspace {
     if (error instanceof FailedStatement) return statementError(error, this.#secrets, position);
     if (error instanceof SyntaxError || error instanceof UnreadableAnswer) return unreadable();
     if (error instanceof OutboundError || error instanceof StorageRefused) {
-      return storageError(error);
+      return storageError(error, this.shown);
     }
     const network = networkMessage(error, this.#where);
     if (network !== undefined) return unavailable(network);
@@ -474,18 +484,26 @@ export class StorageRefused extends Error {
 const THROUGH_WORKSPACE =
   "or choose to read results through the workspace in the data source's settings, which hands over at most 25 MB of one.";
 
-/** What a person is told where a result could not be fetched from storage. */
-export function storageError(error: OutboundError | StorageRefused): NoviError {
+/**
+ * What a person is told where a result could not be fetched from storage,
+ * whose host the service named: it is said as `shown` gives it.
+ */
+function storageError(
+  error: OutboundError | StorageRefused,
+  shown: (text: string) => string,
+): NoviError {
+  const host = shown(error.host);
   if (error instanceof StorageRefused) {
     return unavailable(
-      `Databricks left this result in cloud storage at ${error.host}, which answered ${error.status} instead of handing it over. Check that Novi's server may read from it (a storage firewall may let in only some networks), ${THROUGH_WORKSPACE}`,
+      `Databricks left this result in cloud storage at ${host}, which answered ${error.status} instead of handing it over. Check that Novi's server may read from it (a storage firewall may let in only some networks), ${THROUGH_WORKSPACE}`,
     );
   }
+  const why = shown(error.message).replace(/\.?$/, ".");
   switch (error.problem) {
     case "refused":
       return new NoviError(
         "forbidden",
-        `Databricks left this result in cloud storage at ${error.host}. ${error.message.replace(/\.?$/, ".")} Allow that host, ${THROUGH_WORKSPACE}`,
+        `Databricks left this result in cloud storage at ${host}. ${why} Allow that host, ${THROUGH_WORKSPACE}`,
       );
     case "insecure":
     case "redirect":
@@ -493,7 +511,7 @@ export function storageError(error: OutboundError | StorageRefused): NoviError {
       return unreadable();
     default:
       return unavailable(
-        `Databricks left this result in cloud storage at ${error.host}, which Novi could not read it from: ${error.message.replace(/\.?$/, ".")} Let Novi's server reach that host, ${THROUGH_WORKSPACE}`,
+        `Databricks left this result in cloud storage at ${host}, which Novi could not read it from: ${why} Let Novi's server reach that host, ${THROUGH_WORKSPACE}`,
       );
   }
 }

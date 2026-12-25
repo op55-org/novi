@@ -95,15 +95,17 @@ class Values {
 /**
  * Lists the tables of `catalogs` (every one but `NOT_LISTED` where none is
  * named), or of `options.schemas`, a page at a time in order of schema and
- * name, from after `options.after`.
+ * name, from after `options.after`. `shown` gives a name of the service's
+ * as an error may hold it, which a sync's status then keeps.
  */
 export async function* listTables(
   ask: AskCatalog,
   catalogs: readonly string[],
   options: IntrospectOptions,
+  shown: (text: string) => string,
 ): AsyncGenerator<IntrospectedTable[]> {
   const after = options.after?.schema == null ? undefined : apart(options.after.schema);
-  for await (const schemas of schemasOf(ask, catalogs, options.schemas, after)) {
+  for await (const schemas of schemasOf(ask, catalogs, options.schemas, after, shown)) {
     for (let at = 0; at < schemas.length; ) {
       // Schemas of one catalog, so that the filter names it.
       const some: SchemaName[] = [];
@@ -138,9 +140,10 @@ async function* schemasOf(
   catalogs: readonly string[],
   chosen: readonly string[] | undefined,
   after: SchemaName | undefined,
+  shown: (text: string) => string,
 ): AsyncGenerator<SchemaName[]> {
   if (chosen !== undefined) {
-    const named = chosen.map((name) => chosenSchema(name, catalogs)).sort(bySchema);
+    const named = chosen.map((name) => chosenSchema(name, catalogs, shown)).sort(bySchema);
     yield named.filter((each) => after === undefined || bySchema(each, after) >= 0);
     return;
   }
@@ -181,16 +184,24 @@ const readSchema = ([catalog, schema]: readonly (string | null)[]): SchemaName =
 });
 
 /** A schema an administrator chose, which must be in the catalogs the data source reads. */
-function chosenSchema(name: string, catalogs: readonly string[]): SchemaName {
+function chosenSchema(
+  name: string,
+  catalogs: readonly string[],
+  shown: (text: string) => string,
+): SchemaName {
   const schema = apart(name);
   if (schema === undefined) {
     throw invalidSetting(
-      `Databricks' schemas are named by their catalog and themselves, such as main.sales, which “${name}” is not. Choose the schemas again.`,
+      shown(
+        `Databricks' schemas are named by their catalog and themselves, such as main.sales, which “${name}” is not. Choose the schemas again.`,
+      ),
     );
   }
   if (catalogs.length > 0 && !catalogs.includes(schema.catalog.toLowerCase())) {
     throw invalidSetting(
-      `The schema “${name}” is not in the catalogs this data source reads (${catalogs.join(", ")}). Choose other schemas, or add its catalog in the data source's settings.`,
+      shown(
+        `The schema “${name}” is not in the catalogs this data source reads (${catalogs.join(", ")}). Choose other schemas, or add its catalog in the data source's settings.`,
+      ),
     );
   }
   return schema;
