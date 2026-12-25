@@ -268,6 +268,8 @@ describe("a copy of a dashboard", () => {
     const { admin, viewer, ids } = world;
     const seen = await read(viewer, original.id);
     const copy = await copyOf(viewer, seen, { name: "Mine", collectionId: ids.viewerPersonal });
+    // What they are answered is what they may see and do there.
+    expect(copy).toEqual(await read(viewer, copy.id));
     // The viewer may not read salaries: the dashboard's own question on them is left out.
     expect(copy.questions.map((question) => question.name).sort()).toEqual([
       "Orders by region",
