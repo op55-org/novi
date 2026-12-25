@@ -6,6 +6,8 @@
 
 .dash {
   display: grid;
+  /* As narrow as its page, whatever a name or a card's one line holds. */
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   min-width: 0;
 }
@@ -30,13 +32,10 @@
   flex: 1 1 280px;
   min-width: 0;
   margin: 0;
-  overflow: hidden;
   font: var(--text-display);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-/* The name's field takes the name's place exactly, so nothing moves. */
+/* The name's field takes the place of a name of one line exactly, so nothing moves. */
 .dash__name--field {
   height: 40px;
   padding: 0 var(--space-2);
@@ -45,6 +44,7 @@
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   color: var(--ink);
+  text-overflow: ellipsis;
 }
 
 .dash__name--field:hover {
@@ -547,6 +547,19 @@
 
   .dash-grid__item[data-phone-height="large"] {
     height: 420px;
+  }
+
+  /* A phone's column is all the width there is: a title wraps, to three lines so its answer keeps
+     its place, and a heading wraps whole. */
+  .dash-card__title {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    white-space: normal;
+  }
+
+  .dash-card__heading {
+    white-space: normal;
   }
 
   .dash-grid__item[data-phone-height="auto"] .dash-card {

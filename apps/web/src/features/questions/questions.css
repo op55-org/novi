@@ -176,6 +176,7 @@
 
 .question-choices {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin: calc(var(--space-1) * -1) 0 0;
 }
 
