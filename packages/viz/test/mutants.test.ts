@@ -131,7 +131,7 @@ describe("charts made to be wrong", () => {
       "it writes 15 on its marks, which is no value of its rows",
       "it writes 9 on its marks, which is no value of its rows",
       "3 tooltips say what no row is (“A / Count: 4.5”)",
-      "3 clicks on bar stand for other rows than they are drawn from (team A, count 4.5: its rows are none of the result's)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 3: its rows are none of the result's)",
       expect.stringContaining("have no bar of their length"),
     ]);
   });
@@ -384,7 +384,7 @@ describe("the reviewer's charts made to be wrong", () => {
       expect.stringContaining("bar hands Herceg 3 rows the result does not hold"),
       "3 tooltips say what no row is (“A / Count: 100”)",
       "its text alternative writes no value of its bars as its column does (100.4)",
-      "3 clicks on bar stand for other rows than they are drawn from (team A, count 100: its rows are none of the result's)",
+      "3 clicks on bar stand for other rows than they are drawn from (team A, count 100.4: its rows are none of the result's)",
     ]);
   });
 
@@ -1811,6 +1811,13 @@ describe("a timeline whose bars are not its rows' spans", () => {
     headed: boolean;
   }
 
+  /** Where a bar ends as a timeline draws it: long enough to be seen, and a pixel short of the next on its line. */
+  const seen = (left: number, right: number, starts: readonly number[]) => {
+    const next = Math.min(...starts.filter((start) => start > left && start >= right));
+    const long = Math.max(right, left + 3);
+    return next - 1 > left ? Math.min(long, next - 1) : long;
+  };
+
   /** A timeline whose bars are drawn again, each from its start to its end but for what is changed. */
   const barsChanged = (change: (bars: Bars) => Partial<Bars>) =>
     changed("timeline", (input, build) => {
@@ -1841,12 +1848,21 @@ describe("a timeline whose bars are not its rows' spans", () => {
       const mark = custom(own, {
         ...bars.options,
         draw({ series, x, y, item, rect, path }) {
+          const onLine = new Map<number, number[]>();
+          for (const one of series)
+            for (let place = 0; place < one.length; place++) {
+              const row = one.rowAt(place);
+              const line = y(one.y[row] ?? 0);
+              onLine.set(line, [...(onLine.get(line) ?? []), x(starts[row] ?? 0)]);
+            }
           for (const one of series) {
             const fill = bars.color(one.color);
             for (let place = 0; place < one.length; place++) {
               const row = one.rowAt(place);
-              const [left, right] = [bars.from(x(starts[row] ?? 0)), bars.to(x(ends[row] ?? 0))];
               const middle = y(one.y[row] ?? 0);
+              const start = x(starts[row] ?? 0);
+              const end = seen(start, x(ends[row] ?? 0), onLine.get(middle) ?? []);
+              const [left, right] = [bars.from(start), bars.to(end)];
               item(one, row, () => {
                 rect(left, middle - 8, right - left, 16, { fill });
                 if (!bars.headed) return;

@@ -1747,7 +1747,7 @@ function visibleSpans(rows: readonly Spanned[]): Spanned[] {
     const x1 = Math.max(span.x1, span.x0 + LEAST_SPAN);
     const next = Math.min(
       ...rows
-        .filter((other) => other !== span && other.line === span.line && other.x0 > span.x0)
+        .filter((other) => other.line === span.line && other.x0 > span.x0 && other.x0 >= span.x1)
         .map(({ x0 }) => x0),
     );
     return { ...span, x1: next - 1 > span.x0 ? Math.min(x1, next - 1) : x1 };

@@ -477,11 +477,13 @@ export function pivotClickFaults(drawing: PivotDrawing, result: ResultSet): stri
       };
       const clicked = clickedValues(click, { result, drawing });
       // A cell of one row stands for that row's value too; one of several says their groups.
-      const of = own.map((each) =>
+      // Two rows of one group are that group, once.
+      const groups = own.map((each) =>
         result.columns
           .filter((one) => one.role === "dimension")
           .map((one) => clickedOf(one, valueIn(result, one.name, each), result.timeZone)),
       );
+      const of = [...new Map(groups.map((group) => [JSON.stringify(group), group])).values()];
       const grouped = result.columns.some((one) => one.kind !== "raw");
       const required: ClickedValue[] =
         own.length === 1
