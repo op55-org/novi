@@ -166,7 +166,7 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
   };
 
   post(AUTHORIZATION_PATHS.token, async ({ c, settings }) => {
-    const form = await readForm(c);
+    const form = await readForm(c, TRADED);
     const known = await proven(services, settings, c, form);
     const outcome = await trade(services, settings, known, form, {
       request: c.get("request"),
@@ -177,7 +177,7 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
   });
 
   post(AUTHORIZATION_PATHS.revoke, async ({ c, settings }) => {
-    const form = await readForm(c);
+    const form = await readForm(c, ENDED);
     const known = await proven(services, settings, c, form);
     await revoke(services, known, form, c.get("request"));
     return c.body(null, 200, NOT_KEPT);
@@ -291,8 +291,28 @@ function jsonOf(text: string): unknown {
   }
 }
 
-/** The form an app sends: a parameter given twice is refused, and an empty one is as one not sent. */
-async function readForm(c: Context<AppEnv>): Promise<Form> {
+/** What proves the app, in either form. */
+const PROOF = ["client_id", "client_secret"];
+/** What Novi reads of the form that trades. */
+const TRADED = [
+  ...PROOF,
+  "grant_type",
+  "code",
+  "code_verifier",
+  "redirect_uri",
+  "refresh_token",
+  "resource",
+  "scope",
+];
+/** What Novi reads of the form that ends a connection. The kind of token it says it holds is not needed: both are looked for. */
+const ENDED = [...PROOF, "token"];
+
+/**
+ * What the form an app sends holds of `names`: one given twice is refused,
+ * and an empty one is as one not sent. Whatever else it holds is ignored,
+ * however often it is given (OAuth 2.1, 3.2).
+ */
+async function readForm(c: Context<AppEnv>, names: readonly string[]): Promise<Form> {
   if (!/^application\/x-www-form-urlencoded\b/i.test(c.req.header("content-type") ?? "")) {
     throw new OAuthError(
       OAuthErrorCode.InvalidRequest,
@@ -301,7 +321,7 @@ async function readForm(c: Context<AppEnv>): Promise<Form> {
   }
   const form = new Map<string, string>();
   for (const [name, value] of new URLSearchParams(await textOf(c))) {
-    if (value === "") continue;
+    if (value === "" || !names.includes(name)) continue;
     if (form.has(name)) {
       throw new OAuthError(OAuthErrorCode.InvalidRequest, "A parameter is given more than once.");
     }

@@ -14,6 +14,7 @@ import {
   allow,
   allowing,
   askedOf,
+  CALLBACK,
   challengeFor,
   codeFor,
   connectApp,
@@ -528,6 +529,51 @@ describe("a form that says two things", () => {
     const huge = await post(server, "/oauth/token", `${form}&x=${"a".repeat(20_000)}`);
     expect(await refusal(huge)).toBe("413 invalid_request");
     expect((await refresh(server, held)).status).toBe(200);
+  });
+
+  it("is refused for each thing Novi reads of it, right or not", async () => {
+    const ip = "192.0.2.33";
+    const twice = async (path: string, name: string) =>
+      (await post(server, path, `${name}=a&${name}=b`, { ip })).json();
+    // Said as it is: a form this short is refused for what it lacks as well.
+    const refused = {
+      error: "invalid_request",
+      error_description: "A parameter is given more than once.",
+    };
+    for (const name of [
+      "grant_type",
+      "client_id",
+      "client_secret",
+      "code",
+      "code_verifier",
+      "redirect_uri",
+      "refresh_token",
+      "resource",
+      "scope",
+    ]) {
+      expect(await twice("/oauth/token", name), name).toEqual(refused);
+    }
+    for (const name of ["token", "client_id", "client_secret"]) {
+      expect(await twice("/oauth/revoke", name), name).toEqual(refused);
+    }
+  });
+
+  it("is taken when what it says twice is nothing Novi knows, as the protocol has it", async () => {
+    const more = "&audience=a&audience=b&x-extension=1&x-extension=1";
+    const coded = await codeFor(server, ann, await registerApp(server));
+    const form = new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: coded.clientId,
+      code: coded.code,
+      code_verifier: coded.verifier,
+      redirect_uri: CALLBACK,
+      resource: RESOURCE,
+    });
+    const traded = await post(server, "/oauth/token", `${form}${more}`);
+    const held = await connectedBy(coded.clientId, traded);
+    const ended = new URLSearchParams({ client_id: held.clientId, token: held.access });
+    expect((await post(server, "/oauth/revoke", `${ended}${more}`)).status).toBe(200);
+    expect(await endpointAnswers(server, held.access)).toBe(401);
   });
 });
 

@@ -6526,6 +6526,8 @@ The product calls such a client an app.
 - None reads a cookie. Who the person is, is asked by the page, through
   the app's own API (`/api/v1/agents/connect`), under its session and its
   cross-site check. A request from another site's page gets `403`.
+- A request or a form is read for the parameters Novi knows. One of them
+  given twice is refused; any other is ignored, however often it is given.
 - What is refused is counted per address, whatever the reason, in one place
   (`limits.ts`; 100 in 15 minutes, then `429`): by the three paths that take
   a `POST`, and by the page's question and answer. Not counted there: a path
