@@ -25,3 +25,15 @@ export function interpolate(text: string, env: Record<string, string>): string {
   if (value === "" && how === "-") value = interpolate(rest, env);
   return text.slice(0, start) + value + interpolate(text.slice(end + 1), env);
 }
+
+/** The volume the compose file gives the server's container, and the folder it is at there. */
+export function serverVolume(env: Record<string, string> = {}): { volume: string; folder: string } {
+  let held: Yaml | undefined = composeFile();
+  for (const key of ["services", "novi", "volumes", "0"]) {
+    held =
+      typeof held === "object" && held !== null ? (held as Record<string, Yaml>)[key] : undefined;
+  }
+  if (typeof held !== "string") throw new Error("The compose file gives the server no volume.");
+  const [volume = "", folder = ""] = interpolate(held, env).split(":");
+  return { volume, folder };
+}

@@ -22,7 +22,7 @@ import {
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
 import { POSTGRES_PROGRAMS, POSTGRES_URL } from "./support/cluster.ts";
-import { composeFile, interpolate } from "./support/compose.ts";
+import { serverVolume } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres, testSession } from "./support/postgres.ts";
 import { runEvents, runResult } from "./support/sample-world.ts";
@@ -172,14 +172,8 @@ interface Logged {
   msg: string;
 }
 
-/** The volume the compose file gives the server's container, and where it is in it. */
-const [VOLUME = "", MOUNTED = ""] = interpolate(
-  String((composeFile() as ComposeFile).services.novi.volumes[0]),
-  {},
-).split(":");
-interface ComposeFile {
-  services: { novi: { volumes: string[] } };
-}
+/** What the compose file keeps of the server's container. */
+const KEPT = serverVolume();
 
 /**
  * One installation: a server's process, and the folder and database that
@@ -413,7 +407,7 @@ class Installation {
     const program = words[words.indexOf("--entrypoint") + 1] ?? "";
     expect(program).toBe("tar");
     const mounts = [
-      ...(compose ? [`${VOLUME}:${MOUNTED}`] : []),
+      ...(compose ? [`${KEPT.volume}:${KEPT.folder}`] : []),
       ...words.filter((_, index) => words[index - 1] === "-v"),
     ].map((mount) => mount.split(":"));
     /** What a path in the container is here: in a folder mounted there, or in none, and so not kept. */

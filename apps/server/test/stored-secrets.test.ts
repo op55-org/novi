@@ -131,12 +131,18 @@ describe("stored secrets the server has no key for", () => {
         "The saved Password cannot be read with this server's secret key. Enter it again, or remove it.";
       const refused = { code: "invalid-request", message, details: { field: "password" } };
       expect(
-        await admin.fails(datasourceRoutes.test, {
-          body: { engine: "fake", settings, datasourceId: warehouse.id },
-        }),
+        await admin.fails(
+          datasourceRoutes.test,
+          { body: { engine: "fake", settings, datasourceId: warehouse.id } },
+          "invalid-request",
+        ),
       ).toMatchObject(refused);
       expect(
-        await admin.fails(datasourceRoutes.update, { params, body: { settingsVersion, settings } }),
+        await admin.fails(
+          datasourceRoutes.update,
+          { params, body: { settingsVersion, settings } },
+          "invalid-request",
+        ),
       ).toMatchObject(refused);
       const saved = await admin.ok(datasourceRoutes.update, {
         params,
