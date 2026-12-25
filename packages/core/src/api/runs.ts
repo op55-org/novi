@@ -127,8 +127,9 @@ export type DownloadCut = z.infer<typeof downloadCutSchema>;
  * How a download ended, and how many rows its file holds: every row of its
  * answer (`whole`); the first of them, in a file that is valid and ends at
  * a limit (`cut`); or as many as were written before it stopped, in a file
- * whose stream broke (`failed`). A file cannot say it is cut, and its
- * headers are sent before the server knows.
+ * whose stream broke (`failed`), of which its reader may have fewer. A file
+ * cannot say it is cut, or why it broke, and its headers are sent before
+ * the server knows.
  */
 export const downloadOutcomeSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("whole"), rows: z.number().int().min(0) }),
@@ -357,7 +358,7 @@ export const runRoutes = {
     params: idParamsSchema,
     response: downloadOutcomeSchema,
     summary:
-      "How a download ended: whether its file holds every row, and if not, how many and what cut it. `id` is the file's `X-Novi-Download` header. It answers from the file's last byte on, and only to the person who downloaded it; anything else is `not-found`.",
+      "How a download ended: whether its file holds every row, and if not, how many, and what cut it or why it broke. `id` is the file's `X-Novi-Download` header. It answers once the file has ended or broken, and only to the person who downloaded it; anything else is `not-found`.",
   }),
   sql: defineRoute({
     method: "POST",

@@ -48,10 +48,11 @@ import { bytePieces, QUEUE_BYTES } from "./stream.ts";
  * - **An outcome.** A file that ends at a limit is a valid file of the
  *   first rows, and nothing in it says so: it holds rows only. Its
  *   response names the download (`DOWNLOAD_ID_HEADER`), and how it ended
- *   is recorded with its run before the file's end is sent, on whichever
- *   server wrote it. Whoever has read the file whole can then ask any
- *   server whether it is all of the answer (`access/downloads.ts`). A
- *   report has nobody to ask, so its file is refused instead.
+ *   is recorded with its run before the file ends or breaks, on whichever
+ *   server wrote it. Whoever has read to that point can then ask any
+ *   server whether it is all of the answer, or why it broke
+ *   (`access/downloads.ts`). A report has nobody to ask, so its file is
+ *   refused instead.
  * - **Exact values.** Values are written as the data source gave them:
  *   numbers sent as digits stay digits (never rounded through a double),
  *   text as it is, a time sent as text as written. A time sent as a number
@@ -203,8 +204,8 @@ function cutBefore(row: readonly DriverValue[], maxRowBytes: number): DownloadCu
  * row's size). It ends at its time limit (`OpenDownload.deadline`) unless
  * its client has read its last byte by then: the file is closed only once
  * nothing of it waits to be read, and until then the limit breaks it as a
- * stall does. How it ended is recorded before it is closed, so its reader
- * can ask at once.
+ * stall does. How it ended is recorded before it is closed or broken, so
+ * its reader can ask at once.
  */
 function fileResponse(
   env: RunEnvironment,
@@ -256,21 +257,25 @@ function fileResponse(
       logger.warn("Ending a download failed.", { error: failure });
     }
   };
+  /** Ends the download with `error`, and only then breaks its file, so it is never taken for whole. */
+  const breakOff = async (
+    controller: ReadableStreamDefaultController<Uint8Array>,
+    error: unknown,
+  ): Promise<void> => {
+    if (ended) return;
+    await end(error);
+    try {
+      controller.error(error);
+    } catch {
+      // Its reader has left meanwhile.
+    }
+  };
   let fail: (error: NoviError) => void = (error) => void end(error);
   const cancelled = () => fail(new NoviError("query-cancelled", "The download was cancelled."));
   const body = new ReadableStream<Uint8Array>(
     {
       start(controller) {
-        // Broken, as a stalled one is, so the file is never taken for whole.
-        fail = (error) => {
-          if (ended) return;
-          try {
-            controller.error(error);
-          } catch {
-            // Already closed.
-          }
-          void end(error);
-        };
+        fail = (error) => void breakOff(controller, error);
         // A paused reader may never pull again after the server stops.
         if (signal.aborted) return cancelled();
         signal.addEventListener("abort", cancelled, { once: true });
@@ -332,12 +337,7 @@ function fileResponse(
             stall = setTimeout(() => fail(stalled()), pipeline.limits.stallMs);
           }
         } catch (error) {
-          try {
-            controller.error(error);
-          } catch {
-            // Already closed.
-          }
-          void end(error);
+          await breakOff(controller, error);
         }
       },
       cancel() {

@@ -3123,10 +3123,11 @@ is what was on screen.
   ended is asked for by that id (`GET /api/v1/downloads/:id`): `whole`,
   `cut` with the limit that did it (`rows`; `bytes`, what a download
   reads; `value`, the next row past what one may hold), or `failed` with
-  its error code, each with the rows the file holds. The end is recorded
-  with the run before the file's own end is sent, so whoever has read the
-  last byte gets the answer at once, from any server, for as long as
-  runs' records are kept. Until then, and for a download of anyone
+  its error code, each with the rows the file holds (for one that failed,
+  the rows written before it stopped, of which its reader may have
+  fewer). It is recorded with the run before the file ends or breaks, so
+  whoever has read to there gets the answer at once, from any server, for
+  as long as runs' records are kept. Until then, and for a download of anyone
   else's, an administrator asking included, the answer is `not-found` in
   one wording (`access/downloads.ts`). An agent and a public link's
   visitor download nothing, and are told of no one's.
@@ -3139,10 +3140,16 @@ is what was on screen.
 - A report attaches a whole CSV or none: at any limit the attachment is
   refused, and the message says it could not be attached.
 - A refusal before the file starts answers as any route does. After that a
-  failure, the time limit, or a client that reads nothing for 30 seconds
-  breaks the stream, so the file is not taken for whole, and everything
-  the download holds is given back. Closing the connection cancels the
-  statement.
+  failure, the time limit, the server stopping, or a client that reads
+  nothing for 30 seconds breaks the stream, so the file is not taken for
+  whole, and everything the download holds is given back. A script sees
+  its connection close before the answer's end (an error in any HTTP
+  client: `curl` exits with a code other than 0), keeps or drops what it
+  has, and can ask why by the download's id: `query-timeout`,
+  `datasource-unavailable`, `query-cancelled` (stopped, by a server
+  restarting among others), or another of Novi's codes. A server that was
+  killed records nothing, and the answer stays `not-found`. Closing the
+  connection cancels the statement.
 
 **Errors.** A failed run returns one of Novi's error codes and a message a
 person can act on, with the paths of any resolve problems. The database's

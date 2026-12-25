@@ -1,9 +1,13 @@
+import { request } from "node:http";
+import { setTimeout as tick } from "node:timers/promises";
 import type { DriverValue, RunEnd } from "@novi/connectors";
 import {
   DOWNLOAD_ID_HEADER,
   type DownloadOutcome,
+  NoviError,
   newId,
   questionRoutes,
+  routeUrl,
   runRoutes,
   visitorRoutes,
 } from "@novi/core";
@@ -13,15 +17,17 @@ import { downloadOutcome } from "../src/access/downloads.ts";
 import { queryExecutions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import type { RunLimits } from "../src/pipeline/limits.ts";
+import { createHttpServer } from "../src/start.ts";
 import { startCluster } from "./support/cluster.ts";
 import { answer, makeLink, sharing } from "./support/public-links.ts";
 import { buildSampleWorld, rawRequest, type SampleWorld } from "./support/sample-world.ts";
-import type { TestClient } from "./support/server.ts";
+import { ORIGIN, type TestClient } from "./support/server.ts";
 
 /**
  * How a download ended, which its file cannot say: whether it is all of
- * the answer, how many rows it holds, and what cut it, asked for by the id
- * its response named, from its last byte on, by whoever downloaded it.
+ * the answer, how many rows it holds, what cut it, and why it broke, asked
+ * for by the id its response named, from where the file ends or breaks, by
+ * whoever downloaded it.
  */
 
 let world: SampleWorld;
@@ -241,40 +247,209 @@ describe("a download's outcome", () => {
   });
 });
 
-it("is recorded before the file ends, so whoever read its last byte can ask any server", {
-  timeout: 60_000,
-}, async () => {
-  const on = await startCluster({ servers: 2, statementLimit: 4 });
-  try {
-    const [writer] = on.servers;
-    if (!writer) throw new Error("Missing server");
-    const recording = writer.stage.hold((text) =>
-      text.startsWith('insert into "query_executions"'),
+describe("a file that breaks", () => {
+  /** What `response`'s file breaks with, read on to there. */
+  const broken = (response: Response): Promise<unknown> =>
+    response.text().then(
+      () => "read whole",
+      (error: unknown) => error,
     );
-    const response = await rawRequest(writer.novi, on.client(0, "admin"), runRoutes.downloadAdHoc, {
-      body: { query: on.byRegion(), format: "csv" },
+  /** Starts the analyst's download of `sql`; its rows wait to be read. */
+  const started = (sql: string) =>
+    rawRequest(world.server, world.clients.analyst, runRoutes.downloadAdHoc, {
+      body: { query: world.native(sql), format: "csv" },
     });
-    const params = { id: idOf(response) };
-    const other = on.client(1, "admin");
-    let ended = false;
-    const read = response.text().finally(() => {
-      ended = true;
+  /** Has the data source fail with `error` once it has given `batches` of the next statement's rows. */
+  async function failingAfter<T>(batches: number, error: Error, work: () => Promise<T>) {
+    const lease = await world.server.services.connections.lease(world.ids.source);
+    const real = lease.connection.run.bind(lease.connection);
+    const spy = vi.spyOn(lease.connection, "run").mockImplementationOnce(async (...args) => {
+      const handle = await real(...args);
+      async function* until(): AsyncGenerator<DriverValue[][], RunEnd> {
+        const rows = handle.batches[Symbol.asyncIterator]();
+        for (let given = 0; given < batches; given++) {
+          const next = await rows.next();
+          if (next.done) return next.value;
+          yield next.value;
+        }
+        await rows.return?.();
+        throw error;
+      }
+      return { ...handle, batches: until() };
     });
     try {
-      await recording.reached;
-      // Every row is written, and how it ended is not: its reader still waits for the end.
-      await other.fails(runRoutes.downloadOutcome, { params }, "not-found");
-      for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
-      expect(ended).toBe(false);
+      return await work();
     } finally {
-      recording.release();
+      spy.mockRestore();
+      lease.release();
     }
-    const rows = rowsOf(await read, "csv").length;
-    expect(await outcomeOf(other, params.id)).toEqual({ state: "whole", rows });
-  } finally {
-    await on.stop();
   }
+  const GONE = new NoviError("datasource-unavailable", "The database closed the connection.");
+
+  it("says it met its time limit, 30 minutes by the clock, and not a moment before", async () => {
+    const { analyst } = world.clients;
+    const { gate, limits } = world.server.services.pipeline;
+    const person = (await analyst.me()).user.id;
+    // The clock stands still but where the test moves it: a slow machine takes no time from it.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      const response = await started("SELECT id FROM orders ORDER BY id LIMIT 3");
+      const params = { id: idOf(response) };
+      // Its last row is read from the data source, and none of them by its client.
+      for (let round = 0; gate.running(`user:${person}`) > 0; round++) {
+        if (round === 3_000) throw new Error("The rows were never written.");
+        await tick(5);
+      }
+      expect(limits.downloadTimeoutMs).toBe(30 * 60_000);
+      vi.advanceTimersByTime(limits.downloadTimeoutMs - 1);
+      await analyst.fails(runRoutes.downloadOutcome, { params }, "not-found");
+      vi.advanceTimersByTime(1);
+      expect(await broken(response)).toMatchObject({ code: "query-timeout" });
+      expect(await outcomeOf(analyst, params.id)).toEqual({
+        state: "failed",
+        rows: 3,
+        code: "query-timeout",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says its data source stopped, in the driver's code or none, or failed its statement", async () => {
+    const { analyst } = world.clients;
+    for (const [error, code] of [
+      [GONE, "datasource-unavailable"],
+      [new Error("read ECONNRESET"), "datasource-unavailable"],
+      [new NoviError("query-failed", "The statement ran out of memory."), "query-failed"],
+    ] as const) {
+      await failingAfter(1, error, async () => {
+        const response = await started("SELECT id FROM orders ORDER BY id LIMIT 3");
+        expect(await broken(response)).not.toBe("read whole");
+        const outcome = await outcomeOf(analyst, idOf(response));
+        expect(outcome).toEqual({ state: "failed", rows: 3, code });
+      });
+    }
+  });
+
+  it("reaches a script over its connection without the answer's end", async () => {
+    const { analyst } = world.clients;
+    const http = createHttpServer(world.server.app.fetch);
+    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
+    const address = http.address();
+    if (!address || typeof address === "string") throw new Error("Missing port");
+    /** Downloads as a script does: what came, and whether the answer's end did. */
+    const scripted = () =>
+      new Promise<{ id: string; text: string; complete: boolean }>((resolve, reject) => {
+        const sent = request(
+          {
+            host: "127.0.0.1",
+            port: address.port,
+            path: routeUrl(runRoutes.downloadAdHoc.path),
+            method: "POST",
+            headers: {
+              origin: ORIGIN,
+              "x-novi-request": "1",
+              "content-type": "application/json",
+              cookie: analyst.cookie ?? "",
+            },
+          },
+          (answer) => {
+            let text = "";
+            answer.setEncoding("utf8");
+            answer.on("data", (chunk: string) => {
+              text += chunk;
+            });
+            answer.on("error", () => undefined);
+            answer.on("close", () =>
+              resolve({
+                id: String(answer.headers[DOWNLOAD_ID_HEADER.toLowerCase()]),
+                text,
+                complete: answer.complete,
+              }),
+            );
+          },
+        );
+        sent.on("error", reject);
+        const query = world.native("SELECT id FROM orders ORDER BY id LIMIT 3");
+        sent.end(JSON.stringify({ query, format: "csv" }));
+      });
+    try {
+      const whole = await scripted();
+      expect(whole.complete).toBe(true);
+      expect(rowsOf(whole.text, "csv")).toHaveLength(3);
+      expect(await outcomeOf(analyst, whole.id)).toEqual({ state: "whole", rows: 3 });
+
+      const partial = await failingAfter(1, GONE, scripted);
+      expect(partial.complete).toBe(false);
+      expect(await outcomeOf(analyst, partial.id)).toEqual({
+        state: "failed",
+        rows: 3,
+        code: "datasource-unavailable",
+      });
+    } finally {
+      await new Promise((resolve) => http.close(resolve));
+    }
+  });
 });
+
+it.each(["ends", "breaks"] as const)(
+  "is recorded before its file %s, so whoever read to there can ask any server",
+  {
+    timeout: 60_000,
+  },
+  async (way) => {
+    const on = await startCluster({ servers: 2, statementLimit: 4 });
+    try {
+      const [writer] = on.servers;
+      if (!writer) throw new Error("Missing server");
+      const recording = writer.stage.hold((text) =>
+        text.startsWith('insert into "query_executions"'),
+      );
+      const response = await rawRequest(
+        writer.novi,
+        on.client(0, "admin"),
+        runRoutes.downloadAdHoc,
+        {
+          body: { query: on.byRegion(), format: "csv" },
+        },
+      );
+      const params = { id: idOf(response) };
+      const other = on.client(1, "admin");
+      // Its rows are still to be read, so the server that writes it breaks it by stopping.
+      if (way === "breaks") writer.novi.cancel();
+      let settled = false;
+      const read = response.text().then(
+        (text) => {
+          settled = true;
+          return { text, error: null };
+        },
+        (error: unknown) => {
+          settled = true;
+          return { text: null, error };
+        },
+      );
+      try {
+        await recording.reached;
+        // How it ended is not recorded yet: its reader still waits.
+        await other.fails(runRoutes.downloadOutcome, { params }, "not-found");
+        for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+        expect(settled).toBe(false);
+      } finally {
+        recording.release();
+      }
+      const { text, error } = await read;
+      const outcome = await outcomeOf(other, params.id);
+      if (way === "ends") {
+        expect(outcome).toEqual({ state: "whole", rows: rowsOf(text ?? "", "csv").length });
+      } else {
+        expect(error).toMatchObject({ code: "query-cancelled" });
+        expect(outcome).toMatchObject({ state: "failed", code: "query-cancelled" });
+      }
+    } finally {
+      await on.stop();
+    }
+  },
+);
 
 describe("who is told how a download ended", () => {
   it("whoever downloaded it, of two at once, and nobody else", async () => {
