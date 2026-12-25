@@ -19,6 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { dataSources, queryExecutions } from "../src/db/schema.ts";
 import { HOOK_POINTS, type HookPoint, type RunHook } from "../src/pipeline/pipeline.ts";
+import { statementSent } from "./support/engine-host.ts";
 import { sampleWorld } from "./support/sample-copies.ts";
 import {
   buildSampleWorld,
@@ -306,13 +307,15 @@ describe("with the server's own limits", () => {
   describe("a stopped SQLite run", () => {
     it("gives back its places though its one step would go on for hours", async () => {
       const adminId = (await world.clients.admin.me()).user.id;
+      const underWay = statementSent("sqlite/engine.ts");
       const response = await rawRequest(world.server, world.clients.admin, runRoutes.adHoc, {
         body: { query: world.native(LONG_STEP) },
       });
       const reader = (response.body as ReadableStream<Uint8Array>).getReader();
       const first = new TextDecoder().decode((await reader.read()).value);
       const runId = (JSON.parse(first.split("\n")[0] ?? "") as { runId: string }).runId;
-      await new Promise((resolve) => setTimeout(resolve, 300));
+      // SQLite takes its first step as it is sent the statement, and answers nothing until it has.
+      await underWay;
       const rounds = counting(100);
       await reader.cancel();
       await waitFor(async () => {
