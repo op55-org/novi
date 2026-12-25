@@ -506,6 +506,12 @@ export const workingCopySchema = z.strictObject({
    * long other servers leave the next pass to `server` counts from it.
    */
   leftAt: z.iso.datetime({ offset: true }).optional(),
+  /**
+   * When `server` was last known to be up, on the same clock: written as it
+   * lets the copy go and every few seconds after, while it is
+   * (`showWorkingCopies`). Its row in `servers` goes when it does.
+   */
+  seenAt: z.iso.datetime({ offset: true }).optional(),
   /** Requests its passes have sent so far. */
   requests: z.number().int().min(0),
 });

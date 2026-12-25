@@ -1,11 +1,12 @@
 import { existsSync, readdirSync, truncateSync, utimesSync } from "node:fs";
 import { join } from "node:path";
 import { WorkingCopy } from "@novi/connectors";
-import { eq, sql } from "drizzle-orm";
+import { datasourceRoutes } from "@novi/core";
+import { and, eq, sql } from "drizzle-orm";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { queueSync, syncKey } from "../src/datasources/sync.ts";
 import { installationId } from "../src/datasources/sync-folder.ts";
-import { syncCopy, tidyCopies } from "../src/datasources/synced.ts";
+import { stopCopySync, syncCopy, tidyCopies } from "../src/datasources/synced.ts";
 import { rowsOf } from "../src/db/database.ts";
 import { interval } from "../src/db/now.ts";
 import { dataSources, jobs, syncedCopies } from "../src/db/schema.ts";
@@ -89,20 +90,59 @@ async function stoppedPass(w: LedgerWorld): Promise<void> {
   expect(listing(await ownFolder(w, 0))).toContain(working?.file);
 }
 
-/** As `minutes` later, for what the servers' wait for each other counts from: the job's queueing and the last pass's end. */
-async function waited(w: LedgerWorld, minutes: number, of = { leftAt: true }): Promise<void> {
+/**
+ * As `minutes` later, for what the servers' wait for each other counts
+ * from: the job's queueing and the last pass's end, and with `seenAt` when
+ * the server that has the working copy was last known to be up.
+ */
+async function waited(
+  w: LedgerWorld,
+  minutes: number,
+  of: { leftAt?: boolean; seenAt?: boolean } = {},
+): Promise<void> {
   const ms = minutes * 60_000;
   await w.on.db
     .update(jobs)
     .set({ createdAt: sql`${jobs.createdAt} - ${interval(ms)}` })
     .where(eq(jobs.dedupeKey, syncKey(w.id)));
   const { working } = await w.row();
-  if (!of.leftAt || !working?.leftAt) return;
-  const leftAt = new Date(Date.parse(working.leftAt) - ms).toISOString();
+  if (!working?.leftAt || !working.seenAt) return;
+  const before = (at: string) => new Date(Date.parse(at) - ms).toISOString();
   await w.on.db
     .update(syncedCopies)
-    .set({ working: { ...working, leftAt } })
+    .set({
+      working: {
+        ...working,
+        leftAt: of.leftAt === false ? working.leftAt : before(working.leftAt),
+        seenAt: of.seenAt === true ? before(working.seenAt) : working.seenAt,
+      },
+    })
     .where(eq(syncedCopies.datasourceId, w.id));
+}
+
+/**
+ * The job `id`, being run, given to another run, as the queue does once its
+ * lease has run out: the run under way has yet to notice, and the other to
+ * take the copy's claim.
+ */
+async function givenAway(w: LedgerWorld, id: string): Promise<void> {
+  const given = await w.on.db
+    .update(jobs)
+    .set({ claimToken: "another run's", lockedBy: "another server", attempts: 2 })
+    .where(and(eq(jobs.id, id), eq(jobs.status, "running")))
+    .returning({ id: jobs.id });
+  expect(given).toHaveLength(1);
+}
+
+/** Runs the job `id` to its end as the run it was given to (`givenAway`), on whichever server may take it. */
+async function runByTheOther(w: LedgerWorld, id: string): Promise<void> {
+  await w.on.db
+    .update(jobs)
+    .set({ status: "queued", claimToken: null, lockedBy: null, attempts: 1 })
+    .where(eq(jobs.id, id));
+  if (!(await w.services(1).jobs.runNext())) await w.services(0).jobs.runNext();
+  const [job] = await w.on.db.select().from(jobs).where(eq(jobs.id, id));
+  expect(job).toMatchObject({ status: "done", attempts: 2 });
 }
 
 async function queued(w: LedgerWorld): Promise<string> {
@@ -155,6 +195,13 @@ for (const database of CLUSTER_DATABASES) {
         expect(job).toMatchObject({ status: "queued", attempts: 0 });
       };
       await left();
+      // An administrator reads that it waits, whichever server answers.
+      for (const server of [0, 1]) {
+        const { sync } = await w.on
+          .client(server, "admin")
+          .ok(datasourceRoutes.get, { params: { id: w.id } });
+        expect(sync).toMatchObject({ status: "incomplete", queued: true });
+      }
       await waited(w, 14);
       await left();
       // A job queued long before its last pass ended (a second attempt) is as much the server's.
@@ -162,7 +209,8 @@ for (const database of CLUSTER_DATABASES) {
       await left();
       // It did nothing: the source and its copy are as the pass before left them.
       const { working } = await w.row();
-      expect({ ...working, leftAt: null }).toEqual({ ...row.working, leftAt: null });
+      const times = { leftAt: null, seenAt: null };
+      expect({ ...working, ...times }).toEqual({ ...row.working, ...times });
       expect(await w.source()).toEqual(source);
       expect(listing(await ownFolder(w, 1))).toEqual([]);
 
@@ -174,6 +222,10 @@ for (const database of CLUSTER_DATABASES) {
       expect(after.lastRun?.note).toBeUndefined();
       expect(after.asOf?.toISOString()).toBe(row.working?.startedAt);
       expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+      const { datasources } = await w.on.client(1, "admin").ok(datasourceRoutes.list, {});
+      const listed = datasources.find((each) => each.id === w.id);
+      expect(listed?.sync).toMatchObject({ status: "ok" });
+      expect(listed?.sync).not.toHaveProperty("queued");
     });
 
     it("begin again on another server once theirs is gone, not merely paused, and say so", async () => {
@@ -181,14 +233,22 @@ for (const database of CLUSTER_DATABASES) {
       ledgerService.rows.push({ id: 7, amount: 70 });
       await stoppedPass(w);
       const { working } = await w.row();
-      await w.services(0).membership?.stop();
-
       await queued(w);
+      // The wait counts from when the first was last up, not from when the job was queued:
+      // while it is, it says so again.
+      await waited(w, 3, { seenAt: true });
+      await vi.waitFor(async () => {
+        const seenAt = (await w.row()).working?.seenAt ?? "";
+        expect(Date.parse(seenAt)).toBeGreaterThan((await databaseNow(w)) - 10_000);
+      }, 20_000);
+      expect(await w.services(1).jobs.runNext()).toBe(false);
+
       // A server paused past its lease has no row either.
+      await w.services(0).membership?.stop();
       expect(await w.services(1).jobs.runNext()).toBe(false);
-      await waited(w, 1);
+      await waited(w, 1, { seenAt: true });
       expect(await w.services(1).jobs.runNext()).toBe(false);
-      await waited(w, 2);
+      await waited(w, 2, { seenAt: true });
       expect(await w.services(1).jobs.runNext()).toBe(true);
       const after = await w.row();
       expect(after.generation).toBe(2);
@@ -360,6 +420,62 @@ for (const database of CLUSTER_DATABASES) {
           "published",
         );
         expect(await w.ask(1)).toEqual({ n: 7, total: 280 });
+      });
+
+      it("is published once by a job another run was given, by the run that has it", async () => {
+        const w = await startWorld(database, ownDisks);
+        const { lastRun } = await w.row();
+        ledgerService.rows.push({ id: 7, amount: 70 });
+        const id = await queued(w);
+        const finished = holdAfterFinish();
+        const first = w.services(0).jobs.runNext();
+        await finished.reached;
+        await givenAway(w, id);
+        finished.release();
+        expect(await first).toBe(true);
+        // It neither published nor said how the sync ended, and let the copy go.
+        expect(await w.row()).toMatchObject({ generation: 1, claim: null, lastRun });
+        expect(await w.ask(1)).toEqual({ n: 6, total: 210 });
+        await runByTheOther(w, id);
+        expect(await w.row()).toMatchObject({ generation: 2, lastRun: { outcome: "published" } });
+        expect(await w.ask(0)).toEqual({ n: 7, total: 280 });
+      });
+
+      it.each(["while it is read", "once it is finished"])(
+        "leaves a stop asked for %s to the run that has the job",
+        async (when) => {
+          const w = await startWorld(database, ownDisks);
+          ledgerService.rows.push({ id: 7, amount: 70 });
+          const id = await queued(w);
+          const held = when === "once it is finished" ? holdAfterFinish() : gateLedger();
+          const first = w.services(0).jobs.runNext();
+          await held.reached;
+          await givenAway(w, id);
+          await stopCopySync(w.services(1), w.id, syncKey(w.id));
+          // One still reading sees the stop by itself, within a second.
+          if (when === "once it is finished") held.release();
+          expect(await first).toBe(true);
+          ledgerService.gate = null;
+          expect(await w.row()).toMatchObject({ generation: 1, claim: null, stopJobId: id });
+
+          await runByTheOther(w, id);
+          expect(await w.row()).toMatchObject({
+            generation: 1,
+            stopJobId: null,
+            lastRun: { outcome: "stopped" },
+          });
+          expect((await w.source()).progress?.stoppedBy).toBe("requested");
+          expect(await w.ask(1)).toEqual({ n: 6, total: 210 });
+        },
+      );
+
+      it("is not begun by a run that no longer has the job", async () => {
+        const w = await startWorld(database, ownDisks);
+        const [row, source] = [await w.row(), await w.source()];
+        const options = { jobId: JOB(1), holdsJob: async () => false, signal: signal() };
+        expect(await syncCopy(w.services(0), w.id, options)).toBe("unfinished");
+        expect(await w.row()).toEqual(row);
+        expect(await w.source()).toEqual(source);
       });
 
       it("is watched for a stop until it is published, not only while it is read", async () => {

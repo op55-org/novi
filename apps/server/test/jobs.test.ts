@@ -211,6 +211,35 @@ describe("job leases", () => {
     });
   });
 
+  it("tells a run in a transaction whether the job is still its own, and holds it so", async () => {
+    const name = kind();
+    const [first, second] = [queue({ leaseMs: SHORT_LEASE_MS }), queue()];
+    const { db } = server.services;
+    const held: boolean[] = [];
+    const lapsed = blocking();
+    first.register(name, async (payload, run) => {
+      held.push(await db.transaction((tx) => run.holds(tx)));
+      await lapsed.handler(payload, run);
+      held.push(await db.transaction((tx) => run.holds(tx)));
+    });
+    second.register(name, async (_payload, run) => {
+      held.push(await db.transaction((tx) => run.holds(tx)));
+    });
+    const id = await server.services.jobs.enqueue(db, { kind: name });
+    const run = first.runNext();
+    leftRunning.push(run);
+    await lapsed.started;
+    await db
+      .update(jobs)
+      .set({ leaseExpiresAt: sql`now() - interval '1 second'` })
+      .where(eq(jobs.id, id ?? ""));
+    expect(await second.runNext()).toBe(true);
+    lapsed.release();
+    await run;
+    // Its own, then the second's, then no longer its own.
+    expect(held).toEqual([true, true, false]);
+  });
+
   it("stops a run whose database a newer release upgraded, and renews its lease no more", async () => {
     const name = kind();
     let schema: Readiness = { ok: true };

@@ -77,6 +77,13 @@ export interface JobRun {
   attempt: number;
   /** Aborts at the handler's deadline, when the lease is lost, or when the server stops. */
   signal: AbortSignal;
+  /**
+   * Whether the job is still this run's, held so until the transaction
+   * `tx` ends: until then it is given to no other run. For a write only the
+   * run that has the job may make: `signal` says that the job was lost only
+   * at the next renewal, up to half a minute after another run has it.
+   */
+  holds: (tx: Executor) => Promise<boolean>;
 }
 
 export type JobHandler = (payload: Record<string, Json>, run: JobRun) => Promise<void>;
@@ -356,6 +363,14 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, stopping.signal]);
     let lost = false;
+    const holds = async (tx: Executor): Promise<boolean> => {
+      const found = await tx
+        .select({ id: jobs.id })
+        .from(jobs)
+        .where(and(eq(jobs.id, job.id), eq(jobs.claimToken, token), eq(jobs.status, "running")))
+        .for("share");
+      return found.length > 0;
+    };
 
     const deadline = setTimeout(() => {
       controller.abort(
@@ -400,7 +415,7 @@ export function createJobQueue(deps: JobQueueOptions): JobQueue {
     let failure: unknown = null;
     try {
       if (!registered) throw new Error(`No handler for jobs of kind "${job.kind}".`);
-      await runHandler(registered.handler, job.payload, { id: job.id, attempt, signal });
+      await runHandler(registered.handler, job.payload, { id: job.id, attempt, signal, holds });
     } catch (error) {
       failure = error;
     } finally {

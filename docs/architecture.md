@@ -2154,10 +2154,13 @@ asks its questions there.
   statement that claims jobs (`maySync`, `mayTake` in `jobs/queue.ts`), so
   passes of one round stay on the server that has the file, however the
   servers' polls fall. They leave it from when the pass before ended and
-  the job was queued, for the 15 minutes a sync job may run while that
-  server is up, and for a job's lease (2 minutes) while it is not: a server
-  paused past its lease in `servers` looks there like one that is gone. All
-  of it is judged on the database's clock. After that the round begins
+  the job was queued, for at most the 15 minutes a sync job may run, and
+  for no longer than a job's lease (2 minutes) from when that server was
+  last seen up: a server paused past its lease in `servers` looks there
+  like one that is gone, and its row goes with it, so while a server is up
+  it says so on the working copies it has let go, every 10 seconds
+  (`working.seenAt`, `showWorkingCopies`). All of it is judged on the
+  database's clock. After that the round begins
   again from the published copy, and the log and the sync's note say so; it
   keeps the age it had, so a round servers keep taking from each other
   still ends after a day. Copying a large file over takes minutes, and a
@@ -2166,6 +2169,13 @@ asks its questions there.
   finishing to the next. Each server tidies its own folder by the rules
   below. `pnpm several-servers` (`own-disks`) suspends a server between two
   passes, and suspends and kills one as it copies a finished file over.
+- **The run that has the job decides.** A job whose lease ran out is given
+  to another run, which takes the copy's claim a moment later; the run
+  before notices only at its next renewal. So a sync that takes the claim,
+  publishes, says how it ended, or clears an administrator's stop also asks
+  in that transaction, holding the job's row, whether the job is still its
+  own (`JobRun.holds`). One whose job is not lets its claim go and writes
+  nothing else, and the run that has the job obeys the stop.
 - **Who may write the copy's row and its files.** Every write to the row
   is made holding it and is conditional on what its writer read there:
   a sync's on its claim; an administrator's stop and start over, and

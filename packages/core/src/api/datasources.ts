@@ -172,6 +172,13 @@ export const syncStateSchema = z.strictObject({
    * and for anyone but an administrator (it names tables).
    */
   progress: syncProgressSchema.nullable(),
+  /**
+   * True while a sync asked for, or due, waits for a server to begin it:
+   * seconds, or minutes where it waits for the one server that has the next
+   * copy half made, or for its next attempt. Absent when none waits, and
+   * for anyone but an administrator.
+   */
+  queued: z.boolean().optional(),
 });
 export type SyncState = z.infer<typeof syncStateSchema>;
 

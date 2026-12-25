@@ -61,6 +61,14 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   the copy's tables are read under it (`syncCopy`'s `afterPublish`), and it is
  *   let go after. A sync that lost its claim to another writes nothing,
  *   publishes nothing, and reads no tables.
+ * - **The job decides, not only the claim.** When a job's lease runs out the
+ *   queue gives it to another run, which takes the claim a moment later. In
+ *   between, the sync before still holds the claim, so taking a claim,
+ *   publishing, saying how a pass ended, and clearing a stop also ask, in
+ *   the same transaction and holding the job's row, whether the job is
+ *   still this run's (`heldWithJob`). One whose job is not lets its claim
+ *   go (`letGo`), and the run that has the job obeys the stop: one job
+ *   publishes once, and a stop asked of it is never lost.
  * - **Who may write the copy's row and its files.** Every write to the row
  *   is made holding it, conditional on what its writer read there: a sync's
  *   on its claim, an administrator's (stop, start over) and tidying's on the
@@ -150,8 +158,8 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   the shared folder under its own name, flushed and closed (`carryOver`),
  *   and published from there as any other. A round goes on only on the
  *   server that has its working copy, so the others leave the job to it
- *   when they claim jobs (`maySync`): for the time one pass may take while it
- *   is up, and for a job's lease while it is not (it may only be paused).
+ *   when they claim jobs (`maySync`): for the time one pass may take, or a
+ *   job's lease from when it was last seen up (it may only be paused).
  *   After that the next sync begins the round again from the published copy,
  *   and says so in the log and in the sync's note; the round keeps its age,
  *   so servers that keep taking it from each other end it as any other
@@ -180,6 +188,7 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  * | Its server died or stalled | Still `running`: nothing was recorded | Queued again when its lease runs out | Takes the claim from it, and runs once more |
  * | A pass after `MAX_UNENDED_PASSES` that left no outcome | `failed`, its working copy let go | Done | When an administrator asks |
  * | Its claim taken by another sync | Nothing recorded | Done | The sync that took it |
+ * | Its job given to another run, its claim not yet taken | `incomplete`, its claim let go | The other run's | The other run |
  * | Its working copy is on another server's own disk | As it was | Left queued by the others (`maySync`) | On that server; on any once the wait is over |
  */
 
@@ -296,29 +305,60 @@ const serverOf = (services: Services, work: WorkPlace): string | undefined =>
  *
  * A round's next pass is its working copy's server's: another server
  * leaves the job alone, from when the pass before let the working copy go
- * and the job was queued, for as long as one pass may take while that
- * server is up (it may be busy with another job). A server that is not up may
- * have been stopped or only paused past its lease in `servers`, and nothing
- * there tells which, so its job is left for as long as a stalled server
- * keeps a job it runs. All of it on the database's clock.
+ * and the job was queued, for as long as one pass may take (that server may
+ * be busy with another job), and no longer, up or not. A server that is not
+ * up may have been stopped or only paused past its lease in `servers`, and
+ * nothing there tells which, so within that time its job is left for as
+ * long as a stalled server keeps a job it runs, from when that server was
+ * last seen (`showWorkingCopies`). All of it on the database's clock.
  */
 export function maySync(services: Services): SQL | undefined {
   const { membership } = services;
   if (services.config.syncWorkDir === null || membership === null) return undefined;
   const server = sql`${syncedCopies.working} ->> 'server'`;
   const leftAt = sql`(${syncedCopies.working} ->> 'leftAt')::timestamptz`;
+  const seenAt = sql`(${syncedCopies.working} ->> 'seenAt')::timestamptz`;
   return sql`not exists (
     select 1 from ${syncedCopies}
     where ${syncedCopies.datasourceId} = (${jobs.payload} ->> 'datasourceId')::uuid
       and ${syncedCopies.claim} is null
       and ${server} <> ${membership.id}
-      and now() < greatest(${jobs.createdAt}, ${leftAt}) + case
-        when exists (
+      and now() < greatest(${jobs.createdAt}, ${leftAt}) + ${interval(SYNC_JOB_TIMEOUT_MS)}
+      and (
+        now() < greatest(${leftAt}, ${seenAt}) + ${interval(JOB_LEASE_MS)}
+        or exists (
           select 1 from ${servers} where ${servers.id} = ${server} and ${servers.expiresAt} > now()
-        ) then ${interval(SYNC_JOB_TIMEOUT_MS)}
-        else ${interval(JOB_LEASE_MS)}
-      end
+        )
+      )
   )`;
+}
+
+/** How often a server says again that it is up, on the working copies only it has. */
+const SEEN_EVERY_MS = 10_000;
+
+/**
+ * Says on each working copy only this server has, and has let go, that it
+ * is up: what the servers that leave it the next pass count from once it is
+ * not (`maySync`). Done after its heartbeats. One a sync is taking is left
+ * to that sync, and waited for by no heartbeat's work.
+ */
+export async function showWorkingCopies(services: Services): Promise<void> {
+  const { db, membership, config } = services;
+  if (config.syncWorkDir === null || membership === null) return;
+  const seenAt = sql`(${syncedCopies.working} ->> 'seenAt')::timestamptz`;
+  await db.execute(sql`
+    update ${syncedCopies}
+    set working = jsonb_set(
+      working, '{seenAt}',
+      to_jsonb(to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))
+    )
+    where ${syncedCopies.datasourceId} in (
+      select ${syncedCopies.datasourceId} from ${syncedCopies}
+      where ${syncedCopies.working} ->> 'server' = ${membership.id}
+        and ${syncedCopies.claim} is null
+        and (${seenAt} is null or ${seenAt} < now() - ${interval(SEEN_EVERY_MS)})
+      for update skip locked
+    )`);
 }
 
 /** The form's value of a source with its secrets opened. */
@@ -381,6 +421,22 @@ async function held<T>(
   });
 }
 
+/**
+ * As `held`, for what only the run that has the sync's job may write:
+ * publishing, how the pass ended, and clearing an administrator's stop. The
+ * job is held with the row, so it is given to no other run before this
+ * commits. Returns null also when the job is another run's already, which
+ * has yet to take the claim: then the pass lets its claim go (`letGo`), and
+ * a stop asked of the job stays for the run that has it.
+ */
+const heldWithJob = <T>(
+  run: Pick<Run, "services" | "datasourceId" | "claim" | "holdsJob">,
+  work: (tx: Executor, row: typeof syncedCopies.$inferSelect) => Promise<T>,
+): Promise<T | null> =>
+  held(run.services, run.datasourceId, run.claim, async (tx, row) =>
+    (await run.holdsJob(tx)) ? work(tx, row) : null,
+  );
+
 /** Clears an administrator's stop only if it was this job's, so a stop meant for another stays. */
 const clearStopOf = (jobId: string) =>
   sql`case when ${syncedCopies.stopJobId} = ${jobId}::uuid then null else ${syncedCopies.stopJobId} end`;
@@ -408,7 +464,8 @@ interface Taken {
  * source's sync running: a working copy whose sync let its claim go is
  * renamed to this claim's and gone on with (if begun for the same scope),
  * under this server's name where it is on its own disk; one whose sync
- * still holds a claim is left alone.
+ * still holds a claim is left alone. Null when the sync's job is another
+ * run's by now, which takes the claim itself.
  */
 async function takeClaim(
   services: Services,
@@ -417,8 +474,10 @@ async function takeClaim(
   scope: Json,
   began: Date,
   work: WorkPlace,
-): Promise<Taken> {
+  holdsJob: Run["holdsJob"],
+): Promise<Taken | null> {
   return transaction(services.db, async (tx) => {
+    if (!(await holdsJob(tx))) return null;
     await copyRow(tx, datasourceId, began);
     const [row] = await tx
       .select()
@@ -481,6 +540,8 @@ export async function syncCopy(
   datasourceId: string,
   options: {
     jobId: string;
+    /** Whether the job is still the run's (`JobRun.holds`); always, for a sync no queue runs. */
+    holdsJob?: (tx: Executor) => Promise<boolean>;
     signal: AbortSignal;
     budgetMs?: number;
     afterPublish?: (hold: SyncHold) => Promise<void>;
@@ -508,12 +569,20 @@ export async function syncCopy(
   const began = services.clock.now();
   const folder = copyFolder(services.config.syncDir, datasourceId);
   const work = await workPlace(services, datasourceId);
-  const taken = await takeClaim(services, datasourceId, claim, scope, began, work);
+  const holdsJob = options.holdsJob ?? (async () => true);
+  const taken = await takeClaim(services, datasourceId, claim, scope, began, work, holdsJob);
+  if (taken === null) {
+    services.logger.warn("A synced source's sync did not begin: another run has its job.", {
+      datasourceId,
+    });
+    return "unfinished";
+  }
   const run: Run = {
     services,
     datasourceId,
     claim,
     jobId: options.jobId,
+    holdsJob,
     began,
     secrets,
     folder,
@@ -588,6 +657,8 @@ interface Run {
   datasourceId: string;
   claim: string;
   jobId: string;
+  /** Whether the job is still this run's, held so until the transaction ends. */
+  holdsJob: (tx: Executor) => Promise<boolean>;
   began: Date;
   secrets: string[];
   /** The source's folder of copies, which every server sees. */
@@ -877,7 +948,7 @@ async function syncHeld(
     if (requested && run.files) throw stoppedUpload();
     const waitUntil =
       end.stoppedBy === "throttled" ? new Date(now.getTime() + (end.retryAfterMs ?? 60_000)) : null;
-    const recorded = await held(services, datasourceId, claim, async (tx) => {
+    const recorded = await heldWithJob(run, async (tx) => {
       await tx
         .update(syncedCopies)
         .set({
@@ -903,7 +974,7 @@ async function syncHeld(
         .where(eq(dataSources.id, datasourceId));
       return true;
     });
-    if (recorded === null) return lost(run);
+    if (recorded === null) return letGo(run, ours, requests);
     services.logger.info("A synced source's sync stopped before it read everything.", {
       datasourceId,
       stoppedBy: requested ? "requested" : end.stoppedBy,
@@ -917,7 +988,7 @@ async function syncHeld(
   // its job is still its own, and no one asked it to stop. All three are watched until then.
   if (signal.aborted) {
     await closeAll();
-    return letGo(run, ours, requests, row.asOf);
+    return letGo(run, ours, requests);
   }
   let marks: Awaited<ReturnType<WorkingCopy["marks"]>>;
   let declaration: Awaited<ReturnType<WorkingCopy["finish"]>> & { release: string };
@@ -936,9 +1007,9 @@ async function syncHeld(
   /** Not published after all, for the reason the watch or the publication found. */
   const unpublished = async (requested: boolean): Promise<CopyOutcome> => {
     await unwatch();
-    if (!requested) return letGo(run, closed, requests, row.asOf);
+    if (!requested) return letGo(run, closed, requests);
     if (run.files) throw stoppedUpload();
-    return stopFinished(run, closed, latest, record, row.asOf);
+    return stopFinished(run, closed, latest, requests, record, row.asOf);
   };
   const generation = row.generation + 1;
   // A name that says nothing: SQL on the copy can read its file's path (docs/architecture.md).
@@ -972,7 +1043,7 @@ async function syncHeld(
   let stoppedLast = false;
   try {
     published =
-      (await held(services, datasourceId, claim, async (tx, current) => {
+      (await heldWithJob(run, async (tx, current) => {
         // The last word on a stop: one recorded from here on finds this copy published.
         stoppedLast = current.stopJobId === options.jobId;
         // A sync whose job was taken from it (its signal aborted) publishes nothing.
@@ -1106,23 +1177,21 @@ function lost(run: Run): CopyOutcome {
 }
 
 /**
- * A finished sync that may not publish (its job was taken from it, or its
- * server is stopping): if it still holds the claim, it lets it go, keeping
- * its working copy for the next sync; otherwise it records nothing.
+ * A sync that may not say how it ended (its job is another run's by now),
+ * or a finished one that may not publish (its server is stopping): if it
+ * still holds the claim, it lets it go, keeping its working copy (`working`,
+ * or the row's where that is null) for the next sync, and any stop for the
+ * run that has the job; otherwise it records nothing.
  */
-async function letGo(
-  run: Run,
-  working: Working,
-  requests: number,
-  asOf: Date | null,
-): Promise<CopyOutcome> {
+async function letGo(run: Run, working: Working | null, requests: number): Promise<CopyOutcome> {
   const { services, datasourceId } = run;
   const now = services.clock.now();
-  const recorded = await held(services, datasourceId, run.claim, async (tx) => {
+  const recorded = await held(services, datasourceId, run.claim, async (tx, current) => {
+    const kept = working ?? current.working;
     await tx
       .update(syncedCopies)
       .set({
-        working: await asLeft(tx, working, requests),
+        working: kept === null ? null : await asLeft(tx, kept, requests),
         claim: null,
         unendedPasses: 0,
         updatedAt: now,
@@ -1132,7 +1201,7 @@ async function letGo(
       .update(dataSources)
       .set({
         syncStatus: "incomplete",
-        lastSyncError: `The sync was stopped before it could publish. ${asOf === null ? "There is no copy to read yet." : "Questions read the copy before."} The next sync goes on.`,
+        lastSyncError: `The sync was stopped before it could publish. ${current.asOf === null ? "There is no copy to read yet." : "Questions read the copy before."} The next sync goes on.`,
       })
       .where(eq(dataSources.id, datasourceId));
     return true;
@@ -1146,11 +1215,8 @@ async function letGo(
  * server's next pass (`maySync`).
  */
 async function asLeft(tx: Executor, working: Working, requests: number): Promise<Working> {
-  return {
-    ...working,
-    requests: working.requests + requests,
-    leftAt: working.server === undefined ? undefined : (await databaseNow(tx)).toISOString(),
-  };
+  const now = working.server === undefined ? undefined : (await databaseNow(tx)).toISOString();
+  return { ...working, requests: working.requests + requests, leftAt: now, seenAt: now };
 }
 
 /** What an administrator who stops an upload reads: its file is not kept to go on with. */
@@ -1172,12 +1238,13 @@ async function stopFinished(
   run: Run,
   working: Working,
   progress: Parameters<typeof progressOf>[0],
+  requests: number,
   record: (outcome: "stopped", now: Date) => NonNullable<CopyRow["lastRun"]>,
   asOf: Date | null,
 ): Promise<CopyOutcome> {
-  const { services, datasourceId, claim, work } = run;
+  const { services, datasourceId, work } = run;
   const now = services.clock.now();
-  const recorded = await held(services, datasourceId, claim, async (tx) => {
+  const recorded = await heldWithJob(run, async (tx) => {
     await tx
       .update(syncedCopies)
       .set({
@@ -1200,7 +1267,7 @@ async function stopFinished(
       .where(eq(dataSources.id, datasourceId));
     return true;
   });
-  if (recorded === null) return lost(run);
+  if (recorded === null) return letGo(run, working, requests);
   await removeCopy(work.folder, working.file).catch(() => undefined);
   services.logger.info("A synced source's sync was stopped before it published its copy.", {
     datasourceId,
@@ -1216,11 +1283,11 @@ async function stopFinished(
  * and the source is not read again until an administrator asks (`syncAgain`).
  */
 async function stoppedServers(run: Run, taken: Taken): Promise<CopyOutcome> {
-  const { services, datasourceId, claim } = run;
+  const { services, datasourceId } = run;
   const now = services.clock.now();
   const kept =
     taken.row.asOf === null ? "There is no copy to read yet." : "Questions read the copy before.";
-  const recorded = await held(services, datasourceId, claim, async (tx) => {
+  const recorded = await heldWithJob(run, async (tx) => {
     if (run.files)
       await failFiles(
         tx,
@@ -1372,9 +1439,9 @@ async function endRound(
   why: "too-old" | "no-progress",
   requests: number,
 ): Promise<CopyOutcome> {
-  const { services, datasourceId, claim, work } = run;
+  const { services, datasourceId, work } = run;
   const now = services.clock.now();
-  const recorded = await held(services, datasourceId, claim, async (tx) => {
+  const recorded = await heldWithJob(run, async (tx) => {
     if (run.files) await failFiles(tx, datasourceId, unfinishedWords(why, asOf));
     await tx
       .update(syncedCopies)
@@ -1404,7 +1471,7 @@ async function endRound(
       .where(eq(dataSources.id, datasourceId));
     return true;
   });
-  if (recorded === null) return lost(run);
+  if (recorded === null) return letGo(run, working, 0);
   await removeCopy(work.folder, working.file);
   services.logger.warn("A synced source's sync did not finish; the next one begins again.", {
     datasourceId,
@@ -1462,7 +1529,7 @@ function stoppedWords(
  * secrets are taken out of them and their length bounded.
  */
 async function fail(run: Run, rows: number, requests: number, failure: Failure): Promise<unknown> {
-  const { services, datasourceId, claim, work } = run;
+  const { services, datasourceId, work } = run;
   const { error } = failure;
   const now = services.clock.now();
   // The service's words may echo a secret of the form's or the kind's: what is kept, logged, or
@@ -1478,7 +1545,7 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
     services.logger.warn("A synced source's sync failed.", { datasourceId, error: cleaned });
   }
   let discarded: string | null = null;
-  const recorded = await held(services, datasourceId, claim, async (tx, current) => {
+  const recorded = await heldWithJob(run, async (tx, current) => {
     const working = current.working;
     if (failure.discard && working !== null) discarded = working.file;
     if (run.files) {
@@ -1521,7 +1588,7 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
     });
     return null;
   });
-  if (recorded === null) lost(run);
+  if (recorded === null) await letGo(run, null, requests);
   if (discarded !== null) await removeCopy(work.folder, discarded).catch(() => undefined);
   // What is thrown says what was recorded, never a secret, and carries no cause that could.
   return cleaned;

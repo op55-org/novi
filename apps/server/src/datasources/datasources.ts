@@ -18,10 +18,10 @@ import {
 import { and, asc, count, eq, sql } from "drizzle-orm";
 import type { AccessChecker } from "../access/checker.ts";
 import { writeInitialGrant } from "../access/grants.ts";
-import { inIds } from "../db/arrays.ts";
+import { inIds, inTexts } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { dataSources, storedResults, tables } from "../db/schema.ts";
+import { dataSources, jobs, storedResults, tables } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { type EngineDefinition, engineLanguages } from "../engines.ts";
 import { DEFAULT_STATEMENT_LIMIT } from "../pipeline/shares.ts";
@@ -147,13 +147,38 @@ async function loadSource(services: Pick<Services, "db">, id: string): Promise<S
  * is (a host and port, a file); how far it got names its tables. Those are
  * for administrators: anyone else gets the state alone.
  */
-function syncState(row: SourceRow, administers: boolean): SyncState {
+function syncState(row: SourceRow, administers: boolean, queued: boolean): SyncState {
   return {
     status: row.syncStatus,
     startedAt: row.syncStartedAt?.toISOString() ?? null,
     lastSyncedAt: row.lastSyncedAt?.toISOString() ?? null,
     lastError: administers ? row.lastSyncError : null,
     progress: administers ? row.syncProgress : null,
+    ...(administers && queued ? { queued } : {}),
+  };
+}
+
+/** What only administrators read of the sources `ids`: their tables counted, and whose sync waits. */
+interface Administered {
+  tables: ReadonlyMap<string, number>;
+  /** Sources with a sync no server has begun yet. */
+  queued: ReadonlySet<string>;
+}
+
+async function administered(
+  services: Pick<Services, "db">,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<Administered> {
+  if (!checker.isAdmin || ids.length === 0) return { tables: new Map(), queued: new Set() };
+  const waiting = await services.db
+    .select({ key: jobs.dedupeKey })
+    .from(jobs)
+    .where(and(inTexts(jobs.dedupeKey, ids.map(syncKey)), eq(jobs.status, "queued")));
+  const keys = new Set(waiting.map(({ key }) => key));
+  return {
+    tables: await tableCounts(services, ids),
+    queued: new Set(ids.filter((id) => keys.has(syncKey(id)))),
   };
 }
 
@@ -162,7 +187,6 @@ async function tableCounts(
   services: Pick<Services, "db">,
   ids: readonly string[],
 ): Promise<Map<string, number>> {
-  if (ids.length === 0) return new Map();
   const rows = await services.db
     .select({ datasourceId: tables.datasourceId, tables: count() })
     .from(tables)
@@ -175,7 +199,7 @@ async function summarize(
   services: Pick<Services, "engines" | "pipeline">,
   checker: AccessChecker,
   row: SourceRow,
-  counts: ReadonlyMap<string, number>,
+  known: Administered,
 ): Promise<DatasourceSummary> {
   const engine = services.engines.get(row.engine);
   const driver = engine?.driver;
@@ -193,7 +217,7 @@ async function summarize(
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
       canWriteNative: source.native,
     },
-    sync: syncState(row, checker.isAdmin),
+    sync: syncState(row, checker.isAdmin, known.queued.has(row.id)),
     capabilities: driver?.capabilities ?? null,
     keyTypes: engine?.dialect?.keyTypes ?? [],
     ...(engine?.dialect
@@ -205,7 +229,7 @@ async function summarize(
         }
       : {}),
     ...(engine ? { languages: sourceLanguages(engine) } : {}),
-    ...(checker.isAdmin ? { tableCount: counts.get(row.id) ?? 0 } : {}),
+    ...(checker.isAdmin ? { tableCount: known.tables.get(row.id) ?? 0 } : {}),
   };
 }
 
@@ -264,9 +288,14 @@ export async function describeDatasource(
   id: string,
 ): Promise<DatasourceDetail> {
   const row = await loadSource(services, id);
-  const counts = checker.isAdmin ? await tableCounts(services, [id]) : new Map<string, number>();
+  const summary = await summarize(
+    services,
+    checker,
+    row,
+    await administered(services, checker, [id]),
+  );
   const copy = await copyState(services, id, services.syncedKinds.get(row.engine));
-  return detail(services, await summarize(services, checker, row, counts), row, copy);
+  return detail(services, summary, row, copy);
 }
 
 /** The sources the subject may use: any grant above `none` (administrators: all). */
@@ -275,16 +304,15 @@ export async function listDatasources(
   checker: AccessChecker,
 ): Promise<DatasourceSummary[]> {
   const rows = await services.db.select().from(dataSources).orderBy(asc(dataSources.name));
-  const counts = checker.isAdmin
-    ? await tableCounts(
-        services,
-        rows.map((row) => row.id),
-      )
-    : new Map<string, number>();
+  const known = await administered(
+    services,
+    checker,
+    rows.map((row) => row.id),
+  );
   const out: DatasourceSummary[] = [];
   for (const row of rows) {
     if (!(await checker.hasAnyDataAccess(row.id))) continue;
-    out.push(await summarize(services, checker, row, counts));
+    out.push(await summarize(services, checker, row, known));
   }
   return out;
 }
