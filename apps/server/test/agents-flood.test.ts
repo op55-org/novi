@@ -5,7 +5,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { agentUsage, auditEvents, rateLimits } from "../src/db/schema.ts";
 import { makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { CLUSTER_DATABASES, type Cluster, startCluster } from "./support/cluster.ts";
-import { sleep } from "./support/waiting.ts";
 
 /**
  * One token flooding the endpoint, as the security review did: tool calls
@@ -20,6 +19,8 @@ import { sleep } from "./support/waiting.ts";
 /** Requests a minute for the token, and its person, in these tests. */
 const LIMIT = { token: 40, person: 80 };
 const BUDGET = { calls: 5, statements: 10, rows: 1_000, bytes: 10_000_000, bytesRead: null };
+/** Requests in the flood. */
+const FLOOD = 480;
 
 const call = (id: number) => ({
   jsonrpc: "2.0",
@@ -86,7 +87,7 @@ for (const kind of CLUSTER_DATABASES) {
       // The minute counted so far lasts until the test ends, however long the flood takes.
       await cluster.db.update(rateLimits).set({ windowStart: sql`now() + interval '1 hour'` });
 
-      // 16 at a time, 480 requests: single calls, single lists, and batches of 100 lists.
+      // 16 at a time: single calls, single lists, and batches of 100 lists.
       const statuses = new Map<string, number>();
       const kinds = {
         call: () => call(1),
@@ -95,25 +96,28 @@ for (const kind of CLUSTER_DATABASES) {
       };
       const names = Object.keys(kinds) as (keyof typeof kinds)[];
       let sent = 0;
+      let answered = 0;
       let flooding = true;
       const worker = async () => {
-        while (sent < 480) {
+        while (sent < FLOOD) {
           const name = names[sent % names.length] ?? "call";
           sent++;
           const answer = await send(kinds[name]());
           await answer.arrayBuffer();
+          answered++;
           const key = `${name} ${answer.status}`;
           statuses.set(key, (statuses.get(key) ?? 0) + 1);
         }
       };
       const total = (status: number) =>
         names.reduce((sum, name) => sum + (statuses.get(`${name} ${status}`) ?? 0), 0);
-      let others = 0;
+      // Another person asks all the while, one request after another. How far the flood had come at
+      // each of their answers, in its own answers and not in time, which a busy machine stretches.
+      const cameAt: number[] = [];
       const watcher = (async () => {
         while (flooding) {
           await cluster.client(0, "admin").ok(meRoutes.get, {});
-          others++;
-          await sleep(5);
+          cameAt.push(answered);
         }
       })();
       await Promise.all(Array.from({ length: 16 }, worker));
@@ -123,7 +127,7 @@ for (const kind of CLUSTER_DATABASES) {
 
       // Counted: the six calls before, and the first requests of the flood up to the limit.
       const counted = LIMIT.token - (BUDGET.calls + 1);
-      expect(total(429)).toBe(480 - counted);
+      expect(total(429)).toBe(FLOOD - counted);
       // Of those counted, each batch is refused whole; the rest are answered.
       expect(total(200) + total(400)).toBe(counted);
       expect(statuses.get("batch 200")).toBeUndefined();
@@ -134,7 +138,15 @@ for (const kind of CLUSTER_DATABASES) {
       expect(after.calls).toBe(before.calls);
       // The token's and person's counters for the minute, and the note of the first refusal.
       expect(after.limits - before.limits).toBeLessThanOrEqual(3);
-      expect(others).toBeGreaterThan(0);
+      // Others were answered during every quarter of the flood, not once it was over.
+      const quarter = FLOOD / 4;
+      const during = [0, 1, 2, 3].map(
+        (n) => cameAt.filter((at) => at > n * quarter && at < (n + 1) * quarter).length,
+      );
+      expect(
+        during.filter((answers) => answers === 0),
+        `the others' answers in each quarter: ${during}`,
+      ).toEqual([]);
 
       // What refusing one costs, of each kind: whether agents may connect is read, its token, and
       // the token's count, and that is all.
