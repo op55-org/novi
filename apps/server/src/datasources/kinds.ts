@@ -1,5 +1,5 @@
 import type { IntrospectedColumn, IntrospectedTable } from "@novi/connectors";
-import { isNoviError, type SyncProgress, valueAt } from "@novi/core";
+import { isNoviError, SQL_LANGUAGE, type SyncProgress, valueAt } from "@novi/core";
 import { type Dialect, render, VALUE_KINDS, type ValueKind } from "@novi/sql";
 import { accessFor } from "../access/checker.ts";
 import { systemSubject } from "../identity/subject.ts";
@@ -130,7 +130,14 @@ async function readKinds(
       origin: "composed",
       source: {
         type: "query",
-        query: { type: "native", version: 1, datasourceId, text, tags: [] },
+        query: {
+          type: "native",
+          version: 1,
+          datasourceId,
+          language: SQL_LANGUAGE,
+          text,
+          tags: [],
+        },
       },
       rowLimit: 1,
       timeoutMs: TABLE_BUDGET_MS,
