@@ -116,6 +116,8 @@ export interface Manifest {
   /** How many parts and rows it has. */
   parts: number;
   rows: number;
+  /** The rows before each part, and its own; null where the service does not list them. */
+  chunks: { offset: number; rows: number }[] | null;
   /** Whether a limit cut it. */
   truncated: boolean;
 }
@@ -186,6 +188,28 @@ function readColumns(value: unknown): Manifest["columns"] {
   return columns.map(({ name, type }) => ({ name, type }));
 }
 
+/** Where the parts of a result stand (`chunks`): each once, and together all of its rows. */
+function readChunks(value: unknown, parts: number, rows: number): Manifest["chunks"] {
+  if (value == null) return null;
+  if (!Array.isArray(value) || value.length !== parts) throw unreadable();
+  // As they stand in the result, however they are listed.
+  const places = value.map((each) => readPlace(record(each))).sort((a, b) => a.part - b.part);
+  let offset = 0;
+  for (const [index, place] of places.entries()) {
+    const next = index + 1 < parts ? index + 1 : null;
+    if (
+      place.part !== index ||
+      place.offset !== offset ||
+      (place.next !== null && place.next !== next)
+    ) {
+      throw unreadable();
+    }
+    offset += place.rows;
+  }
+  if (offset !== rows) throw unreadable();
+  return places.map((place) => ({ offset: place.offset, rows: place.rows }));
+}
+
 function readManifest(value: unknown): Manifest {
   const manifest = record(value);
   const columns = readColumns(manifest.schema);
@@ -198,7 +222,8 @@ function readManifest(value: unknown): Manifest {
   ) {
     throw unreadable();
   }
-  return { columns, parts, rows, truncated: manifest.truncated };
+  const chunks = readChunks(manifest.chunks, parts, rows);
+  return { columns, parts, rows, chunks, truncated: manifest.truncated };
 }
 
 /** The place an answer gives a part: of a link's, or of the rows beside it. */
@@ -213,27 +238,63 @@ function readPlace(value: Readonly<Record<string, unknown>>): Place {
 }
 
 /**
- * Refuses what holds a part of a result (`result`, or the answer for one
- * part) where it says it is another statement's, or of other columns. The
- * reference gives it neither to say: one that does is held to it.
+ * Refuses a part that does not stand where a result has one: where the
+ * manifest lists it, and otherwise within its counts, with the part after
+ * it named unless it is the last.
  */
-function heldTo(id: string, { columns }: Manifest, part: Readonly<Record<string, unknown>>): void {
-  const { statement_id: named, manifest } = part;
-  if (named !== undefined && named !== id) throw mismatched();
-  if (manifest === undefined) return;
-  const own = readColumns(record(manifest).schema);
-  if (JSON.stringify(own) !== JSON.stringify(columns)) throw mismatched();
+function placed({ part, offset, rows, next }: Place, manifest: Manifest): void {
+  const listed = manifest.chunks?.[part];
+  if (
+    part >= Math.max(1, manifest.parts) ||
+    offset + rows > manifest.rows ||
+    next !== (part + 1 < manifest.parts ? part + 1 : null) ||
+    (listed !== undefined && (listed.offset !== offset || listed.rows !== rows))
+  ) {
+    throw mismatched();
+  }
 }
 
-/** The links of a `result`, or of the answer for one part of it. */
-function readLinks(value: unknown): Link[] {
-  return list(record(value).external_links).map((each) => {
+/**
+ * Refuses what holds a part of a result (`result`, the answer for one part,
+ * or a link to one) where it says anything else of the statement than the
+ * answer it succeeded with: another id, another end, or other columns,
+ * counts, or parts. The reference gives it none of these to say: one that
+ * does is held to them.
+ */
+function heldTo(id: string, manifest: Manifest, part: Readonly<Record<string, unknown>>): void {
+  if (part.statement_id !== undefined && part.statement_id !== id) throw mismatched();
+  if (part.status != null && (readState(part) !== "SUCCEEDED" || failureIn(part) !== null)) {
+    throw mismatched();
+  }
+  const said = record(part.manifest);
+  const { columns, parts, rows, chunks, truncated } = manifest;
+  for (const [field, read, held] of [
+    ["format", (value: unknown) => value, "JSON_ARRAY"],
+    ["schema", readColumns, columns],
+    ["total_chunk_count", count, parts],
+    ["total_row_count", count, rows],
+    ["chunks", (value: unknown) => readChunks(value, parts, rows), chunks],
+    ["truncated", (value: unknown) => value, truncated],
+  ] as const) {
+    if (said[field] == null) continue;
+    if (JSON.stringify(read(said[field])) !== JSON.stringify(held)) throw mismatched();
+  }
+}
+
+/** The links of a `result`, or of the answer for one part of it, each to a part of its own. */
+function readLinks(id: string, manifest: Manifest, value: unknown): Link[] {
+  const links = list(record(value).external_links).map((each) => {
     const link = record(each);
+    heldTo(id, manifest, link);
+    const place = readPlace(link);
+    placed(place, manifest);
     const url = text(link.external_link);
     if (url === null) throw unreadable();
     const expires = Date.parse(text(link.expiration) ?? "");
-    return { ...readPlace(link), url, expires: Number.isNaN(expires) ? null : expires };
+    return { ...place, url, expires: Number.isNaN(expires) ? null : expires };
   });
+  if (new Set(links.map(({ part }) => part)).size !== links.length) throw mismatched();
+  return links;
 }
 
 /**
@@ -266,22 +327,27 @@ function readState(answer: Readonly<Record<string, unknown>>): State {
   return state;
 }
 
+/** What an answer says of a failure; null where it says nothing of one. */
+function failureIn(answer: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const { error } = record(answer.status);
+  return error == null ? null : record(error);
+}
+
 /** Reads what an answer says of statement `id`, which must be the one it is about. */
 function readSaid(value: unknown, id: string): Said {
   const answer = record(value);
   if (answer.statement_id !== id) throw mismatched();
   const state = readState(answer);
-  const status = record(answer.status);
+  const failure = failureIn(answer);
   // One that succeeded has nothing to say of a failure.
-  if (state === "SUCCEEDED" && status.error != null) throw unreadable();
-  const failure = record(status.error);
+  if (state === "SUCCEEDED" && failure !== null) throw unreadable();
   return {
     state,
     error: {
-      code: text(failure.error_code) ?? "",
-      message: text(failure.message) ?? "",
+      code: text(failure?.error_code) ?? "",
+      message: text(failure?.message) ?? "",
     },
-    sqlState: text(status.sql_state),
+    sqlState: text(record(answer.status).sql_state),
     // Present where the statement succeeded, and nowhere else.
     manifest: state === "SUCCEEDED" ? readManifest(answer.manifest) : null,
   };
@@ -415,7 +481,8 @@ export class ServiceStatement {
         this.#ended = true;
         if (said.manifest === null) throw failureOf(said);
         heldTo(this.#named(), said.manifest, record(head.result));
-        return this.#resultOf(said.manifest, signal, { links: readLinks(head.result) });
+        const links = readLinks(this.#named(), said.manifest, head.result);
+        return this.#resultOf(said.manifest, signal, { links });
       } catch (error) {
         rows.destroy();
         throw error;
@@ -444,11 +511,11 @@ export class ServiceStatement {
       this.#ended = terminal(said.state);
       if (said.manifest === null) throw terminal(said.state) ? failureOf(said) : unreadable();
       if (JSON.stringify(said.manifest) !== JSON.stringify(manifest)) throw mismatched();
-      // Of no rows there is no place to give.
-      if (manifest.rows === 0) return { part: 0, offset: 0, rows: 0, next: null };
       const first = record(record(whole).result);
       heldTo(id, manifest, first);
-      return readPlace(first);
+      // Of no rows it need not give a place.
+      const nowhere = manifest.rows === 0 && first.chunk_index == null;
+      return nowhere ? { part: 0, offset: 0, rows: 0, next: null } : readPlace(first);
     };
     return this.#resultOf(manifest, signal, { rows, close });
   }
@@ -744,16 +811,8 @@ export class Result {
 
   /** Refuses a part that is not `#part`, or does not stand where that one must. */
   #check(place: Place): void {
-    const { parts, rows } = this.manifest;
-    const last = this.#part + 1 >= parts;
-    if (
-      place.part !== this.#part ||
-      place.offset !== this.#offset ||
-      place.offset + place.rows > rows ||
-      place.next !== (last ? null : this.#part + 1)
-    ) {
-      throw mismatched();
-    }
+    if (place.part !== this.#part || place.offset !== this.#offset) throw mismatched();
+    placed(place, this.manifest);
   }
 
   /** Closes what is being read. */
@@ -828,7 +887,7 @@ export class Result {
       await workspace.json({ method: "GET", path: `${path}/result/chunks/${this.#part}` }, signal),
     );
     heldTo(id, this.manifest, answer);
-    this.#keep(readLinks(answer));
+    this.#keep(readLinks(id, this.manifest, answer));
     const link = this.#links.get(this.#part);
     if (link === undefined || (anew && link === given)) throw endedEarly();
     return link;

@@ -581,6 +581,7 @@ export class DatabricksStandin {
         : {}),
     };
     const parts = this.#parts(held);
+    const chunks = Array.from({ length: parts }, (_, part) => this.#place(held, part));
     const answer =
       state === "SUCCEEDED"
         ? {
@@ -596,6 +597,10 @@ export class DatabricksStandin {
                 })),
               },
               total_chunk_count: parts,
+              chunks: chunks.map(({ rows: own, ...place }) => ({
+                ...place,
+                ...(sent.disposition === "INLINE" ? {} : { byte_count: sizeOf(own) }),
+              })),
               total_row_count: rows.length,
               truncated,
               ...outcome.manifest,
@@ -613,10 +618,16 @@ export class DatabricksStandin {
     };
   }
 
-  /** One part of a result: its rows, or a link to them. */
-  #part(held: Held, part: number): object {
+  /** Where one part of a result stands in it, and its rows. */
+  #place(held: Held, part: number) {
     const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
     const rows = held.rows.slice(part * size, (part + 1) * size);
+    return { chunk_index: part, row_offset: part * size, row_count: rows.length, rows };
+  }
+
+  /** One part of a result: its rows, or a link to them. */
+  #part(held: Held, part: number): object {
+    const { rows, ...at } = this.#place(held, part);
     const next =
       part + 1 < this.#parts(held)
         ? {
@@ -624,7 +635,7 @@ export class DatabricksStandin {
             next_chunk_internal_link: `/api/2.0/sql/statements/${held.sent.id}/result/chunks/${part + 1}`,
           }
         : {};
-    const own = { chunk_index: part, row_offset: part * size, row_count: rows.length, ...next };
+    const own = { ...at, ...next };
     const place = this.part?.(own) ?? own;
     if (held.sent.disposition === "INLINE") return { ...place, data_array: rows };
     const signature = `sig-${this.#links.size + 1}-of-a-link`;
@@ -637,7 +648,7 @@ export class DatabricksStandin {
       external_links: [
         {
           ...place,
-          byte_count: Buffer.byteLength(JSON.stringify(rows)),
+          byte_count: sizeOf(rows),
           external_link: this.link(url),
           expiration: new Date(until).toISOString(),
         },
@@ -660,12 +671,8 @@ export class DatabricksStandin {
     const link = this.#links.get(url.searchParams.get("X-Signature") ?? "");
     if (link === undefined || link.until < Date.now()) return refuse(403, "AccessDenied");
     if (link.object !== url.pathname) return refuse(403, "SignatureDoesNotMatch");
-    const held = this.#held.get(link.id) as Held;
-    const size = held.outcome.partRows ?? Math.max(1, held.rows.length);
-    return {
-      status: 200,
-      body: JSON.stringify(held.rows.slice(link.part * size, (link.part + 1) * size)),
-    };
+    const { rows } = this.#place(this.#held.get(link.id) as Held, link.part);
+    return { status: 200, body: JSON.stringify(rows) };
   }
 }
 

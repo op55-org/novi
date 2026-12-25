@@ -559,7 +559,8 @@ describe("a Databricks result", () => {
       expect(error, JSON.stringify(interference)).toMatchObject({ code: "query-failed", message });
     }
     standin.interfere = () => undefined;
-    standin.answer = () => ({ ...answer, manifest: { total_row_count: 1001 } });
+    const manifest = { total_row_count: 1001, chunks: undefined };
+    standin.answer = () => ({ ...answer, manifest });
     expect(await failure(rowsOf(connection))).toMatchObject({ code: "query-failed", message });
   });
 
@@ -607,6 +608,153 @@ describe("a Databricks result", () => {
         : undefined;
     expect((await failure(rowsOf(connection))).message).toMatch(/not this query's/);
   });
+
+  it("has the parts its manifest lists, each where that says it stands", async () => {
+    const [one, two] = [
+      { chunk_index: 0, row_offset: 0, row_count: 1 },
+      { chunk_index: 1, row_offset: 1, row_count: 2 },
+    ];
+    const of = (chunks: unknown): Outcome => ({
+      columns: NUMBERS,
+      rows: numbers(3),
+      partRows: 2,
+      manifest: { chunks },
+    });
+    for (const results of ["workspace", "storage"]) {
+      const connection = await connect({ results });
+      // Of one row and of two, as it says, and handed over as two and one: as many in all, one of
+      // them twice.
+      standin.answer = () => of([one, two]);
+      standin.rewrite = (body) => body.replace('[["3"]]', '[["2"]]');
+      expect(await failure(rowsOf(connection)), results).toMatchObject({
+        code: "query-failed",
+        message: expect.stringMatching(/not this query's/),
+      });
+      standin.rewrite = undefined;
+      // A list that does not make up the result it is of.
+      for (const chunks of [
+        [],
+        [{ ...one, row_count: 3 }],
+        [one, one],
+        [one, { ...two, row_offset: 2 }],
+        [one, { ...two, row_count: 1 }],
+        [one, two, { chunk_index: 2, row_offset: 3, row_count: 0 }],
+        [one, { ...two, row_count: undefined }],
+        [{ ...one, next_chunk_index: 0 }, two],
+        "none",
+      ]) {
+        standin.answer = () => of(chunks);
+        expect(await failure(rowsOf(connection)), JSON.stringify(chunks)).toMatchObject({
+          code: "query-failed",
+          message: expect.stringMatching(/cannot read/),
+        });
+      }
+      // As they stand in the result, however they are listed; one that lists none is held to its
+      // counts, and to what each part says of itself.
+      const right = [
+        { chunk_index: 1, row_offset: 2, row_count: "1" },
+        { chunk_index: 0, row_offset: 0, row_count: 2, next_chunk_index: 1 },
+      ];
+      for (const chunks of [right, undefined]) {
+        standin.answer = () => of(chunks);
+        expect((await rowsOf(connection)).rows).toEqual([[1], [2], [3]]);
+      }
+    }
+  });
+
+  it("is not contradicted by anything that comes after what said it succeeded", async () => {
+    const schema = {
+      column_count: 1,
+      columns: [{ name: "n", position: 0, type_text: "BIGINT" }],
+    };
+    const chunks = [
+      { chunk_index: 0, row_offset: 0, row_count: 2 },
+      { chunk_index: 1, row_offset: 2, row_count: 2 },
+    ];
+    const whole = {
+      format: "JSON_ARRAY",
+      schema,
+      total_chunk_count: 2,
+      chunks,
+      total_row_count: 4,
+      truncated: false,
+    };
+    const error = { error_code: "UNKNOWN", message: "Lost an executor." };
+    const other: object[] = [
+      { statement_id: "01ef9999" },
+      { status: { state: "FAILED", error } },
+      { status: { state: "SUCCEEDED", error } },
+      { status: { state: "RUNNING" } },
+      { status: { state: "OTHER" } },
+      ...[
+        { total_chunk_count: 3 },
+        { total_row_count: 5 },
+        { total_row_count: "" },
+        { truncated: true },
+        { format: "CSV" },
+        { schema: { ...schema, columns: [{ ...schema.columns[0], name: "m" }] } },
+        { chunks: chunks.slice(0, 1) },
+        {
+          chunks: [
+            { ...chunks[0], row_count: 1 },
+            { ...chunks[1], row_offset: 1, row_count: 3 },
+          ],
+        },
+      ].map((manifest) => ({ manifest })),
+    ];
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(4), partRows: 2 });
+    type Said = Record<string, unknown> & { external_links?: Record<string, unknown>[] };
+    for (const results of ["workspace", "storage"]) {
+      const connection = await connect({ results });
+      /** Puts `more` beside a part, or in the link to it, wherever a part is given. */
+      const adding = (more: object, part: number, inLink: boolean) => (body: string) => {
+        const answer = JSON.parse(body) as Said & { result?: Said };
+        const holder = Array.isArray(answer) ? undefined : (answer.result ?? answer);
+        const at = holder?.chunk_index ?? holder?.external_links?.[0]?.chunk_index;
+        if (holder === undefined || at !== part) return body;
+        Object.assign(inLink ? (holder.external_links?.[0] ?? {}) : holder, more);
+        return JSON.stringify(answer);
+      };
+      for (const part of [0, 1]) {
+        for (const inLink of results === "storage" ? [false, true] : [false]) {
+          const where = `${results}, part ${part}, ${inLink ? "its link" : "beside it"}`;
+          for (const more of part === 1 ? other : other.slice(0, 2)) {
+            standin.rewrite = adding(more, part, inLink);
+            expect(
+              await failure(rowsOf(connection)),
+              `${where}: ${JSON.stringify(more)}`,
+            ).toMatchObject({
+              code: "query-failed",
+              message: expect.stringMatching(/not this query's|cannot read/),
+            });
+          }
+          // One that says the same again contradicts nothing.
+          const own = () => standin.statements.at(-1)?.id;
+          standin.rewrite = (body) =>
+            adding(
+              { statement_id: own(), status: { state: "SUCCEEDED" }, manifest: whole },
+              part,
+              inLink,
+            )(body);
+          expect((await rowsOf(connection)).rows, where).toEqual([[1], [2], [3], [4]]);
+        }
+      }
+      standin.rewrite = undefined;
+    }
+    // Of no rows too, and of one part linked twice.
+    const connection = await connect();
+    standin.answer = () => ({ columns: NUMBERS, rows: [] });
+    for (const result of [{ statement_id: "01ef9999" }, { status: { state: "FAILED", error } }]) {
+      standin.rewrite = (body) => body.replace('"result":{}', `"result":${JSON.stringify(result)}`);
+      for (const each of [connection, await connect({ results: "workspace" })]) {
+        await expect(rowsOf(each), JSON.stringify(result)).rejects.toThrow(/not this query's/);
+      }
+    }
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(2) });
+    standin.rewrite = (body) =>
+      body.replace(/"external_links":\[(.*)\]/, '"external_links":[$1,$1]');
+    await expect(rowsOf(connection)).rejects.toThrow(/not this query's/);
+  }, 60_000);
 
   it("is the statement's it was asked for, and only of one that succeeded to its last word", async () => {
     const connection = await connect({ results: "workspace" });
