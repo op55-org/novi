@@ -156,7 +156,7 @@
   # The settings lie over the button at this size; the keys do the same.
   press=ControlOrMeta+z
   expect-none=css=.dash-drawer >> role=alert
-  eval=(() => { const day = document.querySelector('.dash-drawer input[type="date"]'); if (day.value !== "" || day.validity.badInput) throw new Error("What was begun is still in the field."); })()
+  eval=(() => { const day = document.querySelector('.dash-drawer input[type="date"]'); if (day.value !== "") throw new Error(`The field holds ${day.value}.`); if (day.validity.badInput) throw new Error("What was begun is still in the field."); })()
   click=role=button[name="Remove filter"]
   click=role=button[name="Save" s]
   expect=role=button[name="Edit" s]
