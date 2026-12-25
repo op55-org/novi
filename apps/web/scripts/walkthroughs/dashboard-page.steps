@@ -133,12 +133,31 @@
   click=role=menuitem[name="Remove"]
   expect-none=role=dialog[name="Status"] >> role=alert
   click=role=dialog[name="Status"] >> role=button[name="Close"]
+  # A day with a part deleted is no day: its line says so and nothing is saved. Undo takes it out of the field too.
+  click=role=button[name="Add a filter"]
+  click=role=menuitem[name="Single date"]
+  click=css=.dash-drawer >> role=combobox[name="Choices"]
+  click=role=option[name="A list of its own"]
+  focus=css=.dash-drawer input[type="date"]
+  type=04152026
+  expect-value=css=.dash-drawer__body li:first-child input[type="date"]::2026-04-15
+  press=ArrowLeft
+  press=Backspace
+  click=css=.dash-drawer__title
+  expect=css=.dash-drawer >> text=This choice has no complete day. Give it one, or remove it.
+  expect=role=button[name="Save" s][disabled]
+  wait=300
+  shot=06-unfinished-day
+  click=role=button[name="Undo"]
+  expect-none=css=.dash-drawer >> role=alert
+  eval=(() => { const day = document.querySelector('.dash-drawer input[type="date"]'); if (day.value !== "" || day.validity.badInput) throw new Error("What was begun is still in the field."); })()
+  click=role=button[name="Remove filter"]
   click=role=button[name="Save" s]
   expect=role=button[name="Edit" s]
   click=role=button[name=/^Status/]
   expect=role=radio[name="Sent back"]
   wait=300
-  shot=06-chosen-from-the-list
+  shot=07-chosen-from-the-list
   click=role=dialog[name="Status"] >> text=Sent back
   click=role=button[name="Apply" s]
   expect=role=button[name=/^Status.*Returned/]
