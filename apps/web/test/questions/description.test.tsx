@@ -351,4 +351,18 @@ describe("a question's description", () => {
       worn.remove();
     }
   });
+
+  it("is written in a column no wider than its page, however long a run it holds", async () => {
+    // The field is as wide as what it holds, unless its column says otherwise.
+    const worn = wearStyles("ui/base.css", "features/questions/questions.css");
+    try {
+      openQuestion(shop("A".repeat(600)), `/question/${ID}`);
+      const titles = (await field()).closest(".question-page__titles");
+      if (!titles) throw new Error("The description is not in the title's column.");
+      const column = getComputedStyle(titles).getPropertyValue("grid-template-columns");
+      expect(column).toBe("minmax(0, 1fr)");
+    } finally {
+      worn.remove();
+    }
+  });
 });
