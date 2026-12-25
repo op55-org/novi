@@ -575,6 +575,48 @@ async function walk(viewport) {
   await measure(page, "review-sql");
   await shot(page, "review-sql");
   await button(sqlReview, "Cancel").click();
+  // Two cards of one title, and a third whose title spells what tells them apart.
+  const shelves = await send("dashboards", { name: "Stock levels", collectionId });
+  await send(
+    `dashboards/${shelves.id}`,
+    {
+      revision: shelves.revision,
+      name: "Stock levels",
+      description: null,
+      tabs: [],
+      questions: [],
+      parameters: [{ name: "Status", id: "status", slug: "status", type: "text" }],
+      cards: ["Stock", "Stock", "Stock (card 1)"].map((title, i) => ({
+        ...cards[0],
+        id: randomUUID(),
+        overrides: { title },
+        x: 8 * i,
+        wiring: i ? [] : cards[0].wiring,
+      })),
+    },
+    "PUT",
+  );
+  await page.goto(`/dashboard/${shelves.id}`);
+  await button(page, "Share").first().click();
+  await button(page, "Make a link").click();
+  const shelfReview = page.getByRole("dialog", { name: "Make public link" });
+  await shelfReview.getByText("What this link shows").click();
+  assert.equal(
+    await shelfReview.getByText(/^Filters/).textContent(),
+    "Filters Stock · Status Card 1",
+  );
+  assert.deepEqual(await shelfReview.locator("details strong").allTextContents(), [
+    "Stock Card 1",
+    "Stock Card 2",
+    "Stock (card 1)",
+  ]);
+  assert.deepEqual(await shelfReview.locator("details .ui-badge").allTextContents(), [
+    "Card 1",
+    "Card 1",
+    "Card 2",
+  ]);
+  await shot(page, "review-places");
+  await button(shelfReview, "Cancel").click();
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
   const upload = async (text, action, expected) => {
@@ -590,6 +632,10 @@ async function walk(viewport) {
       assert.ok(words.includes(uploadLink.reference));
       assert.match(words, expected);
       assert.match(words, /Questions and cards that read or name this table/);
+      if (/Links can show values/.test(words)) {
+        await button(page, "Show all").click();
+        await page.getByText(`${uploadLink.reference} can show units as units.`).waitFor();
+      }
       await shot(page, "upload-review");
     }
     await button(page, action).click();
