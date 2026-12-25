@@ -114,6 +114,8 @@ the screen they belong to.
 On a street map, drag to pan. Hold Control or Command and scroll to
 zoom. The wheel alone scrolls the page. Use the map's buttons, or
 press + and − to zoom, Shift with the arrows to pan and 0 to reset.
+On a phone, a swipe over the map scrolls the page: tap the map and use
+its buttons to move and zoom it.
 Expand a narrow card for the buttons. Zooming out stops at the whole world.
 The credit wraps below the map, clear of its points.
 

@@ -12,6 +12,7 @@ import {
   baseOptions,
   categoryValues,
   legendOption,
+  MOVABLE_VIEW,
   requireColumn,
   valueNames,
   withSeriesTitles,
@@ -361,7 +362,7 @@ function streetMap({
   return {
     basemap: { ...basemap, fitMaxZoom: closestOpening(basemap) },
     renderer: "canvas",
-    interaction: { zoom: true },
+    interaction: MOVABLE_VIEW,
   };
 }
 

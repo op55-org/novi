@@ -5207,6 +5207,9 @@ It never carries a service address or credit.
   Herceg fits the box or the whole world above a strip for the credit.
   It draws the world once and limits panning and zooming out to its
   edges. Without tiles, a world view uses Equal Earth.
+- A finger drawn over a map scrolls the page, and the toolbar's buttons
+  move and zoom the map (`MOVABLE_VIEW`); a mouse drags it. Any chart that
+  zooms or pans takes the same interaction, and a test holds each to it.
 - The page hands Herceg only the active theme's address, after checking
   it against the [viewer's origin](running.md#street-map-services).
   A tiled chart waits for its first frame until it is in the viewport,

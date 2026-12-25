@@ -22,6 +22,18 @@ import { wordsOf } from "../words.ts";
 
 /** Helpers every chart's build shares. */
 
+/**
+ * The interaction of a chart whose view a person moves (a street map's): a
+ * mouse drags it, and the wheel zooms it with Control or Command. A finger
+ * drawn over it scrolls the page, as over any other chart, and the buttons
+ * Herceg draws in its corner move and zoom it. Every chart that zooms or
+ * pans takes this one, or a finger that lands on it holds the page still.
+ */
+export const MOVABLE_VIEW = {
+  zoom: true,
+  bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
+} as const satisfies ChartConfig["interaction"];
+
 /** The column a resolved setting names; throws when a definition's own resolve let a gap through. */
 export function requireColumn(
   columns: readonly VizColumn[],
