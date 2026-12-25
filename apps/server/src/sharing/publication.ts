@@ -7,6 +7,7 @@ import {
   type Parameter,
   type ParameterTarget,
   type ParameterValue,
+  type ParameterValues,
   parameterOperator,
   type Publication,
   type PublicLink,
@@ -422,11 +423,10 @@ export async function publication(
     if (!asked.some(asksForBins)) return null;
     /** The bins with no width where only the filters `on` hold: whether each is a grouping shown. */
     const without = async (on: (parameter: Parameter) => boolean) => {
-      const values = wiring.map(({ parameter }) => [
-        parameter.id,
-        on(parameter) ? anyNumbers(parameter) : null,
-      ]);
-      const bound = applyParameters(query, wiring, Object.fromEntries(values)).query;
+      const values: ParameterValues = {};
+      for (const { parameter } of wiring)
+        values[parameter.id] = on(parameter) ? anyNumbers(parameter) : null;
+      const bound = applyParameters(query, wiring, values).query;
       const { root, questions: read } = await resolveSources(visitors, bound, {
         rootQuestionId: id,
         rootScope: "all",
