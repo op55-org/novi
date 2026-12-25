@@ -12,6 +12,7 @@ import {
   measuresFor,
   operatorsFor,
   type PlanOptions,
+  parseFormula,
   plan,
   resolve,
   sentence,
@@ -244,5 +245,54 @@ describe("Novi's own functions", () => {
       return def.kind === "scalar" && first !== undefined && !other;
     };
     expect(silent(readsText, (def) => def.textRules)).toEqual([]);
+  });
+});
+
+describe("the name formulas call a function by", () => {
+  /** A scalar of two numbers. */
+  const fee = (name: string, displayName = "With fee"): FunctionDef =>
+    define({
+      name,
+      category: "math",
+      displayName,
+      params: [number, { name: "fee", type: "number" }],
+      returns: "float",
+    });
+
+  it("is one function's: a sign's word is not another's to take", () => {
+    expect(() => registryWith(fee("add"))).toThrow(
+      "The function “add” (With fee) cannot be added: formulas call it add(…), and “+” (Add) by that name already. Give it another.",
+    );
+    // Under a name of its own it is called, and the sign's word is still the sign's.
+    const functions = registryWith(fee("add-fee"));
+    expect(parseFormula("addFee(200, 10)", [], functions).expr).toEqual(
+      call("add-fee", [lit(200), lit(10)]),
+    );
+    expect(parseFormula("add(200, 10)", [], functions).expr).toEqual(
+      call("+", [lit(200), lit(10)]),
+    );
+  });
+
+  it.each<[how: string, taken: [name: string, displayName?: string], other: string]>([
+    ["in another case", ["Sum"], "“sum” (Sum)"],
+    ["with other hyphens", ["count-Distinct"], "“count-distinct”"],
+    ["of a word operator", ["AND"], "“and” (And)"],
+    ["by the display name of a sign", ["%", "Subtract"], "“-” (Subtract)"],
+  ])("is refused where it is another's %s", (_how, [name, displayName], other) => {
+    expect(() => registryWith(fee(name, displayName))).toThrow(other);
+  });
+
+  it("is refused where formulas read the word as something else, or have none for it", () => {
+    for (const word of ["date", "Number", "null", "attribute"]) {
+      expect(() => registryWith(fee(word))).toThrow(
+        `“${word.toLowerCase()}” has a meaning of its own in formulas.`,
+      );
+    }
+    expect(() => registryWith(fee("%", "%"))).toThrow("formulas have no name for it");
+  });
+
+  it("is not taken by the very same function given again", () => {
+    const one = fee("add-fee");
+    expect(registryWith(one, one).get("add-fee")).toBe(one);
   });
 });

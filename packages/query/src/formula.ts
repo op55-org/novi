@@ -13,8 +13,14 @@ import { MAX_CALL_ARGS, MAX_EXPR_DEPTH } from "@novi/core";
 import { type Diagnostic, formatPath, parsePath, pathWithin } from "./diagnostics.ts";
 import type { EditContext } from "./edits.ts";
 import { sameExpr } from "./equal.ts";
-import { closestName, formulaName, formulaWords, signature } from "./formula-words.ts";
+import { closestName, formulaWords, signature } from "./formula-words.ts";
 import { builtinFunctions } from "./functions/index.ts";
+import {
+  formulaKey,
+  formulaName,
+  LITERAL_FORMS,
+  LITERAL_WORDS,
+} from "./functions/formula-name.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
 import { uniqueName } from "./names.ts";
 import { resolve } from "./resolve.ts";
@@ -76,12 +82,7 @@ export interface FormulaColumn {
 
 /** The functions by their formula names, matched without regard to case. */
 function functionsByName(functions: FunctionRegistry): Map<string, FunctionDef> {
-  const byName = new Map<string, FunctionDef>();
-  for (const def of functions.list()) {
-    const key = formulaName(def).toLowerCase();
-    if (!byName.has(key)) byName.set(key, def);
-  }
-  return byName;
+  return new Map(functions.list().map((def) => [formulaKey(def), def]));
 }
 
 /** Operators written between their arguments, by registry name, with how tightly each binds. */
@@ -104,9 +105,7 @@ const COMPARISON_PRECEDENCE = 4;
 const UNARY_PRECEDENCE = 7;
 const PRIMARY_PRECEDENCE = 8;
 
-/** Constants written as a word and a value in parentheses. */
-const LITERAL_FORMS = new Set(["date", "datetime", "number"]);
-const KEYWORDS = new Set(["and", "or", "not", "true", "false", "null"]);
+const KEYWORDS = new Set(["and", "or", "not", ...LITERAL_WORDS]);
 
 /** Functions written between or before their arguments, which completion does not list. */
 const WRITTEN_AS_OPERATORS = new Set([...Object.keys(BINARY), "not"]);

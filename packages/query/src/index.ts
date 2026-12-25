@@ -8,8 +8,8 @@ export * from "./edits.ts";
 export { sameColumnAcross, sameExpr, sameField } from "./equal.ts";
 export * from "./filters.ts";
 export * from "./formula.ts";
-export { formulaName } from "./formula-words.ts";
 export * from "./functions/define.ts";
+export { formulaName } from "./functions/formula-name.ts";
 export * from "./functions/index.ts";
 export * from "./functions/registry.ts";
 export {

@@ -2275,7 +2275,7 @@ described by its name, missing when an argument is.
 
 | Member | Says |
 | --- | --- |
-| `name` | Its name in expressions. Questions store it, so it never changes. Lower-case words joined by hyphens, or a sign. |
+| `name` | Its name in expressions. Questions store it, so it never changes. Lower-case words joined by hyphens, or a sign. Formulas call it by the same words (`countDistinct` for `count-distinct`; a sign by its `displayName`), and registering one whose word another function has, or formulas read as something else (`add`, `date`), throws. |
 | `kind`, `category` | `scalar` or `aggregate`; the group it belongs to (`math`, `text`, `time`, `aggregate`, …). |
 | `displayName`, `description` | What people read of it. |
 | `format`, `infix` | The words of a call, given its arguments' ("Sum of Total"); without it a call reads `Name(a, b)`. `infix` when it puts a sign or words between the arguments, so one call inside another is bracketed. |

@@ -1,5 +1,6 @@
 import type { BaseType } from "@novi/core";
 import type { Diagnostic } from "./diagnostics.ts";
+import { formulaName } from "./functions/formula-name.ts";
 import type { FunctionDef, FunctionRegistry, ParamType } from "./functions/registry.ts";
 import { arity, paramAt } from "./functions/registry.ts";
 import type { ResolvedExpr } from "./resolved.ts";
@@ -13,21 +14,6 @@ import { familyOf } from "./types.ts";
  * a number on each side, and "x" is text: write a number, such as 10, or a
  * column of numbers."). The page shows these as they are.
  */
-
-/**
- * A function's name in formulas: its registry name in camel case
- * (`count-distinct` is `countDistinct`), or for an operator its display
- * name (`+` is `add`), used where it is not written between its arguments.
- */
-export function formulaName(def: Pick<FunctionDef, "name" | "displayName">): string {
-  const base = /^[A-Za-z][A-Za-z0-9-]*$/.test(def.name) ? def.name : def.displayName;
-  const words = base.split(/[^A-Za-z0-9]+/).filter((word) => word !== "");
-  return words
-    .map((word, index) =>
-      index === 0 ? word.toLowerCase() : word[0]?.toUpperCase() + word.slice(1).toLowerCase(),
-    )
-    .join("");
-}
 
 /** What a formula's diagnostic is said with. */
 export interface FormulaSaid {

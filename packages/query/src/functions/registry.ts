@@ -1,6 +1,7 @@
 import type { BaseType, Json, TextDeparture, TypeFamily } from "@novi/core";
 import type { z } from "zod";
 import type { ResolvedCall, ResolvedExpr } from "../resolved.ts";
+import { FORMULA_WORDS, formulaKey, formulaName } from "./formula-name.ts";
 
 /**
  * The function registry: every operator, function, and aggregate of the
@@ -258,23 +259,46 @@ export interface FunctionDef {
 export interface FunctionRegistry {
   get(name: string): FunctionDef | undefined;
   list(): FunctionDef[];
-  /** Adds a function. Throws when the name is taken: that is a programming error. */
+  /**
+   * Adds a function. Throws when another has its name, or the name formulas
+   * call it by (`formulaName`, in any case): that is a programming error.
+   */
   register(def: FunctionDef): void;
 }
 
-/** A registry holding `definitions` (the built-in set by default; see `BUILTIN_FUNCTIONS`). */
+/** A registry holding `definitions`, each once however often it is given (Novi's own are `BUILTIN_FUNCTIONS`). */
 export function createFunctionRegistry(definitions: readonly FunctionDef[]): FunctionRegistry {
   const byName = new Map<string, FunctionDef>();
+  /** By the names formulas call them by. */
+  const inFormulas = new Map<string, FunctionDef>();
   const registry: FunctionRegistry = {
     get: (name) => byName.get(name),
     list: () => [...byName.values()],
     register(def) {
-      if (byName.has(def.name))
-        throw new Error(`The function "${def.name}" is already registered.`);
+      const refused = (why: string) =>
+        new Error(`The function “${def.name}” (${def.displayName}) cannot be added: ${why}`);
+      const same = byName.get(def.name);
+      if (same !== undefined) {
+        throw refused(`“${same.displayName}” has that name already. Give it another.`);
+      }
+      const key = formulaKey(def);
+      if (key === "") {
+        throw refused("formulas have no name for it. Name it in letters, digits, and hyphens.");
+      }
+      if (FORMULA_WORDS.has(key)) {
+        throw refused(`“${key}” has a meaning of its own in formulas. Give it another name.`);
+      }
+      const other = inFormulas.get(key);
+      if (other !== undefined) {
+        throw refused(
+          `formulas call it ${formulaName(def)}(…), and “${other.name}” (${other.displayName}) by that name already. Give it another.`,
+        );
+      }
       byName.set(def.name, def);
+      inFormulas.set(key, def);
     },
   };
-  for (const def of definitions) registry.register(def);
+  for (const def of new Set(definitions)) registry.register(def);
   return registry;
 }
 
