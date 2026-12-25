@@ -3,6 +3,7 @@ import { deserialize, serialize } from "node:v8";
 import { deflateRaw, inflateRaw } from "node:zlib";
 import { newId } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
+import { inIds } from "../db/arrays.ts";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
 import { dataSources, storedResultChunks, storedResults } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
@@ -464,6 +465,20 @@ export class DatabaseResultStore implements ResultStore {
     await this.#db.delete(storedResults).where(eq(storedResults.datasourceId, datasourceId));
   }
 
+  async keptFor(questionIds: readonly string[], _now: number, executor: Executor): Promise<number> {
+    const [row] = await executor
+      .select({ kept: sql<number>`count(*)::int` })
+      .from(storedResults)
+      .where(
+        and(
+          inIds(storedResults.questionId, questionIds),
+          eq(storedResults.kind, "cache"),
+          sql`${storedResults.expiresAt} > now()`,
+        ),
+      );
+    return Number(row?.kept ?? 0);
+  }
+
   /** Nothing to do: an entry's row goes with its question's (`stored_results.question_id`). */
   forgetQuestions(): void {}
 
@@ -581,6 +596,11 @@ export class TieredResultStore implements ResultStore {
   async forget(datasourceId: string): Promise<void> {
     await this.#memory.forget(datasourceId);
     await this.#database.forget(datasourceId);
+  }
+
+  /** What it holds in memory are copies of what the database keeps. */
+  keptFor(questionIds: readonly string[], now: number, executor: Executor): Promise<number> {
+    return this.#database.keptFor(questionIds, now, executor);
   }
 
   forgetQuestions(ids: readonly string[]): void {

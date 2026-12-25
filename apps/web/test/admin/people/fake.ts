@@ -938,18 +938,26 @@ export class FakePeopleNovi {
         inside: { collections: 0, dashboards: 0, questions: 0 },
         leftOff: 0,
         dashboards: none,
-        subscriptions: 0,
+        cards: 0,
+        subscriptions: none,
         publicLinks: none,
-        drafts: 0,
+        drafts: none,
         tokens: 0,
         versions: 0,
+        results: 0,
         heldBy: { questions: none, publicLinks: none },
         ...theirs?.items,
       },
       subscriptions: theirs?.subscriptions ?? none,
       publicLinks: theirs?.publicLinks ?? none,
     };
-    const sealed = JSON.stringify([person.id, person.revision, theirs?.changes ?? 0, account]);
+    // Kept results come and go by themselves: they are not sealed.
+    const sealed = JSON.stringify([
+      person.id,
+      person.revision,
+      theirs?.changes ?? 0,
+      { ...account, items: { ...account.items, results: 0 } },
+    ]);
     const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
     this.seals.set(sealed, seal);
     if (!confirmed) return ok({ ...account, revision: person.revision, seal });

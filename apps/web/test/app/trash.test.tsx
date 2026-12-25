@@ -71,21 +71,31 @@ describe("deleting for good", () => {
           { id: weekly, name: "Pipeline" },
         ],
       },
-      subscriptions: 2,
+      cards: 4,
+      // Two of Ana's and one of someone Ana may not be told of.
+      subscriptions: {
+        count: 3,
+        named: [
+          { id: weekly, name: "Ana" },
+          { id: board, name: "Ana" },
+        ],
+      },
       publicLinks: { count: 1, named: [] },
-      drafts: 1,
+      drafts: { count: 1, named: [{ id: board, name: "Totals by week" }] },
       versions: 4,
+      results: 2,
     });
     const tab = openTab(api, "/trash");
     const dialog = await ask(user, tab, "Weekly totals");
     await ready(dialog);
     expect(within(dialog).getByText("This cannot be undone.")).toBeTruthy();
     expect(lines(dialog)).toEqual([
-      "Its cards on 3 dashboards: Overview, Pipeline, and 1 more",
-      "2 subscriptions",
+      "4 cards on 3 dashboards: Overview, Pipeline, and 1 more",
+      "3 subscriptions: Ana and 1 more",
       "1 public link",
-      "1 draft from an agent",
-      "4 versions in its history, and its kept results",
+      "1 draft from an agent: Totals by week",
+      "4 versions in its history",
+      "2 kept results",
     ]);
     // Enter alone never deletes: Cancel has the focus.
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
@@ -195,7 +205,7 @@ describe("what was confirmed is what is deleted", () => {
     const dialog = await ask(user, tab, "Weekly totals");
     await ready(dialog);
     // Someone subscribes to it between the account and the press.
-    api.dependents.set(weekly, { subscriptions: 1 });
+    api.dependents.set(weekly, { subscriptions: { count: 1, named: [] } });
     await user.click(confirmIn(dialog));
     expect(
       await within(dialog).findByText(
@@ -217,11 +227,12 @@ describe("what was confirmed is what is deleted", () => {
   it("deletes nothing when what goes with it changed, though as much would go", async () => {
     const user = userEvent.setup();
     const { api, weekly } = office();
-    api.dependents.set(weekly, { subscriptions: 1 });
+    const subscriptions = { count: 1, named: [] };
+    api.dependents.set(weekly, { subscriptions });
     const tab = openTab(api, "/trash");
     const dialog = await ask(user, tab, "Weekly totals");
     await ready(dialog);
-    api.dependents.set(weekly, { subscriptions: 1, changes: 1 });
+    api.dependents.set(weekly, { subscriptions, changes: 1 });
     await user.click(confirmIn(dialog));
     await within(dialog).findByText(/changed since you looked, so nothing was deleted/);
     expect(api.things.has(weekly)).toBe(true);
@@ -338,7 +349,7 @@ describe("nothing is deleted by accident", () => {
   it("closes on Escape without deleting, and an account asked for before never shows for another", async () => {
     const user = userEvent.setup();
     const { api, weekly } = office();
-    api.dependents.set(weekly, { subscriptions: 7 });
+    api.dependents.set(weekly, { subscriptions: { count: 7, named: [] } });
     const tab = openTab(api, "/trash");
     const accounts = api.wire.hold("GET", /\/delete-preview$/);
     let dialog = await ask(user, tab, "Weekly totals");

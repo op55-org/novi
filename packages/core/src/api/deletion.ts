@@ -41,16 +41,20 @@ export const deletionAccountSchema = z.strictObject({
   leftOff: count,
   /** Dashboards that stay and lose the cards that show a question that goes. */
   dashboards: countedThingsSchema,
-  /** Subscriptions to what goes, whoever's they are. */
-  subscriptions: count,
+  /** The cards they lose. */
+  cards: count,
+  /** Subscriptions to what goes, each named by whose it is, only to who may stop it. */
+  subscriptions: countedThingsSchema,
   /** Open public links to what goes, named (label and reference) only to who manages them. */
   publicLinks: countedThingsSchema,
-  /** Agents' drafts that would replace what goes, or that show it or read it. */
-  drafts: count,
+  /** Agents' drafts that would replace what goes, or that show it or read it; a person's own named. */
+  drafts: countedThingsSchema,
   /** Agents' tokens limited to collections that all go: they could open nothing, and are revoked. */
   tokens: count,
   /** Versions kept in the history of what goes. */
   versions: count,
+  /** Results kept of the questions that go. They come and go by themselves: no seal is about them. */
+  results: count,
   /**
    * What stays and would break, for which the deletion is refused:
    * questions built on one that goes, and open public links to other

@@ -143,10 +143,7 @@ export const en: Catalog = {
     one: "{count} version in its history",
     other: "{count} versions in its history",
   },
-  "{count} versions in its history, and its kept results": {
-    one: "{count} version in its history, and its kept results",
-    other: "{count} versions in its history, and its kept results",
-  },
+  "{count} kept results": { one: "{count} kept result", other: "{count} kept results" },
   "{count} questions kept only for a dashboard's history": {
     one: "{count} question kept only for a dashboard's history",
     other: "{count} questions kept only for a dashboard's history",
@@ -155,13 +152,10 @@ export const en: Catalog = {
     one: "The question saved on it",
     other: "The {count} questions saved on it",
   },
-  "Its cards on {count} dashboards": {
-    one: "Its cards on {count} dashboard",
-    other: "Its cards on {count} dashboards",
-  },
-  "Cards of its questions on {count} other dashboards": {
-    one: "Cards of its questions on {count} other dashboard",
-    other: "Cards of its questions on {count} other dashboards",
+  "{count} cards": { one: "{count} card", other: "{count} cards" },
+  "{count} other dashboards": {
+    one: "{count} other dashboard",
+    other: "{count} other dashboards",
   },
   "{count} questions are built on it. Change or delete them first": {
     one: "{count} question is built on it. Change or delete it first",

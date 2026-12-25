@@ -1,5 +1,7 @@
 import {
   AUTO_VISUALIZATION,
+  type CountedThings,
+  DELETION_NAMES,
   type Draft,
   type DraftSummary,
   draftPath,
@@ -7,7 +9,18 @@ import {
   NoviError,
   newId,
 } from "@novi/core";
-import { and, eq, getTableColumns, gt, isNotNull, isNull, lt, type SQL, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  getTableColumns,
+  gt,
+  isNotNull,
+  isNull,
+  lt,
+  type SQL,
+  sql,
+} from "drizzle-orm";
 import { type AccessChecker, accessFor, contentAllows } from "../access/checker.ts";
 import { draftCards } from "../content/dashboards.ts";
 import type { QuestionRow } from "../content/items.ts";
@@ -27,7 +40,7 @@ import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
 import { dashboards, drafts, questions, users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import type { UserSubject } from "../identity/subject.ts";
+import type { Subject, UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { appLink } from "./answers.ts";
 import { refuse, type ToolContext } from "./registry.ts";
@@ -414,6 +427,22 @@ export async function listDrafts(
     },
     seal: cursorSeal(services.secrets, subject, "drafts"),
   });
+}
+
+/** These drafts, counted, and the first of the reader's own by name: nobody is told of another's. */
+export async function countedDrafts(
+  executor: Executor,
+  subject: Subject,
+  ids: readonly string[],
+): Promise<CountedThings> {
+  if (ids.length === 0 || subject.type !== "user") return { count: ids.length, named: [] };
+  const own = await executor
+    .select()
+    .from(drafts)
+    .where(and(inIds(drafts.id, ids), eq(drafts.userId, subject.userId)))
+    .orderBy(desc(drafts.createdAt), desc(drafts.id))
+    .limit(DELETION_NAMES);
+  return { count: ids.length, named: own.map((row) => ({ id: row.id, name: storedName(row) })) };
 }
 
 /** A draft's name as stored, whatever version of Novi stored it. */

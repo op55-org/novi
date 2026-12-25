@@ -312,9 +312,11 @@ not there, nor to one that is in the trash only because what holds it is.
   the action `delete`): one rule, for every kind. An agent never may.
 - **Preview, then deletion.** `GET …/delete-preview` gives the thing's
   revision, what goes with it and what holds it (each counted, and up to
-  five of each named where the person may see them), and a seal: a keyed
-  digest of who asks, the thing, its revision, and the ids of everything
-  that goes. `POST …/delete` names the revision and the seal. Both are
+  five of each named where the person may see them: a subscription by whose
+  it is, to who may stop it; a draft to its own person alone), and a seal:
+  a keyed digest of who asks, the thing, and everything that goes or
+  changes, each at its revision. Kept results are counted and not sealed:
+  they come and go by themselves. `POST …/delete` names the revision and the seal. Both are
   compared again under the locks of the deletion, and when either differs
   (it was restored, someone subscribed to it, a card was added) nothing is
   deleted and the answer is `conflict`. A thing already deleted answers as

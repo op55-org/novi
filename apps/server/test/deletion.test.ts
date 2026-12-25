@@ -30,6 +30,7 @@ import {
   storedResultChunks,
   storedResults,
   subscriptions,
+  users,
 } from "../src/db/schema.ts";
 import { writeTrashPlace } from "../src/services/settings.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
@@ -47,7 +48,7 @@ import {
   trash,
 } from "./support/deletions.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
-import { revisionOf } from "./support/server.ts";
+import { revisionOf, type TestClient } from "./support/server.ts";
 import { contradicted, STORED_IDS, whereWritten } from "./support/stored-ids.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
@@ -145,6 +146,24 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     const [first] = shown;
     if (first) {
       const result = newId();
+      const { cache } = world.server.services.pipeline;
+      // With one server, results are in its memory instead.
+      if (!cache.shared) {
+        const kept = { columns: [], rowCount: 0, truncated: false, bytes: 0 };
+        await cache.write(
+          result,
+          { collected: kept, durationMs: 1, computedAt: now.getTime() },
+          {
+            datasourceId: world.ids.source,
+            questionId: first,
+            settingsVersion: 1,
+            metadataGeneration: 1,
+            expiresAt: now.getTime() + 60 * 60_000,
+            spread: 1,
+            kind: "cache",
+          },
+        );
+      }
       await db.insert(storedResults).values({
         id: result,
         key: result,
@@ -157,7 +176,8 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         storedBytes: 1,
         chunks: 1,
         computedAt: now,
-        expiresAt: new Date(now.getTime() + 60 * 60_000),
+        // By the database's clock, which every time a result is kept with is.
+        expiresAt: sql`now() + interval '1 hour'`,
         usedAt: now,
       });
       await db
@@ -171,6 +191,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
   async function shownElsewhere(questionId: string): Promise<{ stays: string; leftOff: string }> {
     const stays = await dashboard(`Stays ${newId()}`, world.ids.shared);
     await showOn(world.analyst, stays, world.ids.ordersQuestion);
+    await showOn(world.analyst, stays, questionId);
     await showOn(world.analyst, stays, questionId);
     const { id: leftOff } = await addOwnedQuestion(world.analyst, stays, {
       name: "Left off",
@@ -300,11 +321,13 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       );
       expect(shown).toMatchObject({
         leftOff: arranged.stays ? 1 : 0,
-        subscriptions: 1,
+        subscriptions: { count: 1, named: [] },
         publicLinks: { count: 1, named: [] },
         // One published already goes unsaid: it is a draft no more.
-        drafts: 2,
+        drafts: { count: 2, named: [{ name: "Drafted" }, { name: "Drafted" }] },
         dashboards: { count: arranged.stays ? 1 : 0 },
+        cards: arranged.stays ? 2 : 0,
+        results: 1,
         tokens: kind === "collection" ? 1 : 0,
         heldBy: { questions: { count: 0 }, publicLinks: { count: 0 } },
       });
@@ -328,6 +351,10 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         // Its next save starts from what is stored.
         await showOn(world.analyst, arranged.stays, world.ids.ordersQuestion);
       }
+      const { cache } = world.server.services.pipeline;
+      expect(
+        await cache.keptFor(arranged.goneQuestions, world.server.clock.now().getTime(), db),
+      ).toBe(0);
     },
     120_000,
   );
@@ -525,7 +552,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       body: { revision: 1, action: "stop" },
     });
     await trash(world.server, world.analyst, "question", id);
-    expect((await deleteForGood(world.analyst, "question", id)).subscriptions).toBe(1);
+    expect((await deleteForGood(world.analyst, "question", id)).subscriptions.count).toBe(1);
     expect(await db.select().from(sendings).where(eq(sendings.itemId, id))).toEqual([]);
     expect(
       await db
@@ -542,13 +569,45 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     );
   });
 
+  it.skipIf(skipped)("whose subscription and which draft, only to who may see them", async () => {
+    const id = await question("Sent and drafted", world.ids.shared);
+    const now = world.server.clock.now();
+    const { viewer } = world.ids;
+    for (const ownerId of [viewer, analystId]) {
+      await subscribe(db, { ownerId, item: { kind: "question", id }, people: [ownerId], now });
+    }
+    await draft(db, { userId: viewer, now, shows: [id] });
+    const own = await draft(db, { userId: analystId, now, shows: [id] });
+    await trash(world.server, world.analyst, "question", id);
+    const told = async (client: TestClient) => {
+      const { subscriptions: sent, drafts: drafted } = await previewOf(client, "question", id);
+      return {
+        sent: [sent.count, sent.named.map((each) => each.name).sort()],
+        drafted: [drafted.count, drafted.named.map((each) => each.id)],
+      };
+    };
+    expect(await told(world.analyst)).toEqual({
+      sent: [2, ["Ana Analyst"]],
+      drafted: [2, [own]],
+    });
+    // An administrator may stop anybody's subscription; a draft is its person's alone.
+    const people = await db
+      .select({ name: users.name })
+      .from(users)
+      .where(inArray(users.id, [viewer, analystId]));
+    expect(await told(world.admin)).toEqual({
+      sent: [2, people.map((each) => each.name).sort()],
+      drafted: [2, []],
+    });
+  });
+
   it.skipIf(skipped)("a draft that only mentions it stays, and is not counted", async () => {
     const id = await question(`Mentioned ${newId()}`, world.ids.shared);
     const made = { userId: analystId, now: world.server.clock.now() };
     const mentions = await draft(db, { ...made, description: `Compare with ${id}` });
     const shows = await draft(db, { ...made, shows: [id] });
     await trash(world.server, world.analyst, "question", id);
-    expect((await deleteForGood(world.analyst, "question", id)).drafts).toBe(1);
+    expect((await deleteForGood(world.analyst, "question", id)).drafts.count).toBe(1);
     const left = await db
       .select({ id: drafts.id })
       .from(drafts)

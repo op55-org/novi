@@ -133,8 +133,11 @@ describe("removing a person for good", () => {
     const { api } = office({
       items: {
         inside: { collections: 0, dashboards: 0, questions: 3 },
-        subscriptions: 1,
+        dashboards: { count: 1, named: [{ id: ROOT_COLLECTION_ID, name: "Overview" }] },
+        cards: 2,
+        subscriptions: { count: 1, named: [] },
         versions: 6,
+        results: 1,
       },
     });
     openApp("/admin/people", api);
@@ -142,8 +145,10 @@ describe("removing a person for good", () => {
     await user.click(await within(dialog).findByRole("radio", { name: "Delete them for good" }));
     expect(lines(dialog, "Deleted with them")).toEqual([
       "3 questions in it",
+      "2 cards on 1 other dashboard: Overview",
       "1 subscription",
-      "6 versions in its history, and its kept results",
+      "6 versions in its history",
+      "1 kept result",
     ]);
     await ready(dialog);
     await user.click(confirmIn(dialog));

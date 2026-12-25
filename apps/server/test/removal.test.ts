@@ -470,7 +470,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       ).id;
       const shown = await preview(world.admin, gone.id);
       expect(shown).toMatchObject({
-        items: { inside: { collections: 1, dashboards: 1, questions: 3 }, tokens: 0 },
+        items: { inside: { collections: 1, dashboards: 1, questions: 3 }, cards: 0, tokens: 0 },
         subscriptions: { count: 1, named: [{ id: gone.theirs, name: "Left for everyone" }] },
         publicLinks: {
           count: 1,

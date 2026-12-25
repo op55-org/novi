@@ -12,12 +12,12 @@ import type { Movable } from "./preview.tsx";
 const list = (items: readonly string[]) =>
   new Intl.ListFormat(locale(), { type: "conjunction" }).format(items);
 
-/** Counted things by name, those not named as "3 more"; null when none may be named. */
+/** Counted things by name, a name once, those not named as "3 more"; null when none may be named. */
 function names(things: CountedThings): string | null {
   if (things.named.length === 0) return null;
   const more = things.count - things.named.length;
   return list([
-    ...things.named.map((each) => each.name),
+    ...new Set(things.named.map((each) => each.name)),
     ...(more > 0 ? [t("{count} more", { count: more })] : []),
   ]);
 }
@@ -49,33 +49,39 @@ export function goesWords(kind: Movable, account: DeletionAccount): string[] {
         : t("{things} in it", { things: inside }),
     account.dashboards.count > 0
       ? withNames(
-          kind === "question"
-            ? t("Its cards on {count} dashboards", { count: account.dashboards.count })
-            : t("Cards of its questions on {count} other dashboards", {
-                count: account.dashboards.count,
-              }),
+          t("{cards} on {dashboards}", {
+            cards: t("{count} cards", { count: account.cards }),
+            dashboards:
+              kind === "question"
+                ? t("{count} dashboards", { count: account.dashboards.count })
+                : t("{count} other dashboards", { count: account.dashboards.count }),
+          }),
           account.dashboards,
         )
       : null,
     account.leftOff > 0
       ? t("{count} questions kept only for a dashboard's history", { count: account.leftOff })
       : null,
-    account.subscriptions > 0 ? t("{count} subscriptions", { count: account.subscriptions }) : null,
+    account.subscriptions.count > 0
+      ? withNames(
+          t("{count} subscriptions", { count: account.subscriptions.count }),
+          account.subscriptions,
+        )
+      : null,
     account.publicLinks.count > 0
       ? withNames(
           t("{count} public links", { count: account.publicLinks.count }),
           account.publicLinks,
         )
       : null,
-    account.drafts > 0 ? t("{count} drafts from agents", { count: account.drafts }) : null,
+    account.drafts.count > 0
+      ? withNames(t("{count} drafts from agents", { count: account.drafts.count }), account.drafts)
+      : null,
     account.tokens > 0
       ? t("{count} tokens that open nothing else", { count: account.tokens })
       : null,
-    account.versions === 0
-      ? null
-      : kind === "question" || account.inside.questions > 0
-        ? t("{count} versions in its history, and its kept results", { count: account.versions })
-        : t("{count} versions in its history", { count: account.versions }),
+    account.versions > 0 ? t("{count} versions in its history", { count: account.versions }) : null,
+    account.results > 0 ? t("{count} kept results", { count: account.results }) : null,
   ];
   return lines.filter((line): line is string => line !== null);
 }

@@ -7,7 +7,7 @@ import {
   linkReference,
   NoviError,
 } from "@novi/core";
-import { type SQL, sql } from "drizzle-orm";
+import { eq, type SQL, sql } from "drizzle-orm";
 import { type ContentFacts, requireAction } from "../access/actions.ts";
 import {
   type AccessChecker,
@@ -17,6 +17,8 @@ import {
   unseen,
 } from "../access/checker.ts";
 import { mayManageLinks, today } from "../access/public-links.ts";
+import { maySubscribe } from "../access/subscriptions.ts";
+import { countedDrafts } from "../agents/drafts.ts";
 import { inIds } from "../db/arrays.ts";
 import { type Executor, rowsOf } from "../db/database.ts";
 import {
@@ -29,6 +31,8 @@ import {
   questions,
   recentViews,
   revisions,
+  subscriptions,
+  users,
 } from "../db/schema.ts";
 import { treeChange } from "../db/transactions.ts";
 import { takeCollectionsFromTokens, tokensLimitedTo } from "../identity/access-tokens.ts";
@@ -93,6 +97,8 @@ export interface DeletionPlan {
   leftOff: number;
   /** Dashboards that stay and lose cards. */
   losing: string[];
+  /** The cards they lose. */
+  cards: string[];
   subscriptions: string[];
   openLinks: string[];
   /** Stopped and ended links to what goes, or whose copy shows it. */
@@ -105,9 +111,8 @@ export interface DeletionPlan {
   heldBy: { questions: string[]; links: string[] };
   /**
    * Everything it deletes or changes as it is now: each thing, dashboard
-   * that loses cards, subscription, and open link at its revision, and each
-   * card by its id. A plan made of the same ids after one of them changed is
-   * another plan.
+   * that loses cards, subscription, and open link at its revision. A plan
+   * made of the same ids after one of them changed is another plan.
    */
   asFound: string[];
 }
@@ -236,6 +241,13 @@ export async function planDeletion(
     takenOff: inside.filter((row) => row.off === true).length,
     leftOff: leftOff.length,
     losing,
+    cards: await idsOf(
+      executor,
+      sql`select id::text as id from dashboard_cards
+        where question_id = any(${uuids(questionIds)})
+          and not (dashboard_id = any(${uuids(dashboardIds)}))
+        order by id`,
+    ),
     subscriptions: subscriptionIds,
     openLinks,
     closedLinks: linksThat((row) => row.open !== true),
@@ -257,11 +269,6 @@ export async function planDeletion(
       ...(await revisionsOf(executor, "questions", questionIds)),
       ...(await revisionsOf(executor, "subscriptions", subscriptionIds)),
       ...(await revisionsOf(executor, "public_links", openLinks)),
-      ...(await idsOf(
-        executor,
-        sql`select id::text as id from dashboard_cards
-          where question_id = any(${uuids(questionIds)}) order by id`,
-      )),
     ],
   };
 }
@@ -306,6 +313,7 @@ export function sealOf(
       plan.dashboards,
       plan.questions,
       plan.losing,
+      plan.cards,
       plan.subscriptions,
       plan.openLinks,
       plan.openDrafts,
@@ -378,9 +386,32 @@ export async function countedLinks(
   };
 }
 
+/** These subscriptions, counted, and the first the person may stop, by whose each is. */
+async function countedSubscriptions(
+  executor: Executor,
+  checker: AccessChecker,
+  ids: readonly string[],
+): Promise<CountedThings> {
+  if (ids.length === 0) return { count: 0, named: [] };
+  const rows = await executor
+    .select({ id: subscriptions.id, ownerId: users.id, name: users.name })
+    .from(subscriptions)
+    .innerJoin(users, eq(users.id, subscriptions.ownerId))
+    .where(inIds(subscriptions.id, ids))
+    .orderBy(byBytes(users.sortKey), users.id, subscriptions.id)
+    .limit(LOOKED_AT);
+  return {
+    count: ids.length,
+    named: rows
+      .filter(({ ownerId }) => maySubscribe(checker.subject, "manage", { ownerId }))
+      .slice(0, DELETION_NAMES)
+      .map(({ id, name }) => ({ id, name })),
+  };
+}
+
 /** What a plan takes and what holds it, as the person asking may be told. */
 export async function accountOf(
-  services: Pick<Services, "db" | "logger">,
+  services: Pick<Services, "db" | "logger" | "clock" | "pipeline">,
   checker: AccessChecker,
   kind: ContentKind,
   plan: DeletionPlan,
@@ -399,11 +430,17 @@ export async function accountOf(
     },
     leftOff: plan.leftOff,
     dashboards: await countedItems(services, checker, "dashboard", plan.losing),
-    subscriptions: plan.subscriptions.length,
+    cards: plan.cards.length,
+    subscriptions: await countedSubscriptions(db, checker, plan.subscriptions),
     publicLinks: await countedLinks(db, checker, plan.openLinks),
-    drafts: plan.openDrafts.length,
+    drafts: await countedDrafts(db, checker.subject, plan.openDrafts),
     tokens: plan.tokens.length,
     versions: Number(versions?.count ?? 0),
+    results: await services.pipeline.cache.keptFor(
+      plan.questions,
+      services.clock.now().getTime(),
+      db,
+    ),
     heldBy: {
       questions: await countedItems(services, checker, "question", plan.heldBy.questions),
       publicLinks: await countedLinks(db, checker, plan.heldBy.links),

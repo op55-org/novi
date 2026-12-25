@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Collected, Kept } from "@novi/connectors";
 import type { ColumnDecoding } from "@novi/core";
+import type { Executor } from "../db/database.ts";
 import type { ClaimedWrite } from "./claims.ts";
 
 /**
@@ -172,6 +173,12 @@ export interface ResultStore {
   /** Removes every entry of a data source. */
   forget(datasourceId: string): Promise<void>;
   /**
+   * How many results it keeps for these questions and would serve: not
+   * expired at `now` (epoch milliseconds), or by the database's clock where
+   * they are kept in the application database, which is read with `executor`.
+   */
+  keptFor(questionIds: readonly string[], now: number, executor: Executor): Promise<number>;
+  /**
    * Drops from this server's memory what was kept for these questions, once
    * they were deleted for good. What the application database keeps goes
    * with the question itself, and no copy in memory is served without it.
@@ -287,6 +294,15 @@ export class MemoryResultStore implements ResultStore {
     for (const [key, held] of this.#entries) {
       if (held.entry.datasourceId === datasourceId) this.delete(key);
     }
+  }
+
+  async keptFor(questionIds: readonly string[], now: number): Promise<number> {
+    const asked = new Set(questionIds);
+    let kept = 0;
+    for (const { entry, questionId } of this.#entries.values()) {
+      if (questionId !== undefined && asked.has(questionId) && entry.expiresAt > now) kept++;
+    }
+    return kept;
   }
 
   forgetQuestions(ids: readonly string[]): void {

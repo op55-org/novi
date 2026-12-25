@@ -10,7 +10,7 @@
   shot=01-trash
   click=role=button[name="Delete Returns ${TRASH_RUN} for good"]
   expect=role=alertdialog[name="Delete “Returns ${TRASH_RUN}” for good?"]
-  expect=text=Its cards on 1 dashboard: Team board ${TRASH_RUN}
+  expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
   expect-focus=role=alertdialog >> role=button[name="Cancel"]
   wait=300
   shot=02-what-goes
@@ -21,12 +21,12 @@
   eval=(async () => { const read = await fetch("/api/v1/questions/${TRASH_QUESTION}"); if (!read.ok) throw new Error(`After Escape: ${read.status}`); })()
   # Someone restores it and puts it back while the dialog is open: what was confirmed is not what is there.
   press=Enter
-  expect=text=Its cards on 1 dashboard: Team board ${TRASH_RUN}
+  expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
   eval=(async () => { const id = "${TRASH_QUESTION}"; const send = async (action, revision) => { const answer = await fetch(`/api/v1/questions/${id}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", "X-Novi-Request": "1" }, body: JSON.stringify({ revision }) }); if (!answer.ok) throw new Error(`${action}: ${answer.status}`); return (await answer.json()).revision; }; const { revision } = await (await fetch(`/api/v1/questions/${id}`)).json(); await send("trash", await send("restore", revision)); })()
   expect-error=**/api/v1/questions/*/delete
   click=role=alertdialog >> role=button[name="Delete for good"]
   expect=text=changed since you looked, so nothing was deleted
-  expect=text=Its cards on 1 dashboard: Team board ${TRASH_RUN}
+  expect=text=1 card on 1 dashboard: Team board ${TRASH_RUN}
   wait=300
   shot=03-changed-since
   # Read again, it is confirmed again, and goes, by keyboard: which carries on from the page.

@@ -1231,15 +1231,18 @@ export class FakeBrowserNovi {
       },
       leftOff: 0,
       dashboards: none,
-      subscriptions: 0,
+      cards: 0,
+      subscriptions: none,
       publicLinks: none,
-      drafts: 0,
+      drafts: none,
       tokens: 0,
       versions: 1,
+      results: 0,
       heldBy: { questions: none, publicLinks: none },
       ...dependents,
     };
     // Each thing that goes at its revision, as the server seals it, not only which they are.
+    // What is kept of their results is not sealed: it comes and goes by itself.
     const sealed = JSON.stringify([
       who,
       id,
@@ -1247,7 +1250,7 @@ export class FakeBrowserNovi {
       folders.map((each) => [each, this.collections.get(each)?.revision]),
       things.map((each) => [each.id, each.revision]),
       changes,
-      account,
+      { ...account, results: 0 },
     ]);
     const seal = this.seals.get(sealed) ?? `seal-${this.seals.size + 1}`;
     this.seals.set(sealed, seal);
