@@ -1,8 +1,10 @@
 import { Check } from "lucide-react";
 import { Choice, type ChoiceProps } from "./Choice.tsx";
 
+export type CheckboxProps = ChoiceProps;
+
 /** A yes-or-no choice that takes effect when the form is saved. For an immediate setting, use `Switch`. */
-export function Checkbox(props: ChoiceProps) {
+export function Checkbox(props: CheckboxProps) {
   return (
     <Choice
       {...props}

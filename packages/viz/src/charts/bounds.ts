@@ -71,7 +71,7 @@ export function boundedDomain(
 }
 
 /** Whether a stretch along the value axis, from `low` to `high`, passes the ends. */
-function passes(low: number, high: number, [from, to]: readonly [number, number]): boolean {
+export function passes(low: number, high: number, [from, to]: readonly [number, number]): boolean {
   const slack = (to - from) * 1e-9;
   return low < from - slack || high > to + slack;
 }

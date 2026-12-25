@@ -3,6 +3,8 @@ import type { QueryClient } from "@tanstack/react-query";
 
 import { apiKey, apiQuery, useListParts } from "../../../api/index.ts";
 
+export { isForbidden } from "../../../api/index.ts";
+
 /**
  * Server state of the people and groups screens: the queries they read and
  * what to mark stale after a change. Memberships are read and changed in
