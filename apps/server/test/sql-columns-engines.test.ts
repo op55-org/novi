@@ -20,7 +20,7 @@ import {
 } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { questions } from "../src/db/schema.ts";
+import { questions, rateLimits } from "../src/db/schema.ts";
 import { type Activity, activityWorld, aliasTables } from "./support/activity.ts";
 import { answer, makeLink, refuseRepeatedLink } from "./support/public-links.ts";
 import { rawRequest, runEvents, runResult } from "./support/sample-world.ts";
@@ -429,6 +429,8 @@ async function reportFor(id: string, header = false) {
     // source's metadata generation, and the report is then read again.
     await server.services.jobs.runDue();
     const before = messages.length;
+    // The engines share one world, whose administrator sends more by hand than an hour allows.
+    await server.services.db.delete(rateLimits);
     await admin.ok(subscriptionRoutes.change, {
       params: { id: subscription.id },
       body: { action: "send", revision: 1 },
