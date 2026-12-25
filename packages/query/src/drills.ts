@@ -1,5 +1,6 @@
 import type {
   BaseType,
+  ClickedGrouping,
   ClickedValue,
   Expr,
   MetadataProvider,
@@ -25,11 +26,13 @@ import {
 import { rawRole } from "./columns.ts";
 import { hasErrors } from "./diagnostics.ts";
 import { humanize } from "./display.ts";
+import { builtinFunctions } from "./functions/index.ts";
+import type { FunctionRegistry } from "./functions/registry.ts";
 import { UNIT_WORDS } from "./functions/time.ts";
 import { outputNames, suggestName, uniqueName } from "./names.ts";
 import { narrowedFilters } from "./ranges.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
-import type { ResolvedQuery } from "./resolved.ts";
+import type { ResolvedExpr, ResolvedQuery } from "./resolved.ts";
 import { scopeOf } from "./scope.ts";
 import { filterText } from "./sentence.ts";
 import { numberLiteral } from "./types.ts";
@@ -41,6 +44,11 @@ import { numberLiteral } from "./types.ts";
  * behind a summary, a zoom into a time bucket or bin, a breakdown of a
  * summary by another column, and the rows a click on unsummarized rows
  * stands for where no one filter says them (a bin or a point a chart made).
+ *
+ * A click on a number opens the rows that number counts, and no others: the
+ * rows of the groups it is of (`ClickedValue`'s `of`), under the number's
+ * own condition. Where a click does not say which rows they are, no drill
+ * opens them.
  */
 
 export type DrillKind = "filter" | "underlying" | "zoom" | "breakout";
@@ -64,8 +72,13 @@ type Origin =
 interface Click {
   clicked: ClickedValue;
   column: QueryColumn;
+  /** The column's place among the last stage's outputs. */
+  output: number;
   origin: Origin;
 }
+
+/** The groups a clicked number counts (`ClickedValue`'s `of`), where the click says them. */
+type Counted = Extract<ClickedValue, { of?: unknown }> & { of: ClickedGrouping[][] };
 
 /** What drills need beyond resolving: where the clicked result came from. */
 export interface DrillOptions extends ResolveOptions {
@@ -123,11 +136,29 @@ function clicksOf(resolved: ResolvedQuery, clicked: readonly ClickedValue[]): Cl
     clicks.push({
       clicked: entry,
       column: output.column,
+      output: index,
       origin: trace(resolved, lastIndex, index),
     });
   }
   return clicks;
 }
+
+/** The groups a clicked number counts, where a click says them beside its other values. */
+function countedOf(clicks: readonly Click[]): Counted | undefined {
+  for (const { clicked } of clicks) {
+    if ("of" in clicked && clicked.of !== undefined) return clicked as Counted;
+  }
+  return undefined;
+}
+
+/** Whether a click names a value or a range of its column, and not only the groups its number counts. */
+const names = ({ clicked }: Click): boolean => "value" in clicked || "from" in clicked;
+
+/** Whether a click on unsummarized rows says them all: its number, where it is of several, is of every one it names. */
+const saysRows = (clicks: readonly Click[]): boolean => {
+  const counted = countedOf(clicks);
+  return counted === undefined || counted.whole === true;
+};
 
 /**
  * Whether a click on unsummarized rows stands for rows no one filter by a
@@ -163,10 +194,11 @@ export function drills(
   options?: DrillOptions,
 ): Drill[] {
   const resolved = resolve(query, metadata, options);
-  const clicks = clicksOf(resolved, clicked);
-  if (clicks.length === 0) return [];
+  const all = clicksOf(resolved, clicked);
+  if (all.length === 0) return [];
+  const clicks = all.filter(names);
 
-  const grouping = groupingStage(clicks);
+  const grouping = groupingStage(all);
   const timeZone = options?.timeZone ?? "UTC";
   const result: Drill[] = [];
   // Whether a drill's question resolves without errors, worked out once for each question.
@@ -192,12 +224,33 @@ export function drills(
     const dimensions = clicks.filter(
       (click) => click.origin.kind === "breakout" && click.origin.stage === grouping,
     );
-    const measures = clicks.filter(
-      (click) => click.origin.kind === "aggregation" && click.origin.stage === grouping,
+    const measures = all.filter(
+      (click) => !dimensions.includes(click) && (click.column.role === "measure" || !names(click)),
     );
+    // The groups clicked, as conditions on the rows they group. Where the
+    // click does not say which they are, nothing below could show them.
+    const filters = clickedGroups(query, resolved, grouping, dimensions, measures, timeZone);
+    if (filters === undefined) return result;
 
-    const underlying = underlyingRows(query, grouping, dimensions, measures, timeZone);
-    if (underlying && check(underlying))
+    const functions = options?.functions ?? builtinFunctions();
+    const counted = countedWhere(
+      measures.flatMap(({ output }) =>
+        summariesRead(query, resolved, resolved.stages.length - 1, output, grouping),
+      ),
+      functions,
+    );
+    const underlying: StructuredQuery = {
+      ...query,
+      stages: [
+        ...query.stages.slice(0, grouping),
+        groupRows(
+          query.stages[grouping] ?? {},
+          counted === undefined ? filters : [...filters, counted],
+          timeZone,
+        ),
+      ],
+    };
+    if (check(underlying))
       result.push({
         kind: "underlying",
         label: `See these ${sourceName(resolved)}`,
@@ -205,7 +258,7 @@ export function drills(
       });
 
     for (const click of dimensions) {
-      const zoom = zoomDrill(query, grouping, click, dimensions, timeZone, check);
+      const zoom = zoomDrill(query, grouping, click, filters, timeZone, check);
       if (zoom?.query && check(zoom.query)) result.push(zoom);
     }
 
@@ -214,7 +267,7 @@ export function drills(
         query,
         resolved,
         grouping,
-        dimensions,
+        filters,
         metadata,
         timeZone,
         check,
@@ -222,7 +275,7 @@ export function drills(
       if (choices.length > 0)
         result.push({ kind: "breakout", label: "Split by…", options: choices });
     }
-  } else if (standsForRows(query, clicks)) {
+  } else if (standsForRows(query, clicks) && saysRows(all)) {
     const rows = clickedRows(query, clicks, timeZone);
     if (rows && check(rows))
       result.push({ kind: "underlying", label: `See these ${sourceName(resolved)}`, query: rows });
@@ -359,6 +412,7 @@ function condition(
   const expr = subject ?? originExpr(query, click.origin);
   if (!expr) return undefined;
   const entry = click.clicked;
+  if (!("value" in entry || "from" in entry)) return undefined;
   if ("value" in entry) {
     if (entry.value === null) return call("is-null", [expr]);
     const value = valueConstant(entry.value, click.column.baseType);
@@ -415,10 +469,14 @@ function condition(
       : undefined;
   }
   // A closed range (a chart's last bin) holds its end too.
-  return call("and", [
-    call(">=", [inner, lit(entry.from)]),
-    call(entry.closed === true ? "<=" : "<", [inner, lit(entry.to)]),
-  ]);
+  const from = valueConstant(entry.from, type);
+  const to = valueConstant(entry.to, type);
+  return from && to
+    ? call("and", [
+        call(">=", [inner, from]),
+        call(entry.closed === true ? "<=" : "<", [inner, to]),
+      ])
+    : undefined;
 }
 
 /**
@@ -530,36 +588,237 @@ function filterDrills(
   });
 }
 
+/** The most groups, or stretches of time, a drill names one by one: past it a question is not one to read. */
+const MOST_NAMED = 100;
+
 /**
- * The rows behind a summary: its stage without groupings and aggregations,
- * filtered to the click. Undefined when a clicked value cannot be compared.
+ * The conditions that say which rows of a grouping stage a click stands
+ * for; undefined where it does not say.
+ *
+ * | Click | Rows |
+ * | --- | --- |
+ * | Of no number (a period brushed, a row a chart filled in) | Those holding the values it names |
+ * | Of a number of one group | That group's: every grouping of the stage is named |
+ * | Of a number of every group its other values name (`whole`) | Those holding these values, where the question shows every group its stage makes |
+ * | Of any other number of several groups | Those of each group (`of`), named one by one |
+ *
+ * A question that keeps some of its groups (a limit, a later filter) has
+ * others under the same values, which the number does not count: only the
+ * groups themselves say its rows then.
  */
-function underlyingRows(
+function clickedGroups(
   query: StructuredQuery,
+  resolved: ResolvedQuery,
   grouping: number,
   dimensions: readonly Click[],
   measures: readonly Click[],
   timeZone: string,
-): StructuredQuery | undefined {
-  const stage = query.stages[grouping] ?? {};
-  const filters = conditions(query, dimensions, timeZone);
-  if (!filters) return undefined;
-  // A summary of the rows where something holds shows those rows.
-  for (const click of measures) {
-    const expr = originExpr(query, click.origin);
-    if (expr?.type !== "call") continue;
-    const when =
-      expr.fn === "count-if" || expr.fn === "share"
-        ? expr.args[0]
-        : expr.fn === "sum-if"
-          ? expr.args[1]
-          : undefined;
-    if (when) filters.push(when);
-  }
-  return {
-    ...query,
-    stages: [...query.stages.slice(0, grouping), groupRows(stage, filters, timeZone)],
+): Expr[] | undefined {
+  const named = conditions(query, dimensions, timeZone);
+  if (named === undefined || measures.length === 0) return named;
+  const breakouts = query.stages[grouping]?.breakouts ?? [];
+  /** A group's click on each grouping of the stage, in their order; undefined where it lacks one. */
+  const inOrder = (clicks: readonly Click[]): Click[] | undefined => {
+    const own = breakouts.map((_, index) =>
+      clicks.find(
+        ({ origin }) =>
+          origin.kind === "breakout" && origin.stage === grouping && origin.index === index,
+      ),
+    );
+    return own.every((click) => click !== undefined && isOneGroup(click, timeZone))
+      ? (own as Click[])
+      : undefined;
   };
+  const counted = countedOf(measures);
+  if (counted === undefined) return inOrder(dimensions) === undefined ? undefined : named;
+  if (counted.whole === true && showsEveryGroup(query, grouping)) return named;
+  const groups = counted.of.map((group) => inOrder(clicksOf(resolved, group)));
+  if (groups.length === 0 || !groups.every((group) => group !== undefined)) return undefined;
+  return amongGroups(query, groups as Click[][], timeZone);
+}
+
+/** Whether a question shows every group a stage of it makes: nothing there or later keeps only some. */
+const showsEveryGroup = (query: StructuredQuery, grouping: number): boolean =>
+  query.stages[grouping]?.limit === undefined &&
+  query.stages
+    .slice(grouping + 1)
+    .every(
+      (stage) =>
+        stage.limit === undefined &&
+        (stage.filters ?? []).length === 0 &&
+        (stage.joins ?? []).length === 0,
+    );
+
+/** Whether a click on a grouping names one of its groups: a value, or the range of one bucket or bin. */
+function isOneGroup({ clicked, column }: Click, timeZone: string): boolean {
+  if (!("from" in clicked)) return "value" in clicked;
+  return column.unit === undefined
+    ? column.binning !== undefined
+    : !ofSeveral(clicked, column.unit, timeZone);
+}
+
+/**
+ * The conditions rows of any of some groups meet, each group a click on
+ * every grouping of the stage: a grouping they all share once, then what
+ * sets them apart, a grouping's values as a list and periods that follow
+ * each other as one. Undefined where there are too many to name.
+ */
+function amongGroups(
+  query: StructuredQuery,
+  groups: readonly (readonly Click[])[],
+  timeZone: string,
+): Expr[] | undefined {
+  const [first = []] = groups;
+  const keyOf = (click: Click | undefined) => JSON.stringify(click?.clicked);
+  const apart = first.flatMap((click, index) =>
+    groups.some((group) => keyOf(group[index]) !== keyOf(click)) ? [index] : [],
+  );
+  const shared = conditions(
+    query,
+    first.filter((_, index) => !apart.includes(index)),
+    timeZone,
+  );
+  if (shared === undefined || apart.length === 0) return shared;
+  const own = [
+    ...new Map(
+      groups.map((group) => {
+        const clicks = apart.flatMap((index) => group[index] ?? []);
+        return [clicks.map(keyOf).join(), clicks] as const;
+      }),
+    ).values(),
+  ];
+  const [only] = apart;
+  const each =
+    apart.length === 1 && only !== undefined
+      ? oneOfGrouping(
+          query,
+          own.flatMap((clicks) => clicks),
+          timeZone,
+        )
+      : own.length > MOST_NAMED
+        ? undefined
+        : own.map((clicks) => {
+            const held = conditions(query, clicks, timeZone);
+            return held && call("and", held);
+          });
+  if (each === undefined || !each.every((expr) => expr !== undefined)) return undefined;
+  const alternatives = each as Expr[];
+  const [alone] = alternatives;
+  return [
+    ...shared,
+    alternatives.length === 1 && alone !== undefined ? alone : call("or", alternatives),
+  ];
+}
+
+/** Conditions of which a row of any of several groups of one grouping meets one. */
+function oneOfGrouping(
+  query: StructuredQuery,
+  clicks: readonly Click[],
+  timeZone: string,
+): (Expr | undefined)[] | undefined {
+  const valued = clicks.filter(({ clicked }) => "value" in clicked && clicked.value !== null);
+  const [any] = valued;
+  const subject = any && originExpr(query, any.origin);
+  const constants = valued.map(({ clicked, column }) =>
+    "value" in clicked ? valueConstant(clicked.value, column.baseType) : undefined,
+  );
+  if (!constants.every((constant) => constant !== undefined)) return undefined;
+  const others = joinedPeriods(clicks.filter((click) => !valued.includes(click)));
+  if (constants.length > MOST_NAMED || others.length > MOST_NAMED) return undefined;
+  return [
+    ...(subject === undefined
+      ? []
+      : [
+          constants.length === 1
+            ? call("=", [subject, ...(constants as Expr[])])
+            : call("in", [subject, ...(constants as Expr[])]),
+        ]),
+    ...others.map((click) => condition(query, click, timeZone)),
+  ];
+}
+
+/** Clicks on periods of a time in their order, each run of them that follow each other as one range. */
+function joinedPeriods(clicks: readonly Click[]): Click[] {
+  const joined: Click[] = [];
+  const startOf = ({ clicked }: Click) =>
+    "from" in clicked && typeof clicked.from === "number" ? clicked.from : Number.NaN;
+  for (const click of clicks.toSorted((a, b) => startOf(a) - startOf(b) || 0)) {
+    const last = joined.at(-1);
+    if (
+      last !== undefined &&
+      isTemporal(click.column.baseType) &&
+      "from" in last.clicked &&
+      "from" in click.clicked &&
+      last.clicked.to === click.clicked.from
+    ) {
+      joined[joined.length - 1] = {
+        ...last,
+        clicked: { ...last.clicked, to: click.clicked.to },
+      };
+    } else joined.push(click);
+  }
+  return joined;
+}
+
+/**
+ * The summaries of the stage `grouping` an output of a stage reads, as the
+ * question writes them: the output's own, or those a later stage's column
+ * is worked out from.
+ */
+function summariesRead(
+  query: StructuredQuery,
+  resolved: ResolvedQuery,
+  stageIndex: number,
+  outputIndex: number,
+  grouping: number,
+): Expr[] {
+  const stage = resolved.stages[stageIndex];
+  const output = stage?.outputs[outputIndex];
+  if (!stage || !output) return [];
+  if (stage.grouped) {
+    const own = query.stages[stageIndex]?.aggregations?.[outputIndex - stage.breakouts.length];
+    return stageIndex === grouping && own ? [own.expr] : [];
+  }
+  const found: Expr[] = [];
+  const visit = (expr: ResolvedExpr) => {
+    if (expr.kind === "custom") visit(expr.definition);
+    else if (expr.kind === "call") expr.args.forEach(visit);
+    else if (
+      expr.kind === "column" &&
+      expr.column.from.kind === "source" &&
+      expr.column.read.type === "position"
+    )
+      found.push(
+        ...summariesRead(query, resolved, stageIndex - 1, expr.column.read.index, grouping),
+      );
+  };
+  visit(output.expr);
+  return found;
+}
+
+/**
+ * The condition a row meets to be counted by any of some summaries: a
+ * summary's own ("sum where"), or any of several ("paid less refunded").
+ * Undefined where one of them counts every row of its group.
+ */
+function countedWhere(summaries: readonly Expr[], functions: FunctionRegistry): Expr | undefined {
+  const found = new Map<string, Expr>();
+  let everyRow = false;
+  const visit = (expr: Expr) => {
+    if (expr.type !== "call") return;
+    const known = functions.get(expr.fn);
+    if (known?.kind !== "aggregate") {
+      expr.args.forEach(visit);
+      return;
+    }
+    const when = expr.args[known.params.findIndex(({ name }) => name === "condition")];
+    if (when === undefined) everyRow = true;
+    else found.set(JSON.stringify(when), when);
+  };
+  summaries.forEach(visit);
+  const [only, ...more] = found.values();
+  if (everyRow || only === undefined) return undefined;
+  return more.length === 0 ? only : call("or", [only, ...more]);
 }
 
 /**
@@ -636,7 +895,7 @@ function zoomDrill(
   query: StructuredQuery,
   grouping: number,
   click: Click,
-  dimensions: readonly Click[],
+  filters: readonly Expr[],
   timeZone: string,
   resolves: (query: StructuredQuery) => boolean,
 ): Drill | undefined {
@@ -666,9 +925,7 @@ function zoomDrill(
     };
     label = "See this bin in smaller bins";
   } else return undefined;
-  // Narrowed to every grouping the click names, so the finer groups split the clicked one alone.
-  const filters = conditions(query, dimensions, timeZone);
-  if (!filters) return undefined;
+  // Narrowed to the groups clicked, so the finer groups split them alone.
   const replaced: NamedExpr = { ...named, expr: finer };
   if (replaced.displayName !== undefined) delete replaced.displayName;
   const next = breakouts.map((part, index) => (index === position ? replaced : part));
@@ -684,7 +941,7 @@ function breakoutChoices(
   query: StructuredQuery,
   resolved: ResolvedQuery,
   grouping: number,
-  dimensions: readonly Click[],
+  filters: readonly Expr[],
   metadata: MetadataProvider,
   timeZone: string,
   resolves: (query: StructuredQuery) => boolean,
@@ -695,8 +952,6 @@ function breakoutChoices(
       JSON.stringify(named.expr.kind === "column" ? named.expr.expr : null),
     ),
   );
-  const filters = conditions(query, dimensions, timeZone);
-  if (!filters) return [];
   const choices: { label: string; query: StructuredQuery }[] = [];
   for (const group of scopeOf(resolved, grouping, "breakouts", metadata)) {
     for (const column of group.columns) {
