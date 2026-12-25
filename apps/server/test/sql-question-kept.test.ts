@@ -273,6 +273,16 @@ describe("a published answer", () => {
     expect(await visit()).toEqual([{ total: 300 }]);
   });
 
+  it("follows a fraction that came after the last run, in a row past the first", async () => {
+    shop.exec("CREATE TABLE lengths (metres); INSERT INTO lengths VALUES (1)");
+    const source = await save(world.native("SELECT metres + 0 AS amount FROM lengths"));
+    await run(source);
+    const report = await sum(source);
+    shop.exec("INSERT INTO lengths VALUES (0.5)");
+    const visit = await visitor(report);
+    expect(await visit()).toEqual([{ total: 1.5 }]);
+  });
+
   it("keeps a fraction seen before where a cut answer holds whole numbers alone", async () => {
     const { limits } = world.server.services.pipeline;
     const { maxRows } = limits;
@@ -524,6 +534,81 @@ describe("a chart", () => {
     expect(await draftOver(id, query)).toEqual([kept, "units"]);
   });
 
+  it("keeps a column that only an answer with a filter's value has, on its question and on a card", async () => {
+    const { admin } = world.clients;
+    const query = world.native("SELECT 20 AS amount [[, {{other}} AS amount]]", [
+      { name: "other", kind: "value", type: "number" },
+    ]);
+    const id = await save(query);
+    expect((await run(id)).columns.map((column) => column.name)).toEqual(["amount"]);
+    const filtered = () =>
+      runResult(admin, runRoutes.question, {
+        params: { id },
+        body: { parameters: { other: 300 }, fresh: true },
+      });
+    const board = await admin.ok(dashboardRoutes.create, {
+      body: { name: "Filtered", collectionId: world.ids.shared },
+    });
+    const card = newId();
+    const place = async (visualization: Chart) =>
+      admin.ok(dashboardRoutes.save, {
+        params: { id: board.id },
+        body: {
+          revision: (await admin.ok(dashboardRoutes.get, { params: { id: board.id } })).revision,
+          name: "Filtered",
+          description: null,
+          parameters: [{ id: "other", name: "Other", slug: "other", type: "number" }],
+          tabs: [],
+          cards: [
+            {
+              id: card,
+              kind: "question",
+              questionId: id,
+              tabId: null,
+              x: 0,
+              y: 0,
+              w: 12,
+              h: 5,
+              wiring: [{ parameterId: "other", target: { type: "tag", name: "other" } }],
+              overrides: { visualization },
+            },
+          ],
+        },
+      });
+    await place(number("amount"));
+    const events = await runEvents(admin, runRoutes.dashboard, {
+      params: { id: board.id },
+      body: { cardIds: [card], parameters: { other: 300 }, fresh: true },
+    });
+    const shown = events.find((event) => event.type === "result")?.result;
+    const choice = shown?.columns[1]?.name;
+    expect(choice).toBe((await filtered()).columns[1]?.name);
+    // An answer that is of no question names it otherwise.
+    const drafted = (
+      await runResult(admin, runRoutes.adHoc, { body: { query, parameters: { other: 300 } } })
+    ).columns[1]?.name;
+    expect(drafted).not.toBe(choice);
+    for (const chosen of [choice, drafted]) {
+      const saved = await place(number(chosen));
+      expect(saved.cards[0]).toMatchObject({ overrides: { visualization: number(choice) } });
+      await edit(id, query, { type: "table", settings: {} });
+      await edit(id, query, number(chosen));
+      expect((await get(id)).visualization.settings).toEqual({ value: choice });
+      expect(await drawn(id, await filtered())).toBe(300);
+      // The answer without the value is the question's own, and has no such column.
+      expect((await get(id)).resultColumns.map((column) => column.name)).toEqual(["amount"]);
+      expect(await drawn(id)).toMatch(/amount.*no longer/);
+      expect(await drawn(id, await filtered())).toBe(300);
+    }
+    // Of other SQL it proves nothing.
+    const other = world.native("SELECT 21 AS amount [[, {{other}} AS amount]]", [
+      { name: "other", kind: "value", type: "number" },
+    ]);
+    await edit(id, other, { type: "table", settings: {} });
+    await run(id);
+    expect(await refused(id, other, number(choice))).toBe(outOfDate);
+  });
+
   it("is kept with a question of a dashboard's own, on the draft and once saved", async () => {
     const { admin } = world.clients;
     const board = await admin.ok(dashboardRoutes.create, {
@@ -766,6 +851,20 @@ describe("a name that was lost", () => {
       error: { message: expect.stringMatching(/amount.*reserved for a missing column/) },
     });
     for (const total of totals) expect(await outcome(total)).toMatch(/amount.*missing/);
+  });
+
+  it("stays lost where the SQL that lost it was edited again and waits for a run", async () => {
+    const source = await save(world.native("SELECT 1 AS rid, 300 AS amount"));
+    await run(source);
+    const middle = await save(on(source));
+    const total = await sum(middle);
+    await edit(source, world.native("SELECT 1 AS rid"));
+    await run(source);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
+    await edit(source, world.native("SELECT 2 AS rid"));
+    await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
+    await run(middle);
+    expect(await outcome(total)).toMatch(/amount.*missing/);
   });
 
   it("is not lost while the SQL under it only waits for a run", async () => {
