@@ -542,6 +542,17 @@ export function sqlTableName(
   return [...path, table.name].map((name) => sqlName(name, syntax)).join(".");
 }
 
+/** Which value a placeholder says it stands for; undefined for one that stands for the next. */
+function numberOf(placeholder: string, syntax: NativeSyntax): number | undefined {
+  const { numbered } = syntax.placeholders;
+  const digits = placeholder.startsWith(":")
+    ? numbered !== undefined && placeholder.startsWith(numbered)
+      ? /^\d+$/.exec(placeholder.slice(numbered.length))?.[0]
+      : undefined
+    : /\d+/.exec(placeholder)?.[0];
+  return digits === undefined ? undefined : Number(digits);
+}
+
 /** A value bound to a compiled statement's placeholder. */
 type BoundValue = string | number | boolean | null;
 
@@ -551,9 +562,10 @@ type BoundValue = string | number | boolean | null;
  * becomes a value tag (`{{value1}}`, …) whose default is the value it was
  * bound to, typed by that value, so the values stay bound and nothing is
  * written into the text. A placeholder bound to nothing is written `NULL`.
- * One that holds a number is the value of that number, however the engine
- * writes it (`$2`, `?2`, `{p2:Int64}`, `:p2`), so the same placeholder
- * written twice is one tag; others stand for the values in order.
+ * One that says its number (`$2`, `?2`, `{p2:Int64}`, and `:p2` where the
+ * engine declares that form, `placeholders.numbered`) is that value, so the
+ * same placeholder written twice is one tag; others stand for the values in
+ * order.
  */
 export function templateFromStatement(
   statement: { text: string; params: readonly BoundValue[] },
@@ -570,9 +582,8 @@ export function templateFromStatement(
     else if (token.kind === "close") text += "]]";
     else if (token.kind === "tag") text += statement.text.slice(token.start, token.end);
     else {
-      const numbered = /(\d+)/.exec(token.text);
       sequence += 1;
-      const index = numbered ? Number(numbered[1]) : sequence;
+      const index = numberOf(token.text, syntax) ?? sequence;
       const value = statement.params[index - 1];
       if (value === undefined || value === null) {
         text += "NULL";

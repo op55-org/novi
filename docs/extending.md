@@ -1249,11 +1249,12 @@ covers. What most often needs care:
   in it), escape strings (`E'…'`), raw strings (`r'…'`, where nothing
   escapes: `rawStrings`), quoted names (`"`, `` ` ``, `[ ]`, and
   whether a backslash escapes in them), whether its schemas are kept in
-  catalogs, so a table's name has three parts (`catalogs`), dollar quoting, its own
-  placeholders (and whether a `:` after a value reads a part of it:
-  `placeholders.paths`), comments (`--` and whether it needs a space after it, `#`,
-  nested `/* */`, and comments the server runs, `/*! … */`), and what its
-  text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
+  catalogs, so a table's name has three parts (`catalogs`), dollar
+  quoting, its own placeholders (whether a `:` after a value reads a part
+  of it, `placeholders.paths`, and which `:name` numbers a value in Novi's
+  own statements, `placeholders.numbered`), comments (`--` and whether it
+  needs a space after it, `#`, nested `/* */`, and comments the server
+  runs, `/*! … */`), and what its text may hold beside (`optionalClauses`, `tagKinds`, `regexes`). It is
   plain data, one declaration for each language, read by everything that
   reads the language's text: the template reader of `@novi/query`, which
   finds tags outside strings, names, and comments; the driver's statement

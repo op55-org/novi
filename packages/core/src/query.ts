@@ -427,6 +427,17 @@ export const nativeSyntaxSchema = z.strictObject({
     /** `:name`, `@name`, `$name` */
     named: z.array(z.enum([":", "@", "$"])).max(3),
     /**
+     * What Novi's own statements number their values with, where it is a
+     * `:name`: `:p`, for `:p1` and `:p2`. Any other `:name`, and every one
+     * where this is absent, is a variable's name whatever digits it holds
+     * (`:year2024`).
+     */
+    numbered: z
+      .string()
+      .regex(/^:[A-Za-z_]+$/)
+      .max(16)
+      .optional(),
+    /**
      * A `:` straight after a value or a quoted name reads a part of it
      * (`parse_json(text):owner`, `"doc":owner`), so it begins no
      * placeholder there. Absent where such a `:name` is a placeholder too.

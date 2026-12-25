@@ -306,16 +306,29 @@ describe("templateFromStatement", () => {
     expect(
       templateFromStatement({ text: "select {p1:Int64} + {p1:Int64}", params: [5] }, braces).text,
     ).toBe("select {{value1}} + {{value1}}");
-    const colons: NativeSyntax = {
+    const numbered: NativeSyntax = {
       ...plain,
-      placeholders: { question: false, dollarNumber: false, named: [":"] },
+      placeholders: { question: false, dollarNumber: false, named: [":"], numbered: ":p" },
     };
     expect(
-      templateFromStatement({ text: "select :p2, :p1, :p2", params: ["a", "b"] }, colons),
+      templateFromStatement({ text: "select :p2, :p1, :p2", params: ["a", "b"] }, numbered),
     ).toMatchObject({
       text: "select {{value1}}, {{value2}}, {{value1}}",
       tags: [{ default: "b" }, { default: "a" }],
     });
+  });
+
+  it("takes the digits of a `:name` for a number only in the form the engine declares", () => {
+    const named = { question: false, dollarNumber: false, named: [":" as const] };
+    const read = (text: string, numbered?: string) =>
+      templateFromStatement(
+        { text, params: ["a", "b"] },
+        { ...plain, placeholders: { ...named, ...(numbered === undefined ? {} : { numbered }) } },
+      ).tags.map((tag) => ("default" in tag ? tag.default : undefined));
+    // A variable, which stands for the next value.
+    expect(read("select :year2024, :p1")).toEqual(["a", "b"]);
+    expect(read("select :year2, :part1, :p2x", ":p")).toEqual(["a", "b"]);
+    expect(read("select :p2, :p1", ":p")).toEqual(["b", "a"]);
   });
 });
 

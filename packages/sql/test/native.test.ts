@@ -1,6 +1,6 @@
 import type { NativeQuery, ParameterValues, TemplateTag } from "@novi/core";
 import { isNoviError, nativeQuerySchema } from "@novi/core";
-import { lex, templateTags } from "@novi/query";
+import { lex, templateFromStatement, templateTags } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import {
   mysql,
@@ -99,6 +99,12 @@ describe("lexer", () => {
       expect(placeholders(text), text).toEqual(id === "sqlite" && sqlite ? [":name"] : []);
     }
     expect(syntax.placeholders.paths === true).toBe(id === "databricks");
+  });
+
+  it("reads a variable that ends in digits as a variable, not as the number of a value", () => {
+    expect(
+      templateFromStatement({ text: "SELECT :year2024", params: [7] }, sqlite.syntax),
+    ).toMatchObject({ text: "SELECT {{value1}}", tags: [{ type: "number", default: 7 }] });
   });
 
   it("reports malformed tags and clauses", () => {

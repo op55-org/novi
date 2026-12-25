@@ -227,7 +227,13 @@
           "hashComments": false,
           "nestedBlockComments": true,
           "executableComments": false,
-          "placeholders": { "question": true, "dollarNumber": false, "named": [":"], "paths": true }
+          "placeholders": {
+            "question": true,
+            "dollarNumber": false,
+            "named": [":"],
+            "numbered": ":p",
+            "paths": true
+          }
         }
       }
     ],
