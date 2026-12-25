@@ -130,6 +130,75 @@ describe("Browse data", () => {
     expect(link.getAttribute("href")).toBe(`/admin/datasources/${DATASOURCE}`);
   });
 
+  /** Two sources, the second of which still has the tables of an earlier sync. */
+  const synced = (sync: Partial<SyncState>, manages = false) => {
+    const api = twoSources();
+    api.others = [
+      {
+        source: { ...warehouse, sync: { ...warehouse.sync, ...sync } },
+        tables: [events, archived],
+      },
+    ];
+    if (manages) {
+      api.person = { ...ANA, isAdmin: true, can: { ...ANA.can, manageDataSources: true } };
+    }
+    openQuestion(api, "/browse");
+    return api;
+  };
+  const YESTERDAY = "2026-12-04T10:00:00.000Z";
+
+  it.each([
+    ["failed", "Its last sync failed, so new tables may be missing."],
+    ["unfinished", "Novi has not read all of this data source's tables."],
+    ["incomplete", "Novi has not read all of this data source's tables."],
+  ] as const)("keeps the tables of a source whose sync is %s, and says so", async (status, words) => {
+    synced({ status, lastSyncedAt: YESTERDAY });
+    await screen.findByRole("link", { name: "Events" });
+    const of = within(screen.getByRole("region", { name: "Warehouse" }));
+    expect(of.getByText(words, { exact: false }).textContent).toBe(words);
+    expect(under("Warehouse")).toEqual(["Events", "Orders"]);
+    // The source that was read says nothing.
+    expect(within(screen.getByRole("region", { name: "Sample data" })).queryByText(words)).toBeNull();
+  });
+
+  it("leads someone who manages data sources from the tables that are left to the repair", async () => {
+    synced({ status: "failed", lastSyncedAt: YESTERDAY }, true);
+    const link = await screen.findByRole("link", { name: "See why, and sync it again" });
+    expect(link.getAttribute("href")).toBe(`/admin/datasources/${WAREHOUSE}`);
+    expect(screen.getByRole("link", { name: "Events" })).toBeDefined();
+  });
+
+  it("says a list is incomplete when a search of it finds nothing", async () => {
+    const user = userEvent.setup();
+    synced({ status: "failed", lastSyncedAt: YESTERDAY });
+    await screen.findByRole("link", { name: "Events" });
+    const field = screen.getByRole("searchbox", { name: "Search tables" });
+    await user.type(field, "zebra");
+    expect(
+      await screen.findByText(
+        "No table matches “zebra”. The list is incomplete: Novi has not read all of Warehouse.",
+      ),
+    ).toBeDefined();
+  });
+
+  it("says so too where nothing was ever read, and not while a source is only read again", async () => {
+    const user = userEvent.setup();
+    const never = empty({ status: "running", lastSyncedAt: null });
+    const first = openQuestion(never, "/browse");
+    await screen.findByText("Reading its tables…");
+    await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "zebra");
+    await screen.findByText(
+      "No table matches “zebra”. The list is incomplete: Novi has not read all of Sample data.",
+    );
+    first.unmount();
+
+    synced({ status: "running", lastSyncedAt: YESTERDAY });
+    await screen.findByRole("link", { name: "Events" });
+    expect(screen.queryByText("Reading its tables…")).toBeNull();
+    await user.type(screen.getByRole("searchbox", { name: "Search tables" }), "zebra");
+    expect(await screen.findByText("No table matches “zebra”.")).toBeDefined();
+  });
+
   it("says a source holds nothing to ask about only once its tables were read", async () => {
     openQuestion(empty({ status: "ok" }), "/browse");
     expect(await screen.findByText("No tables you can ask about here.")).toBeDefined();
