@@ -20,7 +20,7 @@ import { builtinVisualizations, createVisualizationRegistry, drawVisualization }
 import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { StoredColumns } from "../src/db/result-columns.ts";
-import { questions } from "../src/db/schema.ts";
+import { drafts, questions } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
 import { digestOf } from "../src/pipeline/readings.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
@@ -570,6 +570,62 @@ describe("a chart", () => {
     // The names the chart does not hold are free for the copy, as for any new question.
     const free = await saveAsNew(id, { visualization: number("units") });
     expect(await drawn(free)).toBe(4);
+  });
+
+  it("stays without a lost column in a copy saved from a draft, which is saved once", async () => {
+    const { db } = world.server.services;
+    const now = world.server.clock.now().getTime();
+    const query = world.native("SELECT 20 AS amount, 4 AS units");
+    const id = await lostAmount(query);
+    const lost = await drawn(id);
+    const waiting = async () => {
+      const draftId = newId();
+      await db.insert(drafts).values({
+        id: draftId,
+        userId: (await world.clients.admin.me()).user.id,
+        kind: "question",
+        document: { version: 1 },
+        tool: "draft_question",
+        createdAt: new Date(now),
+        expiresAt: new Date(now + 24 * 60 * 60_000),
+      });
+      return draftId;
+    };
+    const savedAs = async (draftId: string) =>
+      (await db.select().from(drafts).where(eq(drafts.id, draftId)))[0]?.publishedId;
+    const { body } = await asNew(id);
+    const draftId = await waiting();
+    const copy = await world.clients.admin.ok(questionRoutes.create, {
+      body: { ...body, draftId },
+    });
+    expect(await drawn(copy.id)).toBe(lost);
+    expect(await savedAs(draftId)).toBe(copy.id);
+    // Saved already comes before whatever is wrong with the chart sent now.
+    const [, choice] = await draftOver(id, pair());
+    const stale = { ...body, visualization: number(choice) };
+    for (const again of [body, stale]) {
+      const { error } = (
+        await world.clients.admin.call(questionRoutes.create, { body: { ...again, draftId } })
+      ).body as { error: { code: string; details?: unknown } };
+      expect(error).toMatchObject({
+        code: "conflict",
+        details: { draftSaved: true, savedAs: { kind: "question", id: copy.id } },
+      });
+    }
+    // A chart refused leaves its draft as it was, and the next save finishes it.
+    const open = await waiting();
+    const refusal = await world.clients.admin.fails(
+      questionRoutes.create,
+      { body: { ...stale, draftId: open } },
+      "invalid-request",
+    );
+    expect(refusal.message).toBe(outOfDate);
+    expect(await savedAs(open)).toBeNull();
+    const next = await world.clients.admin.ok(questionRoutes.create, {
+      body: { ...body, draftId: open },
+    });
+    expect(await drawn(next.id)).toBe(lost);
+    expect(await savedAs(open)).toBe(next.id);
   });
 
   it("stays without a lost column in a copy of a question that changed since it was read", async () => {
