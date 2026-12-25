@@ -16,7 +16,8 @@ import type {
   TimeUnit,
   WeekStart,
 } from "@novi/core";
-import { nameSchema } from "@novi/core";
+import { AUTOMATIC_UNIT, nameSchema } from "@novi/core";
+import type { z } from "zod";
 import { fittingRange, fittingUnit, isCertain, knownTimes, profileOf } from "./automatic.ts";
 import {
   describeAggregation,
@@ -33,7 +34,7 @@ import {
   formatPath,
   type PathSegment,
 } from "./diagnostics.ts";
-import { columnLabel, foreignKeyLabel } from "./display.ts";
+import { columnLabel, foreignKeyLabel, humanize, optionText } from "./display.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import {
   arity,
@@ -1039,13 +1040,7 @@ class Resolver {
     }
     const parsed = fn.options.safeParse(given ?? {});
     if (parsed.success) return parsed.data;
-    const issue = parsed.error.issues[0];
-    const where = issue && issue.path.length > 0 ? ` (${issue.path.join(".")})` : "";
-    this.report(
-      [...path, "options"],
-      "invalid-option",
-      `${fn.displayName} has an invalid option${where}: ${issue?.message ?? "check its options"}.`,
-    );
+    this.report([...path, "options"], "invalid-option", optionProblem(fn, given ?? {}, parsed.error));
     return given ?? {};
   }
 
@@ -1144,7 +1139,7 @@ class Resolver {
       this.diagnostics.push({
         path: formatPath(path),
         code: "bins-may-not-fit",
-        message: `There may be more than ${count} bins: Novi has seen only some of this column's values, so it does not know its range. Filter it to a range for bins that fit.`,
+        message: `There may be many more than ${count} bins: Novi has seen only some of this column's values. Filter it to a range for about ${count}.`,
         severity: "warning",
       });
     }
@@ -1194,6 +1189,26 @@ export function expandCall(
   functions: FunctionRegistry,
 ): ResolvedExpr | undefined {
   return call.fn.expand?.(call, expansionBuilder(functions, call.path));
+}
+
+/** What to choose instead of an option a function does not take, in words for the person. */
+function optionProblem(
+  fn: FunctionDef,
+  given: Record<string, Json>,
+  { issues: [issue] }: Pick<z.ZodError, "issues">,
+): string {
+  const key = String(issue?.path[0] ?? "");
+  const value = given[key];
+  const name = humanize(key).toLowerCase();
+  if (fn.name === "time-bucket" && value === AUTOMATIC_UNIT)
+    return "Automatic is for grouping by a time. Choose a unit here, such as Day or Month.";
+  if (issue?.code === "invalid_value")
+    return `Choose the ${name} of ${fn.displayName}: ${issue.values.join(", ")}.`;
+  // A rule over several options says what it wants itself.
+  if (issue?.code === "custom") return issue.message;
+  if (key === "" || issue?.code === "unrecognized_keys")
+    return `${fn.displayName} does not take these options. Choose it again.`;
+  return `The ${name} of ${fn.displayName} cannot be ${optionText(value) || "missing"}. Choose another.`;
 }
 
 /** A readable bin width (1, 2, 2.5, or 5 times a power of ten) giving about `count` bins. */

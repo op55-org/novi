@@ -226,7 +226,7 @@ describe("a saved question that leaves its unit to Novi", () => {
 });
 
 describe("a saved question in a number of bins", () => {
-  const WIDTH = { label: "Total: 10 bins", unit: undefined, width: 100 };
+  const WIDTH = { label: "Total: about 10 bins", unit: undefined, width: 100 };
   const NONE = { ...WIDTH, width: undefined };
 
   it("says their width to whoever may know the column's range, and to no one else", async () => {

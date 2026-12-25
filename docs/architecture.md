@@ -597,9 +597,10 @@ widths from it, are refused: their edges could pass a double's range.
 
 **Automatic units and bins.** A grouping by time may leave its unit to
 Novi (`"unit": "auto"`), and bins may be given as a number of them
-(`"count": 10`). What a run takes is decided from the question and what is
-already known of the column (`automatic.ts` in `@novi/query`): no
-statement is run to find out.
+(`"count": 10`), which is about how many there are: their width is a round
+number, and the largest value may start one more. What a run takes is
+decided from the question and what is already known of the column
+(`automatic.ts` in `@novi/query`): no statement is run to find out.
 
 | The column | A time's unit | The range the bins divide |
 | --- | --- | --- |
@@ -634,7 +635,7 @@ statement is run to find out.
   default, and bins need a range or a width.
 - **What is stored of a question says what it asks**, and nothing chosen:
   its columns are kept as "Created at: Automatic", with no unit, and
-  "Total: 10 bins", with no width (`unchosenColumns`). What is chosen
+  "Total: about 10 bins", with no width (`unchosenColumns`). What is chosen
   follows what a reader may know of the data, so every place that gives a
   saved question's columns (the question, a version of it, a dashboard's
   card, an agent's tools) works them out for its reader as that reader's
@@ -1323,8 +1324,8 @@ every edit on generated queries broken in each of these ways.
 
 **Errors and warnings.** A diagnostic is an error (the query cannot run)
 or a warning (it runs, and the answer may surprise). `bins-may-not-fit`,
-at a grouping, says that a number of bins may come out as more, since only
-a sample of the column is known
+at a grouping, says that a number of bins may come out as many more, since
+only a sample of the column is known
 ([Automatic units and bins](#structured-queries)). `join-repeats-rows` is
 about an explicit join that may match several rows of what its stage
 reads, when that changes a summary of the stage. "Sum of Price

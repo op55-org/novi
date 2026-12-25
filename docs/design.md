@@ -287,8 +287,12 @@ A question is shown, and edited, as a sentence of parts:
   row of Orders" (the default), "Only rows that match in both", and
   "Every row of both" where the engine can. It reads "with Products",
   "with matching Products", "with all Products". Where a row can match
-  several and that changes a summary, the join carries the query
-  library's one warning, naming those summaries; no summary carries one.
+  several and that changes a summary, the join carries a warning naming
+  those summaries; no summary carries one.
+- **A number of bins** is about how many there are, and says so: "About 10
+  bins", "Total: about 10 bins". Where only some of the column's values
+  have been seen, the grouping carries a warning that there may be many
+  more, and what to do: filter it to a range.
 - **A column of your own** is a name and a formula; it reads ", adding
   Net". A formula names columns in brackets and calls functions by name:
   `[Total] - coalesce([Discount], 0)`, `sum([Net]) / count()`. Typing

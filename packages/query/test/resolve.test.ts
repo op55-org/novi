@@ -177,7 +177,7 @@ describe("resolve", () => {
       }),
       metadata,
     );
-    expect(unknown.diagnostics.map((d) => d.code)).toEqual(["invalid-option"]);
+    expect(unknown.diagnostics.map((d) => d.code)).toEqual(["unknown-range"]);
   });
 
   it("reads a later stage's input from the stage before", () => {

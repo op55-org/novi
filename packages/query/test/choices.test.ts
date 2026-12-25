@@ -93,9 +93,9 @@ describe("groupingsFor", () => {
     const choices = groupingsFor({ ref: col("total"), baseType: "decimal" });
     expect(choices.map((choice) => [choice.kind, choice.label, choice.preferred])).toEqual([
       ["value", "Not binned", true],
-      ["bins", "10 bins", false],
-      ["bins", "50 bins", false],
-      ["bins", "100 bins", false],
+      ["bins", "About 10 bins", false],
+      ["bins", "About 50 bins", false],
+      ["bins", "About 100 bins", false],
     ]);
     const query = addBreakout(ordersQuery(), 0, choices[1]!.expr, context).query;
     expect(resolve(query, metadata).diagnostics).toEqual([]);

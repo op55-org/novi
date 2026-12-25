@@ -190,7 +190,7 @@ export const BINNING_FUNCTIONS: FunctionDef[] = [
     category: "binning",
     displayName: "Bin",
     description:
-      "Puts numbers in bins of equal width and gives each bin's lower edge. Given a number of bins, the width comes from the field's range.",
+      "Puts numbers in bins of equal width and gives each bin's lower edge. Given a number of bins, the width is a readable one that makes about as many of the field's range.",
     params: [param("value", "number")],
     options: binOptionsSchema,
     returns: (call) => {
@@ -202,7 +202,10 @@ export const BINNING_FUNCTIONS: FunctionDef[] = [
       if (type === "integer" && whole) return "integer";
       return type === "decimal" ? "decimal" : "float";
     },
+    // The width is a round number, and the largest value may start a bin of its own.
     format: ([a], opts) =>
-      typeof opts.width === "number" ? `${a}: bins of ${opts.width}` : `${a}: ${opts.count} bins`,
+      typeof opts.width === "number"
+        ? `${a}: bins of ${opts.width}`
+        : `${a}: about ${opts.count} bins`,
   }),
 ];

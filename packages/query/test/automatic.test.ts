@@ -389,6 +389,23 @@ describe("an automatic grouping in a question", () => {
     ).toEqual([["stages[0].breakouts[0].expr.options", "invalid-option"]]);
   });
 
+  it("is said to be for grouping where it is asked elsewhere, and another unit to be chosen", () => {
+    const words = (expr: Expr) =>
+      resolve(ordersQuery({ custom: [{ name: "c", expr }] }), metadata).diagnostics.map(
+        ({ message }) => message,
+      );
+    const cut = (unit: string) => call("time-bucket", [col("created_at")], { unit });
+    expect(words(auto())).toEqual([
+      "Automatic is for grouping by a time. Choose a unit here, such as Day or Month.",
+    ]);
+    expect(words(cut("sometimes"))).toEqual([
+      "Choose the unit of Truncate: minute, hour, day, week, month, quarter, year.",
+    ]);
+    expect(words(call("bin", [col("total")], { width: -5 }))).toEqual([
+      "The width of Bin cannot be -5. Choose another.",
+    ]);
+  });
+
   it("is run with the unit it takes written in, and the question that asked is left as it was", () => {
     const query = byAutomatic({ filters: [inMarch] });
     const resolved = resolve(query, metadata);
@@ -536,6 +553,9 @@ describe("a number of bins in a question", () => {
         ),
       },
     ]);
+    expect(resolve(bins({}, "total"), sampled).diagnostics.map(({ message }) => message)).toEqual([
+      "There may be many more than 10 bins: Novi has seen only some of this column's values. Filter it to a range for about 10.",
+    ]);
     expect(binning(bins({}, "total"), sampled)).toEqual({
       codes: [["bins-may-not-fit", "warning"]],
       binning: { width: 50, origin: 0 },
@@ -583,7 +603,7 @@ describe("a question described with nothing chosen", () => {
     ]);
     expect(first(asked(tens))[3]).toEqual({ width: 50, origin: 0 });
     expect(first(asked(tens), unchosen)).toEqual([
-      "Total: 10 bins",
+      "Total: about 10 bins",
       first(asked(tens))[1],
       undefined,
       undefined,

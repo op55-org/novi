@@ -11,7 +11,7 @@ import { familyOf } from "./types.ts";
 /**
  * What the builder offers to make from a column: the summaries of one
  * column ("Sum of Total"), and the ways to group by one ("Created at:
- * Month", "Total: 10 bins"). The question page lists these; it never
+ * Month", "Total: about 10 bins"). The question page lists these; it never
  * decides which functions summarize or group a type.
  */
 
@@ -81,7 +81,7 @@ export interface GroupingChoice {
    * falls in; `bins` by ranges of equal width.
    */
   kind: "value" | "time" | "bins";
-  /** What the choice says: "Month", "10 bins", "Not binned"; empty for `value` on a column that has no other. */
+  /** What the choice says: "Month", "About 10 bins", "Not binned"; empty for `value` on a column that has no other. */
   label: string;
   /** The grouping's expression. */
   expr: Expr;
@@ -105,7 +105,7 @@ const BIN_COUNTS = [10, 50, 100] as const;
  * The ways the builder offers to group by a column. A date or a time is
  * grouped by the unit that fits the period shown (`automatic.ts`),
  * preferred, or by one a person names (day to year; and minute and hour
- * for a time); a number by its values or in 10, 50, or 100 bins;
+ * for a time); a number by its values or in about 10, 50, or 100 bins;
  * a key and any other column by its values. Units and bins are offered
  * only where the data source can compute them (`supports`).
  */
@@ -130,7 +130,7 @@ export function groupingsFor(
       { kind: "value", label: "Not binned", expr: column.ref, preferred: true },
       ...BIN_COUNTS.map((count) => ({
         kind: "bins" as const,
-        label: `${count} bins`,
+        label: `About ${count} bins`,
         expr: call("bin", [column.ref], { count }),
         preferred: false,
       })),
