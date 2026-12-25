@@ -122,6 +122,18 @@ describe("areas whose places crowd", () => {
     expect(wrong.join("\n")).toContain("have no area");
   });
 
+  it("are read each at its own rows' places where they stand on nothing", async () => {
+    // Each status has its own orders, and runs straight past the times of the others'.
+    const settings = { x: "created_at", y: ["total"], series: "status", stack: "none" };
+    const ids = Array.from({ length: 40 }, (_, index) => 1001 + index * 7);
+    expect(await read("area", settings, orders(ids))).toEqual([]);
+    const off = await read("area", settings, orders(ids), orders(ids, next(ids)));
+    expect(off.join("\n")).toContain("have no area");
+    const fewer = ids.filter((id) => id !== 1141);
+    const more = await read("area", settings, orders(fewer), orders(ids));
+    expect(more.join("\n")).toMatch(/areas of #\w+ are drawn .* thick, standing for no value/);
+  });
+
   it("part at the right end, where several points are written there too", () => {
     const point = (x: number, y: number): [number, number] => [x, y];
     const outline = [point(1, 5), point(9, 4), point(9, 2), point(9, 8), point(9, 9), point(1, 9)];
@@ -129,5 +141,26 @@ describe("areas whose places crowd", () => {
     // The first there is of one edge and the last of the other; those between, of either.
     expect(upper).toEqual([point(1, 5), point(9, 4), point(9, 2), point(9, 8)]);
     expect(lower).toEqual([point(1, 9), point(9, 9), point(9, 8), point(9, 2)]);
+  });
+});
+
+describe("lines whose places crowd", () => {
+  const LINE = { x: "created_at", y: ["total"] };
+  /** Orders 1759, 1637, and 1265 stand within one pixel column: a line leaves out the middle one. */
+  const SOME = [1251, 1265, 1266, 1267, 1268, 1269, 1270, 1271, 1637, 1647, 1759, 1762, 1765];
+
+  it("are read by the rows of a pixel column, one between the others passed over", async () => {
+    expect(await read("line", LINE, orders(SOME))).toEqual([]);
+    expect(await read("line", LINE, ALL)).toEqual([]);
+  });
+
+  it("are refused drawn one order off, and where two orders change places", async () => {
+    for (const from of [next(SOME), swapped(1251, 1271)]) {
+      const wrong = await read("line", LINE, orders(SOME), orders(SOME, from));
+      expect(wrong.join("\n")).toContain("have no point on the line");
+    }
+    const among = Array.from({ length: 800 }, (_, index) => 1001 + index);
+    const many = await read("line", LINE, ALL, orders(among, swapped(1345, 1360)));
+    expect(many.join("\n")).toContain("have no point on the line");
   });
 });

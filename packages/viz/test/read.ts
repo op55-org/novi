@@ -35,7 +35,7 @@ import {
 } from "./drawn.ts";
 import { handed } from "./handed.ts";
 import { crowdedBars } from "./lanes.ts";
-import { layerFaults } from "./layers.ts";
+import { layerFaults, lineRows } from "./layers.ts";
 import {
   changeOf,
   digitsOf,
@@ -995,7 +995,7 @@ function barValues(
 function runPoints(
   read: DrawingRead,
   colors: ReadonlySet<string> | undefined,
-): { points: [number, number][]; plot: Rect; stroke: string }[] {
+): { points: [number, number][]; written: [number, number][]; plot: Rect; stroke: string }[] {
   return read.runs
     .filter((run) => colors === undefined || colors.has(run.stroke.toLowerCase()))
     .map((run) => {
@@ -1007,7 +1007,9 @@ function runPoints(
         }
         points.push(point);
       }
-      return { points, plot: run.plot, stroke: run.stroke };
+      // A place alone is a line of no length; of a longer one, every point as written.
+      const written = points.length === 1 ? points : run.points;
+      return { points, written, plot: run.plot, stroke: run.stroke };
     });
 }
 
@@ -1049,35 +1051,41 @@ function lineFaults(
     // measure of a row filled in for a missing period, which stands for no row.
     const expected = placedOf(mark, options, result)
       .filter((own) => !log || own.value > 0)
-      .map((own) => ({ value: own.value, color: own.color }));
-    expected.push(...filledPoints(mark, options));
+      .map((own): { at: string | undefined; value: number; color: string | undefined } => ({
+        at: own.at,
+        value: own.value,
+        color: own.color,
+      }));
+    expected.push(...filledPoints(mark, options).map((own) => ({ ...own, at: undefined })));
     const points = runs.flatMap((run) => run.points);
     if (expected.length > 0 && points.length === 0) {
       faults.push(`no line is drawn for ${expected.length} values`);
       continue;
     }
     if (map === undefined) continue;
-    // Herceg reduces a line to its plot's pixels: past one point a pixel,
-    // each point drawn is a value, but not every value has a point.
-    const plot = runs[0]?.plot;
-    const reduced = plot !== undefined && expected.length > (plot.x1 - plot.x0) / 2;
     const unit = Math.abs(map(ROUNDING) - map(0));
     const tolerance = (value: number) => unit * 2 + Math.abs(value) * 0.005;
-    // Each series' line, told by its color, against its own rows' values.
+    const pixels =
+      position === undefined ? undefined : placePixels(options, result, position, "x", table);
+    if (pixels === undefined) {
+      faults.push("a line's places cannot be read");
+      continue;
+    }
+    // Each series' line, told by its color, against its own rows' values at their places.
     const byColor = expected.every((own) => own.color !== undefined);
     const colors = new Set(byColor ? expected.map((own) => own.color) : [undefined]);
     for (const color of colors) {
-      const drawn = runs
-        .filter((run) => color === undefined || run.stroke.toLowerCase() === color)
-        .flatMap((run) => run.points.map(([, y]) => map(y)));
-      const own = expected.filter((each) => color === undefined || each.color === color);
-      const { drawn: extra, expected: missing } = unmatched(
-        drawn,
-        own.map((each) => each.value),
+      const { missing, extra } = lineRows({
+        runs: runs
+          .filter((run) => color === undefined || run.stroke.toLowerCase() === color)
+          .map((run) => run.written),
+        placed: expected.filter((each) => color === undefined || each.color === color),
+        pixels,
+        map,
         tolerance,
-      );
+      });
       const of = color === undefined ? "the line" : `the line of ${color}`;
-      if (missing.length > 0 && !reduced) {
+      if (missing.length > 0) {
         faults.push(
           `${missing.length} values have no point on ${of} (${missing.slice(0, 3).map(short).join(", ")})`,
         );
@@ -1092,7 +1100,7 @@ function lineFaults(
     if (position !== undefined && !categorical(table, position) && filled === 0) {
       const order = lineOrder(mark, result);
       const series = fieldOf(spec, "series");
-      if (order && series === undefined && values.length === 1 && !stepped && !reduced) {
+      if (order && series === undefined && values.length === 1 && !stepped) {
         const sequence = [...points].sort((a, b) => a[0] - b[0]).map(([, y]) => map(y));
         const wrong = order.findIndex(
           (value, index) => Math.abs((sequence[index] ?? Number.NaN) - value) > tolerance(value),
@@ -1249,6 +1257,7 @@ function areaFaults(
           : [{ at, stroke: run.stroke.toLowerCase() }];
       }),
       placed: placedOf(mark, options, result),
+      stacked: stacks(spec),
       pixels,
       map,
       seen,
