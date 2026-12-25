@@ -1,4 +1,4 @@
-import { call, col, custom, lit } from "@novi/core";
+import { call, col, custom, lit, metadataFrom, type QueryColumn } from "@novi/core";
 import { expect, it } from "vitest";
 import {
   BUILTIN_FUNCTIONS,
@@ -41,6 +41,37 @@ it("names the step, saved output, SQL variable and segments of a filter path", (
   expect(fieldPath({ schema: "public", table: "orders", column: "region" })).toBe(
     "public.orders.region",
   );
+});
+
+it("tells a SQL output by its heading and its place, never by a name Novi made", () => {
+  const key = (letter: string) => `__novi_${letter.repeat(32)}_${"c".repeat(32)}_amount`;
+  const info = metadataFrom([], {
+    [QUESTION]: {
+      name: "Activity",
+      columns: ["a", "b"].map(
+        (letter): QueryColumn => ({
+          name: key(letter),
+          displayName: "Amount",
+          reportedName: "Amount",
+          kind: "raw",
+          role: "measure",
+          baseType: "integer",
+        }),
+      ),
+    },
+  });
+  const query = {
+    ...ordersQuery({}),
+    source: { type: "question" as const, questionId: QUESTION },
+  };
+  const target = { type: "column" as const, column: col(key("b")), stage: 0 };
+  const { label, direct } = filterDestination(
+    target,
+    resolve(withFilterTargets(query, [target]), info),
+  );
+  expect(label).not.toContain("__novi_");
+  expect(label).toBe("Activity → Amount, 2nd");
+  expect(direct).toBe(false);
 });
 
 it("traces renamed outputs through joins, multiple inputs, custom columns and stages", () => {

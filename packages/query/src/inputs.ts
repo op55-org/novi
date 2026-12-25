@@ -7,6 +7,7 @@ import type {
   Query,
 } from "@novi/core";
 import { exprText, humanize } from "./display.ts";
+import { generatedName } from "./names.ts";
 import { filterOptions } from "./parameters.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 import { lex } from "./template.ts";
@@ -178,7 +179,7 @@ export function filterDestination(target: ParameterTarget, query?: ResolvedQuery
     return { label: `${step}${exprText(value)} (${exprText(value.definition)})`, direct: false };
   if (!stage || value?.kind !== "column")
     return { label: step + humanize(ref.name), direct: false };
-  const { from, displayName, name } = value.column;
+  const { from, displayName, name, choiceLabel } = value.column;
   const relation =
     from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
   const path: string[] = [];
@@ -190,7 +191,10 @@ export function filterDestination(target: ParameterTarget, query?: ResolvedQuery
   const sameLabel = stage.inputColumns.some(
     (c) => c.name !== name && c.displayName === displayName,
   );
-  path.push(sameLabel ? `${displayName} (${segment(name)})` : displayName);
+  // A name is shown to tell two headings apart only where a person or a database wrote it. One
+  // Novi made for a SQL output says nothing: that column is told by its place among its headings.
+  if (generatedName(name)) path.push(choiceLabel ?? displayName);
+  else path.push(sameLabel ? `${displayName} (${segment(name)})` : displayName);
   return {
     label: step + path.join(" → "),
     direct: !step && path.length === 1 && relation?.type === "table",
