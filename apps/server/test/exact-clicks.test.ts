@@ -19,7 +19,7 @@ import {
   drawVisualization,
   type StoredSettings,
 } from "@novi/viz";
-import { makeResult } from "@novi/viz/fixtures";
+import { type ColumnSpec, makeResult } from "@novi/viz/fixtures";
 import { type ItemTarget, renderToSVG } from "herceg";
 import { describe, expect, it } from "vitest";
 
@@ -109,8 +109,9 @@ function run(query: StructuredQuery): ResultSet {
   const statement = db.prepare(compiled.request.text);
   statement.setReturnArrays(true);
   statement.setReadBigInts(true);
-  const columns = compiled.columns.map((column) =>
-    column.name.startsWith("large") ? { ...column, encoding: "string" as const } : column,
+  const columns = compiled.columns.map(
+    (column): ColumnSpec =>
+      column.name.startsWith("large") ? { ...column, encoding: "string" } : column,
   );
   // Whole numbers bound as the connector binds them: else SQLite reckons with doubles.
   const params = compiled.request.params.map((value) =>
