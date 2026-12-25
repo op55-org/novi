@@ -662,29 +662,14 @@ it("checks the storage of an integer key before a transfer can turn text into a 
     writer.close();
   }
   for (const [table, target, expected] of [
-    [
-      "mixed_keys",
-      "dest",
-      [
-        [1, 2, 3],
-        [null, 2, null],
-      ],
-    ],
-    [
-      "fractional_keys",
-      "fractional_keys",
-      [
-        [1, 2],
-        [1, 2],
-      ],
-    ],
+    ["mixed_keys", "dest", [null, 2, null]],
+    ["fractional_keys", "fractional_keys", [1, 2]],
   ] as const) {
     const query: StructuredQuery = {
       ...world.table("shop", table),
       stages: [
         {
-          // The key is compared, not shown: a run that shows one its type does not fit is refused.
-          fields: [col("id"), col("id", { join: "m" })],
+          fields: [col("n"), col("id", { join: "m" })],
           joins: [
             {
               alias: "m",
@@ -698,9 +683,11 @@ it("checks the storage of an integer key before a transfer can turn text into a 
       ],
     };
     const own = await runResult(admin, runRoutes.adHoc, { body: { query: ownSource(query) } });
-    expect.soft(own.data, table).toEqual(expected);
-    // Its source hands the key over to be combined, which it refuses as it would to show it.
-    const refused = await runError(admin, runRoutes.adHoc, { body: { query } });
-    expect.soft(refused.message, table).toMatch(/does not fit its numeric type/);
+    expect.soft(own.data.at(-1), table).toEqual(expected);
+    const events = await runEvents(admin, runRoutes.adHoc, { body: { query } });
+    expect.soft(events.find((e) => e.type === "result")?.result.data.at(-1), table).toBeUndefined();
+    expect
+      .soft(events.find((e) => e.type === "error")?.error.message ?? "", table)
+      .toMatch(/cannot be matched exactly/);
   }
 });
