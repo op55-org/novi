@@ -600,7 +600,7 @@ describe("public links in Share", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Publish changes" }));
     const dialog = within(await screen.findByRole("dialog", { name: "Publish changes" }));
     fireEvent.change(await dialog.findByLabelText("Region"), { target: { value: "East" } });
-    // Both are read again when the window is; only the list of links is out of date.
+    // The list of links is read again; the preview waits for the person.
     const lists = wire.callsTo("GET", /public-links$/).length;
     returnToWindow();
     await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBe(lists + 1));
@@ -659,7 +659,10 @@ describe("public links in Share", () => {
     click("Review SQL");
     await screen.findByText("Try again later.");
     fireEvent.change(field("Region"), { target: { value: "West" } });
+    const lists = wire.callsTo("GET", /public-links$/).length;
     returnToWindow();
+    await waitFor(() => expect(wire.callsTo("GET", /public-links$/).length).toBe(lists + 1));
+    expect(await screen.findByText("Try again later.")).toBeTruthy();
     expect(field("Region").value).toBe("West");
     click("Review SQL");
     await screen.findByText(/Region · .*West/);
