@@ -15,6 +15,9 @@ export const draftDashboard = defineTool({
   effects: { readOnly: false, idempotent: false },
   input: draftDashboardInput,
   output: draftDashboardOutput,
+  // Those it makes: one the dashboard holds already may be kept as it was, which composes nothing.
+  composes: (input) =>
+    (input.questions ?? []).filter((each) => each.revision === undefined).map((each) => each.query),
   async handler(context, input) {
     const { services, subject } = context;
     const checker = draftingChecker(services, context.checker);

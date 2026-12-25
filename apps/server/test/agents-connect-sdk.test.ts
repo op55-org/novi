@@ -136,6 +136,8 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
       expect((await call()).isError).not.toBe(true);
       const tools = (await client.listTools()).tools.map((tool) => tool.name);
       expect(tools).toContain("read_dashboard");
+      // What Ann could still allow it is shown, so it may ask; she reaches no data to be asked for.
+      expect(tools).toContain("draft_question");
       expect(tools).not.toContain("run_query");
       const [listed] = (await ann.ok(tokenRoutes.list, {})).tokens;
       expect(listed).toMatchObject({ name: "SDK app", app: { sentTo: "app.example" } });
@@ -187,9 +189,10 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
     const draft = () => client.callTool({ name: "draft_question", arguments: {} });
     await expect(draft()).rejects.toThrow(UnauthorizedError);
     const asked = kept.sent as URL | undefined;
-    expect(asked?.searchParams.get("scope")?.split(" ")).toEqual(
-      expect.arrayContaining(["content:read", "drafts:write"]),
-    );
+    expect(asked?.searchParams.get("scope")?.split(" ").sort()).toEqual([
+      "content:read",
+      "drafts:write",
+    ]);
     await transport.finishAuth(await answered(kept, ann, ["drafts:write"]));
     expect(kept.held?.scope).toBe("content:read drafts:write");
     // Allowed now: refused for its empty input, and no longer for want of leave.
@@ -202,20 +205,24 @@ describe.each(MODES)("the maintained client, speaking %s", (mode) => {
 });
 
 describe("the maintained client", () => {
-  it("sends the person with everything Novi asks for", async () => {
-    const kept = new Kept("SDK app", CALLBACK);
-    const { client, transport } = clientOf(kept, "legacy");
-    await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
-    expect(Object.fromEntries(kept.sent?.searchParams ?? [])).toMatchObject({
-      response_type: "code",
-      client_id: kept.info?.client_id,
-      code_challenge_method: "S256",
-      redirect_uri: CALLBACK,
-      resource: RESOURCE,
-      state: kept.lastState,
-    });
-    await client.close();
-  });
+  it.each(MODES)(
+    "sends the person with what Novi asks for, and for reading alone: %s",
+    async (mode) => {
+      const kept = new Kept("SDK app", CALLBACK);
+      const { client, transport } = clientOf(kept, mode);
+      await expect(client.connect(transport)).rejects.toThrow(UnauthorizedError);
+      expect(Object.fromEntries(kept.sent?.searchParams ?? [])).toMatchObject({
+        response_type: "code",
+        client_id: kept.info?.client_id,
+        code_challenge_method: "S256",
+        redirect_uri: CALLBACK,
+        resource: RESOURCE,
+        state: kept.lastState,
+        scope: "content:read",
+      });
+      await client.close();
+    },
+  );
 
   it("is told when its person declines, and by which server", async () => {
     const kept = new Kept("SDK app", CALLBACK);

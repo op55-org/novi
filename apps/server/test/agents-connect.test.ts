@@ -4,12 +4,14 @@ import { join } from "node:path";
 import {
   AGENT_SCOPES,
   type AgentScope,
+  AUTO_VISUALIZATION,
   agentAdminRoutes,
   authRoutes,
   connectRoutes,
   MAX_CONNECT_QUERY,
   MAX_TOKENS_PER_PERSON,
   meRoutes,
+  newId,
   SIGN_IN_AGAIN,
   tokenRoutes,
   userRoutes,
@@ -216,12 +218,26 @@ describe("the authorization server", () => {
     await changeAgentSettings(admin, ways(true, true));
   });
 
-  it("is where a request without a token is pointed, with the scopes there are to ask for", async () => {
-    const response = await server.app.request(RESOURCE, { method: "POST" });
-    expect(response.status).toBe(401);
-    expect(response.headers.get("www-authenticate")).toBe(
-      `Bearer resource_metadata="${SITE}/.well-known/oauth-protected-resource/mcp", scope="${AGENT_SCOPES.join(" ")}"`,
+  it("is where a request without a token is pointed, to ask for reading alone at first", async () => {
+    const metadata = `${SITE}/.well-known/oauth-protected-resource/mcp`;
+    const without = await server.app.request(RESOURCE, { method: "POST" });
+    expect(without.status).toBe(401);
+    expect(without.headers.get("www-authenticate")).toBe(
+      `Bearer resource_metadata="${metadata}", scope="content:read"`,
     );
+    const ended = await server.app.request(RESOURCE, {
+      method: "POST",
+      headers: { authorization: "Bearer novi_oat_ended" },
+    });
+    expect(ended.status).toBe(401);
+    const challenge = ended.headers.get("www-authenticate") ?? "";
+    expect(challenge).toContain('error="invalid_token"');
+    expect(challenge).toContain('scope="content:read"');
+    // An app that reads no challenge reads the same here; the whole list is the server's above.
+    expect(await (await get(server, new URL(metadata).pathname)).json()).toMatchObject({
+      scopes_supported: ["content:read"],
+      authorization_servers: [SITE],
+    });
   });
 });
 
@@ -898,15 +914,10 @@ describe("what an app holds is a token", () => {
     expect(await endpointAnswers(server, held.access)).toBe(200);
   });
 
-  it("under the same budget, offered the same tools as a personal token of its scopes", async () => {
+  it("under the same budget as a personal token", async () => {
     const usual = (await admin.ok(agentAdminRoutes.settings, {})).settings.tokenBudget;
-    const scopes: AgentScope[] = ["drafts:write"];
-    const held = await connectApp(server, ann, { choices: { scopes } });
+    const held = await connectApp(server, ann, { choices: { scopes: ["drafts:write"] } });
     const app = await connect(server, held.access);
-    const personal = await connect(server, (await makeToken(ann, scopes)).secret);
-    const names = async (client: typeof app) =>
-      (await client.listTools()).tools.map((tool) => tool.name);
-    expect(await names(app)).toEqual(await names(personal));
     await changeAgentSettings(admin, { tokenBudget: { ...usual, calls: 1 } });
     const call = () => app.callTool({ name: "list_data_sources", arguments: {} });
     expect((await call()).isError).not.toBe(true);
@@ -921,29 +932,39 @@ describe("what an app holds is a token", () => {
       isError: true,
     });
     await changeAgentSettings(admin, { tokenBudget: usual });
-    await Promise.all([app.close(), personal.close(), again.close()]);
+    await Promise.all([app.close(), again.close()]);
+  });
+
+  it("shown the tools its person could still allow it, as a personal one is not", async () => {
+    /** The scopes of the tools a token is shown. */
+    const shown = async (token: string) => {
+      const client = await connect(server, token);
+      const tools = (await client.listTools()).tools.map(({ name }) =>
+        server.services.tools.get(name),
+      );
+      await client.close();
+      return AGENT_SCOPES.filter((scope) => tools.some((tool) => tool?.scope === scope));
+    };
+    const reading = (await connectApp(server, admin)).access;
+    const all = ["content:read", "data:read", "drafts:write", "content:publish"];
+    expect(await shown(reading)).toEqual(all);
+    // Ann reaches no data, so there are no rows to ask her for.
+    const hers = (await connectApp(server, ann, { choices: { scopes: ["drafts:write"] } })).access;
+    expect(await shown(hers)).toEqual(["content:read", "drafts:write", "content:publish"]);
+    expect(await shown((await makeToken(admin, [])).secret)).toEqual(["content:read"]);
+    // Nor anyone, where results may hold none.
+    await changeAgentSettings(admin, { results: "metadata" });
+    try {
+      expect(await shown(reading)).toEqual(["content:read", "drafts:write", "content:publish"]);
+    } finally {
+      await changeAgentSettings(admin, { results: "rows" });
+    }
   });
 
   it("that is told which scopes to ask for when it lacks one, and recorded, as a personal one is not", async () => {
     const held = await connectApp(server, ann);
     const { secret } = await makeToken(ann, []);
-    const callOf = (token: string, name: string) =>
-      server.app.request(RESOURCE, {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json, text/event-stream",
-          "mcp-protocol-version": "2025-11-25",
-          authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          jsonrpc: "2.0",
-          id: 7,
-          method: "tools/call",
-          params: { name, arguments: {} },
-        }),
-      });
-    const lacks = await callOf(held.access, "draft_question");
+    const lacks = await callOf(server, held.access, "draft_question");
     expect(lacks.status).toBe(403);
     const challenge = lacks.headers.get("www-authenticate") ?? "";
     expect(challenge).toContain('error="insufficient_scope"');
@@ -954,9 +975,10 @@ describe("what an app holds is a token", () => {
       .from(auditEvents)
       .where(eq(auditEvents.agentTokenId, (await tokenRow(held.clientId)).id));
     expect(event).toMatchObject({ action: "agent.call", details: { outcome: "not-found" } });
-    // A tool there is not, and a personal token, are answered as ever.
-    expect((await callOf(held.access, "no_such_tool")).status).toBe(200);
-    expect((await callOf(secret, "draft_question")).status).toBe(200);
+    // A tool there is not, one she could not allow it, and a personal token, are answered as ever.
+    expect((await callOf(server, held.access, "no_such_tool")).status).toBe(200);
+    expect((await callOf(server, held.access, "run_query")).status).toBe(200);
+    expect((await callOf(server, secret, "draft_question")).status).toBe(200);
   });
 
   it("listed with its app to its person and to administrators, and to nobody else", async () => {
@@ -1018,11 +1040,116 @@ describe("giving a token up", () => {
 
 describe("what a person may be asked for", () => {
   let world: SampleWorld;
+  /** An app every person here has allowed something. */
+  let known: string;
   beforeAll(async () => {
     world = await buildSampleWorld({ env: { NOVI_SITE_URL: SITE } });
     await turnOnAgents(world.clients.admin, { results: "rows" });
+    known = await registerApp(world.server);
   });
   afterAll(() => world?.stop());
+
+  /** What `person`'s app, given `scopes`, is told to ask for by a call; null when it is answered as any is. */
+  async function toldToAsk(
+    person: Person,
+    scopes: AgentScope[],
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<string | null> {
+    const choices = { scopes };
+    const held = await connectApp(world.server, world.clients[person], {
+      clientId: known,
+      choices,
+    });
+    const response = await callOf(world.server, held.access, name, args);
+    if (response.status === 200) return null;
+    expect(response.status).toBe(403);
+    const challenge = response.headers.get("www-authenticate") ?? "";
+    expect(challenge).toContain('error="insufficient_scope"');
+    return /scope="([^"]*)"/.exec(challenge)?.[1] ?? "";
+  }
+
+  const table = () => ({ query: world.table("orders") });
+  const byHand = () => ({ query: world.native("SELECT 1 AS one") });
+  const onOneByHand = () => ({
+    query: {
+      ...world.table("orders"),
+      source: { type: "question", questionId: world.ids.questions.native },
+    },
+  });
+  /** A dashboard with a question written by hand, which it makes, or holds already. */
+  const dashboard = (revision?: number) => ({
+    name: "Orders",
+    cards: [],
+    questions: [
+      {
+        id: newId(),
+        name: "One",
+        description: null,
+        query: world.native("SELECT 1 AS one"),
+        visualization: AUTO_VISUALIZATION,
+        ...(revision === undefined ? {} : { revision }),
+      },
+    ],
+  });
+  const ROWS = "content:read data:read";
+  const SQL = "content:read data:read data:sql";
+
+  it.each<[string, Person, AgentScope[], string, () => Record<string, unknown>, string | null]>([
+    ["rows, for a query", "analyst", [], "run_query", table, ROWS],
+    ["both at once, for one by hand", "analyst", [], "run_query", byHand, SQL],
+    ["SQL, for one by hand", "analyst", ["data:read"], "run_query", byHand, SQL],
+    ["SQL, for one built on that", "analyst", ["data:read"], "run_query", onOneByHand, SQL],
+    ["SQL, to check one", "analyst", [], "check_query", byHand, SQL],
+    [
+      "SQL, to draft one",
+      "analyst",
+      ["drafts:write"],
+      "draft_question",
+      () => ({ name: "One", ...byHand() }),
+      `${SQL} drafts:write`,
+    ],
+    [
+      "SQL, to draft one on a dashboard",
+      "analyst",
+      ["drafts:write"],
+      "draft_dashboard",
+      () => dashboard(),
+      `${SQL} drafts:write`,
+    ],
+    [
+      "nothing for one the dashboard holds",
+      "analyst",
+      ["drafts:write"],
+      "draft_dashboard",
+      () => dashboard(1),
+      null,
+    ],
+    ["nothing it has already", "analyst", ["data:read"], "run_query", table, null],
+    ["nothing with SQL", "analyst", ["data:read", "data:sql"], "run_query", byHand, null],
+    [
+      "nothing for one saved by hand",
+      "analyst",
+      ["data:read"],
+      "run_query",
+      () => ({ questionId: world.ids.questions.native }),
+      null,
+    ],
+    ["no SQL they may not write", "builder", ["data:read"], "run_query", byHand, null],
+    ["rows alone, then", "builder", [], "run_query", byHand, ROWS],
+    ["no rows they may not see", "contentOnly", [], "run_query", table, null],
+  ])("is what the call needs: %s", async (_, person, scopes, name, args, told) => {
+    expect(await toldToAsk(person, scopes, name, args())).toBe(told);
+  });
+
+  it("is no SQL where results may hold no rows", async () => {
+    await changeAgentSettings(world.clients.admin, { results: "metadata" });
+    try {
+      expect(await toldToAsk("analyst", [], "check_query", byHand())).toBeNull();
+    } finally {
+      await changeAgentSettings(world.clients.admin, { results: "rows" });
+    }
+  });
 
   it.each<[Person, AgentScope[]]>([
     ["admin", ["content:read", "data:read", "data:sql", "drafts:write", "content:publish"]],
@@ -1037,6 +1164,32 @@ describe("what a person may be asked for", () => {
     expect(question.scopes).toEqual(scopes);
   });
 });
+
+/** A tool called with `token`, as a client that began in 2025 calls it. */
+function callOf(
+  novi: TestServer,
+  token: string,
+  name: string,
+  args: Record<string, unknown> = {},
+): Promise<Response> {
+  return Promise.resolve(
+    novi.app.request(RESOURCE, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json, text/event-stream",
+        "mcp-protocol-version": "2025-11-25",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 7,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    }),
+  );
+}
 
 describe("the logs", () => {
   it("hold no code, token, verifier, challenge, ticket, or state", async () => {

@@ -22,6 +22,7 @@ export const draftQuestion = defineTool({
   effects: { readOnly: false, idempotent: false },
   input: draftQuestionInput,
   output: draftQuestionOutput,
+  composes: (input) => [input.query],
   async handler(context, input) {
     const { services, subject } = context;
     // Judged as the person will save it, within this token's data sources and collections.

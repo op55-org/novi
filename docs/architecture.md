@@ -6423,8 +6423,8 @@ same. Past either, `429` with `Retry-After`; a request refused so costs
 two reads (the token, the full window) and writes nothing.
 
 A list of tools is answered from what the token's scopes and the results'
-choice fix: each tool's JSON Schemas are made once, when first listed,
-and kept.
+choice fix, and for an app from what its person could still allow it: each
+tool's JSON Schemas are made once, when first listed, and kept.
 
 ### The endpoint
 
@@ -6440,8 +6440,9 @@ answers any request. In order:
 3. A bearer token, read apart from sessions: the session cookie is never
    read here, and a bearer token is never read on `/api`. None: `401`
    with `WWW-Authenticate: Bearer resource_metadata="…", scope="…"`, the
-   scopes being those an app may ask for. One that is not a
-   live token of a person who may sign in: `401` with
+   scope being what reading needs (`content:read`), so an app asks its
+   person for that alone at first. One that is not a
+   live token of a person who may sign in: the same with
    `error="invalid_token"`, the same whether it is not a token, revoked,
    expired, given for another endpoint, of an app whose way of becoming
    known is off, or its person may not act through one (see the token's
@@ -6460,10 +6461,10 @@ answers any request. In order:
 6. The SDK answers the protocol, offering only the tools the token's
    scopes and the results' choice allow, each with its input and output
    schemas, annotations, and an answer both as structured content and as
-   the same JSON in text. A call by an app of a tool its person did not
-   allow it is counted and recorded as every call, and answered `403` with
-   `error="insufficient_scope"` and the scopes to ask for; with a personal
-   token there is no one to ask, and there is no such tool.
+   the same JSON in text. An app can ask its person for more, so it is
+   shown the tools of the scopes they could still allow it as well
+   ([below](#connecting-by-signing-in)). A personal token has no one to
+   ask, and is shown none of those.
 
 Anything under the path (`/mcp/…`), and anything under `/.well-known/`
 but the resource's metadata and the
@@ -6485,7 +6486,9 @@ loosened.
 The resource's metadata (RFC 9728) is at
 `/.well-known/oauth-protected-resource/mcp`. It names Novi as its
 authorization server where apps can
-[connect by signing in](#connecting-by-signing-in), and none elsewhere.
+[connect by signing in](#connecting-by-signing-in), and none elsewhere,
+and as its scopes what reading needs. The authorization server's metadata
+lists every scope there is.
 
 The request log names the person, as for a session; logs never hold a
 token's text, a statement's values, or rows, and what the SDK reports is
@@ -6615,8 +6618,25 @@ disconnect the app.
 | Ends | As every token, on its person's word or an administrator's, at the lifetime they chose; and when its app asks, or a code or refresh token of it is used twice. |
 
 What an app may do is what its token's scopes say, narrowed at each call
-([Who an agent is](#who-an-agent-is)). A longer list, a new address, or
-more scopes is another question to the person, and another connection.
+([Who an agent is](#who-an-agent-is)).
+
+**Asking for more.** An app is told to ask for reading alone, and for the
+rest once a call needs it: its call is answered `403` with
+`error="insufficient_scope"` and every scope to ask for, those it holds
+among them.
+
+| The call | Is told |
+| --- | --- |
+| Of a tool whose scope it was not given | That scope, and what it needs |
+| That composes a query written by hand, or one built on a question that is, without `data:sql` | `data:sql`, and what it needs. The tool declares the queries its input composes (`composes`); what reads them decides (`lacksOnlySql`, `access/agent-scopes.ts`) |
+| That nothing its person could allow would let through | Nothing: it is answered as any call is, refused by the tool or with no such tool |
+
+Such a call is counted and recorded as every call. What the person may be
+asked for is what the page would offer them (`scopesToOffer`). They are
+asked on the same page, with nothing beyond reading chosen, and what they
+allow is another connection, with a token of its own: the one before it
+stays until it ends or its person disconnects it. A new address of an app's
+is another question too.
 
 ## Security
 

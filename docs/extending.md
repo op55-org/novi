@@ -2199,7 +2199,8 @@ createApp({ ...deps, tools });
 | --- | --- |
 | `name` | Stable: clients and people name it. Lower-case words joined by underscores. |
 | `title`, `description` | A title for people; what it does and how to use it, for a model: what to call first, what to pass, what to do with the answer. |
-| `scope` | The scope a token needs to be offered it. |
+| `scope` | The scope a token needs to call it. |
+| `composes(input)` | For a tool whose input holds queries: the queries it composes. One written by hand needs `data:sql` as well; the checker decides that at the call, and from this an app is told to [ask its person](architecture.md#connecting-by-signing-in) for it. Left out by every other tool. |
 | `discloses` | `rows` when its answers hold rows or anything made from them (profiles, values, a database's text): it is offered only where results may hold rows. |
 | `effects` | Whether it changes nothing, and whether calling it twice does what once does; sent to clients as annotations. |
 | `input`, `output` | zod schemas. The input is parsed before the handler runs; the answer is checked against the output before it is sent, and one that does not match is a refusal and a log line. |

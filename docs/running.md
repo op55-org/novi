@@ -1985,12 +1985,20 @@ An app that speaks the protocol and signs people in needs
 1. The person gives the app the address. The app sends them to Novi, where
    they sign in if they are not.
 2. Novi asks: which app (in its own words), where it is, where it sends them
-   back to, and what it may do beyond reading. The choices are those of
-   [making a token](#making-a-token), and nothing is chosen in advance. The
-   page says what reading gives, and how long the app stays connected.
+   back to, and which of the things it asks for beyond reading it may do.
+   The choices are those of [making a token](#making-a-token), and nothing
+   is chosen in advance. The page says what reading gives, and how long the
+   app stays connected.
 3. **Allow** asks for their password, or a recent sign-in through their
    provider, and sends them back connected. **Decline** sends them back and
    keeps nothing.
+4. Novi tells an app to ask for reading alone at first. When what the person
+   asks of it needs more (rows, SQL, a draft), Novi tells it which, and an
+   app that can ask sends them to the same page for that.
+
+Each time they allow an app is a connection of its own. One that was given
+more leaves the earlier one connected until it runs out or they disconnect
+it.
 
 **Account** lists the apps a person connected, with what each may do, when
 it was connected and last used, and **Disconnect** ends one at its next

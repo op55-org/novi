@@ -18,6 +18,7 @@ import {
 } from "@novi/core";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
+import { lacksOnlySql, scopesToOffer } from "../access/agent-scopes.ts";
 import { RELEASE } from "../db/database.ts";
 import {
   BODY_CUT_SHORT,
@@ -59,17 +60,19 @@ import { readAgentSettings } from "./settings.ts";
  * 3. A bearer token, checked apart from sessions (no cookie is read): none,
  *    or one that is not a live token, gets `401` with the
  *    `WWW-Authenticate` challenge and nothing else. An app that connects by
- *    signing in reads there where to begin (`authorization/`).
+ *    signing in reads there where to begin (`authorization/`), and to ask
+ *    for reading alone.
  * 4. The request counts against its token's and its person's requests a
  *    minute (`takeRequest`), before its body is read: past either, `429`.
  * 5. A token whose person may not act through it now: `401`, as in 3.
  * 6. One JSON-RPC message, no batch, naming its revision (see below).
  * 7. The SDK answers the protocol, offering the tools the token's scopes
  *    and the administrator's choice of what results may hold allow, and no
- *    others. Each call goes through `callTool`. An app that calls a tool its
- *    person did not allow it is answered `403` with the scopes that tool
- *    needs, so it may ask them; a personal token has no one to ask, and is
- *    told there is no such tool.
+ *    others. Each call goes through `callTool`. An app can ask its person
+ *    for more, so it is shown the tools they could still allow it as well,
+ *    and a call that needs what they did not allow is answered `403` with
+ *    the scopes to ask for. A personal token has no one to ask: it is shown
+ *    none of those, and told there is no such tool.
  *
  * Protocol revisions: 2026-07-28, and 2025-11-25 and 2025-06-18 served
  * statelessly; an older client is offered 2025-11-25 at `initialize`, and a
@@ -105,10 +108,20 @@ export const AGENT_TOKEN_PER_ADDRESS: RateLimit = {
  */
 export const MCP_BODIES_AT_ONCE = 8;
 
+/**
+ * What an app is told to ask for before it has called anything: what reading
+ * needs, and nothing more (2025-11-25 and 2026-07-28, "Scope Selection
+ * Strategy": the least that basic use needs). The authorization server's
+ * metadata lists every scope; a call that needs another says which.
+ */
+const FIRST_SCOPES: readonly AgentScope[] = withNeededScopes([]);
+
 /** What a server built for one request knows of its caller. */
 interface Caller {
   subject: UserSubject & { invocation: Invocation };
   settings: AgentSettings;
+  /** The scopes whose tools it is shown: its own, and for an app's list those it may ask for. */
+  shown: ReadonlySet<AgentScope>;
   request: RequestInfo;
   /** Whether the client's revision cancels a call by ending its request (`CANCELLED_BY_CLOSING`). */
   closingCancels: boolean;
@@ -236,6 +249,11 @@ function isInitialize(body: unknown): boolean {
   return z.object({ method: z.literal("initialize") }).safeParse(body).success;
 }
 
+/** Whether a body asks for the list of tools. */
+function isToolList(body: unknown): boolean {
+  return z.object({ method: z.literal("tools/list") }).safeParse(body).success;
+}
+
 /** Mounts `/mcp` and its metadata on the app; returns what stops it. */
 export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Promise<void> } {
   const { site } = services.config;
@@ -275,8 +293,8 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       const caller = typeof key === "object" && key !== null ? callers.get(key) : undefined;
       // Every request is authenticated before the SDK sees it; one that was not gets no tools.
       if (!caller) return server;
-      const { subject, settings } = caller;
-      for (const tool of services.tools.available(subject.invocation, settings.results)) {
+      const { subject, settings, shown } = caller;
+      for (const tool of services.tools.available({ scopes: shown }, settings.results)) {
         const { input, output } = schemasOf(tool);
         server.registerTool(
           tool.name,
@@ -345,12 +363,10 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
    */
   const challenge = async (c: Context<AppEnv>, invalid: string | null) => {
     if (invalid === null) {
-      // The scopes an app may ask for (2025-11-25 and 2026-07-28, "Protected Resource Metadata
-      // Discovery Requirements"): what its person then allows is asked of them.
       return new Response(null, {
         status: 401,
         headers: {
-          "WWW-Authenticate": `Bearer resource_metadata="${addresses.metadata}", scope="${AGENT_SCOPES.join(" ")}"`,
+          "WWW-Authenticate": `Bearer resource_metadata="${addresses.metadata}", scope="${FIRST_SCOPES.join(" ")}"`,
         },
       });
     }
@@ -367,20 +383,35 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     }
     return bearerAuthChallengeResponse(new OAuthError(OAuthErrorCode.InvalidToken, invalid), {
       resourceMetadataUrl: addresses.metadata,
-      requiredScopes: [...AGENT_SCOPES],
+      requiredScopes: [...FIRST_SCOPES],
     });
   };
 
   /**
-   * The scope a call lacks: that of a tool there is, whose results may hold
-   * what it gives out here, and which this token's person did not allow.
-   * Null for any other request.
+   * An app's own scopes, and those its person could allow it still: what
+   * the page would offer them (`scopesToOffer`), decided for the person and
+   * not for the app acting for them.
    */
-  const lackedScope = (
-    body: unknown,
-    invocation: Invocation,
+  const withAskable = async (
+    subject: UserSubject & { invocation: Invocation },
     settings: AgentSettings,
-  ): { tool: AnyTool; input: unknown; needed: AgentScope[] } | null => {
+  ): Promise<ReadonlySet<AgentScope>> => {
+    const person: UserSubject = { ...subject, invocation: null };
+    const askable = await scopesToOffer(services, person, settings.results);
+    return new Set([...subject.invocation.scopes, ...askable]);
+  };
+
+  /**
+   * What an app's call lacks that its person could allow: the scope of the
+   * tool, `data:sql` for a query written by hand, or both, in one answer.
+   * Null for any other request, one that lacks nothing, and one that
+   * nothing they could allow would let through.
+   */
+  const lackedScopes = async (
+    body: unknown,
+    subject: UserSubject & { invocation: Invocation },
+    settings: AgentSettings,
+  ): Promise<{ tool: AnyTool; input: unknown; needed: AgentScope[] } | null> => {
     const call = z
       .object({
         method: z.literal("tools/call"),
@@ -388,14 +419,25 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       })
       .safeParse(body);
     const tool = call.success ? services.tools.get(call.data.params.name) : undefined;
-    if (!call.success || !tool || invocation.scopes.has(tool.scope)) return null;
-    if (tool.discloses === "rows" && settings.results !== "rows") return null;
-    return {
-      tool,
-      input: call.data.params.arguments,
-      // What it holds already is named too: an app asks for exactly what it is told.
-      needed: withNeededScopes([...invocation.scopes, tool.scope]),
-    };
+    if (!call.success || !tool) return null;
+    const { scopes } = subject.invocation;
+    const input = call.data.params.arguments;
+    const lacked: AgentScope[] = scopes.has(tool.scope) ? [] : [tool.scope];
+    if (tool.composes) {
+      const parsed: z.ZodSafeParseResult<unknown> = tool.input.safeParse(input);
+      const queries = parsed.success ? tool.composes(parsed.data) : [];
+      if (await lacksOnlySql(services, subject, queries)) lacked.push("data:sql");
+    }
+    if (lacked.length === 0) return null;
+    const askable = await withAskable(subject, settings);
+    if (!services.tools.available({ scopes: askable }, settings.results).includes(tool)) {
+      return null;
+    }
+    const asked = lacked.filter((scope) => askable.has(scope));
+    // What it holds already is named too: an app asks for exactly what it is told.
+    return asked.length === 0
+      ? null
+      : { tool, input, needed: withNeededScopes([...scopes, ...asked]) };
   };
 
   app.all("/mcp", async (c) => {
@@ -503,10 +545,8 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     };
     // The request log names the person, as it does for a session.
     c.set("auth", Promise.resolve({ subject, session: null }));
-    const lacked =
-      verified.row.clientKind === "personal"
-        ? null
-        : lackedScope(body, subject.invocation, settings);
+    const isApp = verified.row.clientKind !== "personal";
+    const lacked = isApp ? await lackedScopes(body, subject, settings) : null;
     if (lacked !== null) {
       // Counted and recorded as every call is, and refused there; the answer says what to ask for.
       await callTool(services, subject, lacked.tool.name, lacked.input, {
@@ -523,6 +563,10 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
     callers.set(key, {
       subject,
       settings,
+      shown:
+        isApp && isToolList(body)
+          ? await withAskable(subject, settings)
+          : subject.invocation.scopes,
       request: c.get("request"),
       closingCancels,
       signal: c.req.raw.signal,
@@ -553,7 +597,7 @@ export function mountMcp(app: Hono<AppEnv>, services: Services): { close(): Prom
       resource: addresses.resource,
       ...(signingInPossible(site) ? { authorization_servers: [authorizationIssuer(site)] } : {}),
       bearer_methods_supported: ["header"],
-      scopes_supported: [...AGENT_SCOPES],
+      scopes_supported: [...FIRST_SCOPES],
       resource_name: "Novi",
     });
   });

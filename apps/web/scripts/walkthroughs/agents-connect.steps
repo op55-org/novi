@@ -26,7 +26,8 @@
   expect=text=You declined.
 
 # Signed out, the person signs in first and comes back to the same question.
-# Allowing asks for their password again; what they choose is what it has.
+# An app asks for reading alone at first, so there is nothing more to choose.
+# Allowing asks for their password again.
 /account
   click=role=button[name="Sign out" s]
   expect=role=heading[name=/^Sign in to/]
@@ -38,7 +39,7 @@
   fill=css=input[type="password"]::${NOVI_SCREENSHOT_PASSWORD}
   click=role=button[name="Sign in" s]
   expect=role=heading[name="Let an app use Novi as you?"]
-  click=label:has-text("Save drafts for me to open")
+  expect-none=text=It may also
   click=role=button[name="Allow"]
   expect=text=Enter your password.
   shot=04-password
@@ -47,9 +48,24 @@
   expect=text=Expires after
   shot=05-advanced
   click=role=button[name="Allow"]
-  expect=text=Connected to Novi for: content:read drafts:write.
+  expect=text=Connected to Novi for: content:read.
   shot=06-connected
   eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_APP}/ask"))
+  expect=text=Novi answered.
+
+# Its first draft needs more: Novi says so, and the app sends the person back
+# to be asked for that. Nothing is chosen for them; what they choose it has.
+/account
+  eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_APP}/draft"))
+  expect=role=heading[name="Let an app use Novi as you?"]
+  expect=text=Save drafts for me to open
+  expect-none=css=input[type="checkbox"]:checked
+  shot=07-asked-for-more
+  click=label:has-text("Save drafts for me to open")
+  fill=css=input[autocomplete="current-password"]::${NOVI_SCREENSHOT_PASSWORD}
+  click=role=button[name="Allow"]
+  expect=text=Connected to Novi for: content:read drafts:write.
+  eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_APP}/draft"))
   expect=text=Novi answered.
 
 # The administrator sees whose it is. The apps registered by hand are beside.
@@ -57,41 +73,45 @@
   expect=role=heading[name="Tokens and apps"]
   expect=text=/^Desk app, /
   scroll=role=heading[name="Tokens and apps"]
-  shot=07-everyone
+  shot=08-everyone
   click=role=button[name="Register an app"]
   fill=role=dialog >> role=textbox[name=/^Name/]::Chat for work
   fill=role=dialog >> role=textbox[name=/^Sends people back to/]::http://chat.example/callback
   click=role=dialog >> label:has-text("It can keep a secret")
   click=role=dialog >> role=button[name="Register"]
   expect=role=dialog >> text=/^http:\/\/chat\.example\/callback: An address starts with https/
-  shot=08-wrong-address
+  shot=09-wrong-address
   fill=role=dialog >> role=textbox[name=/^Sends people back to/]::https://chat.example/callback
   click=role=dialog >> role=button[name="Register"]
   expect=role=dialog >> role=textbox[name="Client ID"]
   expect=role=dialog >> role=textbox[name="Secret"]
   style=input.agents-app__value { filter: blur(4px) }
-  shot=09-registered
+  shot=10-registered
   click=role=dialog >> role=button[name="Done"]
   expect=text=Chat for work
   scroll=role=heading[name="Registered apps"]
-  shot=10-listed
+  shot=11-listed
   click=css=.agents-tokens__token:has-text("Chat for work") >> role=button[name="Remove"]
   expect=role=alertdialog[name="Remove “Chat for work”?"]
   click=role=alertdialog >> role=button[name="Remove"]
   expect-none=css=.agents-tokens__token:has-text("Chat for work")
 
-# The person ends it, and the app's next call is refused.
+# Each time they allowed it is a connection, the newest first. The person ends
+# both, and the app's next call is refused.
 /account
   expect=role=list[name="Connected apps"] >> text=Desk app
   expect=role=list[name="Connected apps"] >> text=/Saves drafts · Connected/
   scroll=role=list[name="Connected apps"]
-  shot=11-connected-apps
+  shot=12-connected-apps
   click=role=list[name="Connected apps"] >> role=button[name="Disconnect"]
   expect=role=alertdialog[name="Disconnect “Desk app”?"]
-  shot=12-disconnect
+  shot=13-disconnect
+  click=role=alertdialog >> role=button[name="Disconnect"]
+  expect-none=role=list[name="Connected apps"] >> text=/Saves drafts · Connected/
+  click=role=list[name="Connected apps"] >> role=button[name="Disconnect"]
   click=role=alertdialog >> role=button[name="Disconnect"]
   expect-none=role=list[name="Connected apps"] >> role=button[name="Disconnect"]
-  shot=13-disconnected
+  shot=14-disconnected
   eval=setTimeout(() => location.assign("${NOVI_WALKTHROUGH_APP}/ask"))
   expect=text=Novi refused: it has to ask again.
 
@@ -103,7 +123,7 @@
   expect=role=heading[name="This app cannot connect"]
   expect=text=/an address that is not one of its own/
   expect-none=role=button[name="Allow"]
-  shot=14-stranger
+  shot=15-stranger
   goto=/connect
   expect=role=heading[name="This app cannot connect"]
   expect=text=/^This link is not complete/

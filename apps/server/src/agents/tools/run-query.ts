@@ -17,6 +17,8 @@ export const runQuery = defineTool({
   effects: { readOnly: true, idempotent: true },
   input: runQueryInput,
   output: runQueryOutput,
+  // A saved question runs as it is saved, however it is written.
+  composes: (input) => (input.query === undefined ? [] : [input.query]),
   async handler(context, input) {
     const rowLimit = Math.min(input.limit ?? context.rowsPerCall, context.rowsPerCall);
     const runId = newId(context.now);

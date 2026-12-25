@@ -11,7 +11,8 @@
  * | `/` | Offers to connect Novi, as a link |
  * | `/connect` | Sends the browser to Novi, to be allowed; `?as=stranger` asks for the answer at an address it never registered |
  * | `/callback` | Takes Novi's answer, and says what came of it |
- * | `/ask` | Calls a tool with what it holds, and says whether Novi answered |
+ * | `/ask` | Calls a tool that reads with what it holds, and says whether Novi answered |
+ * | `/draft` | Calls the tool that drafts; where Novi says to ask for that first, sends the browser there |
  *
  * Once it listens it prints its address as `NOVI_WALKTHROUGH_APP`, then
  * `ready`.
@@ -82,6 +83,26 @@ async function ask(): Promise<string> {
   }
 }
 
+/**
+ * Calls the tool that drafts, with nothing to draft: returns where Novi has
+ * the person sent to allow it, or, once they have, that Novi answered.
+ */
+async function draft(): Promise<URL | string> {
+  if (!connection) return "Not connected.";
+  const { kept } = connection;
+  const { client, transport } = clientOf(kept);
+  try {
+    await client.connect(transport);
+    await client.callTool({ name: "draft_question", arguments: {} });
+    await client.close();
+    return "Novi answered.";
+  } catch (error) {
+    if (!(error instanceof UnauthorizedError) || !kept.sent) throw error;
+    connection = { kept, transport };
+    return kept.sent;
+  }
+}
+
 const page = (text: string) =>
   `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${NAME}</title><link rel="icon" href="data:,"></head><body><h1>${NAME}</h1><p>${text}</p></body></html>`;
 
@@ -95,6 +116,12 @@ const server = createServer((request, response) => {
     if (url.pathname === "/") return say('<a href="/connect">Connect Novi</a>');
     if (url.pathname === "/callback") return say(await finish(url.searchParams));
     if (url.pathname === "/ask") return say(await ask());
+    if (url.pathname === "/draft") {
+      const came = await draft();
+      return typeof came === "string"
+        ? say(came)
+        : response.writeHead(302, { location: came.href }).end();
+    }
     if (url.pathname !== "/connect") return say("There is nothing here.", 404);
     const to = await begin(`${own}/callback`);
     if (url.searchParams.get("as") === "stranger") {
