@@ -1142,8 +1142,8 @@ export type Opening = string | ((keep: KeptWork) => string);
 
 /** `path` with `draft` kept in the tab and named in its address, as the page names its drafts. */
 export const withDraft =
-  (path: string, draft: QuestionDraft): Opening =>
-  (keep) =>
+  (path: string, draft: QuestionDraft) =>
+  (keep: KeptWork): string =>
     `${path}?q=${draftAddress(keep, draft)}`;
 
 /**
