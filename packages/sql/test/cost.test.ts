@@ -90,14 +90,6 @@ const PAIRS = 11;
 const REPORTED_PAIRS = 5;
 /** Pairs of a budgeted moved time, whose ratios are far above the noise and whose runs take seconds. */
 const MOVE_PAIRS = 3;
-/** Milliseconds within which a statement on a server is run again for a faster time (`once`). */
-const WITHIN_MS = 100;
-/**
- * The same for a budgeted moved time, whose compiled statement takes several
- * hundred: given one run where the short plain one had three, it alone was
- * timed with whatever else the machine did.
- */
-const MOVE_WITHIN_MS = 1_000;
 const REPORT = process.env.NOVI_COST_REPORT;
 const REPORTING = REPORT !== undefined && REPORT !== "";
 const ONLY = process.env.NOVI_COST_ONLY;
@@ -303,8 +295,6 @@ interface Question {
   zone?: string;
   /** Interleaved pairs it is timed in, where not `PAIRS`. */
   pairs?: number;
-  /** How long a run on a server is tried again, where not `WITHIN_MS`. */
-  within?: number;
   /**
    * The column whose range must choose what the engine reads, where the
    * plan says (`PlanShape.narrowed`), unless `unless` gives why not for
@@ -519,7 +509,6 @@ const BUDGETED: Question[] = [
       states: 1,
       zone: "America/New_York",
       pairs: MOVE_PAIRS,
-      within: MOVE_WITHIN_MS,
     }),
   ),
 ];
@@ -625,10 +614,10 @@ const quantile = (values: readonly number[], p: number): number => {
 /**
  * Milliseconds `request` takes on `engine`: of this process's processor
  * time where the engine runs in it; else by the clock, the fastest of up to
- * three runs, each begun within `within` milliseconds, since a run on a
- * server is timed with its waits to be scheduled.
+ * three runs within 100 ms, since a run of a few milliseconds on a server
+ * is mostly waiting to be scheduled.
  */
-async function once(engine: Engine, request: Request, within: number): Promise<number> {
+async function once(engine: Engine, request: Request): Promise<number> {
   const run = () => engine.raw(request.text, request.params, request.kinds);
   if (engine.inProcess) {
     const before = process.cpuUsage();
@@ -638,7 +627,7 @@ async function once(engine: Engine, request: Request, within: number): Promise<n
   }
   let fastest = Number.POSITIVE_INFINITY;
   let spent = 0;
-  for (let runs = 0; runs < 3 && (runs === 0 || spent < within); runs++) {
+  for (let runs = 0; runs < 3 && (runs === 0 || spent < 100); runs++) {
     const started = performance.now();
     await run();
     const took = performance.now() - started;
@@ -663,10 +652,9 @@ async function pairs(
   plain: Request,
   compiledRequest: Request,
   count: number,
-  within = WITHIN_MS,
 ): Promise<Timing> {
-  await once(engine, plain, within);
-  await once(engine, compiledRequest, within);
+  await once(engine, plain);
+  await once(engine, compiledRequest);
   const plainTimes: number[] = [];
   const compiledTimes: number[] = [];
   const ratios: number[] = [];
@@ -675,11 +663,11 @@ async function pairs(
     let plainMs: number;
     let compiledMs: number;
     if (pair % 2 === 0) {
-      plainMs = await once(engine, plain, within);
-      compiledMs = await once(engine, compiledRequest, within);
+      plainMs = await once(engine, plain);
+      compiledMs = await once(engine, compiledRequest);
     } else {
-      compiledMs = await once(engine, compiledRequest, within);
-      plainMs = await once(engine, plain, within);
+      compiledMs = await once(engine, compiledRequest);
+      plainMs = await once(engine, plain);
     }
     plainTimes.push(plainMs);
     compiledTimes.push(compiledMs);
@@ -757,7 +745,7 @@ async function measure(
   const request = result.request;
   const shape = await planShape(engine, request);
   if (!timed) return { shape, measured: { ...base, chars: request.text.length } };
-  const timing = await pairs(engine, plain, request, count, question.within);
+  const timing = await pairs(engine, plain, request, count);
   return {
     shape,
     measured: { ...base, chars: request.text.length, ...timing, load: loadAverage() },
