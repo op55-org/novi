@@ -477,4 +477,39 @@ describe("a name that was lost", () => {
     if (!replacement) throw Error("Missing replacement");
     expect(await outcome(await sum(middle, replacement.name))).toEqual([{ total: 20 }]);
   });
+
+  it("stays lost where the builder between names its fields, and in a builder on other data", async () => {
+    const source = await save(world.native("SELECT 1 AS rid, 300 AS amount"));
+    const refunds = await save(world.native("SELECT 1 AS rid, 20 AS amount"));
+    await run(source);
+    await run(refunds);
+    const chosen = await save(on(source, { fields: [col("rid"), col("amount")] }));
+    const all = await save(on(source));
+    const totals = [await sum(chosen), await sum(all)];
+    await edit(source, world.native("SELECT 1 AS rid"));
+    await run(source);
+    for (const total of totals) expect(await outcome(total)).toMatch(/amount.*missing/);
+    await edit(chosen, world.native("SELECT 1 AS rid, 20 AS amount"));
+    await run(chosen);
+    const other = await world.clients.admin.call(questionRoutes.update, {
+      params: { id: all },
+      body: { revision: (await get(all)).revision, query: on(refunds) },
+    });
+    expect(other.status).toBe(422);
+    expect(other.body).toMatchObject({
+      error: { message: expect.stringMatching(/amount.*reserved for a missing column/) },
+    });
+    for (const total of totals) expect(await outcome(total)).toMatch(/amount.*missing/);
+  });
+
+  it("is not lost while the SQL under it only waits for a run", async () => {
+    const source = await save(world.native("SELECT 1 AS rid, 300 AS amount"));
+    await run(source);
+    const middle = await save(on(source));
+    const total = await sum(middle);
+    await edit(source, world.native("SELECT 2 AS rid, 300 AS amount"));
+    await edit(middle, world.native("SELECT 1 AS rid, 300 AS amount"));
+    await run(middle);
+    expect(await outcome(total)).toEqual([{ total: 300 }]);
+  });
 });

@@ -36,6 +36,7 @@ import { isUnreadableDocument } from "../db/documents.ts";
 import { dataSources, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { lostNames } from "../pipeline/lost-names.ts";
 import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
 import { audit } from "../services/audit.ts";
 import type { Actor, Services } from "../services.ts";
@@ -597,6 +598,7 @@ export async function updateQuestion(
     ? (await authorizeQueryChange(services, checker, sent, id)).resultColumns
     : null;
   const reads = authorized ? await questionReads(services.db, sent, id, services.engines) : null;
+  const lost = authorized ? await lostNames(services, checker, before) : null;
   return changeQuestion(
     services,
     checker,
@@ -610,11 +612,10 @@ export async function updateQuestion(
       const [current] = await tx.select().from(questions).where(eq(questions.id, id));
       if (!current) throw unseen("question");
       const writes = sent !== undefined && !sameJson(sent, current.query);
-      if (writes && !authorized) {
-        throw placed.revision !== before.revision
-          ? new NoviError("conflict", STALE)
-          : new NoviError("forbidden", "You may not change this question's query.");
-      }
+      // What the old query lost was asked of the revision read before, too.
+      if (writes && placed.revision !== before.revision) throw new NoviError("conflict", STALE);
+      if (writes && !lost)
+        throw new NoviError("forbidden", "You may not change this question's query.");
       // Columns are never the client's: those of the query written. A structured question's
       // are described from its query; a native question's belong to one revision of its
       // query, so changing the query clears them until a run of it stores them again.
@@ -629,13 +630,20 @@ export async function updateQuestion(
           ? { name: fields.name, sortKey: nameSortKey(fields.name) }
           : {}),
         ...(fields.description !== undefined ? { description: fields.description } : {}),
-        ...(writes && sent !== undefined
+        ...(writes && sent !== undefined && lost
           ? {
               query: sent,
               ...reads,
               queryType: sent.type,
               datasourceId: sent.datasourceId,
-              resultColumns: await columnsForSave(tx, services.engines, current, described, sent),
+              resultColumns: await columnsForSave(
+                tx,
+                services.engines,
+                current,
+                described,
+                sent,
+                lost,
+              ),
             }
           : {}),
         ...(fields.visualization !== undefined ? { visualization: fields.visualization } : {}),

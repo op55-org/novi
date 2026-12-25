@@ -1070,7 +1070,11 @@ single names privately. On a move or restore across sources, the
 issuing dialect determines which old outputs relied on position. The
 names that wait for the run were single by its rules, and stay so
 whatever the next dialect folds together, which is asked of the new
-layout alone. Uncertain positions end with the move. The question carries
+layout alone. Uncertain positions end with the move. An edit of a builder first asks
+what its old query gives now. A name saved with it that a question or
+table below has lost since is reserved, since its readers were shown it
+as missing and a run of theirs changes no other question. An input
+that is not there or not known as a whole loses no name. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing

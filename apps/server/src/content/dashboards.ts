@@ -45,6 +45,7 @@ import type { QuestionReads } from "../db/question-reads.ts";
 import { dashboardCards, dashboards, dashboardTabs, questions, users } from "../db/schema.ts";
 import { type ChangeMode, changeOrDecide, treeChange } from "../db/transactions.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { lostNames } from "../pipeline/lost-names.ts";
 import { availableColumns, columnsForSave } from "../pipeline/native-names.ts";
 import { targetKey } from "../pipeline/parameters.ts";
 import { audit } from "../services/audit.ts";
@@ -1006,6 +1007,8 @@ interface OwnedChange {
   resultColumns: QueryColumn[] | null;
   /** For a query that is new or changed: what it reads, for its row (`content/reads.ts`). */
   reads: QuestionReads | null;
+  /** The names the stored query no longer gives, which a changed one may not give out again. */
+  lost: ReadonlySet<string>;
   queryChanged: boolean;
 }
 
@@ -1071,7 +1074,8 @@ async function ownedChanges(
     const reads = queryChanged
       ? await questionReads(services.db, input.query, input.id, services.engines)
       : null;
-    changes.push({ input, stored: row, resultColumns: described, reads, queryChanged });
+    const lost = row && queryChanged ? await lostNames(services, checker, row) : new Set<string>();
+    changes.push({ input, stored: row, resultColumns: described, reads, lost, queryChanged });
   }
   return changes;
 }
@@ -1588,8 +1592,13 @@ async function writeOwned(
       .from(questions)
       .where(and(eq(questions.id, input.id), eq(questions.dashboardId, dashboardId)))
       .for("update");
-    // Nothing changes a question in the trash, so one coming back takes what is sent.
-    if (!locked || (locked.archivedAt === null && locked.revision !== input.revision)) {
+    // Nothing changes a question in the trash, so one coming back takes what is sent. What was
+    // decided of a changed query was decided of the revision read before.
+    if (
+      !locked ||
+      (locked.archivedAt === null && locked.revision !== input.revision) ||
+      (change.queryChanged && locked.revision !== change.stored.revision)
+    ) {
       throw new NoviError(
         "conflict",
         `Someone changed the question “${input.name}” since you opened the dashboard. Reload it to see their changes, then make yours again.`,
@@ -1607,7 +1616,14 @@ async function writeOwned(
         ...(change.reads ?? {}),
         visualization: input.visualization,
         resultColumns: change.queryChanged
-          ? await columnsForSave(tx, services.engines, locked, change.resultColumns, input.query)
+          ? await columnsForSave(
+              tx,
+              services.engines,
+              locked,
+              change.resultColumns,
+              input.query,
+              change.lost,
+            )
           : locked.resultColumns,
         archivedAt: null,
         archivedBy: null,

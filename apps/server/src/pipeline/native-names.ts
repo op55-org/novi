@@ -304,13 +304,15 @@ export function builderConflict(row: Owner, columns: QueryColumn[]): string | nu
 
 /** Resolve the issuing dialect before removing any positions. Even
  * on the same source, removing two exact matches first could leave
- * another spelling of that name looking single. */
+ * another spelling of that name looking single. `lost` are the names
+ * the current query no longer gives (`lostNames`). */
 export async function columnsForSave(
   tx: Executor,
   engines: EngineRegistry,
   current: Owner,
   described: QueryColumn[] | null,
   next: Query,
+  lost: ReadonlySet<string>,
 ): Promise<StoredColumns> {
   let previousKey: Dialect["nativeColumns"]["key"] | null | undefined;
   if (current.query.type === "native" && previousColumns(current.resultColumns).length) {
@@ -320,7 +322,7 @@ export async function columnsForSave(
       .where(eq(dataSources.id, current.query.datasourceId));
     previousKey = (source && engines.get(source.engine)?.dialect?.nativeColumns.key) ?? null;
   }
-  return columnsAfterEdit(current, described, next, previousKey);
+  return columnsAfterEdit(current, described, next, previousKey, lost);
 }
 
 /** Use the locked question's history even when restoring an old revision.
@@ -331,6 +333,7 @@ export function columnsAfterEdit(
   described: QueryColumn[] | null,
   next: Query | "run",
   previousKey?: Dialect["nativeColumns"]["key"] | null,
+  lost?: ReadonlySet<string>,
 ): StoredColumns {
   const stored = current.resultColumns;
   const book = history(current.id, stored);
@@ -343,6 +346,7 @@ export function columnsAfterEdit(
   for (const c of previous) {
     if (
       (current.query.type === "native" && (unknown || placed.has(c))) ||
+      lost?.has(c.name) ||
       (retained && !retained.has(c.name))
     ) {
       book.retire(c.name, next === "run" ? null : selectedField(current.query, c));
