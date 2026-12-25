@@ -101,6 +101,9 @@ function wordsOf(
       if (control === undefined) return { source: UNNAMED, values: {} };
       return instead(control, setting, issue.shown, context);
   }
+  if (control === undefined && issue.message.includes("{setting}")) {
+    return { source: UNNAMED, values: {} };
+  }
   return {
     source: issue.message,
     values: {

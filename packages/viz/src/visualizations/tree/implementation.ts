@@ -131,12 +131,6 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
       LEVELS.min,
       LEVELS.max,
     );
-    if (Array.isArray(stored.path) && stored.path.length < LEVELS.min) {
-      reader.issues.push({
-        key: "path",
-        message: "A tree needs two groupings or more; those that fit are drawn.",
-      });
-    }
     return {
       settings: {
         ...readCommon(reader),

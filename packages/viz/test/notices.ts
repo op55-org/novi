@@ -596,11 +596,25 @@ export const NOTICES: readonly NoticeCase[] = [
     settings: {},
   },
   {
-    source: "A tree needs two groupings or more; those that fit are drawn.",
+    source: "{setting}: at least {least} are needed; those that fit are drawn.",
     where: "beside",
     type: "tree",
     result: fixtures.revenueByProduct,
     settings: { path: ["product__title"] },
+  },
+  {
+    source: "{setting}: {column} is chosen twice and used once.",
+    where: "beside",
+    type: "treemap",
+    result: fixtures.revenueByProduct,
+    settings: { path: ["product__title", "product__title"] },
+  },
+  {
+    source: "{setting}: {column} is left out; no more than {limit} can be used.",
+    where: "beside",
+    type: "funnel",
+    result: fixtures.revenueByProduct,
+    settings: { path: ["product__title", "product__category"] },
   },
   {
     source: "Hexagons need rows; the question's bins are drawn as squares.",
