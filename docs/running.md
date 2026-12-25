@@ -1722,7 +1722,8 @@ owner's name, card text, inline chart pictures, table excerpts, links
 and any requested CSV. The CSV can contain all the rows they may
 download. A file over a limit is omitted with a note. A chart whose text
 is outside the packaged fonts travels as a table that says so, with the
-chart's title, description and columns. Wide tables show an
+chart's title, description and columns. A card and its chart both keep
+their names, and a name they share is said once. Wide tables show an
 excerpt. Pivots repeat the row label beside each set of measures and
 keep the totals. Open the item in Novi to see omitted rows or values.
 No remote image or tracking request is needed to open the message. A forwarded copy

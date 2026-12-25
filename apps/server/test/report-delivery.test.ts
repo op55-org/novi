@@ -1,5 +1,6 @@
 import {
   authRoutes,
+  dashboardRoutes,
   groupRoutes,
   newId,
   questionRoutes,
@@ -966,7 +967,8 @@ test("a last part that cannot fit does not claim to leave others out", async ({
   }
 });
 
-test("a chart told as a table keeps its own title in place of its card's", async ({
+test("two cards keep their names beside a title their charts share, and a shared name is said once", async ({
+  admin,
   db,
   owner,
   services,
@@ -975,35 +977,82 @@ test("a chart told as a table keeps its own title in place of its card's", async
 }) => {
   const person = await loadUserSubject(db, owner, null);
   if (!person) throw new Error();
-  const [card] = await db
-    .select()
-    .from(dashboardCards)
-    .where(eq(dashboardCards.questionId, ids.questions.byStatus));
-  if (!card) throw new Error();
-  const read = async (title: string) => {
-    await db
-      .update(dashboardCards)
-      .set({
-        overrides: { title: "Card name", visualization: { type: "bar", settings: { title } } },
-      })
-      .where(eq(dashboardCards.id, card.id));
+  const board = await admin.ok(dashboardRoutes.create, {
+    body: { name: "Sales", collectionId: ids.shared },
+  });
+  let { revision } = board;
+  const read = async (cards: { name: string; title: string }[]) => {
+    const saved = await admin.ok(dashboardRoutes.save, {
+      params: { id: board.id },
+      body: {
+        name: board.name,
+        description: null,
+        revision,
+        parameters: [],
+        tabs: [],
+        questions: [],
+        cards: cards.map(({ name, title }, i) => ({
+          id: newId(),
+          kind: "question" as const,
+          questionId: ids.questions.byStatus,
+          tabId: null,
+          wiring: [],
+          x: 0,
+          y: i * 7,
+          w: 12,
+          h: 7,
+          overrides: { title: name, visualization: { type: "bar", settings: { title } } },
+        })),
+      },
+    });
+    revision = saved.revision;
     const { signal } = new AbortController();
     const pictures = new Pictures(signal);
     const { report } = await reportMessage(
       services,
       person,
-      { ...spec, item: { kind: "dashboard", id: ids.dashboard } },
+      { ...spec, item: { kind: "dashboard", id: board.id } },
       "Owner",
       newId(),
       Date.now(),
       signal,
       pictures,
     ).finally(() => pictures.close());
-    return report?.parts ?? [];
+    if (!report) throw new Error("There is no report.");
+    const { text, html } = emailMessage(
+      { id: newId(), report, token: "token", origin: "http://127.0.0.1" },
+      "reports@example.org",
+    );
+    const times = (body: string, words: string) => body.split(words).length - 1;
+    return {
+      kinds: report.parts.map((part) => part.kind),
+      said: (words: string) => [times(text, words), times(html, words)],
+    };
   };
-  const own = await read("東京");
-  expect(own).toContainEqual(expect.objectContaining({ kind: "table", title: "東京" }));
-  expect(own).not.toContainEqual({ kind: "heading", text: "Card name" });
+  // The packaged fonts lack this title, so both charts are told as tables.
+  const tables = await read([
+    { name: "Wholesale", title: "東京" },
+    { name: "Retail", title: "東京" },
+  ]);
+  expect(tables.kinds).toEqual(["heading", "table", "heading", "table"]);
+  expect(tables.said("Wholesale")).toEqual([1, 1]);
+  expect(tables.said("Retail")).toEqual([1, 1]);
+  expect(tables.said("東京")).toEqual([2, 2]);
+  // A picture says its chart's title in itself, and as its text alternative.
+  const drawn = await read([
+    { name: "Wholesale", title: "Paid orders" },
+    { name: "Retail", title: "Paid orders" },
+  ]);
+  expect(drawn.kinds).toEqual(["heading", "picture", "heading", "picture"]);
+  expect(drawn.said("Wholesale")).toEqual([1, 1]);
+  expect(drawn.said("Paid orders")).toEqual([2, 2]);
+  const equal = await read([
+    { name: "東京", title: " 東京 " },
+    { name: "Retail", title: "Retail" },
+    { name: "Refunds", title: "" },
+  ]);
+  expect(equal.kinds).toEqual(["table", "picture", "picture"]);
+  for (const words of ["東京", "Retail", "Refunds"]) expect(equal.said(words)).toEqual([1, 1]);
 });
 
 test("a channel's own form names the secret a changed connection needs again", async ({
