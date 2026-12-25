@@ -1203,8 +1203,10 @@ even unused duplicates can prevent the engine from reading the rows.
   SQL but cannot read two values by the same key in one result row.
 - For every used output the base type and database type must match.
   PostgreSQL's `int2`, `int4` and `int8` can stand for one another, as
-  can SQLite's declared integer spellings. Other differences in a
-  reported database type require a fresh run, even some widenings.
+  can SQLite's declared integer spellings. A decimal that SQLite no
+  longer declares is left to the check of each value, below. Other
+  differences in a reported database type require a fresh run, even some
+  widenings.
   The SQLite driver steps a prepared zero-row read of `sqlite_schema`
   before each statement. This refreshes even a view that reads no table
   and can otherwise keep its cached definition. SQLite expressions

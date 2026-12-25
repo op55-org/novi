@@ -194,7 +194,7 @@ forEachDialect(({ dialect }) => {
     }
   });
 
-  it("leaves a number no longer declared to a dialect that checks each value it reads", () => {
+  it("leaves a decimal no longer declared to a dialect that checks each value it reads", () => {
     const read = reading(built(dialect, "SELECT * FROM activity", original).native);
     const undeclared = (baseType: QueryColumn["baseType"], databaseType: string) =>
       changedColumn(
@@ -204,6 +204,7 @@ forEachDialect(({ dialect }) => {
       );
     if (dialect.nativeColumns.checkValue) expect(undeclared("decimal", "EURO")).toBeNull();
     else expect(undeclared("decimal", "EURO")).toMatchObject({ now: "unknown" });
+    expect(undeclared("integer", "INTEGER")).toMatchObject({ now: "unknown" });
     expect(undeclared("string", "TEXT")).toMatchObject({ now: "unknown" });
   });
 });

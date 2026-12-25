@@ -4,12 +4,15 @@ import {
   col,
   datasourceRoutes,
   type Query,
+  type QueryColumn,
   questionRoutes,
   type ResultSet,
   runRoutes,
   type Stage,
 } from "@novi/core";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { questions } from "../src/db/schema.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -187,6 +190,31 @@ describe("a person's own SQL", () => {
     expect(shown(await run(on))).toEqual(values);
     expect(await (await file(on)).text()).toMatch(/A1,f00d-1\r?\nB2,f00d-2/);
   });
+});
+
+it("goes on adding up a number whose type name was once taken for a decimal", async () => {
+  shop.exec("CREATE TABLE bills (price EURO); INSERT INTO bills VALUES (1.5), (2)");
+  const id = await save("Bills", world.native("SELECT price FROM bills"));
+  const price: QueryColumn = {
+    name: "price",
+    reportedName: "price",
+    displayName: "price",
+    baseType: "decimal",
+    databaseType: "EURO",
+    kind: "raw",
+    role: "measure",
+  };
+  await world.server.services.db
+    .update(questions)
+    .set({ resultColumns: [price] })
+    .where(eq(questions.id, id));
+  const total = await save(
+    "Total",
+    built(id, { aggregations: [{ name: "total", expr: call("sum", [col("price")]) }] }),
+  );
+  expect((await run(total)).data).toEqual([[3.5]]);
+  await run(id);
+  expect((await run(total)).data).toEqual([[3.5]]);
 });
 
 it("reads a flag and a day stored as another kind as missing", async () => {
