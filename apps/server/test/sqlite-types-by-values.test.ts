@@ -294,17 +294,14 @@ it("forgets the values of a column whose type changed, whatever a late profile s
   shop.exec("UPDATE quotes SET price = 'TBC' WHERE price = 17");
   await syncDatasource(services, world.ids.source);
   let changed = false;
-  const remove = services.pipeline.hooks.add("afterExecute", async (view) => {
-    if (changed || !view.tables.some((table) => table.table === "quotes")) return;
+  services.pipeline.hooks.add("afterExecute", async (view) => {
+    if (changed || !view.tables.some((table) => table.table === "quotes")) return undefined;
     changed = true;
     shop.exec("UPDATE quotes SET price = 17 WHERE price = 'TBC'");
     await syncDatasource(services, world.ids.source);
+    return undefined;
   });
-  try {
-    await profileDatasource(services, world.ids.source);
-  } finally {
-    remove();
-  }
+  await profileDatasource(services, world.ids.source);
   expect(changed).toBe(true);
   expect(await price()).toEqual({ baseType: "decimal", fingerprint: null });
   expect(await choices("quotes", "price")).toEqual([7, 12, 17]);
