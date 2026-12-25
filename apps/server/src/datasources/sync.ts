@@ -619,7 +619,7 @@ export async function syncDatasource(
   try {
     if (tooOld) throw new RoundTooOld();
     pool = await services.connections.lease(datasourceId);
-    const said = wordsOf(services.secrets, { id: datasourceId, secrets: source.secrets });
+    const said = wordsOf(services, { ...source, id: datasourceId });
     const listing = pool.connection.introspect({
       ...(chosen !== null ? { schemas: chosen } : {}),
       ...(resumesAt === null ? {} : { after: resumesAt }),

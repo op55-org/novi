@@ -1955,8 +1955,9 @@ After a source is added, and on a schedule, Novi:
      back only when it is read. A sync that finds tables and can read none
      of them is `failed`: that is the source's fault, not its tables'.
    - What a source names and says is kept in a sync's state without the
-     source's saved secrets, and bounded (`wordsOf`), since a service may
-     echo a key as a table's name.
+     source's saved secrets, or the parts of them its engine says are secret
+     by themselves (`Driver.secretParts`), and bounded (`wordsOf`), since a
+     service may echo a key as a table's name.
    - Drivers list each schema's tables together, so once a listing moves
      past a schema, that schema was read in full. Only tables missing from
      a schema read in full are marked inactive; when the listing ends, so

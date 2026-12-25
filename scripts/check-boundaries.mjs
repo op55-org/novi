@@ -20,11 +20,16 @@ const ALLOWED = {
 };
 
 /**
- * What a package's tests may read, by path, of a package its code may not
- * import: the drivers' client for an engine only an account can run, so
- * that the compiler's tests send and read values as people's questions do.
+ * What a package's tests may read, by path, of another's tests: the
+ * drivers' client for an engine only an account can run, so that the
+ * compiler's tests send and read values as people's questions do, and the
+ * stand-ins for such an engine's service, so that the server's tests read
+ * what a service says as it is kept and told.
  */
-const TESTS_READ = { "packages/sql": ["packages/connectors/test/support"] };
+const TESTS_READ = {
+  "packages/sql": ["packages/connectors/test/support"],
+  "apps/server": ["packages/connectors/test/support"],
+};
 
 /** Packages that must run in a browser: no Node built-ins. */
 const ISOMORPHIC = ["packages/core", "packages/query", "packages/viz"];

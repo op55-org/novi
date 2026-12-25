@@ -142,7 +142,7 @@ async function loadSource(services: Pick<Services, "db">, id: string): Promise<S
  * for administrators: anyone else gets the state alone.
  */
 function syncState(
-  services: Pick<Services, "secrets">,
+  services: Pick<Services, "secrets" | "engines">,
   row: SourceRow,
   administers: boolean,
 ): SyncState {
@@ -159,12 +159,15 @@ function syncState(
  * How far a sync got, as it is told: the place it stands at is kept with
  * the exact names it goes on from, which the source gave (`wordsOf`).
  */
-function toldProgress(services: Pick<Services, "secrets">, row: SourceRow): SyncState["progress"] {
+function toldProgress(
+  services: Pick<Services, "secrets" | "engines">,
+  row: SourceRow,
+): SyncState["progress"] {
   const progress = row.syncProgress;
   if (progress === null || progress.through === null) return progress;
   const { schema, name } = progress.through;
   try {
-    const said = wordsOf(services.secrets, row);
+    const said = wordsOf(services, row);
     const through = { schema: schema === null ? null : said(schema), name: said(name) };
     return { ...progress, through };
   } catch {

@@ -979,6 +979,9 @@ In short:
   list it without columns, which says they were dropped, nor leave it out,
   which says the table was. Reject only where the catalog, a schema of it,
   or the way there fails.
+- **A secret of several values** (a key's file with a private key and its
+  name in it) names those that are secret by themselves in `secretParts`,
+  so that a sync's state holds none of them where a service says one back.
 - **No connection is left behind**, and none returns to the pool with
   session state.
 - **Every connection goes through the `ConnectContext`**: `resolveHost`

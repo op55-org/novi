@@ -323,6 +323,14 @@ export interface Driver {
   schemaChoices?: FormList;
   /** Names offered by the connection form or its schema filter. */
   listChoices?: ListChoices<ConnectContext>;
+  /**
+   * What the form's secrets, given in place, hold that is as secret by
+   * itself, for an engine whose secret is more than one value (a key's file
+   * of several members): a service may say back one of them. Text a source
+   * had a part in is told without these, as without the secrets themselves.
+   * One it cannot read has none; it does not throw.
+   */
+  secretParts?(secrets: Readonly<Record<string, string>>): readonly string[];
   capabilities: DriverCapabilities;
   /**
    * How many statements a data source of this engine runs at once, all of

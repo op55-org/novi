@@ -258,6 +258,14 @@ export function bigqueryDriver(options: BigqueryDriverOptions = {}): Driver {
         await connection.close();
       }
     },
+    secretParts({ key }) {
+      try {
+        return key === undefined ? [] : readServiceAccount(key).secrets;
+      } catch {
+        // Not a key: a connection with it was refused, and nothing was said back.
+        return [];
+      }
+    },
     // One service for every server of an installation. BigQuery's own limits
     // on what runs at once are the project's, and far above it.
     defaultStatementLimit: DEFAULT_STATEMENT_LIMIT,

@@ -33,7 +33,7 @@ export interface ServiceAccount {
   keyId: string | undefined;
   /** The project the account belongs to, where the key says it. */
   project: string | undefined;
-  /** What must never be shown: the key's own text, line by line and whole. */
+  /** What must never be shown: the private key, line by line and whole, and the name Google knows it by. */
   secrets: readonly string[];
 }
 
@@ -61,10 +61,12 @@ export function readServiceAccount(text: string): ServiceAccount {
     privateKey: readPrivateKey(pem),
     keyId,
     project,
-    // A key's last line may be a few characters, which are no secret and might be part of any word.
+    // A few characters, as a key's last line may be, are no secret and might be part of any word.
     secrets: [
       pem,
-      ...pem.split(/\r?\n/).filter((line) => line.length >= 16 && !line.startsWith("-----")),
+      ...[keyId ?? "", ...pem.split(/\r?\n/)].filter(
+        (part) => part.length >= 16 && !part.startsWith("-----"),
+      ),
     ],
   };
 }
