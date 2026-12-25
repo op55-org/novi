@@ -1481,7 +1481,7 @@ export function openDashboard(
   const view = render(<NoviApp app={app} />);
   const router = app.router();
   const queryClient = app.queryClient();
-  return { ...view, router, queryClient, keep: app.keep() };
+  return { ...view, router, queryClient, keep: app.keep(), toaster: app.toaster };
 }
 
 /** The tables each read of tables with their fields asked for, by name, in the order sent. */

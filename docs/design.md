@@ -529,9 +529,11 @@ more, a count ("4 more") that opens them all.
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
-- Escape closes the dialog on top from the moment it is shown, whatever
-  opened it. A toast that shows meanwhile stays; Escape puts it away once
-  no dialog is open.
+- Escape closes what is on top, and that alone, from the moment it is
+  shown and whatever opened it: a dialog, a panel, the command palette, a
+  popover, a list, a menu. A toast that shows meanwhile stays; Escape puts
+  it away once nothing else is open. What floats over the page takes its
+  content's ref from `useEscape` for this.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.
