@@ -579,6 +579,17 @@ async function walk(viewport) {
     },
   };
   const averages = await send("questions", { ...wide, collectionId });
+  // Its line names the column across, however long a title a person gave it.
+  const long = `Day ${"x".repeat(196)}`;
+  const named = await send("questions", {
+    ...wide,
+    name: "Averages by a long name",
+    collectionId,
+    visualization: {
+      type: "pivot",
+      settings: { ...wide.visualization.settings, columns: { Day: { title: long } } },
+    },
+  });
   const pair = await send("dashboards", { name: "Averages and orders", collectionId });
   await send(
     `dashboards/${pair.id}`,
@@ -603,41 +614,60 @@ async function walk(viewport) {
     },
     "PUT",
   );
-  const looksWide = (count, shotName) => async () => {
-    const boxes = view.locator(".dash-card");
-    assert.equal(await boxes.count(), count);
-    for (const card of await boxes.all()) {
-      await card.scrollIntoViewIfNeeded();
-      await card.locator(".viz__body :is([role=grid], [role=figure])").first().waitFor();
-    }
-    await view.evaluate(() => scrollTo(0, 0));
-    const line = view.locator(".viz__footer").first();
-    await line.getByText(/^Too many columns for a pivot/).waitFor();
-    // The window's width as the walkthrough set it: a page that grows can take the window with it.
-    const across = await view.evaluate(() => document.documentElement.scrollWidth);
-    assert.ok(across <= viewport.width, `${shotName} is ${across} px wide`);
-    for (const card of await boxes.all()) {
-      const { x, width } = await card.boundingBox();
-      assert.ok(x >= 0 && x + width <= viewport.width, `A card of ${shotName} is ${width} px wide`);
-    }
-    if (phone) {
-      const more = button(view, "More");
-      await more.waitFor();
-      const { x, width } = await more.boundingBox();
-      assert.ok(x >= 0 && x + width <= viewport.width, `More of ${shotName} is off the screen`);
-      await more.focus();
-      await view.keyboard.press("Enter");
-      const list = view.locator(".viz__notices");
-      await list.getByText(/Choose fewer values or filter “Day”\.$/).waitFor();
-      // The line's button stands in a line of words, which the sizes of the page's controls leave out.
-      await shot(view, `${shotName}-more`, false);
-      await view.keyboard.press("Escape");
-      await list.waitFor({ state: "hidden" });
-    }
-    await shot(view, shotName, false);
-  };
+  const looksWide =
+    (count, shotName, title = "Day") =>
+    async () => {
+      const boxes = view.locator(".dash-card");
+      assert.equal(await boxes.count(), count);
+      for (const card of await boxes.all()) {
+        await card.scrollIntoViewIfNeeded();
+        await card.locator(".viz__body :is([role=grid], [role=figure])").first().waitFor();
+      }
+      await view.evaluate(() => scrollTo(0, 0));
+      const line = view.locator(".viz__footer").first();
+      await line.getByText(/^Too many columns for a pivot/).waitFor();
+      // The window's width as the walkthrough set it: a page that grows can take the window with it.
+      const across = await view.evaluate(() => document.documentElement.scrollWidth);
+      assert.ok(across <= viewport.width, `${shotName} is ${across} px wide`);
+      for (const card of await boxes.all()) {
+        const { x, width } = await card.boundingBox();
+        assert.ok(
+          x >= 0 && x + width <= viewport.width,
+          `A card of ${shotName} is ${width} px wide`,
+        );
+      }
+      if (phone) {
+        const more = button(view, "More");
+        await more.waitFor();
+        const { x, width } = await more.boundingBox();
+        assert.ok(x >= 0 && x + width <= viewport.width, `More of ${shotName} is off the screen`);
+        await more.focus();
+        await view.keyboard.press("Enter");
+        const list = view.locator(".viz__notices");
+        await list.getByText(`Choose fewer values or filter “${title}”.`).waitFor();
+        const inside = await list.evaluate((el) => {
+          const { left, right } = el.getBoundingClientRect();
+          return (
+            el.scrollWidth <= el.clientWidth &&
+            left >= 0 &&
+            right <= el.ownerDocument.body.clientWidth
+          );
+        });
+        assert.ok(inside, `The open notice of ${shotName} leaves its box`);
+        // The line's button stands in a line of words, which the sizes of the page's controls leave out.
+        await shot(view, `${shotName}-more`, false);
+        await view.keyboard.press("Escape");
+        await list.waitFor({ state: "hidden" });
+      }
+      await shot(view, shotName, false);
+    };
   await show({ kind: "question", id: averages.id }, wide.name, looksWide(1, "wide-question"));
   await show({ kind: "dashboard", id: pair.id }, pair.name, looksWide(2, "wide-dashboard"));
+  await show(
+    { kind: "question", id: named.id },
+    "Averages by a long name",
+    looksWide(1, "wide-long-name", long),
+  );
   // A required value belongs to the review, never to the public address.
   const required = await send("questions", {
     name: "Returned items",
