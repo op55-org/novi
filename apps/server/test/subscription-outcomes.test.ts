@@ -218,15 +218,15 @@ test("a copy the relay took is written down before a lost connection can have it
     return read(...args);
   });
   await w.send(id);
-  expect([undone, lost]).toEqual([6, 1]);
-  expect(await w.db.select().from(deliveries)).toMatchObject([{ outcome: "sent" }]);
+  expect.soft([undone, lost]).toEqual([6, 1]);
+  expect.soft(await w.db.select().from(deliveries)).toMatchObject([{ outcome: "sent" }]);
   w.clock.advance(31_000);
   await w.jobs.runDue();
   const after = await told(w);
-  expect(after.activity).toMatchObject({ recipients: 2, delivered: 2, unknown: 0 });
-  expect(after.reports).toHaveLength(2);
+  expect.soft(after.activity).toMatchObject({ recipients: 2, delivered: 2, unknown: 0 });
+  expect.soft(after.reports).toHaveLength(2);
   const ids = after.reports.map((mail) => /^Message-ID:\s*(.*)$/im.exec(mail)?.[1]);
-  expect(new Set(ids).size).toBe(2);
+  expect(ids).toHaveLength(new Set(ids).size);
 });
 
 test("a copy written down while it is prepared again is not sent again", async (w) => {
