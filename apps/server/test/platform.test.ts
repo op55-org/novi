@@ -172,35 +172,37 @@ describe("configuration", () => {
     expect(unknownSettings({ NOVI_PORT: "3000" })).toEqual([]);
   });
 
-  it("opens no copy or upload as a file, wherever the operator keeps them", async () => {
+  it("opens no copy or upload as a file, wherever they are kept and whatever root names them", async () => {
     const root = await realpath(await mkdtemp(join(tmpdir(), "novi-shared-")));
     try {
-      await mkdir(join(root, "synced"));
-      await writeFile(join(root, "synced", "copy.duckdb"), "x");
+      const kept = [join(root, "synced", "source"), join(root, "syncing", "source")];
+      for (const folder of [...kept, join(root, "own", "files")]) {
+        await mkdir(folder, { recursive: true });
+        await writeFile(join(folder, "shop.duckdb"), "x");
+      }
       await writeFile(join(root, "shop.duckdb"), "x");
-      await mkdir(join(root, "syncing"));
-      await writeFile(join(root, "syncing", "work.duckdb"), "x");
-      const config = loadConfig({
-        NOVI_DATA_DIR: join(root, "own"),
-        NOVI_SYNC_DIR: join(root, "synced"),
-        NOVI_SYNC_WORK_DIR: join(root, "syncing"),
-        NOVI_FILE_ROOTS: root,
-      });
-      const context = connectContextOf(config)({
-        sourceTimeZone: "UTC",
-        session: {},
-        languages: {},
-      });
-      await expect(context.resolveFile(join(root, "shop.duckdb"))).resolves.toBe(
-        join(root, "shop.duckdb"),
-      );
-      for (const path of [
-        ["synced", "copy.duckdb"],
-        ["syncing", "work.duckdb"],
-      ]) {
-        await expect(context.resolveFile(join(root, ...path))).rejects.toMatchObject({
-          code: "forbidden",
+      for (const roots of [[root], [root, ...kept], kept, [join(root, "synced")]]) {
+        const config = loadConfig({
+          NOVI_DATA_DIR: join(root, "own"),
+          NOVI_SYNC_DIR: join(root, "synced"),
+          NOVI_SYNC_WORK_DIR: join(root, "syncing"),
+          NOVI_FILE_ROOTS: roots.join(","),
         });
+        const context = connectContextOf(config)({
+          sourceTimeZone: "UTC",
+          session: {},
+          languages: {},
+        });
+        for (const folder of kept) {
+          await expect(context.resolveFile(join(folder, "shop.duckdb"))).rejects.toMatchObject({
+            code: "forbidden",
+          });
+        }
+        for (const open of [join(root, "own", "files"), ...(roots.includes(root) ? [root] : [])]) {
+          await expect(context.resolveFile(join(open, "shop.duckdb"))).resolves.toBe(
+            join(open, "shop.duckdb"),
+          );
+        }
       }
     } finally {
       await rm(root, { recursive: true, force: true });

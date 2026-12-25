@@ -50,7 +50,8 @@ export interface StartOptions {
 /**
  * What drivers may reach: the hosts in `NOVI_ALLOWED_HOSTS`, and files under
  * the data directory's `files` folder and the folders in `NOVI_FILE_ROOTS`,
- * never the rest of the data directory nor, wherever it is, the folder of
+ * never the rest of the data directory unless a root names a folder in it,
+ * nor, wherever they are and whatever root names them, the folders of
  * copies and uploads: a data source on a file there would read past the
  * access rules of the source it belongs to.
  */
@@ -60,11 +61,12 @@ export const connectContextOf =
     createConnectContext({
       allowedHosts: config.allowedHosts,
       fileRoots: [config.filesDir, ...config.fileRoots],
-      deniedDirectories: [
-        config.dataDir,
+      deniedDirectories: [config.dataDir],
+      privateDirectories: [
         config.syncDir,
         ...(config.syncWorkDir === null ? [] : [config.syncWorkDir]),
       ],
+      ownFiles: config.filesDir,
       sourceTimeZone,
       session,
       languages,

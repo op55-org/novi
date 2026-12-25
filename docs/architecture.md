@@ -1843,12 +1843,15 @@ the rest there is planned.
 **Files.** SQLite and DuckDB sources may only open files in the `files`
 folder of the data directory and under directories the operator lists
 (`NOVI_FILE_ROOTS`), resolved through symlinks, and never the rest of
-Novi's own data directory. SQLite is opened read-only with extensions off.
-DuckDB is opened read-only with external access disabled except for the
-source's own data files, extension installation and loading off, its
-home and secret directories set to a path that names nothing
-(`/nonexistent`), secrets never stored in a file, and its configuration
-locked; only `SELECT` statements run.
+Novi's own data directory. The folders of synced copies and uploads, and
+of the copies syncs are writing, are never opened, even where a listed
+directory names one or a folder inside it: a copy is read through its
+source, whose access rules hold there. SQLite is opened read-only with
+extensions off. DuckDB is opened read-only with external access disabled
+except for the source's own data files, extension installation and
+loading off, its home and secret directories set to a path that names
+nothing (`/nonexistent`), secrets never stored in a file, and its
+configuration locked; only `SELECT` statements run.
 
 **What SQL on a DuckDB source can still read.** DuckDB has no switch to
 turn off a function, and checking the statement's plan does not catch
