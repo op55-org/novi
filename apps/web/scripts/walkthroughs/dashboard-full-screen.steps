@@ -50,7 +50,7 @@
   # A filter's list: in the sheet on a phone, under its button elsewhere.
   click-if-visible=role=button[name=/^Filters/]
   click=role=button[name=/^Status/]
-  click=role=checkbox[name="Completed"]
+  click=role=dialog >> text=Completed
   wait=300
   shot=03-filter
   press=Escape
