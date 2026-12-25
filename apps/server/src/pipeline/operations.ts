@@ -16,6 +16,9 @@ import { type DashboardTarget, draftRunJudge } from "../content/dashboards.ts";
 import { canSeeQuestion } from "../content/questions.ts";
 import { inIds } from "../db/arrays.ts";
 import { dashboardCards, dashboards } from "../db/schema.ts";
+import { lostNames } from "./lost-names.ts";
+import { columnsForSave } from "./native-names.ts";
+import { digestOf } from "./readings.ts";
 import {
   compileOnly,
   inTurn,
@@ -97,21 +100,60 @@ export async function runQuestion(
   });
 }
 
-/** Runs a query the client composed; streams `started`, then `result` or `error`. */
+/**
+ * Runs a query the client composed; streams `started`, then `result` or
+ * `error`. A draft of a saved question (`draftOf`) names its columns as
+ * the question will once it is saved so.
+ */
 export async function runAdHoc(
   env: RunEnvironment,
   stream: RunStream,
   query: Query,
   values: ParameterValues,
-  choices: RunChoices = {},
+  choices: RunChoices & { draftOf?: string | undefined } = {},
 ): Promise<void> {
+  const { draftOf } = choices;
+  let namedAs: RunSpec["namedAs"];
+  if (draftOf !== undefined) {
+    try {
+      env = startingRun(env);
+      namedAs = await inTurn(env, () => draftNames(env, draftOf, query));
+    } catch (error) {
+      await stream.emit(errorEvent(error));
+      return;
+    }
+  }
   await runOne(env, stream, {
     kind: "ad-hoc",
     origin: "composed",
     source: { type: "query", query },
     values,
     fresh: choices.fresh,
+    namedAs,
   });
+}
+
+/**
+ * What names the columns of SQL drafted over a saved question: the history
+ * the question would have were it saved with it now, as the save computes
+ * it. One that is gone, or that the person may not see, names nothing, as
+ * for a question not saved yet: nothing here says which of these it is.
+ */
+async function draftNames(
+  env: RunEnvironment,
+  questionId: string,
+  query: Query,
+): Promise<RunSpec["namedAs"]> {
+  if (query.type !== "native") return undefined;
+  const { services, scope } = env;
+  const question = (await scope.stored(questionId))?.row;
+  if (!question || !(await canSeeQuestion(services, scope.checker, question))) return undefined;
+  const { id, resultColumns, visualization } = question;
+  if (digestOf(question.query) === digestOf(query))
+    return { id, columns: resultColumns, settings: visualization.settings };
+  const lost = await lostNames(services, scope.checker, question);
+  const columns = await columnsForSave(services.db, services.engines, question, null, query, lost);
+  return { id, columns };
 }
 
 /**
@@ -299,6 +341,7 @@ async function runDraftCards(
     const run = startingRun(env);
     let turn: Turn;
     let wires: CardWiring[];
+    let namedAs: RunSpec["namedAs"];
     try {
       turn = await takeTurn(run, "card");
     } catch (error) {
@@ -307,6 +350,7 @@ async function runDraftCards(
     }
     try {
       wires = await judge.card(card);
+      if (card.query) namedAs = await draftNames(env, card.questionId, card.query);
     } catch (error) {
       turn.end();
       await stream.emit(errorEvent(error, cardId));
@@ -329,6 +373,7 @@ async function runDraftCards(
               kind: "card",
               origin: "composed",
               source: { type: "query", query: card.query },
+              namedAs,
             }
           : {
               ...common,

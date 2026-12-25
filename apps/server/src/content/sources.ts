@@ -4,8 +4,10 @@ import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
 import { canChangeQuery, queryAccess } from "../access/query-access.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
+import { storedColumnsSchema } from "../db/result-columns.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
+import { offersColumns } from "../pipeline/native-names.ts";
 import type { Services } from "../services.ts";
 import {
   DEFAULT_PART,
@@ -30,14 +32,9 @@ const COLUMNS = {
   dashboardId: questions.dashboardId,
   name: questions.name,
   description: questions.description,
-  // Read as it is stored and checked per row, so one this version cannot read is left out alone.
+  // Both read as stored and checked per row, so one this version cannot read is left out alone.
   query: sql<unknown>`${questions.query}`,
-  columnCount: sql<number>`case when jsonb_typeof(${questions.resultColumns}) = 'array'
-    then jsonb_array_length(${questions.resultColumns})
-    when ${questions.resultColumns}->>'version' in ('2', '3')
-      and ${questions.resultColumns}->>'pending' = 'false'
-      and jsonb_typeof(${questions.resultColumns}->'columns') = 'array'
-    then jsonb_array_length(${questions.resultColumns}->'columns') else 0 end`,
+  resultColumns: sql<unknown>`${questions.resultColumns}`,
   archivedAt: questions.archivedAt,
 };
 
@@ -48,7 +45,7 @@ type Row = {
   name: string;
   description: string | null;
   query: unknown;
-  columnCount: number;
+  resultColumns: unknown;
   archivedAt: Date | null;
 };
 
@@ -122,7 +119,8 @@ export async function questionSources(
           const facts = await questionFacts(checker, row, null);
           if (!contentAllows(facts.level, "view") || isTrashed(facts.trash)) return null;
           const query = querySchema.safeParse(row.query);
-          if (!query.success) {
+          const stored = storedColumnsSchema.safeParse(row.resultColumns);
+          if (!query.success || !stored.success) {
             noteLeftOut(services.logger, "question", row.id);
             return null;
           }
@@ -139,7 +137,11 @@ export async function questionSources(
             name: row.name,
             description: row.description,
             native,
-            columnsKnown: !native || row.columnCount > 0,
+            columnsKnown: offersColumns({
+              id: row.id,
+              query: query.data,
+              resultColumns: stored.data,
+            }),
           };
         }),
       );

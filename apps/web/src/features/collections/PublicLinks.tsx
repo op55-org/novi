@@ -14,11 +14,13 @@ import {
 } from "@novi/core";
 import { controlParameter, hasValue, markBlanks } from "@novi/query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import { apiKey, apiQuery, call, useMe } from "../../api/index.ts";
 import { useSubmit } from "../../app/saving.tsx";
 import { t } from "../../i18n/index.ts";
+import { tRich } from "../../i18n/rich.tsx";
 import {
+  Badge,
   Button,
   DateField,
   Dialog,
@@ -632,6 +634,32 @@ function ReviewFields({
   );
 }
 
+type ReviewedCard = PublicPreview["omitted"][number];
+
+/** A card as the server names it. Its place is a mark beside the words, which no title can draw. */
+function CardName({ card: { text, place } }: { card: ReviewedCard }) {
+  return (
+    <>
+      {text}
+      {place ? (
+        <>
+          {text ? " " : null}
+          <Badge>{t("Card {place}", { place })}</Badge>
+        </>
+      ) : null}
+    </>
+  );
+}
+
+function CardNames({ cards }: { cards: ReviewedCard[] }) {
+  return cards.map((card, i) => (
+    <Fragment key={i}>
+      {i ? ", " : null}
+      <CardName card={card} />
+    </Fragment>
+  ));
+}
+
 function Controls({ controls }: { controls: PublicPreview["contents"]["controls"] }) {
   const timeZone = useReportZone(undefined);
   return controls.map(({ parameter: saved, cards, fields }) => {
@@ -667,7 +695,9 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
           <p>{t("No default")}</p>
         )}
         <p>
-          {cards.length ? t("Filters {cards}", { cards: cards.join(", ") }) : t("Filters no cards")}
+          {cards.length
+            ? tRich("Filters {cards}", { cards: <CardNames cards={cards} /> })
+            : t("Filters no cards")}
         </p>
         {parameter.required ? null : (
           <p>{t("A visitor can clear it, and the cards it filters then show all their rows")}</p>
@@ -687,7 +717,7 @@ function Controls({ controls }: { controls: PublicPreview["contents"]["controls"
         ) : (
           <p>
             {values?.source === "targets" && fields.length
-              ? t("Choices from {fields}", { fields: fields.join(", ") })
+              ? tRich("Choices from {fields}", { fields: <CardNames cards={fields} /> })
               : t("No list of choices")}
           </p>
         )}
@@ -730,18 +760,22 @@ function Summary({ preview }: { preview: PublicPreview }) {
         <Controls controls={preview.contents.controls} />
         {preview.contents.cards
           .filter((card) => !card.questionId)
-          .map(({ title }, i) => (
+          .map(({ text }, i) => (
             <div key={i} className="sharing__label">
-              {title}
+              {text}
             </div>
           ))}
         {preview.contents.questions.map((query) => {
-          const titles = preview.contents.cards
-            .filter((card) => card.questionId === query.id)
-            .map((card) => card.title);
+          const cards = preview.contents.cards.filter((card) => card.questionId === query.id);
           return (
             <div key={query.id}>
-              <strong>{titles.length ? titles.join(", ") : query.name}</strong>
+              {(cards.length ? cards : [{ text: query.name }]).map((card, i) => (
+                <div key={i} className="sharing__label">
+                  <strong>
+                    <CardName card={card} />
+                  </strong>
+                </div>
+              ))}
               <p className="sharing__label">{query.outputs.join(", ")}</p>
               <div className={query.native ? "history-sql" : undefined}>{query.text}</div>
             </div>
@@ -749,11 +783,16 @@ function Summary({ preview }: { preview: PublicPreview }) {
         })}
       </details>
       {preview.omitted.length ? (
-        <p className="sharing__change">
-          {t("Left out because they can’t be shared · {names}", {
-            names: preview.omitted.join(", "),
-          })}
-        </p>
+        <div className="sharing__change">
+          {t("Left out because they can’t be shared")}
+          <ul>
+            {preview.omitted.map((card, i) => (
+              <li key={i}>
+                <CardName card={card} />
+              </li>
+            ))}
+          </ul>
+        </div>
       ) : null}
       <p>
         {t(

@@ -29,6 +29,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { refreshQuestionReads } from "../src/content/reads.ts";
 import { syncCopy } from "../src/datasources/synced.ts";
 import { type DatabaseHandle, embeddedDatabase, openPostgresDatabase } from "../src/db/database.ts";
+import { storedColumnsSchema } from "../src/db/result-columns.ts";
 import { syncedEngine } from "../src/engines.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 // The PostgreSQL server of the run, which upgrades are also tried on; null where there is none.
@@ -132,7 +133,15 @@ it("breaks an in-flight comparison against an old layout without losing its colu
   };
   const retiredNames = ["a".repeat(64)];
   const full = Array.from({ length: 4097 }, (_, i) => i.toString(16).padStart(64, "0"));
-  const layouts = [[], [saved], [{ ...saved, retiredNames }], [{ ...saved, retiredNames: full }]];
+  const layouts = [
+    [],
+    [saved],
+    [{ ...saved, retiredNames }],
+    [{ ...saved, retiredNames: full }],
+    // SQL edited while it repeated a name, which has not run since.
+    { version: 1, retiredNames },
+    { version: 1, retiredNames: full },
+  ];
   for (const columns of layouts) {
     await client.query(
       `INSERT INTO questions (id, collection_id, name, sort_key, query_type, query, visualization,
@@ -158,8 +167,11 @@ it("breaks an in-flight comparison against an old layout without losing its colu
       expect.objectContaining({ columns: [saved], pending: false, retiredNames: [] }),
       expect.objectContaining({ columns: [saved], pending: false, retiredNames }),
       expect.objectContaining({ columns: [saved], pending: false, retiredNames: null }),
+      expect.objectContaining({ columns: [], pending: true, retiredNames }),
+      expect.objectContaining({ columns: [], pending: true, retiredNames: null }),
     ]),
   );
+  expect(rows.every((r) => storedColumnsSchema.safeParse(r.result_columns).success)).toBe(true);
 });
 
 describe("encryption saved before verified was every engine's default", () => {
@@ -885,6 +897,36 @@ describe("subscriptions after public link references", () => {
       await compare(query, db, fresh.query);
     },
   );
+});
+
+describe("how far a subscription is settled", () => {
+  const tag = "0044_subscription_settled";
+  async function settles(query: Query, db: DatabaseHandle) {
+    await query(`INSERT INTO users (id,email,name,sort_key,attributes,created_at,updated_at)
+      VALUES (gen_random_uuid(),'a@example.org','A','a','{}',now(),now())`);
+    await query(`INSERT INTO subscriptions (id,owner_id,spec,zone,next_at)
+      SELECT gen_random_uuid(),users.id,'{}',zone,now()+ahead::interval
+      FROM users,(VALUES ('due','-1 minute'),('ahead','1 day')) AS kept(zone,ahead)`);
+    await db.migrate();
+    // A time already due is still to be sent. None before now is, for a schedule that waits.
+    const rows = await query(`SELECT zone, next_at > settled_at AS kept,
+      settled_at < now() AND settled_at > now() - interval '5 minutes' AS recent
+      FROM subscriptions ORDER BY zone`);
+    expect(rows.rows).toEqual([
+      { zone: "ahead", kept: true, recent: true },
+      { zone: "due", kept: true, recent: true },
+    ]);
+  }
+  it("is every time before the next one on PGlite", async () => {
+    const { client } = await databaseBefore(tag);
+    await settles((text, params) => client.query(text, params), embeddedDatabase(client));
+  });
+  it.skipIf(POSTGRES_URL === null)("is every time before the next one on PostgreSQL", async () => {
+    const { url, query } = await postgresBefore(POSTGRES_URL as string, tag);
+    const db = await openPostgresDatabase(url, { poolSize: 2, name: "novi-upgrade-test" });
+    cleanup.unshift(() => db.close());
+    await settles(query, db);
+  });
 });
 
 describe("public link references", () => {

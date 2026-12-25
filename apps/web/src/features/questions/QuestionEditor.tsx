@@ -1112,6 +1112,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         snapshot={snapshot}
         answerKey={answerKey}
         savedRequest={request}
+        draftOf={question?.id ?? owned?.id}
         values={values}
         onValues={setValues}
         visualization={present.visualization}
@@ -1218,7 +1219,9 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
           dirty={changed}
           close={() => setDialog(null)}
           preview={(version, check) =>
-            version.kind === "question" ? <PastQuestion version={version} check={check} /> : null
+            version.kind === "question" ? (
+              <PastQuestion id={question.id} version={version} check={check} />
+            ) : null
           }
           save={async (body, signal) => {
             // Wait for any rename already sent, but never advance the revision confirmed in History.

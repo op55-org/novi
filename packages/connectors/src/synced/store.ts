@@ -1136,6 +1136,13 @@ export class WorkingCopy {
       widened.map((column) => held.get(column.name) as SyncedColumn),
     );
     let readAgain = JSON.stringify(state.table.key) !== JSON.stringify(declared.key);
+    // Names here are one whatever the case of their letters, so a column whose letters alone
+    // changed case is the one it was, renamed where it stands. (The columns an open table's rows
+    // brought keep their names, and what it declares is named beside them.)
+    const inAnyCase = new Map(
+      open ? [] : state.table.columns.map((column) => [column.name.toLowerCase(), column]),
+    );
+    const renamed = new Set<string>();
     const statements: string[] = [];
     const columns: SyncedColumn[] = [];
     if (readAgain) {
@@ -1148,7 +1155,17 @@ export class WorkingCopy {
       columns.push(...declared.columns);
     } else {
       for (const column of declared.columns) {
-        const had = held.get(column.name);
+        let had = held.get(column.name);
+        const other = had === undefined ? inAnyCase.get(column.name.toLowerCase()) : undefined;
+        if (other !== undefined) {
+          statements.push(
+            `ALTER TABLE ${this.#mainTable(name)} RENAME COLUMN ${quote(other.name)} TO ${quote(column.name)}`,
+          );
+          renamed.add(other.name);
+          had = { ...other, name: column.name };
+          // What an unfinished read wrote holds the name as it was, and so may its place to go on.
+          if (state.pull !== null) readAgain = true;
+        }
         if (had === undefined) {
           statements.push(
             `ALTER TABLE ${this.#mainTable(name)} ADD COLUMN ${quote(column.name)} ${storedType(column)}`,
@@ -1176,7 +1193,7 @@ export class WorkingCopy {
         columns.push(column);
       }
       for (const column of state.table.columns) {
-        if (wanted.has(column.name)) continue;
+        if (wanted.has(column.name) || renamed.has(column.name)) continue;
         // An open table keeps the columns its rows brought; any other drops what went away.
         if (open && !column.lookup) {
           columns.push(column);

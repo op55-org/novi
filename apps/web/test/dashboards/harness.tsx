@@ -71,13 +71,16 @@ export function column(
     baseType,
     kind,
     role: kind === "breakout" ? "dimension" : "measure",
-    encoding: baseType === "string" ? "string" : "f64",
+    encoding: baseType === "string" ? "string" : baseType === "boolean" ? "bool" : "f64",
     ...(field ? { field } : {}),
   };
 }
 
 /** A result of rows, column by column as the server sends it. */
-export function resultOf(columns: ResultColumn[], rows: (string | number)[][]): ResultSet {
+export function resultOf(
+  columns: ResultColumn[],
+  rows: (string | number | boolean)[][],
+): ResultSet {
   return {
     version: 1,
     runId: `run-${Math.random()}`,

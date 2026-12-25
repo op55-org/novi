@@ -14,7 +14,7 @@ import {
 import { tagWords } from "@novi/query";
 import { describe, expect, it } from "vitest";
 import { digestOf } from "../src/pipeline/readings.ts";
-import { publicationChoices, reviewQueries } from "../src/sharing/publication.ts";
+import { cardNames, publicationChoices, reviewQueries } from "../src/sharing/publication.ts";
 
 const source = newId();
 const field = {
@@ -253,7 +253,7 @@ describe("what the publication comparison covers", () => {
   it("includes every destination, question and output in an unchanged takeover", () => {
     const review = reviewQueries(before, before);
     expect(review.changes).toEqual([]);
-    expect(review.contents.cards.map((card) => card.title)).toEqual([
+    expect(review.contents.cards.map((card) => card.text)).toEqual([
       "Sales",
       "Orders · https://example.org/",
       "Summary",
@@ -275,6 +275,117 @@ describe("what the publication comparison covers", () => {
     expect(reviewQueries(before, read(after)).changes).toEqual([
       "Changed the link from https://example.org/ to https://example.org/returns",
       "Reordered the tabs",
+    ]);
+  });
+
+  it("names the place of a changed card that shares its title, before and after", () => {
+    const board = structuredClone(before);
+    const card = board.dashboard?.cards[0];
+    if (card?.kind !== "question" || !board.dashboard) throw new Error("Missing card");
+    const twin = { ...structuredClone(card), id: newId(), y: 5 };
+    board.dashboard.cards.push(twin);
+    read(board);
+    const changed = structuredClone(board);
+    const other = changed.dashboard?.cards.at(-1);
+    if (other?.kind !== "question") throw new Error("Missing card");
+    other.overrides = { ...other.overrides, visualization: { ...chart, type: "line" } };
+    expect(reviewQueries(board, read(changed)).changes).toEqual([
+      "Changed the settings on 1 card (“Sales” card 4)",
+    ]);
+    const removed = structuredClone(board);
+    removed.dashboard?.cards.pop();
+    expect(reviewQueries(board, read(removed)).changes).toEqual([
+      "Removed 1 card (“Sales” card 4)",
+    ]);
+    // Alone under its title again, the card is named by it.
+    card.overrides = { title: "Returns" };
+    const renamed = structuredClone(board);
+    const last = renamed.dashboard?.cards.at(-1);
+    if (last?.kind !== "question") throw new Error("Missing card");
+    last.wiring = [];
+    expect(reviewQueries(read(board), read(renamed)).changes).toEqual([
+      "Changed the settings on 1 card (“Sales”)",
+    ]);
+  });
+});
+
+describe("what tells a card of a review apart", () => {
+  type Card = { title: string; lands?: string[] };
+  const named = (cards: Card[]) => {
+    const names = cardNames(cards.map((card, i) => ({ ...card, id: String(i), place: i + 1 })));
+    return cards.map((_, i) => names.get(String(i)));
+  };
+  /** Everything a review prints for a card: the words, and its place as a mark after them. */
+  const printed = (cards: Card[]) =>
+    named(cards).map((name, i) =>
+      ["", ...(cards[i]?.lands ?? [])].map((land) =>
+        JSON.stringify([[name?.text, land].filter(Boolean).join(" · "), name?.place]),
+      ),
+    );
+
+  // Each title spells what the review would print, or once printed, for another card.
+  it.each([
+    "Stock",
+    "Stock (card 1)",
+    "Stock (card 2)",
+    "Stock card 1",
+    "Stock · Card 1",
+    "Stock · origin",
+    "Stock · origin (card 1)",
+    "Stock · Step 1",
+    "Stock ·",
+    "Card 1",
+    "1",
+    "Stock\u00a0(card 1)",
+  ])("never lets the title %j print as another card", (title) => {
+    const lands = ["origin", "Step 1 · origin", "· origin", "Card 1"];
+    for (const cards of [
+      [
+        { title: "Stock", lands },
+        { title: "Stock", lands },
+        { title, lands },
+      ],
+      [
+        { title: "Stock", lands },
+        { title, lands },
+      ],
+      [{ title, lands }, { title: "Stock" }, { title: "Stock", lands }],
+    ]) {
+      const all = printed(cards);
+      for (const [i, one] of all.entries())
+        for (const other of all.slice(i + 1))
+          expect(one.filter((words) => other.includes(words))).toEqual([]);
+    }
+  });
+
+  it("gives a place only where another card's words could be the same", () => {
+    expect(
+      named([
+        { title: "Stock", lands: ["origin"] },
+        { title: "Stocks", lands: ["origin"] },
+        { title: "Stock (card 1)", lands: ["origin"] },
+        { title: "Sales" },
+      ]),
+    ).toEqual([
+      { text: "Stock" },
+      { text: "Stocks" },
+      { text: "Stock (card 1)" },
+      { text: "Sales" },
+    ]);
+    expect(named([{ title: "Stock" }, { title: "Stock" }, { title: "Sales" }])).toEqual([
+      { text: "Stock", place: 1 },
+      { text: "Stock", place: 2 },
+      { text: "Sales" },
+    ]);
+    // Two titles that look the same are the same to whoever approves them.
+    expect(named([{ title: "Stock A" }, { title: "Stock\u00a0A" }])).toEqual([
+      { text: "Stock A", place: 1 },
+      { text: "Stock\u00a0A", place: 2 },
+    ]);
+    // A card without a title has nothing else to be known by.
+    expect(named([{ title: "" }, { title: "Sales" }])).toEqual([
+      { text: "", place: 1 },
+      { text: "Sales" },
     ]);
   });
 });

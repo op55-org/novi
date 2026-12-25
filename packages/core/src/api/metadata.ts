@@ -114,9 +114,10 @@ export const sourceQuestionSchema = z.strictObject({
   /** Whether it is written in SQL. */
   native: z.boolean(),
   /**
-   * Whether the columns it returns are known. A question written in SQL
-   * has none known until it is run after its SQL last changed, and a
-   * question built on it is refused until then.
+   * Whether a question built on it can read its columns. A question written
+   * in SQL has none known until it is run after its SQL last changed. One
+   * that has used up its column names withholds them until it is saved as a
+   * new question. A question built on it is refused until then.
    */
   columnsKnown: z.boolean(),
 });

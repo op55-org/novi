@@ -23,6 +23,7 @@ import {
   queryInputSchema,
   querySchema,
   questionRoutes,
+  runRoutes,
   viewSortSchema,
 } from "@novi/core";
 import {
@@ -118,6 +119,8 @@ export interface QuestionRunCall {
   query: StructuredQuery | null;
   fresh: boolean;
   sql?: NativeQuery | null | undefined;
+  /** For a query it sent: the saved question it is a draft of, where it named one. */
+  draftOf?: string | undefined;
   /** The values of a SQL question's tags, by name, as sent; undefined when none were. */
   parameters?: ParameterValues | undefined;
 }
@@ -415,8 +418,17 @@ export class FakeQuestionApi {
       return windowStream(answer, signal, this.heartbeats);
     }
     if (savedRun || adHoc) {
+      const sent = adHoc ? runRoutes.adHoc.body?.safeParse(body) : undefined;
+      if (sent && !sent.success) {
+        const refused = refuse(400, "invalid-request", "The run is not one the server reads.");
+        return new Response(JSON.stringify(refused.body), {
+          status: refused.status,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       const run = runOf(adHoc ? (body?.query as Query | undefined) : null, {
         questionId: savedRun?.[1] ?? null,
+        ...(sent?.data.draftOf === undefined ? {} : { draftOf: sent.data.draftOf }),
         fresh: body?.fresh === true,
         parameters: body?.parameters as ParameterValues | undefined,
       });

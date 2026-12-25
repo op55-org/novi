@@ -3,7 +3,7 @@ import { sameExpr } from "@novi/query";
 import type { AccessChecker } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { Executor } from "../db/database.ts";
-import { reservations, withReservations } from "../db/result-columns.ts";
+import { plainForm, reservations, withReservations } from "../db/result-columns.ts";
 import { availableColumns, publishedColumns, publishedKeys } from "../pipeline/native-names.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { QueryScope, type StoredQuestion } from "../pipeline/scope.ts";
@@ -67,7 +67,7 @@ export class PublishedScope extends QueryScope {
         sameExpr(row.query, live.row.query) &&
         current.length &&
         this.#copy.version === 2 &&
-        this.#copy.remembered[id] !== digestOf(live.row.resultColumns)
+        this.#copy.remembered[id] !== digestOf(plainForm(live.row.resultColumns))
       ) {
         row.resultColumns = publishedColumns(availableColumns(row), current, this.confirmed(id));
       }

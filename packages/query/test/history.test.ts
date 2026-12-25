@@ -163,6 +163,18 @@ describe("the words of a revision", () => {
     expect(compareVersions(before, after, names).changes).toEqual(expected),
   );
 
+  it("names a card by its title, and by its place where the title could be another's", () => {
+    const moved = { ...dashboard, cards: [{ ...card, x: card.x + 1 }] };
+    const changes = (title: string | undefined, at?: number) =>
+      compareVersions(dashboard, moved, { ...names, question: () => title, place: () => at })
+        .changes;
+    expect(changes("Stock")).toEqual(["Moved 1 card (“Stock”)"]);
+    expect(changes("Stock", 2)).toEqual(["Moved 1 card (“Stock” card 2)"]);
+    expect(changes("", 2)).toEqual(["Moved 1 card (card 2)"]);
+    // A card whose title cannot be read says nothing of where it is either.
+    expect(changes(undefined, 2)).toEqual(["Moved 1 card"]);
+  });
+
   it("describes tag values exactly and never names an unavailable field", () => {
     const query: NativeQuery = {
       type: "native",

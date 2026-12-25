@@ -24,7 +24,7 @@ import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
 import { tooManyCards } from "./items.ts";
 import type { Answer, Pictures } from "./pictures.ts";
-import { messageContent } from "./text.ts";
+import { messageContent, sameLine } from "./text.ts";
 
 /** The authorized parts of one person's report, in reading order. */
 export interface Report {
@@ -155,9 +155,9 @@ export async function reportMessage(
           const part = held.result.rowCount
             ? await pictures.answer({ title: name, result: held.result, choice, locale: "en" })
             : null;
-          // A picture and a chart told as a table carry the chart's own title, the card's in its absence.
-          const named = part?.kind === "picture" || (part?.kind === "table" && !!part.title);
-          if (!named && spec.item.kind === "dashboard") title(name);
+          // A card and its chart may have names of their own. Both are kept, and one they share is said once.
+          const own = part && "title" in part ? (part.title ?? "") : "";
+          if (spec.item.kind === "dashboard" && !sameLine(own, name)) title(name);
           if (part) add(part);
           else say("No rows match.");
           success++;
