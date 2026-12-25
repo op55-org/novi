@@ -484,7 +484,10 @@ While words are in Browse data's search, only the data sources with a
 table to show for them are listed. A data source whose tables a sync
 could not read says that in place of its tables: with a link to its page
 for whoever manages data sources, and that an administrator can sync it
-again for anyone else.
+again for anyone else. Where it still has tables, they stay usable under
+one line, "Its last sync failed, so new tables may be missing.", with the
+same link for whoever manages it. A search that finds nothing names the
+data sources whose tables were not all read: "The list is incomplete."
 
 When a list fails, Retry returns focus to the search. A changed form says
 to reopen it, and a request limit says how long to wait. Names can still

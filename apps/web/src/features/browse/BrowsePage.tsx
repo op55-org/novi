@@ -80,7 +80,9 @@ export function BrowsePage() {
 /**
  * The sources over their tables, with a search of every source's tables by
  * name. While words are in the field, only the sources with a table to
- * show for them, or whose answer failed, are listed.
+ * show for them, or whose answer failed, are listed; when none is, a
+ * source whose tables were not all read is named, since the table may be
+ * in it.
  */
 function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
   const keep = useListPlace();
@@ -108,6 +110,7 @@ function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
       })
     : sources;
   const looking = words !== "" && lists.some((tables) => tables.isPending);
+  const unread = building.filter(({ sync }) => mayMissTables(sync)).map((source) => source.name);
   return (
     <>
       {building.length > 0 ? (
@@ -147,11 +150,27 @@ function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
       </div>
       <div role="status">
         {words !== "" && !looking && shown.length === 0 ? (
-          <p className="browse__note">{t("No table matches “{query}”.", { query: words })}</p>
+          <p className="browse__note">
+            {t("No table matches “{query}”.", { query: words })}
+            {unread.length > 0
+              ? ` ${t("The list is incomplete: Novi has not read all of {sources}.", {
+                  sources: new Intl.ListFormat(locale(), { type: "conjunction" }).format(unread),
+                })}`
+              : null}
+          </p>
         ) : null}
       </div>
     </>
   );
+}
+
+/**
+ * Whether a source may have tables Novi has not read: its last sync did not
+ * read them all, or its first has not ended. One being read again after a
+ * sync that did has the tables of that one.
+ */
+function mayMissTables({ status, lastSyncedAt }: DatasourceSummary["sync"]): boolean {
+  return status === "pending" || status === "running" ? lastSyncedAt === null : status !== "ok";
 }
 
 const rowFormat = () =>
@@ -182,9 +201,10 @@ function Source({ source, tables }: { source: DatasourceSummary; tables: Tables 
         </Loading>
       ) : tables.firstError ? (
         listEnd({ list: tables, failure: t("Novi could not list this data source's tables") })
-      ) : listed.length === 0 ? (
-        <NoTables source={source} />
       ) : (
+        <SyncNote source={source} empty={listed.length === 0} />
+      )}
+      {listed.length > 0 ? (
         <LinkList label={t("Tables in {source}", { source: source.name })}>
           {listed.map((table) => (
             <LinkListItem
@@ -225,43 +245,51 @@ function Source({ source, tables }: { source: DatasourceSummary; tables: Tables 
             />
           ))}
         </LinkList>
-      )}
+      ) : null}
       {tables && listed.length > 0 ? <LoadMore boundary={tables.boundary} /> : null}
     </section>
   );
 }
 
 /**
- * Why a source questions can be built on offers no table: its tables are
- * being read, a sync could not read them, or none is the person's to ask
- * about. A failed sync is led to by whoever may mend it, on the source's
- * page, which says what went wrong.
+ * What a source questions can be built on says of its tables, in one line.
+ * Where it shows none (`empty`): they are being read, a sync could not read
+ * them, or none is the person's to ask about. Where it shows some: only
+ * that a sync did not read them all, so one may be missing. Whoever may
+ * mend a failed sync is led to the source's page, which says what went
+ * wrong.
  */
-function NoTables({ source }: { source: DatasourceSummary }) {
+function SyncNote({ source, empty }: { source: DatasourceSummary; empty: boolean }) {
   const me = useMe();
   switch (source.sync.status) {
     case "pending":
     case "running":
-      return <p className="browse__note">{t("Reading its tables…")}</p>;
+      return empty ? <p className="browse__note">{t("Reading its tables…")}</p> : null;
     case "ok":
-      return <p className="browse__note">{t("No tables you can ask about here.")}</p>;
+      return empty ? (
+        <p className="browse__note">{t("No tables you can ask about here.")}</p>
+      ) : null;
     case "incomplete":
     case "unfinished":
     case "failed": {
-      const failed =
-        source.sync.status === "failed"
-          ? t("Novi could not read this data source's tables.")
-          : t("Novi has not read all of this data source's tables.");
+      const manages = me.isAdmin || me.can.manageDataSources;
       return (
         <p className="browse__note">
-          {failed}{" "}
-          {me.isAdmin || me.can.manageDataSources ? (
-            <Link to="/admin/datasources/$id" params={{ id: source.id }}>
-              {t("See why, and sync it again")}
-            </Link>
-          ) : (
-            t("An administrator can sync it again.")
-          )}
+          {source.sync.status !== "failed"
+            ? t("Novi has not read all of this data source's tables.")
+            : empty
+              ? t("Novi could not read this data source's tables.")
+              : t("Its last sync failed, so new tables may be missing.")}
+          {manages ? (
+            <>
+              {" "}
+              <Link to="/admin/datasources/$id" params={{ id: source.id }}>
+                {t("See why, and sync it again")}
+              </Link>
+            </>
+          ) : empty ? (
+            ` ${t("An administrator can sync it again.")}`
+          ) : null}
         </p>
       );
     }
