@@ -145,6 +145,8 @@ export interface Presence {
    * Undefined where whatever is there reads.
    */
   test: (column: Sql) => Sql | undefined;
+  /** `Dialect.keyAbsent` of a column that holds what `column` does, where the dialect says it. */
+  absent?: ((column: Sql) => Sql | undefined) | undefined;
 }
 
 /** A constant of a list bound as one value (`Dialect.bindList`), and the kind it is bound as. */
@@ -580,6 +582,15 @@ export interface Dialect extends RenderTarget {
     /** On the target only, the reference whose reading is also checked. */
     reference?: JoinColumn,
   ) => Sql | undefined;
+  /**
+   * Where an index gives a column of times in order, so a summary by it can
+   * stop at its limit: a condition that holds exactly where `keyPresent` or
+   * the column's reader takes the value as missing, a null included, written
+   * as ranges of the bare column for that index to serve. At most one value
+   * the engine keeps, such as `-infinity`, may come before every one that
+   * reads. Undefined elsewhere (`QueryCompiler.firstGroups`).
+   */
+  keyAbsent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
   keyEquality?: (left: Sql, right: Sql, field: BaseType, key: BaseType) => Sql | undefined;
   /** Exact equality where the order by bytes is unnecessary or unavailable. */

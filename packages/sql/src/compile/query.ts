@@ -429,6 +429,8 @@ export class QueryCompiler {
   private readonly merged = new Map<Sql, number>();
   private readonly mergedSizes = new WeakMap<Sql, number>();
   private tableReads = 0;
+  /** Whether a step reads its input twice so as to stop at its limit (`firstGroups`). */
+  private stopsEarly = false;
   /** Projected keys may lose their type (UUID to text) or precision (time
    * to milliseconds). Keep the stored column beside its displayed value
    * only where a later stage or an outer question needs it for a join. */
@@ -765,6 +767,7 @@ export class QueryCompiler {
     return {
       column,
       test: (held) => storedPresence(dialect, settings, held, kept, "reference"),
+      absent: (held) => dialect.keyAbsent?.(held, kept, settings),
     };
   }
 
@@ -1253,16 +1256,28 @@ export class QueryCompiler {
         (!stage.grouped || value.storedText?.key !== undefined || value.keyValue !== undefined)
       );
     };
+    // Sorted by its one grouping from the first, with a limit, a step can
+    // stop reading where the limit is reached.
+    const [sort] = stage.orderBy;
+    const fromFirst =
+      stage.orderBy.every(({ expr }) => expr.kind === "output") &&
+      (sort === undefined ||
+        (sort.expr.kind === "output" && sort.expr.index === 0 && sort.direction === "asc"));
+    const whole =
+      layered || limit === undefined || stage.someRows || !fromFirst
+        ? undefined
+        : this.firstGroups(stage, values, from, remaining, compiler, limit + offset);
     const merged = layered
       ? undefined
-      : this.groupedAsStored(
+      : (whole ??
+        this.groupedAsStored(
           stage,
           values,
           from,
           remaining,
           compiler,
           (index, value) => checked(index) !== undefined || joinedLater(index, value),
-        );
+        ));
     if (merged !== undefined) {
       from = merged.from;
       remaining.length = 0;
@@ -1400,7 +1415,7 @@ export class QueryCompiler {
       .filter((filter) => !layered || filter.level === deepest)
       .map((filter) => compiler.compile(filter.expr, "condition").sql);
     if (filters.length > 0) clauses.push(sql`WHERE ${join(filters, " AND ")}`);
-    if (stage.breakouts.length > 0 && !distinct) {
+    if (stage.breakouts.length > 0 && !distinct && whole === undefined) {
       const positions = stage.breakouts.map((_, index) => index + 1);
       for (let i = 0; i < keyAliases.size; i++) positions.push(compiled.length + i + 1);
       clauses.push(sql`GROUP BY ${raw(positions.join(", "))}`);
@@ -1514,6 +1529,104 @@ export class QueryCompiler {
   }
 
   /**
+   * The first `count` groups of a step grouped by one time that is kept in
+   * order (`Dialect.keyAbsent`), the group of missing times last, as rows
+   * the select around them only sorts and limits.
+   *
+   * The step is grouped by the column as stored, sorted by it, and limited
+   * to one group more than asked for, so an index lets it stop there. At
+   * most one group that reads as blank (`-infinity`) comes before those that
+   * read, so either enough that read are among them, or all are. In the
+   * second case the missing times are complete where they are one group. As
+   * two or more (NULL beside `infinity`) some may lie past the limit, so
+   * their rows alone are read again, by the column's ranges, as one group.
+   * Nothing is read twice for the usual column, whose only blank is NULL.
+   *
+   * Once in a statement, since it writes the step's input twice, and not
+   * over a SQL question, whose rows an engine keeps whole to read them twice.
+   */
+  private firstGroups(
+    stage: ResolvedStage,
+    values: readonly Compiled[],
+    from: Sql,
+    filters: readonly { expr: ResolvedExpr; level: number }[],
+    compiler: ExprCompiler,
+    count: number,
+  ): { from: Sql; values: Compiled[] } | undefined {
+    const { dialect } = this.statement;
+    const key = values[0];
+    if (
+      this.stopsEarly ||
+      this.native.length > 0 ||
+      !stage.grouped ||
+      stage.breakouts.length !== 1 ||
+      stage.outputs.length !== values.length ||
+      key?.stored === undefined ||
+      this.statement.time.sortable(key) !== key
+    ) {
+      return undefined;
+    }
+    const absent = key.present?.absent?.(key.stored.column);
+    if (absent === undefined) return undefined;
+    this.stopsEarly = true;
+    const names = values.map((_, index) => raw(this.statement.name("k", index)));
+    const [time, ...rest] = names as [Sql, ...Sql[]];
+    const where = filters.map((filter) => compiler.compile(filter.expr, "condition").sql);
+    const groups = (grouping: Sql, conditions: readonly Sql[]): Sql => {
+      const written = [grouping, ...values.slice(1).map((value) => readable(value).sql)];
+      const select = written.map((value, index) => sql`${value} AS ${names[index] as Sql}`);
+      const kept = conditions.length === 0 ? empty : sql`\nWHERE ${join(conditions, " AND ")}`;
+      return sql`SELECT ${join(select, ", ")}\nFROM ${from}${kept}\nGROUP BY 1`;
+    };
+    const stored = raw(this.statement.alias("g"));
+    const first = raw(this.statement.alias("g"));
+    const alias = raw(this.statement.alias("g"));
+    const read = readable(this.storedAgain(key, time)).sql;
+    const incomplete = sql`(SELECT COUNT(*) - COUNT(${time}) > 1 AND COUNT(${time}) < ${raw(String(count))} FROM ${first})`;
+    const body = join(
+      [
+        sql`WITH ${first} AS (SELECT ${join([sql`${read} AS ${time}`, ...rest], ", ")}`,
+        sql`FROM (${groups(key.stored.column, where)}`,
+        sql`ORDER BY ${dialect.orderKey(time, "asc")}`,
+        sql`${dialect.limit(count + 1)}) AS ${stored})`,
+        sql`SELECT ${join(names, ", ")} FROM ${first}`,
+        sql`WHERE ${time} IS NOT NULL OR NOT ${incomplete}`,
+        raw("UNION ALL"),
+        sql`(${groups(readable(key).sql, [...where, absent, incomplete])})`,
+      ],
+      "\n",
+    );
+    return {
+      from: sql`(${body}) AS ${alias}`,
+      values: values.map((value, index) => ({
+        ...readFrom(sql`${alias}.${names[index] as Sql}`, value),
+        present: undefined,
+      })),
+    };
+  }
+
+  /** The time a select passed on as it was stored in `column`, read as the column it came from is. */
+  private storedAgain(value: Compiled, column: Sql): Compiled {
+    const { dialect, settings } = this.statement;
+    const read = dialect.storedRead?.(column, {
+      baseType: value.type,
+      databaseType: value.databaseType,
+    });
+    const storage = (value.stored as NonNullable<Compiled["stored"]>).storage;
+    const time = dialect.time.read(read?.sql ?? column, storage, {
+      sourceZone: settings.sourceTimeZone,
+      type: value.type === "date" ? "date" : "datetime",
+    });
+    return {
+      ...value,
+      sql: time.sql,
+      stored: { storage, column },
+      present: presentAt(value.present, column),
+      storedRead: read,
+    };
+  }
+
+  /**
    * A step that groups by a column read as stored or missing
    * (`StoredRead.present`: MySQL's dates that name no day; and
    * `Compiled.present`: a time no result shows), grouped first by
@@ -1533,7 +1646,6 @@ export class QueryCompiler {
     compiler: ExprCompiler,
     readByColumn: (index: number, value: Compiled) => boolean,
   ): { from: Sql; values: Compiled[] } | undefined {
-    const { dialect } = this.statement;
     const groupings = stage.breakouts.length;
     if (!stage.grouped || groupings === 0 || stage.outputs.length !== values.length)
       return undefined;
@@ -1586,24 +1698,7 @@ export class QueryCompiler {
         const keyValue = handedOn[index] === undefined ? undefined : reference(index, "h");
         return { ...readFrom(reference(index), value), present: undefined, keyValue };
       }
-      // The column as read again, over the inner select's stored column.
-      const column = reference(index);
-      const read = dialect.storedRead?.(column, {
-        baseType: value.type,
-        databaseType: value.databaseType,
-      });
-      const storage = (value.stored as NonNullable<Compiled["stored"]>).storage;
-      const time = dialect.time.read(read?.sql ?? column, storage, {
-        sourceZone: this.statement.settings.sourceTimeZone,
-        type: value.type === "date" ? "date" : "datetime",
-      });
-      return {
-        ...value,
-        sql: time.sql,
-        stored: { storage, column },
-        present: presentAt(value.present, column),
-        storedRead: read,
-      };
+      return this.storedAgain(value, reference(index));
     });
     return { from: sql`(${join(body, "\n")}) AS ${raw(alias)}`, values: outer };
   }

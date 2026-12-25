@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { compile, type Dialect, postgres, tryCompile } from "../src/index.ts";
 import { UUIDS } from "./engines/common.ts";
 import { POSTGRES } from "./engines/postgres.ts";
-import { forEachDialect, forEachEngine } from "./engines.ts";
+import { forEachDialect, forEachEngine, run } from "./engines.ts";
 import { nativeTable, relations, schemaOf, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
 import { expectNested } from "./nested-arrays.ts";
@@ -174,6 +174,188 @@ forEachEngine(
   { of: [POSTGRES] },
 );
 
+forEachEngine(
+  ({ engines, it, descriptor: { schema } }) => {
+    describe("a limited summary by a time as it is kept", () => {
+      const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC" };
+      const day = (n: number) => `2024-01-0${n}`;
+      const FAR = "290000-01-01";
+      /** The times of each table: which of them show blank, and where a limit can fall among them. */
+      const tables = {
+        all: [
+          day(1),
+          day(1),
+          day(2),
+          day(3),
+          "infinity",
+          "-infinity",
+          "-infinity",
+          FAR,
+          null,
+          null,
+        ],
+        nulls: [day(1), day(2), day(2), day(3), null, null],
+        first: [day(1), day(2), "-infinity", "-infinity"],
+        last: [day(1), day(2), "infinity", FAR, "infinity"],
+        blank: ["infinity", "-infinity", null],
+        read: [day(1), day(2), day(3)],
+      };
+      const types = [
+        ["timestamptz", "datetime", "instant"],
+        ["timestamp", "datetime", "local"],
+        ["date", "date", "date"],
+      ] as const;
+      const columns = types.map(([type, base, storage]) => ({
+        ...info(`a_${type}`, base, type),
+        temporalStorage: storage,
+      }));
+      const table = (name: string) => ({
+        schema,
+        name,
+        displayName: name,
+        columns: [info("id", "integer", "integer"), ...columns],
+      });
+      const metadata = metadataFrom([...Object.keys(tables), "many"].map(table));
+      const kept = [["id", "integer"], ...types.map(([type]) => [`a_${type}`, type])] as [
+        string,
+        string,
+      ][];
+      const ask = (name: string, stages: Stage[], options: { maxRows?: number; offset?: number }) =>
+        compile(resolve(tableQuery("postgres", name, ...stages), metadata), postgres, {
+          ...zones,
+          weekStart: 1,
+          ...options,
+        });
+      const by = (column: string, more: Partial<Stage> = {}): Stage => ({
+        breakouts: [{ name: "at", expr: col(column) }],
+        aggregations: [
+          { name: "n", expr: call("count", []) },
+          // Groups of groups cannot make this one.
+          { name: "mean", expr: call("avg", [col("id")]) },
+        ],
+        ...more,
+      });
+
+      beforeAll(async () => {
+        for (const engine of engines) {
+          for (const [name, times] of Object.entries(tables)) {
+            await engine.create(
+              name,
+              kept,
+              times.map((at, index) => [index + 1, ...types.map(() => at)]),
+            );
+          }
+          const many = nativeTable(engine, "many");
+          await engine.raw(
+            `CREATE TABLE ${many} AS SELECT n AS id, ${types
+              .map(
+                ([type]) =>
+                  `CAST(TIMESTAMP '2020-01-01' + n * INTERVAL '1 day' AS ${type}) AS a_${type}`,
+              )
+              .join(", ")} FROM generate_series(1, 20000) AS n`,
+            [],
+          );
+          await engine.raw(
+            `INSERT INTO ${many} SELECT 0, blank, blank, blank FROM (VALUES ('infinity'), ('-infinity'), (NULL)) AS v (blank)`.replace(
+              "blank, blank, blank",
+              types.map(([type]) => `CAST(blank AS ${type})`).join(", "),
+            ),
+            [],
+          );
+          for (const [type] of types) await engine.raw(`CREATE INDEX ON ${many} (a_${type})`, []);
+          await engine.raw(`ANALYZE ${many}`, []);
+        }
+      });
+
+      it("answers the first groups of the whole, the blank one last and complete", async () => {
+        for (const engine of engines) {
+          for (const [name, times] of Object.entries(tables)) {
+            const rows = times.map((at, index) => ({
+              id: index + 1,
+              at: at?.startsWith("2024") ? Date.parse(at) : null,
+            }));
+            const summary = (from: typeof rows) =>
+              [...new Set(from.map(({ at }) => at))]
+                .sort((a, b) => (a === null ? 1 : b === null ? -1 : a - b))
+                .map((at) => {
+                  const ids = from.filter((row) => row.at === at).map(({ id }) => id);
+                  return [at, ids.length, ids.reduce((sum, id) => sum + id, 0) / ids.length];
+                });
+            const later = call(">", [col("id"), lit(1)]);
+            for (const [type] of types) {
+              const column = `a_${type}`;
+              const read = async (
+                stages: Stage[],
+                options: { maxRows?: number; offset?: number } = {},
+              ) => {
+                const { request, decoding } = ask(name, stages, options);
+                return run(engine, request, decoding, zones);
+              };
+              for (let limit = 1; limit <= 6; limit++) {
+                const label = `${engine.name} ${name} ${type}, first ${limit}`;
+                const whole = summary(rows);
+                expect
+                  .soft(await read([by(column, { limit })]), label)
+                  .toEqual(whole.slice(0, limit));
+                expect
+                  .soft(
+                    await read([by(column)], { maxRows: limit, offset: 1 }),
+                    `${label} after one`,
+                  )
+                  .toEqual(whole.slice(1, 1 + limit));
+                expect
+                  .soft(await read([by(column, { limit, filters: [later] })]), `${label}, narrowed`)
+                  .toEqual(summary(rows.slice(1)).slice(0, limit));
+                const [counted] = await read([
+                  by(column, { limit }),
+                  { aggregations: [{ name: "rows", expr: call("sum", [col("n")]) }] },
+                ]);
+                expect
+                  .soft(Number(counted?.[0]), `${label}, a step later`)
+                  .toBe(whole.slice(0, limit).reduce((sum, row) => sum + Number(row[1]), 0));
+              }
+            }
+          }
+        }
+      }, 60_000);
+
+      it("stops reading at its limit, by the column's index", async () => {
+        interface Node {
+          "Node Type": string;
+          "Relation Name"?: string;
+          "Actual Rows": number;
+          "Actual Loops": number;
+          Plans?: Node[];
+        }
+        const scans = (node: Node): Node[] => [
+          ...(node["Relation Name"] === "many" ? [node] : []),
+          ...(node.Plans ?? []).flatMap(scans),
+        ];
+        for (const engine of engines) {
+          for (const [type] of types) {
+            const label = `${engine.name} ${type}`;
+            const { text, params } = ask("many", [by(`a_${type}`)], { maxRows: 2 }).request;
+            const [answer] = await engine.raw(`EXPLAIN (ANALYZE, FORMAT JSON) ${text}`, params);
+            const plan = answer?.[0];
+            const [explained] = (typeof plan === "string" ? JSON.parse(plan) : plan) as [
+              { Plan: Node },
+            ];
+            const read = scans(explained.Plan);
+            expect(read.length, label).toBeGreaterThan(0);
+            expect(
+              read.filter((node) => node["Node Type"] === "Seq Scan"),
+              label,
+            ).toEqual([]);
+            const rows = read.reduce((sum, n) => sum + n["Actual Rows"] * n["Actual Loops"], 0);
+            expect(rows, label).toBeLessThan(10);
+          }
+        }
+      });
+    });
+  },
+  { of: [POSTGRES] },
+);
+
 describe("PostgreSQL's exact numbers", () => {
   it("are bound as written", () => {
     expectBinding(postgres, [["99999999999999999999999999999999999999", "bound"]]);
@@ -268,6 +450,29 @@ forEachDialect(
           from,
           "GROUP BY 1",
           order,
+        ]);
+        // With a limit it is grouped once, as far as its index has to be read. The rows of
+        // blank times are read again only where those reached are not known to be all.
+        const missing = "(SELECT COUNT(*) - COUNT(k0) > 1 AND COUNT(k0) < 5 FROM g2)";
+        expect(
+          statement({ breakouts: [{ name: "at", expr: at }], aggregations: [n], limit: 5 }),
+        ).toEqual([
+          "SELECT g3.k0 AS c0, g3.k1 AS c1",
+          `FROM (WITH g2 AS (SELECT CASE WHEN ${shows("k0")} THEN k0 END AS k0, k1`,
+          'FROM (SELECT t0."created_at" AS k0, COUNT(*) AS k1',
+          from,
+          "GROUP BY 1",
+          "ORDER BY k0 ASC NULLS LAST",
+          "LIMIT 6) AS g1)",
+          "SELECT k0, k1 FROM g2",
+          `WHERE k0 IS NOT NULL OR NOT ${missing}`,
+          "UNION ALL",
+          `(SELECT CASE WHEN ${shows('t0."created_at"')} THEN t0."created_at" END AS k0, COUNT(*) AS k1`,
+          from,
+          `WHERE (t0."created_at" IS NULL OR t0."created_at" = '-infinity' OR t0."created_at" >= (CAST($1 AS timestamp) AT TIME ZONE 'UTC')) AND ${missing}`,
+          "GROUP BY 1)) AS g3",
+          order,
+          "LIMIT 5",
         ]);
         const range = call("time-range", [
           at,

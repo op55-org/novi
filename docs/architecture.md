@@ -1634,8 +1634,17 @@ and the blank is in one group with the rows that hold nothing.
 | `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
 | A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
 | A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
+| The first groups by the column alone, sorted by it, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows of blank times are read again, by ranges of the column, only where two or more kinds of blank were reached before enough groups that read |
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |
+
+Only PostgreSQL reads the first groups that way (`Dialect.keyAbsent`,
+`QueryCompiler.firstGroups`): its B-tree gives a time in order, with one
+value, `-infinity`, before those that read. The statement names its input
+twice, so only one step in it takes this form, and none over a SQL
+question, whose rows PostgreSQL would keep whole to read them twice. A
+grouping by more than the one column, and one sorted from the last, read
+every row.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside

@@ -10,6 +10,7 @@ import {
 import type { Compiled, Dialect, FunctionWriter, StoredRead, StoredText } from "../dialect.ts";
 import { ident, join, param, raw, type Sql, sql } from "../sql.ts";
 import {
+  calendarPast,
   calendarPresent,
   dateTrunc,
   doubleDivide,
@@ -453,6 +454,12 @@ export const postgres: Dialect = {
     return within !== undefined && base === "datetime" && side === "reference"
       ? sql`(ISFINITE(${value}) AND ${within})`
       : within;
+  },
+  // A B-tree gives a time in order from `-infinity`, the one value before
+  // every time that reads. The rest that read as missing come after them.
+  keyAbsent(value, field, settings) {
+    const past = calendarPast(value, field, settings);
+    return past && sql`(${value} IS NULL OR ${value} = '-infinity' OR ${past})`;
   },
   // Check numeric promotions against the bound types. The table's row
   // type gives the referencing column's type without reading a row. The
