@@ -1188,7 +1188,9 @@ covers. What most often needs care:
   of one base type that compute and decode alike. If a type is unknown
   or unenforced, provide `checkValue` to check the value at its first
   use in SQL. It receives the database type too, so it can pass through
-  values that need no check. Bind the expected kind and identify the source and column
+  values that need no check. The compiler calls it for a column of
+  unknown kind only where something is computed from the column, and it
+  must then refuse every value present. Bind the expected kind and identify the source and column
   by compiler indices. Check the engine's own `names` in the compiler
   tests and exercise changed names and kinds in the server's table of
   paths (`sql-columns-engines.test.ts`).

@@ -1196,8 +1196,14 @@ even unused duplicates can prevent the engine from reading the rows.
   kinds, including a fraction alongside a wide integer, travel as text
   of unknown kind. A direct file writes each value by its own kind.
   A builder checks against the kind saved from the SQL question's
-  answer, even when it reads past that answer's limit. A mixed column
-  cannot supply a numeric sum. Convert the values in SQL first.
+  answer, even when it reads past that answer's limit.
+- A builder that only selects a column of no one kind, groups by it,
+  sorts by it, or counts where it is present passes each value as it is,
+  text such as `0008` included, on screen and in files. The first use that
+  computes from it (a sum, a comparison, a bin), in that step or a later
+  one, refuses the answer in words. So does loading it for a question over
+  several data sources, whose columns hold one kind each. Convert the
+  values in SQL first.
 - A smaller look never narrows a kind known of the same output of the
   same SQL. An answer with no value in the column keeps the kind there
   was. Whole numbers in an answer cut short keep the floating point a

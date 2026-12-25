@@ -113,6 +113,12 @@ export interface FunctionDef {
   /** Arguments whose values the result might reveal, including part of a value.
    * Assume all unless the function rules some out. */
   valueArguments?: "all" | "none" | ((call: CallInfo) => readonly number[]);
+  /**
+   * Set where it asks only whether its argument is there (a count, a test for
+   * missing), so a column of no one kind can be given to it. Anything else
+   * computes from its arguments, and refuses such a column.
+   */
+  presence?: true;
   /** When its result is missing. */
   missing: MissingRule;
   /** A further check of the arguments and options; returns what is wrong. */

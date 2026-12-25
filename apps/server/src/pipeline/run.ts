@@ -2595,6 +2595,19 @@ function columnRefusal(
   );
 }
 
+/** Something is computed from an output whose values are of no one kind known. Running the SQL again as it is may not help. */
+function mixedRefusal(
+  row: Pick<QuestionRow, "name" | "id"> | undefined,
+  column: Pick<QueryColumn, "displayName">,
+): NoviError {
+  const name = row && `“${row.name}”`;
+  return new NoviError(
+    "invalid-query",
+    `${name ? `In ${name}, ` : ""}“${column.displayName}” holds values of more than one kind, or held none when its SQL last ran, so nothing can be computed from it. Convert it to one kind in the SQL and run ${name ?? "it"} again.`,
+    row ? { details: { questionId: row.id } } : undefined,
+  );
+}
+
 /** No answer can be shared, combined or sent until its cursor has closed and this check has passed. */
 interface CheckedHandle extends RunHandle {
   verify?: () => Promise<void>;
@@ -2694,6 +2707,10 @@ function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
   const column = read?.columns[index];
   const now = baseTypeSchema.safeParse(error.details?.nativeType);
   if (!read || !column || !now.success) return error;
+  if (column.baseType === "unknown") {
+    const row = context.graph?.questions.get(read.id)?.row ?? context.question ?? undefined;
+    return mixedRefusal(row, column);
+  }
   if (read.id === VIEW_SOURCE) return expired();
   return columnRefusal(context.graph?.questions.get(read.id)?.row, { column, now: now.data });
 }

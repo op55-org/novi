@@ -127,6 +127,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "is-null",
+    presence: true,
     category: "comparison",
     displayName: "Is missing",
     description: "Whether a value is missing.",
@@ -139,6 +140,7 @@ export const COMPARISON_FUNCTIONS: FunctionDef[] = [
   }),
   define({
     name: "not-null",
+    presence: true,
     category: "comparison",
     displayName: "Is not missing",
     description: "Whether a value is present.",
