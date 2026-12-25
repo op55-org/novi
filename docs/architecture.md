@@ -4330,9 +4330,18 @@ asks for Refresh.
 | Every page | The groups end where counted and none lies beyond. In each group the records under the headings are at most its own, and exactly its own where every heading is shown. The page's records, and one for each group not on it, are at most the answer's. Under each heading the page has no more records than the totals counted there. |
 | A page whose statement groups the whole answer | Its counts of groups and records are the opening's. |
 
-The headings and the totals come from two statements, so the first check
-finds a heading that came, went, or was replaced between them. A
-continuation narrowed by the key down carries no counts of the whole
+The headings and the totals come from two statements, and a heading can
+come, go, or be replaced between them. How much of that is found depends
+on what the opening counts.
+
+| The pivot | At the opening | On a page |
+| --- | --- | --- |
+| A totals row, every heading shown | A heading that came, went, or was replaced | |
+| A totals row, headings left out | A shown heading that went or was replaced | Nothing of the headings left out |
+| No totals row, every heading shown | A change in how many headings there are. One replaced by another opens under the old name. | A record of a heading not shown, which ends the reading |
+| No totals row, headings left out | A change to 64 headings or fewer | Nothing: a heading that went stays, its column empty, and a record of a new one counts as one of a heading left out |
+
+A continuation narrowed by the key down carries no counts of the whole
 answer, and is held by the room the others leave.
 
 What the counts leave room for is not found: a measure changed under the
