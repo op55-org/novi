@@ -63,6 +63,32 @@ describe("clickedValues", () => {
     ]);
   });
 
+  it("reads a bar along a number as its whole row, whatever order the result's rows came in", async () => {
+    const result = fixtures.makeResult(
+      [
+        { name: "city", baseType: "string", kind: "breakout" },
+        { name: "latitude", baseType: "float", kind: "breakout" },
+        { name: "count", baseType: "integer", kind: "aggregation" },
+      ],
+      [
+        ["Novi Sad", 45.267, 7],
+        ["Podgorica", 42.441, 12],
+      ],
+    );
+    for (const type of ["bar", "line"]) {
+      const drawing = chart((await draw(type, result, { x: "latitude" })).drawing);
+      const mark = drawing.marks[type];
+      if (!mark) throw new Error(`no ${type} mark`);
+      const row = rowWhere(mark.table, { latitude: 42.441, count: 12 });
+      const click = itemClick(mark.table, { markId: type, row, groups: [] });
+      expect(clickedValues(click, { result, drawing })).toEqual([
+        { column: "latitude", value: 42.441 },
+        { column: "city", value: "Podgorica" },
+        { column: "count", value: 12 },
+      ]);
+    }
+  });
+
   it("reads a point of a series split by a number as the number, not its name", async () => {
     const result = fixtures.revenueByMonthAndYearNumber();
     const drawing = chart((await draw("line", result)).drawing);

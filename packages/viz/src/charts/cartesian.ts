@@ -12,7 +12,6 @@ import {
   type ChartMark,
   type ColumnInput,
   category,
-  derive,
   encodedCategory,
   type Format,
   line,
@@ -42,7 +41,7 @@ import type {
 } from "../contracts.ts";
 import { amountsOf, carriedAsDigits, compareDigits, ratio, sumDigits } from "../exact.ts";
 import { fieldRules, labelOf } from "../fields.ts";
-import { IssueList, keptRows, type Needed, rowsMeeting, tableOf } from "../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting, rowsOf, tableOf } from "../issues.ts";
 import { measureNames, numberedName } from "../names.ts";
 import { PAIR_LABEL, pairKey, pairName, pairOf, seriesPair } from "../pairs.ts";
 import type { PanelControl, PanelSection, SettingsPanel } from "../panel.ts";
@@ -1053,7 +1052,10 @@ export function buildCartesian(
   // along times and numbers they are handed in the axis' order, so a line
   // never runs back over the points it passed.
   if (filled === undefined && !categoryX && !ascending(data, x.name)) {
-    data = derive(data).sort(x.name).table();
+    const at = data.numbers(x.name);
+    const rows = Array.from(at, (_, row) => row).sort((a, b) => (at[a] ?? 0) - (at[b] ?? 0));
+    // Each still the result's row it is, for the click on it.
+    data = rowsOf(data, rows, data.fields());
   }
   // Rows sharing a place along the axis (and a series) would be drawn over
   // each other, unless they stack: then they add up, as they may.
