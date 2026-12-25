@@ -19,6 +19,7 @@ import {
 } from "./support/ldap.ts";
 import {
   type DirectoryMisbehaviour,
+  type PasswordPolicy,
   SECRET_TEXT,
   type SentFilter,
   startTestDirectory,
@@ -213,6 +214,71 @@ describe("a password a directory could take for none", () => {
       expect(world.directory.connections).toBe(0);
     },
   );
+});
+
+describe("a password the directory wants changed", () => {
+  const marks: [string, PasswordPolicy][] = [
+    ["set by someone else, and taken", { error: 2 }],
+    ["expired, and taken a few more times", { grace: 2 }],
+    ["expired, and refused", { error: 0, refuses: true }],
+  ];
+  const WORDS =
+    "Acme wants your password changed before you sign in with it. Change it there, then sign in here with the new one.";
+
+  it.each(marks)("signs no one in, and says where to change it: %s", async (_name, policy) => {
+    const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
+    try {
+      other.directory.policies.set(ada.dn.toLowerCase(), policy);
+      for (let round = 0; round < 3; round++) {
+        const { browser, ...answer } = await other.signIn("ada", "ada's password");
+        expect(answer).toEqual({ status: 403, code: "forbidden", message: WORDS });
+        expect(browser.jar.size).toBe(0);
+      }
+      expect(await other.try("ada", "ada's password")).toEqual({
+        status: "failed",
+        failure: "change-password",
+        problem: null,
+        said: expect.stringMatching(/wants this password changed/),
+      });
+      const people = await other.server.services.db.execute(
+        sql`select id from users where email = 'ada@example.com'`,
+      );
+      expect(rowsOf(people)).toEqual([]);
+      // Changed there, it signs them in: none of these was a wrong password.
+      other.directory.policies.clear();
+      expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+    } finally {
+      await other.stop();
+    }
+  });
+
+  it("is said to no one with a wrong one", async () => {
+    world.directory.policies.set(ada.dn.toLowerCase(), { error: 2 });
+    expect((await world.signIn("ada", "wrong")).status).toBe(401);
+  });
+
+  it("is not one that still works, nor one of an account the directory locked", async () => {
+    world.directory.policies.set(ada.dn.toLowerCase(), { expiresIn: 3600 });
+    expect((await world.signIn("ada", "ada's password")).status).toBe(200);
+    world.directory.policies.set(ada.dn.toLowerCase(), { error: 1, refuses: true });
+    const { browser: _locked, ...locked } = await world.signIn("ada", "ada's password");
+    const { browser: _wrong, ...wrong } = await world.signIn("ada", "wrong");
+    expect(locked).toEqual(wrong);
+  });
+
+  it("stops Novi's own account too, and says so to an administrator", async () => {
+    world.directory.policies.set(SERVICE.dn.toLowerCase(), { error: 2 });
+    const { id, revision, settings } = world.provider;
+    const checked = await world.admin.ok(signInProviderRoutes.check, {
+      body: { type: "ldap", settings, saved: { id, revision } },
+    });
+    expect(checked).toEqual({
+      ok: false,
+      problem: expect.stringMatching(/password of Novi's own account changed/),
+    });
+    expect((await world.signIn("ada", "ada's password")).code).toBe("unavailable");
+    expect(world.directory.searches).toEqual([]);
+  });
 });
 
 describe("no such person, two of them, and a wrong password", () => {

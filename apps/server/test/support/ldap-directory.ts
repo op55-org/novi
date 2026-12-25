@@ -63,6 +63,18 @@ export interface DirectoryMisbehaviour {
   noStartTls?: boolean;
 }
 
+/** What a password policy says of an entry's right password, to a bind that asks. */
+export interface PasswordPolicy {
+  /** The policy's own code (`changeAfterReset` is 2, `passwordExpired` 0, `accountLocked` 1). */
+  error?: number;
+  /** How many more binds an expired password has. */
+  grace?: number;
+  /** In how many seconds it expires. */
+  expiresIn?: number;
+  /** Refuses the bind besides, as a wrong password is refused. */
+  refuses?: boolean;
+}
+
 export interface SentBind {
   dn: string;
   password: string;
@@ -87,6 +99,8 @@ export interface TestDirectory {
   lockAfter: number | null;
   /** Wrong passwords so far by entry, in lower case. */
   failures: Map<string, number>;
+  /** What its password policy says by entry, in lower case; nothing where there is none. */
+  policies: Map<string, PasswordPolicy>;
   binds: SentBind[];
   searches: SentSearch[];
   /** Everything it received that was not encrypted, one connection after another. */
@@ -173,6 +187,8 @@ const OP = {
 
 const START_TLS = "1.3.6.1.4.1.1466.20037";
 const PAGED = "1.2.840.113556.1.4.319";
+/** The control of draft-behera-ldap-password-policy, 6. */
+const POLICY = "1.3.6.1.4.1.42.2.27.8.5.1";
 
 const message = (id: number, operation: Buffer, controls?: Buffer) =>
   encode(0x30, encodeInteger(0x02, id), operation, ...(controls ? [encode(0xa0, controls)] : []));
@@ -180,6 +196,22 @@ const message = (id: number, operation: Buffer, controls?: Buffer) =>
 /** A result: its code, and a text that a directory would write, which no one may repeat. */
 const result = (tag: number, code: number, extra: Buffer[] = []) =>
   encode(tag, encode(0x0a, Buffer.from([code])), encode(0x04), encode(0x04, SECRET_TEXT), ...extra);
+
+/** A policy's answer beside a bind's result. */
+function policyControl({ error, grace, expiresIn }: PasswordPolicy): Buffer {
+  const warning =
+    grace !== undefined
+      ? [encode(0xa0, encodeInteger(0x81, grace))]
+      : expiresIn !== undefined
+        ? [encode(0xa0, encodeInteger(0x80, expiresIn))]
+        : [];
+  const marked = error === undefined ? [] : [encode(0x81, Buffer.from([error]))];
+  return encode(
+    0x30,
+    encode(0x04, POLICY),
+    encode(0x04, encode(0x30, ...warning, ...marked)),
+  );
+}
 
 /** What this directory says beside every result: nothing of it may reach a person or a log. */
 export const SECRET_TEXT = "the directory's own words, for no one to repeat";
@@ -264,6 +296,7 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
     misbehave: {},
     lockAfter: null,
     failures: new Map(),
+    policies: new Map(),
     binds: [],
     searches: [],
     clear: [],
@@ -273,6 +306,7 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
       directory.misbehave = {};
       directory.lockAfter = null;
       directory.failures.clear();
+      directory.policies.clear();
       directory.binds.length = 0;
       directory.searches.length = 0;
       directory.clear.length = 0;
@@ -323,7 +357,7 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
       }
     };
 
-    async function bind(id: number, body: Buffer) {
+    async function bind(id: number, body: Buffer, controls: Buffer | null) {
       const [, name, simple] = parts(body);
       if (!name || !simple) throw new Error("This is no bind.");
       const dn = name.body.toString("utf8");
@@ -344,12 +378,21 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
         send(message(id, result(OP.bound, 10, [uris])));
         return;
       }
-      const code = bindResult(dn, password);
+      const taken = bindResult(dn, password);
+      // A policy speaks of the right password alone: it says nothing to a wrong one.
+      const policy = taken === 0 ? directory.policies.get(plainDn(dn)) : undefined;
+      const code = policy?.refuses ? 49 : taken;
+      const asked = (controls ? parts(controls) : []).some(
+        (control) => parts(control.body)[0]?.body.toString() === POLICY,
+      );
       as = code === 0 ? dn : "";
       const breaks =
         misbehave.breaksOn === "bind" ||
         (misbehave.breaksOn === "their bind" && dn !== options.service?.dn);
-      send(message(id, result(OP.bound, code)), breaks);
+      send(
+        message(id, result(OP.bound, code), policy && asked ? policyControl(policy) : undefined),
+        breaks,
+      );
     }
 
     function mayRead(): boolean {
@@ -502,7 +545,7 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
       }
       const { delayMs } = directory.misbehave;
       if (delayMs) await new Promise((resolve) => setTimeout(resolve, delayMs));
-      if (operation.tag === OP.bind) await bind(id, operation.body);
+      if (operation.tag === OP.bind) await bind(id, operation.body, controls?.body ?? null);
       else if (operation.tag === OP.search) {
         await search(id, operation.body, controls?.body ?? null);
       } else if (operation.tag === OP.extended) await extended(id, operation.body);

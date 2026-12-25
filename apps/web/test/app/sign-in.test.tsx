@@ -376,6 +376,21 @@ describe("signing in with a name and password a provider checks", () => {
     expect(cached(tab)).not.toContain("from the directory");
   });
 
+  it("sends someone whose password must be changed to where it is changed", async () => {
+    const { api, bo } = withDirectory();
+    api.directory.set("bo", {
+      password: "from the directory",
+      personId: bo.id,
+      mustChange: true,
+    });
+    const tab = openTab(api, "/auth/sign-in");
+    await signInWithAcme(tab);
+    expect((await tab.page().findByRole("alert")).textContent).toBe(
+      "Acme wants your password changed before you sign in with it. Change it there, then sign in here with the new one.",
+    );
+    expect(api.signedIn).toBeNull();
+  });
+
   it("does nothing with the answer to a sign-in the person left for another way", async () => {
     const { api } = withDirectory();
     const tab = openTab(api, "/auth/sign-in?next=%2Ftrash");

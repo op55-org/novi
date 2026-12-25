@@ -1646,6 +1646,19 @@ half an hour, and then to ask an administrator. **Try it** says no more
 than that the directory did not take the password. Look at their account
 in the directory, and unlock it there.
 
+#### Passwords to change
+
+Novi signs no one in with a password the directory says must be changed
+first, one an administrator has just reset or one that has expired, and
+tells them to change it in the directory. It hears so from directories
+that answer the password policy control (OpenLDAP's ppolicy overlay, 389
+Directory Server). Active Directory refuses such a password as it does a
+wrong one, so there the sign-in page says that the name or the password is
+not right.
+
+The same goes for the account Novi finds people as: give it a password
+that does not expire, or renew it in both places in time.
+
 #### When it does not work
 
 The sign-in page says only that the name or the password is not right.

@@ -140,7 +140,7 @@ export class FakeBrowserNovi {
   /** The sign-in providers, by name; one without a shape is redirected to. */
   providers: { id: string; name: string; enabled: boolean; shape?: ProviderShape }[] = [];
   /** Who signs in with which name and password at the providers that check them. */
-  directory = new Map<string, { password: string; personId: string }>();
+  directory = new Map<string, { password: string; personId: string; mustChange?: boolean }>();
   /** How many more wrong names and passwords this address may give before it is refused for a while. */
   guessesLeft = Number.POSITIVE_INFINITY;
   /** Who this browser's requests say they are from, as a proxy adds it; null for no one. */
@@ -686,6 +686,13 @@ export class FakeBrowserNovi {
         401,
         "unauthenticated",
         `${provider} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour, and if it is still refused then, ask an administrator.`,
+      );
+    }
+    if (found.mustChange) {
+      return refuse(
+        403,
+        "forbidden",
+        `${provider} wants your password changed before you sign in with it. Change it there, then sign in here with the new one.`,
       );
     }
     this.signedIn = person.id;

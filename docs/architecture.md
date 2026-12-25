@@ -5657,7 +5657,12 @@ one sign-in, in this order:
    name nobody has.
 4. **Novi binds as that entry** with the password. The directory says
    whether it is right; Novi keeps it for the request alone, in no log,
-   error, or row.
+   error, or row. The bind asks for the directory's password policy too,
+   where it has one that answers (draft-behera-ldap-password-policy, as
+   OpenLDAP and 389 Directory Server have): a password it says must be
+   changed, or has expired, signs no one in, though the directory took it,
+   and the person is told to change it there. Active Directory has no such
+   answer: it refuses such a bind as it does a wrong password.
 5. **Groups** are read as Novi's own account again: from an attribute of
    the person's entry (`memberOf`), or by searching for the groups that
    list the person, and, where asked for, the groups those are in, each

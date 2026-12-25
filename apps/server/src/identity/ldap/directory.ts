@@ -8,9 +8,11 @@ import {
   type Filter,
   FilterParser,
   OrFilter,
+  PasswordPolicyControl,
+  PasswordPolicyError,
   PresenceFilter,
 } from "ldapts";
-import type { PendingGuess } from "../guesses.ts";
+import type { GuessAnswer, PendingGuess } from "../guesses.ts";
 import { SignInError } from "../providers.ts";
 import { misconfigured, resultCode } from "./connection.ts";
 import { isUsableDn, type LdapSettings } from "./settings.ts";
@@ -163,22 +165,61 @@ export function accountOf(
   return { dn: bindDn, password };
 }
 
+/** How a directory answered a bind. */
+interface Bound {
+  /** The result's code; 0 when it took the name and password. */
+  code: number;
+  /** Whether it marked the password as one that must be changed before anything else. */
+  mustChange: boolean;
+}
+
+/**
+ * Binds, asking what the directory's password policy says of the password
+ * (draft-behera-ldap-password-policy, 6). A directory that has no such
+ * answer passes over the question, which is not marked critical (RFC 4511,
+ * 4.1.11). One that has it says of a password set by someone else, or past
+ * its time, that it must be changed: often with success, for a session
+ * that may do nothing but change it. Warnings of a password still good are
+ * not read.
+ */
+async function bind(client: Client, dn: string, password: string): Promise<Bound> {
+  const policy = new PasswordPolicyControl();
+  let code = 0;
+  try {
+    await client.bind(dn, password, policy);
+  } catch (error) {
+    const refused = resultCode(error);
+    if (refused === null) throw error;
+    code = refused;
+  }
+  const { error: marked, graceAuthNsRemaining: grace } = policy.value ?? {};
+  return {
+    code,
+    mustChange:
+      marked === PasswordPolicyError.ChangeAfterReset ||
+      marked === PasswordPolicyError.PasswordExpired ||
+      // Let in this time with a password that has expired, one of a few times it will be.
+      grace !== undefined,
+  };
+}
+
 /** Becomes the account Novi finds people as, or no one. */
 export async function bindAccount(client: Client, account: Account | null): Promise<void> {
-  try {
-    await client.bind(account?.dn ?? "", account?.password ?? "");
-  } catch (error) {
-    const code = resultCode(error);
-    if (code === null) throw error;
-    throw (
-      notNow(code) ??
-      misconfigured(
-        account === null
-          ? "The directory lets no one search without an account. Enter one."
-          : "The directory does not take the account and password Novi finds people with. Check both.",
-      )
+  const { code, mustChange } = await bind(client, account?.dn ?? "", account?.password ?? "");
+  if (mustChange) {
+    throw misconfigured(
+      "The directory wants the password of Novi's own account changed. Give it a new one there, and enter that here.",
     );
   }
+  if (code === 0) return;
+  throw (
+    notNow(code) ??
+    misconfigured(
+      account === null
+        ? "The directory lets no one search without an account. Enter one."
+        : "The directory does not take the account and password Novi finds people with. Check both.",
+    )
+  );
 }
 
 /** A result that says something of the directory, whoever asks and whatever for. */
@@ -197,6 +238,14 @@ function notNow(code: number): SignInError | null {
   }
 }
 
+/** What a guess at a person's password came to, by how the directory answered. */
+function judged({ code, mustChange }: Bound): GuessAnswer {
+  if (code === 0) return "right";
+  // Sent elsewhere, or not now: it did not look at the password. One refused as expired was looked
+  // at and is likely right, but a directory might say so before it looks.
+  return mustChange || code === CODES.referral || notNow(code) ? "not-judged" : "wrong";
+}
+
 /**
  * Whether the directory takes a password as an entry's. Any refusal but
  * its being busy is a no. What became of it is said to `guess` at once,
@@ -209,19 +258,18 @@ async function takes(
   password: string,
   guess: PendingGuess | null,
 ): Promise<boolean> {
-  try {
-    await client.bind(dn, password);
-  } catch (error) {
-    const code = resultCode(error);
-    if (code === null) throw error;
-    const problem = notNow(code);
-    // Sent elsewhere, or not now: it did not look at the password.
-    await guess?.answered(problem || code === CODES.referral ? "not-judged" : "wrong");
-    if (problem) throw problem;
-    return false;
+  const bound = await bind(client, dn, password);
+  await guess?.answered(judged(bound));
+  if (bound.mustChange) {
+    throw new SignInError(
+      "change-password",
+      null,
+      "The directory wants this password changed before it is used. It is changed there, not in Novi.",
+    );
   }
-  await guess?.answered("right");
-  return true;
+  const problem = notNow(bound.code);
+  if (problem) throw problem;
+  return bound.code === 0;
 }
 
 /** Whether text a person typed can be a name: every character is one, and none ends it early. */
@@ -272,8 +320,10 @@ export interface Person {
  * `guessAt` has counted it for the person found, and unless it says it may
  * not be tried.
  *
- * Nobody, more than one, an entry whose password may not be tried, and a
- * wrong password are all `refused`, and all ask the directory the same:
+ * A password the directory wants changed first is `change-password`: right
+ * or not far from it, and signing no one in. Nobody, more than one, an
+ * entry whose password may not be tried, and a wrong password are all
+ * `refused`, and all ask the directory the same:
  * one search and one bind. Where there is no one to try the password on,
  * the bind is to a random name nobody has, with a random password, so no
  * one's failures are counted for it. `said` tells them apart for an

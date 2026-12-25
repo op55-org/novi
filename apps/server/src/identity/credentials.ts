@@ -192,6 +192,12 @@ export async function signInWithCredentials(
         `${row.name} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour, and if it is still refused then, ask an administrator.`,
       );
     }
+    if (error.failure === "change-password") {
+      throw new NoviError(
+        "forbidden",
+        `${row.name} wants your password changed before you sign in with it. Change it there, then sign in here with the new one.`,
+      );
+    }
     throw error.failure === "unreachable" ? notReached(row.name) : notSetUp(row.name);
   }
   await checked.giveBack();

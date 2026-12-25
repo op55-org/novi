@@ -254,6 +254,7 @@ export interface CredentialsProvider extends ProviderKind {
   /**
    * Who the name and password belong to. Throws `SignInError`: `refused`
    * for no such person, more than one, and a wrong password alike;
+   * `change-password` when the provider wants theirs changed first;
    * `unreachable` when the provider does not answer; `invalid-response`
    * when it is not set up so that anyone can be signed in.
    */

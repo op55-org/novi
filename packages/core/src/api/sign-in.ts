@@ -52,6 +52,7 @@ export type ProviderShape = z.infer<typeof providerShapeSchema>;
  * | --- | --- |
  * | `cancelled` | The person declined at the provider. |
  * | `refused` | The provider answered with an error, or did not take the name and password. |
+ * | `change-password` | The provider wants the person's password changed before it is used. |
  * | `expired` | No such attempt, or it ran out of time. |
  * | `used` | The attempt was already completed once. |
  * | `other-browser` | It was started in another browser or window. |
@@ -78,6 +79,7 @@ export type ProviderShape = z.infer<typeof providerShapeSchema>;
 export const SIGN_IN_FAILURES = [
   "cancelled",
   "refused",
+  "change-password",
   "expired",
   "used",
   "other-browser",
