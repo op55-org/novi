@@ -1117,7 +1117,8 @@ does not find `COÛT`.
 
 Link managers can expand every output a changed column reaches, by
 address, with what a calculation does: a sum and a count both called
-`units` are two lines. A self-join can show a field under both names. Other senders
+`units` are two lines, and so are a sum of every row and a sum of one
+city's. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 

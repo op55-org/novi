@@ -1,4 +1,13 @@
-import { call, col, custom, type Expr, lit, metadataFrom, type Stage } from "@novi/core";
+import {
+  call,
+  col,
+  custom,
+  type Expr,
+  lit,
+  metadataFrom,
+  type Stage,
+  type StructuredQuery,
+} from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { type Calculation, calculationWords, outputFields, resolve } from "../src/index.ts";
 import { column, DATASOURCE, QUESTION } from "./fixtures.ts";
@@ -10,12 +19,15 @@ const table = (name: string) => ({
   columns: [
     column("units", "integer", { displayName: "Units" }),
     column("city", "string", { displayName: "City" }),
+    column("sent", "datetime", { displayName: "Sent" }),
   ],
 });
-const metadata = metadataFrom([table("boxes"), table("crates")]);
+const metadata = metadataFrom([table("boxes"), table("crates"), table("boxes\u200d")]);
+
+type Options = NonNullable<StructuredQuery["options"]>;
 
 /** What the outputs of a question on `from` calculate. */
-function calculations(stages: Stage[], from = "boxes"): Calculation[] {
+function calculations(stages: Stage[], from = "boxes", options?: Options): Calculation[] {
   const resolved = resolve(
     {
       type: "structured",
@@ -23,6 +35,7 @@ function calculations(stages: Stage[], from = "boxes"): Calculation[] {
       datasourceId: DATASOURCE,
       source: { type: "table", schema: "public", table: from },
       stages,
+      ...(options ? { options } : {}),
     },
     metadata,
   );
@@ -67,7 +80,7 @@ describe("the words of calculations listed together", () => {
     expect(
       words([calculations([adjusted(1), largest]), calculations([adjusted(2), largest])]),
     ).toEqual(["Maximum of Sum of Adjusted (Units + 1)", "Maximum of Sum of Adjusted (Units + 2)"]);
-    const over = (by: number) => {
+    const over = (by: number, city?: string) => {
       const saved = resolve(
         {
           type: "structured",
@@ -75,7 +88,11 @@ describe("the words of calculations listed together", () => {
           datasourceId: DATASOURCE,
           source: { type: "table", schema: "public", table: "boxes" },
           stages: [
-            { custom: adjusted(by).custom ?? [], fields: [custom("adjusted"), col("city")] },
+            {
+              custom: adjusted(by).custom ?? [],
+              fields: [custom("adjusted"), col("city")],
+              filters: city === undefined ? [] : [call("=", [col("city"), lit(city)])],
+            },
           ],
         },
         metadata,
@@ -97,6 +114,11 @@ describe("the words of calculations listed together", () => {
     expect(words([over(1), over(2)])).toEqual([
       "Sum of Adjusted (Units + 1)",
       "Sum of Adjusted (Units + 2)",
+    ]);
+    // Two saved questions of one name, told apart by the rows each of them keeps.
+    expect(words([over(1, "York"), over(1, "Bath")])).toEqual([
+      'Sum of Adjusted (Units + 1) from Boxes · City = "York"',
+      'Sum of Adjusted (Units + 1) from Boxes · City = "Bath"',
     ]);
   });
 
@@ -130,23 +152,99 @@ describe("the words of calculations listed together", () => {
       ...sum(custom("a40")),
     });
     const [one, two] = [calculations([doubled(1)]), calculations([doubled(2)])];
-    expect(one[0]?.spelled().length).toBeLessThan(1_000);
+    expect(one[0]?.fuller[0]?.().length).toBeLessThan(1_000);
     expect(one[0]?.definition().length).toBeLessThan(5_000);
     const told = words([one, two]);
     expect(told[0]).toContain("(Units + 1)");
     expect(told[1]).toContain("(Units + 2)");
   });
 
-  it("are numbered where the same words read other fields", () => {
-    const [boxes, crates] = [
+  it("say which rows a total is over only where another is over others", () => {
+    const units = sum(col("units"));
+    const among = (...cities: string[]): Stage => ({
+      ...units,
+      filters: [call("in", [col("city"), ...cities.map((city) => lit(city))])],
+    });
+    const [all, york] = [calculations([units]), calculations([among("York")])];
+    const byCity = calculations([{ ...units, breakouts: [{ name: "city", expr: col("city") }] }]);
+    expect(words([york])).toEqual(["Sum of Units"]);
+    expect(words([york, calculations([among("York")])])).toEqual(["Sum of Units", "Sum of Units"]);
+    expect(words([all, york, byCity])).toEqual([
+      "Sum of Units from boxes",
+      "Sum of Units from boxes where City is York",
+      "Sum of Units from boxes by City",
+    ]);
+    expect(words([all, calculations([units], "crates")])).toEqual([
+      "Sum of Units from boxes",
+      "Sum of Units from crates",
+    ]);
+    // A sentence counts a long list. Its values are what tells two of one length apart.
+    const north = calculations([among("York", "Leeds", "Hull", "Ripon", "Selby")]);
+    const south = calculations([among("Bath", "Truro", "Wells", "Exeter", "Poole")]);
+    expect(words([north, south])).toEqual([
+      expect.stringMatching(/^Sum of Units from boxes where City is one of 5 values · .*"York"/),
+      expect.stringMatching(/^Sum of Units from boxes where City is one of 5 values · .*"Bath"/),
+    ]);
+  });
+
+  it("say the clock a question reads its days on where that is the only difference", () => {
+    const daily: Stage = {
+      ...sum(col("units")),
+      breakouts: [{ name: "day", expr: call("time-bucket", [col("sent")], { unit: "day" }) }],
+    };
+    const told = words([
+      calculations([daily], "boxes", { timeZone: "Europe/London" }),
+      calculations([daily], "boxes", { timeZone: "Asia/Tokyo", weekStart: 1 }),
+    ]);
+    // The day itself, and the total of each.
+    for (const text of told.slice(0, 2)) expect(text).toMatch(/ · days in Europe\/London$/);
+    for (const text of told.slice(2))
+      expect(text).toMatch(/ · days in Asia\/Tokyo · weeks from Monday$/);
+    expect(told[1]).toMatch(/^Sum of Units from boxes by Sent/);
+    expect(told).toHaveLength(4);
+  });
+
+  it("say the groups an earlier step made its totals in", () => {
+    const largest: Stage = { aggregations: [{ name: "top", expr: call("max", [col("total")]) }] };
+    const by = (name: string): Stage => ({
+      ...sum(col("units")),
+      breakouts: [{ name, expr: col(name) }],
+    });
+    expect(
+      words([calculations([by("city"), largest]), calculations([by("units"), largest])]),
+    ).toEqual([
+      "Sum of Units from boxes by City, then Maximum of Sum of Units",
+      "Sum of Units from boxes by Units, then Maximum of Sum of Units",
+    ]);
+  });
+
+  it("say how a join matches where that is the only difference", () => {
+    const beside = (name: string): Stage => ({
+      joins: [
+        {
+          alias: "crate",
+          source: { type: "table", schema: "public", table: "crates" },
+          strategy: "left",
+          on: call("=", [col(name), col(name, { join: "crate" })]),
+        },
+      ],
+      ...sum(col("units", { join: "crate" })),
+    });
+    const told = words([calculations([beside("city")]), calculations([beside("units")])]);
+    expect(told[0]).toMatch(/^Sum of (.*) → Units from boxes with \1 · City = \1 → City$/);
+    expect(told[1]).toMatch(/^Sum of (.*) → Units from boxes with \1 · Units = \1 → Units$/);
+  });
+
+  it("are numbered where nothing they say shows a difference", () => {
+    const [one, other] = [
       calculations([sum(col("units"))]),
-      calculations([sum(col("units"))], "crates"),
+      calculations([sum(col("units"))], "boxes\u200d"),
     ];
-    expect(boxes[0]?.definition()).not.toBe(crates[0]?.definition());
-    expect(words([boxes, crates, boxes])).toEqual([
-      "Sum of Units, 1st",
-      "Sum of Units, 2nd",
-      "Sum of Units, 1st",
+    expect(one[0]?.definition()).not.toBe(other[0]?.definition());
+    expect(words([one, other, one])).toEqual([
+      "Sum of Units from boxes, 1st",
+      "Sum of Units from boxes\u200d, 2nd",
+      "Sum of Units from boxes, 1st",
     ]);
   });
 });
@@ -161,9 +259,16 @@ it("compares calculations by what they compute, whatever their parts are called"
   expect(definition(raised)).toBe(one);
   expect(definition(sum(call("+", [col("units"), lit(1)])))).toBe(one);
   expect(definition({ fields: [col("units")] }, adjusted(1))).toBe(one);
-  // Which rows go in is not part of it.
-  expect(definition({ ...adjusted(1), filters: [call("=", [col("city"), lit("York")])] })).toBe(
-    one,
-  );
   expect(definition(adjusted(2))).not.toBe(one);
+  // The rows a total is over are part of it, wherever they are chosen.
+  const filters = [call("=", [col("city"), lit("York")])];
+  const york = definition({ ...adjusted(1), filters });
+  expect(york).not.toBe(one);
+  expect(definition({ filters }, adjusted(1))).toBe(york);
+  // A value worked out row by row is the same whichever rows are shown.
+  const doubled: Stage = {
+    custom: [{ name: "doubled", expr: call("*", [col("units"), lit(2)]) }],
+    fields: [custom("doubled")],
+  };
+  expect(definition({ ...doubled, filters })).toBe(definition(doubled));
 });

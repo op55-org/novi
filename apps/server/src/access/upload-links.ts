@@ -16,8 +16,9 @@ const group = () => ({ count: 0, references: [] as string[] });
 /** About how much of a calculation's words a mapping carries. A formula can be far longer. */
 const CALCULATION_SHOWN = 200;
 
-/** Count each live address once. Only a link manager sees even its reference, or what an output
- * calculates from the file. No query, card title or label leaves the private graph. */
+/** Count each live address once. Only a link manager, who may review the whole publication, sees
+ * even its reference, or what an output calculates and from which rows. No card title or label
+ * leaves the private graph. */
 export async function uploadLinks(
   services: Services,
   db: Executor,

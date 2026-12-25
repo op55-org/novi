@@ -1419,6 +1419,10 @@ it("sends every calculation of one name, on each link and within one", async () 
       aggregations: [{ name: "units", expr: call("sum", [custom("adjusted")]) }],
     });
   const [one, two] = [await adjusted(1), await adjusted(2)];
+  const york = await question("Pallets for York", {
+    ...measure("sum"),
+    filters: [call("=", [col("city"), lit("York")])],
+  });
   const { id: board } = await admin.ok(dashboardRoutes.create, {
     body: { name: "Pallets", collectionId: ROOT_COLLECTION_ID },
   });
@@ -1428,7 +1432,7 @@ it("sends every calculation of one name, on each link and within one", async () 
     params,
     body: {
       ...doc,
-      cards: [sum, count, plain, one, two].map((questionId, i) => ({
+      cards: [sum, count, plain, one, two, york].map((questionId, i) => ({
         kind: "question" as const,
         questionId,
         id: newId(),
@@ -1460,11 +1464,17 @@ it("sends every calculation of one name, on each link and within one", async () 
     { reference: first, ...units, ...added },
     { reference: second, ...units, ...counted },
     { reference: third, ...units, calculated: true, calculation: "Sum of Adjusted" },
-    { reference: whole, ...units, ...added },
+    { reference: whole, ...units, calculated: true, calculation: "Sum of units from Pallets" },
     { reference: whole, ...units, ...counted },
     { reference: whole, ...units },
     { reference: whole, ...units, calculated: true, calculation: "Sum of Adjusted (units + 1)" },
     { reference: whole, ...units, calculated: true, calculation: "Sum of Adjusted (units + 2)" },
+    {
+      reference: whole,
+      ...units,
+      calculated: true,
+      calculation: "Sum of units from Pallets where city is York",
+    },
   ]);
   await admin.ok(routes.discard, { params: { id: file } });
   for (const { id } of links)
