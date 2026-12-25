@@ -4387,10 +4387,11 @@ A live database is read over the minutes a person scrolls, so the line
 says when the table was opened, never one instant for every row. A
 reading also expires when the row policies its first window applied
 change (a grant's policy, a person's attribute), so no table shows rows
-read under two, and when what Novi chose for its first window is no
-longer what it would choose, in the question or in one it is built on (a
-new profile fits another unit of time or other bins, `choicesTaken`), so
-no table goes on in groups of another size. A reading fixes the instant
+read under two, and when what its question stands on does (`basisDigest`):
+what a question it is built on asks, however far down, or a unit of time
+or a width or origin of bins chosen in any of them (a new profile fits
+others), so no table goes on in other groups or other rows. A name or a
+chart changed there ends nothing. A reading fixes the instant
 its relative periods are
 computed from, so "the previous 30 days" does not move between windows,
 and lasts at most a day whatever its source keeps
@@ -4574,8 +4575,8 @@ server to the rows they select.
   opened only once the window is authorized, before anything else about
   the window is decided. A token that does not open
   is refused as expired, and nothing says why. It holds a digest of the
-  row policies its first window applied, with the person's attributes,
-  and for SQL a digest of the columns.
+  row policies its first window applied, with the person's attributes, one
+  of what its question stands on, and for SQL one of the columns.
 - A place is sealed for its reading and its list. It holds values as the
   answer shows them, which the person read; nobody reads it, and it works
   nowhere else.

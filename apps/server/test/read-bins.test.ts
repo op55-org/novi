@@ -6,19 +6,21 @@ import {
   lit,
   type Query,
   questionRoutes,
+  type RunEvent,
   runRoutes,
   type Stage,
   type StructuredQuery,
+  TABLE_VIEW_VERSION,
 } from "@novi/core";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { queueSync } from "../src/datasources/sync.ts";
 import { rowsOf } from "./support/combined-world.ts";
-import { buildSampleWorld, runResult, type SampleWorld } from "./support/sample-world.ts";
+import { buildSampleWorld, runEvents, runResult, type SampleWorld } from "./support/sample-world.ts";
 
 /**
- * Bins that something reads: a step after them, or a question built on
- * theirs. Whoever reads them reads the same rows, whatever their question
- * is filtered to.
+ * Bins that something reads: a step after them, a question built on
+ * theirs, a table reading on. Whoever reads them reads the same rows as
+ * long as nobody changes them, and is told when somebody did.
  */
 
 let world: SampleWorld;
@@ -101,5 +103,91 @@ describe("a number of bins that something reads", () => {
     // Fifty to fifty-five are one bin of ten, and its six rows.
     expect(read).toEqual({ rows: [[50, 6]], width: 10 });
     expect(read).toEqual(await answer(await query(bins({ width: 10 }))));
+  });
+});
+
+describe("a table reading on over a saved question", () => {
+  const { step, id } = {
+    step: (width: number) => ({ name: "step", expr: bins({ width }) }),
+    id: { name: "id", expr: col("id") },
+  };
+  const byId: Stage = { breakouts: [id], aggregations: [count] };
+
+  /** Reads three rows of a question over `inner(2)`, does `then` to that, and reads on. */
+  const readOn = async (
+    inner: (width: number) => StructuredQuery,
+    outer: Stage,
+    then: (saved: { id: string; revision: number }) => Promise<unknown>,
+  ) => {
+    const { admin } = world.clients;
+    const saved = await admin.ok(questionRoutes.create, {
+      body: { name: "Steps", collectionId: world.ids.shared, query: inner(2) },
+    });
+    const query = over(saved.id, outer);
+    const column = outer === byId ? "id" : "step";
+    const read = async (after: string | null, reading: string | null): Promise<RunEvent> => {
+      const events = await runEvents(admin, runRoutes.queryWindow, {
+        body: {
+          query,
+          view: { version: TABLE_VIEW_VERSION, sort: [{ column, direction: "asc" }] },
+          window: { part: "rows", parent: [], after, skip: 0, limit: 3 },
+          reading,
+        },
+      });
+      const end = events.find(({ type }) => type === "window" || type === "error");
+      if (!end) throw new Error(`No end: ${JSON.stringify(events)}`);
+      return end;
+    };
+    const first = await read(null, null);
+    if (first.type !== "window") throw new Error(`No window: ${JSON.stringify(first)}`);
+    await then(saved);
+    return read(first.next, first.reading.token);
+  };
+  const inner: Record<string, [(width: number) => StructuredQuery, Stage]> = {
+    "the groups it passes on": [
+      (width) => amounts({ breakouts: [step(width)], aggregations: [count] }),
+      {},
+    ],
+    "groups the outer question groups again": [
+      (width) => amounts({ breakouts: [step(width)], aggregations: [count] }),
+      { breakouts: [{ name: "step", expr: col("step") }], aggregations: [count] },
+    ],
+    "groups no column of the table says": [
+      (width) => amounts({ breakouts: [step(width), id], aggregations: [count] }),
+      byId,
+    ],
+    "the rows it keeps": [
+      (width) => amounts({ ...byId, filters: [call("<", [bins({ width }), lit(50)])] }),
+      byId,
+    ],
+  };
+
+  it.each(Object.keys(inner))("ends where the saved one changes %s", async (what) => {
+    const [query, outer] = inner[what] ?? [];
+    if (!query || !outer) throw new Error(what);
+    const { admin } = world.clients;
+    const end = await readOn(query, outer, ({ id: saved, revision }) =>
+      admin.ok(questionRoutes.update, {
+        params: { id: saved },
+        body: { query: query(4), revision },
+      }),
+    );
+    expect(end).toMatchObject({
+      type: "error",
+      error: { code: "conflict", details: { reading: "expired" } },
+    });
+  });
+
+  it("goes on where the saved one is only called something else", async () => {
+    const { admin } = world.clients;
+    const [query, outer] = inner["the rows it keeps"] ?? [];
+    if (!query || !outer) throw new Error("No case");
+    const end = await readOn(query, outer, ({ id: saved, revision }) =>
+      admin.ok(questionRoutes.update, {
+        params: { id: saved },
+        body: { name: "Below fifty", revision },
+      }),
+    );
+    expect(end).toMatchObject({ type: "window", more: true });
   });
 });

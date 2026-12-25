@@ -1157,9 +1157,10 @@ async function authorized(
  * authorized (a person refused is refused as the whole run refuses them,
  * whatever token they send) and before anything else is said of the
  * window: a reading that no longer stands for what it reads (its source's
- * settings or metadata changed, the person's row policies changed, or it
- * is older than it may be) ends here, so the page says its rows are out of
- * date, not why the question, its order, or its place would not run now.
+ * settings or metadata changed, the person's row policies changed, a
+ * question it is built on or what Novi chose in it changed, or it is older
+ * than it may be) ends here, so the page says its rows are out of date,
+ * not why the question, its order, or its place would not run now.
  * A question over several data sources has no reading to go on from: its
  * window is refused in its own words (`severalSources`), whatever token it
  * names.
@@ -1173,6 +1174,7 @@ function openWindowReading(context: RunContext, access: GraphAccess): void {
   const source = need(context.datasource, "load");
   if (readingExpired(reading, source, services.clock.now().getTime())) throw expired();
   if (reading.policies !== policiesDigest(tablePolicies(context, access))) throw expired();
+  if (reading.basis !== basisDigest(context)) throw expired();
   context.reading = reading;
 }
 
@@ -1195,12 +1197,25 @@ function tablePolicies(context: RunContext, access: GraphAccess): Map<string, Ex
 const policiesDigest = (policies: ReadonlyMap<string, Expr | undefined>): string =>
   digestOf(Object.fromEntries([...policies].map(([key, policy]) => [key, policy ?? null])));
 
-/** What a reading holds of what Novi chose in its question and those under it, by each one's id. */
-const choicesDigest = ({ root, questions }: SourceGraph): string =>
-  digestOf(
-    root.resolved && choicesTaken(root.resolved),
-    [...questions].map(([id, { resolved }]) => [id, resolved && choicesTaken(resolved)]),
+/**
+ * What a reading holds of all its question stands on besides its own text,
+ * which the reading's target is: each question it is built on, however far
+ * down, as that asks and by the columns read of one written in SQL; what
+ * Novi chose in each and in its own; and the calendar its days are of.
+ */
+function basisDigest(context: RunContext): string {
+  const { root, questions } = need(context.graph, "resolve");
+  const chosen = (resolved: ResolvedQuery | null) => resolved && choicesTaken(resolved);
+  return digestOf(
+    need(context.zones, "load"),
+    chosen(root.resolved),
+    [...questions].map(([id, { row, resolved, columns }]) => [
+      id,
+      row.query,
+      resolved === null ? columns : chosen(resolved),
+    ]),
   );
+}
 
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
@@ -1580,11 +1595,8 @@ function compileWindow(
     viewEngine(dialect),
   );
   // The reading the window belongs to: its first window begins it. A reading gone on from was
-  // checked when it was opened (`openWindowReading`), but for what Novi chose: a profile made since
-  // may give a grouping another unit of time or other bins, whose groups do not go on from these.
+  // checked when it was opened (`openWindowReading`).
   const now = services.clock.now().getTime();
-  const choices = choicesDigest(need(context.graph, "resolve"));
-  if (context.reading !== null && context.reading.choices !== choices) throw expired();
   context.reading ??= {
     id: newId(now),
     startedAt: now,
@@ -1597,7 +1609,7 @@ function compileWindow(
         ? null
         : wholeTableEstimate(resolvedRoot, (table) => tableAccessOf(context, table)),
     columns: resolvedRoot === null ? digestOf(columns) : null,
-    choices,
+    basis: basisDigest(context),
     policies: policiesDigest(prepared.policies),
   };
   const reading = context.reading;
