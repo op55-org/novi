@@ -78,6 +78,8 @@ const row = z.strictObject({
 });
 /** An account or administration row. Only managers can receive the definition. */
 export type SubscriptionRow = z.infer<typeof row>;
+/** What saving a schedule leads to. `due` says that a report goes at once, before the one at `nextAt`. */
+const foreseen = z.strictObject({ nextAt: instantSchema, zone: z.string(), due: z.boolean() });
 const options = z.strictObject({
   channels: z.array(label),
   others: z.boolean(),
@@ -147,8 +149,7 @@ export const subscriptionRoutes = {
     path: "/api/v1/subscriptions/preview",
     /** `edit` is the subscription whose schedule is being edited, null for a new one. */
     body: z.strictObject({ schedule: scheduleSchema, edit: idSchema.nullable() }),
-    /** `due` says that saving now sends a report at once, before the one at `nextAt`. */
-    response: z.strictObject({ nextAt: instantSchema, zone: z.string(), due: z.boolean() }),
+    response: foreseen,
     summary: "What saving a schedule now leads to, in the installation's time zone.",
   }),
   save: defineRoute({
@@ -157,9 +158,15 @@ export const subscriptionRoutes = {
     body: z.strictObject({
       edit: idParamsSchema.extend({ revision }).nullable(),
       spec: subscriptionSpec,
+      /**
+       * What the preview said saving leads to, as the person saw it. When
+       * that is no longer so nothing is saved, and the `conflict` holds what
+       * a preview says now in its `details`.
+       */
+      expected: foreseen.omit({ zone: true }),
     }),
     response: idParamsSchema,
-    summary: "Create or edit a subscription.",
+    summary: "Create or edit a subscription, as its preview said.",
   }),
   list: defineRoute({
     method: "GET",

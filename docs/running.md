@@ -1782,8 +1782,10 @@ as skipped.
 An edit that keeps the schedule keeps the time promised, even one that
 came due a moment before: it goes at the next 30-second check, as last
 saved. A new schedule first sends what was already due under the old one.
-The editor says when a report is due and goes with the saved changes. A
-second edit before that report starts gives it up, and Activity says so.
+The editor says when a report is due and goes with the saved changes. If
+that or the next time changes before you save, nothing is saved: the editor
+shows what is so now, and you save again. A second edit before that report
+starts gives it up, and Activity says so.
 
 Saving a different report time zone settles any time already due in the
 old zone. The next time is the first in the new zone after the save.
@@ -1867,7 +1869,8 @@ everyone is **Sent**, with its counts in Activity:
 | More than 100 recipients | Its groups grew. Whoever got a copy before that is counted first. Nobody else is read for, and no total is given. | The owner chooses a smaller group before the next one. | Only when nobody got a copy |
 | No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
 | Not reached | The relay refused the message. | Check the relay and the address. | Yes |
-| Not confirmed | The relay never answered. The message may have arrived. | Ask the reader before sending again. | Yes |
+| Not confirmed | The relay never answered, or the server was lost with the message on its way. It may have arrived. | Ask the reader before sending again. | Yes |
+| Sending stopped before it finished | Three tries were cut short, by a lost server or by Novi’s own database. | Send again only if the result says to. Otherwise some have their copy, and would get another. | Only when nobody got a copy |
 
 Owners see the same totals for a stop, an unconfirmed destination and lack
 of access, and nothing that tells them apart. Totals count active
@@ -1876,18 +1879,18 @@ overlap. Activity records counts for the
 original item and requester even if the subscription changed or ended.
 
 **Sent** means the relay accepted the message. If its final reply never
-arrives, Novi retries once with the same Message-ID. An unconfirmed
+arrives, Novi retries once with the same Message-ID, which allows one
+possible duplicate to reduce the chance of missing a report. An unconfirmed
 message may have arrived. Sending again manually may produce duplicates.
 Novi reuses one connection for the sending while the relay keeps it open.
 
 Once the relay answers, Novi records it before it goes on to the next
 reader, and keeps trying while its own database cannot take the write.
 
-A server that takes over a job skips completed deliveries. If the first
-server stopped after the relay accepted a message but before it recorded
-that fact, the successor uses the same Message-ID for the retry. If the
-retry is interrupted too, the result stays unconfirmed. Novi allows one
-possible duplicate to reduce the chance of missing a report.
+A server that takes over a job goes on with the readers who have no copy,
+and with a copy the first server recorded as not taken or not answered. A
+copy that was on its way when the first server was lost may have arrived.
+It is not sent again, and the result says it was not confirmed.
 
 ## Public links
 

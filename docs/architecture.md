@@ -6689,6 +6689,11 @@ by all schedules for this: nothing is decided across them, and one would
 hold every sweep and every sending's end on every server for as long as a
 zone edit takes.
 
+A save carries what its preview said it leads to: the next time, and
+whether a report that is due goes at once. Under the row's lock the server
+decides both again, at the instant it then acts on. Where either differs it
+changes nothing and answers with what is so now, for the person to confirm.
+
 A zone edit locks schedules in the order of their ids, 500 at a time, in
 the transaction that saves the setting, and keeps them locked until it
 commits. A shared advisory lock on creation keeps an insert from missing
@@ -6731,23 +6736,27 @@ fault met on the way: a definition that no longer fits, a statement that
 could not run, a drawing that could not be made. The reader is counted
 once, and each kind of fault once for each reader.
 
-The delivery is unique by job and user. A successor skips a finished
-delivery and retries an unfinished one with its original id. Writing the
-retry's token digest before that handoff prevents a third attempt even
-when the successor itself stops. Either stop link works if the key
-changes between the two attempts.
+The delivery is unique by job and user. A copy is handed over a second
+time, with its original id, only on what its sender wrote in the receipt:
+that the relay had it and never answered, or that the server stopped before
+the relay took it. An open receipt that says nothing may be of a copy the
+relay accepted, so a server that takes the sending over leaves it, and it
+counts as not confirmed. The second handoff empties the receipt again and
+writes its own token digest, which prevents a third. Either stop link works
+if the key changes between the two.
 
-Once the relay has answered, the receipt is written before anything else is
-done, tried again by itself until it is. No other reader's work can
-end the attempt in between and leave a copy the relay took to be sent
-again. The write needs no claim on the job, and goes on for 20 seconds after
-the run is stopped. A finished receipt never changes, and a retry whose
-receipt was finished meanwhile hands nothing over.
+What a sender saw is written before anything else is done, tried again by
+itself until it is, so no other reader's work can end the attempt in
+between. The write needs no claim on the job, and goes on for 20 seconds
+after the run is stopped. A finished receipt never changes, and a retry
+whose receipt was finished meanwhile hands nothing over.
 
 A sending has its own row for the original requester, item, due time and first
 start. At completion the worker consumes that row and records Activity
 in one transaction, settling any crossed due time under the schedule
 lock. The sweep also settles abandoned sendings after the final attempt.
+Only their receipts say how far they came, and trying again is advised only
+when no copy went or may have gone.
 Receipts survive schedule deletion, which invalidates their stop links.
 
 Novi derives the unsubscribe secret from the delivery id and the

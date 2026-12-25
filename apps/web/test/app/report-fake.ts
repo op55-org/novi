@@ -35,8 +35,10 @@ type Saved = {
 type Held = Pick<Dashboard, "parameters" | "tabs" | "cards"> & { tags: NativeQuery["tags"] };
 const gone = () => refuse(404, "not-found", "This subscription is unavailable.");
 const limited = () => refuse(400, "invalid-request", "Choose fewer recipients or subscriptions.");
-const conflict = (message = "The subscription changed. Reload it and try again.") =>
-  refuse(409, "conflict", message);
+const conflict = (
+  message = "The subscription changed. Reload it and try again.",
+  details?: Record<string, unknown>,
+) => refuse(409, "conflict", message, details);
 const notReady = () =>
   refuse(400, "invalid-request", "Ask an administrator to set up and test delivery in Admin.");
 
@@ -52,7 +54,10 @@ export class FakeReports {
   rows = new Map<string, Saved>();
   tokens = new Map<string, { id: string; userId: string }>();
   sizes: number[] = [];
-  /** When each person sent by hand, in milliseconds, by the person's id. */
+  /**
+   * When each person sent by hand, in milliseconds, by the person's id: those
+   * of one hour, which begins with the first of them, as the server counts.
+   */
   byHand = new Map<string, number[]>();
   /** The one copy of what an item holds: the page and the editor read it, and saving is judged by it. */
   item(id: string): Held {
@@ -63,8 +68,18 @@ export class FakeReports {
     }
     return held;
   }
-  #next(schedule: SubscriptionSpec["schedule"]) {
-    return nextOccurrence(schedule, this.zone, Date.now());
+  #next(schedule: SubscriptionSpec["schedule"], now = Date.now()) {
+    return nextOccurrence(schedule, this.zone, now);
+  }
+  /** What saving a schedule at `now` leads to: a preview says it, and a save is held to it. */
+  #foreseen(row: Saved | null, schedule: SubscriptionSpec["schedule"], now: number) {
+    const passed = !!row && row.nextAt <= now;
+    const kept = row && !passed && isDeepStrictEqual(schedule, row.spec.schedule);
+    return {
+      zone: this.zone,
+      nextAt: new Date(kept ? row.nextAt : this.#next(schedule, now)).toISOString(),
+      due: passed && !row.running && !this.#pauseReason(row),
+    };
   }
   add(ownerId: string, spec: SubscriptionSpec) {
     const id = newId();
@@ -149,13 +164,7 @@ export class FakeReports {
       if (!asked) return gone();
       const row = asked.edit === null ? null : this.rows.get(asked.edit);
       if (row === undefined || (row && !manage(row))) return gone();
-      const passed = !!row && row.nextAt <= Date.now();
-      const kept = row && !passed && isDeepStrictEqual(asked.schedule, row.spec.schedule);
-      return ok({
-        zone: this.zone,
-        nextAt: new Date(kept ? row.nextAt : this.#next(asked.schedule)).toISOString(),
-        due: passed && !row.running && !this.#pauseReason(row),
-      });
+      return ok(this.#foreseen(row, asked.schedule, Date.now()));
     }
     const values = /^\/api\/v1\/dashboards\/([^/]+)\/parameters\/([^/]+)\/values$/.exec(path);
     if (values) {
@@ -254,7 +263,7 @@ export class FakeReports {
     if (method === "POST" && !route) {
       const save = routes.save.body?.parse(body);
       if (!save) return gone();
-      const { spec, edit } = save;
+      const { spec, edit, expected } = save;
       const before = edit && this.rows.get(edit.id);
       if (
         edit &&
@@ -310,12 +319,18 @@ export class FakeReports {
       )
         return limited();
       if (!this.ready || spec.channel !== "test") return notReady();
+      const now = Date.now();
+      const foreseen = this.#foreseen(before ?? null, spec.schedule, now);
+      if (
+        foreseen.due !== expected.due ||
+        Date.parse(foreseen.nextAt) !== Date.parse(expected.nextAt)
+      )
+        return conflict("The next delivery changed. Check it and save again.", foreseen);
       if (before && edit) {
         // What is due under the old schedule goes first, as saved now.
         if (!isDeepStrictEqual(spec.schedule, before.spec.schedule)) {
-          if (before.nextAt <= Date.now() && !before.running && !this.#pauseReason(before))
-            this.#start(before, edit.revision + 1);
-          before.nextAt = this.#next(spec.schedule);
+          if (foreseen.due) this.#start(before, edit.revision + 1);
+          before.nextAt = this.#next(spec.schedule, now);
         }
         before.spec = spec;
         before.revision++;
@@ -349,16 +364,22 @@ export class FakeReports {
         const reason = this.#pauseReason(row);
         if (reason || row.running)
           return conflict(reason ?? "This subscription is already sending.");
-        const hour = (this.byHand.get(who) ?? []).filter((at) => at > Date.now() - 3_600_000);
+        const now = Date.now();
+        const sent = this.byHand.get(who) ?? [];
+        const left = (sent[0] ?? now) + 3_600_000 - now;
+        const hour = left > 0 ? sent : [];
         const max = REPORT_LIMITS.byHandPerHour;
-        if (hour.length >= max)
+        if (hour.length >= max) {
+          const retryAfterSeconds = Math.max(1, Math.ceil(left / 1000));
+          const minutes = Math.ceil(retryAfterSeconds / 60);
           return refuse(
             429,
             "rate-limited",
-            `You can send ${max} reports an hour with Send now. Try again in 60 minutes.`,
-            { retryAfterSeconds: 3600 },
+            `You can send ${max} reports an hour with Send now. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`,
+            { retryAfterSeconds },
           );
-        this.byHand.set(who, [...hour, Date.now()]);
+        }
+        this.byHand.set(who, [...hour, now]);
         this.#start(row, row.revision);
       } else {
         const pause = body.action === "pause";

@@ -50,6 +50,14 @@ const areaAndZone = (): Parameter[] =>
     values: { source: "targets" },
   }));
 const button = (name: string) => screen.findByRole("button", { name });
+/** A button once it can be pressed: saving waits for what the preview says it leads to. */
+async function ready(name: string) {
+  const found = await button(name);
+  await waitFor(() => expect(found.hasAttribute("disabled")).toBe(false));
+  return found;
+}
+/** For a save that is refused before what it was expected to lead to is looked at. */
+const expected = { nextAt: "2030-01-01T08:00:00.000Z", due: false };
 it("a footer waits for confirmation and requires a click to stop", async () => {
   const { api, id, reader, row, user } = example();
   api.signedIn = null;
@@ -101,7 +109,7 @@ it("keeps an edit's revision through refetch and removes a deactivated choice", 
   const dialog = within(await screen.findByRole("dialog", { name: "Edit subscription" }));
   row.revision++;
   await tab.app.queryClient().invalidateQueries({ queryKey: apiKey(routes.list) });
-  await user.click(await dialog.findByRole("button", { name: "Save" }));
+  await user.click(await ready("Save"));
   expect(await dialog.findByText(/subscription changed/)).toBeTruthy();
   expect(api.callsTo("POST", /subscriptions$/).at(-1)?.body).toMatchObject({
     edit: { revision: 1 },
@@ -165,6 +173,74 @@ it("says when a person who sent ten reports by hand may send again", async () =>
   await screen.findByText(/10 reports an hour.*Try again in 60 minutes\./);
   expect(row.running).toBe(false);
 });
+it("counts a person's hour from its first report by hand, as the server does", async () => {
+  const { api, id, admin } = example();
+  const pass = (minutes: number) => {
+    const times = api.reports.byHand.get(admin.id) ?? [];
+    const earlier = times.map((at) => at - minutes * 60_000);
+    api.reports.byHand.set(admin.id, earlier);
+  };
+  const send = async () => {
+    const answer = await api.fetch(`${routes.list.path}/${id}/change`, {
+      method: "POST",
+      body: JSON.stringify({ revision: 1, action: "send" }),
+    });
+    if (answer.status !== 200) return (await answer.json()).error;
+    api.reports.finish(id);
+    return "sent";
+  };
+  expect(await send()).toBe("sent");
+  pass(55);
+  for (let n = 1; n < REPORT_LIMITS.byHandPerHour; n++) expect(await send()).toBe("sent");
+  const refused = await send();
+  expect(refused.message).toMatch(/Try again in 5 minutes\.$/);
+  expect(refused.details.retryAfterSeconds).toBeGreaterThan(290);
+  expect(refused.details.retryAfterSeconds).toBeLessThanOrEqual(300);
+  // The hour is over for all ten together.
+  pass(6);
+  expect([await send(), await send()]).toEqual(["sent", "sent"]);
+});
+it("saves what it showed, and asks again when a report came due meanwhile", async () => {
+  const { api, user, row } = example();
+  row.nextAt = Date.now() + 60_000;
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await user.click(await screen.findByRole("combobox", { name: "Repeat" }));
+  await user.click(await screen.findByRole("option", { name: "Hourly" }));
+  await screen.findByText(/^Next delivery .*UTC/);
+  await ready("Save");
+  const before = structuredClone({ spec: row.spec, revision: row.revision });
+  // Due before the page asks again: the save is the first to hear of it.
+  row.nextAt = Date.now() - 1000;
+  const held = api.wire.hold("POST", /preview$/);
+  await user.click(await ready("Save"));
+  await screen.findByText("The next delivery changed. Check it and save again.");
+  await screen.findByText(/A report is due now and goes with the saved changes\. Next delivery/);
+  expect({ spec: row.spec, revision: row.revision }).toEqual(before);
+  expect(row.running).toBe(false);
+  await user.click(await ready("Save"));
+  await waitFor(() => expect(row.revision).toBe(2));
+  expect(row).toMatchObject({
+    running: true,
+    startedFrom: 2,
+    spec: { schedule: { frequency: "hourly" } },
+  });
+  const asked = api.callsTo("POST", /subscriptions$/).map((call) => call.body);
+  expect(asked).toMatchObject([{ expected: { due: false } }, { expected: { due: true } }]);
+  held.end();
+});
+it("saves only once it can say what saving leads to", async () => {
+  const { api, user, row } = example();
+  const held = api.wire.hold("POST", /preview$/);
+  openTab(api, "/account");
+  await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
+  await screen.findByText(/Checking next delivery/);
+  expect((await button("Save")).hasAttribute("disabled")).toBe(true);
+  held.end();
+  await screen.findByText(/Next delivery .*UTC/);
+  await user.click(await ready("Save"));
+  await waitFor(() => expect(row.revision).toBe(2));
+});
 it("says that a report which is due goes with the saved changes, whatever the schedule becomes", async () => {
   const { api, user, row, id } = example();
   const due = /A report is due now and goes with the saved changes\. Next delivery .*UTC/;
@@ -215,14 +291,14 @@ it("refuses naming another as a viewer, managing their subscription and going ov
   api.signedIn = reader.id;
   const post = async (path: string, body: unknown) =>
     api.fetch(path, { method: "POST", body: JSON.stringify(body) });
-  expect((await post(routes.save.path, { edit: null, spec })).status).toBe(403);
+  expect((await post(routes.save.path, { edit: null, spec, expected })).status).toBe(403);
   expect(
     (await post(`${routes.list.path}/${id}/change`, { revision: 1, action: "stop" })).status,
   ).toBe(404);
   const self = { ...spec, people: [reader.id] };
   for (let index = 0; index < REPORT_LIMITS.subscriptions; index++)
     api.reports.add(reader.id, self);
-  expect((await post(routes.save.path, { edit: null, spec: self })).status).toBe(400);
+  expect((await post(routes.save.path, { edit: null, spec: self, expected })).status).toBe(400);
 });
 
 it("edits the same dashboard filters in a new dialog without applying them to the dashboard", async () => {
@@ -271,7 +347,7 @@ it("asks before dropping the last saved filter and can finish the edit", async (
   expect(row.spec.parameters).toEqual({ plan: "Free" });
   await user.click(await button("Remove filter"));
   await user.click(await button("Remove and continue"));
-  await user.click(await button("Save"));
+  await user.click(await ready("Save"));
   await waitFor(() => expect(row.spec.parameters).toEqual({}));
   expect(row.revision).toBe(2);
 });
@@ -289,7 +365,7 @@ it.each([true, false])(
       await user.click(await screen.findByRole("combobox", { name: "Dashboard tab" }));
       await user.click(await screen.findByRole("option", { name: "West" }));
     } else await user.click(await button("Use the dashboard"));
-    await user.click(await button("Save"));
+    await user.click(await ready("Save"));
     await waitFor(() => expect(row.spec.tabId).toBe(hasTabs ? west : null));
   },
 );
@@ -299,7 +375,7 @@ it("refuses unknown filters, a missing tab, a dashboard CSV and too many cards a
     (
       await api.fetch(routes.save.path, {
         method: "POST",
-        body: JSON.stringify({ edit: null, spec: { ...spec, ...patch } }),
+        body: JSON.stringify({ edit: null, spec: { ...spec, ...patch }, expected }),
       })
     ).status;
   for (const change of [{ parameters: { removed: "Free" } }, { tabId: newId() }, { csv: true }])
@@ -365,7 +441,7 @@ it("asks once, on saving, before saved filters are reset to nothing", async () =
   const { api, row, user } = await narrowed();
   await user.click(await button("Reset filters"));
   expect(screen.queryByRole("alertdialog")).toBeNull();
-  await user.click(await button("Save"));
+  await user.click(await ready("Save"));
   const asked = within(await screen.findByRole("alertdialog"));
   asked.getByText(/Plan and Region/);
   asked.getByText(/may include more rows/);
@@ -376,11 +452,11 @@ it("asks once, on saving, before saved filters are reset to nothing", async () =
   expect(api.callsTo("POST", /subscriptions$/)).toHaveLength(0);
 
   api.wire.interrupt("POST", /subscriptions$/, () => refuse(503, "unavailable", "Try that again."));
-  await user.click(await button("Save"));
+  await user.click(await ready("Save"));
   await user.click(await button("Save without them"));
   await screen.findByText("Try that again.");
   // It was answered: saving again after a failure does not ask again.
-  await user.click(await button("Save"));
+  await user.click(await ready("Save"));
   await waitFor(() => expect(row.revision).toBe(2));
   expect(row.spec.parameters).toEqual({ plan: null, region: null });
 });
@@ -396,7 +472,7 @@ it("asks nothing where a filter keeps a value, or had none when it was saved", a
   await user.click(await screen.findByRole("button", { name: /^Edit/ }));
   await screen.findByRole("button", { name: /Plan.*Free/ });
   await user.click(await button("Reset filters"));
-  await user.click(await button("Save"));
+  await user.click(await ready("Save"));
   await waitFor(() => expect(row.revision).toBe(2));
   expect(row.spec.parameters).toEqual({ plan: "Paid", region: null });
 });

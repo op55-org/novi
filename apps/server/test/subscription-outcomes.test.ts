@@ -10,7 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterEach, expect, vi } from "vitest";
 import * as content from "../src/content/questions.ts";
 import type { Database } from "../src/db/database.ts";
-import { applicationDatabaseError, BUSY_MESSAGE } from "../src/db/errors.ts";
+import { applicationDatabaseError, BUSY_MESSAGE, CommitUnknown } from "../src/db/errors.ts";
 import {
   auditEvents,
   deliveries,
@@ -227,6 +227,34 @@ test("a copy the relay took is written down before a lost connection can have it
   expect.soft(after.reports).toHaveLength(2);
   const ids = after.reports.map((mail) => /^Message-ID:\s*(.*)$/im.exec(mail)?.[1]);
   expect(ids).toHaveLength(new Set(ids).size);
+});
+
+test("a handoff whose commit went unanswered was offered to nobody, and goes when the queue runs it again", async (w) => {
+  const id = await w.save({ people: [w.reader] });
+  const begin = w.db.transaction.bind(w.db);
+  let lost = 0;
+  vi.spyOn(w.db, "transaction").mockImplementation(async (work, options) => {
+    const value = await begin(work, options);
+    const handoff = options?.isolationLevel === "repeatable read" && !options.accessMode;
+    if (handoff && !lost++)
+      throw new CommitUnknown(
+        applicationDatabaseError(
+          Object.assign(new Error("terminating connection"), { code: "57P01" }),
+        ),
+      );
+    return value;
+  });
+  await w.send(id);
+  expect((await told(w)).reports).toEqual([]);
+  expect(await w.db.select().from(deliveries)).toMatchObject([
+    { outcome: "failed", finishedAt: null, retryTokenHash: null },
+  ]);
+  w.clock.advance(31_000);
+  await w.jobs.runDue();
+  const after = await told(w);
+  expect(lost).toBe(2);
+  expect(after).toMatchObject({ owner: "Sent", activity: { delivered: 1, unknown: 0 } });
+  expect(after.reports).toHaveLength(1);
 });
 
 test("a copy written down while it is prepared again is not sent again", async (w) => {
@@ -453,6 +481,61 @@ test("a sending that ends before its readers are counted claims neither a count 
   for (const words of [paused.owner, paused.manager, stopped.owner, stopped.manager])
     expect(words).not.toMatch(/of 0|nobody/i);
 });
+
+// Its server is lost each time before it can record the end: the receipts are all there is to go by.
+const taken = { outcome: "sent", finished: true } as const;
+for (const [name, left, manager, owner] of [
+  ["everyone had it", [taken, taken], /^Sent$/, /^Sent$/],
+  [
+    "one copy may have arrived",
+    [taken, { outcome: null, finished: false }],
+    /^1 of 2 sent\. 1 not confirmed\. A message may have arrived\.$/,
+    /^1 of 2 sent\. A message may have arrived without confirmation\.$/,
+  ],
+  [
+    "one reader was still to come",
+    [taken],
+    /^1 of 2 sent\. Sending stopped before it finished\. 1 not sent\.$/,
+    /^1 of 2 sent\.$/,
+  ],
+  [
+    "one copy never reached the relay",
+    [taken, { outcome: "failed", finished: false }],
+    /^1 of 2 sent\. 1 not reached\.$/,
+    /^1 of 2 sent\.$/,
+  ],
+  [
+    "nobody had it",
+    [],
+    /^0 of 2 sent\. Sending stopped before it finished\. Try again\.$/,
+    /^0 of 2 sent\. Delivery failed\. Ask an administrator/,
+  ],
+] as const)
+  test(`a sending given up when ${name} advises only what sends nothing twice`, async (w) => {
+    const id = await w.save();
+    await w.admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
+    const [sending] = await w.db.update(sendings).set({ recipients: 2 }).returning();
+    if (!sending) throw new Error("Nothing was queued.");
+    const people = [w.owner, w.reader];
+    for (const [i, { outcome, finished }] of left.entries())
+      await w.db.insert(deliveries).values({
+        id: newId(),
+        jobId: sending.jobId,
+        subscriptionId: id,
+        userId: people[i] as string,
+        tokenHash: `token ${i}`,
+        outcome,
+        startedAt: w.clock.now(),
+        finishedAt: finished ? w.clock.now() : null,
+      });
+    await w.db.update(jobs).set({ status: "failed" }).where(eq(jobs.kind, "subscription"));
+    await dueSubscriptions(w.services);
+    const after = await told(w);
+    expect(after.manager).toMatch(manager);
+    expect(after.owner).toMatch(owner);
+    expect(after.activity).toMatchObject({ result: after.manager, recipients: 2 });
+    expect(after.streak).toBe(left.length ? 0 : 1);
+  });
 
 test("a dashboard nobody could read names every fault, whichever card is first", async (w) => {
   const { admin, ids, native } = w;

@@ -124,19 +124,18 @@ async function advance(services: Services, db: Executor, row: Subscription, now:
 }
 
 /**
- * What saving a schedule now leads to: the next time, and whether a report
- * that is due goes at once with what is saved. The same rules as saving it
- * (`rescheduled`), decided without changing anything. `row` is the
+ * What saving a schedule at `now` leads to: the next time, and whether a
+ * report that is due goes at once with what is saved. The same rules as
+ * saving it (`rescheduled`), decided without changing anything. `row` is the
  * subscription being edited.
  */
 export async function foreseen(
-  services: Services,
   db: Executor,
   row: Subscription | null,
   schedule: Schedule,
+  now: Date,
 ) {
   const zone = (await readInstanceSettings(db)).reportTimeZone;
-  const now = services.clock.now();
   const kept = row && row.nextAt > now && isDeepStrictEqual(schedule, row.spec.schedule);
   const { nextAt } = kept ? row : startFrom(row?.settledAt ?? null, schedule, zone, now);
   const due = !!row && !row.jobId && !!latestDue(row, now) && !(await pauseReason(db, row));
@@ -144,8 +143,28 @@ export async function foreseen(
 }
 
 /**
- * Where an owner's edit leaves a row the caller has locked. An edit that
- * keeps the schedule keeps the time promised, due or not. A new schedule
+ * Refuses a save that would lead to something else than was `expected`, the
+ * answer to a preview, and says what it leads to now. The clock, another
+ * server's clock, a sweep and a new report zone can each have moved it. For
+ * an edit the caller has locked `row`, and saves with the same `now`.
+ */
+export async function asExpected(
+  db: Executor,
+  row: Subscription | null,
+  schedule: Schedule,
+  now: Date,
+  expected: { nextAt: string; due: boolean },
+) {
+  const is = await foreseen(db, row, schedule, now);
+  if (is.due !== expected.due || Date.parse(is.nextAt) !== Date.parse(expected.nextAt))
+    throw new NoviError("conflict", "The next delivery changed. Check it and save again.", {
+      details: is,
+    });
+}
+
+/**
+ * Where an owner's edit at `now` leaves a row the caller has locked. An edit
+ * that keeps the schedule keeps the time promised, due or not. A new schedule
  * first settles what was due under the old one, which goes as `revision`,
  * the edit being saved.
  */
@@ -155,10 +174,10 @@ export async function rescheduled(
   row: Subscription,
   schedule: Schedule,
   revision: number,
+  now: Date,
 ): Promise<Cursor> {
   const { zone, settledAt, nextAt } = row;
   if (isDeepStrictEqual(schedule, row.spec.schedule)) return { zone, settledAt, nextAt };
-  const now = services.clock.now();
   await advance(services, db, { ...row, revision }, now);
   return startFrom(settledAt, schedule, (await readInstanceSettings(db)).reportTimeZone, now);
 }
@@ -217,10 +236,9 @@ export async function creatingSchedule(db: Executor) {
   await db.execute(sql`select pg_advisory_xact_lock_shared(${ZONE_LOCK})`);
 }
 
-/** Where a new subscription starts, under `creatingSchedule`. */
-export async function scheduled(services: Services, db: Executor, schedule: Schedule) {
-  const zone = (await readInstanceSettings(db)).reportTimeZone;
-  return startFrom(null, schedule, zone, services.clock.now());
+/** Where a new subscription starts at `now`, under `creatingSchedule`. */
+export async function scheduled(db: Executor, schedule: Schedule, now: Date) {
+  return startFrom(null, schedule, (await readInstanceSettings(db)).reportTimeZone, now);
 }
 
 /**
@@ -299,10 +317,15 @@ export interface Unsent {
   problem?: string;
   late?: boolean;
   timeout?: boolean;
+  /** Its server was lost for good. Only the receipts say how far it had come. */
+  abandoned?: boolean;
 }
 
 /** The reasons that are counted by reader. */
-export type UnsentCount = Exclude<keyof Unsent, "tooMany" | "problem" | "late" | "timeout">;
+export type UnsentCount = Exclude<
+  keyof Unsent,
+  "tooMany" | "problem" | "late" | "timeout" | "abandoned"
+>;
 
 /** A sending with nobody left out yet. */
 export const nothingUnsent = (): Unsent => ({
@@ -339,10 +362,13 @@ export async function finishSending(
     : row.revision !== sending.revision || (await pauseReason(db, row))
       ? "changed"
       : "finished";
-  // An unfinished handoff may already be in the recipient's inbox.
+  // An open handoff may already be in the recipient's inbox, unless its sender wrote that it is not.
   await db
     .update(deliveries)
-    .set({ outcome: "unknown", finishedAt: services.clock.now() })
+    .set({
+      outcome: sql`coalesce(${deliveries.outcome}, 'unknown')`,
+      finishedAt: services.clock.now(),
+    })
     .where(and(eq(deliveries.jobId, jobId), isNull(deliveries.finishedAt)));
   const receipts = await db
     .select({ outcome: deliveries.outcome })
@@ -364,9 +390,11 @@ export async function finishSending(
   const counted = receipts.length + denied + stopped + unconfirmed + unread + changed + busy;
   const total = Math.max(sending.recipients, counted);
   const left = total - counted;
-  const { late, timeout } = unsent;
+  const { late, timeout, abandoned } = unsent;
+  // Sending again repeats every copy that went, and may repeat one nobody could confirm.
+  const repeats = delivered + unknown > 0;
   // It ended before the readers were counted, which is not that there were none.
-  const uncounted = !total && (ending !== "finished" || !!problem || !!timeout);
+  const uncounted = !total && (ending !== "finished" || !!problem || !!timeout || !!abandoned);
   const empty = stopped + unconfirmed === total && !problem && !tooMany && !late && !uncounted;
   const whole = total > 0 && delivered === total;
   const summarize = () => {
@@ -393,14 +421,13 @@ export async function finishSending(
       : busy
         ? "Novi was too busy to prepare every copy."
         : null,
-    // Sending again repeats every copy that went.
     changed || busy
-      ? delivered || unknown
+      ? repeats
         ? "The next report goes at its usual time."
         : "Choose Send now to try again."
       : null,
     unknown ? "A message may have arrived without confirmation." : null,
-    !delivered && (refused || problem)
+    !delivered && (refused || problem || (abandoned && !unknown))
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
     limit,
@@ -425,6 +452,12 @@ export async function finishSending(
         : `${left} could not be sent in time.`
       : null,
     problem,
+    // With nobody left there is nothing to add to the counts.
+    abandoned && !repeats
+      ? "Sending stopped before it finished. Try again."
+      : abandoned && left && !tooMany
+        ? `Sending stopped before it finished. ${left} not sent.`
+        : null,
     ending === "changed" ? "Changed while sending." : ending === "stopped" ? "Stopped." : null,
   ]);
   const actor = { subject: { type: "user" as const, userId: requestedBy }, request: null };
@@ -458,7 +491,7 @@ export async function finishSending(
   if (!row) return;
   const now = services.clock.now();
   await advance(services, db, row, now);
-  const fault = failed || unknown || problem || timeout || tooMany;
+  const fault = failed || unknown || problem || timeout || tooMany || abandoned;
   // A sending that ended early, or met only changes and contention, says nothing of the next one.
   const failures =
     ending !== "finished" || late || (!delivered && !fault && (changed || busy))
@@ -507,10 +540,7 @@ export async function dueSubscriptions(services: Services) {
     .where(or(isNull(jobs.id), eq(jobs.status, "failed"), eq(jobs.status, "done")));
   for (const { id } of abandoned)
     await transaction(db, (tx) =>
-      finishSending(services, tx, id, {
-        ...nothingUnsent(),
-        problem: "Sending stopped before it finished. Try again.",
-      }),
+      finishSending(services, tx, id, { ...nothingUnsent(), abandoned: true }),
     );
   const rows = await db
     .select({ id: subscriptions.id })

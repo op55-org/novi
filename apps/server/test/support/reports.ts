@@ -2,6 +2,7 @@ import { subscriptionRoutes as routes, type SubscriptionSpec } from "@novi/core"
 import { it } from "vitest";
 import { buildSampleWorld } from "./sample-world.ts";
 import { smtpServer } from "./smtp.ts";
+import { confirmed } from "./subscribing.ts";
 
 /** The sample world with a relay on this machine as its tested channel, and one item to send. */
 export async function reportWorld() {
@@ -37,7 +38,7 @@ export async function reportWorld() {
     channel: channel.id,
   };
   const save = async (change: Partial<SubscriptionSpec> = {}, who = admin) =>
-    (await who.ok(routes.save, { body: { edit: null, spec: { ...spec, ...change } } })).id;
+    (await who.ok(routes.save, await confirmed(who, null, { ...spec, ...change }))).id;
   const send = async (id: string) => {
     await admin.ok(routes.change, { params: { id }, body: { action: "send", revision: 1 } });
     await jobs.runDue();

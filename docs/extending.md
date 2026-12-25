@@ -2277,7 +2277,10 @@ the registry.
   text for the destination format after this step. Write the parsed
   address and isolate the label's writing direction from its destination.
 - Return after acceptance. Translate failures to safe messages and a
-  fixed failure kind. Keep addresses, secrets, protocol replies and
+  fixed failure kind. Give the kind `unknown` when the message may have
+  been taken without an answer, also when the signal ended the wait: any
+  other failure lets a server that takes the sending over send the copy
+  again. Keep addresses, secrets, protocol replies and
   bodies out of logs. Test against a local stand-in with refusal, time
   limit, cancellation, credential changes and a repeated delivery.
 

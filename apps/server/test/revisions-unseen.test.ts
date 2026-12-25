@@ -12,6 +12,7 @@ import { z } from "zod";
 import { tables } from "../src/db/schema.ts";
 import { revisionOf, type TestClient } from "./support/server.ts";
 import { smtpServer } from "./support/smtp.ts";
+import { confirmed } from "./support/subscribing.ts";
 import { buildWorld, type World } from "./support/world.ts";
 
 /**
@@ -92,7 +93,11 @@ const SAMPLES: Record<
     kind: "subscription",
     input: (thing, revision) => ({
       params: {},
-      body: { edit: { id: thing.id, revision }, spec: report },
+      body: {
+        edit: { id: thing.id, revision },
+        spec: report,
+        expected: { nextAt: "2030-01-01T08:00:00.000Z", due: false },
+      },
     }),
   },
   "POST /api/v1/subscriptions/:id/change": {
@@ -271,9 +276,10 @@ beforeAll(async () => {
       groups: [],
       csv: false,
     };
-    const { id } = await admin.ok(api.subscriptionRoutes.save, {
-      body: { edit: null, spec: report },
-    });
+    const { id } = await admin.ok(
+      api.subscriptionRoutes.save,
+      await confirmed(admin, null, report),
+    );
     things.push({
       kind: "subscription",
       label: "someone else's subscription",
