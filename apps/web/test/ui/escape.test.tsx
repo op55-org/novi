@@ -127,9 +127,7 @@ const surfaces: Surface[] = [
     name: "a list that is searched",
     role: "dialog",
     by: "combobox",
-    draw: () => (
-      <Combobox aria-label="Table" value={null} onValueChange={none} options={options} />
-    ),
+    draw: () => <Combobox aria-label="Table" value={null} onValueChange={none} options={options} />,
   },
   {
     name: "a short list",

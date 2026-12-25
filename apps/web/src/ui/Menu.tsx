@@ -1,7 +1,14 @@
 import "./floating.css";
 import { Check } from "lucide-react";
 import { ContextMenu as ContextPrimitive, DropdownMenu as Primitive } from "radix-ui";
-import { type ReactElement, type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
+import {
+  type ReactElement,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { useEscape, useOpen } from "./escape.ts";
 import { useFloatingContainer } from "./floating.tsx";
 import { movedOn } from "./returnFocus.ts";
@@ -192,12 +199,7 @@ export function ContextMenu({ entries, children, disabled }: ContextMenuProps) {
         {children}
       </ContextPrimitive.Trigger>
       <ContextPrimitive.Portal container={container}>
-        <ContextPrimitive.Content
-          ref={content}
-          className="ui-floating"
-          collisionPadding={8}
-          loop
-        >
+        <ContextPrimitive.Content ref={content} className="ui-floating" collisionPadding={8} loop>
           {renderEntries(entries, ContextPrimitive as unknown as Parts)}
         </ContextPrimitive.Content>
       </ContextPrimitive.Portal>

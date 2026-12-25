@@ -154,10 +154,16 @@ export function ShareDialog({
           void invalidateContent(queryClient);
           say(
             {
-              saved: () => t("Moved “{name}”", { name }),
+              saved: () =>
+                to === here
+                  ? t("Moved the questions of “{name}”", { name })
+                  : t("Moved “{name}”", { name }),
               open: (where) =>
                 void navigate({ to: "/collection/$id", params: { id: collectionParam(where) } }),
-              failed: t("Novi could not move “{name}”", { name }),
+              failed:
+                to === here
+                  ? t("Novi could not move the questions of “{name}”", { name })
+                  : t("Novi could not move “{name}”", { name }),
             },
             end,
           );

@@ -620,7 +620,9 @@ describe("a chart", () => {
               overrides: { visualization },
             },
           ],
-          questions: [{ id, name: "Sales", description: null, query, visualization: questionChart }],
+          questions: [
+            { id, name: "Sales", description: null, query, visualization: questionChart },
+          ],
         },
       });
     const kept = newId();

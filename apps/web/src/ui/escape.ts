@@ -15,7 +15,8 @@ export function escapeUpper(page: Document): boolean {
     if (!(content instanceof HTMLElement) || content.dataset.state === "closed") continue;
     if (content.ownerDocument !== page || !content.isConnected) continue;
     // Each is added to the page after those it opened over.
-    const after = upper && upper.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING;
+    const after =
+      upper && upper.compareDocumentPosition(content) & Node.DOCUMENT_POSITION_FOLLOWING;
     if (!upper || after) upper = content;
   }
   if (!upper) return false;

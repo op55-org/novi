@@ -3,7 +3,13 @@ import "./input.css";
 import "./Select.css";
 import { Check, ChevronDown, ChevronUp } from "lucide-react";
 import { Select as Primitive } from "radix-ui";
-import { type ReactNode, type PointerEvent as ReactPointerEvent, useEffect, useRef, useState } from "react";
+import {
+  type ReactNode,
+  type PointerEvent as ReactPointerEvent,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { cx } from "./cx.ts";
 import { useEscape } from "./escape.ts";
 import { useFieldControl } from "./Field.tsx";

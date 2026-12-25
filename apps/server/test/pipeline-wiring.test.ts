@@ -417,7 +417,8 @@ describe("a card whose SQL compares otherwise than its filter", () => {
     const { id } = await saveDashboard(admin, world.ids.shared, [several], [card]);
     await updateQuestion(question, world.native(sql, [status()]));
 
-    const run = async (status: string[]) => cardOutcome(await runCards(id, [cardId], { status }), cardId);
+    const run = async (status: string[]) =>
+      cardOutcome(await runCards(id, [cardId], { status }), cardId);
     // A save of something else about the same dashboard, the filter's name included.
     const renamed = { ...several, name: "Order status" };
     expect((await resave(admin, id, [renamed], [card])).error).toBeUndefined();
@@ -486,12 +487,15 @@ describe("a SQL variable no value fits", () => {
     });
 
     // One stored before opens, and says the same at its first run and to a filter.
-    const id = await save("Stored unfit", { ...query, tags: [{ name: "x", kind: "value", type: "text" }] });
+    const id = await save("Stored unfit", {
+      ...query,
+      tags: [{ name: "x", kind: "value", type: "text" }],
+    });
     await world.server.services.db.update(questions).set({ query }).where(eq(questions.id, id));
     expect((await analyst.ok(questionRoutes.get, { params: { id } })).query).toEqual(query);
-    expect(
-      await runError(analyst, runRoutes.question, { params: { id }, body: {} }),
-    ).toMatchObject({ message: expect.stringMatching(said) });
+    expect(await runError(analyst, runRoutes.question, { params: { id }, body: {} })).toMatchObject(
+      { message: expect.stringMatching(said) },
+    );
     const filter = { id: "f", name: "Filter", slug: "f", type: tag.type };
     const card = {
       questionId: id,
