@@ -136,7 +136,7 @@ function pivotShop() {
  * row of the answer, or the first 2,000 of 3,000 where it is cut.
  */
 function widePivotShop(headings: number, cut: boolean) {
-  const shop = pivotShop();
+  const { api } = pivotShop();
   const amounts = Array.from({ length: 6 }, (_, i) => `amount${i + 1}`);
   const wide = {
     ...everyOrder,
@@ -145,8 +145,8 @@ function widePivotShop(headings: number, cut: boolean) {
       settings: { rows: "id", pivot: "status", measures: amounts, totals: false },
     },
   };
-  shop.api.questions.set(wide.id, wide);
-  shop.api.board = dashboard({
+  api.questions.set(wide.id, wide);
+  api.board = dashboard({
     cards: [
       questionCard(shownOf(wide), { x: 0, y: 0, w: 24, h: 8 }, { id: CARD, questionId: wide.id }),
     ],
@@ -164,8 +164,8 @@ function widePivotShop(headings: number, cut: boolean) {
     ...Object.fromEntries(amounts.map((name) => [name, 1])),
   }));
   const windows = new WindowsFixture({ columns, rows });
-  shop.api.windows.set(CARD, windows);
-  shop.api.answer = () => ({
+  api.windows.set(CARD, windows);
+  api.answer = () => ({
     ...resultOf(
       columns,
       rows.slice(0, 2000).map((row) => [row.id, row.status, ...amounts.map(() => 1)]),
@@ -173,7 +173,7 @@ function widePivotShop(headings: number, cut: boolean) {
     truncated: cut,
     readsOn: true,
   });
-  return { api: shop.api, windows };
+  return { api, windows };
 }
 
 const card = () => screen.findByRole("region", { name: "Every order" });
@@ -406,10 +406,9 @@ describe("a dashboard card's table the row limit cut", () => {
     await waitFor(() => expect(region.querySelector(".viz__notice")?.textContent).toMatch(large));
     expect(region.querySelector(".viz-reading")).toBeNull();
     // The source shrinks to two headings, which fit: every group is read again.
-    windows.rows = windows.rows.map((row) => ({
-      ...row,
-      status: row.status === "Refunded" ? "Paid" : row.status,
-    }));
+    windows.rows = windows.rows.map((row) =>
+      row.status === "Refunded" ? { ...row, status: "Paid" } : row,
+    );
     await refresh();
     await within(region).findByText(/3,000 rows/);
     expect(openings()).toHaveLength(2);
