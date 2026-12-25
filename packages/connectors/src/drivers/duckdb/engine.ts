@@ -44,6 +44,7 @@ import type {
 } from "../../types.ts";
 import { columnCollations } from "../column-collations.ts";
 import { type DuckdbOpenFailure, readSettings } from "./driver.ts";
+import { jsonRows } from "./text.ts";
 import { chunkRows, duckdbColumnType } from "./types.ts";
 
 /** Tables per page of `introspect`. */
@@ -271,10 +272,11 @@ class DuckdbSource implements Connection {
     const setup = await instance.connect();
     try {
       if (dataFiles.length > 0) {
-        const existing = await setup.runAndReadAll(
+        const existing = await jsonRows(
+          setup,
           "SELECT lower(table_name) FROM duckdb_tables() WHERE database_name = current_database() UNION ALL SELECT lower(view_name) FROM duckdb_views() WHERE database_name = current_database() AND NOT internal",
         );
-        const names = new Set(existing.getRowsJson().map((row) => String(row[0])));
+        const names = new Set(existing.map((row) => String(row[0])));
         const clash = dataFiles.find((file) => names.has(file.table.toLowerCase()));
         if (clash !== undefined) {
           throw invalidSetting(
@@ -306,8 +308,8 @@ class DuckdbSource implements Connection {
   async test(): Promise<{ version: string }> {
     const connection = await this.#pool.acquire();
     try {
-      const reader = await connection.runAndReadAll("SELECT version()");
-      return { version: `DuckDB ${String(reader.getRowsJson()[0]?.[0] ?? "")}` };
+      const [row] = await jsonRows(connection, "SELECT version()");
+      return { version: `DuckDB ${String(row?.[0] ?? "")}` };
     } finally {
       this.#pool.release(connection, true);
     }
@@ -494,8 +496,7 @@ async function readCatalog(
   schemas: readonly string[] | undefined,
   after: [string, string] | null,
 ): Promise<IntrospectedTable[]> {
-  const rows = async (sql: string, values: string[] = []) =>
-    (await connection.runAndReadAll(sql, values)).getRowsJson();
+  const rows = (sql: string, values: string[] = []) => jsonRows(connection, sql, values);
   const where = "database_name IN (current_database(), 'temp') AND NOT internal";
   const only = schemas === undefined || schemas.length === 0 ? [] : [...schemas];
   const chosen = only.length === 0 ? "" : `AND schema_name IN (${only.map(() => "?").join(", ")})`;
