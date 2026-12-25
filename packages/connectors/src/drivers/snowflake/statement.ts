@@ -6,13 +6,7 @@ import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import { AnswerReader, unreadableAnswer } from "./answer.ts";
 import { type Api, bodyOf } from "./api.ts";
-import {
-  refusedUnrun,
-  ServerError,
-  saysCancelled,
-  saysHowItEnded,
-  saysOver,
-} from "./failures.ts";
+import { refusedUnrun, ServerError, saysCancelled, saysHowItEnded, saysOver } from "./failures.ts";
 
 /**
  * One statement at Snowflake: sent to run on its own (`async=true`), so that
