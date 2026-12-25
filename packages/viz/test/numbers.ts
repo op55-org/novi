@@ -156,6 +156,32 @@ export function rowDigits(result: ResultSet, name: string, row: number): string 
   return placedColumn(origins.get(result) ?? result, name)?.digits[row];
 }
 
+/**
+ * Compares two numbers, given as digits or as doubles, by their values:
+ * below, at, or above zero as `a` is below, at, or above `b`. A double is
+ * the shortest decimal that names it, as it travels.
+ */
+export function compareNumbers(a: string | number, b: string | number): number {
+  const [x, y] = [a, b].map((value) => {
+    const text = String(value);
+    if (!/e/i.test(text)) return text;
+    // An exponent moves the point: written out by its digits.
+    const [mantissa = "", power = "0"] = text.split(/e/i);
+    const [whole = "", fraction = ""] = mantissa.replace("-", "").split(".");
+    const digits = whole + fraction;
+    const point = whole.length + Number(power);
+    const out =
+      point <= 0
+        ? `0.${"0".repeat(-point)}${digits}`
+        : `${digits.padEnd(point, "0").slice(0, point)}.${digits.slice(point)}`;
+    return mantissa.startsWith("-") ? `-${out}` : out;
+  });
+  const scale = Math.max(x?.split(".")[1]?.length ?? 0, y?.split(".")[1]?.length ?? 0);
+  const [own, other] = [units(x ?? "", scale), units(y ?? "", scale)];
+  if (own === undefined || other === undefined) return Number.NaN;
+  return own < other ? -1 : own > other ? 1 : 0;
+}
+
 /** The unplaced result, for the actual grid model and for exact expectations. */
 export function sourceResult(result: ResultSet): ResultSet {
   return origins.get(result) ?? result;

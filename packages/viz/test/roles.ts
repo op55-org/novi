@@ -13,6 +13,7 @@ import {
 } from "../src/index.ts";
 import { aggregatedField, fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
+import { isBranching } from "./branches.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -157,10 +158,10 @@ export function columnsRead(drawing: Drawing, result: ResultSet): Map<string, st
             return false;
           }
         });
-        // A mark of several rows apiece reads the groupings it declares of
-        // them, which the suite holds to those rows (`edges.ts`, `branches.ts`).
-        const { members, dimensions } = drawing.marks[id];
-        out.set(id, own(members === undefined ? held : [...held, ...dimensions]));
+        // A hierarchy's points read the groupings it declares, by no channel
+        // of theirs: the suite holds each to the rows that lie in it (`branches.ts`).
+        const info = drawing.marks[id];
+        out.set(id, own(isBranching(spec, info) ? [...held, ...info.dimensions] : held));
       }
       break;
     case "grid":

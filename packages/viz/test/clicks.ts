@@ -25,7 +25,7 @@ import { fieldOf, fieldsOf, type Spec, unseen } from "./accounting.ts";
 import { isBranching, isInnermost } from "./branches.ts";
 import type { Rect } from "./drawn.ts";
 import { isEdged } from "./edges.ts";
-import { rowDigits } from "./numbers.ts";
+import { compareNumbers, rowDigits, sourceResult } from "./numbers.ts";
 import type { ItemList } from "./omissions.ts";
 import type { DataMark } from "./placed.ts";
 import { seriesField, valueFields } from "./placed.ts";
@@ -169,7 +169,7 @@ export function chartClickFaults(
     let first: string | undefined;
     for (const item of spread(items)) {
       const target = targetOf(mark, index, item);
-      const clicked = clickedValues({ target }, { result, drawing });
+      const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
       const fault = clickFault(mark, item, clicked, result, rowsOf);
       if (fault === "nothing") nothing++;
       else if (fault !== undefined) {
@@ -262,7 +262,7 @@ function nodeFaults(
       provenance: { groups: [], condition: null, source: undefined },
       rows: () => ({ table: named, positions: Uint32Array.from(node.rows) }),
     } as unknown as ItemTarget;
-    const values = clickedValues({ target }, { result, drawing });
+    const values = clickedValues({ target }, { result: sourceResult(result), drawing });
     const counted = linked.get(name) ?? alone.get(name) ?? [];
     const picks = (keep: (row: number) => boolean) =>
       JSON.stringify(ends.flatMap((_, row) => (keep(row) ? [row] : [])));
@@ -402,7 +402,7 @@ function listedFaults(
       provenance: { groups: item.groups, condition: null, source: undefined },
       rows: () => ({ table: mark.table, positions: Uint32Array.from(drawn.rows) }),
     } as unknown as ItemTarget;
-    const clicked = clickedValues({ target }, { result, drawing });
+    const clicked = clickedValues({ target }, { result: sourceResult(result), drawing });
     const fault = clickFault(mark, { ...item, row: drawn.row }, clicked, result, rowsOf);
     if (fault === "nothing") nothing++;
     else if (fault !== undefined) {
@@ -1101,6 +1101,14 @@ function clickFault(
   }
   const unheld = item.positions.length - filled.length > 0 && rows.size === 0;
   if (unheld) return clicked.length === 0 ? undefined : `its rows are none of the result's`;
+  // A cell of several rows of a summary is of groups no axis shows, which
+  // the click cannot name yet: it opens nothing rather than their other rows.
+  const summary = result.columns.some((column) => column.kind === "aggregation");
+  if (isEdged(spec) && summary && rows.size > 1) {
+    return clicked.length === 0
+      ? undefined
+      : `it names ${written(clicked)}, and not the groups of its ${rows.size} rows`;
+  }
   // A range is where the rows' values lie, a grouping of them whatever its
   // column, as is the one number a cell stands at along an axis.
   const measured = (value: ClickedValue) =>
@@ -1185,9 +1193,9 @@ function clickFault(
     }
   }
   if (single && item.shows === undefined && item.keyed !== true) {
-    const shown = valueFieldsOf(spec).filter(
-      (field) => columnOf(result, field)?.role === "measure",
-    );
+    // A cell between edges shows its row's amount where that is one of a summary.
+    const values = isEdged(spec) && summary ? fieldsOf(spec, "color") : valueFieldsOf(spec);
+    const shown = values.filter((field) => columnOf(result, field)?.role === "measure");
     const [only] = shown;
     if (
       shown.length === 1 &&
@@ -1202,27 +1210,23 @@ function clickFault(
 
 /**
  * Whether a row holds what a clicked value names: the value, or a start
- * within its range. A click carries an endless number as none, as JSON
- * has no other way to.
+ * within its range, compared as the result holds them. A number the result
+ * carries as its digits is named by those, never by the double a drawing
+ * places it at, which can stand for another. A click carries an endless
+ * number as none, as JSON has no other way to.
  */
 function selects(value: ClickedValue, row: number, result: ResultSet): boolean {
   const held = valueIn(result, value.column, row);
   const own = typeof held === "number" && !Number.isFinite(held) ? null : held;
+  const digits = rowDigits(result, value.column, row);
   if ("value" in value) {
-    // A mark that says itself what a click stands for reads the result as it
-    // travels: a number carried as its digits, as those.
-    const digits = rowDigits(result, value.column, row);
-    return (
-      resultKey(own) === resultKey(value.value) || (digits !== undefined && digits === value.value)
-    );
+    if (digits !== undefined) return digits === value.value;
+    return resultKey(own) === resultKey(value.value);
   }
   if (typeof own !== "number") return false;
-  return (
-    own >= Number(value.from) &&
-    (own < Number(value.to) ||
-      own === Number(value.from) ||
-      (value.closed === true && own === Number(value.to)))
-  );
+  const [start, end] = [value.from, value.to].map((edge) => compareNumbers(digits ?? own, edge));
+  if (start === undefined || end === undefined || !(start >= 0)) return false;
+  return end < 0 || (value.closed === true && end === 0);
 }
 
 /** The fields a mark reads: those its channels place, size, or color by, and its rows' `itemKey`. */

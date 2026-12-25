@@ -359,7 +359,6 @@ const amountLabel = (input: BuildInput<DensitySettings>, value: VizColumn | unde
 const X_END = `${MARK}x end`;
 const Y_END = `${MARK}y end`;
 const ROWS = `${MARK}rows`;
-const AMOUNT = `${MARK}amount`;
 const X_TEXT = `${MARK}x text`;
 const Y_TEXT = `${MARK}y text`;
 const AMOUNT_TEXT = `${MARK}amount text`;
@@ -591,7 +590,7 @@ function squares(
   return {
     marks,
     // The scale's ends and the description write an amount no double holds by its digits.
-    rules: value === undefined ? [] : digitRules(value.name, value, sums),
+    rules: value === undefined ? [] : digitRules(value, sums),
     info: {
       table: data,
       members: cells.map((cell) => cell.rows),
@@ -610,11 +609,11 @@ const isOne = (column: VizColumn, cut: Cut): boolean =>
   column.baseType === "integer" && cut.width === 1;
 
 /** The rules that write each sum by its digits, where its measure is carried so. */
-const digitRules = (match: string, value: VizColumn, { places, texts }: Sums): FieldRule[] =>
+const digitRules = (value: VizColumn, { places, texts }: Sums): FieldRule[] =>
   carriedAsDigits(value)
     ? [
         {
-          match,
+          match: value.name,
           mappings: texts.map((text, at) => ({ value: places[at] ?? Number.NaN, text })),
         },
       ]
@@ -697,28 +696,23 @@ function hexagons(
   const columns = columnsOf(input.table, rows, [x.name, y.name]);
   if (value !== undefined) {
     const whole = new Map(groups.map((group, at) => [group.rows[0], sums.places[at] ?? 0]));
-    columns[AMOUNT] = Float64Array.from(rows, (row) => whole.get(row) ?? 0);
+    columns[value.name] = Float64Array.from(rows, (row) => whole.get(row) ?? 0);
   }
   const data = table(columns, { origin: input.table });
-  const format = value && formatOf(fields, value.name);
-  const rules: FieldRule[] = [];
-  if (value !== undefined) {
-    rules.push({ match: AMOUNT, label: labelOf(fields, value), ...(format ? { format } : {}) });
-    // Herceg writes a hexagon's amount from its double, in no format or mapping of a rule's.
-    const rounded = groups.flatMap((group, at) =>
-      amountDiffers(sums.digits[at] ?? "0", sums.places[at] ?? 0) ? [{ group, at }] : [],
+  // Herceg writes a hexagon's amount from its double, in no format or mapping of a rule's.
+  const rounded = groups.flatMap((group, at) =>
+    value && amountDiffers(sums.digits[at] ?? "0", sums.places[at] ?? 0) ? [{ group, at }] : [],
+  );
+  if (value !== undefined && rounded.length > 0) {
+    const write = { x: valueWriter(fields, x, context), y: valueWriter(fields, y, context) };
+    const named = (at: Hexagon) =>
+      `${write.x.label} ${write.x.amount(at.x)}, ${write.y.label} ${write.y.amount(at.y)}`;
+    sayApproximate(
+      issues,
+      value,
+      rounded.reduce((count, { group }) => count + group.rows.length, 0),
+      rounded.map(({ group, at }) => `${named(group)}: ${sums.texts[at]}`),
     );
-    if (rounded.length > 0) {
-      const write = { x: valueWriter(fields, x, context), y: valueWriter(fields, y, context) };
-      const named = (at: Hexagon) =>
-        `${write.x.label} ${write.x.amount(at.x)}, ${write.y.label} ${write.y.amount(at.y)}`;
-      sayApproximate(
-        issues,
-        value,
-        rounded.reduce((count, { group }) => count + group.rows.length, 0),
-        rounded.map(({ group, at }) => `${named(group)}: ${sums.texts[at]}`),
-      );
-    }
   }
   return {
     marks: [
@@ -728,12 +722,12 @@ function hexagons(
         y: y.name,
         bins: { x: grid.x.count, y: grid.y.count },
         extent: { x: [grid.x.low, grid.x.high], y: [grid.y.low, grid.y.high] },
-        ...(value === undefined ? {} : { aggregate: { op: "sum" as const, field: AMOUNT } }),
+        ...(value === undefined ? {} : { aggregate: { op: "sum" as const, field: value.name } }),
         ...(settings.colorScale === "log" ? { colorType: "log" as const } : {}),
         label: amountLabel(input, value),
       }),
     ],
-    rules,
+    rules: [],
     info: {
       table: data,
       dimensions: [x.name, y.name],
