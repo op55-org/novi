@@ -1005,6 +1005,8 @@ describe("a table the row limit cut", () => {
 
 describe("a pivot the row limit cut", () => {
   useBoxes(1200, 800);
+  /** Said of a retry that failed as the first did, which data that changed twice does too. */
+  const OTHERS_UNREAD = /The other rows could not be read this time\./;
   function tickets(
     readsOn: ResultSet["readsOn"] = true,
     measure: ResultColumn["baseType"] = "integer",
@@ -1083,15 +1085,13 @@ describe("a pivot the row limit cut", () => {
     const notice = await noticeShown();
     expect(notice.button?.textContent).toBe("Refresh");
     if (notice.button) fireEvent.click(notice.button);
-    await screen.findByText(/a value of “Status” cannot be read exactly/i, {
-      selector: ".viz__notice",
-    });
+    await screen.findByText(OTHERS_UNREAD, { selector: ".viz__notice" });
     expect((await answerRegion()).querySelector(".viz-reading")).toBeNull();
     expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
     expect(windows.asked.filter((a) => a.window.part === "across")).toHaveLength(2);
   });
 
-  it("offers Refresh for every heading lost since a reading drew, and blames the field once the retry loses one too", async () => {
+  it("offers Refresh for every heading lost since a reading drew, and draws the first rows once the retry loses one too", async () => {
     const { api, windows } = tickets();
     /** Every third order takes another status, so a heading of the reading is gone. */
     const relabel = (status: string) => {
@@ -1122,7 +1122,7 @@ describe("a pivot the row limit cut", () => {
       expect(notice.words).toBe("These rows are out of date.");
       expect(notice.button?.textContent).toBe("Refresh");
       expect(answer.querySelector(".viz-reading")).not.toBeNull();
-      expect(answer.textContent).not.toMatch(/cannot be read exactly/);
+      expect(answer.textContent).not.toMatch(OTHERS_UNREAD);
       return notice.button as HTMLElement;
     };
     relabel("Held");
@@ -1146,9 +1146,7 @@ describe("a pivot the row limit cut", () => {
     changing = true;
     const asked = windows.asked.length;
     fireEvent.click(await lost());
-    await screen.findByText(/a value of “Status” cannot be read exactly/i, {
-      selector: ".viz__notice",
-    });
+    await screen.findByText(OTHERS_UNREAD, { selector: ".viz__notice" });
     expect(answer.querySelector(".viz-reading")).toBeNull();
     expect((await idsShown()).slice(0, 3)).toEqual(["1", "2", "3"]);
     // One retry, which ended at its totals.

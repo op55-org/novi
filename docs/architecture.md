@@ -4345,7 +4345,8 @@ A key the database groups by and does not find again (a `real` of
 PostgreSQL's, sent as its shortest digits) has no records under its
 heading on any reading. So where the reading that retried a loss of
 records loses some in its turn, the page draws the bounded pivot from that
-answer’s first rows and says which field cannot be read exactly. A
+answer’s first rows and says that the others could not be read this time.
+It names no cause, since data that changed twice looks the same. A
 reading that drew what its view asked for is healthy, and clears an
 earlier answer's loss: on a table that keeps changing each loss offers
 Refresh. The card and Expand share one session (`pivotSession`), which

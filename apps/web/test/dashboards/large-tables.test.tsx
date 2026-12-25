@@ -294,21 +294,21 @@ describe("a dashboard card's table the row limit cut", () => {
     const notice = await within(dialog).findByText("These rows are out of date.", {
       selector: ".hg-status-text",
     });
-    // Both views show the one reading, which one heading ended: neither blames the field, however
+    // Both views show the one reading, which one heading ended: neither gives the rest up, however
     // often the grid is heard from afterwards.
     fireEvent.keyDown(grid, { key: "ArrowUp" });
     fireEvent.keyDown(grid, { key: "ArrowUp" });
     await act(() => new Promise<void>((resolve) => setTimeout(resolve)));
     for (const view of [region, dialog]) {
       expect(view.querySelector(".viz-reading")).not.toBeNull();
-      expect(view.textContent).not.toMatch(/cannot be read exactly/);
+      expect(view.textContent).not.toMatch(/The other rows could not be read/);
     }
     changing = true;
     const before = windows.asked.length;
     const refresh = notice.closest(".hg-status")?.querySelector("button");
     if (!refresh) throw new Error("No Refresh.");
     fireEvent.click(refresh);
-    await within(dialog).findByText(/a value of “Status” cannot be read exactly/i, {
+    await within(dialog).findByText(/The other rows could not be read this time\./, {
       selector: ".viz__notice",
     });
     await waitFor(() => {

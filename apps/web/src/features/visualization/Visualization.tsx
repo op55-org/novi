@@ -316,11 +316,9 @@ export const Visualization = memo(function Visualization({
     cutResult &&
     kept.bounded(JSON.stringify([reads.key, pivotViewShape(drawn)]), cutResult.runId)
   ) {
-    const name =
-      cutResult.columns.find((column) => column.name === drawn.pivot)?.displayName ?? drawn.pivot;
     readsOn = {
       code: "pivot-heading",
-      message: t("A value of “{name}” cannot be read exactly.", { name }),
+      message: t("The other rows could not be read this time."),
     };
   }
   // As the view was last kept or chosen, over the page's order, of columns the answer has.
