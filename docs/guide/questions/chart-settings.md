@@ -21,14 +21,27 @@ visualization**.
 | **Show values** | Write each value on the chart. |
 | **Legend** | Place it above, below, or beside, or leave it out. |
 
-Measures of very different sizes get separate axes by themselves, where
-the largest value of one is at least ten times the other's. Revenue in
-millions, orders in thousands, and a conversion rate can each have a scale
-on one chart: left, right, and one of its own.
+### Which measures get an axis of their own
+
+On a line or a combo, Novi separates measures of very different sizes. It
+puts them in order of the furthest each goes from zero, and starts a new
+group wherever the next goes at least ten times as far as the one before:
+
+| That gives | Axes |
+| --- | --- |
+| One group | All on the left. |
+| Two groups | The larger on the left, the smaller on the right. |
+| Three groups | One of them stands alone on **Its own**: the smallest that is a single measure. Of the other two, the larger is on the left and the smaller on the right. Where every group has several measures, all are on the left. |
+| Four groups or more | All on the left. |
+
+So revenue in millions goes on the left, orders in thousands on the right,
+and a conversion rate on its own.
 
 - Once you choose an **Axis** for one measure, those without a choice go on
   the left. Put every choice back to automatic, and the chart decides again.
-- The series of a measure split by a grouping share one scale.
+- Nothing is separated while a measure is split by a grouping, on a
+  **Logarithmic** scale, or where one of the measures is zero or missing
+  throughout.
 - If an axis does not fit, a notice under the chart names it. To read its
   values, focus the chart and press `i`.
 
@@ -86,5 +99,6 @@ Country outlines stand in for streets:
 - When a point lies further than 80° north or south.
 - In downloaded pictures, always.
 - When the service does not answer. A notice says so. Open the page again to
-  try again.
+  try again. Where an administrator gave another address for dark screens,
+  each is tried apart: the other theme may still show streets.
 - When the card has no room for the service's credit. Make the card larger.

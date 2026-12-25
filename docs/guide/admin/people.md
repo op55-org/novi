@@ -19,9 +19,13 @@ they sign in through your provider.
 
 Open the person. Their name, email, groups, attributes, and whether they
 are an **Administrator** are saved together with **Save changes**: all of
-it, or none. If a save fails, your changes stay on the page. If someone else
-changed the person first, choose **Keep my changes on top of theirs** or
-**Discard my changes**.
+it, or none.
+
+- If a save fails, your changes stay on the page.
+- If someone else changed the person first, choose **Keep my changes on top
+  of theirs** or **Discard my changes**.
+- If you leave while it saves, Novi stops waiting for the answer. What you
+  sent may be saved or not: open the person again to see.
 
 | In the menu | Does |
 | --- | --- |
@@ -51,7 +55,11 @@ region, a team, the accounts they look after.
   at either end count, and are shown as `␣`.
 - `42` and `0.5` are kept as numbers. `040` and `1.50` stay text, as codes
   should.
-- Several values mean any of them.
+- A value you do not touch keeps its type. A `42` that was saved as text,
+  say through the API, stays text until you type it again.
+- With several values, **is the person's** means any of them, and **is not
+  the person's** none of them:
+  [Limit the rows](permissions.md#limit-the-rows).
 
 ## Given by a provider
 

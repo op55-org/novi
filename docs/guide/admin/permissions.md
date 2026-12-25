@@ -30,7 +30,8 @@ Take it away if you do not want that.
 
 ## Limit the rows
 
-A group can see some rows of a table and not the rest.
+A group can see some rows of a table and not the rest. Some screens call
+this a row policy.
 
 1. Give the group different access to the table.
 2. Beside it, choose **limit rows**.

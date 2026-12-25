@@ -53,7 +53,7 @@ Change **Times stored as** only when Novi has it wrong.
 | Choice | Example | Means |
 | --- | --- | --- |
 | **A moment, with its time zone** | 2026-03-01 14:30:00+01:00 | The same instant everywhere. |
-| **A date and time, without a zone** | 2026-03-01 14:30:00 | A clock's reading, in the data source's time zone. |
+| **A date and time, without a zone** | 2026-03-01 14:30:00 | A clock's reading, in the data source's time zone, or in UTC where [none is set](data-sources.md#settings-worth-a-look). |
 | **A calendar day** | 2026-03-01 | A day, with no time in it and no zone. |
 | **Text in ISO 8601 form** | "2026-03-01T14:30:00Z" | Text that is read as a time. |
 | **Seconds since 1970** | 1772371800 | Counted in UTC. |
