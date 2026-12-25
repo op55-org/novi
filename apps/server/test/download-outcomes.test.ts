@@ -204,7 +204,7 @@ describe("a download's outcome", () => {
 });
 
 it("is told by any server, not only the one that wrote the file", { timeout: 60_000 }, async () => {
-  const on = await startCluster({ servers: 2 });
+  const on = await startCluster({ servers: 2, statementLimit: 4 });
   try {
     const written = await on.client(0, "admin").call(runRoutes.downloadAdHoc, {
       body: { query: on.byRegion(), format: "csv" },
