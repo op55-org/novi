@@ -84,6 +84,8 @@ export interface Person {
 /** What goes with a person, as the server would find it from what the fake does not keep. */
 export interface Theirs {
   items?: Partial<DeletionAccount>;
+  /** Other people's tokens limited to their personal collection alone. */
+  tokens?: number;
   subscriptions?: RemovalPreview["subscriptions"];
   publicLinks?: RemovalPreview["publicLinks"];
   /** How often any of it changed: the server sees each change in a revision, whatever is counted. */
