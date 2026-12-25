@@ -70,6 +70,7 @@ export async function checkMaps({
   single,
   dashboard,
   scrolling,
+  touched,
   smallCard,
   expanded,
 }) {
@@ -244,9 +245,11 @@ export async function checkMaps({
     const mouse = await open(desktop);
     await checkMouse(mouse.page, `${base}/dashboard/${scrolling.id}`);
     await mouse.page.close();
-    const finger = await open(phone, true);
-    await checkFinger(finger.page, `${base}/dashboard/${scrolling.id}`);
-    await finger.page.close();
+    for (const check of [checkFinger, checkPlace]) {
+      const finger = await open(phone, true);
+      await check(finger.page, `${base}/dashboard/${touched.id}`);
+      await finger.page.close();
+    }
     assert.deepEqual(problems, []);
     console.log(`Checked tile requests, coverage, zoom, layout and theme recovery in ${theme}`);
   } finally {
@@ -423,25 +426,50 @@ async function checkMouse(page, dash) {
   assert.equal(await scrolled(), at, "A mouse's drag scrolled the page");
 }
 
+/** Longer than a browser waits, after a finger lifts, to send the mouse's events of a tap. */
+const AFTER_TAP = 500;
+
+/**
+ * Draws a finger 150 pixels up from a place on the map: how far the page
+ * scrolled. The finger begins on the map itself, not on what covers it.
+ */
+async function swipe(page, { canvas, scrolled }, [x, y]) {
+  const at = await scrolled();
+  const box = await canvas.boundingBox();
+  const start = { x: box.x + x, y: box.y + y };
+  assert(await hits(canvas, start), "The finger does not begin on the map");
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.synthesizeScrollGesture", {
+    ...start,
+    yDistance: -150,
+    gestureSourceType: "touch",
+  });
+  await session.detach();
+  return (await scrolled()) - at;
+}
+
+/** Whether a point of the window is on the map's figure, with nothing over it. */
+const hits = (canvas, { x, y }) =>
+  canvas.evaluate(
+    (element, at) =>
+      document.elementFromPoint(at.x, at.y)?.closest("[role=figure]") ===
+      element.closest("[role=figure]"),
+    { x, y },
+  );
+
 /**
  * A finger drawn over the map scrolls the page and leaves the map where it
  * was; a tap shows the map's buttons, which zoom and move it.
  */
 async function checkFinger(page, dash) {
-  const { chart, canvas, points, scrolled } = await firstMap(page, dash);
+  const map = await firstMap(page, dash);
+  const { chart, canvas, points } = map;
   const bar = chart.getByRole("toolbar", { name: "Map" });
   const seen = () => bar.evaluate((each) => getComputedStyle(each).opacity === "1");
   assert(!(await seen()), "The buttons show before the map is touched");
-  const [before, at] = [await points(), await scrolled()];
-  const box = await canvas.boundingBox();
-  const session = await page.context().newCDPSession(page);
-  await session.send("Input.synthesizeScrollGesture", {
-    x: box.x + box.width / 2,
-    y: box.y + box.height / 2,
-    yDistance: -150,
-    gestureSourceType: "touch",
-  });
-  const down = (await scrolled()) - at;
+  const before = await points();
+  const { width, height } = await canvas.boundingBox();
+  const down = await swipe(page, map, [width / 2, height / 2]);
   assert(down > 100, `A finger drawn 150 pixels over the map moved the page ${down}`);
   assert.deepEqual(await points(), before, "The finger moved the map too");
 
@@ -461,6 +489,46 @@ async function checkFinger(page, dash) {
   assert(x < -10 && Math.abs(y) < 1, `Pan right moved the points ${x}, ${y}`);
   assert(await seen(), "The buttons went away while they were used");
   console.log(`A finger moved the page ${down} pixels, and the buttons the map`);
+}
+
+/**
+ * A finger on a place of the map, the first of its rows: drawn from there
+ * it scrolls the page and opens nothing; a tap opens the place's menu, which
+ * a tap elsewhere closes, and which leads to its rows once the finger is off.
+ */
+async function checkPlace(page, dash) {
+  const menu = page.getByRole("menu", { name: "Explore this value" });
+  const map = await firstMap(page, dash);
+  const { canvas, points } = map;
+  const [place] = await points();
+  const down = await swipe(page, map, place);
+  await page.waitForTimeout(AFTER_TAP);
+  assert(down > 100, `A finger drawn 150 pixels from a place moved the page ${down}`);
+  assert.equal(await menu.count(), 0, "A finger drawn from a place opened its menu");
+
+  const tap = async () => {
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    const at = { x: box.x + place[0], y: box.y + place[1] };
+    assert(await hits(canvas, at), "The tap is not on the map");
+    await page.touchscreen.tap(at.x, at.y);
+    await page.waitForTimeout(AFTER_TAP);
+    assert(await menu.isVisible(), "The menu of a place tapped does not stay open");
+  };
+  await tap();
+  // The page's margin, which the menu leaves clear however much of the map it covers.
+  const over = await menu.boundingBox();
+  assert(over.x > 6, "The menu leaves no margin beside it");
+  await page.touchscreen.tap(3, over.y + over.height / 2);
+  await page.waitForTimeout(AFTER_TAP);
+  assert.equal(await menu.count(), 0, "A tap outside left the menu open");
+
+  await tap();
+  await menu.getByRole("menuitem", { name: "See these cities", exact: true }).tap();
+  const rows = page.locator(".question-result").getByRole("grid").first();
+  await rows.getByText("Madrid", { exact: true }).waitFor();
+  assert.equal(await rows.getByText("Vigo", { exact: true }).count(), 0, "Other cities' rows");
+  console.log(`A finger from a place moved the page ${down} pixels, and a tap led to its rows`);
 }
 
 async function clearCredit(page, selector, text, noRoom = false) {
