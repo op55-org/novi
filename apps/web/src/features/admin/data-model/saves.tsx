@@ -404,14 +404,16 @@ export interface Property<Change> {
  * refused when the field has changed since it was started.
  */
 function useProperties<Key extends string, Change extends TableChange | FieldChange>(
+  kind: PendingSave["target"]["kind"],
   { id, edited }: { id: string; edited?: readonly string[] | undefined },
   tableId: string,
   target: () => PendingSave["target"],
 ): (property: Key, what: string) => Property<Change> {
   const saves = useModelSaves();
   const pending = usePendingSaves();
+  const thing = thingOf({ kind, id });
   return (property, what) => {
-    const change = pending.findLast((each) => each.target.id === id && each.property === property);
+    const change = pending.findLast((each) => each.thing === thing && each.property === property);
     const save = (saved: Pick<PendingSave, "change" | "value" | "what" | "note">) =>
       saves.save({ ...saved, property, tableId, target: target() });
     return {
@@ -433,11 +435,14 @@ function useProperties<Key extends string, Change extends TableChange | FieldCha
 
 /** The properties of `table`, each by its key and its name in messages. */
 export const useTableProperties = (table: TableMetadata) =>
-  useProperties<TableEdit, TableChange>(table, table.id, () => ({ kind: "table", id: table.id }));
+  useProperties<TableEdit, TableChange>("table", table, table.id, () => ({
+    kind: "table",
+    id: table.id,
+  }));
 
 /** The same for a field of the table `tableId`. */
 export const useFieldProperties = (field: Field, tableId: string) =>
-  useProperties<FieldEdit, FieldChange>(field, tableId, () => ({
+  useProperties<FieldEdit, FieldChange>("field", field, tableId, () => ({
     kind: "field",
     id: field.id,
     expected: fieldStateSchema.parse(field),

@@ -71,6 +71,7 @@ export function FieldItem({ field, tableId, datasourceId, keyTypes, unusable }: 
   // A change in the closed part of the row that failed shows under the row while it is closed.
   const failedInside = usePendingSaves().filter(
     ({ target, status, property }) =>
+      target.kind === "field" &&
       target.id === field.id &&
       status === "failed" &&
       (CLOSED as readonly string[]).includes(property),

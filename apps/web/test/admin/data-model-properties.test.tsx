@@ -142,6 +142,36 @@ describe("a table's property", () => {
   });
 });
 
+it("tells a table's change from its field's where both have one id", async () => {
+  const user = userEvent.setup();
+  const { api, source, payments } = shop();
+  const fields = payments.fields.map((each) => ({ ...each, id: payments.id }));
+  api.tables.set(source.id, [{ ...payments, fields }]);
+  openApp(`/admin/data-model/${source.id}/${payments.id}`, api);
+  const more = await screen.findByRole("button", { name: "More about Paid at" });
+  const back = (what: string) =>
+    screen.getByRole<HTMLButtonElement>("button", { name: `Put back what sync found for ${what}` });
+
+  // The table's description fails, which the closed row of the field says nothing of.
+  const path = /^\/api\/v1\/tables\//;
+  const works = api.wire.failWhile("PATCH", path, () =>
+    refuse(503, "unavailable", "Novi is restarting."),
+  );
+  await user.click(back("Description of Payments"));
+  expect(await screen.findByText("Novi is restarting.", { exact: false })).toBeTruthy();
+  const row = more.closest("li");
+  if (!row) throw new Error("The field has no row.");
+  expect(within(row).queryByRole("alert")).toBeNull();
+  works();
+
+  // The table's name is on its way, which the field's name does not wait for.
+  const held = api.wire.hold("PATCH", path);
+  await user.click(back("Display name of Payments"));
+  await waitFor(() => expect(held.count()).toBe(1));
+  expect(back("Display name of Payments").disabled).toBe(true);
+  expect(back("Display name of Paid at").disabled).toBe(false);
+});
+
 it("shows a failed change of a closed part under its row, and under its control when opened", async () => {
   const user = userEvent.setup();
   const { api, source, payments } = shop();
