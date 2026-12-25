@@ -126,9 +126,16 @@ export const SQLITE: EngineDescriptor = {
     from: "seq",
     n: "n",
   }),
-  textTypes: {
-    lacking: "SQLite keeps text as text: a column's declared type makes no other kind of it",
-  },
+  textTypes: [
+    // A name SQLite does not know has a number's affinity, which keeps "7" and "2.5" as numbers.
+    {
+      name: "label",
+      type: "STRING",
+      values: ["pear", "7", null, "2.5"],
+      foreign: ["07", "7.0", " 7"],
+      stored: false,
+    },
+  ],
   flagTypes: {
     lacking:
       "Not described for SQLite: it keeps true and false as the whole numbers 1 and 0, in a type of no kind of its own",

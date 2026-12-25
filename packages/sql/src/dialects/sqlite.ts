@@ -1,7 +1,7 @@
 import type { TimeUnit } from "@novi/core";
 import { formatLocal, parseIsoText, RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter } from "../dialect.ts";
+import type { ClockPart, Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
 import { ident, join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
@@ -194,6 +194,19 @@ function storedEquality(field: Sql, key: Sql): Sql {
   return sql`((${field} COLLATE BINARY = ${key}) AND (+${field} COLLATE BINARY = +${key}))`;
 }
 
+/**
+ * A column of text whose declared type has not text's affinity (`STRING`,
+ * `UUID`, any other name SQLite does not know): it keeps a number as one, `7`
+ * written as text included. Every use reads the text that is shown. The
+ * stored column cannot answer for it: with a number's affinity it equals
+ * `07`, and with none it does not equal `7`.
+ */
+function storedText(column: Sql, databaseType: string): StoredText | undefined {
+  if (/CHAR|CLOB|TEXT/i.test(databaseType)) return undefined;
+  const text = sql`CASE WHEN TYPEOF(${column}) IN ('integer', 'real') THEN NOVI_NUMBER_TEXT(${column}) ELSE ${column} END`;
+  return { sql: text, column };
+}
+
 export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
@@ -343,6 +356,7 @@ export const sqlite: Dialect = {
     output: (value) => value,
   },
   orderKey: nullsLast,
+  storedText,
   readKinds(table, columns, rows) {
     // The greatest of its values' ranks is what the column holds. The whole of a text says
     // whether it is blank.

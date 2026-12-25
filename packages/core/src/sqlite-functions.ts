@@ -29,6 +29,7 @@ import { type ZoneClock, zoneClock, zoneClockSource } from "./zone-clock.ts";
  * | `novi_move_local(epochMs, amount, unit, zone)` | The instant `epochMs` moved by `amount` whole `'day'`s or `'month'`s on `zone`'s clock, the reading it lands on read as `novi_from_zone` reads it: what `novi_from_zone(strftime(…, novi_to_zone(epochMs, zone), '+amount days'), zone)` gives (months with `'floor'`), in one call. |
  * | `novi_iso_instant(text, zone)` | The instant ISO text names: with an offset, that instant; without one, a reading of `zone`'s clock (`parseIsoText`). |
  * | `novi_iso_day(text)` | The day ISO text starts with, as `YYYY-MM-DD`, when the text is in `parseIsoText`'s grammar. |
+ * | `novi_number_text(value)` | A stored number as the text a result shows it by, which reads back as the same number. |
  * | `novi_fold(text)` | Text with Unicode simple case folding applied, for matching that ignores case. |
  * | `novi_lower(text)`, `novi_upper(text)` | Text in lowercase or uppercase, one character for one, as PostgreSQL and DuckDB write it. |
  * | `novi_to_number(value)` | A number, or text in the grammar of `to-number`, as a number; otherwise missing. |
@@ -286,6 +287,9 @@ export function sqliteFunctions(
       novi_iso_day(text: unknown): string | null {
         if (typeof text !== "string" || clock.parseIsoText(text, "UTC") === null) return null;
         return text.slice(0, 10);
+      },
+      novi_number_text(value: unknown): string | null {
+        return typeof value === "bigint" || typeof value === "number" ? String(value) : null;
       },
       novi_fold(text: unknown): string | null {
         return typeof text === "string" ? fold(text) : null;

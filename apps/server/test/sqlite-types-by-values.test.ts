@@ -4,8 +4,10 @@ import {
   col,
   datasourceRoutes,
   lit,
+  permissionRoutes,
   type Query,
   questionRoutes,
+  resultRows,
   runRoutes,
   type Stage,
 } from "@novi/core";
@@ -132,6 +134,88 @@ it("shows, lists and filters text under a type name that says nothing of it", as
     );
     expect(await read(filtered)).toEqual([["id", "string", ids, false]]);
   }
+});
+
+it("finds the row of every value it shows, a number kept in a column of text included", async () => {
+  shop.exec(`CREATE TABLE tags (id INTEGER, label STRING);
+    CREATE TABLE marks (id INTEGER, code ANY) STRICT`);
+  for (const [table, column] of [
+    ["tags", "label"],
+    ["marks", "code"],
+  ] as const) {
+    shop.exec(`INSERT INTO ${table} VALUES (1, 'Lamp'), (2, 7), (3, 12), (4, 2.5), (5, 'lamp 7'),
+      (6, 9007199254740993), (7, NULL)`);
+    await sync();
+    expect(await types(table)).toMatchObject({ [column]: "string" });
+    const ids = async (stage: Stage) => {
+      const id = await save(
+        "Found",
+        over(table, { ...stage, orderBy: [{ by: col("id"), direction: "asc" }] }),
+      );
+      return (await read(id))[0]?.[2];
+    };
+    const matching = (fn: string, value: string) =>
+      ids({ fields: [col("id")], filters: [call(fn, [col(column), lit(value)])] });
+    const shown = await read(await save("All", over(table, { fields: [col(column)] })));
+    expect(shown).toEqual([
+      [column, "string", ["Lamp", "7", "12", "2.5", "lamp 7", "9007199254740993", null], false],
+    ]);
+    const listed = await choices(table, column);
+    expect(listed).toHaveLength(6);
+    const rows = [];
+    for (const choice of listed) rows.push(await matching("=", String(choice)));
+    expect(rows.flat().toSorted()).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(await matching("=", "07")).toEqual([]);
+    expect(await matching("in", "12")).toEqual([3]);
+    expect(await matching("contains", "7")).toEqual([2, 5, 6]);
+    expect(await matching("starts-with", "7")).toEqual([2]);
+    expect(await matching("!=", "7")).toEqual([1, 3, 4, 5, 6, 7]);
+    // Lowered, grouped and sorted, it is the same text.
+    const lowered = await save(
+      "Lowered",
+      over(table, {
+        breakouts: [{ name: "v", expr: call("lower", [col(column)]) }],
+        aggregations: [{ name: "n", expr: call("count", []) }],
+        orderBy: [{ by: { type: "output", name: "v" }, direction: "asc" }],
+      }),
+    );
+    expect((await read(lowered))[0]?.[2]).toEqual([
+      "12",
+      "2.5",
+      "7",
+      "9007199254740993",
+      "lamp",
+      "lamp 7",
+      null,
+    ]);
+  }
+});
+
+it("holds a row policy to the text a column shows", async () => {
+  const { admin, regional } = world.clients;
+  const marks = (await tablesWithFields(admin, world.ids.source)).find(
+    (each) => each.name === "marks",
+  );
+  const { revision, grants } = await admin.ok(permissionRoutes.data, {
+    params: { id: world.ids.source },
+  });
+  const groupId = grants.find((grant) => grant.rowPolicy !== undefined)?.groupId;
+  if (!marks || !groupId) throw Error("Missing the table or the group");
+  const held = {
+    groupId,
+    datasourceId: world.ids.source,
+    scope: { kind: "table" as const, tableId: marks.id },
+    level: "query" as const,
+    rowPolicy: call("in", [col("code"), lit("12"), lit("Lamp")]),
+  };
+  await admin.ok(permissionRoutes.replaceData, {
+    params: { id: world.ids.source },
+    body: { revision, grants: [...grants, held] },
+  });
+  const result = await runResult(regional, runRoutes.adHoc, {
+    body: { query: over("marks", { fields: [col("code")] }) },
+  });
+  expect(resultRows(result)).toEqual([{ code: "Lamp" }, { code: "12" }]);
 });
 
 it("reads a view's column by what the view shows, in every part of it", async () => {
