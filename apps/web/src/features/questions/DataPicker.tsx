@@ -1,3 +1,4 @@
+import { canBuildOn } from "@novi/query";
 import { useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { useMe, useTables } from "../../api/index.ts";
@@ -6,7 +7,7 @@ import { ButtonLink, EmptyState, ErrorState, Loading, SkeletonText } from "../..
 import { DataList, type DataOption } from "./DataList.tsx";
 import { useDatasources } from "./metadata.ts";
 import { recentTables, rememberTable } from "./recent.ts";
-import { buildsQuestions, newQuestionSearch, queryableTables } from "./start.ts";
+import { buildsQuestions, newQuestionSearch } from "./start.ts";
 
 /**
  * "New question" asks one thing: what data? Every data source's tables the
@@ -42,7 +43,8 @@ export function DataPicker({ forDashboard }: { forDashboard?: string | undefined
   const checked = useTables(remembered);
   const recent: DataOption[] = remembered.flatMap((address, index) => {
     const table = checked[index]?.data;
-    return table && !checked[index]?.isError && queryableTables([table]).length > 0
+    const source = usable.find((each) => each.id === address.datasourceId);
+    return table && !checked[index]?.isError && canBuildOn(table, source?.capabilities)
       ? [{ kind: "table" as const, datasourceId: address.datasourceId, table }]
       : [];
   });

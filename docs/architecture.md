@@ -3964,8 +3964,8 @@ a period matters most, so one thing is told: that the table is large.
 
 | Said | To whom |
 | --- | --- |
-| That a table is large (`large: true`) | Someone who may build questions on it (`query`), where it has a main time column a question can use and is not hidden in the data model. A question they start on it shows the period anyway. |
-| `large: false` | Anyone else, whatever the table's size: someone who may only view it, and of a table without such a column, or a hidden one. |
+| That a table is large (`large: true`) | Someone who can build a question on it (`canBuildOn` in `packages/query`, which the pages that offer data ask too: they may query it, it is not hidden in the data model, and its data source's engine takes questions built), where it has a main time column a question can use. A question they start on it shows the period anyway. |
+| `large: false` | Anyone else, whatever the table's size: someone who may only view it, and of a table without such a column, a hidden one, or one of a data source that takes only queries written by hand. |
 | How many rows it has, estimated | Someone who sees every row of it (`seesAllRows`), signed in. Never a visitor of a [public link](#public-requests). |
 | From how many rows a table is large (`largeTableRows`) | Administrators (`GET /api/v1/settings/all`). Everyone else reads the settings without it (`GET /api/v1/settings`), the period included. |
 

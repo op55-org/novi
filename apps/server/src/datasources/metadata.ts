@@ -24,7 +24,14 @@ import {
   tableStateSchema,
   toRelationInfo,
 } from "@novi/core";
-import { holdsTimes, isLargeTable, keyMatch, mainTimeColumn } from "@novi/query";
+import {
+  type BuildingEngine,
+  canBuildOn,
+  holdsTimes,
+  isLargeTable,
+  keyMatch,
+  mainTimeColumn,
+} from "@novi/query";
 import { and, asc, eq, getTableColumns, ilike, isNull, or, sql } from "drizzle-orm";
 import { type AccessChecker, dataAllows, seesAllRows, unseenSource } from "../access/checker.ts";
 import { tableAllows } from "../access/statements.ts";
@@ -107,24 +114,26 @@ export interface TableOpening {
 /**
  * How a question on a table opens for someone with `access` to it: the one
  * rule, for their pages and for an agent of theirs. That a table is large
- * is told only where they may build on it and it has a main time column to
- * open on, and never of one hidden in the data model. The period in the
- * sentence then says it anyway, so someone under a row policy, who is not
- * told how many rows there are, is told this: a table many tenants share
- * opens on a recent period for each of them. Anywhere else it would tell
- * them something of the rows they may not see for nothing. `fieldRows` are
- * the table's active fields, or the one of them its main time names.
+ * is told only where they can build a question on it (`canBuildOn`: the
+ * grant, the data model, and what its data source's engine takes) and it
+ * has a main time column to open on. The period in the sentence then says
+ * it anyway, so someone under a row policy, who is not told how many rows
+ * there are, is told this: a table many tenants share opens on a recent
+ * period for each of them. Anywhere else it would tell them something of
+ * the rows they may not see for nothing. `fieldRows` are the table's active
+ * fields, or the one of them its main time names.
  */
 function openingOf(
   row: TableRow,
   fieldRows: readonly FieldRow[],
   access: TableAccess,
+  engine: BuildingEngine,
   settings: InstanceSettings,
 ): TableOpening {
   const table = { ...describeSummary(row, access, false), fields: fieldRows.map(describeField) };
   const mainTime = mainTimeColumn(toRelationInfo(table))?.name ?? null;
-  const builds = row.visible && dataAllows(access.level, "query");
-  return { mainTime, large: builds && mainTime !== null && isLargeTable(row, settings) };
+  const opens = canBuildOn(table, engine) && mainTime !== null;
+  return { mainTime, large: opens && isLargeTable(row, settings) };
 }
 
 /** A table with its fields, as `access` lets it be told, and whether it is large (`openingOf`). */
@@ -134,6 +143,7 @@ function describeTable(
   access: TableAccess,
   checker: AccessChecker,
   secrets: Services["secrets"],
+  engine: BuildingEngine,
   settings: InstanceSettings,
 ): TableMetadata {
   const summary = describeSummary(row, access, checker.isAdmin);
@@ -147,7 +157,7 @@ function describeTable(
   return {
     ...summary,
     fields,
-    large: openingOf(row, fieldRows, access, settings).large,
+    large: openingOf(row, fieldRows, access, engine, settings).large,
     accessKey: checker.tableAccessKey(secrets, row.id, access, fields),
   };
 }
@@ -172,22 +182,27 @@ async function fieldsOf(executor: Executor, tableIds: string[]): Promise<Map<str
 const unseenTable = () => new NoviError("not-found", "There is no such table.");
 
 /**
- * Refuses a source that does not exist, or one the subject has no data
- * access to, alike (`unseenSource`): access is decided before the source is
- * looked for.
+ * The id of a source's engine. Refuses a source that does not exist, or one
+ * the subject has no data access to, alike (`unseenSource`): access is
+ * decided before the source is looked for.
  */
 async function requireSource(
   services: Pick<Services, "db">,
   checker: AccessChecker,
   datasourceId: string,
-): Promise<void> {
+): Promise<string> {
   if (!(await checker.hasAnyDataAccess(datasourceId))) throw unseenSource();
   const [source] = await services.db
-    .select({ id: dataSources.id })
+    .select({ engine: dataSources.engine })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw unseenSource();
+  return source.engine;
 }
+
+/** What the engine `id` takes; undefined for one this server does not have. */
+const taking = (services: Pick<Services, "engines">, id: string): BuildingEngine =>
+  services.engines.get(id)?.driver.capabilities;
 
 /** The subject's access to a table, when they may see it. */
 async function seenAccess(
@@ -350,7 +365,7 @@ export async function tableSummaries(
  * there, or that they may not see, is left out.
  */
 export async function tableOpenings(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "engines">,
   checker: AccessChecker,
   ids: readonly string[],
 ): Promise<ReadonlyMap<string, TableOpening>> {
@@ -358,16 +373,19 @@ export async function tableOpenings(
   if (ids.length === 0) return openings;
   const settings = await readInstanceSettings(services.db);
   const rows = await services.db
-    .select({ table: tables, field: fields })
+    .select({ table: tables, field: fields, engine: dataSources.engine })
     .from(tables)
+    .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
     .leftJoin(
       fields,
       and(eq(fields.tableId, tables.id), eq(fields.name, tables.mainTime), eq(fields.active, true)),
     )
     .where(and(inIds(tables.id, [...ids]), eq(tables.active, true)));
-  for (const { table, field } of rows) {
+  for (const { table, field, engine } of rows) {
     const access = await seenAccess(checker, table);
-    if (access) openings.set(table.id, openingOf(table, field ? [field] : [], access, settings));
+    if (!access) continue;
+    const named = field ? [field] : [];
+    openings.set(table.id, openingOf(table, named, access, taking(services, engine), settings));
   }
   return openings;
 }
@@ -386,12 +404,12 @@ export interface TablesAsked {
  * key to a table they may not see is left out.
  */
 export async function tablesWithFields(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "engines">,
   checker: AccessChecker,
   datasourceId: string,
   asked: TablesAsked,
 ): Promise<TableMetadata[]> {
-  await requireSource(services, checker, datasourceId);
+  const engine = taking(services, await requireSource(services, checker, datasourceId));
   const ids = asked.ids ?? [];
   const names = asked.names ?? [];
   // Nothing asked reads nothing (an empty condition would read every table).
@@ -441,7 +459,15 @@ export async function tablesWithFields(
     .sort((a, b) => place(a.row) - place(b.row))
     .map(({ row, access }) =>
       shownTo(
-        describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets, settings),
+        describeTable(
+          row,
+          byTable.get(row.id) ?? [],
+          access,
+          checker,
+          services.secrets,
+          engine,
+          settings,
+        ),
         checker.isAdmin ? undefined : seen,
       ),
     );
@@ -613,10 +639,11 @@ export async function updateTable(
   const { expected, reset = [], ...changes } = input;
   const changed = Object.keys(changes);
   // Read under the source's lock, so neither a sync nor another edit committed meanwhile is undone.
-  const row = await transaction(services.db, async (tx) => {
+  const { row, engine } = await transaction(services.db, async (tx) => {
     const [owner] = await tx
-      .select({ datasourceId: tables.datasourceId })
+      .select({ datasourceId: tables.datasourceId, engine: dataSources.engine })
       .from(tables)
+      .innerJoin(dataSources, eq(dataSources.id, tables.datasourceId))
       .where(eq(tables.id, id));
     if (!owner || !(await holdSource(tx, owner.datasourceId))) {
       throw unseenTable();
@@ -655,7 +682,7 @@ export async function updateTable(
       entityId: id,
       details: { changed, reset },
     });
-    return updated!;
+    return { row: updated!, engine: owner.engine };
   });
   const access = await checker.tableAccess(row.datasourceId, {
     tableId: row.id,
@@ -663,7 +690,15 @@ export async function updateTable(
   });
   const byTable = await fieldsOf(services.db, [row.id]);
   const settings = await readInstanceSettings(services.db);
-  return describeTable(row, byTable.get(row.id) ?? [], access, checker, services.secrets, settings);
+  return describeTable(
+    row,
+    byTable.get(row.id) ?? [],
+    access,
+    checker,
+    services.secrets,
+    taking(services, engine),
+    settings,
+  );
 }
 
 /**
