@@ -562,4 +562,34 @@ describe("over several data sources", () => {
     expect(rowsOf(answer)).toEqual(rowsOf(await bins({ width: 1, origin: 1 }, upToTen)));
     expect(answer.rowCount).toBeGreaterThan(1);
   });
+
+  it("those of a saved question it reads divide the column's own", async () => {
+    const steps = async (options: Record<string, number>) => {
+      const { id } = await combined.clients.admin.ok(questionRoutes.create, {
+        body: {
+          name: "Orders up to ten",
+          collectionId: combined.ids.shared,
+          query: {
+            ...combined.table("shop", "orders"),
+            stages: [
+              {
+                filters: [call("between", [col("total"), lit(0), lit(10)])],
+                breakouts: [
+                  { name: "customer_id", expr: col("customer_id") },
+                  { name: "step", expr: call("bin", [col("total")], options) },
+                ],
+                aggregations: [count],
+              },
+            ],
+          },
+        },
+      });
+      const query = withTiers(col("step"), []);
+      return runCombined({ ...query, source: { type: "question", questionId: id } });
+    };
+    const answer = await steps({ count: 10 });
+    expect(answer.columns[0]?.binning).toEqual({ width: 2, origin: 0 });
+    expect(rowsOf(answer)).toEqual(rowsOf(await steps({ width: 2, origin: 0 })));
+    expect(answer.rowCount).toBeGreaterThan(1);
+  });
 });
