@@ -379,6 +379,8 @@ describe("BigQuery's types", () => {
       [list, { v: "a" }],
       [list, ["a"]],
       [list, [{}]],
+      [list, undefined],
+      [record, undefined],
       [list, [{ v: ["a"] }]],
       [record, [{ v: { f: [] } }]],
       [record, [{ v: { f: [{ v: "1.5" }] } }]],
@@ -1356,7 +1358,9 @@ describe("every page of a result", () => {
 
   it("gives no row before an answer for it said whose it is, and under which columns", async () => {
     const connection = await connect({ location: "EU" });
-    service.answers("SELECT n", numbers(2500));
+    // Pages of more rows than are handed over at once, so that none waits for its page's end.
+    service.rowsPerPage = 4000;
+    service.answers("SELECT n", numbers(9000));
     const others: Record<string, (body: JsonObject) => void> = {
       job: reference({ jobId: "another" }),
       columns: (body) => {
@@ -1388,7 +1392,7 @@ describe("every page of a result", () => {
           early,
           name,
           code: "datasource-unavailable",
-          rows: 1000,
+          rows: 4000,
         });
       }
     }
@@ -1474,6 +1478,19 @@ describe("every page of a result", () => {
 
   it("holds no more than one says there are, and no fewer", async () => {
     const connection = await connect();
+    // Those there were to be are read, and none of the rest, however many come.
+    service.rowsPerPage = 9000;
+    service.answers("SELECT many", { ...numbers(9000), totalRows: 2100 });
+    const { batches } = await connection.run(
+      { kind: "sql", text: "SELECT many", params: [], kinds: [] },
+      options(),
+    );
+    let rows = 0;
+    const reading = async () => {
+      for await (const batch of batches) rows += batch.length;
+    };
+    expect((await failure(reading())).code).toMatch(refused);
+    expect(rows).toBe(2000);
     for (const totalRows of [0, 2, 999]) {
       service.answers("SELECT three", { ...numbers(3), totalRows });
       expect((await failure(read(connection, "SELECT three"))).code).toMatch(refused);
@@ -2325,6 +2342,24 @@ describe("what BigQuery refuses", () => {
     const error = await before;
     expect(JSON.stringify(error.details)).toContain("Said back: [hidden]");
     expect(everythingOf(error)).not.toContain(token);
+    // One that ended while its request was answered is held no more, and is not said back either.
+    const late = await connect();
+    service.next((seen) => seen.body.includes("SELECT before"), { after: 1200 });
+    let carried = "";
+    service.answers("SELECT before", {
+      fails: { reason: "invalidQuery", message: "Said back: ", atStart: true },
+    });
+    service.alters((body, seen) => {
+      if (seen.host === SIGN_IN) body.expires_in = 1;
+      if (!seen.body.includes("SELECT before")) return;
+      carried = carriedBy(seen);
+      const refusal = body.error as { message: string };
+      refusal.message += carried;
+    });
+    const ended = await failure(read(late, "SELECT before"));
+    expect(carried).toMatch(/^ya29\./);
+    expect(JSON.stringify(ended.details)).toContain("Said back: [hidden]");
+    expect(everythingOf(ended)).not.toContain(carried);
   });
 
   it("shows a reason the reference lists, and the status of any other", async () => {
