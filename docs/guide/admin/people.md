@@ -9,26 +9,34 @@ last signed in.
 2. Choose **Invite**, then **Copy link**, and send it yourself. Novi emails
    no one.
 
-The link works once, for 7 days, and is shown only then. If it is lost or
-expired, open the person and choose **New invitation link**. Until they
-accept it, they are **Invited**. Where single sign-on is required there is
-no link: they sign in through your provider.
+The link works once, for 7 days, and is shown only then: once you close it,
+nobody can read it again. If it is lost or expired, open the person and
+choose **New invitation link**, which ends the earlier one. Until they accept
+it, they are **Invited**. Where single sign-on is required there is no link:
+they sign in through your provider.
 
 ## Change someone
 
 Open the person. Their name, email, groups, attributes, and whether they
-are an **Administrator** are saved together with **Save changes**.
+are an **Administrator** are saved together with **Save changes**: all of
+it, or none. If a save fails, your changes stay on the page. If someone else
+changed the person first, choose **Keep my changes on top of theirs** or
+**Discard my changes**.
 
 | In the menu | Does |
 | --- | --- |
 | **What can they do?** | Shows [what they may see](permissions.md#check-one-person), table by table. |
 | **Reset password** | Makes a link to choose a new password. It works once, for 24 hours. The old password works until then. |
 | **Sign out everywhere** | Ends their sessions on every device. |
-| **Deactivate** | Stops them signing in and ends their sessions. What they made stays. **Reactivate** undoes it. |
+| **Deactivate** | Stops them signing in, ends their sessions, and revokes their invitation, reset links, and tokens for agents. Public links they published close. What they made stays. |
+| **Reactivate** | Lets them sign in again, with the groups they had. Revoked links and tokens stay dead: they make new tokens, and someone who never accepted their invitation needs a new one. Public links they published can open again. |
 
-There is no way to delete a person: deactivate them. Novi always keeps one
-administrator who can sign in, so the last one cannot be deactivated or
-taken out of Administrators.
+There is no way to delete a person: deactivate them. To see someone out
+completely, read [what removing them at a provider does not do](../../running.md#what-an-administrator-relies-on).
+
+Nobody can deactivate themselves. Novi always keeps one administrator who
+can sign in, so the last one cannot be deactivated or taken out of
+Administrators. One who has not accepted their invitation does not count.
 
 ## Attributes
 
@@ -38,7 +46,10 @@ region, a team, the accounts they look after.
 
 - **Add an attribute**, give it a name such as `region`, and its values.
   Press Enter after each: `North`, then `East`, gives two.
-- A value is kept exactly as you type it. `ACME, Inc.` is one value.
+- A value is kept exactly as you type it. `ACME, Inc.` is one value. Blanks
+  at either end count, and are shown as `␣`.
+- `42` and `0.5` are kept as numbers. `040` and `1.50` stay text, as codes
+  should.
 - Several values mean any of them.
 
 ## Given by a provider

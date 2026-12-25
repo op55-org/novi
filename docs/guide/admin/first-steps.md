@@ -19,12 +19,15 @@ others to see it. Removing it is for good.
 
 ## What a new installation allows
 
-- Everyone may see and add to Our analytics, so the first people in can
-  share their work.
-- Who may use a data source is asked when you add it. The sample data is
-  open to everyone.
+- Everyone may see and edit Our analytics, so the first people in can share
+  their work, and change each other's.
+- Everyone may build questions on the sample data. Who may use a data source
+  you add is asked when you add it.
 - Agents, public links, email, street maps, and file uploads by others are
   off.
+
+What Everyone has, every group has. Giving a new group less does nothing
+until Everyone is given less: [How it adds up](permissions.md#how-it-adds-up).
 
 If people will depend on it, also read
 [Running Novi with PostgreSQL](../../running.md#with-postgresql) and
