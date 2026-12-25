@@ -2242,7 +2242,7 @@ asks its questions there.
   | A round | A day by the application database's clock, or a pass that wrote nothing and ended no pull: it ends "Sync did not finish", its working copy is discarded, and the next sync begins again |
   | The working copy | The source's largest copy (`copy_limit_gb`, 20 GB unless an administrator sets another) and the disk's free space (stops when less than 2 GB or 5% of the disk is free, whichever is more), checked between batches |
   | A wait the service asks for | At most a day; a wait Novi cannot read is a minute |
-  | An error kept, logged, or shown | The form's secrets, and the values the kind holds as secret (`heldSecret`), taken out as an honest echo writes them: as sent, URL-encoded once or twice or as a form field, escaped for JSON by any writer, and in base64 whole or inside a longer text; at most 1,000 characters. A secret shorter than 8 characters cannot be found safely: for that source none of the service's words are kept, and errors say what Novi did and the last status it got |
+  | An error kept, logged, or shown | The form's secrets, and the values the kind holds as secret (`heldSecret`), taken out as an honest echo writes them, with or without the blanks and line ends around them: as sent, URL-encoded once or twice or as a form field, escaped for JSON by any writer, and in base64 whole or inside a longer text; at most 1,000 characters. A secret shorter than 8 characters cannot be found safely: for that source none of the service's words are kept, and errors say what Novi did and the last status it got |
 
   A kind's own reading is bounded too: Azure DevOps Boards asks for pages
   of at most 1,000 items, counts a page's items before reading it, and

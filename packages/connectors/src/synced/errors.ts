@@ -64,10 +64,24 @@ export const MAX_SERVICE_TEXT = 1000;
  */
 export const MIN_REMOVED_SECRET = 8;
 
-/** Whether a service's words can be kept with `secrets` taken out: not with one too short to find. */
+/**
+ * The texts `secret` is used as: as saved, and without the blanks and line
+ * ends around it, which a driver, a library, or the service may take off
+ * before it sends or echoes it. None for an empty one.
+ */
+function textsOf(secret: string): string[] {
+  return [...new Set([secret, secret.trim()])].filter((text) => text !== "");
+}
+
+/**
+ * Whether a service's words can be kept with `secrets` taken out: not with
+ * one too short to find, as saved or without the blanks around it.
+ */
 export function keepsServiceWords(secrets: readonly (string | null | undefined)[]): boolean {
   return secrets.every(
-    (secret) => typeof secret !== "string" || secret === "" || secret.length >= MIN_REMOVED_SECRET,
+    (secret) =>
+      typeof secret !== "string" ||
+      textsOf(secret).every((text) => text.length >= MIN_REMOVED_SECRET),
   );
 }
 
@@ -168,10 +182,10 @@ const escapedEchoes = (secret: string): RegExp[] => [jsonEchoOf(secret), urlEcho
 /**
  * Words a service had a part in (an error's message, which may quote the
  * service or name its projects), as Novi keeps or shows them: with every
- * secret taken out in each form an honest echo of it takes
- * (`escapedEchoes`, then `echoesOf`),
- * and at most `MAX_SERVICE_TEXT` characters. With a secret shorter than
- * `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
+ * secret taken out, as saved and without the blanks around it (`textsOf`),
+ * in each form an honest echo of it takes (`escapedEchoes`, then
+ * `echoesOf`), and at most `MAX_SERVICE_TEXT` characters. With a secret
+ * shorter than `MIN_REMOVED_SECRET`, none of the words are kept. Used wherever a sync's
  * or a test's words are stored, logged, or answered, whatever the kind.
  * `secrets` are the form's (`secretsOf`) and those the kind holds
  * (`SyncedContext.heldSecret`).
@@ -182,10 +196,12 @@ export function withoutSecrets(
 ): string {
   if (!keepsServiceWords(secrets)) return NOT_KEPT;
   const known = secrets
-    .filter((secret): secret is string => typeof secret === "string" && secret !== "")
+    .flatMap((secret) => (typeof secret === "string" ? textsOf(secret) : []))
     .sort((a, b) => b.length - a.length);
   // Longest first, so a form that holds another is taken out whole.
-  const forms = [...new Set(known.flatMap(echoesOf))].sort((a, b) => b.length - a.length);
+  const forms = [...new Set(known.flatMap((secret) => echoesOf(secret)))].sort(
+    (a, b) => b.length - a.length,
+  );
   // Only what may be kept is looked at: enough past it that a secret begun inside is found whole,
   // escaped for JSON (six characters for each of its own), encoded twice for a URL (five for each
   // byte), or in any other form.
@@ -210,12 +226,13 @@ export function withoutSecrets(
  * a caller that then keeps none of the text.
  */
 export function holdsSecret(text: string, secrets: readonly string[]): boolean {
-  return secrets.some(
-    (secret) =>
-      secret !== "" &&
-      (escapedEchoes(secret).some((echo) => echo.test(text)) ||
-        echoesOf(secret, 1).some((form) => text.includes(form))),
-  );
+  return secrets
+    .flatMap(textsOf)
+    .some(
+      (secret) =>
+        escapedEchoes(secret).some((echo) => echo.test(text)) ||
+        echoesOf(secret, 1).some((form) => text.includes(form)),
+    );
 }
 
 /**

@@ -1,9 +1,4 @@
-import {
-  errorWithoutSecrets,
-  holdsSecret,
-  keepsServiceWords,
-  MIN_REMOVED_SECRET,
-} from "@novi/connectors";
+import { errorWithoutSecrets, holdsSecret, keepsServiceWords } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
 import { SignInError } from "../identity/providers.ts";
 import { logsWords } from "../platform/logger.ts";
@@ -72,10 +67,10 @@ export function withoutItsSecrets(
   return kept;
 }
 
-/** Secrets by whether one can be taken out of ordinary words (`MIN_REMOVED_SECRET`). */
+/** Secrets by whether one can be taken out of ordinary words (`keepsServiceWords`). */
 const byLength = (secrets: readonly string[]) => ({
   short: secrets.filter((secret) => !keepsServiceWords([secret])),
-  long: secrets.filter((secret) => secret.length >= MIN_REMOVED_SECRET),
+  long: secrets.filter((secret) => keepsServiceWords([secret])),
 });
 
 /**

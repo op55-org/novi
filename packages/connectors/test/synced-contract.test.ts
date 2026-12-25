@@ -9,6 +9,7 @@ import {
   createServiceFetch,
   createSyncedKindRegistry,
   errorWithoutSecrets,
+  holdsSecret,
   MAX_SERVICE_TEXT,
   MIN_REMOVED_SECRET,
   roundSettings,
@@ -363,6 +364,43 @@ describe("a kind's errors", () => {
       expect(kept).not.toContain(Buffer.from(secret).toString("base64").slice(4, 16));
     },
   );
+
+  it.each(Object.entries(echoForms(secret)))(
+    "take a secret saved with blanks and line ends around it out as used without them, %s",
+    (_form, echoed) => {
+      for (const saved of [` ${secret}`, `${secret}\n`, `\t${secret} \r\n`]) {
+        const words = `The service said: ${echoed} (request 4711).`;
+        const kept = withoutSecrets(words, [saved]);
+        expect(kept).toContain("[hidden]");
+        expect(kept).toContain("(request 4711).");
+        expect(kept).not.toContain(echoed);
+        expect(kept).not.toContain("123=xyz");
+        expect(kept).not.toContain(Buffer.from(secret).toString("base64").slice(4, 16));
+        expect(holdsSecret(words, [saved])).toBe(true);
+      }
+    },
+  );
+
+  it("take a secret out as it is saved too, with what is around it", () => {
+    const saved = ` ${secret}\n`;
+    for (const echoed of [saved, encodeURIComponent(saved), JSON.stringify(saved).slice(1, -1)]) {
+      expect(withoutSecrets(`Refused:${echoed}.`, [saved])).toBe("Refused:[hidden].");
+    }
+  });
+
+  it("keep none of a service's words where a secret is too short without the blanks around it", () => {
+    const saved = "abc1234\n";
+    expect(saved.length).toBe(MIN_REMOVED_SECRET);
+    expect(withoutSecrets("Login failed for password abc1234.", [saved])).not.toContain("abc1234");
+  });
+
+  it("take each of many secrets out in every form, whichever comes first", () => {
+    const many = Array.from({ length: 40 }, (_, at) => `key-${100 + at}-z`);
+    for (const each of many) {
+      const echoed = Buffer.from(each, "utf8").toString("base64");
+      expect(withoutSecrets(`Refused ${echoed}.`, many)).toBe("Refused [hidden].");
+    }
+  });
 
   it("leave no part of a secret that crosses the end of what is kept", () => {
     const at = MAX_SERVICE_TEXT - 6;
