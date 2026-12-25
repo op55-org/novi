@@ -13,12 +13,22 @@ import { expect, it } from "vitest";
 import { buildSampleWorld, runResult, type SampleWorld } from "./support/sample-world.ts";
 import { tablesWithFields } from "./support/tables.ts";
 
-async function answers(world: SampleWorld, table: string, target: string, name: string) {
+/**
+ * What a lookup and a join by `name` answer: `shown` of each row (the key unless another
+ * column is named) and the id of the row of `target` that holds the same key.
+ */
+async function answers(
+  world: SampleWorld,
+  table: string,
+  target: string,
+  name: string,
+  shown = name,
+) {
   const query = (join: boolean): StructuredQuery => ({
     ...world.table(table),
     stages: [
       {
-        fields: [col(name), col("id", join ? { join: "m" } : { via: [name] })],
+        fields: [col(shown), col("id", join ? { join: "m" } : { via: [name] })],
         joins: join
           ? [
               {
@@ -154,10 +164,14 @@ it("matches only values the SQLite result reader shows, including a generated ke
             foreignKey: { schema: null, table: target, column: name },
           },
         });
+        const label = `${table}.${name}`;
+        const found = values.map((v, i) => (v === null ? null : i + 1));
+        // By the rows it finds, whether or not the answer shows the key.
+        for (const data of await answers(world, table, target, name, "id"))
+          expect.soft(data, `${label} compared`).toEqual([[1, 2, 3, 4, 5, 6], found]);
         for (const data of await answers(world, table, target, name)) {
-          const label = `${table}.${name}`;
           if (name !== "t" || table === "refs") expect.soft(data[0], label).toEqual(values);
-          expect.soft(data[1], label).toEqual(values.map((v, i) => (v === null ? null : i + 1)));
+          expect.soft(data[1], label).toEqual(found);
         }
       }
     }
