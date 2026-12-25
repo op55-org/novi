@@ -10,13 +10,14 @@ import type {
   TextDeparture,
 } from "@novi/core";
 import { mapExpr } from "@novi/core";
-import type {
-  ResolvedExpr,
-  ResolvedJoin,
-  ResolvedQuery,
-  ResolvedRelation,
-  ResolvedStage,
-  ScopeColumn,
+import {
+  type ResolvedExpr,
+  type ResolvedJoin,
+  type ResolvedQuery,
+  type ResolvedRelation,
+  type ResolvedStage,
+  type ScopeColumn,
+  walkResolved,
 } from "./resolved.ts";
 
 /**
@@ -339,7 +340,7 @@ class Planner {
     // The listed column, which the last step's inputs hand over even where the question does not read it.
     const listed: ScopeColumn[] = [];
     if (listing !== undefined) {
-      walk(listing.resolved, (node) => {
+      walkResolved(listing.resolved, (node) => {
         if (node.kind === "column") listed.push(node.column);
       });
     }
@@ -528,7 +529,7 @@ class Planner {
     const supports = this.options.supports?.(datasourceId);
     const departs = new Set([...this.options.departures(datasourceId), ...this.options.combining]);
     let movable = true;
-    walk(filter, (expr) => {
+    walkResolved(filter, (expr) => {
       if (expr.kind !== "call") return;
       if (supports !== undefined && !supports.has(expr.fn.name)) movable = false;
       for (const departure of dependsOn(expr)) if (departs.has(departure)) movable = false;
@@ -841,7 +842,7 @@ function columnsRead(
   const found = new Map<string, ScopeColumn>();
   for (const column of listed) found.set(column.outputName, column);
   const add = (expr: ResolvedExpr) =>
-    walk(expr, (node) => {
+    walkResolved(expr, (node) => {
       if (node.kind === "column") found.set(node.column.outputName, node.column);
     });
   stage.joins.forEach((join, j) => {
@@ -877,19 +878,13 @@ function firstVisible(stage: ResolvedStage | undefined): ColumnExpr[] {
 function filterColumns(filter: ResolvedExpr): ScopeColumn[] | undefined {
   const columns: ScopeColumn[] = [];
   let movable = true;
-  walk(filter, (node) => {
+  walkResolved(filter, (node) => {
     if (node.kind === "column") columns.push(node.column);
     if (node.kind === "custom" || node.kind === "attribute" || node.kind === "invalid") {
       movable = false;
     }
   });
   return movable ? columns : undefined;
-}
-
-/** Each resolved expression of `expr`, outermost first; custom columns are not opened. */
-function walk(expr: ResolvedExpr, visit: (expr: ResolvedExpr) => void): void {
-  visit(expr);
-  if (expr.kind === "call") for (const arg of expr.args) walk(arg, visit);
 }
 
 /** What a call's answer on text depends on beyond the shared rules. */

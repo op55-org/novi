@@ -48,6 +48,7 @@ import {
   type WeekStart,
 } from "@novi/core";
 import {
+  choicesTaken,
   isViewRefusal,
   type Listing,
   listingQuery,
@@ -1188,6 +1189,13 @@ function tablePolicies(context: RunContext, access: GraphAccess): Map<string, Ex
 const policiesDigest = (policies: ReadonlyMap<string, Expr | undefined>): string =>
   digestOf(Object.fromEntries([...policies].map(([key, policy]) => [key, policy ?? null])));
 
+/** What a reading holds of what Novi chose in its question and those under it, by each one's id. */
+const choicesDigest = ({ root, questions }: SourceGraph): string =>
+  digestOf(
+    root.resolved && choicesTaken(root.resolved),
+    [...questions].map(([id, { resolved }]) => [id, resolved && choicesTaken(resolved)]),
+  );
+
 /**
  * The refusal for a graph with errors: the dashboard filter wired to what
  * is gone, the root's diagnostics with their paths, or the first invalid
@@ -1566,13 +1574,11 @@ function compileWindow(
     viewEngine(dialect),
   );
   // The reading the window belongs to: its first window begins it. A reading gone on from was
-  // checked when it was opened (`openWindowReading`), but for its columns: a profile made since may
-  // give a question another unit of time or other bins, whose groups do not go on from these.
+  // checked when it was opened (`openWindowReading`), but for what Novi chose: a profile made since
+  // may give a grouping another unit of time or other bins, whose groups do not go on from these.
   const now = services.clock.now().getTime();
-  const described = digestOf(columns);
-  if (context.reading !== null && (context.reading.columns ?? described) !== described) {
-    throw expired();
-  }
+  const choices = choicesDigest(need(context.graph, "resolve"));
+  if (context.reading !== null && context.reading.choices !== choices) throw expired();
   context.reading ??= {
     id: newId(now),
     startedAt: now,
@@ -1584,7 +1590,8 @@ function compileWindow(
       resolvedRoot === null
         ? null
         : wholeTableEstimate(resolvedRoot, (table) => tableAccessOf(context, table)),
-    columns: described,
+    columns: resolvedRoot === null ? digestOf(columns) : null,
+    choices,
     policies: policiesDigest(prepared.policies),
   };
   const reading = context.reading;

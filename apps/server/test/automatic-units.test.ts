@@ -23,7 +23,7 @@ import { checkQuery } from "../src/agents/tools/check-query.ts";
 import { queueSync } from "../src/datasources/sync.ts";
 import { connect, makeToken, structured, turnOnAgents } from "./support/agents.ts";
 import { buildCombinedWorld, type CombinedWorld, rowsOf } from "./support/combined-world.ts";
-import { profiledOver } from "./support/profiles.ts";
+import { profiled, profiledOver } from "./support/profiles.ts";
 import {
   buildSampleWorld,
   rawRequest,
@@ -59,6 +59,9 @@ const cut = (result: ResultSet) => {
   const { unit, displayName } = result.columns[0] ?? {};
   return [unit, displayName];
 };
+
+/** Puts back what a test changed. */
+type Undo = () => Promise<void>;
 
 let world: SampleWorld;
 /** The statements compiled and executed since `watch` was called. */
@@ -179,36 +182,75 @@ describe("the unit a run takes", () => {
     expect(statements.executed).toBe(2);
   });
 
-  it("ends the reading of a table where a profile made since gives another unit", async () => {
-    const query = { ...overOrders(automatic()), source: world.table("visits").source };
-    const read = (after: string | null, reading: string | null) =>
-      runEvents(world.clients.admin, runRoutes.queryWindow, {
-        body: {
-          query,
-          view: { version: TABLE_VIEW_VERSION, sort: [] },
-          window: { part: "rows", parent: [], after, skip: 0, limit: 10 },
-          reading,
-        },
-      });
-    const placed = (events: RunEvent[]) => {
-      const end = events.find((event) => event.type === "window");
-      if (end?.type !== "window") throw new Error(`No window: ${JSON.stringify(events)}`);
-      return end;
+  describe("ends the reading of a table where a profile made since", () => {
+    const visits = (...stages: Stage[]): StructuredQuery => ({ ...world.table("visits"), stages });
+    const byUnitAndId: Stage = {
+      breakouts: [
+        { name: "at", expr: automatic() },
+        { name: "id", expr: col("id") },
+      ],
+      aggregations: [count],
     };
-    const first = placed(await read(null, null));
-    const second = placed(await read(first.next, first.reading.token));
-    expect(second.more).toBe(true);
+    const byId: Stage = { breakouts: [{ name: "id", expr: col("id") }], aggregations: [count] };
+    const threeYears = () =>
+      profiledOver(world, "visits", "created_at", "2026-01-01", 3 * 365);
+    const largerIds = () =>
+      profiled(world, "visits", "id", { min: 0, max: 4000, complete: true });
 
-    // The profile now says the visits go on for three years, which are by month.
-    const undo = await profiledOver(world, "visits", "created_at", "2026-01-01", 3 * 365);
-    try {
-      const refused = (await read(second.next, second.reading.token)).find(
-        (event) => event.type === "error",
-      );
-      expect(refused).toMatchObject({ error: { code: "conflict" } });
-    } finally {
-      await undo();
-    }
+    it.each<[string, () => StructuredQuery | Promise<StructuredQuery>, () => Promise<Undo>]>([
+      ["gives it another unit", () => visits({ ...byUnitAndId }), threeYears],
+      [
+        "gives another unit to a step its columns say nothing of",
+        () => visits(byUnitAndId, byId),
+        threeYears,
+      ],
+      [
+        "gives another unit to a question it is built on",
+        async () => ({
+          ...visits(byId),
+          source: { type: "question", questionId: await save("Visits", visits(byUnitAndId)) },
+        }),
+        threeYears,
+      ],
+      [
+        "gives other bins to a condition",
+        () => {
+          const tens = call("bin", [col("id")], { count: 10 });
+          return visits({ filters: [call(">=", [tens, lit(0)])], ...byId });
+        },
+        largerIds,
+      ],
+    ])("%s", async (_, asked, change) => {
+      const query = await asked();
+      const read = (after: string | null, reading: string | null) =>
+        runEvents(world.clients.admin, runRoutes.queryWindow, {
+          body: {
+            query,
+            view: { version: TABLE_VIEW_VERSION, sort: [] },
+            window: { part: "rows", parent: [], after, skip: 0, limit: 10 },
+            reading,
+          },
+        });
+      const placed = (events: RunEvent[]) => {
+        const end = events.find((event) => event.type === "window");
+        if (end?.type !== "window") throw new Error(`No window: ${JSON.stringify(events)}`);
+        return end;
+      };
+      const first = placed(await read(null, null));
+      const second = placed(await read(first.next, first.reading.token));
+      expect(second.more).toBe(true);
+      const undo = await change();
+      try {
+        const refused = (await read(second.next, second.reading.token)).find(
+          (event) => event.type === "error",
+        );
+        expect(refused).toMatchObject({ error: { code: "conflict" } });
+      } finally {
+        await undo();
+      }
+      // What it was chosen by is back: so is what it chooses, and the reading goes on.
+      placed(await read(second.next, second.reading.token));
+    });
   });
 
   it("does not say how far a column goes to a person whose rows of it are limited", async () => {

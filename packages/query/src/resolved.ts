@@ -271,3 +271,9 @@ export interface ResolvedQuery {
   /** The functions the query was checked against. */
   functions: FunctionRegistry;
 }
+
+/** Calls `visit` for `expr` and every expression inside it, outermost first; custom columns are not opened. */
+export function walkResolved(expr: ResolvedExpr, visit: (expr: ResolvedExpr) => void): void {
+  visit(expr);
+  if (expr.kind === "call") for (const arg of expr.args) walkResolved(arg, visit);
+}

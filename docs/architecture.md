@@ -4367,9 +4367,11 @@ A live database is read over the minutes a person scrolls, so the line
 says when the table was opened, never one instant for every row. A
 reading also expires when the row policies its first window applied
 change (a grant's policy, a person's attribute), so no table shows rows
-read under two, and when the answer's columns are no longer those of its
-first window (a new profile fits another unit of time or other bins). A
-reading fixes the instant its relative periods are
+read under two, and when what Novi chose for its first window is no
+longer what it would choose, in the question or in one it is built on (a
+new profile fits another unit of time or other bins, `choicesTaken`), so
+no table goes on in groups of another size. A reading fixes the instant
+its relative periods are
 computed from, so "the previous 30 days" does not move between windows,
 and lasts at most a day whatever its source keeps
 (`READING_MAX_AGE_MS`), so a page left open does not hold them in the

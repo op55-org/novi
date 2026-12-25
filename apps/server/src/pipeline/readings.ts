@@ -70,8 +70,15 @@ export interface Reading {
   asOf: number | null;
   /** The engine's estimate of the answer's rows; null where it has none. */
   estimate: number | null;
-  /** A digest of the answer's columns as its first window took them. */
+  /** For a query written in SQL: a digest of its columns as its first window took them. */
   columns: string | null;
+  /**
+   * A digest of what Novi chose in the question and in those it is built
+   * on: units of time and widths of bins (`choicesTaken`). Rows grouped by
+   * others do not go on from these, even where the answer's columns look
+   * the same.
+   */
+  choices: string;
   /**
    * A digest of the row policies its first window applied, with the
    * person's attributes: a change to them (a grant's policy, an attribute)
@@ -287,9 +294,9 @@ export function openReading(
   };
   const maybe = (key: string): number | null => (record[key] === null ? null : whole(key));
   if (record.v !== READING_VERSION || typeof record.id !== "string") throw expired();
-  const { columns, policies } = record;
+  const { columns, choices, policies } = record;
   if (columns !== null && typeof columns !== "string") throw expired();
-  if (typeof policies !== "string") throw expired();
+  if (typeof choices !== "string" || typeof policies !== "string") throw expired();
   return {
     id: record.id,
     startedAt: whole("startedAt"),
@@ -299,6 +306,7 @@ export function openReading(
     asOf: maybe("asOf"),
     estimate: maybe("estimate"),
     columns,
+    choices,
     policies,
     ...(typeof record.pivot === "string" ? { pivot: record.pivot } : {}),
   };

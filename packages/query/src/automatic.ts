@@ -11,7 +11,13 @@ import type {
 import { holdsAtMost, mostBuckets, TIME_UNITS, timeUnitSchema, walkExpr } from "@novi/core";
 import { type Calendar, type Held, isAutomatic } from "./held.ts";
 import { originOf } from "./origins.ts";
-import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
+import {
+  type Binning,
+  type ResolvedExpr,
+  type ResolvedQuery,
+  type ResolvedStage,
+  walkResolved,
+} from "./resolved.ts";
 
 /**
  * Automatic choices: the unit of a time grouping set to `auto`, and the
@@ -313,6 +319,30 @@ export const withBinsTaken = (resolved: ResolvedQuery): StructuredQuery =>
       ? { ...expr, options: { width: binning.width, origin: binning.origin } }
       : expr;
   });
+
+/**
+ * Every unit and every bins' width and origin Novi chose in a question, in
+ * its groupings, conditions, and formulas alike, in the order they are
+ * written. Two resolvings of a question that choose the same group and
+ * select the same.
+ */
+export function choicesTaken(resolved: ResolvedQuery): (TimeUnit | Binning)[] {
+  const taken: (TimeUnit | Binning)[] = [];
+  const look = (expr: ResolvedExpr) =>
+    walkResolved(expr, (each) => {
+      const unit = automaticUnit(each);
+      if (unit !== undefined) taken.push(unit);
+      if (each.kind === "call" && each.binning && each.options.count !== undefined)
+        taken.push(each.binning);
+    });
+  for (const { joins, custom, filters, breakouts, aggregations, orderBy } of resolved.stages) {
+    for (const { on } of joins) look(on);
+    for (const { expr } of custom) look(expr);
+    filters.forEach(look);
+    for (const { expr } of [...breakouts, ...aggregations, ...orderBy]) look(expr);
+  }
+  return taken;
+}
 
 /**
  * The units an answer's columns say its automatic groupings took, by where
