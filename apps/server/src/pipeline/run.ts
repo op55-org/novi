@@ -148,6 +148,7 @@ import {
   availableColumns,
   builderConflict,
   columnsAfterEdit,
+  columnsSeen,
   nativeNames,
   sqlSignature,
 } from "./native-names.ts";
@@ -3306,15 +3307,22 @@ function recordedView(context: RunContext): RecordedView {
  * they differ from those stored: a native question's columns as the driver
  * reported them with stable builder names, a structured
  * one's as `describe()` gives them now (a sync may have changed them). Only a
- * run of the question itself counts, with no values for a native question's
- * tags, and only for the revision it ran: a query changed meanwhile keeps
- * its own (cleared) columns.
+ * whole answer of the question itself counts, with no values for a native
+ * question's tags. Any other good run shows people columns of the builder's
+ * questions it reads: names those have not given before are kept beside the
+ * ones they hold (`columnsSeen`), so a later loss of one is known.
  */
 async function rememberColumns(context: RunContext): Promise<void> {
-  const question = context.question;
-  const result = context.result;
-  if (!question || !result || context.error) return;
-  if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
+  const { graph, question, result, spec } = context;
+  if (context.error) return;
+  for (const { row, resolved, columns } of graph?.questions.values() ?? [])
+    if (resolved) await keepColumns(context, row, columnsSeen(row, columns));
+  if (!question) return;
+  if (!result || spec.window !== undefined) {
+    const root = graph?.root.resolved;
+    if (root) await keepColumns(context, question, columnsSeen(question, outputColumns(root)));
+    return;
+  }
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
   const described = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
@@ -3327,6 +3335,19 @@ async function rememberColumns(context: RunContext): Promise<void> {
           Array.isArray(question.resultColumns) ? "known" : "saved",
         )
       : columnsAfterEdit(question, described, "run");
+  await keepColumns(context, question, columns);
+}
+
+/**
+ * Stores a question's columns as a run read them, only for the revision and
+ * the columns it read: a query changed meanwhile keeps its own (cleared) ones,
+ * and two runs of one revision may have learned different names.
+ */
+async function keepColumns(
+  context: RunContext,
+  question: QuestionRow,
+  columns: StoredColumns,
+): Promise<void> {
   if (JSON.stringify(columns) === JSON.stringify(question.resultColumns)) return;
   // Take the database release fence too. A migration can start while
   // the source is answering, before this request learns the layout.
@@ -3334,7 +3355,6 @@ async function rememberColumns(context: RunContext): Promise<void> {
     await tx
       .update(questions)
       .set({ resultColumns: columns })
-      // Two runs of the same revision may have learned different names.
       .where(
         and(
           eq(questions.id, question.id),

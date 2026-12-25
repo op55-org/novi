@@ -1072,11 +1072,17 @@ single names privately. On a move or restore across sources, the
 issuing dialect determines which old outputs relied on position. The
 names that wait for the run were single by its rules, and stay so
 whatever the next dialect folds together, which is asked of the new
-layout alone. Uncertain positions end with the move. An edit of a builder first asks
-what its old query gives now. A name saved with it that a question or
-table below has lost since is reserved, since its readers were shown it
-as missing and a run of theirs changes no other question. An input
-that is not there or not known as a whole loses no name. The question carries
+layout alone. Uncertain positions end with the move.
+
+A builder's question can give names it was not saved with, when the SQL
+or table below gains columns. Every good signed-in run that reads the
+question, a file or a draft of another one included, notes such names
+beside those it holds, for the revision and the columns the run read.
+It takes none away. The question's own whole answer does, and so does
+an edit, which first asks what the old query gives now. A name the
+question holds that a question or table below has lost since is then
+reserved, since its readers were shown it as missing. An input that is
+not there or not known as a whole loses no name. The question carries
 its reservations across edits, restores and changes between SQL and
 the builder. Builders must give a conflicting output another name.
 Public copies respect the live question's reservations too. Removing
@@ -1157,8 +1163,8 @@ A saved layout that contains a reserved key is withheld as a whole,
 since removing one column could shift another column's position.
 A question built on one whose columns are unknown asks the person to
 run the SQL first. Clients never write columns. A structured question's stored columns are `describe()`'s,
-refreshed the same way when a sync changed its tables. Runs never read
-them.
+refreshed the same way when a sync changed its tables, with the names
+that runs of other questions read from it since. Runs never read them.
 
 Each embedded statement must read the same tables it reads on its own.
 A common table expression can hide a database table in a later part

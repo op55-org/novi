@@ -1000,6 +1000,71 @@ describe("a name that was lost", () => {
     await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
     await run(middle);
     expect(await outcome(total)).toMatch(/amount.*missing/);
+    expect((await file(total, "csv"))[0]).toBe(422);
+  });
+
+  /** A builder over SQL that gained a column after the builder was saved, and never ran by itself. */
+  const gained = async () => {
+    const source = await save(world.native("SELECT 1 AS rid"));
+    await run(source);
+    const middle = await save(on(source));
+    await edit(source, world.native("SELECT 1 AS rid, 300 AS amount"));
+    await run(source);
+    return { source, middle };
+  };
+  const draftTotal = (middle: string) =>
+    runResult(world.clients.admin, runRoutes.adHoc, {
+      body: {
+        query: on(middle, {
+          aggregations: [{ name: "total", expr: call("sum", [col("amount")]) }],
+        }),
+      },
+    });
+
+  it.each([
+    ["a question built on it", async (_: string, total: string) => outcome(total)],
+    ["a file of a question built on it", async (_: string, total: string) => file(total, "csv")],
+    ["a file of its own", async (middle: string) => file(middle, "csv")],
+    ["a draft built on it", async (middle: string) => draftTotal(middle)],
+  ])("stays lost where only %s showed it", async (_, show) => {
+    for (const between of ["nothing", "a run", "a run of another question", "an edit"]) {
+      const { source, middle } = await gained();
+      const total = await sum(middle);
+      const others = await sum(middle, "rid");
+      await show(middle, total);
+      await edit(source, world.native("SELECT 1 AS rid"));
+      await run(source);
+      expect(await outcome(total)).toMatch(/amount.*missing/);
+      if (between === "a run") await run(middle);
+      if (between === "a run of another question")
+        expect(await outcome(others)).toEqual([{ total: 1 }]);
+      if (between === "an edit") await edit(middle, on(source, { limit: 5 }));
+      await edit(middle, world.native("SELECT 1 AS rid, 20 AS amount"));
+      const [, replacement] = (await run(middle)).columns;
+      expect(await outcome(total)).toMatch(/amount.*missing/);
+      expect((await file(total, "csv"))[0]).toBe(422);
+      if (!replacement) throw Error("Missing replacement");
+      expect(await outcome(await sum(middle, replacement.name))).toEqual([{ total: 20 }]);
+    }
+  });
+
+  it("is noted by a run of another question, which takes none away, and by no visitor", async () => {
+    const { source, middle } = await gained();
+    const names = async () => (await get(middle)).resultColumns.map((column) => column.name);
+    const visit = await visitor(middle);
+    const before = await stored(middle);
+    expect(await visit()).toEqual([{ rid: 1, amount: 300 }]);
+    expect(await stored(middle)).toEqual(before);
+    await outcome(await sum(middle));
+    expect(await names()).toEqual(["rid", "amount"]);
+    expect((await get(middle)).revision).toBe(1);
+    await edit(source, world.native("SELECT 1 AS rid, 5 AS units"));
+    await run(source);
+    await outcome(await sum(middle, "units"));
+    expect(await names()).toEqual(["rid", "units", "amount"]);
+    // The question's own answer tells what it no longer gives.
+    await run(middle);
+    expect(await names()).toEqual(["rid", "units"]);
   });
 
   it("is not lost while the SQL under it only waits for a run", async () => {

@@ -4,6 +4,7 @@ import {
   NoviError,
   type Query,
   type QueryColumn,
+  resultColumnsSchema,
 } from "@novi/core";
 import { blankColumn, columnHint, generatedName, legacyFallback } from "@novi/query";
 import { changedQualifications, type Dialect } from "@novi/sql";
@@ -496,4 +497,26 @@ export function columnsAfterEdit(
   const conflict = builderConflict({ id: current.id, query: next, resultColumns }, described);
   if (conflict) throw new NoviError("invalid-query", conflict);
   return resultColumns;
+}
+
+/**
+ * What a builder's question holds once a run that is not a whole answer of
+ * its own read `read` from it. Names it has not given before join those it
+ * holds, and it gives up none: its next edit or answer finds which of them
+ * are gone. Where they come to more than a question may hold, those gone
+ * are given up now.
+ */
+export function columnsSeen(current: Owner, read: QueryColumn[]): StoredColumns {
+  const stored = current.resultColumns;
+  const held = previousColumns(stored);
+  const known = new Set(held.map((column) => column.name));
+  if (read.every((column) => known.has(column.name))) return stored;
+  const given = new Set(read.map((column) => column.name));
+  const gone = held.flatMap(({ retiredNames: _, ...column }) =>
+    given.has(column.name) ? [] : [column],
+  );
+  const columns = [...read, ...gone];
+  if (!resultColumnsSchema.safeParse(columns).success)
+    return columnsAfterEdit(current, read, "run");
+  return withReservations(columns, reservations(stored), Array.isArray(stored) ? "known" : "saved");
 }
