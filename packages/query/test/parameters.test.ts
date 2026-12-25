@@ -290,6 +290,17 @@ describe("parameterFilter", () => {
         to: null,
       }),
     ).toEqual({ error: "Choose at least one end of the range." });
+    // A list of one is that one, as its words read it, and a blank in it is none.
+    const january = "2026-01-01~2026-01-31";
+    const period = parameter({ type: "date-range" });
+    for (const list of [[january], ["", january]]) {
+      expect(parameterFilter(period, at, list)).toEqual(parameterFilter(period, at, january));
+      expect(parameterValuesFor(period).words(list, "UTC")).toBe("Jan 1, 2026 – Jan 31, 2026");
+    }
+    expect(parameterFilter(period, at, [""])).toBeNull();
+    expect(parameterFilter(period, at, [january, january])).toEqual({
+      error: "Expected a range of dates.",
+    });
     expect(
       parameterFilter(parameter({ type: "date-range", operator: "greater-than" }), at, {
         type: "absolute",

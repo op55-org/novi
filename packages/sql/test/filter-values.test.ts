@@ -167,6 +167,13 @@ const ROWS: Row[] = [
   },
   {
     ...period,
+    operator: "between",
+    value: ["2026-03-01~2026-03-31"],
+    words: "Mar 1, 2026 – Mar 31, 2026",
+    keeps: [2],
+  },
+  {
+    ...period,
     operator: "equals",
     value: { type: "absolute", from: "2025-12-31", to: "2025-12-31" },
     words: "Dec 31, 2025 – Dec 31, 2025",

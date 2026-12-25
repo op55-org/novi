@@ -21,7 +21,6 @@ import {
   type ParameterKind,
   parameterComparison,
   parameterCount,
-  parameterItem,
   parameterLimit,
   parameterOperator,
   readParameterValue,
@@ -394,14 +393,14 @@ export function parameterFilter(
 ): Expr | { error: string } | null {
   if (value === undefined || value === null || !hasValue(value)) return null;
   const { type } = parameter;
+  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)) : [value];
+  if (given.length === 0) return null;
   if (type === "date-range") return rangeFilter(parameter, column, value);
   const operator = parameterOperator(parameter);
   const count = parameterCount(parameter);
   if (count === undefined) {
     return { error: `Choose another condition: this one does not compare ${KIND_WORDS[type]}.` };
   }
-  const given = Array.isArray(value) ? value.filter((item) => hasValue(item)) : [value];
-  if (given.length === 0) return null;
   if (given.length > parameterLimit(parameter)) {
     return {
       error:
@@ -469,7 +468,7 @@ function rangeFilter(
     return { error: "A range of dates can only filter with between." };
   }
   // An object that names no period goes on, for the builder's words of what it lacks.
-  const range = dateRangeSchema.safeParse(parameterItem("date-range", value) ?? value);
+  const range = dateRangeSchema.safeParse(readParameterValue(parameter, value) ?? value);
   if (!range.success) return { error: EXPECTED["date-range"] };
   const target = { ref: column, baseType: "datetime" as const };
   if (range.data.type === "relative") {
