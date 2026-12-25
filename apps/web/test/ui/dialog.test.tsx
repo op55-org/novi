@@ -203,6 +203,28 @@ describe("Escape in a dialog while toasts show", () => {
     await waitFor(() => expect(screen.queryByText("Novi could not save “Sales”")).toBeNull());
   });
 
+  it("closes the dialog once, pressed while the keyboard is still in the toast", async () => {
+    const toaster = createToaster();
+    const closes: boolean[] = [];
+    render(
+      <TooltipProvider>
+        <ToastProvider toaster={toaster}>
+          <Held held={false} closes={closes} />
+        </ToastProvider>
+      </TooltipProvider>,
+    );
+    toaster.show(failure("Novi could not save “Sales”"), 0);
+    // Hidden from assistive technology, as all the page is under a dialog.
+    const dismiss = await screen.findByRole("button", { name: "Dismiss", hidden: true });
+    await new Promise((done) => window.setTimeout(done, 50));
+    dismiss.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(closes).toEqual([false]);
+    expect(screen.getByText("Novi could not save “Sales”")).toBeTruthy();
+  });
+
   it("does nothing while the dialog holds, and leaves the toast", async () => {
     const toaster = createToaster();
     const closes: boolean[] = [];
