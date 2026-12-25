@@ -330,6 +330,7 @@ describe("SQLite specifics", () => {
             kind: "sql",
             text: "SELECT id, 'a' AS note FROM orders WHERE id=1 UNION ALL SELECT 'x',printf('%300s','x')",
             params: [],
+            byHand: true,
           },
           { runId: TEST_RUN, signal: new AbortController().signal, timeoutMs: 5000, maxBytes: 16 },
         ),
