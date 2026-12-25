@@ -693,14 +693,28 @@ const movedMinutes = (time: Sql, minutes: Sql): Sql => {
   return sql`(CASE WHEN DATEDIFF_BIG(minute, ${DAY_ONE}, ${instant}) + CAST(${minutes} AS bigint) BETWEEN 0 AND ${raw(String(MINUTES_HELD))} THEN DATEADD(minute, ${minutes} % 1440, DATEADD(day, ${minutes} / 1440, ${instant})) END)`;
 };
 
-/** Whole microseconds since 1970 as an instant, missing past what a `datetime2` holds. */
-function fromMicroseconds(value: Sql, unit: string, perUnit: number): Sql {
-  // A column of any number, read as a decimal: a double too large for one is checked first.
-  const [low, high] = DATETIME2_RANGE.map((at) => at / (perUnit === 1_000_000 ? 1000 : 1));
-  const held = sql`${value} >= ${raw(String(low))} AND ${value} <= ${raw(`${Math.floor(high as number)}${unit}`)}`;
-  const micro = once(
-    sql`(CASE WHEN ${held} THEN CAST(ROUND(CAST(${value} AS decimal(24, 6)) * ${raw(String(perUnit))}, 0) AS bigint) END)`,
+/**
+ * Seconds or milliseconds since 1970, of `perUnit` microseconds each, as an
+ * instant of whole microseconds, missing past what a `datetime2` holds. The
+ * microsecond is the nearest one, but never of the next second (or
+ * millisecond): 59.9999999 is of the minute that a filter, which compares
+ * the column as it is stored, finds it in.
+ */
+function fromMicroseconds(value: Sql, perUnit: 1_000 | 1_000_000): Sql {
+  // A column of any number, read as a decimal: a double too large for one is checked first,
+  // against whole numbers, which a double holds as they are.
+  const scale = perUnit / 1_000;
+  const first = raw(String(DATETIME2_RANGE[0] / scale));
+  const past = raw(String((DATETIME2_RANGE[1] + 1) / scale));
+  const held = sql`${value} >= ${first} AND ${value} < ${past}`;
+  const per = raw(String(perUnit));
+  const nearest = once(
+    sql`(CASE WHEN ${held} THEN CAST(ROUND(CAST(${value} AS decimal(24, 6)) * ${per}, 0) AS bigint) END)`,
   );
+  const last = once(
+    sql`(CASE WHEN ${held} THEN (CAST(FLOOR(${value}) AS bigint) + 1) * ${per} - 1 END)`,
+  );
+  const micro = once(sql`(CASE WHEN ${nearest} > ${last} THEN ${last} ELSE ${nearest} END)`);
   return sql`DATEADD(microsecond, ${micro} % 1000000, DATEADD(second, (${micro} / 1000000) % 86400, DATEADD(day, ${micro} / 86400000000, ${EPOCH})))`;
 }
 
@@ -728,44 +742,51 @@ const SECOND_TEXT = `${MINUTE_TEXT}:${D(2)}`;
  * Text of the grammar of `iso-text` (`ISO_LOCAL`, `ISO_ZONED`) as a time,
  * without regular expressions: its shape is a `LIKE` for each way it may
  * end, and whether its day and time exist is SQL Server's own reading of
- * ISO 8601 (style 126), which gives missing for one that does not, and for
- * an offset past 14 hours. A fraction is cut to milliseconds, never
- * rounded up: 23 characters are read, those the text leaves out taken from
- * a midnight.
+ * ISO 8601 (style 126), which gives missing for one that does not. An
+ * offset is read as the minutes it is, up to 14:59, and taken from the
+ * reading: a `datetimeoffset` takes none past 14:00. A fraction is cut to
+ * milliseconds, never rounded up: 23 characters are read, those the text
+ * leaves out taken from a midnight.
  */
 function isoText(value: Sql): { day: Sql; local: Sql; reading: Sql; instant: Sql } {
   const column = once(value);
-  const length = sql`CAST(DATALENGTH(${column}) AS int) / 2`;
-  const less = (tail: number) => (tail === 0 ? length : sql`${length} - ${raw(String(tail))}`);
-  /** Whether the text is a time, and then the `tail` characters `ending` matches. */
-  const timed = (tail: number, ending: string): Sql => {
-    const like = (pattern: string) => sql`${column} LIKE ${unicode(`${pattern}${ending}`)}`;
-    const fraction = sql`${like(`${SECOND_TEXT}.[0-9]%`)} AND ${less(tail)} <= 29 AND SUBSTRING(${column}, 21, ${less(tail)} - 20) NOT LIKE N'%[^0-9]%'`;
-    return sql`(${like(MINUTE_TEXT)} OR ${like(SECOND_TEXT)} OR (${fraction}))`;
+  const lengthOf = (text: Sql): Sql => sql`CAST(DATALENGTH(${text}) AS int) / 2`;
+  const like = (text: Sql, pattern: string): Sql => sql`${text} LIKE ${unicode(pattern)}`;
+  /** Whether `text` is a time without an offset: to the minute, the second, or a fraction of one. */
+  const timed = (text: Sql): Sql => {
+    const length = lengthOf(text);
+    // SUBSTRING fails for a length below zero, and SQL Server may ask for it before the shape is known.
+    const fraction = sql`${like(text, `${SECOND_TEXT}.[0-9]%`)} AND ${length} <= 29 AND SUBSTRING(${text}, 21, ABS(${length} - 20)) NOT LIKE N'%[^0-9]%'`;
+    return sql`(${like(text, MINUTE_TEXT)} OR ${like(text, SECOND_TEXT)} OR (${fraction}))`;
   };
-  /** The text without its last `tail` characters, as 23 characters of ISO 8601. */
-  const filled = (tail: number): Sql => {
-    const body = tail === 0 ? column : sql`LEFT(${column}, ${less(tail)})`;
-    return sql`LEFT(REPLACE(${body}, N' ', N'T') + SUBSTRING(N'0000-00-00T00:00:00.000', ${less(tail)} + 1, 23), 23)`;
-  };
-  // Each way a time with an offset may end, and the offset as SQL Server reads one.
-  const endings: [tail: number, ending: string, offset: Sql][] = [
-    [1, "[Zz]", raw("N'+00:00'")],
-    [6, `[-+]${D(2)}:${D(2)}`, sql`RIGHT(${column}, 6)`],
-    [5, `[-+]${D(4)}`, sql`STUFF(RIGHT(${column}, 5), 4, 0, N':')`],
-    [3, `[-+]${D(2)}`, sql`RIGHT(${column}, 3) + N':00'`],
-  ];
-  const zoned = endings.map(
-    ([tail, ending, offset]) => sql`WHEN ${timed(tail, ending)} THEN ${filled(tail)} + ${offset}`,
+  /** `text`, a time without an offset, as a `datetime2`. */
+  const readingOf = (text: Sql): Sql =>
+    sql`TRY_CONVERT(datetime2(3), LEFT(REPLACE(${text}, N' ', N'T') + SUBSTRING(N'0000-00-00T00:00:00.000', ${lengthOf(text)} + 1, 23), 23), 126)`;
+
+  // An offset is what ends the text from its last sign or `Z` on: as many characters as `tail`.
+  const tail = once(sql`PATINDEX(N'%[-+Zz]%', REVERSE(${column}))`);
+  const ends = ["[Zz]", `[-+]${D(2)}`, `[-+]${D(2)}[0-5][0-9]`, `[-+]${D(2)}:[0-5][0-9]`];
+  const known = join(
+    ends.map((end) => like(column, `%${end}`)),
+    " OR ",
   );
-  const instant = sql`SWITCHOFFSET(TRY_CONVERT(datetimeoffset(3), (CASE ${join(zoned, " ")} END), 126), 0)`;
-  const local = sql`(${column} LIKE ${unicode(DAY_TEXT)} OR ${timed(0, "")})`;
-  const reading = once(sql`TRY_CONVERT(datetime2(3), ${filled(0)}, 126)`);
+  // Its hours and minutes as one number with its sign: -530 of `-05:30`, and 0 of `Z`.
+  const written = once(
+    sql`TRY_CAST(LEFT(REPLACE(TRANSLATE(RIGHT(${column}, ${tail}), N'Zz', N'++'), N':', N'') + N'0000', 5) AS int)`,
+  );
+  const offset = sql`(${written} - ${written} / 100 * 40)`;
+  const body = once(sql`LEFT(${column}, ${lengthOf(column)} - ${tail})`);
+  const shown = once(readingOf(body));
+  const instant = once(
+    sql`(CASE WHEN ${timed(body)} AND (${known}) AND ABS(${written}) < 1500 AND DATEDIFF_BIG(minute, ${DAY_ONE}, ${shown}) - ${offset} BETWEEN 0 AND ${raw(String(MINUTES_HELD))} THEN DATEADD(minute, - ${offset}, ${shown}) END)`,
+  );
+  const local = sql`(${like(column, DAY_TEXT)} OR ${timed(column)})`;
+  const reading = once(readingOf(column));
   return {
     day: sql`(CASE WHEN ${local} THEN CAST(${reading} AS date) WHEN ${instant} IS NOT NULL THEN CAST(LEFT(${column}, 10) AS date) END)`,
     local,
     reading,
-    instant: sql`CAST(${instant} AS datetime2(3))`,
+    instant,
   };
 }
 
@@ -1140,14 +1161,14 @@ export const sqlserver: Dialect = {
           return {
             sql: WHOLE_TYPE.test(context.databaseType ?? "")
               ? fromWhole(column, "second")
-              : fromMicroseconds(column, ".999999", 1_000_000),
+              : fromMicroseconds(column, 1_000_000),
             time: "instant",
           };
         case "epoch-ms":
           return {
             sql: WHOLE_TYPE.test(context.databaseType ?? "")
               ? fromWhole(column, "millisecond")
-              : fromMicroseconds(column, ".999", 1_000),
+              : fromMicroseconds(column, 1_000),
             time: "instant",
           };
       }

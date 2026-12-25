@@ -6,6 +6,8 @@ import {
   col,
   lit,
   metadataFrom,
+  NoviError,
+  parseTime,
   startOf,
   zonedParts,
   zonedToEpoch,
@@ -37,6 +39,47 @@ const compiled = (table: string, stages: Stage[], options: Partial<CompileOption
     weekStart: 1,
     ...options,
   }).request;
+};
+
+const COUNT = [{ name: "n", expr: call("count", []) }];
+
+const BASES: readonly [RegExp, ColumnInfo["baseType"]][] = [
+  [/int$/, "integer"],
+  [/^(?:decimal|numeric|small|money)/, "decimal"],
+  [/^float/, "float"],
+];
+
+/** A table of columns of the types given, as the driver reports them. */
+const relationOf = (
+  name: string,
+  columns: readonly [string, string][],
+  temporal: Partial<ColumnInfo> = {},
+): RelationInfo => ({
+  schema: SQLSERVER.schema,
+  name,
+  displayName: name,
+  columns: columns.map(([column, databaseType]) => ({
+    name: column,
+    displayName: column,
+    databaseType,
+    baseType: BASES.find(([type]) => type.test(databaseType))?.[1] ?? "string",
+    temporalStorage: null,
+    semanticType: null,
+    primaryKey: false,
+    foreignKey: null,
+    visibility: "visible",
+    display: null,
+    fingerprint: null,
+    ...temporal,
+  })),
+});
+
+/** One step over a table of a test's own, compiled. */
+const compiledOn = (table: RelationInfo, stage: Stage) => {
+  const query = { ...tableQuery("sqlserver", table.name, stage), stages: [stage] };
+  const resolved = resolve(query, metadataFrom([table]));
+  expect(resolved.diagnostics).toEqual([]);
+  return compile(resolved, sqlserver, { reportTimeZone: "UTC", weekStart: 1 }).request;
 };
 
 const whereOf = (table: string, filter: Expr) => {
@@ -345,6 +388,9 @@ forEachEngine(
             if (at + from < end) moments.push(at + from);
           }
         }
+        // The first days a datetime2 holds, whose readings it holds too.
+        for (const day of ["0001-01-01", "0001-01-02"])
+          moments.push(Date.parse(`${day}T12:00:00Z`));
         for (let year = 2; year < 2100; year += 7) {
           moments.push(new Date(0).setUTCFullYear(year, 5, 15) + 43_200_000);
         }
@@ -445,6 +491,163 @@ forEachEngine(
         }
       });
     }
+
+    /** Every way the grammar writes an offset, its ends, and what is no time. */
+    const WRITTEN = [
+      ...[
+        "Z",
+        "z",
+        "+14",
+        "+14:00",
+        "+1400",
+        "+14:30",
+        "-14:59",
+        "+1459",
+        "-00:30",
+        "-05",
+        "+0530",
+      ].flatMap((offset) =>
+        ["2026-01-15T10:00", "2026-01-15 10:00:07", "2026-03-01T00:00:00.1239999"].map(
+          (time) => `${time}${offset}`,
+        ),
+      ),
+      ...["+15:00", "+10:60", "+1", "+14:3", "+", " Z", "Z ", "ZZ"].map(
+        (end) => `2026-01-15T10:00:00${end}`,
+      ),
+      ...["2026-02-30T10:00:00Z", "2026-01-15T24:00:00Z", "2026-01-15Z", "2026-01-15+01:00"],
+      ...["0001-01-01T00:00:00Z", "0001-01-01T14:59:00+14:59", "9999-12-31T23:59:59.999Z"],
+      ...["2026-01-15", "2026-01-15T10:00:00", "", "Z", "-", "soon"],
+    ];
+
+    it("reads the times in text at every offset the grammar has, and nothing else", async () => {
+      const columns: [string, string][] = [
+        ["id", "int"],
+        ["at", "nvarchar(60) collate SQL_Latin1_General_CP1_CI_AS"],
+      ];
+      const metadata = metadataFrom([
+        {
+          ...relationOf("written", columns),
+          columns: [
+            ...relationOf("written", columns.slice(0, 1)).columns,
+            ...relationOf("written", columns.slice(1), {
+              baseType: "datetime",
+              temporalStorage: "iso-text",
+            }).columns,
+          ],
+        },
+      ]);
+      const stage: Stage = {
+        fields: [col("id"), col("at")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      };
+      const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+      const query = { ...tableQuery("sqlserver", "written", stage), stages: [stage] };
+      const { request, decoding } = compile(resolve(query, metadata), sqlserver, zones);
+      for (const engine of engines) {
+        await engine.create(
+          "written",
+          columns,
+          WRITTEN.map((text, id) => [id, text]),
+        );
+        const rows = await run(engine, request, decoding, zones);
+        await engine.raw(`DROP TABLE ${SQLSERVER.schema}.written`, []);
+        expect(rows.map(([id, at]) => [WRITTEN[Number(id)], at])).toEqual(
+          WRITTEN.map((text) => [text, parseTime(text, "UTC") ?? null]),
+        );
+      }
+    });
+
+    it("groups seconds and milliseconds of any fraction where a filter finds them", async () => {
+      const SECONDS = ["59.9999999", "60", "-0.0000001", "0", "1700000000.9999997", "119.99999951"];
+      for (const [type, storage, scale] of [
+        ["float", "epoch-seconds", 1],
+        ["decimal(28,9)", "epoch-seconds", 1],
+        ["float", "epoch-ms", 1000],
+        ["decimal(28,9)", "epoch-ms", 1000],
+      ] as const) {
+        const table = relationOf("ticks", [["at", type]], {
+          baseType: "datetime",
+          temporalStorage: storage,
+        });
+        const zones = { reportTimeZone: "UTC", sourceTimeZone: "UTC", weekStart: 1 as const };
+        const asked = (stage: Stage) => {
+          const query = { ...tableQuery("sqlserver", "ticks", stage), stages: [stage] };
+          return compile(resolve(query, metadataFrom([table])), sqlserver, zones);
+        };
+        for (const engine of engines) {
+          await engine.create(
+            "ticks",
+            [["at", type]],
+            SECONDS.map((seconds) => [String(Number(seconds) * scale)]),
+          );
+          const minute = call("time-bucket", [col("at")], { unit: "minute" });
+          const grouped = asked({
+            breakouts: [{ name: "minute", expr: minute }],
+            aggregations: COUNT,
+          });
+          const groups = await run(engine, grouped.request, grouped.decoding, zones);
+          expect(groups.length).toBeGreaterThan(3);
+          for (const [start, count] of groups) {
+            const from = new Date(Number(start));
+            const to = new Date(Number(start) + 60_000);
+            const found = asked({
+              filters: [
+                call(">=", [col("at"), lit(from.toISOString(), "datetime")]),
+                call("<", [col("at"), lit(to.toISOString(), "datetime")]),
+              ],
+              aggregations: COUNT,
+            });
+            const [[same] = []] = await run(engine, found.request, found.decoding, zones);
+            expect({ type, storage, from, count: same }).toEqual({ type, storage, from, count });
+          }
+          await engine.raw(`DROP TABLE ${SQLSERVER.schema}.ticks`, []);
+        }
+      }
+    });
+
+    it("computes with the least amount smallmoney holds, and with totals, exactly", async () => {
+      for (const engine of engines) {
+        await engine.create(
+          "fees",
+          [
+            ["fee", "smallmoney"],
+            ["wide", "decimal(38,4)"],
+          ],
+          [
+            ["0.0001", "9999999999999999999999999999999999.9998"],
+            ["-214748.3648", "0.0001"],
+          ],
+        );
+        const table = relationOf("fees", [
+          ["fee", "smallmoney"],
+          ["wide", "decimal(38,4)"],
+        ]);
+        const value = async (stage: Stage) => {
+          // As text: a client may read a decimal into a double.
+          const { text, params, kinds } = compiledOn(table, stage);
+          const written = `SELECT ${engine.descriptor.asText("c0")} FROM (${text}) AS amounts`;
+          return (await engine.raw(written, params, kinds)).map(([only]) => String(only));
+        };
+        const squares = await value({
+          custom: [{ name: "v", expr: call("*", [col("fee"), col("fee")]) }],
+          fields: [{ type: "custom", name: "v" }],
+          orderBy: [{ by: col("fee"), direction: "desc" }],
+          limit: 2,
+        });
+        const total = await value({
+          aggregations: [{ name: "v", expr: call("sum", [col("wide")]) }],
+        });
+        const twice = { name: "v", expr: call("+", [call("sum", [col("wide")]), lit(0.5)]) };
+        // One digit more than 38 is an error, and never a total without its places.
+        const carried = await value({ aggregations: [twice] }).catch(() => "too large");
+        await engine.raw(`DROP TABLE ${SQLSERVER.schema}.fees`, []);
+        expect(squares).toEqual(["0.00000001", "46116860184.27387904"]);
+        expect(total).toEqual(["9999999999999999999999999999999999.9999"]);
+        expect(["too large", "10000000000000000000000000000000000.4999"]).toContain(
+          Array.isArray(carried) ? carried[0] : carried,
+        );
+      }
+    });
 
     it("moves no time past the end of 9999", async () => {
       const statement = render(

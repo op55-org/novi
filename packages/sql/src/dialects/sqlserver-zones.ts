@@ -561,8 +561,8 @@ const tables = new WeakMap<Steps, readonly Run[]>();
  * number, which is added to the time or, with `back`, taken from it.
  */
 export function secondsAt(steps: Steps, time: Sql, back = false): Sql {
-  // Where moving a time could leave what the type holds, it is not moved: back in the first days
-  // of year 1, and on near the end of year 9999, on whose last day no clock changes.
+  // A time that moving would take past what the type holds is not moved: back in the first hours
+  // of year 1, and on in the last of year 9999, on whose last day no clock changes.
   const sign = back ? -1 : 1;
   const last = (steps.steps.at(-1)?.seconds ?? steps.first) * sign;
   const around = (cases: readonly Sql[], value: Sql, zero: Sql): Sql => {
@@ -571,7 +571,8 @@ export function secondsAt(steps: Steps, time: Sql, back = false): Sql {
       all.unshift(sql`WHEN ${time} >= ${at(YEAR_10000 - last * 1000)} THEN ${zero}`);
     }
     if (steps.first * sign < 0) {
-      all.push(sql`WHEN ${time} < CAST('00010103' AS datetime2(0)) THEN ${zero}`);
+      const moved = Math.abs(steps.first) * 1000;
+      all.push(sql`WHEN ${time} < ${at(DATETIME2_RANGE[0] + moved)} THEN ${zero}`);
     }
     return all.length === 0 ? value : sql`(CASE ${join(all, " ")} ELSE ${value} END)`;
   };

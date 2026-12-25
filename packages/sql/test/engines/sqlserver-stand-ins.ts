@@ -22,6 +22,7 @@ import type { ParamKind, SqlParam } from "../../src/index.ts";
  * | `DATEDIFF`, which fails past 32 bits, and `DATEDIFF_BIG`: boundaries crossed | functions/datediff-transact-sql |
  * | `DATEPART`, `YEAR` | functions/datepart-transact-sql |
  * | `SWITCHOFFSET(x, 0)` | functions/switchoffset-transact-sql |
+ * | `PATINDEX` of a constant pattern found anywhere | functions/patindex-transact-sql |
  * | `LEN`, without trailing blanks; `DATALENGTH` of UTF-16 | functions/len-transact-sql, functions/datalength-transact-sql |
  * | `+` of text | language-elements/string-concatenation-transact-sql |
  * | `ROUND` of a `float` | functions/round-transact-sql |
@@ -184,6 +185,8 @@ CREATE FUNCTION tsql_stuff(text, integer, integer, text) RETURNS text
 
 CREATE FUNCTION tsql_try_float(text) RETURNS double precision LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN RETURN $1::double precision; EXCEPTION WHEN OTHERS THEN RETURN NULL; END $$;
+CREATE FUNCTION tsql_try_int(text) RETURNS integer LANGUAGE plpgsql IMMUTABLE AS $$
+BEGIN RETURN $1::integer; EXCEPTION WHEN OTHERS THEN RETURN NULL; END $$;
 CREATE FUNCTION tsql_try_uuid(text) RETURNS uuid LANGUAGE plpgsql IMMUTABLE AS $$
 BEGIN RETURN $1::uuid; EXCEPTION WHEN OTHERS THEN RETURN NULL; END $$;
 CREATE FUNCTION tsql_try_local(text) RETURNS timestamp LANGUAGE plpgsql IMMUTABLE AS $$
@@ -314,6 +317,7 @@ const RENAMED: Record<string, string> = {
 const TRIED: Record<string, string> = {
   float: "tsql_try_float",
   uniqueidentifier: "tsql_try_uuid",
+  int: "tsql_try_int",
 };
 
 /** `nodes` cut at each comma of their own. */
@@ -458,6 +462,12 @@ function write(nodes: readonly Node[], values: Bound): string {
       const [part = [], ...rest] = split(following.nodes);
       const args = rest.map((each) => write(each, values).trim());
       out += `${PARTED[word]}('${write(part, values).trim().toLowerCase()}', ${args.join(", ")})`;
+      i = next;
+    } else if (word === "PATINDEX") {
+      // Of a constant pattern found anywhere, `%…%`.
+      const [[pattern] = [], text = []] = split(following.nodes);
+      const own = regex((pattern as { text: string }).text.replace(/^N?'%|%'$/g, "")).slice(1, -1);
+      out += `regexp_instr(${write(text, values).trim()}, '${own}')`;
       i = next;
     } else if (word === "AVG") {
       // PostgreSQL's keeps the squares of its values too, which may leave a double's range.
