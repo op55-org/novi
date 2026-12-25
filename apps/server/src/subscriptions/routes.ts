@@ -10,7 +10,7 @@ import { transaction } from "../db/transactions.ts";
 import { bodyForm, checkBodyLength } from "../http/body.ts";
 import type { AppEnv, Router } from "../http/router.ts";
 import { addressKey, takeAttempt } from "../identity/rate-limit.ts";
-import type { UserSubject } from "../identity/subject.ts";
+import { holdPerson, type UserSubject } from "../identity/subject.ts";
 import { audit } from "../services/audit.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -231,11 +231,7 @@ export function registerSubscriptions(router: Router, services: Services) {
         checkRevision(before, edit.revision);
       } else {
         await creatingSchedule(tx);
-        await tx
-          .select({ id: users.id })
-          .from(users)
-          .where(eq(users.id, subject.userId))
-          .for("no key update");
+        await holdPerson(tx, subject.userId, "no key update");
         const mine = await tx
           .select({ id: subscriptions.id })
           .from(subscriptions)

@@ -38,9 +38,9 @@ import {
 } from "../db/draft-documents.ts";
 import { holdContent } from "../db/held-content.ts";
 import { cursorSeal, judgedPart, type KeyPart, type Part, readKeyed } from "../db/pages.ts";
-import { dashboards, drafts, questions, users } from "../db/schema.ts";
+import { dashboards, drafts, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import type { Subject, UserSubject } from "../identity/subject.ts";
+import { holdPerson, type Subject, type UserSubject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import { appLink } from "./answers.ts";
 import { refuse, type ToolContext } from "./registry.ts";
@@ -108,7 +108,7 @@ export async function saveDraft(
       );
     }
     // A person's drafts are counted under a lock on their row, so drafts saved at once cannot pass the limit.
-    await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).for("update");
+    await holdPerson(tx, userId);
     const [waiting] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(drafts)

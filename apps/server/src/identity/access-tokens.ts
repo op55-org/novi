@@ -25,7 +25,7 @@ import type { Actor, Services } from "../services.ts";
 import type { Invocation } from "./invocation.ts";
 import { confirmPerson } from "./presence.ts";
 import { type Attempt, type RateLimit, takeAttempt } from "./rate-limit.ts";
-import { loadUserSubject, type UserSubject } from "./subject.ts";
+import { holdPerson, loadUserSubject, type UserSubject } from "./subject.ts";
 
 /**
  * Personal access tokens: what an agent comes with. A person makes one for
@@ -149,11 +149,7 @@ export async function createAccessToken(
   const row = await transaction(services.db, async (tx) => {
     await holdLimit(tx, actor.subject, input.collectionIds ?? null);
     // One person's tokens are counted under a lock on their row, so tokens made at once cannot pass the limit.
-    await tx
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.id, actor.subject.userId))
-      .for("update");
+    await holdPerson(tx, actor.subject.userId);
     const [held] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(accessTokens)

@@ -46,7 +46,7 @@ import {
   userTokens,
 } from "../src/db/schema.ts";
 import { administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
-import { loadUserSubject, systemSubject } from "../src/identity/subject.ts";
+import { holdPerson, loadUserSubject, systemSubject } from "../src/identity/subject.ts";
 import { hashToken, newToken } from "../src/platform/tokens.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import {
@@ -194,6 +194,30 @@ describe("who may remove whom", () => {
     await remove(world.admin, id, to);
     // Twice is refused as for nobody.
     expect((await confirmRemoval(world.admin, id, again, to)).status).toBe(404);
+  });
+});
+
+describe("something a person makes, let in before they were deactivated", () => {
+  it("is refused once they are, and once they are gone", async () => {
+    const world = await buildWorld();
+    try {
+      const { db } = world.server.services;
+      const id = world.ids.viewer;
+      const told = () =>
+        db
+          .transaction((tx) => holdPerson(tx, id))
+          .then(
+            () => "held",
+            (error: { code?: string }) => error.code,
+          );
+      expect(await told()).toBe("held");
+      await changePerson(world.admin, id, { active: false });
+      expect(await told()).toBe("unauthenticated");
+      await remove(world.admin, id, { do: "delete" });
+      expect(await told()).toBe("unauthenticated");
+    } finally {
+      await world.server.stop();
+    }
   });
 });
 

@@ -239,7 +239,10 @@ The application database holds:
   either wait past its bound is answered "try again". A data source's metadata: the source's
   row, then its tables, then their fields; a save of the source holds its
   row. People: the person's row (several in order of id), then their
-  memberships, then the last administrator's lock. Rows whose keys do not
+  memberships, then the last administrator's lock. A token or a draft
+  someone makes holds the content it names, then their row, by which their
+  own are counted, and is refused if they were deactivated since their
+  request was let in (`identity/subject.ts`, `holdPerson`). Rows whose keys do not
   change are held `FOR NO KEY UPDATE`, which rows referring to them do not
   wait for, but for a change of a source's cache lifetime, which holds
   the source's row `FOR UPDATE` so that a result being written under the

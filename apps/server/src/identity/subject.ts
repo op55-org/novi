@@ -2,6 +2,7 @@ import {
   ADMIN_GROUP_ID,
   EVERYONE_GROUP_ID,
   type HistoryTarget,
+  NoviError,
   type ParameterValues,
   type UserAttributes,
 } from "@novi/core";
@@ -80,6 +81,31 @@ export function isAdministrator(subject: Subject): boolean {
     subject.type === "system" ||
     (subject.isAdmin && subject.invocation === null && !subject.link && !subject.report)
   );
+}
+
+/**
+ * Takes a person's own row until `tx` ends, for something they make that
+ * is counted against what one person may have, so two of theirs are
+ * counted one after the other. Refuses when they were deactivated, or
+ * removed for good, since their request was let in: what they made then
+ * would come alive if they were reactivated, or belong to nobody.
+ */
+export async function holdPerson(
+  tx: Executor,
+  userId: string,
+  lock: "update" | "no key update" = "update",
+): Promise<void> {
+  const [person] = await tx
+    .select({ id: users.id })
+    .from(users)
+    .where(and(eq(users.id, userId), eq(users.active, true)))
+    .for(lock);
+  if (!person) {
+    throw new NoviError(
+      "unauthenticated",
+      "You can no longer sign in here, so nothing was made. Ask an administrator.",
+    );
+  }
 }
 
 /**

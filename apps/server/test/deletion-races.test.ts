@@ -1,7 +1,17 @@
-import { collectionRoutes, type RemovedItems, tokenRoutes, userRoutes } from "@novi/core";
+import {
+  collectionRoutes,
+  isNoviError,
+  type RemovedItems,
+  tokenRoutes,
+  userRoutes,
+} from "@novi/core";
 import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { type Database, rowsOf } from "../src/db/database.ts";
+import { isTransientConflict } from "../src/db/errors.ts";
+import { COLLECTION_TREE_LOCK } from "../src/db/transactions.ts";
+import { createAccessToken } from "../src/identity/access-tokens.ts";
+import { loadUserSubject } from "../src/identity/subject.ts";
 import { makeToken, turnOnAgents } from "./support/agents.ts";
 import {
   confirmDeletion,
@@ -159,5 +169,126 @@ describe.skipIf(onPostgres?.skipped !== false)("a token made while its collectio
       body: { error: { code: "invalid-request" } },
     });
     expect(await stored(id)).toEqual({ tokens: 0, there: false });
+  });
+
+  /**
+   * Someone deactivated and about to be removed, whose request to make a
+   * token was let in before: `make` goes on from there, as its route does.
+   */
+  async function aLeaver() {
+    const { services } = world.server;
+    const leaver = await world.server.addUser(world.admin, {
+      email: `latecomer${++made}@example.com`,
+      name: `Lou Latecomer ${made}`,
+    });
+    const { id, personalCollectionId: own } = (await leaver.me()).user;
+    const subject = await loadUserSubject(db, id, null);
+    if (!subject) throw new Error("They are gone already.");
+    await changePerson(world.admin, id, { active: false });
+    const seen = await world.admin.ok(userRoutes.removePreview, { params: { id } });
+    return {
+      id,
+      own,
+      /** What they are told: the refusal's code, or that it was made. */
+      make: async (collectionIds: string[] | null): Promise<string> => {
+        try {
+          await createAccessToken(
+            services,
+            { subject, request: null },
+            { enabled: true, tokenDefaultDays: 30, tokenMaxDays: 30 },
+            {
+              name: "At the last moment",
+              scopes: ["content:read"],
+              collectionIds,
+              ...(leaver.password === null ? {} : { password: leaver.password }),
+            },
+          );
+          return "made";
+        } catch (error) {
+          return isNoviError(error) ? error.code : String(error);
+        }
+      },
+      confirm: () =>
+        world.admin.call(userRoutes.remove, {
+          params: { id },
+          body: { revision: seen.revision, seal: seen.seal, items: { do: "delete" } },
+        }),
+      /** What is left of them and of the token. */
+      left: async () => {
+        const [row] = rowsOf(
+          await db.execute(sql`
+            select exists(select 1 from users where id = ${id}::uuid) as person,
+              exists(select 1 from access_tokens where name = 'At the last moment') as token`),
+        );
+        return row;
+      },
+    };
+  }
+  const NOTHING = { person: false, token: false };
+
+  it("a person's own, let in before they were deactivated, is refused at once", async () => {
+    const leaver = await aLeaver();
+    let removal: Promise<CallResult> | undefined;
+    // Whoever has their row, no token of theirs waits for it: it holds nothing the removal needs.
+    const row = sql`select 1 from users where id = ${leaver.id}::uuid for update`;
+    await whileHeld(db, row, async () => {
+      removal = leaver.confirm();
+      await lockWaiters(db, 1);
+      expect(await leaver.make([leaver.own])).toBe("unauthenticated");
+      expect(await leaver.make(null)).toBe("unauthenticated");
+    });
+    expect((await removal)?.status).toBe(200);
+    expect(await leaver.left()).toEqual(NOTHING);
+  });
+
+  it("a person's own, for a collection that is going with them, waits and finds it gone", async () => {
+    const leaver = await aLeaver();
+    let told: Promise<string> | undefined;
+    let removal: Promise<CallResult> | undefined;
+    await whileHeld(db, sql`lock table drafts in share mode`, async () => {
+      removal = leaver.confirm();
+      await lockWaiters(db, 1);
+      told = leaver.make([leaver.own]);
+      await lockWaiters(db, 2);
+    });
+    expect((await removal)?.status).toBe(200);
+    expect(await told).toBe("invalid-request");
+    expect(await leaver.left()).toEqual(NOTHING);
+  });
+
+  it("a removal the database ends for another transaction runs again, and nobody is told", async () => {
+    const leaver = await aLeaver();
+    const { id, own } = leaver;
+    let removal: Promise<CallResult> | undefined;
+    let other: Promise<unknown> | undefined;
+    // The removal has their row and waits for the tree. The other has their collection and waits
+    // for the row. Once the tree is free, the removal wants the collection.
+    const tree = sql`select pg_advisory_xact_lock(${COLLECTION_TREE_LOCK})`;
+    await whileHeld(db, tree, async () => {
+      removal = leaver.confirm();
+      await lockWaiters(db, 1);
+      other = db
+        .transaction(async (tx) => {
+          await tx.execute(sql`select 1 from collections where id = ${own}::uuid for key share`);
+          await tx.execute(sql`select 1 from users where id = ${id}::uuid for update`);
+        })
+        // PostgreSQL may end this one of the two instead, which then is not run again.
+        .catch((error: unknown) => expect(isTransientConflict(error)).toBe(true));
+      await lockWaiters(db, 2);
+    });
+    expect((await removal)?.status).toBe(200);
+    await other;
+    expect(await leaver.left()).toEqual(NOTHING);
+    // Counted a moment after it was.
+    await vi.waitUntil(
+      async () => {
+        const [row] = rowsOf(
+          await db.execute(sql`
+            select deadlocks::int as n from pg_stat_database where datname = current_database()`),
+        );
+        return Number(row?.n) > 0;
+      },
+      { timeout: 10_000, interval: 50 },
+    );
   });
 });
