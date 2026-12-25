@@ -191,7 +191,7 @@ describe("the contracts", () => {
     };
     const { body } = runRoutes.adHoc;
     expect(places(nested(MAX_EXPR_DEPTH), body)).toEqual([]);
-    expect(body.safeParse(nested(MAX_EXPR_DEPTH)).success).toBe(true);
+    expect(body?.safeParse(nested(MAX_EXPR_DEPTH)).success).toBe(true);
     expect(textProblems(nested(50_000), body)).toHaveLength(1);
   });
 

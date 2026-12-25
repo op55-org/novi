@@ -32,6 +32,7 @@ interface Inside {
   shape?: Record<string, z.ZodType>;
   element?: z.ZodType;
   valueType?: z.ZodType;
+  entries?: Record<string, string>;
 }
 
 /** The places `schema` takes text at, each once; a schema that holds itself is walked once a branch. */
@@ -77,4 +78,10 @@ export function holding(place: Place, text: string): unknown {
     (inner, key) => (typeof key === "number" ? [inner] : { [key]: inner }),
     text,
   );
+}
+
+/** The values a field of an object takes when it is one of a few named ones; none for any other. */
+export function choicesOf(schema: z.ZodType | undefined, field: string): string[] {
+  const inside = (schema?._zod.def as Inside | undefined)?.shape?.[field];
+  return Object.values((inside?._zod.def as Inside | undefined)?.entries ?? {});
 }

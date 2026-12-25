@@ -311,7 +311,7 @@ it and a new route, field, or tool has it:
 | --- | --- | --- |
 | `unsaved` | The bodies of runs, downloads, and lists of values; `check_query` and `run_query` | Nothing of the request is saved |
 | `source` | Values a data source compares its own with, and a query in its language | In an `unsaved` request it may hold U+0000 and is sent as it is: many engines hold U+0000 in text, and only the engine can say what matches. In a question or a dashboard it is saved, and refused as any text is |
-| `password` | A password checked against its hash | A wrong password is told as wrong, whatever it holds. A password being chosen is held to the rule |
+| `password` | A password checked against its hash | It matches no hash, and is told what a wrong password is told: hashing alone would take it for another password (scrypt gives `p` and `p` followed by U+0000 one hash). A password being chosen is held to the rule |
 
 Half a character is refused in a run too: no engine can be sent one, and
 most drivers would send U+FFFD in its place, a value nobody asked for. So

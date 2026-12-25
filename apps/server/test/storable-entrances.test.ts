@@ -219,7 +219,7 @@ describe("what a sign-in provider answers", () => {
     const second = await attributesOf("two", { region: "EMEA\0", teams: ["a", "b 😀"] });
     expect(second.attributes).toEqual({ teams: ["a", "b 😀"] });
     const third = await attributesOf("three", { name: "Ann\0a \ud83dLee" });
-    expect(third.name).toBe("Anna Lee");
+    expect(third.name).toBe("Ann a Lee");
     expect(failuresOf(world.server)).toEqual([]);
   });
 

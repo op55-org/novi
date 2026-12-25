@@ -18,7 +18,7 @@ import {
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rateLimits } from "../src/db/schema.ts";
-import { contracts, holding, type Place, textPlaces } from "./support/contract-text.ts";
+import { choicesOf, contracts, holding, type Place, textPlaces } from "./support/contract-text.ts";
 import { documentOf } from "./support/dashboards.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres } from "./support/postgres.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
@@ -142,8 +142,12 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
     async function send(row: Row, text: string) {
       const contract = CONTRACTS.get(row.route);
       if (!contract) throw new Error(`No route ${row.route}.`);
+      // Params are read first: those not under test must be ones the route takes.
       const params = Object.fromEntries(
-        [...contract.path.matchAll(/:(\w+)/g)].map(([, name]) => [name as string, newId()]),
+        [...contract.path.matchAll(/:(\w+)/g)].map(([, name]) => [
+          name as string,
+          choicesOf(contract.params, name as string)[0] ?? newId(),
+        ]),
       );
       const holds = holding(row.place, text) as Record<string, string>;
       const input = {

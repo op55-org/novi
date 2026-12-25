@@ -222,6 +222,21 @@ describe("password hashing", () => {
     expect((await hasher.verify("café", hash)).ok).toBe(true);
   });
 
+  it("matches no password with text none can hold, though scrypt gives it one's hash", async () => {
+    const hasher = createPasswordHasher({ cost: cheap });
+    const plain = await hasher.hash("correct horse");
+    // HMAC ends a short key with zero bytes, and half a character is hashed as U+FFFD.
+    const replaced = await hasher.hash("correct horse\ufffd");
+    for (const [password, hash] of [
+      ["correct horse\0", plain],
+      ["correct horse\0\0\0", plain],
+      ["correct horse\ud83d", replaced],
+    ] as const) {
+      expect(await hasher.verify(password, hash)).toEqual({ ok: false, needsRehash: false });
+    }
+    expect((await hasher.verify("correct horse\ufffd", replaced)).ok).toBe(true);
+  });
+
   it("refuses damaged hashes", async () => {
     const hasher = createPasswordHasher({ cost: cheap });
     expect((await hasher.verify("x", "plain-text")).ok).toBe(false);
