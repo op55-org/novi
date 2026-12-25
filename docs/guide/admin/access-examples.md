@@ -18,7 +18,8 @@ out step 3.
    Beside it, choose **limit rows**: Country, **is the person's**, `country`.
 5. **Save changes.** What you set on data is dropped if you go on without it.
 6. Under **Collections**, let Sales see the collection the dashboard is in,
-   and **Save changes** again.
+   and **Save changes** again. In Our analytics, which Everyone can edit at
+   first, they can also change it, until you give Everyone less.
 7. In **One person**, choose a manager. Customers should say **Limited**, by
    Sales, and the other tables **cannot see anything**.
 8. Sign in as a manager, or sit with one, and open the dashboard.
@@ -32,13 +33,16 @@ it reads:
 | A card | Shows a manager |
 | --- | --- |
 | Customers by country | Their country. |
-| Orders by the customer's country, while Sales has no access to Orders | That they do not have access to the data. |
-| The same, once Sales **can see saved questions** on Orders | Their country, and every other country's orders added up under no country. |
-| Any question written in SQL | That it needs access to the whole data source. |
+| Orders by the customer's country, while Sales has no access to Orders | That they do not have access. |
+| The same, once Sales **can see saved questions** on Orders | Their country, and every other country's orders added up under **(empty)**. |
+| The same, made with a join that keeps [only rows that match in both](../questions/more-data.md#join) | Their country alone. |
+| Any question written in SQL | That they do not have access: the limit on Customers [takes it away](permissions.md#sql). |
 
 The third is the one to watch. The limit is on Customers, and the sample's
-Orders have no country to limit. Where totals must be a manager's own, give
-Novi a view of the orders with the country in it, and limit that.
+Orders have no country to limit: a manager may see every order, and only the
+customer's columns are held back. The join hides the others on that card, not
+in the next question on Orders. Where a manager must see only their own
+orders, give Novi a view of the orders with the country in it, and limit that.
 
 **Do not use a public link for this.** It shows every visitor what you, an
 administrator, see: all countries. Send the link from **Copy link**, which
@@ -76,7 +80,10 @@ Salaries are in the schema `payroll`, among tables everyone uses.
    The tables of `payroll` should say **cannot see anything**.
 
 After this, only administrators and a group that may see all of the source
-can write SQL here, since SQL reaches every table.
+can write SQL here, or see answers of saved SQL, since SQL reaches every
+table. It has to be **cannot see anything**: with **can see saved
+questions** on `payroll`, a group still reads saved SQL that takes salaries
+from it. [Where each is lost](permissions.md#sql).
 
 ## Hiding a column
 

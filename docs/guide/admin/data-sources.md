@@ -41,7 +41,7 @@ Under **Advanced options**:
 
 | Setting | Means |
 | --- | --- |
-| **Database time zone** | The zone of times stored without one, and the zone this source's reports are counted in. UTC until you choose: a wrong one moves every chart by some hours. |
+| **Database time zone** | Two things. Times stored without a zone are read as this zone's, and as UTC until you choose. Reports on this source are counted in it, and in [the site's zone](settings.md#which-zone-a-question-is-counted-in) until you choose. A wrong one moves every chart by some hours. |
 | **Sync tables and fields** | How often Novi reads the list of tables and columns. |
 | **Sample tables after each sync** | Whether Novi also reads some rows, to learn what fields hold. |
 

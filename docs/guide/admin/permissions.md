@@ -38,9 +38,13 @@ A group can see some rows of a table and not the rest.
    of an [attribute](people.md#attributes), or a fixed value, as a filter.
 
 "Country is the person's country" shows each person the rows of their own
-country. With **is not the person's**, they see the rows of every other one.
-Someone without the attribute sees no rows. Someone with several values is
-matched on all of them.
+country. An attribute can hold several values, or be missing:
+
+| The person's `country` is | **is the person's** shows | **is not the person's** shows |
+| --- | --- | --- |
+| Germany | Germany's rows | Every row but Germany's |
+| Germany and France | Rows of any of them | Rows of none of them |
+| Not set | No rows | No rows |
 
 The limit holds wherever the person asks as themselves: charts, totals, a
 filter's list of values, downloads, email, and their agents. Know its edges:
@@ -51,24 +55,34 @@ filter's list of values, downloads, email, and their agents. Know its edges:
   still sees every order, if they may see Orders. Limit each table that
   needs it.
 - **It takes away SQL.** The group can neither write SQL on the data source
-  nor see answers of questions written in SQL, which could read past it.
+  nor see answers of saved SQL, which could read past it.
 - **It does not reach a public link.** That shows every visitor what the
   administrator who published it sees.
 
 ## SQL
 
-SQL cannot be held to some tables or some rows. So one group has to give the
-whole data source, with nothing less anywhere in it:
+SQL can read any table of its data source, whatever you chose for that
+table. So Novi goes by the least a group has anywhere in the source. Writing
+SQL and seeing the answers of saved SQL are lost at different points:
 
-| To | One of a person's groups needs, on the whole source |
-| --- | --- |
-| Write SQL | **can build questions and write SQL** |
-| See answers of saved questions written in SQL | **can see saved questions**, or more |
+| The group's access | Writes SQL | Sees answers of saved SQL |
+| --- | --- | --- |
+| **can build questions and write SQL**, with nothing less inside | Yes | Yes |
+| The same, but one table or schema **can build questions** | Yes | Yes |
+| The same, but one table or schema **can see saved questions** | No | Yes, of that table too |
+| The same, but one table or schema **cannot see anything** | No | No |
+| The same, but one table with limited rows | No | No |
+| **can build questions** or **can see saved questions**, with nothing less inside | No | Yes |
 
-Less access to one table, or limited rows, takes both away from that group.
-Where it stops the group writing SQL, a line under its sentence says so. The
-choice itself stays: take the exception away, and the group can write SQL
-again.
+**To keep a table from a group, choose cannot see anything for it.** With
+**can see saved questions**, the group still reads whatever saved SQL takes
+from that table, in any collection it may open.
+
+One group has to give this by itself: two that cover the source between them
+do not. "Different access to a table takes away SQL", under a sentence, is
+about writing it. Whether a person still sees saved SQL is the first line of
+[One person](#check-one-person). The choice itself stays: take the exception
+away, and the group can write SQL again.
 
 ## Files people upload
 
@@ -111,9 +125,9 @@ other. Novi asks before you leave with changes, and leaving drops them.
 
 ### Check one person
 
-**One person** shows, for a person and a data source, what they may do with
-each table, whether they see all rows, and which groups each of these comes
-from. It reads what is saved, not what you are changing. Use it after every
+**One person** shows, for a person and a data source, whether they can write
+SQL or see saved SQL, what they may do with each table, whether they see all
+rows, and which groups each of these comes from. It reads what is saved, not what you are changing. Use it after every
 change that matters.
 
 - It is about data. For collections, open the collection: its page names

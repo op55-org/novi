@@ -47,10 +47,11 @@ editor, press Escape and then Tab.
 
 ## Who sees what
 
-SQL can read any table of its data source, so both writing it and seeing the
-answer need access to the whole source, with no limit on rows
-([the rule](../admin/permissions.md#sql)). Someone who sees the answer but
-may not change it can read the query: **More**, then **View the SQL**.
+SQL can read any table of its data source. So its answer opens to whoever
+[can see saved questions](../admin/permissions.md#sql) on every table of the
+source, with no limit on rows, and writing it takes more. Someone who sees
+the answer but may not change it can read the query: **More**, then **View
+the SQL**.
 
 [Who can open it](../share/who-sees-what.md) follows its collection, as for
 any question.

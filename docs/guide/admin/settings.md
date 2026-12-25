@@ -6,17 +6,12 @@
 | Setting | Means |
 | --- | --- |
 | **Site name** | The name on the sign-in page and in the browser's tab. |
-| **Time zone** | The zone "today" and "by month" are counted in, for every data source that has no **Database time zone** of its own. |
+| **Time zone** | The zone "today" and "by month" are counted in, where [nothing closer to the question](#which-zone-a-question-is-counted-in) says another. |
 | **Weeks start on** | The first day, when questions group by week. |
 | **Runs kept (days)** | How long the record of each question's run is kept. 90 unless changed. |
 | **Audit trail kept (days)** | How far back [Activity](activity.md) goes. 730 unless changed, at least 30. |
 
 **Keep everything** keeps either for good.
-
-**A data source's own zone comes first.** Two sources with different zones
-can put the same moment on different days, and in different months. Set one
-under its [settings](data-sources.md#settings-worth-a-look) only where its
-times need it, and expect its reports to be counted in it.
 
 If someone else saved the settings while you had them open, Novi asks which
 changes to keep.
@@ -24,6 +19,24 @@ changes to keep.
 What a server is started with, such as limits on rows, memory, and time, is
 set by [environment variables](../reference/settings.md). **Values combined
 from several data sources** is one of them, shown here to be read.
+
+## Which zone a question is counted in
+
+The first of these that is set:
+
+1. The question's own. No screen sets one. A question made by an agent, or
+   through the API, can have it.
+2. The **Database time zone** of its data source.
+3. The **Time zone** here.
+
+Near midnight, the same order falls on another day in another zone, and at
+the end of a month in another month. So two sources with different zones can
+disagree about yesterday, and both be right. Set one on a source only where
+its times need it, and expect its reports to be counted in it.
+
+This is apart from how times stored without a zone are read. Those are read
+in the source's zone, or as UTC where it has none, whatever is chosen here:
+[Settings worth a look](data-sources.md#settings-worth-a-look).
 
 ## Street maps
 

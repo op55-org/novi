@@ -31,13 +31,17 @@ agent's work before you do.
 | With | The agent | Who sees it |
 | --- | --- | --- |
 | **Save drafts for me to open** | Leaves you a draft, and a link to it. The link opens it as unsaved changes. | You alone, until you save it. Not even administrators. |
-| **Publish its drafts** as well | Also saves a draft as a question or dashboard, without waiting for you. It can make a new one, or replace one it can see there. | Everyone who may see the collection, at once. |
+| **Publish its drafts** as well | Also saves a draft as a question or dashboard, without waiting for you. It can make a new one, or replace one there that you may edit, unless someone changed that since the draft was begun. | Everyone who may see the collection, at once. |
 
-A token that can publish does so in **My items** only, or, when you keep it
-to a collection under **Advanced options**, in that one only. Kept to a
-shared collection, it writes where
-[others see](../share/who-sees-what.md). To undo a change you did not want,
-go back to an [earlier version](../share/history.md).
+Where a token that can publish does so:
+
+| Under **Advanced options**, you keep it to | It publishes in |
+| --- | --- |
+| No collection | **My items**, and the collections in it. |
+| A collection | That one and every collection inside it, also those made later, where you may edit. In a shared one, [others see it](../share/who-sees-what.md), and those inside can be open to more people than the one you chose. |
+
+To undo a change you did not want, go back to an
+[earlier version](../share/history.md).
 
 **Account** lists your drafts under **Drafts from agents**, the newest first,
 until each is saved, discarded, or expired. Opening one leaves it there.
