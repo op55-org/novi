@@ -2005,9 +2005,9 @@ Settings**. A new installation keeps everything.
 | What stays | What something outside it still needs: a question another question is built on, or one that a public link to something else shows. It goes once nothing does. |
 | What is recorded | One event for each thing on **Admin → Activity**, by its name, done by Novi. The server's log has the counts: "The trash was emptied." with `deleted` and `held`. |
 
-Turning it on, or setting fewer days, asks first. Changing the setting
-ends an emptying under way within a hundred things, and the next goes by
-the new setting; what was deleted stays deleted.
+Turning it on, or setting fewer days, asks first. A change holds from the
+moment it is saved, also for an emptying under way: nothing more goes by
+the days before it. What was deleted stays deleted.
 
 ### Removing a person
 

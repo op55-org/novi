@@ -1,6 +1,6 @@
 import { type SQL, sql } from "drizzle-orm";
 import type { ContentKind } from "../access/checker.ts";
-import { deleteOutlived } from "../content/deletion.ts";
+import { deleteOutlived, outlivedBefore } from "../content/deletion.ts";
 import { rowsOf } from "../db/database.ts";
 import { readInstanceSettings } from "../services/settings.ts";
 import type { Services } from "../services.ts";
@@ -13,7 +13,8 @@ import type { SweepBounds } from "./retention.ts";
  * with everything that takes (`content/deletion.ts`).
  *
  * Each thing is deleted in a transaction of its own, which decides again
- * that it is still there and still that old. So a sweep that stops midway
+ * that it is still there and still older than the settings say then. So an
+ * administrator who changes them is heard at once, a sweep that stops midway
  * leaves whole things, deleted or not, and the next takes what is left; two
  * servers sweeping at once each find what the other deleted gone; and one
  * restored while the sweep runs stays. What something else still needs is
@@ -44,9 +45,6 @@ export async function emptyTrash(
   services: Services,
   bounds: SweepBounds = {},
 ): Promise<EmptiedTrash> {
-  const { trashKeptDays } = await readInstanceSettings(services.db);
-  if (trashKeptDays === null) return { deleted: 0, held: 0 };
-  const before = new Date(services.clock.now().getTime() - trashKeptDays * 24 * 60 * 60_000);
   const size = bounds.batch ?? TRASH_BATCH;
   let left = bounds.batches ?? TRASH_BATCHES;
   let deleted = 0;
@@ -59,14 +57,15 @@ export async function emptyTrash(
     let whole = false;
     while (left > 0 && !bounds.signal?.aborted) {
       left--;
-      // An administrator who says otherwise meanwhile is heard: the next sweep goes by the new days.
-      const now = await readInstanceSettings(services.db);
-      if (now.trashKeptDays !== trashKeptDays) break;
+      const { trashKeptDays } = await readInstanceSettings(services.db);
+      if (trashKeptDays === null) break;
+      const before = outlivedBefore(services, trashKeptDays);
       const batch: Outlived[] = await outlived(services, before, after, size);
       for (const each of batch) {
         if (bounds.signal?.aborted) break;
         try {
-          const outcome = await deleteOutlived(services, each.kind, each.id, before);
+          const outcome = await deleteOutlived(services, each.kind, each.id);
+          if (outcome === "off") return { deleted: deleted + pass.deleted, held: pass.held };
           if (outcome !== "kept") pass[outcome]++;
         } catch (error) {
           // One thing that cannot be deleted keeps nothing behind it from going; a database that

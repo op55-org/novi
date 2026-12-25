@@ -244,39 +244,50 @@ describe("the trash emptying itself", () => {
     expect(await left(db, [...holders, ...inside])).toEqual([]);
   });
 
-  it("ends when an administrator says otherwise while it runs", async () => {
-    await keepFor(world.admin, 30);
-    const ids: string[] = [];
-    for (const days of [60, 50, 40]) {
-      ids.push(await binned("question", await question(`Spared ${days}`), days));
-    }
-    const { services } = world.server;
-    // Asked once the first deletion is committed, so it is there before the next batch is read.
-    const committed = vi
-      .spyOn(services.pipeline.cache, "forgetQuestions")
-      .mockImplementationOnce(() => {
-        void db.delete(settings).where(eq(settings.key, "trash-kept-days")).execute();
-      });
-    expect(await emptyTrash(services, { batch: 1 })).toEqual({ deleted: 1, held: 0 });
-    committed.mockRestore();
-    expect(await left(db, ids)).toEqual(ids.slice(1));
-  });
+  it.each([
+    ["to keep everything", null, 1],
+    ["to keep things longer", 45, 2],
+  ] as const)(
+    "hears an administrator %s while it runs, before the next thing",
+    async (_what, trashKeptDays, deleted) => {
+      await keepFor(world.admin, 30);
+      const ids: string[] = [];
+      for (const days of [60, 50, 40]) {
+        ids.push(await binned("question", await question(`Spared ${days}`), days));
+      }
+      const { services } = world.server;
+      const value = trashKeptDays === null ? sql`'null'::jsonb` : trashKeptDays;
+      // Asked once the first deletion is committed: all three were read as one batch before it.
+      const committed = vi
+        .spyOn(services.pipeline.cache, "forgetQuestions")
+        .mockImplementationOnce(() => {
+          void db
+            .update(settings)
+            .set({ value })
+            .where(eq(settings.key, "trash-kept-days"))
+            .execute();
+        });
+      expect(await emptyTrash(services)).toEqual({ deleted, held: 0 });
+      committed.mockRestore();
+      expect(await left(db, ids)).toEqual(ids.slice(deleted));
+    },
+  );
 
   it("leaves what was restored after the sweep read it, and what was put there again since", async () => {
     // What a sweep read as old enough is decided on again, as it is then, by its own deletion.
     const { services } = world.server;
-    const before = new Date(now().getTime() - 30 * DAY);
+    await keepFor(world.admin, 30);
     const restored = await binned("question", await question("Restored meanwhile"), 50);
     const again = await binned("question", await question("Put there again"), 40);
     await restore(world.server, world.analyst, "question", restored);
     await restore(world.server, world.analyst, "question", again);
     await trash(world.server, world.analyst, "question", again);
-    expect(await deleteOutlived(services, "question", restored, before)).toBe("kept");
-    expect(await deleteOutlived(services, "question", again, before)).toBe("kept");
-    expect(await deleteOutlived(services, "question", newId(), before)).toBe("kept");
+    expect(await deleteOutlived(services, "question", restored)).toBe("kept");
+    expect(await deleteOutlived(services, "question", again)).toBe("kept");
+    expect(await deleteOutlived(services, "question", newId())).toBe("kept");
     expect(await left(db, [restored, again])).toEqual([restored, again]);
     await age(db, "question", again, now(), 31);
-    expect(await deleteOutlived(services, "question", again, before)).toBe("deleted");
+    expect(await deleteOutlived(services, "question", again)).toBe("deleted");
   });
 
   it("is queued every hour beside the prune, and runs as a job", async () => {
@@ -335,6 +346,69 @@ describe.each(CLUSTER_DATABASES)("two servers emptying the trash at once on %s",
 });
 
 describe(ON_POSTGRES, () => {
+  it.skipIf(!CLUSTER_DATABASES.includes("postgres"))(
+    "once a change of how long the trash keeps things is answered, nothing more goes by the old one",
+    { timeout: 90_000 },
+    async () => {
+      const on = await startCluster({ servers: 1, statementLimit: 1, database: "postgres" });
+      try {
+        const admin = on.client(0, "admin");
+        await keepFor(admin, 30);
+        const ids: string[] = [];
+        for (let index = 0; index < 8; index++) {
+          const { id } = await admin.ok(questionRoutes.create, {
+            body: { name: `Old ${index}`, collectionId: ROOT_COLLECTION_ID, query: on.byRegion() },
+          });
+          ids.push(id);
+        }
+        await on.db.execute(sql`
+          update questions set archived_at = now() - make_interval(days => 31)
+          where id = any(${sql.param(ids)}::uuid[])`);
+        const waiting = async () => {
+          const [row] = rowsOf(
+            await on.db.execute(sql`
+              select count(*)::int as n from pg_stat_activity
+              where datname = current_database() and wait_event_type = 'Lock'`),
+          );
+          return Number(row?.n ?? 0);
+        };
+        // The first deletion waits on its question's row, held here, with the days it goes by held.
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let taken = () => {};
+        const isTaken = new Promise<void>((resolve) => {
+          taken = resolve;
+        });
+        const holding = on.db.transaction(async (tx) => {
+          await tx.execute(
+            sql`select 1 from questions where id = any(${sql.param(ids)}::uuid[]) for update`,
+          );
+          taken();
+          await released;
+        });
+        await isTaken;
+        const server = on.servers[0];
+        if (!server) throw new Error("No server.");
+        const sweeping = emptyTrash(server.novi.services);
+        await vi.waitUntil(async () => (await waiting()) === 1, { timeout: 3_000, interval: 20 });
+        const saving = keepFor(admin, null);
+        await vi.waitUntil(async () => (await waiting()) === 2, { timeout: 3_000, interval: 20 });
+        release();
+        await holding;
+        await saving;
+        const answered = await left(on.db, ids);
+        const { deleted } = await sweeping;
+        expect(deleted).toBeGreaterThan(0);
+        expect(await left(on.db, ids)).toEqual(answered);
+        expect(answered).toHaveLength(ids.length - deleted);
+      } finally {
+        await on.stop();
+      }
+    },
+  );
+
   it.skipIf(!CLUSTER_DATABASES.includes("postgres"))(
     "a server that dies in the middle of a deletion leaves it undone, and another does it",
     { timeout: 90_000 },

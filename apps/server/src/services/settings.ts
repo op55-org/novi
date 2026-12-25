@@ -13,6 +13,7 @@ import {
   type SettingsRead,
   tileAddressIssues,
   timeZoneSchema,
+  trashKeptDaysSchema,
 } from "@novi/core";
 import { eq, inArray, sql } from "drizzle-orm";
 import type { Config } from "../config.ts";
@@ -83,6 +84,21 @@ export async function readInstanceSettings(executor: Executor): Promise<Instance
   }
   const parsed = storedSettings.safeParse(merged);
   return parsed.success ? parsed.data : DEFAULT_INSTANCE_SETTINGS;
+}
+
+/**
+ * How many days the trash keeps things now, null for as long as nobody
+ * deletes them, held until the transaction ends: a save that changes it
+ * waits, so once it is answered nothing is deleted by the days before it.
+ */
+export async function holdTrashKeptDays(tx: Executor): Promise<number | null> {
+  const [row] = await tx
+    .select({ value: settings.value })
+    .from(settings)
+    .where(eq(settings.key, KEYS.trashKeptDays))
+    .for("share");
+  const read = trashKeptDaysSchema.safeParse(row?.value);
+  return read.success ? read.data : null;
 }
 
 /**

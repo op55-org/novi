@@ -363,12 +363,13 @@ column of every table.
 keeps things (`trashKeptDays`; off on a new installation). The hourly
 `empty-trash` job (`jobs/trash.ts`) deletes what was put there longer ago,
 oldest first, 100 at a time and at most 5,000 in a sweep. Each thing is a
-transaction of its own that decides again that it is there and that old:
-a sweep stopped midway leaves whole things, two servers sweeping at once
-delete each once, and one restored meanwhile stays. The setting is read
-again before each hundred, so a change of it ends the sweep. What is held
-is passed over until nothing holds it. It is done by Novi, not by a person, and
-Activity says so.
+transaction of its own that reads the setting and holds it until it ends,
+and decides again that the thing is there and older than that: once a
+change of the setting is saved nothing goes by the days before it, a sweep
+stopped midway leaves whole things, two servers sweeping at once delete
+each once, and one restored meanwhile stays. What is held is passed over
+until nothing holds it. It is done by Novi, not by a person, and Activity
+says so.
 
 ### Removing a person
 

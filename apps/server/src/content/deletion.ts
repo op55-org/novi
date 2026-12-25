@@ -34,7 +34,12 @@ import { treeChange } from "../db/transactions.ts";
 import { takeCollectionsFromTokens, tokensLimitedTo } from "../identity/access-tokens.ts";
 import { systemSubject } from "../identity/subject.ts";
 import { type AuditActor, type AuditEntry, auditAll } from "../services/audit.ts";
-import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
+import {
+  bumpCounter,
+  CONTENT_GRANTS_REVISION,
+  holdTrashKeptDays,
+  readCounter,
+} from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { endLinks } from "../sharing/manage.ts";
 import { endSubscriptions } from "../subscriptions/schedule.ts";
@@ -705,27 +710,34 @@ export async function deleteForGood(
 }
 
 /** What became of one thing the trash was to let go of. */
-export type Emptied = "deleted" | "held" | "kept";
+export type Emptied = "deleted" | "held" | "kept" | "off";
+
+/** The time before which something in the trash has outlived it. */
+export const outlivedBefore = (services: Pick<Services, "clock">, keptDays: number): Date =>
+  new Date(services.clock.now().getTime() - keptDays * 24 * 60 * 60_000);
 
 /**
- * Deletes one thing for good because it was put in the trash before
- * `before`, as Novi itself: `held` when something that stays needs it,
- * `kept` when it is no longer there to delete (restored, put there again
- * since, or gone). What holds it is looked for first without a lock, so a
- * thing held for months costs each sweep a read.
+ * Deletes one thing for good because it has been in the trash longer than
+ * the settings say, as Novi itself. How long that is, is read in the
+ * deletion's own transaction, whatever it was when the thing was found:
+ * `off` when the trash is to keep everything now, and `kept` when the
+ * thing is not old enough or no longer there to delete (restored, put
+ * there again since, or gone). `held` when something that stays needs it,
+ * which is looked for first without a lock, so a thing held for months
+ * costs each sweep a read.
  */
 export async function deleteOutlived(
   services: Services,
   kind: ContentKind,
   id: string,
-  before: Date,
 ): Promise<Emptied> {
-  const now = services.clock.now();
-  if (isHeld(await planDeletion(services.db, kind, id, now))) return "held";
+  if (isHeld(await planDeletion(services.db, kind, id, services.clock.now()))) return "held";
   const system = systemSubject("empty the trash");
   let gone: string[] = [];
   const outcome = await treeChange(services.db, "exclusive", async (tx): Promise<Emptied> => {
     gone = [];
+    const keptDays = await holdTrashKeptDays(tx);
+    if (keptDays === null) return "off";
     const decide = accessFor({ db: tx }, system);
     const table =
       kind === "collection" ? collections : kind === "dashboard" ? dashboards : questions;
@@ -733,10 +745,10 @@ export async function deleteOutlived(
       .select({ archivedAt: table.archivedAt })
       .from(table)
       .where(inIds(table.id, [id]));
-    if (!there?.archivedAt || there.archivedAt >= before) return "kept";
+    if (!there?.archivedAt || there.archivedAt >= outlivedBefore(services, keptDays)) return "kept";
     const { thing, facts } = await readTrashed(tx, decide, kind, id);
     requireAction(facts, "delete");
-    const plan = await planDeletion(tx, kind, id, now, true);
+    const plan = await planDeletion(tx, kind, id, services.clock.now(), true);
     if (isHeld(plan)) return "held";
     await carryOut(services, tx, { subject: system, request: null }, plan, { within: thing });
     gone = plan.questions;
