@@ -16,7 +16,6 @@ export interface FixtureColumn {
   precision?: number;
   scale?: number;
   fraction?: number;
-  collation?: string;
   nullable?: boolean;
   comment?: string;
 }
@@ -51,7 +50,7 @@ const whole = (name: string, precision = 38): StandInColumn => ({
 const cell = (value: string | number | undefined): Cell =>
   value === undefined ? null : String(value);
 
-/** As Snowflake orders text without a collation: by its UTF-8 bytes. */
+/** As Snowflake orders text that has no collation: by its UTF-8 bytes. */
 const order = (one: string, other: string): number =>
   Buffer.compare(Buffer.from(one), Buffer.from(other));
 
@@ -141,7 +140,6 @@ export function catalogAnswer(
             precision: cell(column.precision),
             scale: cell(column.scale),
             fraction: cell(column.fraction),
-            collation: cell(column.collation),
           })),
         ),
     );

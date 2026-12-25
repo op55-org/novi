@@ -84,7 +84,6 @@ function readDescription(value: unknown): Description {
       length: countOf(column.length),
       precision: countOf(column.precision),
       scale: countOf(column.scale),
-      collation: textOf(column.collation),
     };
   });
   const partitions = Array.isArray(value.partitionInfo)

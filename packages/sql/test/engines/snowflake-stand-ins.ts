@@ -18,11 +18,12 @@
  * | `REGEXP_LIKE`, `REGEXP_SUBSTR` | `regexp_like` (the whole text), `regexp_substr` (missing where nothing matches) |
  * | `SUBSTR(text, first, count)`, as `novi_substr` | `substr` (DuckDB's takes no whole number of 38 digits) |
  * | `x % n` of a bound whole number, as `novi_remainder` | `mod` (DuckDB's of a decimal of 38 digits is a double) |
- * | `COLLATE(text, '')`, as `novi_uncollated` | `collate` (DuckDB reserves the word; its text has no collation unless given one) |
+ * | `COLLATE(text, '')`, as `novi_uncollated` | `collate` (DuckDB reserves the word), with no collation: compared by its bytes |
  *
  * `DATEDIFF`, `DATE_PART`, `DATE_TRUNC`, `APPROX_COUNT_DISTINCT`,
  * `PERCENTILE_CONT`, and `TRANSLATE` are DuckDB's own, which do the same for
- * what the dialect gives them.
+ * what the dialect gives them. A column made with a collation that ignores
+ * case (`COLLATE 'en-ci'`) has DuckDB's own that does.
  *
  * What DuckDB does differently and the stand-ins cannot show: `/` of two
  * `NUMBER`s is a double here and a rounded decimal there; `*` of two
@@ -61,7 +62,7 @@ export const STAND_INS = [
   "CREATE MACRO try_to_number(value) AS TRY_CAST(value AS BIGINT)",
   "CREATE MACRO regexp_like(value, pattern) AS regexp_full_match(value, pattern)",
   "CREATE MACRO regexp_substr(value, pattern) AS (CASE WHEN regexp_matches(value, pattern) THEN regexp_extract(value, pattern) END)",
-  "CREATE MACRO novi_uncollated(value, spec) AS value",
+  `CREATE MACRO novi_uncollated(value, spec) AS (value COLLATE "binary")`,
   `CREATE MACRO novi_substr(value, first) AS substr(value, CAST(first AS BIGINT)),
      (value, first, count) AS substr(value, CAST(first AS BIGINT), CAST(count AS BIGINT))`,
   // The nearest whole number's remainder and what is left over, with the sign of the value.
@@ -125,6 +126,7 @@ export function typeOnDuckdb(type: string): string {
     .replace(/\bTIMESTAMP_TZ(?:\(\d\))?/g, "TIMESTAMPTZ")
     .replace(/\bTIMESTAMP_NTZ(?:\(\d\))?/g, "TIMESTAMP")
     .replace(/\bFLOAT\b/g, "DOUBLE")
+    .replace(/ COLLATE '(?:\w+-)?ci'/g, " COLLATE NOCASE")
     .replace(/ COLLATE '[^']*'/g, "");
 }
 

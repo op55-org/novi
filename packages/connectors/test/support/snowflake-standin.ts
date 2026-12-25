@@ -41,7 +41,6 @@ export interface StandInColumn {
   precision?: number | null;
   scale?: number | null;
   nullable?: boolean;
-  collation?: string | null;
 }
 
 /** What a statement answers. */
@@ -510,7 +509,6 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
           precision: null,
           scale: null,
           nullable: true,
-          collation: null,
           ...column,
         })),
       },

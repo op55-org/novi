@@ -174,7 +174,6 @@ describe("Snowflake's types", () => {
     length: null,
     precision: null,
     scale: null,
-    collation: null,
     ...about,
   });
 
@@ -185,12 +184,6 @@ describe("Snowflake's types", () => {
       [column("real"), "FLOAT", "float", null],
       [column("decfloat"), "DECFLOAT(38)", "decimal", null],
       [column("text", { length: 16 }), "VARCHAR(16)", "string", null],
-      [
-        column("text", { length: 16, collation: "en-ci" }),
-        "VARCHAR(16) COLLATE 'en-ci'",
-        "string",
-        null,
-      ],
       [column("boolean"), "BOOLEAN", "boolean", null],
       [column("date"), "DATE", "date", "date"],
       [column("time", { scale: 9 }), "TIME(9)", "time", null],
@@ -1250,7 +1243,7 @@ describe("listing Snowflake's tables", () => {
         clustering: "LINEAR(REGION, TO_DATE(AT))",
         columns: [
           { name: "ID", type: "NUMBER", precision: 38, scale: 0, nullable: false },
-          { name: "REGION", type: "TEXT", characters: 16, collation: "en-ci", comment: "Where" },
+          { name: "REGION", type: "TEXT", characters: 16, comment: "Where" },
           { name: "TOTAL", type: "NUMBER", precision: 12, scale: 2 },
           { name: "AT", type: "TIMESTAMP_TZ", fraction: 9 },
           { name: "DOC", type: "VARIANT" },
@@ -1328,7 +1321,7 @@ describe("listing Snowflake's tables", () => {
       orders?.columns.map(({ name, databaseType, baseType }) => [name, databaseType, baseType]),
     ).toEqual([
       ["ID", "NUMBER(38,0)", "integer"],
-      ["REGION", "VARCHAR(16) COLLATE 'en-ci'", "string"],
+      ["REGION", "VARCHAR(16)", "string"],
       ["TOTAL", "NUMBER(12,2)", "decimal"],
       ["AT", "TIMESTAMP_TZ(9)", "datetime"],
       ["DOC", "VARIANT", "json"],

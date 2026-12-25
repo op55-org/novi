@@ -1394,7 +1394,7 @@ hash join instead of a lookup by an ordinary index.
 | MariaDB | Whole numbers and decimals. Text and varchar in the same unpadded binary collation compare directly. Other text compares as binary after conversion to utf8mb4. DATETIME and TIMESTAMP stay separate, including precision. |
 | MySQL | Whole numbers of like sign, identical decimals, VARBINARY, matching BIT(1) or TINYINT(1). Text and varchar require known utf8mb4 on both ends. No temporal keys. |
 | Redshift | Whole numbers, booleans, dates, identical decimals with specified precision and scale, and timestamps of the same zone kind. No text or floating keys. |
-| Snowflake | Whole numbers, identical decimals, text without a collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys, and no text column with a collation. |
+| Snowflake | Whole numbers, identical decimals, text by its bytes whatever its collation, UUID by value, booleans, dates, and timestamps of the same zone kind. No floating keys. |
 
 For both MariaDB and MySQL a common UTF-8 character set and collation
 let ordinary equality serve the index alongside the byte comparison.
@@ -1629,7 +1629,7 @@ answers:
 | How does it round a double? | "A floating point number might not round as expected" | As its 15 significant digits, a small one's too (`shown-doubles.ts`) |
 | Do session parameters change functions? | `WEEK_START` changes `DATE_TRUNC('week')` and `DAYOFWEEK`; `TIMESTAMP_TYPE_MAPPING` changes what `TIMESTAMP` is | ISO days; full type names |
 | Which `CONVERT_TIMEZONE`? | Two arguments give a `TIMESTAMP_TZ`; three convert readings, undocumented at a clock change | Three arguments, from UTC only |
-| Does a collation change answers? | A column may have one, and many text functions then refuse it | Read through `COLLATE(column, '')`; the driver names it in the type |
+| Does a collation change answers? | A column may have one that sets aside case, accents, or blanks; many text functions then refuse it; and the catalog does not say which have one (`COLLATION_NAME` is "not applicable") | Every text column is read through `COLLATE(column, '')` (`storedRead`), so no row policy lets through a value it does not name |
 | Are keys enforced? | In hybrid tables only | `primaryKey` there, `declaredPrimaryKey` elsewhere |
 | Does listing tables cost anything? | `INFORMATION_SCHEMA` needs a running warehouse and refuses unselective queries; `SHOW` needs none, and stops at 10,000 rows without a word | Views by schema and page; `SHOW` for keys, left out where it may have stopped; the cost documented |
 | What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |

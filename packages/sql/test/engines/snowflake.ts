@@ -70,7 +70,10 @@ function account(address: string): Session {
   };
 }
 
-/** The types each table was made with, which the driver reports as the catalog names them. */
+/** A type as the catalog reports it: `INFORMATION_SCHEMA` does not say which columns have a collation. */
+const reported = (type: string): string => type.replace(/ COLLATE '.*$/, "");
+
+/** The types of each table's columns, as the driver reports them. */
 const declared = new Map<string, [string, string][]>();
 
 /**
@@ -95,13 +98,16 @@ async function open(): Promise<Engine> {
     inProcess: address === "",
     async create(table, columns, rows) {
       const name = qualified(OWN_SCHEMA, table);
-      declared.set(table, [...columns]);
+      declared.set(
+        table,
+        columns.map(([column, type]) => [column, reported(type)]),
+      );
       await session.query(
         `CREATE TABLE ${name} (${columns.map(([c, t]) => `${quote(c)} ${session.type(t)}`).join(", ")})`,
         [],
       );
       const values = columns
-        .map(([, type]) => `CAST(? AS ${session.type(type.split(" COLLATE ")[0] as string)})`)
+        .map(([, type]) => `CAST(? AS ${session.type(reported(type))})`)
         .join(", ");
       for (const row of rows) {
         // A SELECT, since VALUES takes no function of a bound value.
@@ -145,13 +151,7 @@ export const SNOWFLAKE: EngineDescriptor = {
       ["integer", "integer", "NUMBER(10,0)", "NUMBER(38, 0)"],
       ["decimal", null, "DECFLOAT(38)"],
       ["string", "text", "VARCHAR(16777216)", "VARCHAR(20)"],
-      [
-        "string",
-        null,
-        "VARCHAR COLLATE 'en-ci'",
-        "VARCHAR(20) COLLATE 'de'",
-        "INTERVAL DAY TO SECOND",
-      ],
+      ["string", null, "INTERVAL DAY TO SECOND"],
       ["datetime", "TIMESTAMP_NTZ(9)", "TIMESTAMP_NTZ(3)", "TIMESTAMP_NTZ"],
       ["datetime", "TIMESTAMP_LTZ(9)", "TIMESTAMP_TZ(9)", "TIMESTAMP_LTZ(3)"],
       ["json", null, "VARIANT", "OBJECT", "ARRAY"],
@@ -159,7 +159,8 @@ export const SNOWFLAKE: EngineDescriptor = {
       ["time", null, "TIME(9)"],
     ],
     numbers: "whole",
-    text: (a, b) => `${a} = ${b}`,
+    text: (a, b) => `COLLATE(${a}, '') = COLLATE(${b}, '')`,
+    folded: "VARCHAR COLLATE 'en-ci'",
   },
   types: {
     integer: "NUMBER(38,0)",

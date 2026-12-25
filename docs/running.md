@@ -1061,8 +1061,10 @@ wall-clock times, read in the data source's zone; where they hold UTC, as
 in many warehouses, set the data source's zone to UTC.
 
 **Text.** Text compares and sorts by its bytes, with case, on every
-column. A column with a collation is read without it, so a filter on one
-cannot skip any of the table.
+column: `Acme` and `ACME` are two values to a filter and to a row policy,
+also in a column whose collation takes them for one. Snowflake's catalog
+does not say which columns have a collation, so each is read without. In
+a column that has one, a filter skips less of the table, or none of it.
 
 **Values.** A `VARIANT`, `OBJECT`, `ARRAY`, `GEOGRAPHY`, or `GEOMETRY` is
 shown as its JSON. A missing value inside an array is written

@@ -1,4 +1,4 @@
-import { formatLocal, NoviError } from "@novi/core";
+import { type BaseType, formatLocal, NoviError } from "@novi/core";
 import {
   binWriter,
   powerWriter,
@@ -14,6 +14,7 @@ import type {
   Compiled,
   Dialect,
   FunctionWriter,
+  StoredRead,
   StoredText,
 } from "../dialect.ts";
 import { join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
@@ -312,27 +313,51 @@ const functions: Record<string, FunctionWriter> = {
   }),
 };
 
-/** A text column with a collation of its own, as the driver names its type: `VARCHAR(20) COLLATE 'en-ci'`. */
-const COLLATED = /^VARCHAR\b.* COLLATE /i;
+/** The types that hold text, as the driver names them. */
+const TEXT = /^VARCHAR\b/i;
 /** Types offered as text that are not text: a UUID, an interval, an address. */
 const NOT_TEXT = /^(?:UUID|INTERVAL|IPADDRESS)\b/i;
 
 /**
- * A column read as the text the rules mean. One with a collation compares,
- * sorts, and matches by it, and many text functions refuse it, so it is
- * read without (`COLLATE(…, '')`); a type that is not text is cast.
+ * Text without the collation its column may have. An empty collation is
+ * none, and text without one is compared by its UTF-8 bytes
+ * (docs.snowflake.com/en/sql-reference/collation, "Collation precedence in
+ * multi-string operations"), as long as nothing it is compared with has one.
  */
+const uncollated = (text: Sql): Sql => sql`COLLATE(${text}, '')`;
+
+/**
+ * A stored column read as text. A column made with a collation compares,
+ * groups, sorts, and matches by it, which may set aside case, accents,
+ * punctuation, or blanks, and `INFORMATION_SCHEMA` does not say which have
+ * one ("Not applicable for Snowflake", its COLUMNS view). So every column is
+ * read without: a row policy for one value lets no other through, wherever
+ * the column is read.
+ */
+const readText = (column: Sql, databaseType = ""): Sql =>
+  uncollated(TEXT.test(databaseType) ? column : sql`CAST(${column} AS VARCHAR)`);
+
+/** A column whose type is offered as text and is not, cast to it. */
 function storedText(column: Sql, databaseType: string): StoredText | undefined {
-  if (COLLATED.test(databaseType)) return { sql: sql`COLLATE(${column}, '')`, column };
-  if (NOT_TEXT.test(databaseType)) {
-    const uuid = /^UUID\b/i.test(databaseType);
-    return {
-      sql: sql`CAST(${column} AS VARCHAR)`,
-      column,
-      key: uuid ? "UUID" : undefined,
-    };
-  }
-  return undefined;
+  if (!NOT_TEXT.test(databaseType)) return undefined;
+  const uuid = /^UUID\b/i.test(databaseType);
+  return { sql: sql`CAST(${column} AS VARCHAR)`, column, key: uuid ? "UUID" : undefined };
+}
+
+/** A stored column as it is read, where not as it is (`Dialect.storedRead`). */
+function storedRead(
+  column: Sql,
+  stored: { baseType: BaseType; databaseType: string | undefined },
+): StoredRead | undefined {
+  if (stored.baseType === "string") return { sql: readText(column, stored.databaseType), column };
+  if (stored.baseType !== "float") return undefined;
+  return finiteRead(column, NEGATIVE_INFINITY, INFINITY, (constant) => {
+    // Read from its digits, as the column's own values are, never from a NUMBER.
+    const value = constant.literal?.value;
+    return typeof value === "number"
+      ? sql`TO_DOUBLE(${param(String(value), "text")})`
+      : constant.sql;
+  });
 }
 
 const PARTS: Record<Exclude<ClockPart, "dow">, string> = {
@@ -394,9 +419,8 @@ export const snowflake: Dialect = {
   // Its planner may merge a subquery into the query around it, and documents no way to stop it.
   mergesSubqueries: true,
   joinStrategies: new Set(["left", "inner", "right", "full"]),
-  // Text is ordered and compared by its UTF-8 bytes; a column with a
-  // collation is read without it (`storedText`), and case is mapped by the
-  // shared tables.
+  // Text is ordered and compared by its UTF-8 bytes, every column being read
+  // without a collation (`readText`), and case is mapped by the shared tables.
   departures: new Set(),
   functions,
   quoteIdentifier: quoteWith('"'),
@@ -456,19 +480,21 @@ export const snowflake: Dialect = {
         case "date":
           return { sql: column, time: "date" };
         case "iso-text": {
-          const local = matches(column, ISO_LOCAL);
-          const zoned = matches(column, ISO_ZONED);
+          // Regular expressions refuse a column with a collation.
+          const text = uncollated(column);
+          const local = matches(text, ISO_LOCAL);
+          const zoned = matches(text, ISO_ZONED);
           if (context.type === "date") {
             return {
-              sql: sql`(CASE WHEN ${local} OR ${zoned} THEN TRY_TO_DATE(LEFT(${column}, 10), ${DAY}) END)`,
+              sql: sql`(CASE WHEN ${local} OR ${zoned} THEN TRY_TO_DATE(LEFT(${text}, 10), ${DAY}) END)`,
               time: "date",
             };
           }
-          const written = sql`REGEXP_REPLACE(${column}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '')`;
+          const written = sql`REGEXP_REPLACE(${text}, '(Z|z|[+-][0-9]{2}(:?[0-9]{2})?)$', '')`;
           const instant = fromUtcReading(
-            sql`DATEADD('minute', - ${isoOffsetMinutes(column)}, ${isoReading(written)})`,
+            sql`DATEADD('minute', - ${isoOffsetMinutes(text)}, ${isoReading(written)})`,
           );
-          const reading = fromLocal(isoReading(column), context.sourceZone);
+          const reading = fromLocal(isoReading(text), context.sourceZone);
           return {
             sql: sql`(CASE WHEN ${zoned} THEN ${instant} WHEN ${local} THEN ${reading} END)`,
             time: "instant",
@@ -522,16 +548,7 @@ export const snowflake: Dialect = {
   textMatch: (text, needle, where, caseSensitive) =>
     likeMatch(snowflake, fold, text, needle, where, caseSensitive),
   storedText,
-  storedRead: (column, stored) =>
-    stored.baseType === "float"
-      ? finiteRead(column, NEGATIVE_INFINITY, INFINITY, (constant) => {
-          // Read from its digits, as the column's own values are, never from a NUMBER.
-          const value = constant.literal?.value;
-          return typeof value === "number"
-            ? sql`TO_DOUBLE(${param(String(value), "text")})`
-            : constant.sql;
-        })
-      : undefined,
+  storedRead,
   // Not a number is above every number, infinity included.
   finite: (value) =>
     sql`(CASE WHEN ${value} > ${NEGATIVE_INFINITY} AND ${value} < ${INFINITY} THEN ${value} END)`,
@@ -562,10 +579,10 @@ export const snowflake: Dialect = {
     { baseType: "datetime", pattern: "TIMESTAMP_NTZ(?:\\(\\d\\))?", group: "local" },
     { baseType: "datetime", pattern: "TIMESTAMP_(?:LTZ|TZ)(?:\\(\\d\\))?", group: "instant" },
   ],
-  // The types above are text without a collation, equal only when it is the same text.
-  keyText: (left, right) => sql`${left} = ${right}`,
+  // Of the types above only VARCHAR is text, and either column may have a collation.
+  keyText: (left, right) => sql`${uncollated(left)} = ${uncollated(right)}`,
   textOrderTotal: true,
-  textBytes: { order: (text) => sql`COLLATE(${text}, '')` },
+  textBytes: { order: uncollated },
   mapError(error) {
     if (error instanceof NoviError) return error;
     const { code, state, message } = failureOf(error);

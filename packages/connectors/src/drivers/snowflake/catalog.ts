@@ -44,8 +44,7 @@ LIMIT ${PAGE_SIZE}`;
 
 const COLUMNS = `SELECT TABLE_NAME AS "table", COLUMN_NAME AS "name", DATA_TYPE AS "type",
   IS_NULLABLE AS "nullable", COMMENT AS "comment", CHARACTER_MAXIMUM_LENGTH AS "characters",
-  NUMERIC_PRECISION AS "precision", NUMERIC_SCALE AS "scale", DATETIME_PRECISION AS "fraction",
-  COLLATION_NAME AS "collation"
+  NUMERIC_PRECISION AS "precision", NUMERIC_SCALE AS "scale", DATETIME_PRECISION AS "fraction"
 FROM INFORMATION_SCHEMA.COLUMNS
 WHERE TABLE_SCHEMA = CAST(? AS VARCHAR)
   AND TABLE_NAME >= CAST(? AS VARCHAR) AND TABLE_NAME <= CAST(? AS VARCHAR)
@@ -156,7 +155,6 @@ function columnOf(
     precision: row.precision ?? null,
     scale: row.scale ?? null,
     fraction: row.fraction ?? null,
-    collation: row.collation ?? null,
   });
   return {
     name: row.name ?? "",

@@ -16,7 +16,6 @@ export interface ApiColumn {
   length: number | null;
   precision: number | null;
   scale: number | null;
-  collation: string | null;
 }
 
 /** A column as the catalog describes it (`INFORMATION_SCHEMA.COLUMNS`). */
@@ -26,7 +25,6 @@ export interface CatalogType {
   precision: string | null;
   scale: string | null;
   fraction: string | null;
-  collation: string | null;
 }
 
 /** Types whose name says all there is to say. */
@@ -40,15 +38,14 @@ const PLAIN: Readonly<Record<string, string>> = {
 /** Types whose name carries the digits kept of a second. */
 const CLOCKS = new Set(["TIME", "TIMESTAMP_NTZ", "TIMESTAMP_LTZ", "TIMESTAMP_TZ"]);
 
-const collated = (collation: string | null): string =>
-  collation === null || collation === "" ? "" : ` COLLATE '${collation}'`;
 const sized = (name: string, size: number | string | null): string =>
   size === null || Number(size) <= 0 ? name : `${name}(${size})`;
 
 /**
  * The type as SQL writes it, which people read and the dialect tells a
- * column's storage by: `NUMBER(12, 2)`, `VARCHAR(16) COLLATE 'en-ci'`,
- * `TIMESTAMP_NTZ(9)`.
+ * column's storage by: `NUMBER(12,2)`, `VARCHAR(16)`, `TIMESTAMP_NTZ(9)`. It
+ * says nothing of a collation, which neither the catalog nor the API
+ * documents a place for; the dialect reads every text column without one.
  */
 function typeName(
   type: string,
@@ -57,7 +54,6 @@ function typeName(
     precision: number | string | null;
     scale: number | string | null;
     fraction: number | string | null;
-    collation: string | null;
   },
 ): string {
   const name = type.toUpperCase();
@@ -66,9 +62,7 @@ function typeName(
     if (about.precision === null) return "NUMBER";
     return `NUMBER(${about.precision},${about.scale ?? 0})`;
   }
-  if (name === "TEXT" || name === "VARCHAR") {
-    return `${sized("VARCHAR", about.characters)}${collated(about.collation)}`;
-  }
+  if (name === "TEXT" || name === "VARCHAR") return sized("VARCHAR", about.characters);
   if (name === "BINARY") return sized("BINARY", about.characters);
   if (name === "DECFLOAT") return "DECFLOAT(38)";
   if (CLOCKS.has(name)) return `${name}(${about.fraction ?? 9})`;
@@ -82,7 +76,6 @@ export const resultTypeName = (column: ApiColumn): string =>
     precision: column.precision,
     scale: column.scale,
     fraction: column.scale,
-    collation: column.collation,
   });
 
 /** The type of a table's column. */

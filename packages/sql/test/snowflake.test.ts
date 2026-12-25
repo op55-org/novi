@@ -1,11 +1,11 @@
 import type { ColumnInfo, Expr, Stage } from "@novi/core";
-import { call, col, isNoviError, lit, metadataFrom } from "@novi/core";
+import { call, col, isNoviError, lit, metadataFrom, nativeQuerySchema } from "@novi/core";
 import { lex, resolve, sqlName } from "@novi/query";
 import { describe, expect, it } from "vitest";
-import { compile, snowflake, tryCompile } from "../src/index.ts";
+import { compile, renderNative, snowflake, tryCompile } from "../src/index.ts";
 import { SNOWFLAKE } from "./engines/snowflake.ts";
 import { forEachEngine } from "./engines.ts";
-import { DATASOURCE, relations, schemaOf, tableQuery } from "./fixtures.ts";
+import { DATASOURCE, metadataFor, relations, schemaOf, tableQuery } from "./fixtures.ts";
 import { expectBinding } from "./harness.ts";
 
 /**
@@ -220,24 +220,90 @@ describe("Snowflake statements", () => {
     expect(request.text).toContain(`TO_CHAR(t0."day", 'YYYY-MM-DD')`);
   });
 
-  it("read a column with a collation without it, wherever it is used", () => {
-    const tables = altered("products", {
-      title: { databaseType: "VARCHAR(200) COLLATE 'en-ci'" },
-      category: { databaseType: "VARCHAR(200)" },
+  it("compare text by its bytes everywhere, since the catalog says no column's collation", () => {
+    const team = 't0."title"';
+    const read = `COLLATE(${team}, '')`;
+    const value = "CAST(? AS VARCHAR)";
+    const title = col("title");
+    const conditions: [Expr, string][] = [
+      [call("=", [title, lit("Acme")]), `(${read} = ${value})`],
+      [call("!=", [title, lit("Acme")]), `(NOT COALESCE((${read} = ${value}), FALSE))`],
+      [call("in", [title, lit("a"), lit("b")]), `(${read} IN (${value}, ${value}))`],
+      [call("<", [title, lit("b")]), `(${read} < ${value})`],
+      [call("=", [title, col("category")]), `(${read} = COLLATE(t0."category", ''))`],
+    ];
+    for (const [filter, written] of conditions) {
+      const condition = whereOf("products", filter).where.slice("WHERE ".length);
+      expect(condition).toBe(written);
+    }
+    const everywhere = compiled("products", {
+      filters: [
+        call("contains", [title, lit("W")], { caseSensitive: true }),
+        call("starts-with", [title, lit("w")], { caseSensitive: false }),
+        call("not-null", [title]),
+      ],
+      breakouts: [
+        { name: "title", expr: title },
+        { name: "lower", expr: call("lower", [title]) },
+      ],
+      aggregations: [
+        { name: "first", expr: call("min", [title]) },
+        { name: "distinct", expr: call("count-distinct", [title]) },
+      ],
+      orderBy: [{ by: { type: "output", name: "title" }, direction: "asc" }],
+    } as Stage).text;
+    // Compared, grouped, sorted, or matched, it is never read bare.
+    expect(everywhere).toContain(read);
+    expect(everywhere.replaceAll(read, "")).not.toContain(team);
+  });
+
+  it("compare a key of text, a policy's column, and a field filter's by their bytes too", () => {
+    const query = tableQuery("snowflake", "orders", {
+      fields: [col("title", { via: ["product_id"] })],
     });
-    const { where } = whereOf(
-      "products",
-      call("and", [
-        call("=", [col("title"), lit("Widget")]),
-        call("in", [col("title"), lit("a"), lit("b")]),
-        call("contains", [col("title"), lit("W")], { caseSensitive: true }),
-        call("=", [col("category"), lit("Gadgets")]),
-      ]),
-      tables,
-    );
-    expect(where.match(/COLLATE\(t0\."title", ''\)/g)).toHaveLength(4);
-    expect(where.match(/"title"/g)).toHaveLength(4);
-    expect(where).toContain('(t0."category" = CAST(? AS VARCHAR))');
+    const settings = { reportTimeZone: "UTC", weekStart: 1 } as const;
+    const guarded = compile(resolve(query, metadataFor("snowflake")), snowflake, {
+      ...settings,
+      rowPolicy: ({ table }) =>
+        table === "orders" ? call("=", [col("status"), lit("paid")]) : undefined,
+    }).request.text;
+    expect(guarded).toMatch(/WHERE \(COLLATE\(p\d+\."status", ''\) = CAST\(\? AS VARCHAR\)\)/);
+
+    const refs = altered("products", { id: { baseType: "string", databaseType: "VARCHAR(20)" } });
+    const orders = refs.find((table) => table.name === "orders");
+    const key = orders?.columns.find((column) => column.name === "product_id");
+    Object.assign(key ?? {}, { baseType: "string", databaseType: "VARCHAR(20)" });
+    const joined = compile(resolve(query, metadataFrom(refs)), snowflake, settings).request.text;
+    expect(joined).toContain(`ON COLLATE(t0."product_id", '') = COLLATE(t1."id", '')`);
+
+    const native = nativeQuerySchema.parse({
+      type: "native",
+      version: 1,
+      datasourceId: DATASOURCE,
+      text: "SELECT * FROM T WHERE {{team}}",
+      tags: [
+        {
+          name: "team",
+          kind: "field-filter",
+          type: "text",
+          field: { schema: "PUBLIC", table: "T", column: "TEAM" },
+        },
+      ],
+    });
+    const about = (databaseType: string | null): ColumnInfo => ({
+      ...(orders?.columns.find((column) => column.name === "status") as ColumnInfo),
+      name: "TEAM",
+      databaseType,
+    });
+    const filtered = (databaseType: string | null) =>
+      renderNative(native, { team: "Acme" }, snowflake, {
+        ...settings,
+        now: 0,
+        field: () => about(databaseType),
+      }).text;
+    expect(filtered("VARCHAR(80)")).toContain(`COLLATE("T"."TEAM", '') = CAST(? AS VARCHAR)`);
+    // Of a type no one named, it is made text first.
+    expect(filtered(null)).toContain(`COLLATE(CAST("T"."TEAM" AS VARCHAR), '') = `);
   });
 
   it("read a UUID as its text", () => {
@@ -448,6 +514,93 @@ describe("Snowflake errors", () => {
 
 forEachEngine(
   ({ engines, it }) => {
+    it("a policy for one name lets no other through, whatever the column's collation", async () => {
+      const [engine] = engines;
+      if (engine === undefined) return;
+      const types: [string, string][] = [
+        ["id", "NUMBER(38,0)"],
+        ["team", "VARCHAR(80) COLLATE 'en-ci'"],
+      ];
+      await engine.create("teams", types, [
+        [1, "Acme"],
+        [2, "ACME"],
+        [3, "acme"],
+      ]);
+      await engine.create("members", types, [
+        [1, "ACME"],
+        [2, "Acme"],
+      ]);
+      const reported = await SNOWFLAKE.keys.catalog?.(engine, "teams");
+      expect(reported).toContainEqual(["team", "VARCHAR(80)"]);
+      const schema = schemaOf("snowflake");
+      const plain = { semanticType: null, temporalStorage: null, visibility: "visible" } as const;
+      const columns = (link: ColumnInfo["foreignKey"]): ColumnInfo[] => [
+        {
+          ...plain,
+          name: "id",
+          displayName: "ID",
+          baseType: "integer",
+          databaseType: "NUMBER(38,0)",
+          primaryKey: true,
+          foreignKey: null,
+          display: null,
+          fingerprint: null,
+        },
+        {
+          ...plain,
+          name: "team",
+          displayName: "Team",
+          baseType: "string",
+          databaseType: "VARCHAR(80)",
+          primaryKey: false,
+          foreignKey: link,
+          display: null,
+          fingerprint: null,
+        },
+      ];
+      const metadata = metadataFrom([
+        { schema, name: "teams", displayName: "Teams", columns: columns(null) },
+        {
+          schema,
+          name: "members",
+          displayName: "Members",
+          columns: columns({ schema, table: "teams", column: "team" }),
+        },
+      ]);
+      const ask = async (table: string, stage: Stage, policy?: Expr) => {
+        const { request } = compile(
+          resolve(tableQuery("snowflake", table, stage), metadata),
+          snowflake,
+          { reportTimeZone: "UTC", weekStart: 1, rowPolicy: () => policy },
+        );
+        return (await engine.raw(request.text, request.params)).map((row) => row.map(String));
+      };
+      const ids: Stage = {
+        fields: [col("id")],
+        orderBy: [{ by: col("id"), direction: "asc" }],
+      };
+      const team = col("team");
+      expect(await ask("teams", ids, call("=", [team, lit("Acme")]))).toEqual([["1"]]);
+      expect(await ask("teams", ids, call("in", [team, lit("Acme"), lit("x")]))).toEqual([["1"]]);
+      const others = call("!=", [team, lit("Acme")]);
+      expect(await ask("teams", { ...ids, filters: [others] })).toEqual([["2"], ["3"]]);
+      // A link by the name reaches the row of the same text, and only that.
+      const linked: Stage = { ...ids, fields: [col("id"), col("id", { via: ["team"] })] };
+      expect(await ask("members", linked)).toEqual([
+        ["1", "2"],
+        ["2", "1"],
+      ]);
+      const groups = await ask("teams", {
+        breakouts: [{ name: "team", expr: team }],
+        aggregations: [{ name: "count", expr: call("count", []) }],
+      });
+      expect(groups.sort()).toEqual([
+        ["ACME", "1"],
+        ["Acme", "1"],
+        ["acme", "1"],
+      ]);
+    });
+
     it("Snowflake's exact products are exact, on the engine", async () => {
       const [engine] = engines;
       if (engine === undefined) return;
