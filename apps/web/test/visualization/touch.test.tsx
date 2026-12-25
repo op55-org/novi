@@ -25,7 +25,7 @@ async function networkTouch() {
   return () => figure.style.touchAction;
 }
 
-/** A page scrolls past a network in a card; opened large, a finger moves the network. */
+/** A page scrolls past a network, in a card and opened large. */
 describe("a finger's drag over a network", () => {
   describe("in a card", () => {
     useBoxes(640, 320);
@@ -37,9 +37,9 @@ describe("a finger's drag over a network", () => {
 
   describe("opened large", () => {
     useBoxes(960, 640);
-    it("is the network's", async () => {
+    it("is the page's", async () => {
       const touch = await networkTouch();
-      await waitFor(() => expect(touch()).toBe("none"));
+      await waitFor(() => expect(touch()).toBe(""));
     });
   });
 });
