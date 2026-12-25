@@ -112,6 +112,8 @@
   wait=300
   shot=03-sources
   click=role=option[name="A list of its own"]
+  # The select has the keyboard back a moment after its list closed; what is typed goes on from there.
+  expect-focus=role=dialog[name="Status"] >> role=combobox[name="Choices"]
   fill=role=dialog[name="Status"] >> role=textbox[name="Add a choice"]::Completed
   press=Enter
   expect-focus=role=textbox[name="Add a choice"]
@@ -138,6 +140,7 @@
   click=role=menuitem[name="Single date"]
   click=css=.dash-drawer >> role=combobox[name="Choices"]
   click=role=option[name="A list of its own"]
+  expect-focus=css=.dash-drawer >> role=combobox[name="Choices"]
   focus=css=.dash-drawer input[type="date"]
   type=04152026
   expect-value=css=.dash-drawer__body li:first-child input[type="date"]::2026-04-15

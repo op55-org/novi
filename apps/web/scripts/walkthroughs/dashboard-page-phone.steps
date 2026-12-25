@@ -26,6 +26,7 @@
   expect=role=dialog[name="Status"]
   click=role=dialog[name="Status"] >> role=combobox[name="Choices"]
   click=role=option[name="A list of its own"]
+  expect-focus=role=dialog[name="Status"] >> role=combobox[name="Choices"]
   fill=role=textbox[name="Add a choice"]::Completed
   fill=role=textbox[name="Label of choice 1"]::Arrived
   wait=300
@@ -42,6 +43,8 @@
   click=role=button[name="Open menu"]
   click=role=link[name="Home" s]
   expect=role=alertdialog[name="Leave without saving?"]
+  # Come to rest: as it opens over the menu it takes no press yet.
+  wait=300
   eval=(() => { if (!document.querySelector(".ui-toast")) throw new Error("The message that it was saved is gone already, so nothing was tried."); const buttons = [...document.querySelectorAll("[role=alertdialog] button")]; if (buttons.length < 2) throw new Error("The dialog has no buttons."); for (const button of buttons) { const box = button.getBoundingClientRect(); for (const x of [box.left + 4, (box.left + box.right) / 2, box.right - 4]) { const top = document.elementFromPoint(x, (box.top + box.bottom) / 2); if (!button.contains(top)) throw new Error(`“${button.textContent}” is covered by ${top?.className}.`); } } })()
   shot=05-leave
   click=role=alertdialog >> role=button[name="Leave"]
