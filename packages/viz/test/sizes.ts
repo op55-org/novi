@@ -150,7 +150,8 @@ function seriesNames(drawing: ChartDrawing, result: ResultSet, stored: StoredSet
     const spec = specOf(mark);
     const id = typeof spec?.id === "string" ? spec.id : undefined;
     if (spec === undefined || id === undefined || drawing.marks[id] === undefined) continue;
-    if (handed(mark) === undefined) continue;
+    const held = handed(mark);
+    if (held === undefined) continue;
     const series = seriesField(spec);
     const fields = valueFields(spec).filter(has);
     // Bars colored by their own place are named by the axis.
@@ -180,8 +181,13 @@ function seriesNames(drawing: ChartDrawing, result: ResultSet, stored: StoredSet
         }
       }
     } else if (series !== undefined && has(series)) {
+      // A mark with no value of the result's (a segment) draws the rows it was
+      // handed, which `accounting.ts` holds to the result's.
+      const own = new Set(
+        Array.from({ length: held.table.length }, (_, row) => held.table.value(series, row)),
+      );
       for (const key of keysInOrder(result, series)) {
-        if (fields.some((field) => drawn(field, key)) || fields.length === 0) {
+        if (fields.length === 0 ? own.has(key) : fields.some((field) => drawn(field, key))) {
           names.add(naming.value(series, key, true));
         }
       }

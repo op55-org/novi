@@ -204,7 +204,9 @@ export class SettingsReader {
   ): { column: string; instead: string } {
     const others = this.columns.filter(isMeasure).map(({ name }) => name);
     const names = measureNames([...new Set([...held, ...others, column])], (name) =>
-      columnNamed(this.columns, name) === undefined ? (savedName(this, name) ?? name) : title(name),
+      columnNamed(this.columns, name) === undefined
+        ? (savedName({ stored: this.stored }, name) ?? name)
+        : title(name),
     );
     return { column: names.get(column) ?? column, instead: names.get(instead) ?? instead };
   }

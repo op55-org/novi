@@ -1,5 +1,5 @@
 import { NoviError } from "@novi/core";
-import { type ChartConfig, type ChartMark, type ColumnInput, histogram, table } from "herceg";
+import { type ChartConfig, type ChartMark, type ColumnInput, histogram } from "herceg";
 import {
   axisTitle,
   baseOptions,
@@ -9,7 +9,7 @@ import {
 } from "../../charts/common.ts";
 import { columnNamed, isBinned, isDimension, isNumber, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
+import { IssueList, keptRows, type Needed, rowsMeeting, tableOf } from "../../issues.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -167,7 +167,7 @@ export const implementation: VisualizationImplementation<HistogramSettings> = {
         [x.name]: centers,
         [value?.name ?? "__rows"]: heights,
       };
-      data = table(columns, { origin: input.table });
+      data = tableOf(columns, input.table);
       mark = histogram(data, {
         id: "histogram",
         x: x.name,

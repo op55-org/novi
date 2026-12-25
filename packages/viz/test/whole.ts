@@ -1,6 +1,7 @@
 import type { ResultSet } from "@novi/core";
 import type { ChartConfig } from "herceg";
 import { fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { comparedOf } from "./compared.ts";
 import { type AxisSide, type DrawingRead, valueSide, valueTicks } from "./drawn.ts";
 import { type DataMark, stacks, valueFields } from "./placed.ts";
 
@@ -11,8 +12,9 @@ import { type DataMark, stacks, valueFields } from "./placed.ts";
  * none whose ticks must be whole.
  */
 function valueAxesOf(
-  { spec }: DataMark,
+  { spec, table, info }: DataMark,
   options: ChartConfig,
+  result: ResultSet,
 ): { side: AxisSide; fields: string[] }[] {
   const beside = valueSide(spec.axis, options);
   switch (spec.type) {
@@ -40,6 +42,15 @@ function valueAxesOf(
         {
           side: "left",
           fields: ["open", "high", "low", "close"].flatMap((key) => fieldsOf(spec, key)),
+        },
+      ];
+    case "segment":
+      return [
+        {
+          side: "x",
+          fields: [
+            comparedOf(spec, table, info.members, result)?.measure ?? fieldsOf(spec, "x"),
+          ].flat(),
         },
       ];
     default:
@@ -97,7 +108,7 @@ export function wholeTickFaults(
 ): string[] {
   const sides = new Map<AxisSide, string[]>();
   for (const mark of marks) {
-    for (const { side, fields } of valueAxesOf(mark, options)) {
+    for (const { side, fields } of valueAxesOf(mark, options, result)) {
       sides.set(side, [...(sides.get(side) ?? []), ...fields]);
     }
   }

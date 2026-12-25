@@ -1,9 +1,24 @@
-import { type FormControl, type Json, type TypeFamily, viewGroups } from "@novi/core";
-import { family, isAdditive, isBinned, isSummed, isTemporal, type VizColumn } from "./columns.ts";
+import {
+  type FormControl,
+  type Json,
+  TIME_UNITS,
+  type TimeUnit,
+  type TypeFamily,
+  viewGroups,
+} from "@novi/core";
+import {
+  family,
+  isAdditive,
+  isBinned,
+  isDimension,
+  isSummed,
+  isTemporal,
+  type VizColumn,
+} from "./columns.ts";
 import type { VizResources } from "./contracts.ts";
 import { ownValue } from "./records.ts";
 import { type ResultStats, statsOf } from "./stats.ts";
-import { covering, onePerPlace } from "./suitability.ts";
+import { comparedBy, covering, holdsValues, onePerPlace } from "./suitability.ts";
 
 /**
  * The settings panel vocabulary: sections of controls, as `core`'s forms
@@ -130,6 +145,11 @@ export interface ColumnFilter {
    */
   grouped?: boolean | undefined;
   /**
+   * Times only where grouped by this unit or a finer one, single times
+   * among them (`noCoarser`): a month's one time stands on no day.
+   */
+  coarsest?: TimeUnit | undefined;
+  /**
    * Only columns a table's rows may be grouped by, in the page or in the
    * database (`viewGroups`): values shown as they are stored, a time only
    * where it is a period.
@@ -137,13 +157,23 @@ export interface ColumnFilter {
   groupsRows?: boolean | undefined;
   /** Only columns with at least this many values in the result: a radar's spokes. */
   minValues?: number | undefined;
+  /** Only columns of exactly this many values, rows with none apart: the two a chart compares. */
+  values?: number | undefined;
+  /**
+   * Only over results of this many groupings: a chart that draws two
+   * numbers of one grouping, or one number of two, asks for each only
+   * where it reads it.
+   */
+  groupings?: number | undefined;
   /**
    * Only columns along which the result's rows each have a place of their
    * own (`"alone"`), or of their own within the values of another grouping
    * the chart splits them by (`"split"`): elsewhere they would be drawn
-   * over each other (`covering`).
+   * over each other (`covering`). `"pair"`: alone in a result of one
+   * grouping, else a row for each of the two values of the other
+   * (`comparedBy`).
    */
-  rowsPlaced?: "alone" | "split" | undefined;
+  rowsPlaced?: "alone" | "split" | "pair" | undefined;
   /**
    * The key of the picker whose column places this number, where the
    * chart sums the rows of one place: a number that does not add up is
@@ -171,7 +201,9 @@ export interface ColumnControl {
    * column removes them; writing one while the column is chosen
    * automatically keeps that column chosen; and they are read only while
    * the column it stored is the one it draws, or while nothing is stored
-   * for it (settings saved so belong to the column it chooses).
+   * for it (settings saved so belong to the column it chooses). A setting
+   * that several pickers own (what a comparison goes from and to) belongs to
+   * the columns of all of them that hold one.
    */
   owns?: readonly string[] | undefined;
   /**
@@ -212,6 +244,12 @@ export interface ColorControl {
   key: string;
   label: string;
   help?: string | undefined;
+  /**
+   * The color drawn while none is chosen, as a page paints it
+   * (`paletteColor(slot, "auto")`), which the panel shows as the automatic
+   * one; the palette's first without it.
+   */
+  automatic?: string | undefined;
   visibleWhen?: PanelVisibility | undefined;
   advanced?: boolean | undefined;
 }
@@ -315,6 +353,11 @@ export function orderedSections(panel: SettingsPanel): PanelSection[] {
   );
 }
 
+/** Whether a time's unit is `coarsest` or a finer one; single times, of no unit, are finer than any. */
+export function noCoarser(unit: TimeUnit | undefined, coarsest: TimeUnit): boolean {
+  return unit === undefined || TIME_UNITS.indexOf(unit) <= TIME_UNITS.indexOf(coarsest);
+}
+
 /** Whether a column fits a picker's filter. */
 export function accepts(
   filter: ColumnFilter,
@@ -330,6 +373,8 @@ export function accepts(
     summed?: boolean | undefined;
     /** Whether its values are single times: times grouped by no unit. */
     single?: boolean | undefined;
+    /** The unit its times are grouped by; none for single times. */
+    unit?: TimeUnit | undefined;
     /** Whether a table's rows may be grouped by it (`viewGroups`). */
     groups?: boolean | undefined;
   },
@@ -337,6 +382,7 @@ export function accepts(
   if (filter.role !== undefined && filter.role !== column.role) return false;
   if (filter.groupsRows === true && column.groups !== true) return false;
   if (filter.grouped === true && column.single === true) return false;
+  if (filter.coarsest !== undefined && !noCoarser(column.unit, filter.coarsest)) return false;
   if (filter.binnable === true && column.role === "dimension" && column.binned !== true) {
     return false;
   }
@@ -376,6 +422,7 @@ export function acceptsColumn(
     binned: isBinned(column),
     summed: isSummed(column, columns),
     single: isTemporal(column) && column.unit === undefined,
+    unit: column.unit,
     groups: viewGroups(column),
   });
 }
@@ -456,14 +503,19 @@ function fitting<C extends VizColumn>(control: ColumnControl, state: PanelState<
       }),
   );
   const places = filter.summedAt === undefined ? [] : heldBy(state, filter.summedAt);
+  const groupings = state.columns.filter(isDimension).length;
   return state.columns.filter(
     (column) =>
       acceptsColumn(filter, column, state.columns) &&
       (filter.minValues === undefined || valuesOf(state.stats, column) >= filter.minValues) &&
+      (filter.values === undefined || holdsValues(state.stats, column, filter.values)) &&
+      (filter.groupings === undefined || filter.groupings === groupings) &&
       (filter.rowsPlaced === undefined ||
         ownValue(state.stats.columns, column.name) === undefined ||
-        covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
-          undefined) &&
+        (filter.rowsPlaced === "pair" && groupings > 1
+          ? comparedBy(state.columns, state.stats, column) !== undefined
+          : covering(state.columns, state.stats, column, filter.rowsPlaced === "split") ===
+            undefined)) &&
       (filter.summedAt === undefined ||
         isAdditive(column) ||
         places.every((name) => oneRowEach(byName.get(name)))) &&

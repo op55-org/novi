@@ -4,6 +4,7 @@ import { columnNamed, type Drawing, type HercegTable } from "../src/index.ts";
 import { DRAWN_OTHERWISE } from "../src/issues.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
 import { addsUp } from "./adds.ts";
+import { dayOf } from "./days.ts";
 import { handed } from "./handed.ts";
 
 /**
@@ -65,6 +66,18 @@ export const aggregatedField = (spec: Spec): string | undefined => {
 };
 
 /**
+ * Whether a mark is one of level spans: each row goes from one field along
+ * x to another, on a line of y. Herceg's segments are one kind; the other a
+ * chart draws itself (Herceg's `custom`), where a bar is drawn longer than
+ * it is, to be seen, and its fields are still the times its rows hold.
+ */
+export const isSpans = (spec: Spec): boolean => spec.type === "segment" || isOwnSpans(spec);
+
+/** Whether a mark's level spans are drawn by its chart itself. */
+export const isOwnSpans = (spec: Spec): boolean =>
+  spec.type === "custom" && fieldsOf(spec, "x").length === 2 && fieldOf(spec, "y") !== undefined;
+
+/**
  * Whether a part is too small for any screen: a billionth or less of its
  * mark's largest (a bar of 1e-12 beside one of 1e18), it is drawn true to
  * its size, short of a pixel at any size a chart is drawn, so there is
@@ -97,6 +110,7 @@ function fieldsRead(spec: Spec): Set<string> {
     "close",
     "color",
     "weight",
+    "date",
   ];
   const read = new Set(keys.flatMap((key) => fieldsOf(spec, key)));
   const encode = spec.encode;
@@ -129,10 +143,19 @@ function amount(table: HercegTable, field: string, row: number, positive = false
 
 /** Rows a later row replaces at the same place (radar spokes, heatmap cells keep the last). */
 function replaced(table: HercegTable, fields: readonly string[], shown: boolean[]): void {
-  const last = new Map<string, number>();
+  replacedAt(table, (row) => JSON.stringify(fields.map((field) => table.value(field, row))), shown);
+}
+
+/** Rows a later row replaces, by the key of each one's place. */
+function replacedAt(
+  table: HercegTable,
+  placeOf: (row: number) => string | number,
+  shown: boolean[],
+): void {
+  const last = new Map<string | number, number>();
   for (let row = 0; row < table.length; row++) {
     if (!shown[row]) continue;
-    const key = JSON.stringify(fields.map((field) => table.value(field, row)));
+    const key = placeOf(row);
     const before = last.get(key);
     if (before !== undefined) shown[before] = false;
     last.set(key, row);
@@ -250,6 +273,17 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (series !== undefined) each((row) => placed(table, series, row));
       break;
     }
+    case "geoshape": {
+      // A region needs its shape; one with no value is drawn as the ground is.
+      const shape = fieldOf(spec, "geometry");
+      const color = fieldOf(spec, "color");
+      if (shape !== undefined) {
+        const { codes } = table.geometries(shape);
+        each((row) => (codes[row] ?? -1) >= 0);
+      }
+      if (color !== undefined) each((row) => gapOrFinite(table, color, row));
+      break;
+    }
     case "geopoint": {
       for (const key of ["latitude", "longitude"]) {
         const field = fieldOf(spec, key);
@@ -335,6 +369,18 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
         each((row) => [...edges, color].every((field) => placed(table, field, row)));
         break;
       }
+      const date = fieldOf(spec, "date");
+      if (date !== undefined) {
+        // A calendar: a cell for each day of the chart's zone.
+        each((row) => placed(table, date, row));
+        if (color !== undefined) each((row) => gapOrFinite(table, color, row));
+        if (spec.reduce === undefined || spec.reduce === "last") {
+          const times = table.numbers(date);
+          const zone = options.timeZone ?? "UTC";
+          replacedAt(table, (row) => dayOf(times[row] ?? Number.NaN, zone), shown);
+        }
+        break;
+      }
       if (x === undefined || y === undefined) break;
       each((row) => placed(table, x, row) && placed(table, y, row));
       if (color !== undefined) each((row) => gapOrFinite(table, color, row));
@@ -355,6 +401,18 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (spec.reduce === undefined || spec.reduce === "last") {
         replaced(table, series === undefined ? [category] : [category, series], shown);
       }
+      break;
+    }
+    case "custom":
+    case "segment": {
+      if (!isSpans(spec))
+        throw new Error("The suite reads no mark a chart draws itself but spans.");
+      // A span needs both its ends along each axis, and its series.
+      for (const field of [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y")]) {
+        each((row) => placed(table, field, row));
+      }
+      const series = fieldOf(spec, "series");
+      if (series !== undefined) each((row) => placed(table, series, row));
       break;
     }
     case "candlestick": {

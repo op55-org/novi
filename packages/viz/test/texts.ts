@@ -3,12 +3,22 @@ import { type ChartConfig, renderToSVG } from "herceg";
 import { type ChartDrawing, columnNamed, EMPTY, type StoredSettings } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { aggregatedField, fieldOf, fieldsOf, flowing, type Spec } from "./accounting.ts";
+import {
+  aggregatedField,
+  fieldOf,
+  fieldsOf,
+  flowing,
+  isOwnSpans,
+  isSpans,
+  type Spec,
+} from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { branchRows, isBranching } from "./branches.ts";
+import { comparedOf } from "./compared.ts";
+import { dayOf } from "./days.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
 import { edgedRows, isEdged } from "./edges.ts";
-import { amountIn, rowSum, sumTexts } from "./numbers.ts";
+import { amountIn, apart, rowSum, sumTexts } from "./numbers.ts";
 import { decoded } from "./omissions.ts";
 import {
   columnOf,
@@ -22,6 +32,9 @@ import {
   waterfallRoles,
 } from "./placed.ts";
 import { channelFields } from "./prepared.ts";
+import { tooltipFields } from "./roles.ts";
+import { asSegments } from "./spans.ts";
+import { writeInstant } from "./written.ts";
 
 /**
  * The words a chart writes of its values and categories, read from what
@@ -99,8 +112,21 @@ function names(text: string, name: string): boolean {
   return text.endsWith("…") ? name.startsWith(text.slice(0, -1)) : text === name;
 }
 
+/** The result's column a field of a mark's own holds the keys of, row for row: the names an axis writes shorter. */
+function standsFor(table: HercegTable, field: string, result: ResultSet): string | undefined {
+  if (columnNamed(result.columns, field) !== undefined) return field;
+  return table
+    .fields()
+    .filter((name) => columnNamed(result.columns, name) !== undefined)
+    .find((name) =>
+      Array.from({ length: table.length }, (_, row) => row).every(
+        (row) => String(table.value(name, row)) === String(table.value(field, row)),
+      ),
+    );
+}
+
 /** The category axes a mark stands on: each field, and whether its axis runs down the side. */
-function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
+function categoryAxes(mark: DataMark, result: ResultSet): { field: string; side: boolean }[] {
   const { spec, table } = mark;
   const categorical = (field: string | undefined) => {
     if (field === undefined) return false;
@@ -116,6 +142,11 @@ function categoryAxes(mark: DataMark): { field: string; side: boolean }[] {
     const side = spec.orient === "y";
     const field = fieldOf(spec, side ? "y" : "x");
     if (field !== undefined && categorical(field)) out.push({ field, side });
+  } else if (isSpans(spec)) {
+    const field = fieldOf(spec, "y");
+    if (field !== undefined && categorical(field)) {
+      out.push({ field: standsFor(table, field, result) ?? field, side: true });
+    }
   } else if (type === "heatmap" || type === "boxplot" || type === "violin") {
     const x = fieldOf(spec, "x");
     const y = fieldOf(spec, "y");
@@ -153,25 +184,69 @@ export function keysInOrder(result: ResultSet, field: string): string[] {
   return keys;
 }
 
+const asNumber = (text: string | undefined): number | undefined =>
+  text === undefined ? undefined : Number(text);
+
+/** How far one number goes from the first of two rows to the second. */
+const changeBetween = (
+  result: ResultSet,
+  [first = -1, second = -1]: readonly number[],
+  measure: string,
+): string | undefined => apart(result, [measure, first], [measure, second]);
+
+/** What a category axis is sorted by: a row's value, and whether a category's rows add up. */
+interface SortedBy {
+  value: (row: number) => number | undefined;
+  adds: boolean;
+}
+
 /**
- * A category's keys sorted by a measure: by each one's total where it adds
+ * What sorts a mark's category axis: the first value it draws; for a
+ * segment, how far it goes from its first end to its second.
+ */
+function sortedBy({ spec, table, info }: DataMark, result: ResultSet): SortedBy | undefined {
+  const at = (field: string) => (row: number) => {
+    const value = rowValue(result, field, row);
+    return typeof value === "number" && !Number.isNaN(value) ? value : undefined;
+  };
+  if (spec.type === "segment") {
+    const [from, to] = fieldsOf(spec, "x");
+    if (from === undefined || to === undefined) return undefined;
+    const compared = comparedOf(spec, table, info.members, result);
+    if (compared !== undefined) {
+      const changes = new Map(
+        (info.members ?? []).flatMap((rows) => {
+          const change = changeBetween(result, rows, compared.measure);
+          return rows.map((row) => [row, asNumber(change)] as const);
+        }),
+      );
+      return { value: (row) => changes.get(row), adds: false };
+    }
+    return { value: (row) => asNumber(apart(result, [from, row], [to, row])), adds: false };
+  }
+  const measure = valueFields(spec)[0];
+  if (measure === undefined) return undefined;
+  const column = columnNamed(result.columns, measure);
+  return { value: at(measure), adds: column !== undefined && addsUp(column) };
+}
+
+/**
+ * A category's keys sorted by a value: by each one's total where it adds
  * up, else its largest value; those with no value last, ties in the
  * result's order.
  */
 function keysByValue(
   result: ResultSet,
   field: string,
-  measure: string,
+  { value: valueAt, adds }: SortedBy,
   falling: boolean,
 ): string[] {
-  const column = columnNamed(result.columns, measure);
-  const adds = column !== undefined && addsUp(column);
   const totals = new Map<string, number>();
   for (const key of keysInOrder(result, field)) totals.set(key, Number.NEGATIVE_INFINITY);
   for (let row = 0; row < result.rowCount; row++) {
     const key = keyOf(rowValue(result, field, row));
-    const value = rowValue(result, measure, row);
-    if (typeof value !== "number" || Number.isNaN(value)) continue;
+    const value = valueAt(row);
+    if (value === undefined) continue;
     const before = totals.get(key) ?? Number.NEGATIVE_INFINITY;
     totals.set(
       key,
@@ -206,7 +281,7 @@ export function categoryFaults(
   const faults: string[] = [];
   const seen = new Set<string>();
   for (const mark of marks) {
-    for (const { field, side } of categoryAxes(mark)) {
+    for (const { field, side } of categoryAxes(mark, result)) {
       if (seen.has(`${field}${side}`) || columnNamed(result.columns, field) === undefined) continue;
       seen.add(`${field}${side}`);
       const keys = keysInOrder(result, field);
@@ -230,12 +305,12 @@ export function categoryFaults(
       // The places named once, in the order the axis writes them.
       const drawn = ticks.flatMap(({ keys: own }) => (own.length === 1 ? own : []));
       if (new Set(drawn).size !== drawn.length || drawn.length < 2) continue;
-      const measure = valueFields(mark.spec)[0];
+      const by = sortedBy(mark, result);
       const orders: Order[] = order !== undefined ? [order] : ["data", "descending", "ascending"];
       const expected = orders.map((one) =>
-        (one === "data" || measure === undefined
+        (one === "data" || by === undefined
           ? keys
-          : keysByValue(result, field, measure, one === "descending")
+          : keysByValue(result, field, by, one === "descending")
         ).filter((key) => drawn.includes(key)),
       );
       if (!expected.some((list) => list.join("\u0000") === drawn.join("\u0000"))) {
@@ -367,6 +442,12 @@ export function markTextFaults(
         write(measure, totals);
       }
     }
+    // A name a mark's own tooltip gives its items may be written on them.
+    for (const field of tooltipFields(spec)) {
+      const column = columnNamed(result.columns, field);
+      if (column === undefined || column.role !== "dimension") continue;
+      for (const key of keysInOrder(result, field)) allowedNames.add(naming.value(field, key));
+    }
     if (type === "gauge") {
       for (const end of [spec.min, spec.max]) if (typeof end === "number") amounts.push(end);
     }
@@ -380,6 +461,7 @@ export function markTextFaults(
   const left = [...amounts];
   for (const writing of onMarks(read)) {
     // A text of parts ("9,412 · 100%"), each a name, a number, or a name and its number.
+    if (allowedNames.has(writing.text)) continue;
     const parts = writing.text
       .replace(/(^| )≈(?=\d)/g, "$1")
       .split(" · ")
@@ -498,7 +580,9 @@ const MOST_TITLES = /at most \d+ items/;
  * sum of its rows where they are summed, else its last), under its row's
  * name, headed by its column's. A sector or a stage: the sum of its rows,
  * under its name, headed by the measure's ("Other" for the rows a pie
- * gathers), a sector's share after it. Marks of other kinds take Herceg's
+ * gathers), a sector's share after it. A calendar's cell says its measure,
+ * headed by its day. A segment says what its own words name of its row
+ * (`segmentTitleFaults`). Marks of other kinds take Herceg's
  * own tooltips, of their table's fields as the field rules write them: one
  * given words of its own fails, since they cannot be read. A chart of more
  * items than Herceg titles in one SVG has none read. `tooltips` are what
@@ -516,8 +600,17 @@ export function tooltipFaults(
   const titled = marks.filter(
     ({ spec }) => TITLED.has(String(spec.type)) && spec.type !== "waterfall",
   );
+  const segments = marks.filter(({ spec }) => isSpans(spec));
+  if (segments.length > 0 && segments.length === marks.length) {
+    if ("fault" in tooltips) return [tooltips.fault];
+    return tooltips.titles === undefined
+      ? []
+      : segmentTitleFaults(segments, result, naming, tooltips.titles);
+  }
   // Marks whose words the suite has no model of, in a chart of only such:
   // their titles are read for the numbers they write.
+  // A map's regions are read with their titles (`regionFaults`).
+  if (marks.some(({ spec }) => spec.type === "geoshape")) return faults;
   const others = marks.filter(({ spec }) => !TITLED.has(String(spec.type)));
   if (others.length === marks.length && others.length > 0) {
     if ("fault" in tooltips) return [tooltips.fault];
@@ -668,6 +761,112 @@ export function tooltipFaults(
     faults.push(`${strays} tooltips say what no row is (“${first}”)`);
   }
   return faults;
+}
+
+/** How far Herceg writes an instant given no format: as far as the time axis resolves it. */
+const PRECISIONS = ["day", "minute", "second", "millisecond"] as const;
+type Precision = (typeof PRECISIONS)[number];
+
+/** An instant to a precision, on a zone's clock: "Jan 5, 2026", "Jan 5, 2026, 09:00", and on. */
+function instantTo(precision: Precision, epochMs: number, timeZone: string): string {
+  const day = writeInstant(epochMs, { time: "%b %-d, %Y" }, timeZone);
+  if (precision === "day") return day;
+  const minute = `${day}, ${writeInstant(epochMs, { time: "%H:%M" }, timeZone)}`;
+  if (precision === "minute") return minute;
+  const whole = Math.floor(epochMs / 1000);
+  const two = (value: number, digits = 2) => String(value).padStart(digits, "0");
+  const second = `${minute}:${two(((whole % 60) + 60) % 60)}`;
+  return precision === "second" ? second : `${second}.${two(epochMs - whole * 1000, 3)}`;
+}
+
+/**
+ * Faults of the titles of segments, whose tooltips name fields of their
+ * rows: a line of one field's value, then each other field under its name
+ * ("Checkout, Starts on: Mar 9, 2026, Ends on: –"), as their columns write
+ * them; a field of the mark's own between two numbers is the change from
+ * one to the other, a rise with a plus sign ("Change: +1,200"). Each title
+ * is one row's.
+ */
+function segmentTitleFaults(
+  marks: readonly DataMark[],
+  result: ResultSet,
+  naming: Naming,
+  titles: readonly string[],
+): string[] {
+  // Each row by its words, once for each way its times may be written.
+  const expected = new Map<string, number[]>();
+  for (const { spec, table, info } of marks) {
+    const [head, ...fields] = tooltipFields(spec);
+    if (head === undefined) return [`${String(spec.id)} names none of its rows in its tooltips`];
+    const compared = comparedOf(spec, table, info.members, result);
+    if (compared !== undefined) {
+      // Of two rows: the number at each, under the value that tells them apart, and the change.
+      for (const [item, rows] of (info.members ?? []).entries()) {
+        const { measure, by, name } = compared;
+        const change = changeBetween(result, rows, measure) ?? "0";
+        const words = [
+          naming.value(name, keyOf(rowValue(result, name, rows[0] ?? -1))),
+          ...rows.map(
+            (row, end) =>
+              `${naming.value(by, compared.ends[end] ?? "")}: ${naming.written(measure, Number(rowValue(result, measure, row)))}`,
+          ),
+          `Change: ${Number(change) > 0 ? "+" : ""}${naming.amount(measure, change)}`,
+        ].join(", ");
+        expected.set(words, [...(expected.get(words) ?? []), item]);
+      }
+      continue;
+    }
+    const [from, to] = fieldsOf(spec, "x");
+    const text = (field: string, row: number, precision: Precision) => {
+      if (columnNamed(result.columns, field) === undefined) {
+        const own =
+          from === undefined || to === undefined
+            ? undefined
+            : apart(result, [from, row], [to, row]);
+        if (own === undefined || to === undefined) return "";
+        return `${Number(own) > 0 ? "+" : ""}${naming.amount(to, own)}`;
+      }
+      const value = rowValue(result, field, row);
+      const none = value === null || (typeof value === "number" && !Number.isFinite(value));
+      const column = columnNamed(result.columns, field);
+      const written =
+        !none && column?.encoding === "f64"
+          ? naming.written(field, Number(value))
+          : naming.value(field, keyOf(value), field === seriesField(spec));
+      if (column?.encoding !== "epoch-ms") return written;
+      // A time with none is written as a cell with none is, unless its column says how.
+      if (none) return written === "(empty)" ? "–" : written;
+      return written === writeInstant(Number(value), undefined, result.timeZone)
+        ? instantTo(precision, Number(value), result.timeZone)
+        : written;
+    };
+    for (let row = 0; row < result.rowCount; row++) {
+      for (const precision of PRECISIONS) {
+        const words = [
+          text(head, row, precision),
+          ...fields.map(
+            (field) =>
+              `${columnNamed(result.columns, field) === undefined ? "Change" : naming.measure(field, false)}: ${text(field, row, precision)}`,
+          ),
+        ].join(", ");
+        const own = expected.get(words) ?? [];
+        if (!own.includes(row)) expected.set(words, [...own, row]);
+      }
+    }
+  }
+  const taken = new Set<number>();
+  let strays = 0;
+  let first: string | undefined;
+  for (const title of titles) {
+    const words = title.replaceAll("\n", ", ");
+    const row = expected.get(words)?.find((one) => !taken.has(one));
+    if (row !== undefined) taken.add(row);
+    else {
+      strays++;
+      first ??= words;
+    }
+  }
+  return strays > 0 ? [`${strays} tooltips say what no row is (“${first}”)`] : [];
 }
 
 /**
@@ -982,15 +1181,17 @@ export function tooltipsOf(
   written?: readonly string[],
 ): Tooltips {
   if (written !== undefined) return { titles: written };
-  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)));
+  const titled = marks.filter(({ spec }) => TITLED.has(String(spec.type)) || isOwnSpans(spec));
   if (titled.length === 0) return { titles: undefined };
   // Only bars, lines, and points take titles: in a chart of others too,
   // they are drawn apart.
   const ids = new Set(titled.map(({ spec }) => spec.id));
-  const marksDrawn = drawing.options.marks.filter((mark) => {
-    const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
-    return own !== undefined && (ids.has(own.id) || own.type === "rule");
-  });
+  const marksDrawn = drawing.options.marks
+    .filter((mark) => {
+      const own = (mark as { spec?: { id?: unknown; type?: unknown } }).spec;
+      return own !== undefined && (ids.has(own.id) || own.type === "rule");
+    })
+    .map(asSegments);
   try {
     const svg = renderToSVG(
       { ...drawing.options, marks: marksDrawn, width: size.width, height: size.height },
@@ -1132,6 +1333,8 @@ function partRows(
   naming: Naming,
 ): { label: string; value: string; place: string | undefined }[] {
   const heatmap = spec.type === "heatmap";
+  const date = heatmap ? fieldOf(spec, "date") : undefined;
+  if (date !== undefined) return dayRows(spec, date, result, naming);
   const value = heatmap ? fieldOf(spec, "color") : fieldOf(spec, "value");
   const name = heatmap ? fieldOf(spec, "y") : fieldOf(spec, "category");
   const head = heatmap ? fieldOf(spec, "x") : undefined;
@@ -1177,6 +1380,55 @@ function partRows(
         )
       : naming.written(value, part.values.at(-1) ?? 0),
     place: part.head ?? naming.measure(value, false),
+  }));
+}
+
+/**
+ * What a calendar's cells say: each day that holds a value, headed by the
+ * day as its column writes it, or as a day where the column holds finer
+ * times, and its measure's name and value (the sum of the day's rows where
+ * it adds up, else the last).
+ */
+function dayRows(
+  spec: Spec,
+  date: string,
+  result: ResultSet,
+  naming: Naming,
+): { label: string; value: string; place: string | undefined }[] {
+  const measure = fieldOf(spec, "color");
+  const time = columnNamed(result.columns, date);
+  const column = measure === undefined ? undefined : columnNamed(result.columns, measure);
+  if (measure === undefined || time === undefined || column === undefined) return [];
+  const whole = time.unit === "day" || (time.unit === undefined && time.baseType === "date");
+  const days = new Map<number, { place: string; rows: number[]; values: number[] }>();
+  for (let row = 0; row < result.rowCount; row++) {
+    const at = rowValue(result, date, row);
+    const value = rowValue(result, measure, row);
+    if (typeof at !== "number" || !Number.isFinite(at)) continue;
+    if (typeof value !== "number" || !Number.isFinite(value)) continue;
+    const day = dayOf(at, result.timeZone);
+    const own = days.get(day) ?? {
+      place: whole
+        ? naming.value(date, keyOf(at))
+        : writeInstant(at, { time: "%b %-d, %Y" }, result.timeZone),
+      rows: [],
+      values: [],
+    };
+    own.rows.push(row);
+    own.values.push(value);
+    days.set(day, own);
+  }
+  const summed = addsUp(column);
+  return [...days.values()].map(({ place, rows, values }) => ({
+    label: naming.measure(measure, false),
+    value:
+      summed && rows.length > 1
+        ? naming.amount(
+            measure,
+            rowSum(result, measure, rows) ?? values.reduce((sum, one) => sum + one, 0),
+          )
+        : naming.written(measure, values.at(-1) ?? 0),
+    place,
   }));
 }
 

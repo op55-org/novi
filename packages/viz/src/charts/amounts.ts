@@ -1,18 +1,20 @@
-import { category, table } from "herceg";
+import { type ColumnInput, category, table, time } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "../columns.ts";
-import type { BuildInput } from "../contracts.ts";
+import type { BuildInput, VizContext } from "../contracts.ts";
 import {
   amountsOf,
   carriedAsDigits,
   compareDigits,
   digitsOf,
   exactColumn,
+  readsOtherwise,
   shareOf,
+  sumAsDoubles,
   sumDigits,
   writeDigits,
 } from "../exact.ts";
-import { formatOf } from "../fields.ts";
+import { formatOf, mappingsOf, valueWriter } from "../fields.ts";
 import { columnsOf, type IssueList, originalRow } from "../issues.ts";
 import type { HercegTable } from "../table.ts";
 import { wordsOf } from "../words.ts";
@@ -25,18 +27,26 @@ export interface Part {
   amount: string | null;
 }
 
-/** Combine amounts before placing them. A cell with no finite values stays empty. */
+/**
+ * Combine amounts before placing them: the rows alike in every field of
+ * `by`, or those it gives one key (a time's day). A cell with no finite
+ * values stays empty.
+ */
 export function partsOf(
   input: BuildInput<unknown>,
   source: HercegTable,
-  by: readonly string[],
+  by: readonly string[] | ((row: number) => string | number),
   field: string,
 ): Part[] {
   const amount = amountsOf(input.result, field);
-  const groups = new Map<string, Part>();
+  const groups = new Map<string | number, Part>();
   const values = source.numbers(field);
+  const keyOf =
+    typeof by === "function"
+      ? by
+      : (row: number) => JSON.stringify(by.map((name) => source.value(name, row)));
   for (let row = 0; row < source.length; row++) {
-    const key = JSON.stringify(by.map((name) => source.value(name, row)));
+    const key = keyOf(row);
     let group = groups.get(key);
     if (!group) {
       group = { rows: [], amount: null };
@@ -44,12 +54,68 @@ export function partsOf(
     }
     group.rows.push(row);
     const value = values[row] ?? NaN;
-    if (Number.isFinite(value)) group.amount = sumDigits([group.amount ?? "0", amount(value)]);
+    if (!Number.isFinite(value)) continue;
+    group.amount = group.amount === null ? amount(value) : sumDigits([group.amount, amount(value)]);
   }
   return [...groups.values()];
 }
 
-/** One row per mark, with its input rows and the written amount separate from its coordinate. */
+/**
+ * Whether a chart's sums are to be drawn from their digits (`summedRows`)
+ * and not left to Herceg, which adds doubles: the column's own values are
+ * carried as digits, or doubles added one by one read as another number
+ * than their sum (2^53 - 1 and 2 are doubles, and their sum is not).
+ */
+export function sumsNeedDigits(
+  input: BuildInput<unknown>,
+  source: HercegTable,
+  measure: VizColumn,
+  fields: readonly FieldRule[],
+  parts: readonly Part[],
+): boolean {
+  if (carriedAsDigits(measure)) return true;
+  const format = formatOf(fields, measure.name);
+  const values = source.numbers(measure.name);
+  return parts.some(
+    ({ rows, amount }) =>
+      rows.length > 1 &&
+      amount !== null &&
+      readsOtherwise(addedUp(values, rows), amount, format, input.context.locale),
+  );
+}
+
+/** Some rows' values added as doubles, one by one, as Herceg adds them. */
+function addedUp(values: ArrayLike<number>, rows: readonly number[]): number {
+  return rows.reduce((total, row) => {
+    const value = values[row] ?? NaN;
+    return Number.isFinite(value) ? total + value : total;
+  }, 0);
+}
+
+/**
+ * Writes an amount worked out from a column's values (a total, a balance, a
+ * difference), given as its digits, as the column writes its own: through a
+ * double only where one reads as the amount.
+ */
+export function amountWriter(
+  fields: readonly FieldRule[],
+  column: VizColumn,
+  context: Pick<VizContext, "locale" | "timeZone">,
+): (amount: string) => string {
+  const format = formatOf(fields, column.name);
+  const write = valueWriter(fields, column, context);
+  return (amount) =>
+    carriedAsDigits(column) || readsOtherwise(Number(amount), amount, format, context.locale)
+      ? writeDigits(amount, format, context.locale)
+      : write.amount(Number(amount));
+}
+
+/**
+ * One row per mark, with its input rows and the written amount separate
+ * from its coordinate. The first field of `by` holds each part's own value
+ * in place of its rows', where `names` or `times` give one. `added` are
+ * columns of the drawing's own, a value for each part (its shape on a map).
+ */
 export function summedRows(
   input: BuildInput<unknown>,
   source: HercegTable,
@@ -59,6 +125,8 @@ export function summedRows(
   options?: {
     parts?: Part[];
     names?: string[];
+    times?: readonly number[];
+    added?: Readonly<Record<string, ColumnInput>>;
     shares?: "whole" | "first" | "largest";
   },
 ) {
@@ -67,15 +135,24 @@ export function summedRows(
   const columns = columnsOf(source, first, by);
   const name = by[0] ?? "";
   if (options?.names) columns[name] = category(options.names);
+  if (options?.times) columns[name] = time(Float64Array.from(options.times));
   const totals = parts.map((part) => part.amount);
   const { values } = exactColumn(totals, totals.length);
   columns[measure.name] = values;
   const format = formatOf(fields, measure.name);
   const text = (amount: string) => writeDigits(amount, format, input.context.locale);
-  const mappings = parts.flatMap(({ amount }, i) =>
-    amount === null ? [] : [{ value: values[i] ?? NaN, text: text(amount) }],
-  );
-  const rules = carriedAsDigits(measure) ? [...fields, { match: measure.name, mappings }] : fields;
+  // Every total of a column carried as digits, and any other that no double reads as.
+  const exact = carriedAsDigits(measure);
+  const mappings = parts.flatMap(({ amount }, i) => {
+    const value = values[i] ?? NaN;
+    return amount !== null && (exact || readsOtherwise(value, amount, format, input.context.locale))
+      ? [{ value, text: text(amount) }]
+      : [];
+  });
+  const own = exact ? [] : mappingsOf(fields, measure.name);
+  const rules = mappings.length
+    ? [...fields, { match: measure.name, mappings: [...own, ...mappings] }]
+    : fields;
   const members = parts.map((part) => part.rows.map((row) => originalRow(source, row)));
   const reading = "\ue000reading";
   if (options?.shares) {
@@ -111,7 +188,7 @@ export function summedRows(
     columns[reading] = category(parts.map((part) => readings.get(part) ?? ""));
   }
   return {
-    table: table(columns, { origin: source }),
+    table: table({ ...columns, ...options?.added }, { origin: source }),
     members,
     fields: rules,
     tooltip: { content: [{ field: reading }] },
@@ -131,21 +208,24 @@ export function layoutAmounts(
   fields: FieldRule[],
   axes: readonly (readonly string[])[],
 ) {
-  if (!carriedAsDigits(measure)) return [];
+  const exact = carriedAsDigits(measure);
+  const values = source.numbers(measure.name);
+  if (!exact && sumAsDoubles(values)) return [];
   const examples: string[] = [];
   const format = formatOf(fields, measure.name);
   let rounded = false;
   const amount = amountsOf(input.result, measure.name);
-  const values = source.numbers(measure.name);
   // Shares of the whole can round even when each individual amount fits.
-  for (const by of [...axes, []]) {
+  for (const by of exact ? [...axes, []] : axes) {
     const writers = by.map((name) => valueNames(fields, name));
     for (const part of partsOf(input, source, by, measure.name)) {
       if (part.amount === null) continue;
-      const placed = part.rows.reduce((total, row) => total + (values[row] ?? 0), 0);
+      const placed = addedUp(values, part.rows);
       if (
-        amountDiffers(part.amount, placed) ||
-        part.rows.some((row) => amountDiffers(amount(values[row] ?? 0), values[row] ?? 0))
+        exact
+          ? amountDiffers(part.amount, placed) ||
+            part.rows.some((row) => amountDiffers(amount(values[row] ?? 0), values[row] ?? 0))
+          : readsOtherwise(placed, part.amount, format, input.context.locale)
       )
         rounded = true;
       if (by.length && examples.length < MOST_EXAMPLES) {

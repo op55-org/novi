@@ -10,6 +10,7 @@ import {
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
+import { amountWriter } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -24,9 +25,9 @@ import {
 import { chosenColor } from "../../colors.ts";
 import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { amountsOf, carriedAsDigits, sumDigits, writeDigits } from "../../exact.ts";
-import { formatOf, labelOf, valueWriter } from "../../fields.ts";
-import { IssueList, unmet } from "../../issues.ts";
+import { amountsOf, sumDigits } from "../../exact.ts";
+import { labelOf, valueWriter } from "../../fields.ts";
+import { IssueList, tableOf, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
   type CommonSettings,
@@ -41,6 +42,7 @@ import {
 } from "../../settings.ts";
 import { NEEDS_ADDITIVE } from "../../suitability.ts";
 import { EMPTY, type HercegTable } from "../../table.ts";
+import { chromeColors, paletteColor } from "../../theme.ts";
 import { wordsOf } from "../../words.ts";
 import { ONE_ROW_A_STEP } from "./definition.ts";
 
@@ -132,10 +134,11 @@ const panelControls: { data: PanelControl[]; display: PanelControl[]; colors: Pa
     { kind: "toggle", key: "connectors", label: "Lines between steps" },
     legendControl(),
   ],
+  // Herceg draws a step nobody gave a color in its theme's rise, fall, and muted color.
   colors: [
-    { kind: "color", key: "increase", label: "Increase" },
-    { kind: "color", key: "decrease", label: "Decrease" },
-    { kind: "color", key: "total", label: "Total" },
+    { kind: "color", key: "increase", label: "Increase", automatic: paletteColor(2, "auto") },
+    { kind: "color", key: "decrease", label: "Decrease", automatic: paletteColor(4, "auto") },
+    { kind: "color", key: "total", label: "Total", automatic: chromeColors("auto").muted },
   ],
 };
 
@@ -297,11 +300,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // Amounts and balances are written as the column writes its values,
     // as its tooltips write them: a number carried as digits as its digits.
     const write = valueWriter(named.fields, y, context);
-    const balanceFormat = formatOf(named.fields, y.name);
-    const balanceText = (value: string) =>
-      carriedAsDigits(y)
-        ? writeDigits(value, balanceFormat, context.locale)
-        : write.amount(Number(value));
+    const balanceText = amountWriter(named.fields, y, context);
     // Each step's body: its role, its amount, and the balance before and after it.
     const bodies = kept.map((row, at) => ({
       role: roleOf(row),
@@ -327,7 +326,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
       Int32Array.from(read, (one) => readWords.indexOf(one)),
       readWords,
     );
-    const rows: HercegTable = table(columns, { origin: source });
+    const rows = tableOf(columns, source, kept);
     // A closing balance the steps before it do not add up to is drawn as
     // given, and both are said; one that no step comes before is only a balance.
     const carried = balances.at(-2) ?? "0";

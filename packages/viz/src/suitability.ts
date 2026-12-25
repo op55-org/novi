@@ -196,6 +196,34 @@ export function onePerPlace(stats: ResultStats, x: VizColumn): boolean {
   );
 }
 
+/**
+ * Whether a column holds exactly `count` values, rows with none apart.
+ * Statistics made without rows know nothing of the values: it may.
+ */
+export function holdsValues(stats: ResultStats, column: VizColumn, count: number): boolean {
+  const own = stats.columns[column.name];
+  return own === undefined || (!own.distinctCapped && own.distinct === count);
+}
+
+/**
+ * The grouping whose two values a chart compares for each value of `x`
+ * (last year's and this year's of each product): the result's only other
+ * one, where it holds just two, and some value of `x` has a number at both,
+ * in one row each. Undefined where there is none to compare by.
+ */
+export function comparedBy(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  x: VizColumn,
+): VizColumn | undefined {
+  const others = columns.filter((column) => isDimension(column) && column.name !== x.name);
+  const [other] = others;
+  if (other === undefined || others.length > 1 || stats.uniqueGroups === false) return undefined;
+  if (!holdsValues(stats, other, 2)) return undefined;
+  const paired = stats.pairs === undefined || ownValue(stats.pairs, other.name) !== undefined;
+  return paired ? other : undefined;
+}
+
 /** Why a chart along an axis would draw three groupings over each other. */
 export const TWO_GROUPINGS =
   "Needs two groupings at most, one along the axis and one to split by: its rows would be drawn over each other.";
@@ -258,7 +286,8 @@ export function lineFit(
   area = false,
 ): Suitability {
   const shape = shapeOf(columns, stats);
-  if (shape.measures.length === 0 && shape.numbers.length === 0) return misfit(NEEDS_NUMBER);
+  // A grouping of numbers stands along the axis; it is not what a line draws.
+  if (!shape.measures.length && shape.numbers.every(isDimension)) return misfit(NEEDS_NUMBER);
   const x = shape.times[0] ?? shape.dimensions[0];
   if (!x) {
     const time = columns.find(isTemporal);

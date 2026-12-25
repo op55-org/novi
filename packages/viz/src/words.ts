@@ -62,9 +62,17 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
       other:
         "{setting} could not be used as saved; {count} bands' colors cannot be used, and the automatic ones are shown.",
     },
+  "{count} rows have a {column} that is not on the map and are not shown.": {
+    one: "{count} row has a {column} that is not on the map and is not shown.",
+    other: "{count} rows have a {column} that is not on the map and are not shown.",
+  },
   "{count} rows have a {column} that no place has and are not shown.": {
     one: "{count} row has a {column} that no place has and is not shown.",
     other: "{count} rows have a {column} that no place has and are not shown.",
+  },
+  "{count} rows have no other {column} to compare with and are not shown.": {
+    one: "{count} row has no other {column} to compare with and is not shown.",
+    other: "{count} rows have no other {column} to compare with and are not shown.",
   },
   "{count} rows have the same {place} as a later row; the later one is shown.": {
     one: "{count} row has the same {place} as a later row; the later one is shown.",
@@ -85,6 +93,22 @@ export const VIZ_MESSAGES: Readonly<Record<string, { one: string; other: string 
   "{count} earlier periods are not shown.": {
     one: "{count} earlier period is not shown.",
     other: "{count} earlier periods are not shown.",
+  },
+  "{count} rows end before they start and are not shown.": {
+    one: "{count} row ends before it starts and is not shown.",
+    other: "{count} rows end before they start and are not shown.",
+  },
+  "{count} earlier days are not shown, for want of room.": {
+    one: "{count} earlier day is not shown, for want of room.",
+    other: "{count} earlier days are not shown, for want of room.",
+  },
+  "{count} rows are not shown, for want of room.": {
+    one: "{count} row is not shown, for want of room.",
+    other: "{count} rows are not shown, for want of room.",
+  },
+  "{count} rows have no {column} and are drawn as still open.": {
+    one: "{count} row has no {column} and is drawn as still open.",
+    other: "{count} rows have no {column} and are drawn as still open.",
   },
   "{count} rows go past the ends set for the axis and are cut off.": {
     one: "{count} row goes past the ends set for the axis and is cut off.",

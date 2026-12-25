@@ -47,7 +47,8 @@ import { describe, expect, it } from "vitest";
  * the one the tile names). A result's row of a summary stands for the source rows whose groupings, worked out here
  * from the source's values, are its own; a row of a question of rows is
  * its source row. The rows a click selects are those of the drill that
- * shows them ("See these …").
+ * shows them ("See these …"). A number that counts the rows where something
+ * holds ("sum where") stands for those of them alone.
  */
 
 const SOURCE = { schema: null, table: "facts" } as const;
@@ -62,6 +63,8 @@ interface SourceRow {
   amount: number;
   value: number;
   at: string;
+  /** The day of `at`, a date of its own. */
+  day: string;
 }
 
 /**
@@ -70,96 +73,98 @@ interface SourceRow {
  * stacked segment of none) and one below zero, two series meeting (Oslo's
  * Retail and Corporate), a place of two regions, and days in three months.
  */
-const ROWS: SourceRow[] = [
-  {
-    id: 1,
-    name: "London",
-    other: "x",
-    region: "Retail",
-    latitude: 51.5,
-    longitude: -0.1,
-    amount: 0,
-    value: 1,
-    at: "2026-01-01T09:00:00Z",
-  },
-  {
-    id: 2,
-    name: "London",
-    other: "x",
-    region: "Corporate",
-    latitude: 51.5,
-    longitude: -0.1,
-    amount: 5,
-    value: 2,
-    at: "2026-01-01T18:00:00Z",
-  },
-  {
-    id: 3,
-    name: "London",
-    other: "y",
-    region: "Corporate",
-    latitude: 51.5,
-    longitude: -0.1,
-    amount: 3,
-    value: 3,
-    at: "2026-01-02T09:00:00Z",
-  },
-  {
-    id: 4,
-    name: "Paris",
-    other: "y",
-    region: "Retail",
-    latitude: 48.9,
-    longitude: 2.35,
-    amount: -2,
-    value: 4,
-    at: "2026-01-03T09:00:00Z",
-  },
-  {
-    id: 5,
-    name: "Paris",
-    other: "z",
-    region: "Corporate",
-    latitude: 48.9,
-    longitude: 2.35,
-    amount: 7,
-    value: 5,
-    at: "2026-02-01T09:00:00Z",
-  },
-  {
-    id: 6,
-    name: null,
-    other: "z",
-    region: "Retail",
-    latitude: 40,
-    longitude: 3,
-    amount: 4,
-    value: 6,
-    at: "2026-02-02T09:00:00Z",
-  },
-  {
-    id: 7,
-    name: "Oslo",
-    other: "x",
-    region: "Corporate",
-    latitude: 59.9,
-    longitude: 10.7,
-    amount: 7,
-    value: 7,
-    at: "2026-03-01T09:00:00Z",
-  },
-  {
-    id: 8,
-    name: "Oslo",
-    other: null,
-    region: "Retail",
-    latitude: 59.9,
-    longitude: 10.7,
-    amount: 7,
-    value: 8,
-    at: "2026-03-01T12:00:00Z",
-  },
-];
+const ROWS: SourceRow[] = (
+  [
+    {
+      id: 1,
+      name: "London",
+      other: "x",
+      region: "Retail",
+      latitude: 51.5,
+      longitude: -0.1,
+      amount: 0,
+      value: 1,
+      at: "2026-01-01T09:00:00Z",
+    },
+    {
+      id: 2,
+      name: "London",
+      other: "x",
+      region: "Corporate",
+      latitude: 51.5,
+      longitude: -0.1,
+      amount: 5,
+      value: 2,
+      at: "2026-01-01T18:00:00Z",
+    },
+    {
+      id: 3,
+      name: "London",
+      other: "y",
+      region: "Corporate",
+      latitude: 51.5,
+      longitude: -0.1,
+      amount: 3,
+      value: 3,
+      at: "2026-01-02T09:00:00Z",
+    },
+    {
+      id: 4,
+      name: "Paris",
+      other: "y",
+      region: "Retail",
+      latitude: 48.9,
+      longitude: 2.35,
+      amount: -2,
+      value: 4,
+      at: "2026-01-03T09:00:00Z",
+    },
+    {
+      id: 5,
+      name: "Paris",
+      other: "z",
+      region: "Corporate",
+      latitude: 48.9,
+      longitude: 2.35,
+      amount: 7,
+      value: 5,
+      at: "2026-02-01T09:00:00Z",
+    },
+    {
+      id: 6,
+      name: null,
+      other: "z",
+      region: "Retail",
+      latitude: 40,
+      longitude: 3,
+      amount: 4,
+      value: 6,
+      at: "2026-02-02T09:00:00Z",
+    },
+    {
+      id: 7,
+      name: "Oslo",
+      other: "x",
+      region: "Corporate",
+      latitude: 59.9,
+      longitude: 10.7,
+      amount: 7,
+      value: 7,
+      at: "2026-03-01T09:00:00Z",
+    },
+    {
+      id: 8,
+      name: "Oslo",
+      other: null,
+      region: "Retail",
+      latitude: 59.9,
+      longitude: 10.7,
+      amount: 7,
+      value: 8,
+      at: "2026-03-01T12:00:00Z",
+    },
+  ] satisfies Omit<SourceRow, "day">[]
+).map((row) => ({ ...row, day: row.at.slice(0, 10) }));
 
 const COLUMNS: [keyof SourceRow, BaseType, Partial<ColumnInfo>?][] = [
   ["id", "integer", { semanticType: "key", primaryKey: true }],
@@ -171,6 +176,7 @@ const COLUMNS: [keyof SourceRow, BaseType, Partial<ColumnInfo>?][] = [
   ["amount", "float"],
   ["value", "float"],
   ["at", "datetime"],
+  ["day", "date"],
 ];
 
 const metadata = metadataFrom([
@@ -206,9 +212,9 @@ function database(): DatabaseSync {
     db.aggregate(name, { ...own, ...aggregate } as never);
   }
   db.exec(
-    "CREATE TABLE facts (id INTEGER, name TEXT, other TEXT, region TEXT, latitude REAL, longitude REAL, amount REAL, value REAL, at TEXT)",
+    "CREATE TABLE facts (id INTEGER, name TEXT, other TEXT, region TEXT, latitude REAL, longitude REAL, amount REAL, value REAL, at TEXT, day TEXT)",
   );
-  const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+  const insert = db.prepare("INSERT INTO facts VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)");
   for (const row of ROWS) {
     insert.run(
       row.id,
@@ -220,6 +226,7 @@ function database(): DatabaseSync {
       row.amount,
       row.value,
       row.at,
+      row.day,
     );
   }
   return db;
@@ -257,7 +264,8 @@ function run(query: StructuredQuery): { result: ResultSet } {
     row.map((value, index) => {
       const column = compiled.columns[index];
       if (typeof value === "bigint") return Number(value);
-      if (column?.baseType === "datetime" && typeof value === "string") return Date.parse(value);
+      const time = column?.baseType === "datetime" || column?.baseType === "date";
+      if (time && typeof value === "string") return Date.parse(value);
       return value as string | number | null;
     }),
   );
@@ -276,8 +284,11 @@ function selected(query: StructuredQuery): number[] {
   return rows.map((row) => Number(row[at])).sort((a, b) => a - b);
 }
 
-/** A grouping's value of a source row, worked out here: a column, a month or a day, a bin. */
+const HOUR = 3_600_000;
+
+/** A grouping's value of a source row, worked out here: a column, a month, a day, or an hour, a bin. */
 function groupingOf(expr: Expr, row: SourceRow): string | number | null {
+  if (expr.type === "column" && expr.name === "day") return Date.parse(row.day);
   if (expr.type === "column") return row[expr.name as keyof SourceRow] ?? null;
   if (expr.type === "call" && expr.fn === "time-bucket") {
     const [of] = expr.args;
@@ -288,6 +299,7 @@ function groupingOf(expr: Expr, row: SourceRow): string | number | null {
     if (unit === "day") {
       return Date.UTC(time.getUTCFullYear(), time.getUTCMonth(), time.getUTCDate());
     }
+    if (unit === "hour") return Math.floor(time.getTime() / HOUR) * HOUR;
   }
   if (expr.type === "call" && expr.fn === "bin") {
     const [of] = expr.args;
@@ -379,6 +391,37 @@ function heldBy(
   return rows;
 }
 
+/**
+ * The two rows each arrow between one number's rows goes between: those of
+ * its name, one at each value of the grouping it compares. Its ends stand
+ * in columns of the drawing's own, so its table's row is neither's alone.
+ */
+function comparedRows(
+  result: ResultSet,
+  table: ChartDrawing["marks"][string]["table"],
+): number[][] {
+  const [name, ...others] = result.columns.filter((column) => table.has(column.name));
+  if (name === undefined || others.length > 0) throw new Error("An arrow has one name");
+  return Array.from({ length: table.length }, (_, position) => {
+    const key = table.value(name.name, position);
+    const own = Array.from({ length: result.rowCount }, (_, row) => row).filter((row) =>
+      alike(valueIn(result, name.name, row), isEmptyKey(key) ? null : key),
+    );
+    if (own.length !== 2) throw new Error("An arrow goes between two rows");
+    return own;
+  });
+}
+
+/** The rows a question's numbers count, by what it says of them (`Question.where`); every row of theirs without. */
+type Counts = (sources: readonly number[]) => number[];
+const everyRow: Counts = (sources) => [...sources];
+
+/** Whether a mark's arrows go between two rows: neither of their ends is a column of the result. */
+const comparesRows = (result: ResultSet, shape: Record<string, unknown> | undefined): boolean =>
+  shape?.type === "segment" &&
+  Array.isArray(shape.x) &&
+  !shape.x.some((field) => result.columns.some((column) => column.name === field));
+
 /** One click: what the page reads of it, and the source rows its item stands for. */
 interface Clicked {
   what: string;
@@ -399,8 +442,9 @@ function radarRows(result: ResultSet, rows: number[], shape: Record<string, unkn
   );
   const groups = new Map<string, number[]>();
   for (const row of rows) {
+    // A row with no amount is a spoke with no vertex; one infinite is not drawn.
     const amount = valueIn(result, String(shape.value), row);
-    if (amount == null || !Number.isFinite(Number(amount))) continue;
+    if (amount !== null && !Number.isFinite(Number(amount))) continue;
     const key = JSON.stringify(fields.map((field) => valueIn(result, field, row)));
     const held = shape.reduce === "sum" ? (groups.get(key) ?? []) : [];
     held.push(row);
@@ -454,11 +498,36 @@ function thingRows(
   return said.some(same) ? own : [];
 }
 
+/**
+ * The rows a calendar's day stands for, for each position of its table:
+ * those on its day, where it shows their sum, or the last of them. The
+ * questions here are answered in UTC.
+ */
+function calendarRows(
+  result: ResultSet,
+  rows: number[],
+  shape: Record<string, unknown>,
+  table: ChartDrawing["marks"][string]["table"],
+): number[][] {
+  const [date, color] = [String(shape.date), String(shape.color)];
+  const dayOf = (time: unknown) => Math.floor(Number(time) / (24 * HOUR));
+  const drawn = rows.filter(
+    (row) => valueIn(result, date, row) !== null && valueIn(result, color, row) !== null,
+  );
+  return Array.from({ length: table.length }, (_, position) => {
+    const day = dayOf(table.value(date, position));
+    const own = drawn.filter((row) => dayOf(valueIn(result, date, row)) === day);
+    const sum = own.reduce((total, row) => total + Number(valueIn(result, color, row)), 0);
+    return alike(sum, table.value(color, position)) ? own : own.slice(-1);
+  });
+}
+
 /** The items of a chart, each clicked: Herceg's list where it lists a mark's items, else a row each. */
 function chartClicks(
   drawing: ChartDrawing,
   result: ResultSet,
   sources: (row: number) => number[],
+  counts: Counts,
 ): Clicked[] {
   const out: Clicked[] = [];
   const size = { width: CONTEXT.width, height: CONTEXT.height };
@@ -490,7 +559,11 @@ function chartClicks(
           ? radarRows(result, original, shape)
           : shape?.type === "graph"
             ? linkRows(result, original, shape)
-            : undefined;
+            : typeof shape?.date === "string"
+              ? calendarRows(result, original, shape, info.table)
+              : comparesRows(result, shape)
+                ? comparedRows(result, info.table)
+                : undefined;
     const clicks: { what: string; values: ClickedValue[]; rows: number[] }[] = [];
     const own = listed
       ? items.filter((item) => item.markId === id && item.rowTable === "data")
@@ -607,7 +680,8 @@ function chartClicks(
           click.values.every((value) =>
             "value" in value
               ? alike(valueIn(result, value.column, row), value.value)
-              : inRange(result, { field: value.column, closed: false, ...value } as never).includes(
+              : !("from" in value) ||
+                inRange(result, { field: value.column, closed: false, ...value } as never).includes(
                   row,
                 ),
           ),
@@ -615,7 +689,7 @@ function chartClicks(
       out.push({
         what: click.what,
         values: click.values,
-        want: [...new Set(click.rows.flatMap(sources))].sort((a, b) => a - b),
+        want: counts([...new Set(click.rows.flatMap(sources))].sort((a, b) => a - b)),
         apart: apart.flatMap(sources),
       });
     }
@@ -669,6 +743,8 @@ function pivotClicks(
   drawing: Extract<Drawing, { kind: "pivot" }>,
   result: ResultSet,
   sources: (row: number) => number[],
+  counts: Counts,
+  query: StructuredQuery,
 ): Clicked[] {
   const out: Clicked[] = [];
   const all = Array.from({ length: result.rowCount }, (_, row) => row);
@@ -679,25 +755,31 @@ function pivotClicks(
   ];
   const holding = (name: string, value: unknown) =>
     all.filter((row) => alike(valueIn(result, name, row), value));
-  const click = (what: string, own: Record<string, unknown>, rows: number[]) =>
+  const click = (what: string, own: Record<string, unknown>, want: readonly number[]) =>
     out.push({
       what,
       values: clickedValues({ kind: "pivot-cell", ...own } as never, { drawing, result }),
-      want: [...new Set(rows.flatMap(sources))].sort((a, b) => a - b),
+      want: [...new Set(want)].sort((a, b) => a - b),
       apart: [],
     });
+  // A name is every row's that holds it: a number says which of them the question kept.
+  const heading = query.stages[0]?.breakouts?.find(({ name }) => name === drawing.rows);
+  const named = (value: unknown) =>
+    ROWS.filter((source) => heading && alike(groupingOf(heading.expr, source), value)).map(
+      (source) => source.id,
+    );
   for (const down of keys(drawing.rows)) {
     const rows = holding(drawing.rows, down);
-    click(`the row named ${String(down)}`, { rows: down }, rows);
+    click(`the row named ${String(down)}`, { rows: down }, named(down));
     for (const { column: measure } of drawing.measures) {
-      click(`the total of ${String(down)}`, { rows: down, measure }, rows);
+      click(`the total of ${String(down)}`, { rows: down, measure }, counts(rows.flatMap(sources)));
       for (const across of keys(drawing.pivot)) {
         const cell = rows.filter((row) => alike(valueIn(result, drawing.pivot, row), across));
         if (cell.length === 0) continue;
         click(
           `the cell ${String(down)}, ${String(across)}`,
           { rows: down, pivot: across, measure },
-          cell,
+          counts(cell.flatMap(sources)),
         );
       }
     }
@@ -710,13 +792,14 @@ function gridClicks(
   drawing: Extract<Drawing, { kind: "grid" }>,
   result: ResultSet,
   sources: (row: number) => number[],
+  counts: Counts,
 ): Clicked[] {
   if (!result.columns.some((column) => column.kind === "aggregation")) return [];
   return result.columns.flatMap((column) =>
     Array.from({ length: result.rowCount }, (_, row) => ({
       what: `the cell of ${column.name} in row ${row}`,
       values: clickedValues({ kind: "cell", row, column: column.name }, { drawing, result }),
-      want: sources(row),
+      want: column.role === "measure" ? counts(sources(row)) : sources(row),
       apart: [],
     })),
   );
@@ -726,11 +809,19 @@ function gridClicks(
 function clicksOf(
   drawing: Drawing,
   result: ResultSet,
-  sources: (row: number) => number[],
+  { query, where }: Pick<Question, "query" | "where">,
 ): Clicked[] {
-  if (drawing.kind === "chart") return chartClicks(drawing, result, sources);
-  if (drawing.kind === "pivot") return pivotClicks(drawing, result, sources);
-  if (drawing.kind === "grid") return gridClicks(drawing, result, sources);
+  const sources = sourcesOf(query, result);
+  const counts: Counts =
+    where === undefined
+      ? everyRow
+      : (ids) =>
+          ids.filter((id) =>
+            ROWS.some((row) => row.id === id && row[where.column] === where.value),
+          );
+  if (drawing.kind === "chart") return chartClicks(drawing, result, sources, counts);
+  if (drawing.kind === "pivot") return pivotClicks(drawing, result, sources, counts, query);
+  if (drawing.kind === "grid") return gridClicks(drawing, result, sources, counts);
   // A tile of a question of rows shows one cell, whose click filters by its
   // value, as a table's cell does: it stands for no rows of its own.
   if (drawing.kind === "tile" && result.columns.some((column) => column.kind === "aggregation")) {
@@ -739,7 +830,7 @@ function clicksOf(
       {
         what: "the tile",
         values,
-        want: drawing.source ? sources(drawing.source.row) : [],
+        want: drawing.source ? counts(sources(drawing.source.row)) : [],
         apart: [],
       },
     ];
@@ -750,25 +841,48 @@ function clicksOf(
 /**
  * The rows a click selects: those of the drill that shows them; none where
  * it offers none. In a question of rows, a click of one value (a box, a
- * node) is said by its first filter, the rows holding the value.
+ * node) is said by its first filter, the rows holding the value: its
+ * number, which may leave some of them out, opens none by itself.
  */
 function follow(query: StructuredQuery, values: readonly ClickedValue[]): number[] | undefined {
   if (values.length === 0) return [];
   const offered = drills(query, values, metadata, { timeZone: "UTC" });
+  const named = values.filter((value) => "value" in value || "from" in value);
   const these =
     offered.find((drill) => drill.kind === "underlying") ??
-    (values.length === 1 && "value" in (values[0] ?? {})
+    (named.length === 1 && "value" in (named[0] ?? {})
       ? offered.find((drill) => drill.kind === "filter")
       : undefined);
   return these?.query === undefined ? undefined : selected(these.query);
 }
 
 /** Questions of the source, as people ask them: by one grouping, two, a place, a time, a bin. */
-const QUESTIONS: {
+interface Question {
   name: string;
   query: StructuredQuery;
   settings?: Record<string, StoredSettings>;
-}[] = [
+  /** What a row holds to be counted by the question's number, where it does not count every one. */
+  where?: { column: "name" | "region"; value: string };
+}
+
+/** The groups of the largest amounts, so many of them. */
+const largest = (limit: number): Pick<StructuredQuery["stages"][number], "orderBy" | "limit"> => ({
+  orderBy: [{ by: { type: "output", name: "amount" }, direction: "desc" }],
+  limit,
+});
+const hour: NamedExpr = {
+  name: "at",
+  expr: call("time-bucket", [col("at")], { unit: "hour" }),
+};
+/** The sum of the amounts of rows holding a value. */
+const sumWhere = ({ column, value }: NonNullable<Question["where"]>): NamedExpr => ({
+  name: "amount",
+  expr: call("sum-if", [col("amount"), call("=", [col(column), lit(value)])]),
+});
+const CORPORATE = { column: "region", value: "Corporate" } as const;
+const LONDON = { column: "name", value: "London" } as const;
+
+const QUESTIONS: Question[] = [
   {
     name: "amount by name",
     query: question({ breakouts: [by("name")], aggregations: [sum("amount")] }),
@@ -877,13 +991,87 @@ const QUESTIONS: {
       aggregations: [{ name: "count", expr: call("count", []) }],
     }),
   },
+  {
+    // Two of the days have two hours: a calendar's day stands for both.
+    name: "amount by hour",
+    query: question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "hour" }) }],
+      aggregations: [sum("amount")],
+    }),
+  },
+  {
+    // Dates of their own, which no unit cut: a calendar's day is its date, and a limit leaves some.
+    name: "amount by date",
+    query: question({ breakouts: [by("day")], aggregations: [sum("amount")] }),
+  },
+  {
+    name: "the three dates of the largest amounts",
+    query: question({ breakouts: [by("day")], aggregations: [sum("amount")], ...largest(3) }),
+  },
+  {
+    // What a timeline draws of a summary: a bar from each name's first time to its last.
+    name: "the first and last time by name",
+    query: question({
+      breakouts: [by("name")],
+      aggregations: [
+        { name: "first", expr: call("min", [col("at")]) },
+        { name: "last", expr: call("max", [col("at")]) },
+      ],
+    }),
+  },
+  {
+    // A number of some of its group's rows: London and Paris have others.
+    name: "the Corporate amount by name and other",
+    query: question({ breakouts: [by("name"), by("other")], aggregations: [sumWhere(CORPORATE)] }),
+    where: CORPORATE,
+  },
+  {
+    // Oslo's hours are among them, with nothing of London's to count.
+    name: "London's amount by hour",
+    query: question({ breakouts: [hour], aggregations: [sumWhere(LONDON)] }),
+    where: LONDON,
+  },
+  {
+    // A limit takes one of London's three groups: a mark of London is of the other two.
+    name: "the six largest amounts by name, region and other",
+    query: question({
+      breakouts: [by("name"), by("region"), by("other")],
+      aggregations: [sum("amount")],
+      ...largest(6),
+    }),
+  },
+  {
+    // A limit leaves Paris one of its two regions, and Oslo both of its.
+    name: "the five largest amounts by name and region",
+    query: question({
+      breakouts: [by("name"), by("region")],
+      aggregations: [sum("amount")],
+      ...largest(5),
+    }),
+    settings: { bar: { stack: "stacked" }, area: { stack: "stacked" } },
+  },
+  {
+    // Of the first day's two hours one is left: a calendar's day is of that hour alone.
+    name: "the six largest hours",
+    query: question({ breakouts: [hour], aggregations: [sum("amount")], ...largest(6) }),
+  },
+  {
+    // The same by a filter of a later stage.
+    name: "amount by hour, the hours over 1",
+    query: {
+      ...question({}),
+      stages: [
+        { breakouts: [hour], aggregations: [sum("amount")] },
+        { filters: [call(">", [col("amount"), lit(1)])] },
+      ],
+    },
+  },
 ];
 
 describe("a click on a chart, followed to the rows it selects", () => {
-  for (const { name, query, settings } of QUESTIONS) {
+  for (const { name, query, settings, where } of QUESTIONS) {
     describe(name, () => {
       const { result } = run(query);
-      const sources = sourcesOf(query, result);
       for (const definition of builtinVisualizations()) {
         if (!definition.suitability(result.columns, resultStats(result)).fits) continue;
         it(`selects exactly the rows each item of ${definition.id} stands for`, async () => {
@@ -894,7 +1082,7 @@ describe("a click on a chart, followed to the rows it selects", () => {
             CONTEXT,
           );
           const wrong: string[] = [];
-          for (const click of clicksOf(drawn.drawing, result, sources)) {
+          for (const click of clicksOf(drawn.drawing, result, { query, where })) {
             const got = follow(query, click.values);
             if (got === undefined) {
               if (click.want.length > 0) wrong.push(`${click.what}: no drill shows its rows`);
@@ -920,7 +1108,10 @@ describe("a click on a chart, followed to the rows it selects", () => {
  * the last stage that groups, summed over the result's rows (a later stage
  * of filters or columns passes it on).
  */
-function rowsOfGroups(query: StructuredQuery): number {
+function rowsOfGroups(query: StructuredQuery, where?: Question["where"]): number {
+  const counted = where
+    ? call("count-if", [call("=", [col(where.column), lit(where.value)])])
+    : call("count", []);
   const grouping = query.stages.findLastIndex((stage) => (stage.breakouts ?? []).length > 0);
   const counting: StructuredQuery = {
     ...query,
@@ -928,10 +1119,7 @@ function rowsOfGroups(query: StructuredQuery): number {
       index === grouping
         ? {
             ...stage,
-            aggregations: [
-              ...(stage.aggregations ?? []),
-              { name: "held", expr: call("count", []) },
-            ],
+            aggregations: [...(stage.aggregations ?? []), { name: "held", expr: counted }],
           }
         : stage,
     ),
@@ -945,10 +1133,9 @@ function rowsOfGroups(query: StructuredQuery): number {
 }
 
 describe("a drill that changes the groups, followed to the rows it groups", () => {
-  for (const { name, query, settings } of QUESTIONS) {
+  for (const { name, query, settings, where } of QUESTIONS) {
     it(`${name}: a zoom's and every split's groups hold the rows the clicked group stands for`, async () => {
       const { result } = run(query);
-      const sources = sourcesOf(query, result);
       // Each different click any visualization of the result gives, once.
       const clicks = new Map<string, Clicked>();
       for (const definition of builtinVisualizations()) {
@@ -959,7 +1146,7 @@ describe("a drill that changes the groups, followed to the rows it groups", () =
           { type: definition.id, settings: settings?.[definition.id] ?? {} },
           CONTEXT,
         );
-        for (const click of clicksOf(drawn.drawing, result, sources)) {
+        for (const click of clicksOf(drawn.drawing, result, { query, where })) {
           if (click.want.length > 0) clicks.set(JSON.stringify(click.values), click);
         }
       }
@@ -977,7 +1164,12 @@ describe("a drill that changes the groups, followed to the rows it groups", () =
               : [],
         );
         for (const regrouping of regroupings) {
-          const held = rowsOfGroups(regrouping.query);
+          // A name clicked is of every row of its group; a number of those it counts.
+          const numbers = result.columns.filter((column) => column.role === "measure");
+          const ofNumber = click.values.some((value) =>
+            numbers.some(({ name }) => name === value.column),
+          );
+          const held = rowsOfGroups(regrouping.query, ofNumber ? where : undefined);
           // Rows the chart leaves out that hold every value the click names may be among them.
           if (held < click.want.length || held > click.want.length + click.apart.length) {
             wrong.push(
@@ -999,7 +1191,7 @@ async function followed(
 ): Promise<(Clicked & { got: number[] | undefined })[]> {
   const { result } = run(query);
   const drawn = await drawVisualization(registry, result, { type, settings }, CONTEXT);
-  return clicksOf(drawn.drawing, result, sourcesOf(query, result)).map((click) => ({
+  return clicksOf(drawn.drawing, result, { query }).map((click) => ({
     ...click,
     got: follow(query, click.values),
   }));
@@ -1066,6 +1258,20 @@ describe("the clicks at the edges", () => {
       click.values.some((value) => "value" in value && value.value === "Oslo"),
     );
     expect(oslo.map((click) => click.got)).toEqual(expect.arrayContaining([[7], [8]]));
+  });
+
+  it("a calendar's day of two hours selects the rows of both, and of rows those of its day", async () => {
+    const byHour = question({
+      breakouts: [{ name: "at", expr: call("time-bucket", [col("at")], { unit: "hour" }) }],
+      aggregations: [sum("amount")],
+    });
+    for (const query of [byHour, rows]) {
+      const days = await followed(query, "calendar", { color: "amount" });
+      const got = days.map((day) => day.got ?? []);
+      got.sort((a, b) => (a[0] ?? 0) - (b[0] ?? 0));
+      expect(got).toEqual([[1, 2], [3], [4], [5], [6], [7, 8]]);
+      for (const day of days) expect(day.got).toEqual(day.want);
+    }
   });
 
   it("a waterfall's added total stands for no row, and names none", async () => {

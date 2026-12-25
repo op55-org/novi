@@ -109,6 +109,8 @@ the screen they belong to.
 | Gauge: Bands | Colored ranges of the dial, each up to its end. |
 | Pie: Smallest slice | A share of the whole (0.02 is 2%). Smaller slices join "Other". |
 | Histogram: Height | Empty counts rows. |
+| Calendar | Draws a number for each day. Weeks start on the day the question or this installation says; answers kept from before that was recorded start on Monday. |
+| Map of countries · Country | A column of country names in English or of ISO codes with two or three letters. A row the map cannot place is counted under it. AQ, BV, GS, HM, IO, PN and UM are not on the map. |
 | Map of points · Street map | On by default. Turn it off for country outlines. It says when the points are too near a pole or an administrator needs to [set up street maps](#street-maps). |
 
 On a street map, drag to pan. Hold Control or Command and scroll to
@@ -116,6 +118,10 @@ zoom. The wheel alone scrolls the page. Use the map's buttons, or
 press + and − to zoom, Shift with the arrows to pan and 0 to reset.
 Expand a narrow card for the buttons. Zooming out stops at the whole world.
 The credit wraps below the map, clear of its points.
+
+Borders on both maps are those in fact, not every claim, as drawn by
+Natural Earth (public domain). Small countries are dots. Where two would
+cover each other they are drawn side by side.
 
 If any point lies more than 80° north or south, the map uses country
 outlines so every point stays in view. If tiles fail to load, you see

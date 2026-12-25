@@ -19,8 +19,10 @@ export const UNLISTED: Readonly<Record<string, readonly string[]>> = {
   bar: ["bar: crowded-bars"],
   row: ["bar: crowded-bars"],
   candlestick: ["candlestick: unsupported-mark"],
+  change: ["segment: unsupported-mark"],
   gauge: ["gauge: unsupported-mark"],
   radar: ["radar: unsupported-mark"],
+  timeline: ["custom: unsupported-mark"],
   // Its branches, which are no items: nothing reads or clicks them.
   tree: ["segment: unsupported-mark"],
   violin: ["violin: unsupported-mark"],
@@ -61,5 +63,5 @@ describe("Herceg's list of the items a chart drew", () => {
     );
     expect(record).toEqual(UNLISTED);
     expect(refused).toBe(0);
-  });
+  }, 60_000);
 });

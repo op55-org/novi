@@ -1,4 +1,4 @@
-import type { BaseMap, ClickedValue, Json, ResultSet } from "@novi/core";
+import type { BaseMap, ClickedValue, Json, ResultSet, TimeUnit } from "@novi/core";
 import type { ChartConfig, ItemTarget } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import type { VizColumn } from "./columns.ts";
@@ -210,6 +210,7 @@ export interface BuildInput<S> {
  * | `negative` | Have a negative amount where only zero or more can be drawn (a slice, a rectangle of a treemap). |
  * | `not-positive` | Have zero or less where only more than zero can be drawn (a flow's width). |
  * | `no-place` | Have a latitude or a longitude that no place has: beyond 90° or 180° either way. |
+ * | `unpaired` | Hold one of the two values a chart compares, with no row of the other to go with them. |
  * | `repeated` | Share their place with a later row, which is the one drawn (a radar's spoke, a heatmap's cell). |
  * | `cycle` | Flow back to where they came from (a Sankey diagram). |
  * | `outside-range` | Have an open or a close outside their low and high: a candle cannot be drawn of them. |
@@ -223,7 +224,6 @@ export interface BuildInput<S> {
  * | `thin-link` | Are of a link past the most a drawing has room for: the widest are drawn. |
  * | `loop` | Link something to itself, where only links between two things can be drawn. |
  * | `no-link` | Name one thing and nothing it is linked to: the thing is drawn, with no link. |
- * | `no-room` | Name one thing and nothing it is linked to, past the most things there is room for. |
  * | `goal-outside` | Are drawn without the goal set for them, which their axis cannot show. |
  */
 export type DrawingIssueReason =
@@ -233,11 +233,16 @@ export type DrawingIssueReason =
   | "negative"
   | "not-positive"
   | "no-place"
+  | "not-on-map"
+  | "unpaired"
   | "repeated"
   | "cycle"
   | "outside-range"
   | "beyond-first"
   | "earlier"
+  | "ends-early"
+  | "no-room"
+  | "open"
   | "cut-off"
   | "shared"
   | "gathered"
@@ -246,12 +251,12 @@ export type DrawingIssueReason =
   | "thin-link"
   | "loop"
   | "no-link"
-  | "no-room"
   | "approximate"
   | "rounded-shares"
   | "lossy"
   | "not-finite"
   | "size-key"
+  | "color-key"
   | "unnamed"
   | "unbalanced"
   | "goal-outside";
@@ -311,13 +316,27 @@ export interface SeriesInfo {
 
 /** What a chart's mark draws, so a click on one of its items can be read. */
 export interface MarkInfo {
-  /** The table the mark draws: the result's, or one reshaped from it with the same column names. */
+  /**
+   * The table the mark draws: the result's, or one reshaped from it with the
+   * same column names. A click opens the rows of the result its item is
+   * drawn from, so a table says which those are: one of the result's rows
+   * (`rowsOf`, `keptRows`, `tableOf`) does so by itself, and one whose rows
+   * combine several does by `members`. Where neither says, a click on a
+   * number of several rows opens none.
+   */
   table: HercegTable;
-  /** Original result positions for each row of a precomputed sum. */
+  /** The rows of the result each row of `table` combines: a sum's, a day's, the two an arrow goes between. */
   members?: readonly (readonly number[])[] | undefined;
   /** The result columns its items stand for: groupings first, then measures. */
   dimensions: readonly string[];
   measures: readonly string[];
+  /**
+   * The unit a time among `dimensions` is drawn by, where its column's own
+   * is finer or it has none: an item stands for the whole period its rows
+   * are in (a calendar's day, of orders by the hour or of plain dates), not
+   * for their own times.
+   */
+  drawnBy?: Readonly<Record<string, TimeUnit>> | undefined;
   /**
    * For marks that reshaped the data in a way Herceg's click cannot
    * describe: the values an item stands for, or undefined to read it as

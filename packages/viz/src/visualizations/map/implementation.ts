@@ -1,13 +1,5 @@
 import { type BaseMap, SERIES_SETTINGS_KEY } from "@novi/core";
-import {
-  type ChartConfig,
-  type FeatureCollection,
-  fromGeoJSON,
-  geopoint,
-  geoshape,
-  type Schema,
-  type Table,
-} from "herceg";
+import { type ChartConfig, geopoint } from "herceg";
 import {
   baseOptions,
   categoryValues,
@@ -17,6 +9,14 @@ import {
   withSeriesTitles,
 } from "../../charts/common.ts";
 import { isNameGrouping } from "../../charts/parts.ts";
+import {
+  type Extent,
+  extent,
+  isWorldwide,
+  MERCATOR_BAND,
+  outlines,
+  viewOf,
+} from "../../charts/world.ts";
 import { colorScale } from "../../colors.ts";
 import {
   columnNamed,
@@ -34,7 +34,6 @@ import type {
   VisualizationImplementation,
 } from "../../contracts.ts";
 import { IssueList, keptRows, type Needed, rowsMeeting } from "../../issues.ts";
-import world from "../../maps/world.json" with { type: "json" };
 import { recordByName } from "../../records.ts";
 import {
   type CommonSettings,
@@ -50,7 +49,7 @@ import {
   titleSection,
 } from "../../settings.ts";
 import { statsOf } from "../../stats.ts";
-import { chromeColors, paletteColor } from "../../theme.ts";
+import { paletteColor } from "../../theme.ts";
 
 /**
  * A map of points: a point per row at its latitude and longitude, sized by
@@ -67,14 +66,6 @@ export interface MapSettings extends CommonSettings {
   legend: LegendPlace;
   showBaseMap: boolean;
   seriesSettings: Record<string, SeriesSettings>;
-}
-
-let countries: Table<Schema> | undefined;
-
-/** The world's countries, read once. */
-function worldTable(): Table<Schema> {
-  countries ??= fromGeoJSON(world as FeatureCollection);
-  return countries;
 }
 
 export const implementation: VisualizationImplementation<MapSettings> = {
@@ -238,7 +229,6 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       label: pointName(key),
       color: scale.map[key] ?? "",
     }));
-    const chrome = chromeColors(context.theme);
     // A point needs coordinates, and a size where points are sized.
     const issues = new IssueList(input);
     const needs: Needed[] = [
@@ -275,13 +265,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       tiles && lon && lon.max - lon.min > 270
         ? extent(longitudes.map((x) => (x < 0 ? x + 360 : x)))
         : lon;
-    const outlines = () =>
-      geoshape(worldTable(), {
-        id: "countries",
-        labelField: "name",
-        stroke: chrome.card,
-        strokeWidth: 0.6,
-      });
+    const ground = () => outlines(context.theme);
     const options: ChartConfig = {
       ...baseOptions(input, settings),
       fields,
@@ -296,7 +280,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
       ),
       ...(color ? { scales: { color: scale } } : {}),
       marks: [
-        ...(tiles ? [] : [outlines()]),
+        ...(tiles ? [] : [ground()]),
         geopoint(points, {
           id: "points",
           latitude: latitude.name,
@@ -328,7 +312,7 @@ export const implementation: VisualizationImplementation<MapSettings> = {
               return {
                 ...chart,
                 projection: projectionFor(lat, lon, null),
-                marks: [outlines(), ...chart.marks],
+                marks: [ground(), ...chart.marks],
               };
             },
           }
@@ -376,11 +360,6 @@ function closestOpening({ maxZoom = 22 }: Pick<BaseMap, "maxZoom">): number {
   return Math.min(maxZoom, Math.max(12, maxZoom - 7));
 }
 
-interface Extent {
-  min: number;
-  max: number;
-}
-
 /**
  * Fit the points drawn. Tiles need Mercator even for a world view.
  * Without them, prefer Equal Earth for the world and near either pole.
@@ -390,28 +369,8 @@ function projectionFor(
   lon: Extent | undefined,
   tiles: BaseMap | null | undefined,
 ): NonNullable<ChartConfig["projection"]> {
-  if (lat === undefined || lon === undefined) return { type: "equal-earth", fit: "world" };
-  const width = lon.max - lon.min;
-  const height = lat.max - lat.min;
-  if (width > 90 || height > 50) return { type: tiles ? "mercator" : "equal-earth", fit: "world" };
-  if (tiles) return streetProjection(lat, lon);
-  // A margin of a fifth each way, and at least a region's span (12° by 7°),
-  // so points in one country show the country and its neighbors.
-  const padX = Math.max(width * 0.2, (12 - width) / 2);
-  const padY = Math.max(height * 0.2, (7 - height) / 2);
-  const south = lat.min - padY;
-  const north = lat.max + padY;
-  if (south < -MERCATOR_BAND || north > MERCATOR_BAND) {
-    return { type: "equal-earth", fit: "world" };
-  }
-  const clampLon = (value: number) => Math.max(-180, Math.min(180, value));
-  return {
-    type: "mercator",
-    fit: [
-      [clampLon(lon.min - padX), south],
-      [clampLon(lon.max + padX), north],
-    ],
-  };
+  if (!tiles || lat === undefined || lon === undefined) return viewOf(lat, lon);
+  return isWorldwide(lat, lon) ? { type: "mercator", fit: "world" } : streetProjection(lat, lon);
 }
 
 // Mercator northing in the same units as longitude, 360 per world.
@@ -442,20 +401,4 @@ function streetProjection(lat: Extent, lon: Extent): NonNullable<ChartConfig["pr
       [wrap(x + halfWidth), latitudeOf(y + halfHeight)],
     ],
   };
-}
-
-/** Beyond the band use country outlines so no point is dropped at Mercator's limit. */
-const MERCATOR_BAND = 80;
-
-/** The least and greatest finite values, or undefined for none. */
-function extent(values: ArrayLike<number>): Extent | undefined {
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
-  for (let index = 0; index < values.length; index++) {
-    const value = values[index] ?? Number.NaN;
-    if (!Number.isFinite(value)) continue;
-    min = Math.min(min, value);
-    max = Math.max(max, value);
-  }
-  return min <= max ? { min, max } : undefined;
 }

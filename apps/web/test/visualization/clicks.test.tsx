@@ -1,3 +1,5 @@
+import type { ResultSet } from "@novi/core";
+import { makeResult } from "@novi/viz/fixtures";
 import { fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
@@ -9,10 +11,10 @@ import {
 } from "../../src/features/visualization/index.ts";
 import { renderWithRegistry, useBoxes } from "./harness.tsx";
 
-/** A sample drawn as `type`, with every click it reports collected. */
-async function drawn(key: string, type: string, takesClick?: TakesClick) {
-  const result = sample(key)?.result();
-  if (result === undefined) throw new Error(`No sample ${key}.`);
+/** A sample, or a result, drawn as `type`, with every click it reports collected. */
+async function drawn(of: string | ResultSet, type: string, takesClick?: TakesClick) {
+  const result = typeof of === "string" ? sample(of)?.result() : of;
+  if (result === undefined) throw new Error(`No sample ${String(of)}.`);
   const onClick = vi.fn<(event: VisualizationClickEvent) => void>();
   const onRender = vi.fn();
   const view = renderWithRegistry(
@@ -126,6 +128,89 @@ describe("the click contract", () => {
     ]);
     expect(range?.anchor.width).toBeGreaterThan(0);
     expect(range?.anchor.height).toBeGreaterThan(0);
+  });
+
+  it("a calendar's day of several hours: the whole day and the hours its number counts, from the keyboard", async () => {
+    // Monday, January 5, 2026, and the Tuesday after, twelve hours each.
+    const monday = Date.UTC(2026, 0, 5);
+    const hours = makeResult(
+      [
+        { name: "hour", displayName: "Hour", baseType: "datetime", unit: "hour" },
+        {
+          name: "count",
+          displayName: "Count",
+          baseType: "integer",
+          kind: "aggregation",
+          additive: true,
+        },
+      ],
+      Array.from({ length: 24 }, (_, index) => [monday + index * 2 * 3_600_000, index + 1]),
+    );
+    const { container, clicks } = await drawn(hours, "calendar");
+    figureOf(container).focus();
+    // Home goes to the first cell, the week's first day.
+    await userEvent.setup().keyboard("{ArrowRight}{Home}{Enter}");
+    expect(clicks()).toEqual([
+      expect.objectContaining({
+        kind: "item",
+        values: [
+          { column: "hour", from: monday, to: monday + 86_400_000 },
+          {
+            column: "count",
+            of: Array.from({ length: 12 }, (_, index) => {
+              const from = monday + index * 2 * 3_600_000;
+              return [{ column: "hour", from, to: from + 3_600_000 }];
+            }),
+            whole: true,
+          },
+        ],
+        cause: "keyboard",
+      }),
+    ]);
+  });
+
+  it("a timeline's bar: its row, from the keyboard", async () => {
+    const day = (date: number) => Date.UTC(2026, 0, date);
+    const work = makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string", kind: "raw" },
+        { name: "started_at", displayName: "Started at", baseType: "datetime", kind: "raw" },
+        { name: "ended_at", displayName: "Ended at", baseType: "datetime", kind: "raw" },
+      ],
+      [
+        ["Design", day(1), day(9)],
+        ["Data", day(12), day(20)],
+      ],
+    );
+    const { container, clicks } = await drawn(work, "timeline");
+    figureOf(container).focus();
+    await userEvent.setup().keyboard("{ArrowRight}{Home}{Enter}");
+    expect(clicks()).toHaveLength(1);
+    expect(clicks()[0]?.values).toContainEqual({ column: "team", value: "Design" });
+    expect(clicks()[0]?.values).toContainEqual({ column: "started_at", value: day(1) });
+  });
+
+  it("an arrow from one number to another: its name and the number after, from the keyboard", async () => {
+    const count = { baseType: "integer", kind: "aggregation", additive: true } as const;
+    const moves = makeResult(
+      [
+        { name: "team", displayName: "Team", baseType: "string" },
+        { name: "last_year", displayName: "Last year", ...count },
+        { name: "this_year", displayName: "This year", ...count },
+      ],
+      [
+        ["Design", 4, 9],
+        ["Data", 12, 7],
+      ],
+    );
+    const { container, clicks } = await drawn(moves, "change");
+    figureOf(container).focus();
+    await userEvent.setup().keyboard("{ArrowRight}{Home}{Enter}");
+    expect(clicks()).toHaveLength(1);
+    expect(clicks()[0]?.values).toEqual([
+      { column: "team", value: "Design" },
+      { column: "this_year", value: 9 },
+    ]);
   });
 
   it("a table's cell: its value, anchored where the pointer was", async () => {

@@ -9,7 +9,6 @@ import type {
   SeriesInfo,
   StoredSettings,
 } from "../contracts.ts";
-import { carriedAsDigits } from "../exact.ts";
 import { IssueList } from "../issues.ts";
 import type { SettingsPanel } from "../panel.ts";
 import { recordByName } from "../records.ts";
@@ -27,7 +26,7 @@ import type { ResultStats } from "../stats.ts";
 import { ONE_ROW_PER_STEP } from "../suitability.ts";
 import { EMPTY, type HercegTable } from "../table.ts";
 import { paletteColor } from "../theme.ts";
-import { layoutAmounts, summedRows } from "./amounts.ts";
+import { layoutAmounts, partsOf, summedRows, sumsNeedDigits } from "./amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -225,9 +224,11 @@ export function buildHierarchy(
     fields,
     names.map((_, i) => names.slice(0, i + 1)),
   );
+  const parts = names.length === 1 ? partsOf(input, rows, names, measure.name) : [];
   const reduced =
-    carriedAsDigits(measure) && names.length === 1
+    names.length === 1 && sumsNeedDigits(input, rows, measure, fields, parts)
       ? summedRows(input, rows, names, measure, fields, {
+          parts,
           shares: kind !== "funnel" ? "whole" : settings.sort === "value" ? "largest" : "first",
         })
       : undefined;

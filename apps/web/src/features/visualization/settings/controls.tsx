@@ -1,6 +1,7 @@
 import type { Json, ResultColumn } from "@novi/core";
 import {
   acceptsColumn,
+  type ColorControl,
   type ColumnControl,
   type ColumnFilter,
   holdersOf,
@@ -483,12 +484,13 @@ export function ColorSetting({
   path,
   current,
   context,
-}: ControlProps<{ kind: "color"; label: string; help?: string | undefined }>) {
+}: ControlProps<Pick<ColorControl, "kind" | "label" | "help" | "automatic">>) {
   const name = useId();
   const stored = storedAt(context.stored, path);
   const slot = slotOf(stored);
   const names = paletteNames();
-  const automatic = typeof current === "string" ? current : paletteColor(0, "auto");
+  const automatic =
+    control.automatic ?? (typeof current === "string" ? current : paletteColor(0, "auto"));
   const row = rowProps(control, path, context);
   return (
     <SettingRow {...row} labelAs="group">

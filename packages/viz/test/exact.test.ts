@@ -110,6 +110,17 @@ function hardResults(): { name: string; result: ResultSet }[] {
       ),
     },
     {
+      name: "two measures a digit apart",
+      result: makeResult(
+        [TEAM, BIG_COLUMN, exact("other", "Other")],
+        [
+          ["A", digits(BIG), digits(BIG + 1n)],
+          ["B", digits(BIG + 1n), digits(BIG + 1n)],
+          ["C", digits(BIG + 3n), digits(BIG + 2n)],
+        ],
+      ),
+    },
+    {
       name: "decimals of thirty digits",
       result: makeResult(
         [
@@ -224,6 +235,17 @@ describe("numbers carried as their digits", () => {
         ),
         `${definition.id} writes none of its values`,
       ).toBe(true);
+    }
+  });
+
+  it("are written digit for digit where their double is written as another number", async () => {
+    // 2^60 is a double, whose shortest decimal is 1152921504606847000.
+    const result = makeResult([TEAM, BIG_COLUMN], [["A", digits(2n ** 60n)]]);
+    for (const type of ["table", "bar", "number"]) {
+      const { drawing } = await draw(type, result);
+      const written = render(drawing, result);
+      expect(written, type).toContain("1,152,921,504,606,846,976");
+      expect(written, type).not.toContain("1,152,921,504,606,847,000");
     }
   });
 

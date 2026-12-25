@@ -2,6 +2,7 @@ import type { Json, ResultSet } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import * as fixtures from "../src/fixtures.ts";
 import {
+  accepts,
   apartKeys,
   type ColumnControl,
   columnPickers,
@@ -142,18 +143,25 @@ describe("a picker offers only what its chart takes", () => {
                   stored,
                   resolved: (key: string) => resolvedOf(after.settings, key),
                 };
+                const idle: string[] = [];
                 for (const other of columnPickers(implementation.panel)) {
                   if (other.min === 0 || held(after.settings, other.key).length > 0) continue;
+                  // One that takes nothing of this result asks nothing, and the chart draws without it.
+                  if (!shown(implementation, other, result, stored, after.settings)) {
+                    idle.push(other.key);
+                    continue;
+                  }
                   if (offeredColumns(other, state).length > 0) continue;
                   if (holdersOf(other, state).length > 0) continue;
                   faults.push(`${where}: ${other.key} holds nothing and has nothing to say`);
                 }
                 // What a chart needs of another picker it says in its place;
-                // a column it would not take there is refused as stale.
+                // a column it would not take there is refused as stale, and
+                // one that shows no picker for it cannot be needed.
                 try {
                   drawWith(implementation, definition.id, result, stored, staticContext(), stats);
                 } catch (error) {
-                  if (staleSettings(error) !== undefined) {
+                  if (staleSettings(error) !== undefined || idle.length > 0) {
                     faults.push(
                       `${where}: ${error instanceof Error ? error.message : String(error)}`,
                     );
@@ -255,5 +263,89 @@ describe("a combined chart along single times", () => {
 
   it("offers no times two rows share: alone along the axis, a place holds one row", async () => {
     expect(await offeredX(atTimes(true))).not.toContain("at");
+  });
+});
+
+describe("a picker of times down to a unit", () => {
+  const day = { families: ["temporal"], coarsest: "day" } as const;
+  const time = { role: "dimension", family: "temporal" } as const;
+
+  it("offers that unit, finer ones, and single times", () => {
+    for (const unit of [undefined, "minute", "hour", "day"] as const) {
+      expect(accepts(day, { ...time, unit }), String(unit)).toBe(true);
+    }
+  });
+
+  it("offers no coarser one: a month's one time stands on no day", () => {
+    for (const unit of ["week", "month", "quarter", "year"] as const) {
+      expect(accepts(day, { ...time, unit }), unit).toBe(false);
+    }
+  });
+});
+
+describe("a picker of a chart that draws two numbers of one grouping, or one number of two", () => {
+  const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
+  const YEAR = { name: "year", displayName: "Year", baseType: "string" } as const;
+  const number = (name: string) =>
+    ({ name, displayName: name, baseType: "integer", kind: "aggregation" }) as const;
+  /** The columns each picker of the chart offers over a result, by its key. */
+  const offers = async (result: ResultSet) => {
+    const implementation = await registry.load("change");
+    const stats = resultStats(result);
+    const { settings } = resolveSettings(implementation, result.columns, stats, {});
+    return Object.fromEntries(
+      columnPickers(implementation.panel).map((picker) => [
+        picker.key,
+        offeredColumns(picker, {
+          panel: implementation.panel,
+          columns: result.columns,
+          stats,
+          stored: {},
+          resolved: (key) => resolvedOf(settings, key),
+        }).map((column) => column.name),
+      ]),
+    );
+  };
+
+  it("offers the two numbers of one grouping, and nothing to split by", async () => {
+    const result = fixtures.makeResult([TEAM, number("a"), number("b")], [["A", 1, 2]]);
+    expect(await offers(result)).toEqual({
+      name: ["team"],
+      from: ["a", "b"],
+      to: ["a", "b"],
+      value: [],
+      split: [],
+    });
+  });
+
+  it("offers the number of two groupings, and only the one of two values to split by", async () => {
+    const result = fixtures.makeResult(
+      [TEAM, YEAR, number("a"), number("b")],
+      [
+        ["A", "2025", 1, 2],
+        ["A", "2026", 1, 2],
+        ["B", "2025", 1, 2],
+        ["C", "2025", 1, 2],
+      ],
+    );
+    expect(await offers(result)).toEqual({
+      name: ["team"],
+      from: [],
+      to: [],
+      value: ["a", "b"],
+      split: ["year"],
+    });
+  });
+
+  it("offers either grouping where both hold two values", async () => {
+    const result = fixtures.makeResult(
+      [TEAM, YEAR, number("a")],
+      [
+        ["A", "2025", 1],
+        ["A", "2026", 1],
+        ["B", "2025", 1],
+      ],
+    );
+    expect(await offers(result)).toMatchObject({ name: ["team", "year"], split: ["team", "year"] });
   });
 });

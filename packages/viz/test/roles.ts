@@ -1,4 +1,5 @@
 import { type Json, type ResultSet, viewGroups } from "@novi/core";
+import type { FieldRule } from "herceg/fields";
 import {
   accepts,
   type ColumnControl,
@@ -14,6 +15,7 @@ import {
 import { aggregatedField, fieldOf, fieldsOf, type Spec, specOf } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { isBranching } from "./branches.ts";
+import { comparedOf } from "./compared.ts";
 import { handed } from "./handed.ts";
 import { columnOf } from "./placed.ts";
 
@@ -58,6 +60,7 @@ export function offers(control: ColumnControl, column: VizColumn): boolean {
     semanticType: column.semanticType,
     additive: addsUp(column),
     binned: isBinned(column),
+    unit: column.unit,
     groups: viewGroups(column),
   });
 }
@@ -115,6 +118,7 @@ const CHANNELS = [
   "color",
   "weight",
   "label",
+  "date",
 ];
 
 /** The fields a mark's spec reads: every channel, its colors' field, and its `…Field` options. */
@@ -193,6 +197,59 @@ export function columnsRead(drawing: Drawing, result: ResultSet): Map<string, st
   return out;
 }
 
+/**
+ * The result's columns drawn by the marks a chart places by fields of its
+ * own (a timeline's bars, on the lines of their lanes, as far as an end
+ * not known is drawn), beside those their channels read: the ones those
+ * fields are labelled as, which their tooltip tells, and those it names
+ * them by, in its heading and its line. What a tooltip only lists under
+ * them is no drawing of it.
+ */
+export function columnsTold(drawing: Drawing, result: ResultSet): string[] {
+  if (drawing.kind !== "chart") return [];
+  const names = new Set(result.columns.map((column) => column.name));
+  const rules = (drawing.options.fields ?? []) as FieldRule[];
+  const labelled = (name: string) =>
+    rules.findLast((rule) => rule.match === name && rule.label !== undefined)?.label;
+  const told = drawing.options.marks.flatMap((mark) => {
+    const spec = specOf(mark);
+    if (typeof spec?.id !== "string" || drawing.marks[spec.id] === undefined) return [];
+    // Segments of two rows each are drawn of the number at both, by the grouping that tells them apart.
+    const { table, members } = drawing.marks[spec.id] ?? {};
+    const compared = table && members && comparedOf(spec, table, members, result);
+    if (compared) return [compared.measure, compared.by, compared.name];
+    const own = [...fieldsOf(spec, "x"), ...fieldsOf(spec, "y")].filter((name) => !names.has(name));
+    if (own.length === 0) return [];
+    const labels = new Set(own.map(labelled));
+    labels.delete(undefined);
+    return [
+      ...tooltipFields(spec, ["heading", "content"]),
+      ...tooltipFields(spec, ["fields"]).filter((name) => labels.has(labelled(name))),
+    ];
+  });
+  return [...new Set(told.filter((name) => names.has(name)))];
+}
+
+/** The fields a mark's own tooltip names: in its heading and its line, then under them. */
+export function tooltipFields(
+  spec: Spec,
+  parts: readonly ("heading" | "content" | "fields")[] = ["heading", "content", "fields"],
+): string[] {
+  const { tooltip } = spec;
+  if (tooltip === null || typeof tooltip !== "object") return [];
+  return parts.flatMap((part) => {
+    const own = (tooltip as Spec)[part];
+    if (!Array.isArray(own)) return [];
+    return own.flatMap((entry: unknown) =>
+      typeof entry === "string"
+        ? part === "fields"
+          ? [entry]
+          : []
+        : (fieldOf({ entry }, "entry") ?? []),
+    );
+  });
+}
+
 /** A column's name as a person reads it in a fault. */
 function shown(result: ResultSet, name: string): string {
   return `“${columnNamed(result.columns, name)?.displayName ?? name}”`;
@@ -242,7 +299,7 @@ export function roleFaults(
       if (!chosen) faults.push(`${part} reads ${shown(result, name)}, which no setting chose`);
     }
   }
-  const all = new Set([...read.values()].flat());
+  const all = new Set([...[...read.values()].flat(), ...columnsTold(drawing, result)]);
   // A tile of no rows shows no cell: it reads nothing a choice could be held to.
   const none = drawing.kind === "tile" && drawing.source === null && result.rowCount === 0;
   for (const role of roles) {

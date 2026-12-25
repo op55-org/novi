@@ -84,6 +84,28 @@ export const isLongitude = (column: VizColumn): boolean =>
   (column.semanticType === "longitude" ||
     (column.semanticType === undefined && LONGITUDE.test(column.name)));
 
+/** Whether a column's name, or the one people see, holds one of some words: "closed_at", "Closed at", "closedAt". */
+export function isNamedBy(column: VizColumn, words: ReadonlySet<string>): boolean {
+  return [column.name, column.displayName].some((name) => holdsWord(name, words));
+}
+
+/** Whether a text holds one of some words, whole: "This year", "thisYear", and "this_year" hold "this". */
+export const holdsWord = (text: string, words: ReadonlySet<string>): boolean =>
+  text
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .split(/[^\p{L}]+/u)
+    .some((word) => words.has(word));
+
+const COUNTRY = new Set(["country", "countries", "nation"]);
+
+/** Names of countries: by its semantic type, or a name that says so. */
+export const isCountry = (column: VizColumn): boolean =>
+  isDimension(column) &&
+  family(column) === "string" &&
+  (column.semanticType === "country" ||
+    (column.semanticType === undefined && isNamedBy(column, COUNTRY)));
+
 /**
  * Whether values of a column add up: an aggregation that says so (sums and
  * counts), or a raw number that is an amount rather than an identifier, a

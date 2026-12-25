@@ -218,7 +218,7 @@ describe("a network's links", () => {
     expect(items(mixed.drawing).things).toHaveLength(MOST_THINGS);
     expect(items(mixed.drawing).things).toContain("Ben");
     expect(noticeTexts(mixed.drawn.notices)).toEqual([
-      `${MOST_THINGS + 2} rows have no To and are not shown, for want of room.`,
+      `${MOST_THINGS + 2} rows are not shown, for want of room.`,
       `${MOST_THINGS - 2} rows have no To: what they name is drawn with no link.`,
     ]);
   });

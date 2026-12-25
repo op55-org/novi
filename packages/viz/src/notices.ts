@@ -208,7 +208,10 @@ function entryName(context: IssueContext, name: string): string {
 }
 
 /** The name people see for a column: the name it was saved under, else its display name. */
-function nameOf(context: Pick<IssueContext, "stored" | "columns">, column: string): string {
+function nameOf(
+  context: Pick<IssueContext, "stored" | "columns" | "panel">,
+  column: string,
+): string {
   return savedName(context, column) ?? columnNamed(context.columns, column)?.displayName ?? column;
 }
 

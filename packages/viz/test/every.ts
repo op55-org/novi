@@ -25,7 +25,7 @@ import {
   type VisualizationImplementation,
   type VisualizationRegistry,
 } from "../src/index.ts";
-import { ISSUE_MESSAGES } from "../src/issues.ts";
+import { ISSUE_MESSAGES, SAID_FOR_ROOM } from "../src/issues.ts";
 import { account, readText, specOf, writesKey } from "./accounting.ts";
 import { crossBases, crossResults } from "./cross.ts";
 import { readDrawing } from "./drawn.ts";
@@ -35,7 +35,7 @@ import { NOTICES } from "./notices.ts";
 import { decoded, reported } from "./omissions.ts";
 import { colorScaleOf } from "./placed.ts";
 import { drawingFaults, MARK_KINDS, MARKS_READ, SIZE } from "./read.ts";
-import { columnsRead, roleFaults } from "./roles.ts";
+import { columnsRead, columnsTold, roleFaults } from "./roles.ts";
 
 /** Said where a column a picker chose is gone, or cannot be used there. */
 const GONE = "{setting}: “{column}” is no longer in the results.";
@@ -414,7 +414,10 @@ export function movedControls(panel: SettingsPanel, trial: Trial): string[] {
   const text = seen.text;
   const shown = seen.shown.toLowerCase();
   const drawing = seen.drawn.drawing;
-  const read = new Set([...columnsRead(drawing, result).values()].flat());
+  const read = new Set([
+    ...[...columnsRead(drawing, result).values()].flat(),
+    ...columnsTold(drawing, result),
+  ]);
   const labels = new Set(labelsOf(drawing));
   const defaults = none.drawn.settings as Record<string, unknown>;
   const controls = controlsOf(panel);
@@ -796,13 +799,18 @@ function pictureFaults(
     ];
   }
   const faults: string[] = [];
-  // That a legend is left out depends on the size drawn at: the picture
-  // says it where its own drawing leaves it out, and only there.
+  // What is left out for want of room (a legend, the rows a timeline has no
+  // line for) depends on the size drawn at: the picture says it where its
+  // own drawing leaves it out, and only there. Where rows are, so does how
+  // many of those drawn are still open.
+  const roomless = [...drawn.notices, ...picture.notices].some(
+    (notice) => notice.source === ISSUE_MESSAGES["no-room"],
+  );
   const sized = (notices: readonly Notice[]) =>
     noticeTexts(
       notices.filter(
         (notice) =>
-          notice.source !== ISSUE_MESSAGES.unnamed && notice.source !== ISSUE_MESSAGES["size-key"],
+          !SAID_FOR_ROOM.has(notice.source) && !(roomless && notice.source === ISSUE_MESSAGES.open),
       ),
     );
   const said = sized(drawn.notices);
@@ -1214,8 +1222,8 @@ const SAVED_TITLE = "Saved title";
 
 /**
  * Settings saved as a visualization draws now: every column it chose, a
- * title for each where its picker owns one, and a name for each series it
- * draws.
+ * title for each where its picker owns one, any other setting it owns as it
+ * is drawn, and a name for each series it draws.
  */
 function savedWithEveryColumn(
   panel: SettingsPanel,
@@ -1228,6 +1236,11 @@ function savedWithEveryColumn(
       section.controls.flatMap((control) => (control.kind === "per-series" ? [control.key] : [])),
     ),
   );
+  const texts = new Set(
+    panel.sections.flatMap((section) =>
+      section.controls.flatMap((control) => (control.kind === "text" ? [control.key] : [])),
+    ),
+  );
   const series = drawn.drawing.kind === "chart" ? drawn.drawing.series : [];
   const named = Object.fromEntries(
     series.map((entry) => [entry.settingKey ?? entry.key, { title: SAVED_TITLE }]),
@@ -1238,7 +1251,10 @@ function savedWithEveryColumn(
     const value = settings[picker.key];
     if (typeof value === "string" || (Array.isArray(value) && value.length > 0)) {
       saved[picker.key] = value as Json;
-      for (const key of picker.owns ?? []) if (!perSeries.has(key)) saved[key] = SAVED_TITLE;
+      for (const key of picker.owns ?? []) {
+        if (perSeries.has(key)) continue;
+        saved[key] = texts.has(key) ? SAVED_TITLE : (settings[key] as Json);
+      }
     }
   }
   return saved;

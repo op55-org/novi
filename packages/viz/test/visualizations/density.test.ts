@@ -275,6 +275,7 @@ describe("whole numbers past what a double holds", () => {
   /** Whether digits lie from one edge up to the other, and at it where the cell is closed. */
   const between = (digits: string, clicked: ClickedValue): boolean => {
     if ("value" in clicked) return String(clicked.value) === digits;
+    if (!("from" in clicked)) return false;
     const [value, from, to] = [digits, clicked.from, clicked.to].map((one) => BigInt(one));
     if (value === undefined || from === undefined || to === undefined) return false;
     return value >= from && (value < to || (clicked.closed === true && value === to));

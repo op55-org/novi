@@ -23,6 +23,7 @@ export interface NoticeCase {
 }
 
 const MONTH = { name: "month", displayName: "Month", baseType: "datetime", unit: "month" } as const;
+const DAY = { name: "day", displayName: "Day", baseType: "datetime", unit: "day" } as const;
 const TEAM = { name: "team", displayName: "Team", baseType: "string" } as const;
 const REGION = { name: "region", displayName: "Region", baseType: "string" } as const;
 const COUNT = {
@@ -64,6 +65,20 @@ const signed = () =>
       [FEB, "A", 30],
       [FEB, "B", -40],
     ],
+  );
+/** Jobs of teams, each from a start to an end, at days of January 2026. */
+const jobs = (rows: readonly (readonly [string, number, number | null])[]) =>
+  fixtures.makeResult(
+    [
+      TEAM,
+      { name: "started_at", displayName: "Started at", baseType: "datetime", kind: "raw" },
+      { name: "ended_at", displayName: "Ended at", baseType: "datetime", kind: "raw" },
+    ],
+    rows.map(([team, from, to]) => [
+      team,
+      Date.UTC(2026, 0, from),
+      to === null ? null : Date.UTC(2026, 0, to),
+    ]),
   );
 /** Averages by team and region, A and East on two rows. */
 const averages = () => fixtures.averageByTeamAndRegion();
@@ -117,6 +132,21 @@ export const NOTICES: readonly NoticeCase[] = [
         ],
       ),
     settings: { x: "point_x", y: "point_y", size: "count", legend: "right" },
+  },
+  {
+    source: "Color shows {column}. There is no room for its key.",
+    where: "beside",
+    type: "heatmap",
+    result: () =>
+      fixtures.makeResult(
+        [TEAM, REGION, COUNT],
+        [
+          ["A", "East", 3],
+          ["B", "West", 10],
+        ],
+      ),
+    settings: {},
+    context: { ...withResources, width: 125, height: 62 },
   },
   {
     source: "Shares of {column} in the chart are approximate.",
@@ -339,6 +369,90 @@ export const NOTICES: readonly NoticeCase[] = [
         [MAR, 3],
       ]),
     settings: { sparkline: false },
+  },
+  {
+    source: "{count} earlier days are not shown, for want of room.",
+    where: "beside",
+    type: "calendar",
+    // Five years in a column a week, in a drawing 640 pixels wide.
+    result: () =>
+      fixtures.makeResult(
+        [DAY, COUNT],
+        fixtures.periods({ year: 2021, month: 1 }, 1826, "day").map((day, at) => [day, at + 1]),
+      ),
+    settings: { layout: "weeks" },
+  },
+  {
+    source: "{count} rows have a {column} that is not on the map and are not shown.",
+    where: "beside",
+    type: "countries",
+    result: () =>
+      fixtures.makeResult(
+        [
+          {
+            name: "country",
+            displayName: "Country",
+            baseType: "string",
+            semanticType: "country",
+          },
+          COUNT,
+        ],
+        [
+          ["France", 3],
+          ["Atlantis", 10],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no other {column} to compare with and are not shown.",
+    where: "beside",
+    type: "change",
+    // B has no count before.
+    result: () =>
+      fixtures.makeResult(
+        [
+          { name: "team", displayName: "Team", baseType: "string" },
+          { name: "version", displayName: "Version", baseType: "string" },
+          COUNT,
+        ],
+        [
+          ["A", "Plan", 3],
+          ["A", "Actual", 5],
+          ["B", "Actual", 4],
+        ],
+      ),
+    settings: {},
+  },
+  {
+    source: "{count} rows end before they start and are not shown.",
+    where: "beside",
+    type: "timeline",
+    result: () =>
+      jobs([
+        ["A", 2, 9],
+        ["B", 8, 3],
+      ]),
+    settings: {},
+  },
+  {
+    source: "{count} rows have no {column} and are drawn as still open.",
+    where: "beside",
+    type: "timeline",
+    result: () =>
+      jobs([
+        ["A", 2, 9],
+        ["B", 4, null],
+      ]),
+    settings: {},
+  },
+  {
+    source: "{count} rows are not shown, for want of room.",
+    where: "beside",
+    type: "timeline",
+    // Eighty jobs of one team at one time, in a drawing 360 pixels high.
+    result: () => jobs(Array.from({ length: 80 }, () => ["A", 2, 9] as const)),
+    settings: {},
   },
   {
     source: "{count} rows go past the ends set for the axis and are cut off.",
@@ -579,17 +693,6 @@ export const NOTICES: readonly NoticeCase[] = [
           ["A", "B", 3],
           ["C", null, 2],
         ],
-      ),
-    settings: {},
-  },
-  {
-    source: "{count} rows have no {column} and are not shown, for want of room.",
-    where: "beside",
-    type: "network",
-    result: () =>
-      fixtures.makeResult(
-        [TEAM, REGION, COUNT],
-        Array.from({ length: 200 }, (_, at) => [`P${at}`, null, 1]),
       ),
     settings: {},
   },
