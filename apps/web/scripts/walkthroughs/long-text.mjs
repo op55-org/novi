@@ -21,7 +21,8 @@ const words = (letter) => letter.repeat(600);
 
 const browser = await chromium.launch({ channel: "chrome" });
 const errors = [];
-const wide = [];
+/** Everything out of its place, said together at the end: one page does not hide the next. */
+const faults = [];
 try {
   const admin = await browser.newContext({ baseURL: base });
   const send = async (path, data, method = data ? "POST" : "GET") => {
@@ -143,7 +144,7 @@ try {
       ]);
       await page.screenshot({ path: join(out, `${viewport.width}-${screen}.png`) });
       console.log(`${viewport.width} ${screen}: ${over > 0 ? `${over} px too wide` : "fits"}`);
-      if (over > 0) wide.push(`${viewport.width} ${screen}: ${over} px, ${by.join(", ")}`);
+      if (over > 0) faults.push(`${viewport.width} ${screen}: ${over} px, ${by.join(", ")}`);
     };
     /** How many lines of its own height an element's text takes. */
     const lines = (element) =>
@@ -166,17 +167,20 @@ try {
     await page.goto(`/dashboard/${board.id}`);
     const heading = page.getByRole("heading", { level: 1, name: name("D") });
     await fits(page, "dashboard", heading);
-    assert.ok((await lines(heading)) > 1, "The dashboard's name is cut to one line.");
+    if ((await lines(heading)) < 2) {
+      faults.push(`${viewport.width}: the dashboard's name is cut to one line`);
+    }
     await page.context().close();
 
     const visitor = await open(null);
     await visitor.goto(`/public#${link.token}`);
     const title = visitor.getByRole("heading", { name: name("C") });
     await fits(visitor, "public-dashboard", title);
-    if (phone) assert.equal(await lines(title), 3, "A card's title takes three lines on a phone.");
+    const tall = await lines(title);
+    if (phone && tall !== 3) faults.push(`390: a card's title takes ${tall} lines, not three`);
     await visitor.context().close();
   }
-  assert.deepEqual(wide, []);
+  assert.deepEqual(faults, []);
   assert.deepEqual(errors, []);
 } finally {
   await browser.close();
