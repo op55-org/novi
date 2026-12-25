@@ -1,4 +1,10 @@
-import { NoviError, QUESTIONS_PER_READ, type Question, questionRoutes } from "@novi/core";
+import {
+  NoviError,
+  QUESTIONS_PER_READ,
+  type Question,
+  questionRoutes,
+  spelledId,
+} from "@novi/core";
 import { type QueryClient, queryOptions } from "@tanstack/react-query";
 import { apiKey, call } from "./api.ts";
 import { GatheredReads } from "./gather.ts";
@@ -15,7 +21,8 @@ import { GatheredReads } from "./gather.ts";
 export function questionQuery(queryClient: QueryClient, id: string) {
   return queryOptions<Question>({
     queryKey: apiKey(questionRoutes.get, { params: { id } }),
-    queryFn: ({ signal }) => readsOf(queryClient).read(id, signal),
+    // The answer names each question by its id as the server spells it.
+    queryFn: ({ signal }) => readsOf(queryClient).read(spelledId(id), signal),
   });
 }
 

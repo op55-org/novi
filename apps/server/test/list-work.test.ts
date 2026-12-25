@@ -289,6 +289,18 @@ describe("several questions read together", () => {
     }
   });
 
+  it("are the ones their ids name however those are spelled, in the order and as often as asked", async () => {
+    const [first = "", second = ""] = made;
+    const loud = first.toUpperCase();
+    const alone = await world.viewer.ok(questionRoutes.get, { params: { id: loud } });
+    expect(alone.id).toBe(first);
+    const ids = [loud, second, first, world.ids.financeQuestion.toUpperCase(), loud];
+    const together = await world.viewer.ok(questionRoutes.read, { body: { ids } });
+    expect(
+      together.questions.map((each) => ("question" in each ? each.question.id : each.id)),
+    ).toEqual([first, second, first, world.ids.financeQuestion, first]);
+  });
+
   it("are decided for whoever asks, at the same moment as someone else", async () => {
     const ids = [world.ids.salariesQuestion, world.ids.financeQuestion, made[0] ?? ""];
     const seen = async (person: World["viewer"]) =>
