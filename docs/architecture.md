@@ -4555,8 +4555,9 @@ their digits. A sum adds the non-missing values. The named aggregate
 `only` projects the conditional input once, groups its minimum and
 maximum and compares them in their own type: text by its bytes, so texts
 a collation finds equal are several, and yes and no as 1 and 0, since not
-every engine orders them. It returns the common value
-where they agree and a separate flag where they differ. No totals are
+every engine orders them. A step below the cells writes each column of
+yes and no so once, and every heading reads it by name. It returns the
+common value where they agree and a separate flag where they differ. No totals are
 asked when a measure does not add up. A cell sort puts values in the
 chosen order, then several values, then missing, then absent (zero
 records). The place holds the rank and value of each such sort and the
