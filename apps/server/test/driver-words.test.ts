@@ -209,7 +209,7 @@ const speakingKind = ({ id, displayName, limits }: SyncedKind): SyncedKind => ({
     return {
       async test() {
         speaks("test");
-        return { version: "1.0" };
+        return { version: `1.0 (${words})` };
       },
       async tables() {
         speaks("list");

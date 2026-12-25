@@ -235,6 +235,9 @@ export function holdsSecret(text: string, secrets: readonly string[]): boolean {
     );
 }
 
+/** Said in place of the version a server or a service names itself by, where that holds a secret. */
+export const SECRET_VERSION = "a version whose name holds one of the source's secrets";
+
 /** How many texts and parts of one error are looked at; past it, the error is taken to hold a secret. */
 const MAX_ERROR_PARTS = 500;
 

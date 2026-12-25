@@ -70,6 +70,7 @@ export {
   MAX_SERVICE_TEXT,
   MAX_WAIT_SECONDS,
   MIN_REMOVED_SECRET,
+  SECRET_VERSION,
   type ServiceTrace,
   secretsOf,
   throttled,

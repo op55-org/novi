@@ -1,8 +1,10 @@
 import {
   type ConnectContext,
   type Connection,
+  holdsSecret,
   type RunHandle,
   type RunOptions,
+  SECRET_VERSION,
   type StopOutcome,
   secretsOf,
 } from "@novi/connectors";
@@ -109,7 +111,7 @@ export async function connectDriver(
     test: () =>
       asked(async () => {
         const { version } = await connection.test();
-        return { version: words(version, "a version whose name holds one of its secrets") };
+        return { version: holdsSecret(version, secrets) ? SECRET_VERSION : version };
       }),
     introspect: (options) => parts(askedNow(() => connection.introspect(options))),
     run: (request, options) =>
