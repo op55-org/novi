@@ -15,7 +15,7 @@ import {
   requestSize,
 } from "../../http/body.ts";
 import type { AppEnv } from "../../http/router.ts";
-import { addressKey, type RateLimit, takeAttempt } from "../../identity/rate-limit.ts";
+import { addressKey, takeAttempt } from "../../identity/rate-limit.ts";
 import type { Services } from "../../services.ts";
 import {
   AUTHORIZATION_PATHS,
@@ -31,7 +31,7 @@ import {
   REGISTRATIONS_PER_ADDRESS,
   registerItself,
 } from "./apps.ts";
-import { REFUSALS_PER_ADDRESS } from "./limits.ts";
+import { countRefusal } from "./limits.ts";
 import { readClaim } from "./metadata.ts";
 import { encodedQuery } from "./requests.ts";
 import { type Form, notValid, revoke, trade } from "./token.ts";
@@ -52,8 +52,8 @@ import { type Form, notValid, revoke, trade } from "./token.ts";
  * routes. While agents are off, or signing in is not possible at this
  * address, each answers as a path that does not exist, as does the page. A
  * page of another site is refused, as the endpoint refuses it. Whatever is
- * refused is counted against the address it came from and nothing of what
- * was sent is logged.
+ * refused is counted against the address it came from (`limits.ts`) and
+ * nothing of what was sent is logged.
  */
 
 /** The largest form an app may send: a code, a verifier, and two addresses fit many times over. */
@@ -125,38 +125,43 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
     return next();
   });
 
-  /** Answers a refusal, counted against its address; past the limit, that alone. */
-  const refused = async (c: Context<AppEnv>, error: OAuthError, basic = false) => {
-    const tooMany = await overLimit(services, c, REFUSALS_PER_ADDRESS);
-    if (tooMany) return tooMany;
-    const status = error.code === OAuthErrorCode.InvalidClient ? 401 : 400;
-    return c.json(error.toResponseObject(), status, {
-      ...NOT_KEPT,
-      // Asked for where the app used it (OAuth 2.1, 3.2.4).
-      ...(status === 401 && basic ? { "WWW-Authenticate": 'Basic realm="Novi"' } : {}),
-    });
+  /** What a `POST` answers: what each checks before anything of its own, then `answer`'s, or its refusal. */
+  const answered = async (
+    { c, settings }: Call,
+    answer: (call: Call) => Promise<Response>,
+  ): Promise<Response> => {
+    const origin = c.req.header("origin");
+    if (origin !== undefined && origin !== site.origin) {
+      return c.text("Requests from other sites' pages are not accepted here.", 403);
+    }
+    try {
+      checkBodyLength(c.req.raw, FORM_LIMIT_BYTES);
+      return await answer({ c, settings });
+    } catch (error) {
+      if (error instanceof OAuthError) {
+        const status = error.code === OAuthErrorCode.InvalidClient ? 401 : 400;
+        return c.json(error.toResponseObject(), status, {
+          ...NOT_KEPT,
+          // Asked for where the app used it (OAuth 2.1, 3.2.4).
+          ...(status === 401 && usedBasic(c) ? { "WWW-Authenticate": 'Basic realm="Novi"' } : {}),
+        });
+      }
+      if (error instanceof BodyTooLarge) {
+        const words = `Send at most ${requestSize(FORM_LIMIT_BYTES)}.`;
+        return c.json({ error: "invalid_request", error_description: words }, 413, NOT_KEPT);
+      }
+      throw error;
+    }
   };
 
-  /** Mounts a `POST` of the protocol: what each of them checks before anything of its own. */
+  /** Mounts a `POST` of the protocol. Its refusals are counted here, by their status, however they came about. */
   const post = (path: string, answer: (call: Call) => Promise<Response>) => {
     app.post(path, async (c) => {
       const settings = await settingsOn();
       if (settings === null) return notFound(c);
-      const origin = c.req.header("origin");
-      if (origin !== undefined && origin !== site.origin) {
-        return c.text("Requests from other sites' pages are not accepted here.", 403);
-      }
-      try {
-        checkBodyLength(c.req.raw, FORM_LIMIT_BYTES);
-        return await answer({ c, settings });
-      } catch (error) {
-        if (error instanceof OAuthError) return refused(c, error, usedBasic(c));
-        if (error instanceof BodyTooLarge) {
-          const words = `Send at most ${requestSize(FORM_LIMIT_BYTES)}.`;
-          return c.json({ error: "invalid_request", error_description: words }, 413, NOT_KEPT);
-        }
-        throw error;
-      }
+      const response = await answered({ c, settings }, answer);
+      if (!isRefusal(response.status)) return response;
+      return (await pastLimit(c, () => countRefusal(services, c.get("request")))) ?? response;
     });
   };
 
@@ -199,7 +204,10 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
         "An app here uses the authorization_code grant and the code response type.",
       );
     }
-    const tooMany = await overLimit(services, c, REGISTRATIONS_PER_ADDRESS);
+    const address = addressKey(c.get("request").ipAddress);
+    const tooMany = await pastLimit(c, () =>
+      takeAttempt(services, REGISTRATIONS_PER_ADDRESS, address),
+    );
     if (tooMany) return tooMany;
     const made = await registerItself(services, claim);
     if ("error" in made) {
@@ -236,19 +244,25 @@ export function mountAuthorization(app: Hono<AppEnv>, services: Services): void 
   app.all("/oauth/*", notFound);
 }
 
-/** Counts one of `limit` against the request's address; the answer past it, or null. */
-async function overLimit(
-  services: Pick<Services, "db">,
+/**
+ * Whether an answer refuses what was sent. A path that does not exist here
+ * refuses nothing, and what a limit refused, that limit counted.
+ */
+const isRefusal = (status: number) =>
+  status >= 400 && status < 500 && status !== 404 && status !== 429;
+
+/** Runs `count`, which takes one of a limit; the answer past it, or null. */
+async function pastLimit(
   c: Context<AppEnv>,
-  limit: RateLimit,
+  count: () => Promise<unknown>,
 ): Promise<Response | null> {
   try {
-    await takeAttempt(services, limit, addressKey(c.get("request").ipAddress));
+    await count();
     return null;
   } catch (error) {
     if (!isNoviError(error) || error.code !== "rate-limited") throw error;
     const retry = error.details?.retryAfterSeconds;
-    return tooManyRequests(c, typeof retry === "number" ? retry : limit.windowMs / 1000);
+    return tooManyRequests(c, typeof retry === "number" ? retry : 60);
   }
 }
 

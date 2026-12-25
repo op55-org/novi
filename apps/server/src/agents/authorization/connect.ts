@@ -20,14 +20,13 @@ import {
   takeTokenMade,
 } from "../../identity/access-tokens.ts";
 import { confirmPerson } from "../../identity/presence.ts";
-import { addressKey, takeAttempt } from "../../identity/rate-limit.ts";
 import type { UserSubject } from "../../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../../services.ts";
 import { authorizationIssuer, signingInPossible } from "../addresses.ts";
 import { readAgentSettings } from "../settings.ts";
 import { keepApp } from "./apps.ts";
 import { makeCode } from "./codes.ts";
-import { REFUSALS_PER_ADDRESS } from "./limits.ts";
+import { countRefusal } from "./limits.ts";
 import { type AskedToConnect, decodedQuery, readRequest, sendTo, withAnswer } from "./requests.ts";
 
 /**
@@ -98,7 +97,11 @@ async function settingsOn(services: Services): Promise<AgentSettings> {
   return settings;
 }
 
-/** Runs `work`, counting its refusal against the address it came from, as the endpoint's are. */
+/**
+ * Runs `work`, counting what it refuses against the address it came from,
+ * as the protocol's paths do. What a limit refused, that limit counted; and
+ * what cannot be done now is no refusal.
+ */
 async function countingRefusals<T>(
   services: Services,
   request: RequestInfo,
@@ -107,74 +110,100 @@ async function countingRefusals<T>(
   try {
     return await work();
   } catch (error) {
-    if (isNoviError(error) && (error.code === "not-found" || error.code === "invalid-request")) {
-      await takeAttempt(services, REFUSALS_PER_ADDRESS, addressKey(request.ipAddress));
+    if (isNoviError(error) && error.status < 500 && error.code !== "rate-limited") {
+      await countRefusal(services, request);
     }
     throw error;
   }
 }
 
 export function registerConnect(router: Router, services: Services): void {
-  router.route(connectRoutes.read, async ({ subject, body, request }): Promise<ConnectQuestion> => {
+  router.route(connectRoutes.read, async ({ subject, body, request }) => {
     const settings = await settingsOn(services);
-    const query = decodedQuery(body.request);
-    const found = await countingRefusals(services, request, () =>
-      readRequest(services, settings, subject, query, request),
+    return countingRefusals(services, request, () =>
+      question(services, settings, subject, body.request, request),
     );
-    if ("refused" in found) {
-      await takeAttempt(services, REFUSALS_PER_ADDRESS, addressKey(request.ipAddress));
-      const { app, redirectUri, message, location } = found.refused;
-      return { state: "refused", app: app.name, message, sendTo: sendTo(redirectUri), location };
-    }
-    const { app, redirectUri, scopes } = found.asked;
-    const now = services.clock.now().getTime();
-    const ticket: Ticket = {
-      version: 1,
-      id: newId(now),
-      userId: subject.userId,
-      sessionId: subject.sessionId ?? "",
-      query,
-      name: app.name,
-      redirectUri,
-      scopes,
-      until: now + TICKET_MS,
-    };
-    return {
-      state: "ask",
-      ticket: services.secrets.seal(JSON.stringify(ticket), sealedFor(subject.userId)),
-      app: { name: app.name, kind: app.kind, address: app.address },
-      sendTo: sendTo(redirectUri),
-      scopes,
-      policy: policyOf(services, settings),
-    };
   });
 
-  router.route(connectRoutes.answer, async ({ subject, actor, body, request }) => {
+  router.route(connectRoutes.answer, async ({ actor, body, request }) => {
     const settings = await settingsOn(services);
-    const ticket = openTicket(services, subject, body.ticket);
-    const found = await readRequest(services, settings, subject, ticket.query, request);
-    if (
-      "refused" in found ||
-      found.asked.app.name !== ticket.name ||
-      found.asked.redirectUri !== ticket.redirectUri ||
-      // In their one order, both. More to choose from is another question as much as less is.
-      found.asked.scopes.join(" ") !== ticket.scopes.join(" ")
-    ) {
-      throw outOfDate();
-    }
-    const { asked } = found;
-    const answer: Record<string, string> =
-      body.allow === null
-        ? { error: "access_denied", error_description: "The person declined." }
-        : { code: await allow(services, actor, settings, ticket, asked, body.allow) };
-    return {
-      location: withAnswer(asked.redirectUri, {
-        ...answer,
-        state: asked.state,
-        iss: authorizationIssuer(services.config.site),
-      }),
-    };
+    return countingRefusals(services, request, () =>
+      answer(services, settings, actor, body, request),
+    );
   });
+}
+
+/** What an app's request asks of the person who opened it, with the ticket their answer names. */
+async function question(
+  services: Services,
+  settings: AgentSettings,
+  subject: UserSubject,
+  encoded: string,
+  request: RequestInfo,
+): Promise<ConnectQuestion> {
+  const query = decodedQuery(encoded);
+  const found = await readRequest(services, settings, subject, query, request);
+  if ("refused" in found) {
+    // Answered, so the page can offer the way back to the app; refused all the same.
+    await countRefusal(services, request);
+    const { app, redirectUri, message, location } = found.refused;
+    return { state: "refused", app: app.name, message, sendTo: sendTo(redirectUri), location };
+  }
+  const { app, redirectUri, scopes } = found.asked;
+  const now = services.clock.now().getTime();
+  const ticket: Ticket = {
+    version: 1,
+    id: newId(now),
+    userId: subject.userId,
+    sessionId: subject.sessionId ?? "",
+    query,
+    name: app.name,
+    redirectUri,
+    scopes,
+    until: now + TICKET_MS,
+  };
+  return {
+    state: "ask",
+    ticket: services.secrets.seal(JSON.stringify(ticket), sealedFor(subject.userId)),
+    app: { name: app.name, kind: app.kind, address: app.address },
+    sendTo: sendTo(redirectUri),
+    scopes,
+    policy: policyOf(services, settings),
+  };
+}
+
+/** Where the person's answer sends them: the app's address, with a code, or that they declined. */
+async function answer(
+  services: Services,
+  settings: AgentSettings,
+  actor: Actor & { subject: UserSubject },
+  body: RouteRequest<typeof connectRoutes.answer>["body"],
+  request: RequestInfo,
+): Promise<{ location: string }> {
+  const { subject } = actor;
+  const ticket = openTicket(services, subject, body.ticket);
+  const found = await readRequest(services, settings, subject, ticket.query, request);
+  if (
+    "refused" in found ||
+    found.asked.app.name !== ticket.name ||
+    found.asked.redirectUri !== ticket.redirectUri ||
+    // In their one order, both. More to choose from is another question as much as less is.
+    found.asked.scopes.join(" ") !== ticket.scopes.join(" ")
+  ) {
+    throw outOfDate();
+  }
+  const { asked } = found;
+  const answered: Record<string, string> =
+    body.allow === null
+      ? { error: "access_denied", error_description: "The person declined." }
+      : { code: await allow(services, actor, settings, ticket, asked, body.allow) };
+  return {
+    location: withAnswer(asked.redirectUri, {
+      ...answered,
+      state: asked.state,
+      iss: authorizationIssuer(services.config.site),
+    }),
+  };
 }
 
 /** What a page that offers a token's choices needs of the administrator's. */

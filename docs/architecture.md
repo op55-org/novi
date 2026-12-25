@@ -6526,8 +6526,12 @@ The product calls such a client an app.
 - None reads a cookie. Who the person is, is asked by the page, through
   the app's own API (`/api/v1/agents/connect`), under its session and its
   cross-site check. A request from another site's page gets `403`.
-- Every refusal is counted per address (100 in 15 minutes, then `429`). Logs
-  hold no code, token, verifier, or challenge, and no address's query.
+- What is refused is counted per address, whatever the reason, in one place
+  (`limits.ts`; 100 in 15 minutes, then `429`): by the three paths that take
+  a `POST`, and by the page's question and answer. Not counted there: a path
+  that does not exist, and what another limit refuses, which counts it
+  itself. Logs hold no code, token, verifier, or challenge, and no address's
+  query.
 
 **How an app becomes known.** In the order the newest revision prefers:
 

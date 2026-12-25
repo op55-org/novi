@@ -4,8 +4,11 @@ import { join } from "node:path";
 import { authRoutes, connectRoutes, meRoutes, tokenRoutes } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { TICKET_MS } from "../src/agents/authorization/connect.ts";
 import { REFUSALS_PER_ADDRESS } from "../src/agents/authorization/limits.ts";
-import { agentCodes } from "../src/db/schema.ts";
+import { DB_NOW } from "../src/db/now.ts";
+import { agentCodes, rateLimits } from "../src/db/schema.ts";
+import { hashToken } from "../src/platform/tokens.ts";
 import { turnOnAgents } from "./support/agents.ts";
 import {
   allow,
@@ -23,6 +26,7 @@ import {
   RESOURCE,
   refresh,
   refusal,
+  register,
   registerApp,
   requestOf,
   SITE,
@@ -571,6 +575,169 @@ describe("an answer to a stranger", () => {
 
 describe("someone who goes on trying", () => {
   const { max } = REFUSALS_PER_ADDRESS;
+
+  let addresses = 100;
+  /** An address nobody has come from. */
+  const newAddress = () => `192.0.2.${addresses++}`;
+  /** Has `ip` refused as often as it may be, but for `left`. */
+  const refusedBut = (left: number, ip: string) =>
+    server.services.db.insert(rateLimits).values({
+      key: `${REFUSALS_PER_ADDRESS.name}:${hashToken(ip)}`,
+      windowStart: DB_NOW,
+      count: max - left,
+    });
+  /** Bob's browser, at `ip`. */
+  const signedInAt = async (ip: string) => {
+    const client = server.client({ ip });
+    const credentials = { email: "bob@example.com", password: "a good password" };
+    await client.ok(authRoutes.signIn, { body: credentials });
+    return client;
+  };
+
+  const token = (form: Record<string, string> | string, headers?: Record<string, string>) => {
+    return (ip: string) => post(server, "/oauth/token", form, { ip, ...(headers && { headers }) });
+  };
+  /** Each kind of refusal at the protocol's paths, as `status error` or its status alone. */
+  const REFUSED: [string, string, (ip: string) => Promise<Response>][] = [
+    ["another site's page", "403", token({}, { origin: "https://evil.test" })],
+    ["more than is taken", "413 invalid_request", token(`x=${"a".repeat(20_000)}`)],
+    ["what is no form", "400 invalid_request", token("{}", { "content-type": "application/json" })],
+    ["one thing said twice", "400 invalid_request", token("client_id=a&client_id=b")],
+    ["no app named", "400 invalid_request", token({ grant_type: "refresh_token" })],
+    ["an app nobody knows", "401 invalid_client", token({ client_id: "nobody" })],
+    [
+      "a way of trading Novi has not",
+      "400 unsupported_grant_type",
+      async (ip) => token({ client_id: await sharedApp(), grant_type: "password" })(ip),
+    ],
+    [
+      "a token that is nobody's",
+      "400 invalid_grant",
+      async (ip) => refresh(server, { clientId: await sharedApp(), refresh: "guess" }, {}, { ip }),
+    ],
+    [
+      "a connection ended by an app nobody knows",
+      "401 invalid_client",
+      (ip) => post(server, "/oauth/revoke", { client_id: "nobody", token: "x" }, { ip }),
+    ],
+    [
+      "a connection ended from another site's page",
+      "403",
+      (ip) => post(server, "/oauth/revoke", {}, { ip, headers: { origin: "https://evil.test" } }),
+    ],
+    ["no app's registration", "400 invalid_client_metadata", (ip) => register(server, "[]", ip)],
+    [
+      "a registration with an address Novi does not take",
+      "400 invalid_redirect_uri",
+      (ip) => register(server, { redirect_uris: ["http://app.example/callback"] }, ip),
+    ],
+  ];
+
+  it.each(REFUSED)("is counted once for %s", async (_, expected, send) => {
+    const ip = newAddress();
+    await refusedBut(2, ip);
+    const [status, error] = expected.split(" ");
+    for (const time of ["the last but one", "the last"]) {
+      const response = await send(ip);
+      expect(String(response.status), time).toBe(status);
+      if (error !== undefined) expect(await response.json()).toMatchObject({ error });
+    }
+    const stopped = await send(ip);
+    expect(await refusal(stopped)).toBe("429 too_many_requests");
+    expect(Number(stopped.headers.get("retry-after"))).toBeGreaterThan(0);
+  });
+
+  type Step = (here: TestClient) => Promise<{ status: number; body: unknown }>;
+  const reading = (query: () => Promise<string>): Step => {
+    return async (here) =>
+      here.call(connectRoutes.read, {
+        body: { request: await pageRequest(server, await query()) },
+      });
+  };
+  /** Answers with a question asked of `here`, once `change` has happened to it. */
+  const answering = (
+    choices: Parameters<typeof allowing>[1],
+    change: (ticket: string) => string = (ticket) => ticket,
+  ): Step => {
+    return async (here) => {
+      const { query } = requestOf(await sharedApp(), { scope: "content:read" });
+      const ticket = change((await askedOf(server, here, query)).ticket);
+      return here.call(connectRoutes.answer, { body: { ticket, allow: allowing(here, choices) } });
+    };
+  };
+  /** Each kind of refusal on the page, with what is answered. */
+  const REFUSED_THERE: [string, Record<string, unknown>, Step][] = [
+    ["a link cut short", { error: { code: "invalid-request" } }, reading(async () => "state=x")],
+    [
+      "an app nobody knows",
+      { error: { code: "not-found" } },
+      reading(async () => requestOf("nobody").query),
+    ],
+    [
+      "an address that is not the app's",
+      { error: { code: "invalid-request" } },
+      reading(
+        async () => requestOf(await sharedApp(), { redirect_uri: "https://evil.test/" }).query,
+      ),
+    ],
+    [
+      "a request the app is told is wrong",
+      { state: "refused" },
+      reading(async () => requestOf(await sharedApp(), { response_type: "token" }).query),
+    ],
+    [
+      "an answer to a question never asked",
+      { error: { code: "conflict" } },
+      answering({}, () => "made-up"),
+    ],
+    [
+      "an answer that comes too late",
+      { error: { code: "conflict" } },
+      answering({}, (ticket) => {
+        server.clock.advance(TICKET_MS);
+        return ticket;
+      }),
+    ],
+    [
+      "an answer that allows what was not offered",
+      { error: { code: "invalid-request" } },
+      answering({ scopes: ["drafts:write"] }),
+    ],
+    [
+      "an answer with a wrong password",
+      { error: { code: "forbidden" } },
+      answering({ password: "a wrong password" }),
+    ],
+  ];
+
+  it.each(REFUSED_THERE)("is counted once on the page for %s", async (_, expected, send) => {
+    const ip = newAddress();
+    const here = await signedInAt(ip);
+    await refusedBut(2, ip);
+    expect((await send(here)).body).toMatchObject(expected);
+    expect((await send(here)).body).toMatchObject(expected);
+    expect(await send(here)).toMatchObject({
+      status: 429,
+      body: { error: { code: "rate-limited" } },
+    });
+  });
+
+  it("is not counted for what is taken, nor for a path that is not here", async () => {
+    const ip = newAddress();
+    const here = await signedInAt(ip);
+    const held = await connectApp(server, here);
+    await refusedBut(1, ip);
+    const { query } = requestOf(held.clientId);
+    const { ticket } = await askedOf(server, here, query);
+    await here.ok(connectRoutes.answer, { body: { ticket, allow: null } });
+    expect((await refresh(server, held, {}, { ip })).status).toBe(200);
+    await registerApp(server, {}, ip);
+    expect((await post(server, "/oauth/nothing", {}, { ip })).status).toBe(404);
+    // The last one there is room for is still told as it is.
+    const wrong = () => token({ client_id: "nobody" })(ip);
+    expect((await wrong()).status).toBe(401);
+    expect((await wrong()).status).toBe(429);
+  });
 
   it("is stopped at their address, on every path together, and nobody else is", async () => {
     const ip = "192.0.2.50";
