@@ -32,7 +32,7 @@ import {
 } from "./notices.ts";
 import { columnPickers, type SettingsPanel } from "./panel.ts";
 import type { VisualizationRegistry } from "./registry.ts";
-import { type ResultStats, resultStats } from "./stats.ts";
+import { type ResultStats, resultStats, statsOf } from "./stats.ts";
 import { chartTable, keyRules } from "./table.ts";
 import { drawingColors } from "./theme.ts";
 import { upgradeSettings } from "./versions.ts";
@@ -139,7 +139,10 @@ export function drawWith(
     if (typeof first === "number" && first < 0 && zonedParts(first, result.timeZone).year < 1)
       eras.add(column.name);
   }
-  const words = { empty: say("(empty)"), eras };
+  const fractions = new Set(
+    result.columns.map(({ name }) => name).filter((name) => statsOf(stats, name).fractions),
+  );
+  const words = { empty: say("(empty)"), eras, fractions };
   const own = fieldRules(result.columns, columnSettingsOf(resolved.settings), words);
   // Numbers carried as digits are written as their digits, and texts held as other keys as themselves.
   const rules = [...own, ...exactRules(result, own, context.locale), ...keyRules(result, own)];

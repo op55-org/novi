@@ -6,25 +6,31 @@ import { PGlite } from "@electric-sql/pglite";
 import { PGLiteSocketServer } from "@electric-sql/pglite-socket";
 import { postgresDriver, sqliteDriver } from "@novi/connectors";
 import {
+  call,
   col,
   datasourceRoutes,
   type FormValue,
   type Query,
+  questionRoutes,
   type ResultSet,
+  ROOT_COLLECTION_ID,
   runRoutes,
 } from "@novi/core";
 import { postgres, sqlite } from "@novi/sql";
 import {
   builtinVisualizations,
+  chartToSVG,
   createVisualizationRegistry,
   drawVisualization,
   gridModelOptions,
+  type StoredSettings,
   toHercegTable,
   type VizContext,
 } from "@novi/viz";
 import { renderToSVG } from "herceg";
 import { createGridModel } from "herceg/grid/model";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { draw } from "../src/subscriptions/draw.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 
@@ -43,6 +49,9 @@ const STORED = {
   small_large: ["1e-7", "9223372036854775807"],
   large_small: ["9223372036854775807", "1e-7"],
   infinite: ["9e999"],
+  small: ["1e-7"],
+  halves: ["0.5", "0.2"],
+  whole: ["2000", "7"],
 } as const;
 
 let dir: string;
@@ -106,8 +115,8 @@ afterAll(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true });
 });
 
-/** A question on one of the tables of `STORED`, in the rows' order. */
-const onTable = (table: keyof typeof STORED): Query => ({
+/** A question on one of the tables of `STORED`, in the rows' order or from the last. */
+const onTable = (table: keyof typeof STORED, direction: "asc" | "desc" = "asc"): Query => ({
   type: "structured",
   version: 1,
   datasourceId: files,
@@ -115,7 +124,7 @@ const onTable = (table: keyof typeof STORED): Query => ({
   stages: [
     {
       fields: [col("place"), col("n")],
-      orderBy: [{ by: col("place"), direction: "asc" }],
+      orderBy: [{ by: col("place"), direction }],
     },
   ],
 });
@@ -129,19 +138,9 @@ const ownSql = (datasourceId: string, text: string): Query => ({
   tags: [],
 });
 
-/**
- * A question's answer, its numbers read as an amount a question works out:
- * a column's own whole numbers are written without a fraction.
- */
-async function answer(query: Query, fresh = true): Promise<ResultSet> {
-  const result = await runResult(admin, runRoutes.adHoc, { body: { query, fresh } });
-  return {
-    ...result,
-    columns: result.columns.map((column) =>
-      column.name === "n" ? { ...column, kind: "aggregation" as const } : column,
-    ),
-  };
-}
+/** A question's answer. */
+const answer = (query: Query, fresh = true): Promise<ResultSet> =>
+  runResult(admin, runRoutes.adHoc, { body: { query, fresh } });
 
 const registry = createVisualizationRegistry(builtinVisualizations());
 const CONTEXT: VizContext = {
@@ -153,31 +152,37 @@ const CONTEXT: VizContext = {
   timeZone: "UTC",
 };
 
-/** The texts of the numbers' cells in a table of `result`. */
-async function cells(result: ResultSet): Promise<string[]> {
-  const { drawing } = await drawVisualization(
-    registry,
-    result,
-    { type: "table", settings: {} },
-    CONTEXT,
-  );
+/** `result` drawn as a visualization. */
+async function drawingOf(result: ResultSet, type: string, settings: StoredSettings = {}) {
+  return (await drawVisualization(registry, result, { type, settings }, CONTEXT)).drawing;
+}
+
+/** The texts of the numbers' cells in a table of `result`: those of its second column. */
+async function cells(result: ResultSet, column = 1): Promise<string[]> {
+  const drawing = await drawingOf(result, "table");
   if (drawing.kind !== "grid") throw new Error("A table is drawn as a grid.");
   const model = createGridModel(gridModelOptions(drawing, toHercegTable(result)));
-  return Array.from({ length: model.rowCount }, (_, row) => model.cellAt(row, 1).text);
+  return Array.from({ length: model.rowCount }, (_, row) => model.cellAt(row, column).text);
 }
 
 /** How many points a scatter plot of `result` draws, and what it says beside them. */
 async function points(result: ResultSet): Promise<{ drawn: number; said: string[] }> {
-  const { drawing } = await drawVisualization(
-    registry,
-    result,
-    { type: "scatter", settings: { x: "place", y: "n" } },
-    CONTEXT,
-  );
+  const drawing = await drawingOf(result, "scatter", { x: "place", y: "n" });
   if (drawing.kind !== "chart") throw new Error("A scatter plot is drawn as a chart.");
   const size = { width: CONTEXT.width, height: CONTEXT.height };
   const { items } = renderToSVG({ ...drawing.options, ...size }, { report: "items" });
   return { drawn: items.length, said: (drawing.issues ?? []).map((issue) => issue.message) };
+}
+
+/** The texts of a scatter plot of `result`: its axes', and its points' tooltips. */
+async function plotted(result: ResultSet, settings: StoredSettings = {}) {
+  const svg = chartToSVG(
+    await drawingOf(result, "scatter", { x: "place", y: "n", ...settings }),
+    CONTEXT,
+  );
+  const texts = (tag: string) =>
+    Array.from(svg.matchAll(new RegExp(`<${tag}[^>]*>([^<]*)</${tag}>`, "g")), ([, text]) => text);
+  return { axes: texts("text"), tooltips: texts("title").map((text) => text?.split("N: ")[1]) };
 }
 
 const SMALL = "0.0000001";
@@ -212,6 +217,72 @@ describe("a number a double writes with an exponent, in a whole column with one 
       message:
         "“n” holds text where its type is a whole number. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.",
     });
+  });
+});
+
+describe("a fraction in a column declared whole", () => {
+  it.each([
+    ["small_large", [SMALL, LARGE]],
+    ["large_small", [LARGE, SMALL]],
+  ] as const)(
+    "is written in a chart's tooltips and a report's table: %s",
+    async (table, numbers) => {
+      const result = await answer(onTable(table));
+      const shown = ["3", ...numbers];
+      expect((await plotted(result)).tooltips).toEqual(shown);
+      const mailed = await draw({
+        title: "Figures",
+        result,
+        choice: { type: "table", settings: {} },
+        locale: "en-US",
+      });
+      expect(mailed).toMatchObject({
+        kind: "table",
+        lines: [["Place", "N"], ...shown.map((text, row) => [String(row + 1), text])],
+      });
+    },
+  );
+
+  it.each(["small", "large_small"] as const)("is written on a number card: %s", async (table) => {
+    const drawing = await drawingOf(await answer(onTable(table, "desc")), "number", { value: "n" });
+    expect(drawing).toMatchObject({ kind: "tile", tile: { text: SMALL } });
+  });
+
+  it("is written on an axis", async () => {
+    const { axes } = await plotted(await answer(onTable("halves")), { yScale: "log" });
+    expect(axes).toEqual(expect.arrayContaining(["0.1", "0.2", "1", "10"]));
+    expect(axes).not.toContain("0");
+  });
+
+  it("is written in a question on a saved question, and in a grouping", async () => {
+    const saved = await admin.ok(questionRoutes.create, {
+      body: { name: "Halves", collectionId: ROOT_COLLECTION_ID, query: onTable("halves") },
+    });
+    const base = { type: "structured", version: 1, datasourceId: files } as const;
+    const over = await answer({
+      ...base,
+      source: { type: "question", questionId: saved.id },
+      stages: [{ orderBy: [{ by: col("place"), direction: "asc" }] }],
+    });
+    expect(await cells(over)).toEqual(["3", "0.5", "0.2"]);
+    const grouped = await answer({
+      ...base,
+      source: { type: "table", schema: null, table: "halves" },
+      stages: [
+        {
+          breakouts: [{ name: "n", expr: col("n") }],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+          orderBy: [{ by: { type: "output", name: "n" }, direction: "asc" }],
+        },
+      ],
+    });
+    expect(await cells(grouped, 0)).toEqual(["0.2", "0.5", "3"]);
+  });
+
+  it("leaves whole numbers without places after the point", async () => {
+    const result = await answer(onTable("whole"));
+    expect(await cells(result)).toEqual(["3", "2,000", "7"]);
+    expect((await plotted(result)).tooltips).toEqual(["3", "2,000", "7"]);
   });
 });
 
