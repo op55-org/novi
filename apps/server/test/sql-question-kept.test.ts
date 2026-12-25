@@ -789,6 +789,183 @@ describe("a chart", () => {
     expect(await refused(wide, star, number(added))).toBe(outOfDate);
   });
 
+  describe("chosen from an answer with values for the variables of its SQL", () => {
+    const given = { other: 300, third: 400 };
+    const tags = Object.keys(given).map((name) => ({
+      name,
+      kind: "value" as const,
+      type: "number" as const,
+    }));
+    const two = "20 AS amount, 10 AS amount";
+    const unnamed = '20 AS amount, 10 AS " "';
+    /** SQL whose variables each add an output of this name. */
+    const adding = (outputs: string, other: string, third: string) =>
+      world.native(
+        `SELECT ${outputs} [[, {{other}} AS ${other}]] [[, {{third}} AS ${third}]]`,
+        tags,
+      );
+    const amounts = () => adding(two, "amount", "amount");
+    const filtered = (id: string) =>
+      runResult(world.clients.admin, runRoutes.question, {
+        params: { id },
+        body: { parameters: given, fresh: true },
+      });
+    const filteredDraft = (query: Query, draftOf?: string) =>
+      runResult(world.clients.admin, runRoutes.adHoc, {
+        body: { query, parameters: given, draftOf },
+      });
+    const nameAt = (result: ResultSet, place: number) => result.columns.at(place)?.name;
+    /** The chart draws it before the question ran without values, and after every such run. */
+    const staysDrawn = async (id: string, value: number) => {
+      expect(await drawn(id, await filtered(id))).toBe(value);
+      for (let round = 0; round < 2; round++) {
+        await run(id);
+        expect(await drawn(id, await filtered(id))).toBe(value);
+      }
+    };
+
+    it.each([
+      [two, "amount", "amount", 3, 400],
+      [two, "amount", "amount", 1, 10],
+      [two, "sales", "units", 1, 10],
+      [two, "sales", "units", 3, 400],
+      [two, "sales", "sales", 3, 400],
+      [unnamed, "sales", "sales", 3, 400],
+      [unnamed, "amount", "units", 2, 300],
+      ["20 AS amount", "amount", "amount", 2, 400],
+      ["20 AS amount", "sales", "units", 2, 400],
+    ])(
+      "is kept through runs of %s without them, which add %s and %s: output %i",
+      async (outputs, other, third, place, value) => {
+        const query = adding(outputs, other, third);
+        const choice = nameAt(await filteredDraft(query), place);
+        await staysDrawn(await save(query, number(choice)), value);
+      },
+    );
+
+    it("is kept on the question that gave the answer, and in a draft of its next SQL", async () => {
+      const id = await save(amounts());
+      for (const [place, value] of [
+        [3, 400],
+        [2, 300],
+      ] as const) {
+        await edit(id, amounts(), number(nameAt(await filtered(id), place)));
+        await staysDrawn(id, value);
+      }
+      const next = adding("21 AS amount, 11 AS amount", "amount", "amount");
+      await edit(id, next, number(nameAt(await filteredDraft(next, id), 2)));
+      await staysDrawn(id, 300);
+      // A draft of no question names it otherwise, and the save finds it.
+      await edit(id, next, number(nameAt(await filteredDraft(next), 3)));
+      expect(nameAt(await filtered(id), 3)).toBe((await get(id)).visualization.settings.value);
+      await staysDrawn(id, 400);
+    });
+
+    it("is kept beside a column that has its key from the SQL before", async () => {
+      const id = await lostAmount(world.native("SELECT 21 AS amount"));
+      const query = adding("20 AS amount", "sales", "sales");
+      await edit(id, query, number(nameAt(await filteredDraft(query, id), 2)));
+      await staysDrawn(id, 400);
+    });
+
+    it("is kept on a card whose question had not run without them", async () => {
+      const { admin } = world.clients;
+      const id = await save(amounts());
+      const choice = number(nameAt(await filtered(id), 3));
+      const { id: board, revision } = await admin.ok(dashboardRoutes.create, {
+        body: { name: "Filtered", collectionId: world.ids.shared },
+      });
+      const card = newId();
+      const names = Object.keys(given);
+      const saved = await admin.ok(dashboardRoutes.save, {
+        params: { id: board },
+        body: {
+          revision,
+          name: "Filtered",
+          description: null,
+          parameters: names.map((name) => ({ id: name, name, slug: name, type: "number" })),
+          tabs: [],
+          cards: [
+            {
+              id: card,
+              kind: "question",
+              questionId: id,
+              tabId: null,
+              x: 0,
+              y: 0,
+              w: 12,
+              h: 5,
+              wiring: names.map((name) => ({ parameterId: name, target: { type: "tag", name } })),
+              overrides: { visualization: choice },
+            },
+          ],
+        },
+      });
+      expect(saved.cards[0]).toMatchObject({ overrides: { visualization: choice } });
+      await run(id);
+      const events = await runEvents(admin, runRoutes.dashboard, {
+        params: { id: board },
+        body: { cardIds: [card], parameters: given, fresh: true },
+      });
+      const shown = events.find((event) => event.type === "result")?.result;
+      expect(shown?.columns[3]?.name).toBe(choice.settings.value);
+    });
+
+    it("is kept in a copy, whether the question had run without them or not", async () => {
+      const id = await save(amounts(), number(nameAt(await filteredDraft(amounts()), 3)));
+      const early = await saveAsNew(id);
+      await run(id);
+      const late = await saveAsNew(id);
+      for (const copy of [early, late]) await staysDrawn(copy, 400);
+      await staysDrawn(await saveAsNew(late), 400);
+      await staysDrawn(id, 400);
+    });
+
+    it("is kept from a draft that found other columns than the question's last run", async () => {
+      const daily = (columns: string) =>
+        shop.exec(`DROP VIEW IF EXISTS daily_units; CREATE VIEW daily_units AS SELECT ${columns}`);
+      daily("1 AS rid");
+      const query = world.native(
+        "SELECT 20 AS amount, 10 AS amount, * FROM daily_units [[WHERE {{other}} = 300]]",
+        tags.slice(0, 1),
+      );
+      const id = await save(query);
+      await run(id);
+      daily("1 AS rid, 2 AS units");
+      await edit(id, query, number((await draftOver(id, query))[1]));
+      expect(await drawn(id)).toBe(10);
+      expect(await drawn(id)).toBe(10);
+    });
+
+    it.each(
+      [two, "20 AS amount"].flatMap((outputs) =>
+        ["1 AS rid", "1 AS amount, 2 AS rid", "1 AS amount"].flatMap((between) =>
+          [true, false].map((ran) => ({ outputs, between, ran })),
+        ),
+      ),
+    )(
+      "is lost once SQL of $outputs gave way to $between (run: $ran) and came back",
+      async ({ outputs, between, ran }) => {
+        const query = adding(outputs, "amount", "amount");
+        const id = await save(query);
+        const names = async () => nameAt(await filtered(id), -1);
+        const before = [await names()];
+        await run(id);
+        before.push(await names());
+        await edit(id, world.native(`SELECT ${between}`));
+        if (ran) await run(id);
+        await edit(id, query);
+        const after = [await names()];
+        await run(id);
+        after.push(await names());
+        // One name through each stay of the SQL, and another in the next.
+        expect(new Set(before).size).toBe(1);
+        expect(new Set(after).size).toBe(1);
+        expect(after[0]).not.toBe(before[0]);
+      },
+    );
+  });
+
   it("is kept with a question of a dashboard's own, on the draft and once saved", async () => {
     const { admin } = world.clients;
     const board = await admin.ok(dashboardRoutes.create, {

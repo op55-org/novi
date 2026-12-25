@@ -1119,7 +1119,7 @@ among them, and stores the name the column has there:
 | One the question's columns have, known or waiting for a run | Itself |
 | A key made for this SQL, before the SQL has run | The key this question's next run gives the same place |
 | A key made for this SQL and these ordered names, once they are known | The name the output has now |
-| A key made for this SQL with variables and other names, by the generation after the question's | The key an answer with those names gives the same place. A variable's value can add columns to an answer, and the question keeps only those it has without one |
+| A key made for this SQL with variables and other names, of the generation that names its answers | The key an answer with those names gives the same place. A variable's value can add columns to an answer, and the question keeps only those it has without one |
 | Any other key, a reserved name, or the label of a column under another key | Nothing. The save asks the person to run the question and choose again |
 
 Both halves of a key's digest are keyed by the server. One proves the
@@ -1150,7 +1150,12 @@ version keeps the chart as it was.
 
 The version 3 `result_columns` document keeps one generation number
 for all keys issued in this question's namespace. A run issuing keys
-advances it once. Ordinary names and keys outside that namespace cost
+advances it once. An answer with a value for a variable is not kept, so
+it takes no generation of its own: one SQL's answers share the
+generation its kept layout took, or the next where that layout took
+none, and the ordered names tell their keys apart. An edit gives that
+generation up where the SQL had variables, so SQL that comes back names
+every answer anew. Ordinary names and keys outside that namespace cost
 one SHA-256 digest each for the life of the question and a second
 digest for a restorable table field. The bound is 4,096 names
 (up to 512 KiB of hex plus JSON punctuation). On overflow the

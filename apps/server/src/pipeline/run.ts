@@ -3012,6 +3012,10 @@ function asText(column: KnownColumn): KnownColumn {
   return { ...column, encoding: "string", data };
 }
 
+/** Whether this run gave a native question's tags a value. Its columns can be others than the question's own. */
+const hasTagValues = (context: RunContext): boolean =>
+  Object.keys(context.bound?.tagValues ?? {}).length > 0;
+
 /** SQL's columns and their values. Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(
   collected: Collected,
@@ -3027,6 +3031,7 @@ function nativeColumns(
     context.question?.id ?? namedAs?.id ?? "",
     () => sqlSignature(context.env.services.secrets, need(context.bound, "load").query),
     context.question?.visualization.settings ?? namedAs?.settings,
+    hasTagValues(context),
   );
   context.reservations = state;
   const read = collected.columns.map((column, index) =>
@@ -3352,7 +3357,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
     if (root) await keepColumns(context, question, columnsSeen(question, outputColumns(root)));
     return;
   }
-  if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
+  if (hasTagValues(context)) return;
   const described = result.columns.map(
     ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
   );
