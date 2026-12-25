@@ -34,6 +34,7 @@
   click=role=button[name="Edit" s]
   fill=role=textbox[name="Description"]::What the team reads each Monday.\nOrders are counted when they are placed.
   wait=300
+  eval=(() => { const bar = document.querySelector(".dash__header").getBoundingClientRect(); const field = document.querySelector(".dash__description--field").getBoundingClientRect(); if (field.top - 4 < bar.bottom) throw new Error(`The bar covers the ring around the description: it ends at ${bar.bottom}, and the ring begins at ${field.top - 4}.`); })()
   shot=04-description
   click=role=button[name="Save" s]
   expect=role=button[name="Edit" s]
