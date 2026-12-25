@@ -281,7 +281,7 @@ export const signInAnswers = pgTable(
       .references(() => signInProviders.id, { onDelete: "cascade" }),
     /** Hash of what the provider names the answer. */
     answerHash: text("answer_hash").notNull(),
-    /** When the checks begin to refuse it anyway, and the row may go. */
+    /** When the checks begin to refuse it anyway. The row goes an hour after. */
     expiresAt: at("expires_at").notNull(),
   },
   (t) => [

@@ -533,21 +533,33 @@ interface Refused {
 }
 
 /**
- * Uses up an answer good for one use (`ExternalIdentity.once`): false when
- * it was used already, here or on another server. Two at once meet at the
- * row: the second waits for the first's transaction and then finds it.
+ * Uses up an answer good for one use (`ExternalIdentity.once`), or says why
+ * it is not: used already, here or on another server, or its time over. Two
+ * at once meet at the row: the second waits for the first's transaction and
+ * then finds it. Its time is judged again by the statement that records it,
+ * since the checks judged it when the callback began, which may be long
+ * ago: past its end its record may be gone, and it would pass for unused.
  */
 async function useOnce(
   executor: Executor,
   providerId: string,
   once: NonNullable<ExternalIdentity["once"]>,
-): Promise<boolean> {
-  const rows = await executor
+): Promise<"used" | "expired" | null> {
+  const answerHash = hashToken(once.id);
+  const until = sql`${once.until.toISOString()}::timestamptz`;
+  const recorded = await executor
     .insert(signInAnswers)
-    .values({ providerId, answerHash: hashToken(once.id), expiresAt: once.until })
+    .select(
+      sql`select ${providerId}::uuid, ${answerHash}::text, ${until} where ${until} > ${DB_CLOCK}`,
+    )
     .onConflictDoNothing()
     .returning({ providerId: signInAnswers.providerId });
-  return rows.length > 0;
+  if (recorded.length > 0) return null;
+  const [found] = await executor
+    .select({ providerId: signInAnswers.providerId })
+    .from(signInAnswers)
+    .where(and(eq(signInAnswers.providerId, providerId), eq(signInAnswers.answerHash, answerHash)));
+  return found ? "used" : "expired";
 }
 
 /** Whether `end` is past on the database's clock as it runs. */
@@ -584,10 +596,9 @@ async function signInThrough(
           .for("share");
         if (!row?.enabled) return refused("unavailable");
         if (row.revision !== revision) return refused("changed");
-        if (identity.once && !(await useOnce(tx, providerId, identity.once))) {
-          return refused("used");
-        }
         // Judged only once the provider's row is had, which may have been waited for.
+        const spent = identity.once ? await useOnce(tx, providerId, identity.once) : null;
+        if (spent !== null) return refused(spent);
         const endsAt = identity.endsAt ?? null;
         if (endsAt !== null && (await isPast(tx, endsAt))) return refused("expired");
         const rules = rulesOf(row);
@@ -717,9 +728,8 @@ export async function completeTrial(
     }
     throw error;
   }
-  if (identity.once && !(await useOnce(services.db, providerId, identity.once))) {
-    return failed("used");
-  }
+  const spent = identity.once ? await useOnce(services.db, providerId, identity.once) : null;
+  if (spent !== null) return failed(spent);
   const rules = rulesOf(row);
   const plan = await planSignIn(services.db, rules, identity, { lock: false });
   return {

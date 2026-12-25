@@ -88,7 +88,10 @@ export function registerJobs(services: Services): void {
       await pruneRateLimits(services);
       await pruneJobs(services.db, now);
       await services.db.delete(signInTransactions).where(lt(signInTransactions.expiresAt, DB_NOW));
-      await services.db.delete(signInAnswers).where(lt(signInAnswers.expiresAt, DB_NOW));
+      // A while past their end, so none goes while a sign-in that judged its time before is under way.
+      await services.db
+        .delete(signInAnswers)
+        .where(lt(signInAnswers.expiresAt, sql`${DB_NOW} - interval '1 hour'`));
       await services.db
         .delete(recentViews)
         .where(lt(recentViews.viewedAt, new Date(now.getTime() - 90 * 24 * 60 * 60_000)));

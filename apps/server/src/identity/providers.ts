@@ -76,8 +76,8 @@ export interface ExternalIdentity {
    * For a protocol whose answer proves itself, with nothing exchanged at
    * the provider that would refuse it a second time: what names this
    * answer among the provider's, and until when it would pass the checks.
-   * The server records it with the session and refuses it again on every
-   * server until then.
+   * The server records it with the session, while that time runs, and
+   * refuses it again on every server.
    */
   once?: { id: string; until: Date };
   /** When the provider says the person must sign in again, where it does: the session never lasts longer. */

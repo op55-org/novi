@@ -487,6 +487,45 @@ describe("started at the provider", () => {
       expect(left).toBeLessThanOrEqual(6 * 60);
     });
 
+    it("is good once, though its time ends and its record is pruned while its second use is held", async () => {
+      world.idp.approveAs(someone());
+      const { fields } = formIn((await world.browser().visit(world.idp.startUrl)).body);
+      expect(await enter(world.browser(), fields)).toMatchObject({ failed: null });
+      await prune();
+      const before = await sessions();
+      // Ten minutes: past the answer's six.
+      heldFor(10 * 60_000, prune);
+      const again = world.browser();
+      expect(await enter(again, fields)).toMatchObject({ failed: "used" });
+      expect(sessionIn(again)).toBe(false);
+      expect(await sessions()).toBe(before);
+    });
+
+    it("is refused where its time ends before it is recorded as used, whatever is on record", async () => {
+      world.idp.approveAs(someone());
+      const { fields } = formIn((await world.browser().visit(world.idp.startUrl)).body);
+      const before = [await sessions(), await recorded()];
+      heldFor(10 * 60_000);
+      const browser = world.browser();
+      expect(await enter(browser, fields)).toMatchObject({ failed: "expired" });
+      expect(sessionIn(browser)).toBe(false);
+      expect([await sessions(), await recorded()]).toEqual(before);
+    });
+
+    it("stays on record for an hour past its time, and not much longer", async () => {
+      // Whatever other tests left behind goes first.
+      await elapse(world.server, 24 * 60 * 60_000);
+      await prune();
+      expect(await recorded()).toBe(0);
+      await world.signInFromThere(someone());
+      await elapse(world.server, 60 * 60_000);
+      await prune();
+      expect(await recorded()).toBe(1);
+      await elapse(world.server, 10 * 60_000);
+      await prune();
+      expect(await recorded()).toBe(0);
+    });
+
     it("does not take an answer to a request someone else's browser made", async () => {
       const { fields } = await toCallback(someone());
       const thief = world.browser();
