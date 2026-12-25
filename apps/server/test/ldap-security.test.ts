@@ -418,6 +418,81 @@ describe("guessing", () => {
     },
   );
 
+  describe("while the directory refuses someone without judging their password", () => {
+    const refusals: [string, { policy: PasswordPolicy } | { bindCode: number }][] = [
+      ["their account is marked locked", { policy: { error: 1, refuses: true } }],
+      ["their account is marked locked, beside a success", { policy: { error: 1 } }],
+      ["a rule it holds passwords to (19)", { bindCode: 19 }],
+      ["it is not willing (53)", { bindCode: 53 }],
+      ["the operation failed (1)", { bindCode: 1 }],
+      ["something else failed (80)", { bindCode: 80 }],
+    ];
+
+    it.each(refusals)(
+      "counts nothing, says no more than to a wrong password, and lets them in at once afterwards: %s",
+      async (_why, refusal) => {
+        const other = await ldapWorld({ entries: [ada, bo], settings: { wrongPasswords: 1 } });
+        try {
+          const { browser: _wrong, ...wrong } = await other.signIn("bo", "wrong");
+          expect(wrong).toMatchObject({ status: 401, code: "unauthenticated" });
+          if ("policy" in refusal) {
+            other.directory.policies.set(ada.dn.toLowerCase(), refusal.policy);
+          } else other.directory.misbehave = refusal;
+          for (let round = 0; round < 3; round++) {
+            const { browser, ...answer } = await other.signIn("ada", "ada's password");
+            expect(answer).toEqual(wrong);
+            expect(browser.jar.size).toBe(0);
+          }
+          // An administrator who tries hears that it is not the password.
+          expect(await other.try("ada", "ada's password")).toEqual({
+            status: "failed",
+            failure: "refused",
+            problem: null,
+            said: expect.stringMatching(/without judging the password.*locked/),
+          });
+          // Unlocked there, or let in again: the right password signs in at once.
+          other.directory.policies.clear();
+          other.directory.misbehave = {};
+          expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+        } finally {
+          await other.stop();
+        }
+      },
+    );
+
+    it("gives back that guess alone: wrong ones answered before it still count", async () => {
+      const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 2 } });
+      try {
+        await other.signIn("ada", "wrong");
+        other.directory.policies.set(ada.dn.toLowerCase(), { error: 1, refuses: true });
+        for (let round = 0; round < 3; round++) await other.signIn("ada", "wrong");
+        other.directory.policies.clear();
+        // Two are let through in all, the one before the lock and one after it.
+        for (let round = 0; round < 3; round++) await other.signIn("ada", "wrong");
+        expect(other.directory.failures.get(ada.dn.toLowerCase())).toBe(2);
+      } finally {
+        await other.stop();
+      }
+    });
+
+    it("counts one it answers as a wrong password, which nothing tells apart from one", async () => {
+      const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
+      try {
+        // Locked from elsewhere, by a directory that says only that name and password do not match.
+        other.directory.lockAfter = 1;
+        other.directory.failures.set(ada.dn.toLowerCase(), 1);
+        expect((await other.signIn("ada", "ada's password")).status).toBe(401);
+        // Unlocked there, they wait out Novi's half hour.
+        other.directory.failures.clear();
+        expect((await other.signIn("ada", "ada's password")).status).toBe(401);
+        await elapse(other.server, 31 * 60_000);
+        expect((await other.signIn("ada", "ada's password")).status).toBe(200);
+      } finally {
+        await other.stop();
+      }
+    });
+  });
+
   it("counts one the connection broke under: the directory may have", async () => {
     const other = await ldapWorld({ entries: [ada], settings: { wrongPasswords: 1 } });
     try {

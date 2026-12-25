@@ -5662,15 +5662,19 @@ one sign-in, in this order:
    OpenLDAP and 389 Directory Server have): a password it says must be
    changed, or has expired, signs no one in, though the directory took it,
    and the person is told to change it there. Active Directory has no such
-   answer: it refuses such a bind as it does a wrong password.
+   answer: it refuses such a bind as it does a wrong password. One result
+   alone says that a password is wrong (49, `invalidCredentials`), and not
+   where the directory marks the account as locked beside it: any other
+   refusal is of something else, and is [no guess](#limits).
 5. **Groups** are read as Novi's own account again: from an attribute of
    the person's entry (`memberOf`), or by searching for the groups that
    list the person, and, where asked for, the groups those are in, each
    once. More than 1,000 refuses the sign-in, since leaving some out would
    change what someone may see without a word.
 
-No such person, more than one, someone whose guesses are used up, and a
-wrong password have one answer. Each asks the directory the same, one
+No such person, more than one, someone whose guesses are used up, someone
+the directory refuses whatever their password, and a wrong password have
+one answer. Each asks the directory the same, one
 search and one bind (to a random name nobody has, where there is no one to
 try the password on), and is answered after a whole number of seconds, so
 neither the words, nor what the directory is asked, nor, as nearly as can
@@ -5922,7 +5926,13 @@ Each guess at a provider that checks passwords is counted by itself
 | On its way, or never answered (the connection broke, the server died) | Yes: the directory may have counted it |
 | Answered as wrong | Yes, from when it was answered |
 | Answered as right | No, whatever fails after it (the groups cannot be read, the rules let no one in); nor do the wrong ones answered before it was sent, which the directory forgets with it. Those still on their way, and those answered since, go on counting. |
-| Answered without a look at the password (the directory is busy, takes none on this connection, or names another server) | No |
+| Answered without judging the password (the account is locked, a rule or a failure refuses it, the directory is busy, takes none on this connection, or names another server) | No, and the wrong ones answered before it still do. Someone unlocked in the directory signs in at once. |
+
+A directory that answers for a locked account exactly as for a wrong
+password (Active Directory does) leaves nothing to tell them apart by, so
+that counts as wrong. The limits by name and address count every refusal
+alike, judged or not: were a locked person's not counted there, asking on
+without ever being told to wait would say who is locked.
 
 Ten guesses from another address never keep an account's owner out. The
 account's own ceiling bounds guessing spread over many addresses: 100 in

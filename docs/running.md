@@ -1642,9 +1642,14 @@ someone who has an account here.
 
 Someone the directory itself has locked reads the same answer as after a
 wrong password, for as long as it keeps them locked: it asks them to wait
-half an hour, and then to ask an administrator. **Try it** says no more
-than that the directory did not take the password. Look at their account
-in the directory, and unlock it there.
+half an hour, and then to ask an administrator. Look at their account in
+the directory, and unlock it there. What follows depends on how the
+directory answers for a locked account:
+
+| Its answer | **Try it** says | Once unlocked, the right password |
+| --- | --- | --- |
+| Says that the account is locked, or refuses it by a rule (389 Directory Server; OpenLDAP's ppolicy overlay with `ppolicy_use_lockout`) | The directory refused them without judging the password | Signs them in at once: Novi counted nothing meanwhile. |
+| The same as for a wrong password (Active Directory; OpenLDAP without that setting) | The directory did not take the password | Signs them in at once, unless their tries used up **Wrong passwords in a row**. Then it does 30 minutes after the last one Novi sent on. |
 
 #### Passwords to change
 

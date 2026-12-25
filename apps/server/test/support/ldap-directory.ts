@@ -63,7 +63,11 @@ export interface DirectoryMisbehaviour {
   noStartTls?: boolean;
 }
 
-/** What a password policy says of an entry's right password, to a bind that asks. */
+/**
+ * What a password policy says of an entry's right password, to a bind that
+ * asks. Of a locked account that it refuses, it says so whatever the
+ * password: it never looks at it, nor counts a wrong one.
+ */
 export interface PasswordPolicy {
   /** The policy's own code (`changeAfterReset` is 2, `passwordExpired` 0, `accountLocked` 1). */
   error?: number;
@@ -189,6 +193,8 @@ const START_TLS = "1.3.6.1.4.1.1466.20037";
 const PAGED = "1.2.840.113556.1.4.319";
 /** The control of draft-behera-ldap-password-policy, 6. */
 const POLICY = "1.3.6.1.4.1.42.2.27.8.5.1";
+/** What it says there of a locked account. */
+const ACCOUNT_LOCKED = 1;
 
 const message = (id: number, operation: Buffer, controls?: Buffer) =>
   encode(0x30, encodeInteger(0x02, id), operation, ...(controls ? [encode(0xa0, controls)] : []));
@@ -374,9 +380,11 @@ export async function startTestDirectory(options: DirectoryOptions): Promise<Tes
         send(message(id, result(OP.bound, 10, [uris])));
         return;
       }
-      const taken = bindResult(dn, password);
-      // A policy speaks of the right password alone: it says nothing to a wrong one.
-      const policy = taken === 0 ? directory.policies.get(plainDn(dn)) : undefined;
+      const held = directory.policies.get(plainDn(dn));
+      const locked = held?.error === ACCOUNT_LOCKED && held.refuses === true;
+      const taken = locked ? 49 : bindResult(dn, password);
+      // Else a policy speaks of the right password alone: it says nothing to a wrong one.
+      const policy = locked || taken === 0 ? held : undefined;
       const code = policy?.refuses ? 49 : taken;
       const asked = (controls ? parts(controls) : []).some(
         (control) => parts(control.body)[0]?.body.toString() === POLICY,
