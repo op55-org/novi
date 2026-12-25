@@ -2927,9 +2927,10 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
 /**
  * Writes the run's `query_executions` row: who, what kind of run, the
  * question and dashboard, how long, how many rows, from the cache or not,
- * and the error code, or what cut a download's file. Never parameters, and never the statement: only a
- * digest of its text, which holds placeholders rather than values. Then
- * remembers a saved native question's columns from a good run.
+ * and the error code, or what cut a download's file. Never parameters,
+ * and never the statement: only a digest of its text, which holds
+ * placeholders rather than values. Then remembers a saved native
+ * question's columns from a good run.
  *
  * A question over several data sources is one run, of its own source,
  * whose read is its inputs' together; each input that started has a
