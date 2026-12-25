@@ -341,6 +341,8 @@ function list(value, known, what) {
     }
   }
   if (names.length === 0) throw new Error(`Name at least one ${what}.`);
+  const twice = names.find((name, at) => names.indexOf(name) !== at);
+  if (twice !== undefined) throw new Error(`Name each ${what} once: "${twice}" is there twice.`);
   return names;
 }
 
