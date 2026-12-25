@@ -1,7 +1,7 @@
 import type { FormSpec } from "@novi/core";
 import { isNotNull, sql } from "drizzle-orm";
 import { z } from "zod";
-import { savedChannels } from "../channels/settings.ts";
+import { savedChannel } from "../channels/settings.ts";
 import { noteLeftOut } from "../content/unreadable.ts";
 import { secretControlKeys } from "../datasources/forms.ts";
 import { readsAs } from "../db/documents.ts";
@@ -98,9 +98,11 @@ export async function unreadableSecrets(
     lost.add("sign-in provider", name, form, form ? secretControlKeys(form) : ["secret"]);
   }
 
-  for (const { id, settings } of await savedChannels(services)) {
-    const channel = services.channels.get(id);
-    lost.add("delivery channel", channel?.name ?? id, channel?.form, lostKeys(settings.secrets));
+  for (const channel of services.channels.values()) {
+    const saved = await savedChannel(services, db, channel);
+    if (saved.state !== "saved") continue;
+    const keys = Object.keys(saved.secrets).filter((key) => saved.secrets[key]?.lost);
+    lost.add("delivery channel", channel.name, channel.form, keys);
   }
 
   const said = lost.said();

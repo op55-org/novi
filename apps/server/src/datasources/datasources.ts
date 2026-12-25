@@ -31,7 +31,7 @@ import { datasourceSecret } from "./connections.ts";
 import {
   checkFormValue,
   refuseLostSecrets,
-  savedSecret,
+  savedSecrets,
   secretControlKeys,
   splitSecrets,
 } from "./forms.ts";
@@ -233,17 +233,13 @@ async function summarize(
   };
 }
 
-/** Each saved secret of a source, by its setting's key. */
-const savedSecrets = (
+/** Each saved secret of a source that `given`, a form's new settings, leaves alone. */
+const secretStates = (
   services: Pick<Services, "secrets">,
   row: Pick<SourceRow, "id" | "secrets">,
+  given?: FormValue,
 ): SecretStates =>
-  Object.fromEntries(
-    Object.entries(row.secrets).map(([key, sealed]) => [
-      key,
-      savedSecret(services.secrets, sealed, datasourceSecret(row.id, key)),
-    ]),
-  );
+  savedSecrets(services.secrets, row.secrets, (key) => datasourceSecret(row.id, key), given);
 
 function detail(
   services: Pick<Services, "engines" | "secrets">,
@@ -263,7 +259,7 @@ function detail(
     revision: row.revision,
     secrets: {
       ...Object.fromEntries([...secretKeys].map((key) => [key, { set: false }])),
-      ...savedSecrets(services, row),
+      ...secretStates(services, row),
     },
     timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
@@ -519,7 +515,11 @@ export async function updateDatasource(
     let secretsChanged: string[] = [];
     if (fields.settings !== undefined) {
       const driver = requireDriver(services, current.engine);
-      checkFormValue(driver.form, fields.settings, savedSecrets(services, current));
+      checkFormValue(
+        driver.form,
+        fields.settings,
+        secretStates(services, current, fields.settings),
+      );
       const split = splitSecrets(driver.form, fields.settings);
       secretsChanged = Object.keys(split.secrets);
       connection = {
@@ -697,7 +697,7 @@ export async function connectionForm(
       throw new NoviError("conflict", "The connection changed. Open the data source again.");
     }
     timeZone = source.timeZone;
-    stored = savedSecrets(services, source);
+    stored = secretStates(services, source, config);
     refuseLostSecrets(driver.form, config, stored);
     for (const key of secretControlKeys(driver.form)) {
       const sealed = source.secrets[key];

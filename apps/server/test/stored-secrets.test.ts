@@ -1,8 +1,15 @@
-import { DEFAULT_ADMISSION, datasourceRoutes, newId, subscriptionRoutes } from "@novi/core";
-import { sql } from "drizzle-orm";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  DEFAULT_ADMISSION,
+  dashboardRoutes,
+  datasourceRoutes,
+  newId,
+  ROOT_COLLECTION_ID,
+  subscriptionRoutes,
+} from "@novi/core";
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { configured } from "../src/channels/settings.ts";
-import { channelConfigs, signInProviders } from "../src/db/schema.ts";
+import { channelConfigs, dataSources, signInProviders } from "../src/db/schema.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { unreadableSecrets } from "../src/services/stored-secrets.ts";
 import { createTestServer, TEST_KEY, type TestClient, type TestServer } from "./support/server.ts";
@@ -125,6 +132,12 @@ describe("stored secrets the server has no key for", () => {
     if (warehouse === undefined) throw new Error("There is no Warehouse.");
     const params = { id: warehouse.id };
     services.secrets = createSecretBox([OTHER]);
+    const opened = vi.spyOn(services.secrets, "open");
+    const [row] = await services.db
+      .select({ secrets: dataSources.secrets })
+      .from(dataSources)
+      .where(eq(dataSources.id, warehouse.id));
+    const old = row?.secrets.password ?? "";
     try {
       const read = await admin.ok(datasourceRoutes.get, { params });
       expect(read.secrets.password).toEqual({ set: true, lost: true });
@@ -147,14 +160,115 @@ describe("stored secrets the server has no key for", () => {
           "invalid-request",
         ),
       ).toMatchObject(refused);
+      expect(opened.mock.calls.map(([sealed]) => sealed)).toContain(old);
+      opened.mockClear();
+      const replaced = { ...settings, password: "typed again" };
+      await admin.call(datasourceRoutes.test, {
+        body: { engine: "fake", settings: replaced, datasourceId: warehouse.id },
+      });
       const saved = await admin.ok(datasourceRoutes.update, {
         params,
-        body: { settingsVersion, settings: { ...settings, password: "typed again" } },
+        body: { settingsVersion, settings: replaced },
       });
       expect(saved.secrets.password).toEqual({ set: true });
+      // One replaced whole is let go without a look at it.
+      expect(opened.mock.calls.map(([sealed]) => sealed)).not.toContain(old);
       expect(await withKeys(OTHER)).not.toContain("Warehouse");
     } finally {
       services.secrets = before;
+    }
+  });
+
+  it("keep a delivery channel from being offered, chosen, tested, or sent by until it is whole", async () => {
+    const own = await createTestServer();
+    try {
+      const { services } = own;
+      const ada = await own.setupAdmin();
+      const smtp = services.channels.get("smtp");
+      if (smtp === undefined) throw new Error("There is no email channel.");
+      const sent = vi.spyOn(smtp, "test").mockResolvedValue();
+      const settings = {
+        host: "relay.invalid",
+        port: 587,
+        security: "starttls",
+        user: "novi",
+        from: "novi@example.com",
+      };
+      const test = (revision: number, password?: string) =>
+        ada.call(subscriptionRoutes.test, {
+          body: { id: "smtp", revision, value: { ...settings, ...(password ? { password } : {}) } },
+        });
+      const { id } = await ada.ok(dashboardRoutes.create, {
+        body: { name: "Sales", collectionId: ROOT_COLLECTION_ID },
+      });
+      const item = { kind: "dashboard" as const, id };
+      const save = async () =>
+        ada.call(subscriptionRoutes.save, {
+          body: {
+            edit: null,
+            spec: {
+              version: 1,
+              item,
+              channel: "smtp",
+              people: [(await ada.me()).user.id],
+              groups: [],
+              parameters: {},
+              tabId: null,
+              csv: false,
+              schedule: { frequency: "daily", hour: 8, minute: 0 },
+            },
+          },
+        });
+      /** What everyone is told of the channel. */
+      const told = async () => {
+        const [channel] = await ada.ok(subscriptionRoutes.channels, {});
+        const { ready } = await ada.ok(subscriptionRoutes.status, {});
+        const { channels } = await ada.ok(subscriptionRoutes.options, { body: item });
+        return { channel, ready, offered: channels.map((each) => each.id) };
+      };
+      const NOT_OFFERED = { ready: false, offered: [] };
+
+      expect(await told()).toMatchObject({
+        channel: { ready: false, secrets: {} },
+        ...NOT_OFFERED,
+      });
+      expect((await test(0, "relay-password")).status).toBe(200);
+      expect(await told()).toMatchObject({
+        channel: { ready: true, secrets: { password: { set: true } } },
+        ready: true,
+        offered: ["smtp"],
+      });
+      expect((await save()).status).toBe(200);
+
+      // Its key is lost: the field says so, and nothing goes by it.
+      services.secrets = createSecretBox([OTHER]);
+      expect(await told()).toMatchObject({
+        channel: { ready: false, revision: 1, secrets: { password: { set: true, lost: true } } },
+        ...NOT_OFFERED,
+      });
+      expect((await save()).status).toBe(400);
+      const cannotRead =
+        "The saved Password cannot be read with this server's secret key. Enter it again, or remove it.";
+      await expect(configured(services, "smtp")).rejects.toMatchObject({ message: cannotRead });
+      sent.mockClear();
+      expect(await test(1)).toMatchObject({
+        status: 400,
+        body: { error: { message: cannotRead, details: { field: "password" } } },
+      });
+      expect(sent).not.toHaveBeenCalled();
+      expect((await test(1, "typed again")).status).toBe(200);
+      expect((await test(1, "of an older page")).status).toBe(409);
+      expect(await told()).toMatchObject({ channel: { ready: true }, ready: true });
+
+      // One a newer release saved is as little of use, and is not written over.
+      await services.db.execute(
+        sql`update channel_configs set settings = '{"version": 999}'::jsonb where id = 'smtp'`,
+      );
+      expect(await told()).toMatchObject({ channel: { ready: false }, ...NOT_OFFERED });
+      expect((await save()).status).toBe(400);
+      expect((await test(0, "typed again")).status).toBe(501);
+    } finally {
+      await own.stop();
     }
   });
 

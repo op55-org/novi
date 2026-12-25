@@ -49,8 +49,9 @@ function Settings({ saved }: { saved: ChannelSettings }) {
   };
   const original = initialFormValue(base.form, base.value);
   const reset = base.resetOn.some((k) => value[k] !== original[k]);
-  const needsSecret = reset && base.secrets.some((k) => value[k] === undefined || value[k] === "");
-  const secrets = Object.fromEntries(base.secrets.map((key) => [key, { set: true }]));
+  const { secrets } = base;
+  const needsSecret =
+    reset && Object.keys(secrets).some((k) => value[k] === undefined || value[k] === "");
   const errors = validateForm(base.form, value, secrets);
   function discard() {
     setDraft(null);

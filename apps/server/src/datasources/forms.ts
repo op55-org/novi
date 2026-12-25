@@ -64,6 +64,24 @@ export function savedSecret(
 }
 
 /**
+ * What a form is told of each saved secret, by its key; `binding` gives
+ * what one was sealed for. One that `given`, a form's new value, replaces
+ * or clears is left out: nothing is asked of a secret that is let go.
+ */
+export function savedSecrets(
+  secrets: Pick<SecretBox, "canOpen">,
+  sealed: Readonly<Record<string, string>>,
+  binding: (key: string) => SecretBinding,
+  given: FormValue = {},
+): SecretStates {
+  return Object.fromEntries(
+    Object.entries(sealed)
+      .filter(([key]) => given[key] === undefined)
+      .map(([key, each]) => [key, savedSecret(secrets, each, binding(key))]),
+  );
+}
+
+/**
  * Refuses a form that leaves alone a saved secret this server cannot read,
  * naming it: what needs the secret could only fail.
  */
