@@ -34,11 +34,13 @@ import served from "../sign-in-kinds.json" with { type: "json" };
  * (`strandsAdministrators`); what says whose its subjects are does not
  * change while anyone signs in through it; a stored secret is asked for
  * again where the settings that say where it goes change, saving and
- * checking alike; a kind this server cannot use (`cannotUse`) is not
- * turned on; a trial completes once, for the administrator who began it,
- * and one that sends the browser nowhere is answered where it is asked,
- * never for a password that is missing. Only administrators get answers. The kinds
- * and their forms are the server's own (`sign-in-kinds.json`, written by
+ * checking alike; the password of an account Novi has at a provider is one
+ * the provider could check, unless the settings say it has no account; a
+ * kind this server cannot use (`cannotUse`) is not turned on; a trial
+ * completes once, for the administrator who began it, and one that sends
+ * the browser nowhere is answered where it is asked, never for a password
+ * that is missing. Only administrators get answers. The kinds and their
+ * forms are the server's own (`sign-in-kinds.json`, written by
  * `pnpm fixtures`).
  */
 
@@ -80,6 +82,9 @@ export interface StoredProvider {
   strandsAdministrators: { turnOff: boolean; delete: boolean };
 }
 
+/** What is saved of a provider that its new settings are judged against. */
+type Stored = Pick<StoredProvider, "type" | "settings" | "secrets">;
+
 /** The settings whose change re-identifies a provider's people, by kind (its `identifies`). */
 const IDENTIFYING: Record<string, readonly string[]> = {
   oidc: ["issuer", "clientId"],
@@ -92,6 +97,12 @@ const RESETTING: Record<string, readonly string[]> = {
   oidc: ["issuer"],
   ldap: ["host", "port", "security", "caCertificate"],
 };
+
+/** The password of Novi's own account at a provider, by kind, and the setting that says there is none. */
+const ACCOUNTS: Record<string, { password: string; without: readonly [string, FormValue[string]] }> =
+  {
+    ldap: { password: "bindPassword", without: ["bindAs", "anonymous"] },
+  };
 
 const changedAmong = (keys: readonly string[], from: FormValue, to: FormValue) =>
   keys.filter((key) => JSON.stringify(from[key] ?? null) !== JSON.stringify(to[key] ?? null));
@@ -335,8 +346,8 @@ export class FakeSignInNovi {
       });
     }
     const secrets = this.secretKeys(provider.type);
-    const moved = this.moved(provider, settings);
-    if (moved) return moved;
+    const refused = this.secretsRefused(provider, settings);
+    if (refused) return refused;
     const kept: Record<string, FormValue[string]> = {};
     for (const [key, value] of Object.entries(settings)) {
       if (secrets.includes(key)) {
@@ -346,16 +357,55 @@ export class FakeSignInNovi {
         kept[key] = value;
       }
     }
+    provider.secrets = this.secretsKept(provider, settings);
     provider.settings = kept;
     return null;
   }
 
-  /** The refusal of settings that would take a stored secret somewhere it was not entered for. */
-  private moved(provider: StoredProvider, settings: FormValue): Answer | null {
-    const left = this.secretKeys(provider.type).find(
-      (key) => provider.secrets[key] && settings[key] === undefined,
+  /** Whether settings say that Novi has no account at the provider. */
+  private withoutAccount(type: string, settings: FormValue): boolean {
+    const account = ACCOUNTS[type];
+    return account !== undefined && settings[account.without[0]] === account.without[1];
+  }
+
+  /** The stored secrets that stand beside settings: an account's password goes with the account. */
+  private secretsKept({ type, secrets }: Stored, settings: FormValue) {
+    const account = ACCOUNTS[type];
+    return account && this.withoutAccount(type, settings)
+      ? { ...secrets, [account.password]: false }
+      : secrets;
+  }
+
+  /** Why settings are refused for a secret, saving and checking alike, over what is stored. */
+  private secretsRefused(stored: Stored, settings: FormValue): Answer | null {
+    return this.accountRefused(stored, settings) ?? this.moved(stored, settings);
+  }
+
+  /** The refusal of an account whose password, given or stored, no provider could check. */
+  private accountRefused({ type, secrets }: Stored, settings: FormValue): Answer | null {
+    const account = ACCOUNTS[type];
+    if (!account || this.withoutAccount(type, settings)) return null;
+    const given = settings[account.password];
+    const usable =
+      given === undefined
+        ? secrets[account.password] === true
+        : typeof given === "string" && canSendPassword(given);
+    if (usable) return null;
+    return refuse(
+      400,
+      "invalid-request",
+      "Enter the account's password. One that is blank, or shows nothing, a directory takes for no one. To find people without an account, choose No one (anonymous).",
+      { field: account.password },
     );
-    const changed = changedAmong(RESETTING[provider.type] ?? [], provider.settings, settings);
+  }
+
+  /** The refusal of settings that would take a stored secret somewhere it was not entered for. */
+  private moved(stored: Stored, settings: FormValue): Answer | null {
+    const secrets = this.secretsKept(stored, settings);
+    const left = this.secretKeys(stored.type).find(
+      (key) => secrets[key] && settings[key] === undefined,
+    );
+    const changed = changedAmong(RESETTING[stored.type] ?? [], stored.settings, settings);
     if (left === undefined || changed.length === 0) return null;
     return refuse(400, "invalid-request", `Enter the ${left} again.`, { field: left });
   }
@@ -422,14 +472,15 @@ export class FakeSignInNovi {
     if (route === "POST /api/v1/sign-in-providers/check") {
       const parsed = signInProviderRoutes.check.body?.safeParse(body);
       if (!parsed?.success) return invalid(parsed?.error ?? missing());
-      const { saved, settings } = parsed.data;
+      const { type, saved, settings } = parsed.data;
       const from = saved ? this.providers.get(saved.id) : undefined;
       if (saved && !from) return refuse(404, "not-found", "There is no such sign-in provider.");
       if (from && from.revision !== saved?.revision) {
         return refuse(409, "conflict", `Someone changed ${from.name} while you were editing.`);
       }
-      const moved = from ? this.moved(from, settings) : null;
-      if (moved) return ok({ ok: false, problem: messageOf(moved) });
+      // One not saved yet has nothing stored.
+      const refused = this.secretsRefused(from ?? { type, settings: {}, secrets: {} }, settings);
+      if (refused) return ok({ ok: false, problem: messageOf(refused) });
       return ok(this.check(settings));
     }
     if (route === "POST /api/v1/sign-in-providers") return this.create(body);

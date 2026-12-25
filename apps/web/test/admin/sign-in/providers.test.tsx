@@ -141,6 +141,108 @@ describe("a kind that sends the browser nowhere", () => {
     expect(screen.queryByDisplayValue("s3cret")).toBeNull();
   });
 
+  it("says what the server refuses of its account's password, and adds nothing", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    openApp("/admin/sign-in/new?type=ldap", api);
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Acme");
+    await user.type(screen.getByRole("textbox", { name: /^Server/ }), "ldap.example.com");
+    await user.type(screen.getByRole("textbox", { name: /^Account(?! password)/ }), "cn=novi");
+    await user.type(screen.getByRole("textbox", { name: /^Search base/ }), "ou=people");
+    // Pasted with a character that shows nothing: there is something in the field to send.
+    await user.click(screen.getByLabelText(/^Account password/));
+    await user.paste("\u200b");
+    const words = /^Enter the account's password\. One that is blank, or shows nothing/;
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect((await screen.findByText(words)).closest("[role=alert]")?.textContent).toContain(
+      "Novi cannot use this provider",
+    );
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(await screen.findByText("Novi could not add this provider")).toBeTruthy();
+    expect(screen.getAllByText(words)).toHaveLength(2);
+    expect(api.providers.size).toBe(0);
+  });
+
+  describe("the stand-in for the server, asked about the account's password", () => {
+    /** Checks, adds, and saves a directory with `changes` to its settings; what each came to. */
+    async function ask(changes: Record<string, string | null>) {
+      const api = new FakeSignInNovi();
+      const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+      const settings = { ...DIRECTORY.settings, ...changes };
+      const send = async (method: string, path: string, body: unknown) => {
+        const answer = await api.fetch(`/api/v1/sign-in-providers${path}`, {
+          method,
+          body: JSON.stringify(body),
+        });
+        return { status: answer.status, body: await answer.json() };
+      };
+      const saved = { id: acme.id, revision: acme.revision };
+      return {
+        checkedNew: await send("POST", "/check", { type: "ldap", settings }),
+        checkedSaved: await send("POST", "/check", { type: "ldap", settings, saved }),
+        added: await send("POST", "", { type: "ldap", slug: "ldap-2", name: "Bolt", settings }),
+        changed: await send("PATCH", `/${acme.id}`, { revision: 1, settings }),
+        providers: [...api.providers.values()].map(({ name, revision }) => [name, revision]),
+        stored: () => api.providers.get(acme.id)?.secrets,
+      };
+    }
+    const refused = {
+      status: 400,
+      body: { error: { code: "invalid-request", details: { field: "bindPassword" } } },
+    };
+    const cannot = {
+      status: 200,
+      body: { ok: false, problem: expect.stringMatching(/^Enter the account's password\./) },
+    };
+    const can = { status: 200, body: { ok: true } };
+
+    it.each([
+      ["blanks", " \t "],
+      ["a zero-width space", "\u200b"],
+      ["a NUL", "s3cret\0"],
+      ["half a character", "\ud83d"],
+      ["none, in place of the stored one", null],
+    ])("refuses one that no directory could check, as the server does: %s", async (_name, given) => {
+      const { stored, ...answers } = await ask({ bindPassword: given });
+      expect(answers).toMatchObject({
+        checkedNew: cannot,
+        checkedSaved: cannot,
+        added: refused,
+        changed: refused,
+        providers: [["Acme", 1]],
+      });
+      expect(stored()).toEqual({ bindPassword: true });
+    });
+
+    it("keeps the stored one when it is left out, which a new provider has none of", async () => {
+      const { stored, ...answers } = await ask({});
+      expect(answers).toMatchObject({
+        checkedNew: cannot,
+        checkedSaved: can,
+        added: refused,
+        changed: { status: 200 },
+        providers: [["Acme", 2]],
+      });
+      expect(stored()).toEqual({ bindPassword: true });
+    });
+
+    it("needs none where people are found as no one, and keeps none", async () => {
+      // Nor is a stored one asked for again when the server changes: it goes nowhere.
+      const { stored, ...answers } = await ask({ bindAs: "anonymous", host: "other.example.com" });
+      expect(answers).toMatchObject({
+        checkedNew: can,
+        checkedSaved: can,
+        added: { status: 200 },
+        changed: { status: 200 },
+        providers: [
+          ["Acme", 2],
+          ["Bolt", 1],
+        ],
+      });
+      expect(stored()).toEqual({ bindPassword: false });
+    });
+  });
+
   it("says in one line what an unencrypted connection means", async () => {
     openApp("/admin/sign-in/new?type=ldap", new FakeSignInNovi());
     const open = await screen.findByRole("radio", { name: /^Not encrypted/ });
