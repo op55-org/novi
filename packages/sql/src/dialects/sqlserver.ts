@@ -43,7 +43,7 @@ import {
   singleKeyOrder,
 } from "./common.ts";
 import { exactDivide, groupArithmetic } from "./doubles.ts";
-import { exactDecimals } from "./exact.ts";
+import { type Digits, exactDecimals } from "./exact.ts";
 import { SQLSERVER_DECIMALS, typeDigits } from "./sqlserver-exact.ts";
 import {
   DATETIME2_RANGE,
@@ -280,6 +280,35 @@ const asDecimal = (value: Compiled): Sql => {
   return sql`CAST(${value.sql} AS decimal(${raw(String(digits))}, 0))`;
 };
 
+/** A value as a decimal of `digits`, which hold every value it can have. */
+const asDigits = (value: Sql, { precision, scale }: Digits): Sql =>
+  sql`CAST(${value} AS decimal(${raw(String(precision))}, ${raw(String(scale))}))`;
+
+/**
+ * A choice between numbers (`case`, `coalesce`) with each value in the type
+ * of the choice: a double, or a decimal of the digits the rules count for
+ * it. SQL Server takes the most whole digits and the most places of the
+ * types it is given, and cuts places to fit: 2.5 beside a `decimal(38, 0)`
+ * is 3. A whole number bound as an `int` has ten digits there, and what
+ * `FLOOR` gives a type the reference does not say.
+ */
+const inOneType =
+  (writer: FunctionWriter): FunctionWriter =>
+  (context) => {
+    const { type } = context.call;
+    if (type !== "float" && type !== "decimal") return writer(context);
+    const written = (value: Compiled): Sql => {
+      if (type === "float") return asDouble(value);
+      return value.digits === undefined ? asDecimal(value) : asDigits(value.sql, value.digits);
+    };
+    const args = context.args.map((arg) =>
+      arg.type === "integer" || arg.type === "decimal" || arg.type === "float"
+        ? { ...arg, sql: written(arg) }
+        : arg,
+    );
+    return writer({ ...context, args });
+  };
+
 /** An operand of `+`, `-`, `*`, or `abs` as its result's type is computed in. */
 const operand = (value: Compiled, context: CallContext): Sql => {
   switch (context.call.type) {
@@ -440,6 +469,7 @@ const NO_VALUE: Partial<Record<BaseType, string>> = {
   string: "nvarchar(1)",
   float: "float",
   boolean: "bit",
+  decimal: "decimal(1, 0)",
   date: "date",
   datetime: "datetime2(0)",
   time: "time(0)",
@@ -557,8 +587,8 @@ const own: Record<string, FunctionWriter> = {
     };
   },
 
-  case: typedMissing(standard("case")),
-  coalesce: typedMissing(standard("coalesce")),
+  case: inOneType(typedMissing(standard("case"))),
+  coalesce: inOneType(typedMissing(standard("coalesce"))),
 
   count: (context) => {
     const [value] = context.args as [Compiled | undefined];
@@ -846,7 +876,8 @@ const utcReading = (column: Sql): Sql => sql`CAST(SWITCHOFFSET(${column}, 0) AS 
  * How a stored column is read (`Dialect.storedRead`):
  *
  * - text by its characters (`textRead`);
- * - `money` as the decimal it is, since arithmetic on it is done in four
+ * - `money` and `smallmoney` as the decimal each is, of the digits the rules
+ *   count for it (`typeDigits`), since arithmetic on them is done in four
  *   places; a comparison with a constant reads the column as stored;
  * - a `real` as the double that is exactly its value, since arithmetic on
  *   it is done in seven digits;
@@ -866,7 +897,7 @@ function storedRead(
     case "decimal":
       return /^(?:small)?money$/i.test(type)
         ? {
-            sql: sql`CAST(${column} AS decimal(19, 4))`,
+            sql: asDigits(column, typeDigits(type) as Digits),
             column,
             equalsAsStored: true,
             key: "money",
