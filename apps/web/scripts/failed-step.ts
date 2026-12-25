@@ -62,12 +62,14 @@ export async function failureOf<Found extends FoundElements>(
   hidden(given);
   const learnSecrets = async () => {
     hidden(
-      await page
-        .locator(SECRET_FIELDS)
-        .evaluateAll(
-          (fields) => fields.map((field) => ("value" in field ? String(field.value) : "")),
-          null,
-        ),
+      await inTime(
+        page
+          .locator(SECRET_FIELDS)
+          .evaluateAll(
+            (fields) => fields.map((field) => ("value" in field ? String(field.value) : "")),
+            null,
+          ),
+      ),
     );
   };
   const hide = (text: string) => {
@@ -81,10 +83,11 @@ export async function failureOf<Found extends FoundElements>(
   // A field that cannot be asked what it is may be a secret one.
   const secretly =
     fills !== undefined &&
-    (await page
-      .locator(fills.selector)
-      .evaluateAll((found, fields) => found[0]?.matches(fields) ?? true, SECRET_FIELDS)
-      .catch(() => true));
+    (await inTime(
+      page
+        .locator(fills.selector)
+        .evaluateAll((found, fields) => found[0]?.matches(fields) ?? true, SECRET_FIELDS),
+    ).catch(() => true));
   if (secretly) hidden([fills.text]);
   await learnSecrets().catch(() => undefined);
 
@@ -108,6 +111,15 @@ export async function failureOf<Found extends FoundElements>(
   });
   // Without the error itself as its cause, whose words are not hidden.
   return new Error([messageOf(error).trimEnd(), step, ...kept].map(hide).join("\n"));
+}
+
+/** What the page answers, given up where it does not: a page whose script never ends answers nothing. */
+function inTime<Answer>(answer: Promise<Answer>): Promise<Answer> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error("The page did not answer.")), KEEP_TIMEOUT);
+  });
+  return Promise.race([answer, late]).finally(() => clearTimeout(timer));
 }
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
