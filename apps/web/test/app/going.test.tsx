@@ -10,7 +10,16 @@ import { FakeDashboardApi, openDashboard } from "../dashboards/harness.tsx";
  * is (what a first save does is with each page that has one).
  */
 
-afterEach(() => vi.unstubAllGlobals());
+type Happy = Window & {
+  happyDOM?: { setViewport(viewport: { width: number; height: number }): void };
+};
+const sized = (width: number, height: number) =>
+  (window as Happy).happyDOM?.setViewport({ width, height });
+
+afterEach(() => {
+  sized(1024, 768);
+  vi.unstubAllGlobals();
+});
 
 const main = () => screen.getByRole("main");
 const at = { x: 0, y: 0, w: 8, h: 4 };
@@ -51,6 +60,21 @@ describe("the keyboard", () => {
     act(() => app.router.history.back());
     await screen.findByRole("tab", { name: "Stock" });
     expect(document.activeElement).toBe(main());
+  });
+
+  it("starts there too when the person goes by the phone's menu, and at its button when not", async () => {
+    sized(390, 844);
+    const { app, user } = await open();
+    const button = screen.getByRole("button", { name: "Open menu" });
+    await user.click(button);
+    await user.click(await screen.findByRole("button", { name: "Close menu" }));
+    await waitFor(() => expect(document.activeElement).toBe(button));
+    await user.click(button);
+    const menu = within(await screen.findByRole("dialog", { name: "Menu" }));
+    await user.click(menu.getByRole("link", { name: "Home" }));
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Menu" })).toBeNull());
+    expect(app.router.state.location.pathname).toBe("/");
+    await waitFor(() => expect(document.activeElement).toBe(main()));
   });
 
   it("stays on a tab whose name is written into the address", async () => {

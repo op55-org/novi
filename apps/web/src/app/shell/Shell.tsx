@@ -67,7 +67,13 @@ export function Shell() {
   }, [viewing, queryClient, me]);
 
   const main = useRef<HTMLElement>(null);
-  const keyboard = useKeyboard(main, () => setDrawerOpen(false));
+  // The phone's menu holds focus until it is gone. Closed by going somewhere, it hands focus to
+  // the page; by the person, to the button that opened it.
+  const wentFromDrawer = useRef(false);
+  const keyboard = useKeyboard(main, () => {
+    wentFromDrawer.current = drawerOpen && phone;
+    setDrawerOpen(false);
+  });
 
   const value = useMemo<ShellContextValue>(
     () => ({
@@ -119,7 +125,12 @@ export function Shell() {
             ref={drawer}
             className="app-drawer"
             aria-describedby={undefined}
-            onCloseAutoFocus={returnFromDrawer}
+            onCloseAutoFocus={(event) => {
+              if (!wentFromDrawer.current) return returnFromDrawer(event);
+              wentFromDrawer.current = false;
+              event.preventDefault();
+              main.current?.focus({ preventScroll: true });
+            }}
             // Start on the drawer itself, not its close button, whose tooltip would open.
             onOpenAutoFocus={(event) => {
               event.preventDefault();
