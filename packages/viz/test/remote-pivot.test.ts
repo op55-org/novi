@@ -5,7 +5,12 @@ import { describe, expect, it, vi } from "vitest";
 import { clickedValues } from "../src/click.ts";
 import { type ColumnSpec, makeResult } from "../src/fixtures.ts";
 import { pivotCellClick, pivotModelOptions } from "../src/grid.ts";
-import { pivotAggregates, remotePivotModelOptions, tableSource } from "../src/remote.ts";
+import {
+  pivotAggregates,
+  ReadingTooLarge,
+  remotePivotModelOptions,
+  tableSource,
+} from "../src/remote.ts";
 import { PivotHeadingMismatch, ReadingPivotModel, remotePivotClick } from "../src/remote-pivot.ts";
 import { toHercegTable } from "../src/table.ts";
 import { type FixtureRow, WindowsFixture } from "../src/windows-fixture.ts";
@@ -33,7 +38,11 @@ async function models(
   data: FixtureRow[],
   measures: ColumnSpec[],
   keys: ColumnSpec[] = [down, across],
-  { cut, ...blocks }: { cut?: number; blockSize?: number; cachedBlocks?: number } = {},
+  {
+    cut,
+    cells,
+    ...blocks
+  }: { cut?: number; cells?: number; blockSize?: number; cachedBlocks?: number } = {},
 ) {
   const axes = keys.map((key) => key.name);
   const result = makeResult(
@@ -53,6 +62,7 @@ async function models(
     columns: result.columns,
     rows: data,
     ...(cut ? { cut } : {}),
+    ...(cells ? { cells } : {}),
   });
   const source = tableSource({
     columns: result.columns,
@@ -405,6 +415,27 @@ describe("what a remote pivot can show", () => {
       expect(pair.local.rows.map((r) => r[0])).toEqual(["Z", "A"]);
       expect(pair.remote.rows.map((r) => r[0])).toEqual(["A", "Z"]);
       expect(pair.remote.totals?.at(-1)).toBe(pair.local.totals?.at(-1));
+    } finally {
+      pair.close();
+    }
+  });
+  it("tells a statement too large for the database from every other end, and reads one that fits", async () => {
+    const flags = Array.from({ length: 6 }, (_, i) => ({
+      ...rate,
+      name: `flag${i}`,
+      baseType: "boolean" as const,
+    }));
+    const data = ["East", "West"].map((across, n) => ({
+      down: "A",
+      across,
+      ...Object.fromEntries(flags.map(({ name }, i) => [name, n > i])),
+    }));
+    await expect(models(data, flags, undefined, { cells: 11 })).rejects.toBeInstanceOf(
+      ReadingTooLarge,
+    );
+    const pair = await models(data, flags, undefined, { cells: 12 });
+    try {
+      expect(pair.remote).toEqual(pair.local);
     } finally {
       pair.close();
     }

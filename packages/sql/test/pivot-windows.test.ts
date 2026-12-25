@@ -136,7 +136,12 @@ forEachDialect((d) => {
     ])
       for (const least of [{ maxStatementBytes: 64 }, { maxParams: -1 }])
         expect(() => statement(window, null, { ...d.dialect, ...least }), window.part).toThrow(
-          /^This pivot.*fewer values.*filter.*headings/i,
+          expect.objectContaining({
+            code: "invalid-query",
+            message: expect.stringMatching(/^This pivot.*fewer values.*filter.*headings/i),
+            // Its reader draws the rows it has instead of asking again.
+            details: expect.objectContaining({ reading: "too-large" }),
+          }),
         );
     for (const part of ["only", "sum"] as const) {
       if (part === "sum") {

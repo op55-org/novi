@@ -654,7 +654,7 @@ describe("the headings' window", () => {
     },
   );
 
-  it("is refused in a pivot's words where its statement is longer than the database takes", async () => {
+  it("is refused in a pivot's words, and for a reason of its own, where its statement is longer than the database takes", async () => {
     const path = join(dir, "pivots.sqlite");
     const small = await createTestServer({
       engines: [{ driver: sqliteDriver(), dialect: { ...sqlite, maxStatementBytes: 64 } }],
@@ -666,24 +666,36 @@ describe("the headings' window", () => {
       });
       await small.services.jobs.runDue();
       const query = { ...tableOf("sqlite", "changing"), datasourceId: id };
-      const refusal = async (view: TableView, window: ViewWindow) => {
-        const events = await runEvents(reader, runRoutes.queryWindow, {
+      const refusal = async (client: TestClient, view: TableView, window: ViewWindow) => {
+        const events = await runEvents(client, runRoutes.queryWindow, {
           body: { query, view, window, reading: null },
         });
         const error = events.find((event) => event.type === "error");
-        return error?.type === "error" ? error.error.message : "";
+        if (error?.type !== "error") throw new Error(JSON.stringify(events));
+        return error.error;
       };
       const page = { limit: 64, after: null, skip: 0 };
-      expect(await refusal(view(64), { ...page, part: "across", keys: [] })).toMatch(
-        /^This pivot is too large for the database\. Choose fewer values or filter the column across/,
-      );
-      // A table of the same question is told of its question.
-      expect(
-        await refusal(
-          { version: 1, sort: [{ column: "d", direction: "asc" }] },
-          { ...page, part: "rows", parent: [] },
+      const headings: ViewWindow = { ...page, part: "across", keys: [] };
+      expect(await refusal(reader, view(64), headings)).toMatchObject({
+        code: "invalid-query",
+        message: expect.stringMatching(
+          /^This pivot is too large for the database\. Choose fewer values or filter the column across/,
         ),
-      ).toMatch(/^This question's query is longer than SQLite accepts/);
+        details: { reading: "too-large" },
+      });
+      // Who may not read the data is told that alone, however large the pivot is.
+      const other = await small.addUser(reader, { email: "bo@example.com", name: "Bo" });
+      const denied = await refusal(other, view(64), headings);
+      expect(denied.code).toBe("not-found");
+      expect(denied.details?.reading).toBeUndefined();
+      // A table of the same question is told of its question.
+      const table = await refusal(
+        reader,
+        { version: 1, sort: [{ column: "d", direction: "asc" }] },
+        { ...page, part: "rows", parent: [] },
+      );
+      expect(table.message).toMatch(/^This question's query is longer than SQLite accepts/);
+      expect(table.details?.reading).toBeUndefined();
     } finally {
       await small.stop();
     }

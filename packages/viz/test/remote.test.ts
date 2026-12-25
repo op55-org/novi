@@ -15,6 +15,7 @@ import { canonicalDigits } from "../src/exact.ts";
 import { makeResult } from "../src/fixtures.ts";
 import {
   ReadingRefused,
+  ReadingTooLarge,
   remoteCellClick,
   remoteGridModelOptions,
   type TableSource,
@@ -268,6 +269,14 @@ describe("a table's source", () => {
       source.rows(request({ snapshot: first.snapshot, offset: 5 }), signal()),
     );
     expect(released).toMatchObject({ code: "snapshot-expired" });
+    // A statement too large is told from another the server cannot answer.
+    const large = "This pivot is too large for the database.";
+    server.fail(new NoviError("invalid-query", large, { details: { reading: "too-large" } }));
+    const unfit = await refused(source.rows(request(), signal()));
+    expect(unfit).toBeInstanceOf(ReadingTooLarge);
+    expect(unfit).toMatchObject({ code: "unsupported-query", message: large });
+    server.fail(new NoviError("invalid-query", "No column total."));
+    expect(await refused(source.rows(request(), signal()))).not.toBeInstanceOf(ReadingTooLarge);
     // What asking again may mend is the source being unavailable, in the server's words.
     server.fail(new NoviError("rate-limited", "You already have 4 queries running."));
     const busy = await refused(source.rows(request(), signal()));

@@ -4353,6 +4353,17 @@ Refresh. The card and Expand share one session (`pivotSession`), which
 tells the page's kept view (`KeptView`) what became of each answer's
 reading, once for both.
 
+A pivot's statement holds each value under each heading, and can be
+larger than its engine takes, such as ClickHouse's 128 KiB
+(`maxStatementBytes` and `maxParams` of the dialect). The compiler
+refuses it before it is sent, for a reason of its own (`details.reading`
+is `too-large`), since asking again is refused again. On that reason
+alone (`ReadingTooLarge`) the page draws the bounded pivot from the
+answer's rows, and says their limit and what to choose less of. It asks
+for no window of the next answer either, unless the statement held a sort
+a person chose: the next answer is read on without it. Access refused and a reading that expired never bring back rows the
+page holds.
+
 Why a reading ended is decided before anything else about its window,
 as soon as the window is authorized (`openWindowReading`): its source's
 settings or metadata, the row policies, its age, and the revisions the
