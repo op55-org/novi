@@ -4,7 +4,7 @@ import type { IntrospectedTable, IntrospectOptions } from "../../types.ts";
 import { ServiceError } from "./failures.ts";
 import { countOf, type JsonObject, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
 import { CATALOG_SOCKETS, pathOf, type Rest } from "./rest.ts";
-import { type Dataset, datasetOf, readTable, schemaName } from "./tables.ts";
+import { type Dataset, datasetOf, readTable, schemaName, unreadTable } from "./tables.ts";
 import { PageTokens } from "./tokens.ts";
 
 /**
@@ -14,7 +14,9 @@ import { PageTokens } from "./tokens.ts";
  * A listing that ends says it covered everything, and what it left out is
  * taken to be gone: so an answer that is not a page of the list asked for,
  * a page that leads back to one before it, and a location BigQuery could
- * not reach all fail it.
+ * not reach all fail it. One table that BigQuery names and does not describe
+ * is listed as not read (`IntrospectedTable.unread`), and the listing goes
+ * on.
  */
 
 /** Tables described before they are handed over. */
@@ -27,6 +29,14 @@ const NAMES_PER_PAGE = "1000";
  * is listed once for each part of its names, in order.
  */
 const NAMES_HELD = 10_000;
+
+/** The reasons BigQuery refuses to describe one table for, which say nothing of the others. */
+const OF_ONE_TABLE: ReadonlySet<string> = new Set([
+  "accessDenied",
+  "badRequest",
+  "invalid",
+  "policyViolation",
+]);
 
 /** The kind each list says it is. */
 const LISTS = {
@@ -252,7 +262,11 @@ export class Catalog {
     }
   }
 
-  /** A table's description; undefined for one dropped since it was listed, or that nothing here can read. */
+  /**
+   * A table as BigQuery describes it, or as one not read where it refuses to
+   * or says what Novi cannot read; undefined for one dropped since it was
+   * listed, or that no query of Novi's can read.
+   */
   async #table(
     place: Dataset,
     name: string,
@@ -272,9 +286,23 @@ export class Catalog {
       }
       return readTable(table, place, name, this.#options.project);
     } catch (error) {
-      if (refusedAs(error, "notFound") || refusedAs(error, "accessDenied")) return undefined;
-      throw error;
+      if (refusedAs(error, "notFound")) return undefined;
+      const why = signal?.aborted ? undefined : this.#ofTheTable(error, project);
+      if (why === undefined) throw error;
+      return unreadTable(place, name, this.#options.project, why);
     }
+  }
+
+  /** Why one table could not be read, in words to show; undefined for a failure that is not the table's own. */
+  #ofTheTable(error: unknown, project: string): string | undefined {
+    const why = error instanceof Failed ? error.why : error;
+    if (why instanceof UnreadableAnswer) {
+      return `BigQuery describes this table in a way Novi cannot read. ${why.message}`;
+    }
+    // The words of a refusal are BigQuery's, or Novi's own: without a secret, and bounded.
+    return why instanceof ServiceError && OF_ONE_TABLE.has(why.reason)
+      ? this.#options.failure(why, project, undefined).message
+      : undefined;
   }
 
   async #ask(

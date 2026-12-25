@@ -1,5 +1,13 @@
 import type { IntrospectedColumn, IntrospectedTable } from "../../types.ts";
-import { countOf, flagOf, type JsonObject, listOf, objectOf, textOf } from "./json.ts";
+import {
+  countOf,
+  flagOf,
+  type JsonObject,
+  listOf,
+  objectOf,
+  textOf,
+  UnreadableAnswer,
+} from "./json.ts";
 import { baseTypeOf, type Field, readFields, temporalStorageOf } from "./types.ts";
 
 /** A dataset, which is a schema to Novi. */
@@ -86,11 +94,30 @@ function filterNeeded(key: readonly string[]): string {
   return `BigQuery reads this table only with a filter on ${columns || "the column it is kept in parts by"}.`;
 }
 
+/** A table BigQuery names whose columns Novi did not get, for `why`: a sync keeps what it has of it. */
+export const unreadTable = (
+  place: Dataset,
+  name: string,
+  own: string,
+  why: string,
+): IntrospectedTable => ({
+  schema: schemaName(place, own),
+  name,
+  kind: "table",
+  description: null,
+  rowEstimate: null,
+  columns: [],
+  foreignKeys: [],
+  partitionKey: [],
+  sortKey: [],
+  unread: why,
+});
+
 /**
- * A table's resource (`tables.get`) as Novi lists it; undefined for one no
- * query of Novi's can read: a view written in BigQuery's legacy SQL, which
- * GoogleSQL does not read, and a table given no columns yet. `own` is the
- * project statements run in.
+ * A table's resource (`tables.get`) as Novi lists it, one with no columns as
+ * not read; undefined for one no query of Novi's can read: a view written in
+ * BigQuery's legacy SQL, which GoogleSQL does not read. `own` is the project
+ * statements run in.
  */
 export function readTable(
   table: JsonObject,
@@ -100,7 +127,9 @@ export function readTable(
 ): IntrospectedTable | undefined {
   if (flagOf(objectOf(table.view).useLegacySql) === true) return undefined;
   const columns = columnsOf(readFields(table.schema));
-  if (columns.length === 0) return undefined;
+  if (columns.length === 0) {
+    return unreadTable(place, name, own, "BigQuery gives this table no columns.");
+  }
   const { key, required, arrived } = partitioning(table);
   if (arrived) {
     columns.push({
@@ -115,6 +144,9 @@ export function readTable(
       position: 0,
       description: "When the row arrived, in UTC, cut to the part of the table it is kept in.",
     });
+  }
+  if (new Set(columns.map((column) => column.name)).size < columns.length) {
+    throw new UnreadableAnswer("Two of its fields have one name.");
   }
   const constraints = objectOf(table.tableConstraints);
   const declared = new Set(listOf(objectOf(constraints.primaryKey).columns));

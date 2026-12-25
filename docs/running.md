@@ -1053,8 +1053,11 @@ needs that filter.
 **What is listed.** Every table, view, materialized view, snapshot, and
 external table the account may read. A field of a record is a column named by
 its path (`device.category`); a list is one column of JSON. Left out are
-views written in legacy SQL, which GoogleSQL cannot read, and tables with no
-columns. Each table is a request of its own, eight at a time, so a project of
+views written in legacy SQL, which GoogleSQL cannot read. A table BigQuery
+names and refuses to describe, gives no columns, or describes in a way Novi
+cannot read is not read: Novi keeps what it had of it, and the sync says so
+and goes on ([Sync](architecture.md#sync)).
+Each table is a request of its own, eight at a time, so a project of
 many thousands of tables takes minutes to list the first time; choose the
 datasets to sync in the data source's settings. A listing BigQuery does not
 answer in full fails, and what Novi knew of the tables stays as it was. With

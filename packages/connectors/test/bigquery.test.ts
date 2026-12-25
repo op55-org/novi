@@ -2672,7 +2672,6 @@ describe("listing tables", () => {
           rolled: { schema: id, more: { type: "MATERIALIZED_VIEW", numRows: "7" } },
           // What no query of Novi's can read.
           old_view: { schema: id, more: { type: "VIEW", view: { useLegacySql: true } } },
-          bare: { schema: [] },
         },
       },
     };
@@ -2906,14 +2905,86 @@ describe("listing tables", () => {
     });
     expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
     hidden();
-    // A table described as another.
-    const another = service.alters((body, seen) => {
-      if (seen.path.endsWith("/tables/t2")) body.tableReference = one;
-    });
-    expect(await failure(all(connection))).toMatchObject({ code: "datasource-unavailable" });
-    another();
     expect(names(await all(connection))).toEqual(["a/t1", "a/t2", "a/t3"]);
   });
+
+  it("goes on past a table BigQuery does not describe, giving none of its columns", async () => {
+    service.projects["novi-test"] = {
+      a: { tables: Object.fromEntries(["t1", "t2", "t3"].map((name) => [name, { schema: id }])) },
+      b: { tables: { t: { schema: id } } },
+    };
+    const connection = await connect();
+    const isTable = (seen: Seen) => seen.path.endsWith("/tables/t2");
+    const [good] = id as unknown as JsonObject[];
+    const fields = (...given: JsonObject[string][]) => ({ schema: { fields: given } });
+    const reads = "BigQuery describes this table in a way Novi cannot read.";
+    const wrong: [string, JsonObject | Instead, string][] = [
+      ["a field with no name", fields(good, { type: "STRING" }), reads],
+      ["a field with an empty name", fields(good, { name: "", type: "STRING" }), reads],
+      ["a field with no type", fields(good, { name: "x" }), reads],
+      ["a field with an empty type", fields(good, { name: "x", type: "" }), reads],
+      ["a field that is a list", fields(good, ["x", "STRING"]), reads],
+      ["a field that is none", fields(good, null), reads],
+      ["a record with no fields", fields(good, { name: "x", type: "RECORD" }), reads],
+      ["one name twice", fields(good, good), reads],
+      ["fields that are text", { schema: { fields: "id" } }, reads],
+      ["parts by what is no name", { timePartitioning: { type: "DAY", field: 5 } }, reads],
+      ["another table", { tableReference: { projectId: "novi-test", datasetId: "a" } }, reads],
+      ["an error", { error: "denied" }, reads],
+      ["no columns", { schema: undefined }, "BigQuery gives this table no columns."],
+      ["no fields", { schema: { fields: [] } }, "BigQuery gives this table no columns."],
+      ["what is cut short", { rewrite: (text) => text.slice(0, -9) }, reads],
+      ["what is no answer", { body: "<html>Sign in to the proxy</html>" }, reads],
+      [
+        "a refusal of this one",
+        { status: 403, body: JSON.stringify(refusalBody(403, "accessDenied", "Access Denied.")) },
+        "The service account may not read this. Grant it the role BigQuery Data Viewer",
+      ],
+      [
+        "a refusal in BigQuery's words",
+        { status: 400, body: JSON.stringify(refusalBody(400, "invalid", "Its source is gone.")) },
+        "BigQuery refused this: Its source is gone.",
+      ],
+    ];
+    for (const [name, what, why] of wrong) {
+      let asBefore = () => {};
+      if ("body" in what || "rewrite" in what) service.next(isTable, what as Instead);
+      else {
+        asBefore = service.alters((body, seen) => {
+          if (isTable(seen)) Object.assign(body, what);
+        });
+      }
+      const listed = await all(connection);
+      expect({ name, listed: names(listed) }).toEqual({
+        name,
+        listed: ["a/t1", "a/t2", "a/t3", "b/t"],
+      });
+      const [first, unread, ...rest] = listed;
+      expect({ name, unread }).toMatchObject({
+        name,
+        unread: { columns: [], foreignKeys: [], unread: expect.stringContaining(why) },
+      });
+      for (const table of [first, ...rest]) {
+        expect(table?.columns).toHaveLength(1);
+        expect(table).not.toHaveProperty("unread");
+      }
+      asBefore();
+    }
+    // What fails for every table ends the listing: the way there, and what the account may ask in all.
+    for (const [status, reason, times] of [
+      [500, "internalError", 4],
+      [403, "quotaExceeded", 1],
+      [401, "authError", 2],
+    ] as const) {
+      const refused = { status, body: JSON.stringify(refusalBody(status, reason, "No.")) };
+      service.next(isTable, refused, times);
+      expect({ reason, code: (await failure(all(connection))).code }).toEqual({
+        reason,
+        code: "datasource-unavailable",
+      });
+    }
+    expect(await all(connection)).toHaveLength(4);
+  }, 40_000);
 
   it("goes over a large dataset in parts, holding some of its names at a time", async () => {
     service.namesPerPage = 7;
