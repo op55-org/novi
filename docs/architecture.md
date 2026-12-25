@@ -1024,7 +1024,9 @@ kinds of tags, `tagKinds`). Each language declares them (the engine's SQL,
 its dialect's), and a data source's summary carries them for each of its
 languages, so the server's renderer, the browser's editor, and the
 agents' tools read a template alike. Values are never written into the
-text. A number tag given digits a double would change binds them exactly.
+text. A number tag given digits a double would change binds them exactly,
+and one written with an exponent runs as the same number given as a number
+does ([how a number is read](#dashboards)).
 
 A language takes the tags it declares: values, bound apart from the text,
 and field filters, which only the engine's SQL, the one language with a
@@ -1039,7 +1041,10 @@ engine does not take is refused.
 A tag whose name is absent from the values takes its default; one given as
 missing (null, empty text, an empty list) has no value, so its clause or
 field filter is dropped even when it has a default. A `required` tag
-without a value is refused, naming it.
+without a value is refused, naming it. A save refuses a default no run
+could use, at the tag (`tagIssue`: a word for a number, a number neither
+38 digits nor a double holds, several where it takes one); a question
+stored with one still opens, to be mended.
 
 A native question renders the same wherever it is used: built on by
 another question it becomes a common table expression, rendered with the

@@ -1,5 +1,6 @@
 import {
   clockChangesNear,
+  decimalDigits,
   formatDay,
   isDateOnly,
   numberValue,
@@ -196,8 +197,11 @@ export function valueWords(
     if (parameter.type === "boolean")
       return item === true ? t("Yes") : item === false ? t("No") : "";
     if (parameter.type === "date" && typeof item === "string") return dayWords(item, locale);
+    const read = parameter.type === "number" ? numberValue(item) : undefined;
+    // A number is said in digits rather than with an exponent, unless they are too many.
+    if (typeof read === "number") return decimalDigits(read) ?? String(read);
     // Text shows its blanks at either end, so one typed by accident is seen.
-    return typeof item === "string" ? markBlanks(item) : String(numberValue(String(item)) ?? item);
+    return markBlanks(String(read ?? item));
   };
   const list = Array.isArray(read) ? read : [read];
   const first = words(list[0] ?? "");

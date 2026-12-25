@@ -21,7 +21,7 @@ import {
   restoreVersionSchema,
   safeUrlSchema,
 } from "./common.ts";
-import { visualizationInputSchema, visualizationSchema } from "./questions.ts";
+import { queryInputSchema, visualizationInputSchema, visualizationSchema } from "./questions.ts";
 
 /**
  * Dashboards: cards on a 24-column grid, in tabs, with parameters (the
@@ -204,10 +204,11 @@ export const ownedQuestionSchema = z.strictObject({
 });
 export type OwnedQuestion = z.infer<typeof ownedQuestionSchema>;
 
-/** A question that belongs to a dashboard as its save sends it, its chart's names held to the rule. */
+/** A question that belongs to a dashboard as its save sends it, held to what a question's own save is. */
 export const ownedQuestionInputSchema = ownedQuestionSchema.extend({
   name: entityNameSchema,
   description: descriptionSchema,
+  query: queryInputSchema,
   visualization: visualizationInputSchema,
 });
 

@@ -305,6 +305,51 @@ forEachEngine(({ engines, it }) => {
     });
   });
 
+  describe("a number with an exponent on the engines", () => {
+    /** The number times a power of two, which a decimal of all its digits has no room for everywhere. */
+    const scaled = (by: number, value?: number | string) =>
+      native(`select {{x}} * ${by} as scaled`, [
+        { name: "x", kind: "value", type: "number", ...(value === undefined ? {} : { default: value }) },
+      ]);
+    const small = "3.63797880709171295166015625e-12";
+
+    it("is the same written as text and given as a number", async () => {
+      for (const engine of engines) {
+        const run = async (query: NativeQuery, values: ParameterValues) => {
+          const rendered = renderNative(query, values, engine.dialect, options);
+          return Number((await engine.raw(rendered.text, rendered.params))[0]?.[0]);
+        };
+        for (const [text, number, by, is] of [
+          // Past 38 digits, and within them.
+          [small, 2 ** -38, 2 ** 38, 1],
+          [`-${small}`, -(2 ** -38), 2 ** 38, -1],
+          ["7.2759576141834259033203125e-12", 2 ** -37, 2 ** 41, 16],
+        ] as const) {
+          const found = [
+            await run(scaled(by, text), {}),
+            await run(scaled(by, number), {}),
+            await run(scaled(by), { x: text }),
+            await run(scaled(by), { x: number }),
+          ];
+          expect({ engine: engine.name, text, found }).toEqual({
+            engine: engine.name,
+            text,
+            found: [is, is, is, is],
+          });
+        }
+      }
+    });
+
+    it("is refused, not rounded, where neither digits nor a double hold it", async () => {
+      const query = scaled(1, "1.23456789012345678901e-30");
+      for (const { dialect } of engines) {
+        expect(errorOf(() => renderNative(query, {}, dialect, options))).toBe(
+          'invalid-query: x does not accept "1.23456789012345678901e-30".',
+        );
+      }
+    });
+  });
+
   describe("tag values on the engines", () => {
     const ids = async (engine: Engine, query: NativeQuery, values: ParameterValues) => {
       const rendered = renderNative(query, values, engine.dialect, options);

@@ -9,7 +9,7 @@ import type {
   TemplateTag,
   WeekStart,
 } from "@novi/core";
-import { col, isDateOnly, NoviError, numberValue, parseTime } from "@novi/core";
+import { col, isDateOnly, NoviError, parseTime, tagItem } from "@novi/core";
 import {
   builtinFunctions,
   type Diagnostic,
@@ -268,31 +268,24 @@ function exactNumber(text: string): Sql | undefined {
 /** One value as a parameter of the tag's type. */
 function scalar(tag: TemplateTag, value: unknown, problems: Diagnostic[]): Sql {
   const label = tag.displayName ?? tag.name;
-  switch (tag.type) {
-    case "text":
-      if (typeof value === "string" || typeof value === "number")
-        return param(String(value), "text");
-      break;
-    case "number": {
-      const number = numberValue(value);
-      if (typeof number === "number") return numberParam(number);
-      const exact = number === undefined ? undefined : exactNumber(number);
+  if (tag.type === "date-range") {
+    problems.push(tagProblem(tag.name, `${label} is a range: use it as a field filter.`));
+    return raw("NULL");
+  }
+  const item = tagItem(tag.type, value);
+  if (typeof item === "number") return numberParam(item);
+  if (typeof item === "boolean") return param(item, "boolean");
+  if (item !== undefined) {
+    if (tag.type === "text") return param(item, "text");
+    if (tag.type === "number") {
+      const exact = exactNumber(item);
       if (exact !== undefined) return exact;
-      break;
+    } else if (isDateOnly(item)) {
+      return param(item, "date");
+    } else {
+      const instant = parseTime(item, "UTC");
+      if (instant !== null) return param(instant, "instant");
     }
-    case "boolean":
-      if (typeof value === "boolean") return param(value, "boolean");
-      if (value === "true" || value === "false") return param(value === "true", "boolean");
-      break;
-    case "date":
-      if (typeof value === "string" && isDateOnly(value.trim())) return param(value.trim(), "date");
-      if (typeof value === "string" && parseTime(value, "UTC") !== null) {
-        return param(parseTime(value, "UTC") as number, "instant");
-      }
-      break;
-    case "date-range":
-      problems.push(tagProblem(tag.name, `${label} is a range: use it as a field filter.`));
-      return raw("NULL");
   }
   problems.push(tagProblem(tag.name, `${label} does not accept ${JSON.stringify(value)}.`));
   return raw("NULL");

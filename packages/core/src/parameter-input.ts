@@ -6,39 +6,78 @@ import {
   type ParameterType,
   type ParameterValue,
   parameterOperator,
+  type TemplateTag,
+  tagLabel,
 } from "./query.ts";
 import { isDateOnly, parseTime } from "./time.ts";
 
-/**
- * Digits of a decimal, without redundant zeroes. Move the point in the
- * text itself so two distinct ids or long fractions never meet in a double.
- * Bound the expanded size before padding, even for an exponent in a link.
- */
-export function decimalDigits(value: string | number): string | undefined {
+/** A decimal's digits without redundant zeroes, and how many of them are before its point. */
+function readDecimal(value: string | number) {
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(value).trim());
   if (!match) return undefined;
   const [, sign, whole = "", fraction = "", exponent = "0"] = match;
   const digits = whole + fraction;
   if (!digits) return undefined;
   const first = digits.search(/[1-9]/);
-  if (first === -1) return "0";
-  const significant = digits.slice(first).replace(/0+$/, "");
-  const point = whole.length + Number(exponent) - first;
-  if (Math.max(1, point) + Math.max(0, significant.length - point) > 38) return undefined;
-  const prefix = sign === "-" ? "-" : "";
-  if (point <= 0) return `${prefix}0.${"0".repeat(-point)}${significant}`;
-  if (point >= significant.length) return prefix + significant.padEnd(point, "0");
-  return `${prefix}${significant.slice(0, point)}.${significant.slice(point)}`;
+  if (first === -1) return { sign: "", significant: "", point: 0 };
+  return {
+    sign: sign === "-" ? "-" : "",
+    significant: digits.slice(first).replace(/0+$/, ""),
+    point: whole.length + Number(exponent) - first,
+  };
 }
 
-/** The number as given, expanding an exponent before a query can round its digits. */
+/**
+ * Digits of a decimal, without redundant zeroes; undefined past the 38
+ * databases hold. Move the point in the text itself so two distinct ids or
+ * long fractions never meet in a double. Bound the expanded size before
+ * padding, even for an exponent in a link.
+ */
+export function decimalDigits(value: string | number): string | undefined {
+  const read = readDecimal(value);
+  if (!read) return undefined;
+  const { sign, significant, point } = read;
+  if (significant === "") return "0";
+  if (Math.max(1, point) + Math.max(0, significant.length - point) > 38) return undefined;
+  if (point <= 0) return `${sign}0.${"0".repeat(-point)}${significant}`;
+  if (point >= significant.length) return sign + significant.padEnd(point, "0");
+  return `${sign}${significant.slice(0, point)}.${significant.slice(point)}`;
+}
+
+/**
+ * Whether a double is the number `text` writes: it is written back so, as
+ * 1.5e-7 is, or it is that number to a hundred digits, as 2⁻³⁸ is.
+ */
+function isDouble(value: number, text: string): boolean {
+  const given = readDecimal(text);
+  return [String(value), value.toPrecision(100)].some((written) => {
+    const read = readDecimal(written);
+    return (
+      read !== undefined &&
+      read.sign === given?.sign &&
+      read.significant === given.significant &&
+      read.point === given.point
+    );
+  });
+}
+
+/**
+ * The number an input gives, for everything that reads one. A number given
+ * as one is a double already. Text keeps its digits, at most 38 of them. An
+ * exponent is read as the digits of the whole number it writes, or as the
+ * double that is the number, however many zeroes its digits would need
+ * (`1e300`, 2⁻³⁸); else as its digits. Undefined for what is no number, and
+ * for one that neither 38 digits nor a double is: nothing is rounded.
+ */
 export function numberValue(item: unknown): string | number | undefined {
   if (typeof item === "number") return Number.isFinite(item) ? item : undefined;
   if (typeof item !== "string") return undefined;
   const text = item.trim();
   const digits = decimalDigits(text);
-  if (digits === undefined) return undefined;
-  return /e/i.test(text) ? digits : text;
+  if (!/e/i.test(text)) return digits === undefined ? undefined : text;
+  if (digits !== undefined && !digits.includes(".")) return digits;
+  const value = Number(text);
+  return isDouble(value, text) ? value : digits;
 }
 
 type ParameterOperator = (typeof PARAMETER_OPERATORS)[number];
@@ -211,7 +250,10 @@ export function readParameterValue(
 
 /** What makes two choices of one kind the same choice, however each is spelled. */
 export function parameterItemKey(type: ParameterType, item: string | number | boolean): string {
-  if (type === "number") return decimalDigits(String(item)) ?? String(item);
+  if (type === "number") {
+    const read = numberValue(item) ?? String(item);
+    return decimalDigits(read) ?? String(read);
+  }
   const value = parameterItem(type, item);
   return typeof value === "object" ? rangeText(value) : String(value ?? item);
 }
@@ -273,3 +315,38 @@ export function parameterIssue(
 
 const readable = (parameter: ParameterKind, value: ParameterValue) =>
   isBlank(value) || readParameterValue(parameter, value) !== undefined;
+
+/**
+ * One value of a SQL variable as its type reads it, which its statement is
+ * given: read as a filter's is, but for a date and time where a filter
+ * takes a day. Undefined for one it does not take. A period is two values,
+ * so it is none.
+ */
+export function tagItem(type: ParameterType, raw: unknown): string | number | boolean | undefined {
+  if (type === "date")
+    return typeof raw === "string" && parseTime(raw, "UTC") !== null ? raw.trim() : undefined;
+  const item = parameterItem(type, raw);
+  return typeof item === "object" ? undefined : item;
+}
+
+/**
+ * What is wrong with the default of a SQL question's variable, at its
+ * place in it: one no run could use, so saving it would leave the question
+ * unable to run as it opens.
+ */
+export function tagIssue(tag: TemplateTag): { path: string[]; message: string } | undefined {
+  const value = tag.default;
+  if (value === undefined || isBlank(value)) return undefined;
+  const values = Array.isArray(value) ? value : [value];
+  const taken =
+    tag.kind === "field-filter" || tag.type === "date-range"
+      ? readable(tag, value)
+      : (tag.multiple === true || values.length <= 1) &&
+        values.every((item) => tagItem(tag.type, item) !== undefined);
+  return taken
+    ? undefined
+    : {
+        path: ["default"],
+        message: `${tagLabel(tag)} cannot use its default. Choose another value or clear it.`,
+      };
+}
