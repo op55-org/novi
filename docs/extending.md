@@ -120,7 +120,7 @@ around it holds it to what is on the left; the rest is its author's.
 | Part | Novi holds it to | Its author keeps |
 | --- | --- | --- |
 | Any | A name no other part has | |
-| Engine | A run's limits of time, rows, and statements at once, and its secrets kept out of what connecting and testing throw | Runs that can only read, every host reached through its `ConnectContext`, and every value bound |
+| Engine | A run's limits of time, rows, and statements at once, and its secrets kept out of whatever it throws or says, at any call | Runs that can only read, every host reached through its `ConnectContext`, and every value bound |
 | Function | An infinity it gives read as missing, and being offered only where the engine that runs it has it | Every value bound: SQL written with `` sql`…` `` from its arguments, `raw` for fixed words alone |
 | Tool | Its scope, the budgets, its marked fields, and one allowance of rows and bytes for one call | The access module asked first (`context.checker`), and a data source read through `runForCall` alone |
 | Channel, sign-in provider | Its secrets kept out of whatever it throws | Every host reached through `outboundSocket`, `sendOutbound`, or `createOutbound`, with the operator's rules |
