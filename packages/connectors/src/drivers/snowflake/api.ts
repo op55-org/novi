@@ -14,6 +14,7 @@ import {
   readStatus,
   requestFailure,
   ServerError,
+  type Status,
   serverFailure,
 } from "./failures.ts";
 import type { Tokens } from "./sign-in.ts";
@@ -102,8 +103,18 @@ export class Api {
   }
 
   #about(): Named {
-    const { named, secrets, tokens } = this.#options;
-    return { ...named, secrets: [...tokens.held, ...secrets] };
+    const { named, secrets } = this.#options;
+    return { ...named, secrets };
+  }
+
+  /** What every token requests carry starts with, which no answer read for its data may hold (`AnswerReader`). */
+  get mark(): string {
+    return this.#options.tokens.mark;
+  }
+
+  /** Reads a small answer of the API, without any token it repeats. */
+  status(response: http.IncomingMessage): Promise<Status> {
+    return readStatus(response, (text) => this.#options.tokens.strip(text));
   }
 
   /** Maps a failure to a `NoviError` a person can act on, with every secret removed. */
@@ -111,7 +122,7 @@ export class Api {
     if (error instanceof NoviError) return error;
     if (this.#closed) return closed();
     if (error instanceof ServerError) return serverFailure(error.answer, this.#about(), statement);
-    return requestFailure(error, this.#about());
+    return requestFailure(error, this.#about(), (text) => this.#options.tokens.strip(text));
   }
 
   /** Sends a request once, and resolves with its answer once its head has arrived. */
@@ -193,7 +204,7 @@ export class Api {
         if (status === 200 || status === 202 || (status === 429 && sent.running === true)) {
           return response;
         }
-        failure = new ServerError(await readStatus(response));
+        failure = new ServerError(await this.status(response));
       } catch (error) {
         failure = error;
       }

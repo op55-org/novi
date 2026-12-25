@@ -52,6 +52,13 @@ export const unreadableAnswer = (): NoviError =>
     "Snowflake sent an answer Novi cannot read. Try again; if it happens again, report it with the query's ID from Snowflake's query history.",
   );
 
+/** An answer that repeats what Novi signed in with: no data of anyone's, and not shown. */
+const repeatsToken = (): NoviError =>
+  new NoviError(
+    "query-failed",
+    "The answer from Snowflake's address repeats the token Novi signed in with, so Novi does not show it. Check whether a proxy is in between.",
+  );
+
 /** An answer that stopped before its end. */
 export const endedEarly = (): NoviError =>
   new NoviError(
@@ -103,6 +110,8 @@ function readDescription(value: unknown): Description {
 export class AnswerReader {
   readonly #stream: Readable;
   readonly #room: RunRoom | null;
+  /** What no value may hold: the start of every token of the connection (`Tokens.mark`). */
+  readonly #mark: string;
   readonly #iterator: AsyncIterator<Buffer>;
   /** The piece being scanned, and where its unread part starts. */
   #piece: Buffer | null = null;
@@ -114,8 +123,9 @@ export class AnswerReader {
   #between = false;
   #done = false;
 
-  constructor(stream: Readable, room?: RunRoom) {
+  constructor(stream: Readable, mark: string, room?: RunRoom) {
     this.#stream = stream;
+    this.#mark = mark;
     this.#room = room ?? null;
     this.#iterator = stream[Symbol.asyncIterator]() as AsyncIterator<Buffer>;
   }
@@ -317,6 +327,10 @@ export class AnswerReader {
           if (limit === null) return "";
           const whole = this.#pieces.length === 0 ? part : Buffer.concat([...this.#pieces, part]);
           this.#drop();
+          // Everything of an answer that is kept passes here: names, codes, and rows alike.
+          if (whole.length >= this.#mark.length && whole.includes(this.#mark)) {
+            throw repeatsToken();
+          }
           return whole.toString("utf8");
         }
         this.#piece = null;

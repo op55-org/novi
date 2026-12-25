@@ -58,7 +58,7 @@ export class Result {
     most = Number.POSITIVE_INFINITY,
     room?: RunRoom,
   ): Promise<Result> {
-    const reader = new AnswerReader(bodyOf(response), room);
+    const reader = new AnswerReader(bodyOf(response), statement.mark, room);
     try {
       const head = await reader.head();
       if (head.statementHandle !== null) statement.called(head.statementHandle);
@@ -91,7 +91,7 @@ export class Result {
     const response = await this.#statement.partition(partition);
     this.#partition = partition;
     this.#read = 0;
-    this.#reader = new AnswerReader(bodyOf(response), this.#room);
+    this.#reader = new AnswerReader(bodyOf(response), this.#statement.mark, this.#room);
     if (this.#destroyed) this.#reader.destroy();
     if (!(await this.#reader.head(true)).rows) throw unreadableAnswer();
   }

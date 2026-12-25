@@ -21,10 +21,16 @@ import { stoppedError } from "../../run-control.ts";
  * codes are in user-guide/key-pair-auth-troubleshooting).
  */
 
-/** A small answer of the API: how a statement stands, or an error. */
+/**
+ * A small answer of the API: how a statement stands, or an error. Its text
+ * is the service's, or a proxy's: the token was taken out of the message
+ * as it was read (`readStatus`), and a code is one only where it reads as
+ * one.
+ */
 export interface Status {
   /** The HTTP status. */
   status: number;
+  /** Snowflake's code: digits. Null where the answer has none, as a page that is not the API's. */
   code: string | null;
   sqlState: string | null;
   message: string;
@@ -47,15 +53,27 @@ const text = (value: unknown, key: string): string | null => {
   return found === undefined ? null : String(found);
 };
 
+/** Text only where it has the form it is read for: a code or a state may repeat anything else. */
+const formed = (found: string | null, form: RegExp): string | null =>
+  found !== null && form.test(found) ? found : null;
+const CODE = /^\d{1,10}$/;
+const SQL_STATE = /^[0-9A-Z]{5}$/;
+
 /** A field of JSON whose end was not kept. */
 const cutField = (body: string, key: string): string | null =>
   new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{1,100})"`).exec(body)?.[1] ?? null;
 
-/** Reads a small answer to its end, at most `MESSAGE_BYTES` of it kept. */
-export async function readStatus(response: http.IncomingMessage): Promise<Status> {
+/**
+ * Reads a small answer to its end, at most `MESSAGE_BYTES` of it kept, what
+ * `strip` knows as secret taken out before anything is made of it.
+ */
+export async function readStatus(
+  response: http.IncomingMessage,
+  strip: (text: string) => string,
+): Promise<Status> {
   const status = response.statusCode ?? 0;
   const head = await readMessage(response as AsyncIterable<Buffer>);
-  const body = head.text();
+  const body = strip(head.text());
   let value: unknown;
   try {
     value = JSON.parse(body);
@@ -63,8 +81,8 @@ export async function readStatus(response: http.IncomingMessage): Promise<Status
     // Cut, or no JSON (a proxy's page): its codes are found where they can be.
     return {
       status,
-      code: cutField(body, "code"),
-      sqlState: cutField(body, "sqlState"),
+      code: formed(cutField(body, "code"), CODE),
+      sqlState: formed(cutField(body, "sqlState"), SQL_STATE),
       message: body.trim(),
       statementHandle: cutField(body, "statementHandle"),
       ...(head.bytes > MESSAGE_BYTES ? { bytes: head.bytes } : {}),
@@ -72,8 +90,8 @@ export async function readStatus(response: http.IncomingMessage): Promise<Status
   }
   return {
     status,
-    code: text(value, "code"),
-    sqlState: text(value, "sqlState"),
+    code: formed(text(value, "code"), CODE),
+    sqlState: formed(text(value, "sqlState"), SQL_STATE),
     message: text(value, "message") ?? "",
     statementHandle: text(value, "statementHandle"),
   };
@@ -87,7 +105,7 @@ export interface Named {
   user: string;
   role: string | undefined;
   warehouse: string | undefined;
-  /** Texts no message may hold. */
+  /** Texts no message may hold, beside the token. */
   secrets: readonly (string | undefined)[];
 }
 
@@ -283,10 +301,14 @@ export function lostOnTheWay(error: unknown): boolean {
 }
 
 /** A failure to reach Snowflake, or to read its answer, as a `NoviError`. */
-export function requestFailure(error: unknown, about: Named): NoviError {
+export function requestFailure(
+  error: unknown,
+  about: Named,
+  strip: (text: string) => string,
+): NoviError {
   const certificate = certificateRefused(error, about.host);
   if (certificate !== undefined) return unavailable(certificate);
   const network = networkMessage(error, about.where);
   if (network !== undefined) return unavailable(network);
-  return unavailable(`Novi could not use Snowflake: ${messageOf(error)}`, about.secrets);
+  return unavailable(`Novi could not use Snowflake: ${strip(messageOf(error))}`, about.secrets);
 }

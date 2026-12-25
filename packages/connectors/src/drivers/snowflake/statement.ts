@@ -5,7 +5,7 @@ import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import { unreadableAnswer } from "./answer.ts";
 import type { Api } from "./api.ts";
-import { readStatus, ServerError } from "./failures.ts";
+import { ServerError } from "./failures.ts";
 
 /**
  * One statement at Snowflake: sent to run on its own (`async=true`), so that
@@ -83,6 +83,11 @@ export class Statement {
     this.#deadline = Date.now() + submission.limitMs;
   }
 
+  /** What no answer to it may hold (`Api.mark`). */
+  get mark(): string {
+    return this.#api.mark;
+  }
+
   /** What Snowflake calls the statement: its query ID. Null until it was submitted. */
   get handle(): string | null {
     return this.#handle;
@@ -142,7 +147,7 @@ export class Statement {
       this.#ended = true;
       return response;
     }
-    this.#handle = handleOf((await readStatus(response)).statementHandle);
+    this.#handle = handleOf((await this.#api.status(response)).statementHandle);
     return null;
   }
 
@@ -169,7 +174,7 @@ export class Statement {
         this.#ended = true;
         return response;
       }
-      await readStatus(response);
+      await this.#api.status(response);
     }
   }
 
@@ -239,7 +244,7 @@ export class Statement {
         signal,
         stops: true,
       });
-      await readStatus(response);
+      await this.#api.status(response);
       return response.statusCode === 200;
     } catch (error) {
       if (!hasEnded(error)) throw error;

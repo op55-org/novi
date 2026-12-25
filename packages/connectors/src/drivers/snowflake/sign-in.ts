@@ -80,16 +80,21 @@ export interface Signer {
 const accountName = (account: string): string => account.replace(/\..*$/, "").toUpperCase();
 
 const part = (value: unknown): string => Buffer.from(JSON.stringify(value)).toString("base64url");
+const HEADER = part({ alg: "RS256", typ: "JWT" });
 
 /** Makes tokens for `signer`, one used again for `USED_FOR` seconds. */
 export class Tokens {
+  /**
+   * What every token of the signer starts with: its header, and who signs.
+   * Text that holds this repeats a token, whichever it was and however long
+   * ago it was made. By itself it is no secret.
+   */
+  readonly mark: string;
   readonly #key: KeyObject;
   readonly #subject: string;
   readonly #issuer: string;
   readonly #now: () => number;
   #last: { token: string; madeAt: number } | null = null;
-  /** Every token made that is still good, the newest first, and the second each is good until. */
-  #made: readonly { token: string; until: number }[] = [];
 
   /** `now` gives the time in milliseconds; the clock unless a test gives another. */
   constructor(signer: Signer, now: () => number = Date.now) {
@@ -100,6 +105,15 @@ export class Tokens {
       .update(createPublicKey(signer.key).export({ type: "spki", format: "der" }))
       .digest("base64");
     this.#issuer = `${this.#subject}.SHA256:${fingerprint}`;
+    // The claims' JSON up to the time in it, in the whole groups of three bytes base64 writes alone.
+    const constant = Buffer.from(JSON.stringify(this.#who).slice(0, -1));
+    const whole = constant.subarray(0, constant.length - (constant.length % 3));
+    this.mark = `${HEADER}.${whole.toString("base64url")}`;
+  }
+
+  /** The claims that never change, which come first in a token. */
+  get #who(): { iss: string; sub: string } {
+    return { iss: this.#issuer, sub: this.#subject };
   }
 
   /** A token for a request sent now. */
@@ -108,25 +122,15 @@ export class Tokens {
     const last = this.#last;
     // A clock set back would make the last one's time the future's: another is made.
     if (last !== null && now >= last.madeAt && now - last.madeAt < USED_FOR) return last.token;
-    const body = `${part({ alg: "RS256", typ: "JWT" })}.${part({
-      iss: this.#issuer,
-      sub: this.#subject,
-      iat: now,
-      exp: now + GOOD_FOR,
-    })}`;
+    const body = `${HEADER}.${part({ ...this.#who, iat: now, exp: now + GOOD_FOR })}`;
     const token = `${body}.${sign("RSA-SHA256", Buffer.from(body), this.#key).toString("base64url")}`;
     this.#last = { token, madeAt: now };
-    this.#made = [{ token, until: now + GOOD_FOR }, ...this.#stillGood()];
     return token;
   }
 
-  /** The tokens someone who read one could still sign in with, to be taken out of text that repeats one. */
-  get held(): readonly string[] {
-    return this.#stillGood().map(({ token }) => token);
-  }
-
-  #stillGood(): { token: string; until: number }[] {
-    const now = this.#now() / 1000;
-    return this.#made.filter(({ until }) => now < until);
+  /** `text` with every token of the signer taken out of it, whole. */
+  strip(text: string): string {
+    const [before = "", ...rest] = text.split(this.mark);
+    return before + rest.map((after) => `[hidden]${after.replace(/^[\w.-]+/, "")}`).join("");
   }
 }

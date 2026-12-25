@@ -232,7 +232,7 @@ export function snowflakeDriver(options: SnowflakeOptions = {}): Driver {
     displayName: "Snowflake",
     form: FORM,
     schemaChoices: { list: "schemas", requires: ["account", "user", "privateKey", "database"] },
-    async listChoices(config, context, { list, search, signal, limit }) {
+    async listChoices(config, context, { list, search, signal, limit, heldSecret }) {
       const settings = readSettings(config);
       const text =
         list === "warehouses"
@@ -244,6 +244,7 @@ export function snowflakeDriver(options: SnowflakeOptions = {}): Driver {
               : undefined;
       if (text === undefined) return { choices: [], more: 0 };
       const connection = new SnowflakeConnection(settings, context, options);
+      heldSecret(connection.mark);
       try {
         const needle = search.toLowerCase();
         const names = (await connection.rows(text, [], { signal, limitMs: CHOICES_LIMIT_MS }))
@@ -335,6 +336,11 @@ class SnowflakeConnection implements Connection {
       },
       context,
     );
+  }
+
+  /** What no name offered from this connection may hold (`Api.mark`). */
+  get mark(): string {
+    return this.#api.mark;
   }
 
   /** Maps a failure to a `NoviError`; what failed as this was closed says that. */
@@ -437,7 +443,9 @@ class SnowflakeConnection implements Connection {
       );
     if (!row?.warehouse) throw missing("warehouse", warehouse);
     if (!row.database) throw missing("database", database);
-    return { version: `Snowflake ${row.version ?? ""}`.trim() };
+    // Shown to people: only where it reads as a version (`10.15.100`).
+    const version = /^\d{1,5}(?:\.\d{1,8}){1,3}$/.exec(row.version ?? "")?.[0];
+    return { version: version === undefined ? "Snowflake" : `Snowflake ${version}` };
   }
 
   introspect(options: IntrospectOptions = {}): AsyncIterable<IntrospectedTable[]> {

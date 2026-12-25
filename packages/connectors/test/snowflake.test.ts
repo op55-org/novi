@@ -45,6 +45,7 @@ import {
   type Scripted,
   type StandIn,
   type StandInOptions,
+  type Submitted,
   startStandIn,
 } from "./support/snowflake-standin.ts";
 
@@ -308,28 +309,25 @@ describe("signing in to Snowflake", () => {
     // A clock set back: the last token's time would be in the future.
     now -= 10_000;
     expect(claims(tokens.token()).iat).toBe(1_800_000_020);
-    // Both may be on their way: both are kept out of text.
-    expect(tokens.held).toContain(first);
-    expect(tokens.held).toContain(second);
   });
 
-  it("keeps every token out of text for as long as it is good, and no longer", () => {
+  it("takes any token of its own out of text, however long ago it was made", () => {
     let now = 1_800_000_000_000;
-    const tokens = signer("myorg-myaccount", () => now);
-    const made = [tokens.token()];
-    // One every half minute, ten in the five minutes the first is good for.
-    for (let count = 1; count < 10; count++) {
-      now += 30_000;
-      made.unshift(tokens.token());
+    // Names of every length, so that the claims before the time end at each place of base64's groups.
+    for (const user of ["n", "no", "nov", "noví"]) {
+      const key = readPrivateKey(KEYS.privateKey, undefined);
+      const tokens = new Tokens({ account: "myorg-myaccount", user, key }, () => now);
+      const first = tokens.token();
+      now += 86_400_000;
+      const second = tokens.token();
+      expect(second).not.toBe(first);
+      expect(first.startsWith(tokens.mark)).toBe(true);
+      expect(second.startsWith(tokens.mark)).toBe(true);
+      expect(tokens.strip(`Invalid [${first}], "${second}"; ${first}`)).toBe(
+        'Invalid [[hidden]], "[hidden]"; [hidden]',
+      );
+      expect(tokens.strip("Nothing of the kind.")).toBe("Nothing of the kind.");
     }
-    expect(new Set(made).size).toBe(10);
-    now += 29_999;
-    expect(tokens.held).toEqual(made);
-    now += 1;
-    expect(tokens.held).toEqual(made.slice(0, 9));
-    // With none made since, time alone lets them go.
-    now += 300_000;
-    expect(tokens.held).toEqual([]);
   });
 
   const encrypted = generateKeyPairSync("rsa", {
@@ -398,13 +396,14 @@ describe("an answer of the SQL API", () => {
     message: "done",
     stats: { numRows: [1, { a: "]" }] },
   });
+  const MARK = "the start of every token";
   const reader = (text: string, size: number, room?: RecordingRoom) => {
     const bytes = Buffer.from(text);
     const pieces = Array.from({ length: Math.ceil(bytes.length / size) }, (_, index) =>
       bytes.subarray(index * size, (index + 1) * size),
     );
     room?.first();
-    return new AnswerReader(Readable.from(pieces, { objectMode: true }), room);
+    return new AnswerReader(Readable.from(pieces, { objectMode: true }), MARK, room);
   };
   const rowsIn = async (from: AnswerReader) => {
     const rows: unknown[] = [];
@@ -1025,6 +1024,165 @@ describe("what Snowflake refuses", () => {
     const error = await refusal("001003", "42000", message);
     expect(error.details?.databaseCode).toBe("001003");
     expect(JSON.stringify(error.toBody()).length).toBeLessThan(20_000);
+  });
+});
+
+describe("a token that comes back", () => {
+  const tokenOf = (arrived: Arrived) => arrived.headers.authorization?.slice("Bearer ".length) ?? "";
+
+  /** `value` with its text at `at`, counted from 0, replaced; how many texts it holds is counted in `seen`. */
+  const replaced = (value: unknown, at: number, by: string, seen: { texts: number }): unknown => {
+    if (typeof value === "string") return seen.texts++ === at ? by : value;
+    if (Array.isArray(value)) return value.map((each) => replaced(each, at, by, seen));
+    if (typeof value !== "object" || value === null) return value;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, each]) => [key, replaced(each, at, by, seen)]),
+    );
+  };
+  /** Everything a person, a log, or a row could be given of `value`. */
+  const shown = (value: unknown): string =>
+    value instanceof NoviError
+      ? JSON.stringify([value.toBody(), value.message, value.stack, String(value.cause)])
+      : JSON.stringify(value);
+  const outcome = async (work: () => Promise<unknown>): Promise<string> => {
+    try {
+      return shown(await work());
+    } catch (error) {
+      expect(error).toBeInstanceOf(NoviError);
+      return shown(error);
+    }
+  };
+  const TABLE: FixtureTable = {
+    schema: "PUBLIC",
+    name: "T",
+    comment: "What it is",
+    columns: [{ name: "ID", type: "NUMBER", precision: 38, scale: 0, comment: "Which" }],
+    primaryKey: ["ID"],
+  };
+  const CATALOG: FixtureCatalog = { database: "SHOP", schemas: ["PUBLIC"], tables: [TABLE] };
+  const script = (submitted: Submitted): Scripted | undefined => {
+    const { statement } = submitted;
+    if (statement === "SELECT 1") {
+      return {
+        columns: ["A", "B"].map((name) => ({ name, type: "TEXT", length: 16 })),
+        rows: [["a", "b"]],
+      };
+    }
+    if (statement === "SELECT 2") return NUMBERS(1, { runsFor: Number.POSITIVE_INFINITY });
+    if (statement === "SELECT 3") {
+      return { refusal: { code: "000904", sqlState: "42000", message: "invalid identifier" } };
+    }
+    if (statement.startsWith("SHOW TERSE")) {
+      return { columns: [{ name: "name", type: "TEXT" }], rows: [["SALES"]] };
+    }
+    return catalogAnswer(CATALOG, submitted);
+  };
+  /** All that Novi gives of an account, each kind of work once. */
+  const everything = async (service: StandIn): Promise<string[]> => {
+    const connection = await connect(service);
+    const read = async (text: string) => {
+      const handle = await run(connection, text);
+      const { columns, engineId } = handle;
+      return { columns, engineId, rows: await rowsOf(handle) };
+    };
+    const stops: Promise<StopOutcome>[] = [];
+    return Promise.all([
+      outcome(() => connection.test()),
+      outcome(() => read("SELECT 1")),
+      outcome(() => read("SELECT 3")),
+      outcome(async () => {
+        const work = run(connection, "SELECT 2", {
+          timeoutMs: 700,
+          lingering: (each) => stops.push(each),
+        });
+        const error = await failure(work);
+        return [shown(error), await Promise.all(stops)];
+      }),
+      outcome(async () => {
+        const tables: IntrospectedTable[] = [];
+        for await (const page of connection.introspect()) tables.push(...page);
+        return tables;
+      }),
+      outcome(async () =>
+        snowflakeDriver({ origin: service.origin }).listChoices?.(SETTINGS, context(), {
+          list: "schemas",
+          search: "",
+          limit: 10,
+          signal: new AbortController().signal,
+          heldSecret: () => undefined,
+        }),
+      ),
+    ]);
+  };
+
+  it("in any field of any answer reaches no error, no name, no row, and no reason", async () => {
+    let most = 0;
+    const holding = async (at: number) => {
+      const service = await standIn({
+        script,
+        rewrite: (text, arrived) => {
+          const seen = { texts: 0 };
+          const written = replaced(JSON.parse(text), at, tokenOf(arrived), seen);
+          most = Math.max(most, seen.texts);
+          return JSON.stringify(written);
+        },
+      });
+      const given = await everything(service);
+      const token = tokenOf(service.requests[0] as Arrived);
+      expect(token.length).toBeGreaterThan(400);
+      for (const each of given) expect(each, `text ${at}`).not.toContain(token.slice(0, 200));
+      return given;
+    };
+    // None is replaced: everything is given, so the other rounds have something to hide it in.
+    const plain = await holding(Number.POSITIVE_INFINITY);
+    expect(plain[0]).toContain("Snowflake 9.40.1");
+    expect(plain[1]).toContain('"rows":[["a","b"]]');
+    expect(plain[2]).toContain("invalid identifier");
+    expect(plain[4]).toContain("What it is");
+    expect(plain[5]).toContain("SALES");
+    expect(most).toBeGreaterThan(10);
+    await Promise.all(Array.from({ length: most }, (_, at) => holding(at)));
+  }, 60_000);
+
+  it("in a refusal that took longer than the token was good for is not shown", async () => {
+    let now = Date.now();
+    let answer = () => {};
+    const waiting = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    let first: string | undefined;
+    const service = await standIn({
+      now: () => now,
+      script: () => NUMBERS(1),
+      fault: async (arrived) => {
+        if (first !== undefined) return undefined;
+        first = tokenOf(arrived);
+        await waiting;
+        return { status: 401, body: { code: first, message: `Refused: ${first}.`, sqlState: first } };
+      },
+    });
+    const connection = await connect(service, {}, context(), { now: () => now });
+    const refused = runFailure(connection);
+    await until(() => first !== undefined);
+    for (let count = 0; count < 12; count++) {
+      now += 31_000;
+      await rowsOf(await run(connection, "SELECT 1"));
+    }
+    answer();
+    const error = await refused;
+    expect(error.details).toEqual({ databaseMessage: "Refused: [hidden]" });
+    expect(shown(error)).not.toContain(first?.slice(0, 200));
+  });
+
+  it("is no version, which is digits and points or is not shown", async () => {
+    for (const [given, version] of [
+      ["10.15.100", "Snowflake 10.15.100"],
+      ["10.15.100 for someone", "Snowflake"],
+      ["", "Snowflake"],
+    ] as const) {
+      const service = await standIn({ rewrite: (text) => text.replace("9.40.1", given) });
+      expect(await (await connect(service)).test()).toEqual({ version });
+    }
   });
 });
 

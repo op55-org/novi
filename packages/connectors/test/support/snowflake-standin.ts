@@ -111,7 +111,7 @@ export interface StandInOptions {
   tls?: { cert: string; key: string };
   /** Asked of each request first. */
   fault?: (arrived: Arrived) => Fault | undefined | Promise<Fault | undefined>;
-  /** Changes an answer's text before it is sent, for answers the API would not give. */
+  /** Changes an answer's text before it is sent, for answers the API would not give; rows come in pieces. */
   rewrite?: (text: string, arrived: Arrived) => string;
   /** Milliseconds since the epoch, by the service's clock. */
   now?: () => number;
@@ -533,7 +533,8 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
 
   const answer = async (arrived: Arrived, response: ServerResponse): Promise<void> => {
     const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
-      const text = typeof body === "string" ? body : JSON.stringify(body ?? {});
+      const given = typeof body === "string" ? body : JSON.stringify(body ?? {});
+      const text = options.rewrite === undefined ? given : options.rewrite(given, arrived);
       response.writeHead(status, {
         "Content-Type": "application/json",
         "Content-Length": Buffer.byteLength(text),
