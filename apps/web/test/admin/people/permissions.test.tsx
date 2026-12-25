@@ -59,7 +59,10 @@ describe("data permissions", () => {
     const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
     const level = within(list).getByRole("combobox", { name: "What Support may do on Warehouse" });
     expect(level.textContent).toBe("can build questions");
-    expect(within(list).getByText("Different access to a table takes away SQL.")).toBeTruthy();
+    // Saved questions written in SQL are still Support's to see: only writing it is lost.
+    expect(
+      within(list).getByText("Different access to a table takes away writing SQL."),
+    ).toBeTruthy();
     // What was chosen is still what the list marks, and can be changed.
     await user.click(level);
     expect(
@@ -69,14 +72,22 @@ describe("data permissions", () => {
     ).toBe("true");
     await user.keyboard("{Escape}");
 
+    // A table closed to Support takes away those questions too.
+    await choose(user, "What Support may do on Orders", "cannot see anything");
+    expect(
+      within(list).getByText(
+        "Different access to a table takes away writing SQL and seeing questions written in it.",
+      ),
+    ).toBeTruthy();
+
     // Without the exception, the sentence says SQL again.
     await user.click(
       within(list).getByRole("button", { name: "Remove Support's different access to Orders" }),
     );
     expect(level.textContent).toBe("can build questions and write SQL");
-    expect(within(list).queryByText(/takes away SQL/)).toBeNull();
+    expect(within(list).queryByText(/takes away/)).toBeNull();
 
-    // A row policy takes it away too.
+    // A row policy takes away both.
     await user.click(
       within(list).getByRole("button", {
         name: "Different access to a table or schema for Support",
@@ -95,7 +106,11 @@ describe("data permissions", () => {
     await user.click(await screen.findByRole("option", { name: "Country" }));
     await user.type(within(editor).getByRole("combobox", { name: "Attribute" }), "country");
     await user.click(within(editor).getByRole("button", { name: "Limit rows" }));
-    expect(await within(list).findByText("A row policy takes away SQL.")).toBeTruthy();
+    expect(
+      await within(list).findByText(
+        "A row policy takes away writing SQL and seeing questions written in it.",
+      ),
+    ).toBeTruthy();
     expect(level.textContent).toBe("can build questions");
     expect(customers).toBeTruthy();
   });

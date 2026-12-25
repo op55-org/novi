@@ -440,7 +440,10 @@ sampled yet is sampled after the next sync, if sampling is on.
   which cannot be limited to tables or rows, so it needs the whole source
   with no narrower lower grant or row policy for that group. Where one of
   those takes SQL away, the sentence does not claim it, and a line under it
-  says what does; the choice stays as made, to change or keep.
+  says what does, and what is lost: a table lowered to *can see saved
+  questions* takes away writing SQL; one the group cannot see, or a row
+  policy, takes away seeing questions written in SQL too. The choice stays
+  as made, to change or keep.
 - **Collection levels.** *Cannot see*, *can see* (open and run what it
   holds), *can edit* (add, rename, move, and trash). A collection follows
   its parent until it has a grant of its own. Personal collections are

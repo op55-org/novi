@@ -70,6 +70,7 @@ import {
   scopeChoices,
   sourceChoices,
   sourceChoiceWords,
+  sqlTakenWords,
 } from "./words.ts";
 
 /** What each group may see and build on a data source, and within it on schemas and tables. */
@@ -478,13 +479,7 @@ function GroupGrants({
           />
         </span>
       </div>
-      {sqlTaken ? (
-        <p className="perm-group__note">
-          {whole.loweredBy.every((grant) => grant.rowPolicy !== undefined)
-            ? t("A row policy takes away SQL.")
-            : t("Different access to a table takes away SQL.")}
-        </p>
-      ) : null}
+      {sqlTaken ? <p className="perm-group__note">{sqlTakenWords(whole)}</p> : null}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"
