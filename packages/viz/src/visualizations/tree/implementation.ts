@@ -31,6 +31,7 @@ import type { ChartDrawing, SeriesInfo, VisualizationImplementation } from "../.
 import { amountsOf, compareDigits, exactColumn, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf, labelOf } from "../../fields.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
+import { ownValue, recordByName } from "../../records.ts";
 import {
   type CommonSettings,
   columnsSection,
@@ -188,10 +189,10 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     const keys = [
       ...new Set(branches.flatMap(({ keys: [top] }) => (top === undefined ? [] : [top]))),
     ];
-    const overrides: Record<string, string> = {};
-    const titles: Record<string, string> = {};
+    const overrides = recordByName<string>();
+    const titles = recordByName<string>();
     for (const key of keys) {
-      const own = settings.seriesSettings[key];
+      const own = ownValue(settings.seriesSettings, key);
       if (own?.color) overrides[key] = own.color;
       if (own?.title) titles[key] = own.title;
     }
@@ -249,27 +250,34 @@ export const implementation: VisualizationImplementation<TreeSettings> = {
     const amountName = value ? labelOf(fields, value) : say("Rows");
     const written = (branch: Branch) => writeDigits(branch.total, format, context.locale);
     const size = value?.name ?? ROWS;
-    const data: Record<string, ColumnInput> = {
-      [DEPTH]: Float64Array.from(branches, (branch) => branch.depth),
-      [PLACE]: Float64Array.from(branches, (branch) => -branch.place),
-      [FROM_DEPTH]: Float64Array.from(branches, (branch) => branch.parent?.depth ?? Number.NaN),
-      [FROM_PLACE]: Float64Array.from(branches, (branch) =>
-        branch.parent === undefined ? Number.NaN : -branch.parent.place,
-      ),
-      [size]: amounts,
-      [TOP]: category(branches.map((branch) => branch.keys[0] ?? ALL)),
-      [PATH]: category(
-        branches.map((branch) =>
-          branch.keys.length === 0
-            ? nameOf(branch)
-            : branch.keys.map((_, level) => nameOf(branch, level)).join(" / "),
+    const data = recordByName<ColumnInput>([
+      [DEPTH, Float64Array.from(branches, (branch) => branch.depth)],
+      [PLACE, Float64Array.from(branches, (branch) => -branch.place)],
+      [FROM_DEPTH, Float64Array.from(branches, (branch) => branch.parent?.depth ?? Number.NaN)],
+      [
+        FROM_PLACE,
+        Float64Array.from(branches, (branch) =>
+          branch.parent === undefined ? Number.NaN : -branch.parent.place,
         ),
+      ],
+      [size, amounts],
+      [TOP, category(branches.map((branch) => branch.keys[0] ?? ALL))],
+      [
+        PATH,
+        category(
+          branches.map((branch) =>
+            branch.keys.length === 0
+              ? nameOf(branch)
+              : branch.keys.map((_, level) => nameOf(branch, level)).join(" / "),
+          ),
+        ),
+      ],
+      [AMOUNT_TEXT, category(branches.map((branch) => `${amountName}: ${written(branch)}`))],
+      ...levels.map(
+        ({ name }, level) =>
+          [name, keyColumn(branches.map((branch) => branch.keys[level]))] as const,
       ),
-      [AMOUNT_TEXT]: category(branches.map((branch) => `${amountName}: ${written(branch)}`)),
-    };
-    levels.forEach(({ name }, level) => {
-      data[name] = keyColumn(branches.map((branch) => branch.keys[level]));
-    });
+    ]);
     const drawn = table(data, { origin: input.table });
     const labels = branches.map((branch) =>
       small && isAll(branch) ? "" : cut(nameOf(branch), roomOf(branch)),
