@@ -1,7 +1,10 @@
 import {
+  call,
+  col,
   collectionRoutes,
   dashboardRoutes,
   EVERYONE_GROUP_ID,
+  lit,
   metadataRoutes,
   newId,
   permissionRoutes,
@@ -14,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { accessFor } from "../src/access/checker.ts";
 import { type DatabaseHandle, openEmbeddedDatabase } from "../src/db/database.ts";
-import { dashboards, subscriptions } from "../src/db/schema.ts";
+import { collections, dashboards, subscriptions } from "../src/db/schema.ts";
 import { loadUserSubject } from "../src/identity/subject.ts";
 import { type Between, betweenStatements } from "./support/between.ts";
 import { documentOf } from "./support/dashboards.ts";
@@ -274,6 +277,72 @@ for (const { on, there, open } of DATABASES) {
         expect(found.items.map((item) => item.id)).toEqual([world.ids.financeQuestion]);
       } finally {
         await join([]);
+      }
+    });
+
+    it("finds each thing a decision rests on when it changed, and nothing when none did", async () => {
+      const { services } = world.server;
+      const { ids, admin } = world;
+      const checkerNow = async () => {
+        const seller = await loadUserSubject(services.db, ids.seller, null);
+        if (!seller) throw new Error("There is no seller.");
+        return accessFor(services, seller);
+      };
+      const { parentId } = await admin.ok(collectionRoutes.get, { params: { id: ids.finance } });
+      const put = (set: Partial<typeof collections.$inferInsert>) =>
+        services.db.update(collections).set(set).where(eq(collections.id, ids.finance));
+      const join = (groupIds: string[]) => changePerson(admin, ids.seller, { groupIds });
+      const refusedTable = {
+        groupId: EVERYONE_GROUP_ID,
+        datasourceId: ids.source,
+        scope: { kind: "table" as const, tableId: ids.customers },
+        level: "none" as const,
+      };
+      const otherPolicy = data.grants.map((grant) =>
+        grant.rowPolicy ? { ...grant, rowPolicy: call("=", [col("region"), lit("EU")]) } : grant,
+      );
+      type Step = () => Promise<unknown>;
+      const ofData: [what: string, change: Step][] = [
+        ["the last grants on a source", () => setData([])],
+        ["an exception made", () => setData([...data.grants, refusedTable])],
+        ["a row policy", () => setData(otherPolicy)],
+      ];
+      const restore: Step = () => setData(data.grants);
+      const changes: [what: string, change: Step, undo: Step][] = [
+        ...ofData.map(([what, change]): [string, Step, Step] => [what, change, restore]),
+        [
+          "a grant on a collection",
+          () => setContent(notEveryones(content.grants)),
+          () => setContent(content.grants),
+        ],
+        ["a group joined", () => join([ids.sales, ids.analysts]), () => join([ids.sales])],
+        ["a group left", () => join([]), () => join([ids.sales])],
+        ["a move", () => put({ parentId: ids.shared }), () => put({ parentId })],
+        ["the trash", () => put({ archivedAt: new Date(0) }), () => put({ archivedAt: null })],
+        [
+          "the person's own account",
+          () => changePerson(admin, ids.seller, { active: false }),
+          () => changePerson(admin, ids.seller, { active: true }),
+        ],
+      ];
+      for (const [what, change, undo] of changes) {
+        const checker = await checkerNow();
+        await checker.dataReach("view");
+        await checker.collectionLevels([ids.finance]);
+        expect(await checker.stands(), what).toBe(true);
+        await change();
+        expect(await checker.stands(), what).toBe(false);
+        await undo();
+        expect(await checker.stands(), `${what}, undone`).toBe(true);
+      }
+      // One source read first and all of them after the change: the two readings do not agree.
+      for (const [what, change] of ofData) {
+        const checker = await checkerNow();
+        await checker.dataGrants(ids.source);
+        await change();
+        await checker.dataReach("view");
+        expect(await checker.stands(), `${what}, between two readings`).toBe(false);
+        await restore();
       }
     });
 

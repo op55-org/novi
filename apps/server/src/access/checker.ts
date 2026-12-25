@@ -22,7 +22,7 @@ import {
   type TableMetadata,
   walkExpr,
 } from "@novi/core";
-import { and, eq, isNull, sql } from "drizzle-orm";
+import { and, eq, isNull, type SQL, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
@@ -228,6 +228,8 @@ const dataFact = (grant: DataGrant) =>
     grant.rowPolicy ?? null,
   );
 const factsOf = (grants: readonly DataGrant[]) => grants.map(dataFact).sort();
+const grantsOn = (grants: readonly DataGrant[], datasourceId: string) =>
+  grants.filter((grant) => grant.datasourceId === datasourceId);
 const placeFact = (
   node: Pick<CollectionNode, "id" | "parentId" | "ownerId"> & { trashed: boolean },
 ) => fact("place", node.id, node.parentId, node.ownerId, node.trashed);
@@ -284,10 +286,10 @@ export class AccessChecker {
   readonly #drafting: boolean;
   #contentGrants: Promise<ContentGrant[]> | undefined;
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
-  /** The grants of the subject's groups on every data source, once they were read at once. */
-  #everyDataGrant: readonly DataGrant[] | undefined;
+  /** The grants of the subject's groups on every data source, once a list asked for all of them. */
+  #everyDataGrant: Promise<DataGrant[]> | undefined;
   readonly #nodes = new Map<string, CollectionNode>();
-  /** Whether two readings of one thing already differed, so that no later one can make them agree. */
+  /** Whether two readings of one collection already differed, so that no later one can make them agree. */
   #moved = false;
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
@@ -333,10 +335,16 @@ export class AccessChecker {
             null, ${contentGrants.level}, null, null
           from ${contentGrants} where ${inIds(contentGrants.groupId, groupIds)}`);
     }
-    const every = this.#everyDataGrant;
-    if ((every || this.#dataGrants.size > 0) && groupIds.length > 0) {
-      const read = every ?? (await Promise.all(this.#dataGrants.values())).flat();
-      for (const grant of read) held.add(dataFact(grant));
+    if ((this.#everyDataGrant || this.#dataGrants.size > 0) && groupIds.length > 0) {
+      const every = await this.#everyDataGrant;
+      const read: DataGrant[] = [];
+      for (const [id, grants] of this.#dataGrants) {
+        const alone = await grants;
+        // One read before all of them were: with its last grant gone, none of theirs names it.
+        if (every && !isDeepStrictEqual(factsOf(alone), factsOf(grantsOn(every, id)))) return false;
+        read.push(...alone);
+      }
+      for (const grant of every ?? read) held.add(dataFact(grant));
       const where = and(
         inIds(dataGrants.groupId, groupIds),
         every ? undefined : inIds(dataGrants.datasourceId, [...this.#dataGrants.keys()]),
@@ -613,20 +621,24 @@ export class AccessChecker {
     if (!this.#withinSources(datasourceId)) return Promise.resolve([]);
     let grants = this.#dataGrants.get(datasourceId);
     if (!grants) {
-      grants = (async () => {
-        const groupIds = [...this.#groupIds];
-        if (groupIds.length === 0) return [];
-        const rows = await this.#services.db
-          .select()
-          .from(dataGrants)
-          .where(
-            and(eq(dataGrants.datasourceId, datasourceId), inIds(dataGrants.groupId, groupIds)),
-          );
-        return rows.map(toDataGrant);
-      })();
+      const every = this.#everyDataGrant;
+      grants = every
+        ? every.then((all) => grantsOn(all, datasourceId))
+        : this.#readDataGrants(eq(dataGrants.datasourceId, datasourceId));
       this.#dataGrants.set(datasourceId, grants);
     }
     return grants;
+  }
+
+  /** The data grants of the subject's groups, on every data source or on those `where` chooses. */
+  async #readDataGrants(where?: SQL): Promise<DataGrant[]> {
+    const groupIds = [...this.#groupIds];
+    if (groupIds.length === 0) return [];
+    const rows = await this.#services.db
+      .select()
+      .from(dataGrants)
+      .where(and(where, inIds(dataGrants.groupId, groupIds)));
+    return rows.map(toDataGrant);
   }
 
   /**
@@ -634,33 +646,14 @@ export class AccessChecker {
    * to be asked about one by one; `dataGrants` then answers from them.
    */
   async loadDataGrants(datasourceIds: readonly string[]): Promise<void> {
-    if (this.isAdmin) return;
+    if (this.isAdmin || this.#everyDataGrant) return;
     const missing = [...new Set(datasourceIds)].filter(
       (id) => this.#withinSources(id) && !this.#dataGrants.has(id),
     );
-    const groupIds = [...this.#groupIds];
-    if (missing.length === 0 || groupIds.length === 0) return;
-    const rows = await this.#services.db
-      .select()
-      .from(dataGrants)
-      .where(and(inIds(dataGrants.datasourceId, missing), inIds(dataGrants.groupId, groupIds)));
-    await this.#keepDataGrants(missing, rows);
-  }
-
-  /**
-   * Keeps the grants of whole data sources, for those not read yet: `rows`
-   * holds every one of theirs. One read before with other grants has moved.
-   */
-  async #keepDataGrants(
-    datasourceIds: readonly string[],
-    rows: readonly (typeof dataGrants.$inferSelect)[],
-  ): Promise<void> {
-    const read = new Map<string, DataGrant[]>(datasourceIds.map((id) => [id, []]));
-    for (const row of rows) read.get(row.datasourceId)?.push(toDataGrant(row));
-    for (const [id, grants] of read) {
-      const before = this.#dataGrants.get(id);
-      if (!before) this.#dataGrants.set(id, Promise.resolve(grants));
-      else if (!isDeepStrictEqual(factsOf(await before), factsOf(grants))) this.#moved = true;
+    if (missing.length === 0) return;
+    const read = await this.#readDataGrants(inIds(dataGrants.datasourceId, missing));
+    for (const id of missing) {
+      if (!this.#dataGrants.has(id)) this.#dataGrants.set(id, Promise.resolve(grantsOn(read, id)));
     }
   }
 
@@ -766,20 +759,14 @@ export class AccessChecker {
     if (this.link || this.report) return { kind: "every", within: [] };
     const within = this.invocation?.dataSourceIds ? [...this.invocation.dataSourceIds] : null;
     if (this.#personIsAdmin) return { kind: "every", within };
-    const groupIds = [...this.#groupIds];
-    const rows =
-      groupIds.length === 0
-        ? []
-        : await this.#services.db
-            .select()
-            .from(dataGrants)
-            .where(inIds(dataGrants.groupId, groupIds));
-    const sources = [...new Set(rows.map((row) => row.datasourceId))].filter((id) =>
+    this.#everyDataGrant ??= this.#readDataGrants();
+    const grants = await this.#everyDataGrant;
+    const sources = [...new Set(grants.map((grant) => grant.datasourceId))].filter((id) =>
       this.#withinSources(id),
     );
-    this.#everyDataGrant = rows.map(toDataGrant);
-    await this.#keepDataGrants(sources, rows);
-    const tableIds = [...new Set(rows.flatMap((row) => (row.tableId ? [row.tableId] : [])))];
+    const tableIds = [
+      ...new Set(grants.flatMap(({ scope }) => (scope.kind === "table" ? [scope.tableId] : []))),
+    ];
     const granted =
       tableIds.length === 0
         ? []
@@ -805,8 +792,8 @@ export class AccessChecker {
         this.tableAccess(datasourceId, place).then((access) => dataAllows(access.level, need));
       if (await at({ tableId: elsewhere, schema: null })) reach.sourcesAllowed.push(datasourceId);
       const schemas = new Set(
-        rows.flatMap((row) =>
-          row.datasourceId === datasourceId && row.schema !== null ? [row.schema] : [],
+        grantsOn(grants, datasourceId).flatMap(({ scope }) =>
+          scope.kind === "schema" ? [scope.schema] : [],
         ),
       );
       for (const schema of schemas) {
