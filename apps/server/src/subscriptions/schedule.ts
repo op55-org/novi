@@ -341,16 +341,25 @@ export async function finishSending(
   // It ended before the readers were counted, which is not that there were none.
   const uncounted = !total && (ending !== "finished" || !!problem || !!timeout);
   const empty = stopped + unconfirmed === total && !problem && !tooMany && !late && !uncounted;
+  const whole = total > 0 && delivered === total;
   const summarize = () => {
     if (late) return missed;
-    if (tooMany)
-      return `Not sent. This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`;
-    if (uncounted) return "Not sent.";
-    return total && delivered === total ? "Sent" : `${delivered} of ${total} sent.`;
+    // How many the report was for is not known. Who got it before that is.
+    if (tooMany && receipts.length) return `${delivered} sent.`;
+    if (tooMany || uncounted) return "Not sent.";
+    return `${delivered} of ${total} sent.`;
   };
   const summary = summarize();
-  const ownerResult = [
-    summary,
+  const tell = (notes: (string | null | undefined)[]) => {
+    const said = notes.filter(Boolean);
+    return whole && !said.length ? "Sent" : [summary, ...said].join(" ");
+  };
+  const limit = !tooMany
+    ? null
+    : receipts.length
+      ? `This report now has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group before the next one.`
+      : `This report has more than ${REPORT_LIMITS.recipients} recipients. Choose a smaller group.`;
+  const ownerResult = tell([
     ...remedies,
     changed
       ? "The item or access to it changed while the report was being prepared."
@@ -367,12 +376,10 @@ export async function finishSending(
     !delivered && (refused || problem)
       ? "Delivery failed. Ask an administrator to check delivery."
       : null,
+    limit,
     timeout ? "Sending ran out of time. Choose fewer recipients or questions." : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
-  const result = [
-    summary,
+  ]);
+  const result = tell([
     ...remedies,
     empty ? "Nobody is left to receive this report." : null,
     denied ? `${denied} could not open the item.` : null,
@@ -384,6 +391,7 @@ export async function finishSending(
     busy ? `${busy} not sent because Novi’s database was busy.` : null,
     refused ? `${refused} not reached.` : null,
     unknown ? `${unknown} not confirmed. A message may have arrived.` : null,
+    limit,
     timeout
       ? uncounted
         ? "Sending ran out of time."
@@ -391,9 +399,7 @@ export async function finishSending(
       : null,
     problem,
     ending === "changed" ? "Changed while sending." : ending === "stopped" ? "Stopped." : null,
-  ]
-    .filter(Boolean)
-    .join(" ");
+  ]);
   const actor = { subject: { type: "user" as const, userId: requestedBy }, request: null };
   const entity = { entityType: itemKind, entityId: itemId };
   await audit(services, db, actor, {
@@ -418,7 +424,7 @@ export async function finishSending(
       drawing,
       refused,
       unknown,
-      left,
+      left: tooMany ? null : left,
     },
   });
   if (!row) return;

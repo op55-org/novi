@@ -1824,7 +1824,8 @@ advice beside the result and choose **Resume**. An unanswered handoff can
 count even if it arrived.
 
 Account shows an owner the totals and what they can mend. Admin and
-Activity give administrators the whole result:
+Activity give administrators the whole result. A report that reached
+everyone is **Sent**, with its counts in Activity:
 
 | Result in Admin | What happened | What to do | Counts toward the pause |
 | --- | --- | --- | --- |
@@ -1833,7 +1834,7 @@ Activity give administrators the whole result:
 | No confirmed destination | Their address has not been used to sign in. | [Confirm it](#choose-what-leaves-novi). | No |
 | The item or access to it changed while being prepared | Three readings each met a change before they were handed over. What was read is discarded. | Send again once the edits are done. | No |
 | Novi’s database was busy | The handoff met other changes to the same rows in each of three tries. Nothing went to the relay. | Send again. If it repeats, look at the load on Novi’s own database. | No |
-| This report has more than 100 recipients | Its groups grew. Nobody was read for or sent to. | The owner chooses a smaller group. | Yes |
+| More than 100 recipients | Its groups grew. Whoever got a copy before that is counted first. Nobody else is read for, and no total is given. | The owner chooses a smaller group before the next one. | Only when nobody got a copy |
 | No longer matches the item, a question could not run, a chart could not be drawn | Every fault met is named, whichever card had it. | Follow the advice beside the result. | Yes |
 | Not reached | The relay refused the message. | Check the relay and the address. | Yes |
 | Not confirmed | The relay never answered. The message may have arrived. | Ask the reader before sending again. | Yes |
