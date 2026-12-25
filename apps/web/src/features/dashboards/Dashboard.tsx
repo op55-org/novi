@@ -65,7 +65,14 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
+import {
+  apiKey,
+  apiQuery,
+  call,
+  failedTableRun,
+  isRefusal,
+  type ReadAgain,
+} from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
 import {
@@ -287,10 +294,12 @@ interface DashboardViewProps {
     };
   /** A draft without a saved dashboard. Only the first save makes the document. */
   creating?: DashboardDraft & { creatingIn: string };
+  /** The latest reading of the dashboard failed: the page says so. */
+  unread?: ReadAgain | undefined;
 }
 
 /** A dashboard and its editor, including the first save from a draft. */
-export function DashboardView({ dashboard, creating }: DashboardViewProps) {
+export function DashboardView({ dashboard, creating, unread }: DashboardViewProps) {
   const leaving = useLeaveSignal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -2252,7 +2261,7 @@ export function DashboardView({ dashboard, creating }: DashboardViewProps) {
   }
 
   return (
-    <Page title={draft.name} width="full">
+    <Page title={draft.name} width="full" unread={unread}>
       <DashboardContext.Provider value={environment}>
         <CardOrderContext.Provider value={cardOrder}>
           {/* Full screen shows the dashboard alone: what floats over it goes inside. */}
