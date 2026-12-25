@@ -147,18 +147,6 @@ const PAIRS = (Object.keys(MINE) as (keyof typeof MINE)[]).flatMap((mine) =>
   (Object.keys(THEIRS) as (keyof typeof THEIRS)[]).map((theirs) => [mine, theirs] as const),
 );
 
-/**
- * Taking theirs drops the whole draft, or the typed name, whatever each changed: the same property
- * for each of mine, and theirs of the two the person does not see change in the answer.
- */
-const DROPPED = [
-  ["query", "query"],
-  ["visualization", "visualization"],
-  ["name", "name"],
-  ["visualization", "name"],
-  ["query", "description"],
-] as const satisfies (typeof PAIRS)[number][];
-
 describe("someone else saved the question first", () => {
   useBoxes(1200, 800);
 
@@ -201,7 +189,7 @@ describe("someone else saved the question first", () => {
     },
   );
 
-  it.each(DROPPED)(
+  it.each(PAIRS)(
     "I changed %s, they changed %s: taking theirs drops mine",
     async (mine, theirs) => {
       const api = shop();
