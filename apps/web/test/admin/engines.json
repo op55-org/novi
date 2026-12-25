@@ -879,7 +879,7 @@
       "schemas": true,
       "foreignKeys": true,
       "cancellation": "confirmed",
-      "readOnly": "statement",
+      "readOnly": "none",
       "binds": true,
       "limits": { "time": true, "rows": false, "bytes": false, "read": true },
       "billsByRead": true,

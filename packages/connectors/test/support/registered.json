@@ -224,6 +224,7 @@
           "dollarQuotes": false,
           "identifiers": ["`"],
           "identifierBackslash": true,
+          "identifierPaths": { "first": "[a-z0-9-]+(?:\\.[a-z0-9-]+)+:[a-z][a-z0-9-]*(?=\\.)" },
           "dashCommentNeedsSpace": false,
           "hashComments": true,
           "nestedBlockComments": false,
