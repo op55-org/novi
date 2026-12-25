@@ -5067,7 +5067,10 @@ says how.
   in a format of many decimals) is written from its digits
   (`charts/amounts.ts`, `grid-sums.ts`).
   Two numbers on one axis, a before and an after, are placed together, so
-  equal ones stand at one place and a larger one further on.
+  equal ones stand at one place and a larger one further on. An arrow
+  whose number changed is drawn past its end where its head would not be
+  seen (`seenEnds`), so every change shows its direction at any size; its
+  tooltip reads the numbers, and only one that stayed is a dot.
   A waterfall carries exact balances. Category order, stacked extents and
   the choice of slices to gather use the amounts. A normalized stack
   shows the raw value and flags its native share as approximate when
@@ -5079,8 +5082,9 @@ says how.
   pictures say one sum one way. Where Herceg writes an amount itself it
   has only the double: a layout's native labels and description, tooltips
   for trees of several levels and flows, whose nodes can span several
-  rows, a histogram's bins, a waterfall's opening and closing in its
-  description. There the amount bears “≈” in the default format, and the
+  rows, a histogram's bins, a waterfall's opening and closing and the ends
+  of arrows in its description, and the place the keyboard says an arrow
+  starts at. There the amount bears “≈” in the default format, and the
   original values stand beside it, up to six, those that read otherwise
   first, the whole among them where the chart says one: in a notice, or in
   the description alone (`ChartDrawing.said`) where nothing drawn is

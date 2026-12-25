@@ -1,7 +1,7 @@
 import { NoviError } from "@novi/core";
 import { type ChartConfig, type ColumnInput, category, estimateText, segment } from "herceg";
 import type { FieldRule } from "herceg/fields";
-import { amountWriter } from "../../charts/amounts.ts";
+import { amountWriter, nearPlaces } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -271,6 +271,13 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
     );
     const lines = drawn.map((move) => besidePlot(nameOf(move.key), context.width));
 
+    const head = Math.max(
+      LEAST_HEAD,
+      Math.min(LARGEST_HEAD, Math.round((plot.height / Math.max(1, drawn.length)) * 0.45)),
+    );
+    const { starts, ends } = compared.places(drawn);
+    const seen = seenEnds(drawn, { starts, ends }, plotRoom(context, lines, title).width, head);
+    const lengthened = seen.some((end, index) => end !== ends[index]);
     // How far each went, as the column of the number after writes its values.
     const written = amountWriter(named.fields, measure, context);
     const rows = rowsOf(
@@ -278,7 +285,9 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       drawn.map((move) => move.rows[0]),
       compared.columns,
       {
-        ...compared.ends(drawn),
+        [from]: starts,
+        [to]: ends,
+        ...(lengthened ? { [SEEN]: seen } : {}),
         [LINE]: category(drawn.map((move) => move.key)),
         [DIRECTION]: category(drawn.map((move) => move.direction)),
         [CHANGE]: category(
@@ -288,9 +297,27 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         ),
       },
     );
-    const head = Math.max(
-      LEAST_HEAD,
-      Math.min(LARGEST_HEAD, Math.round((plot.height / Math.max(1, drawn.length)) * 0.45)),
+    // The description reads the least and the most of the arrows that point
+    // one way, and the keyboard where each starts, off the places drawn.
+    const extremes = extremesOf(drawn, starts, seen);
+    const writeBefore = amountWriter(named.fields, compared.measures[0] ?? measure, context);
+    const near = nearPlaces(
+      input,
+      measure,
+      named.fields,
+      drawn.map((move, index) => ({
+        places: [
+          { value: starts[index] ?? 0, amount: move.before },
+          ...(extremes.has(seen[index] ?? 0)
+            ? [{ value: seen[index] ?? 0, amount: move.after }]
+            : []),
+        ],
+        words: () =>
+          `${nameOf(move.key)} ${say("{before} to {after}", {
+            before: writeBefore(move.before),
+            after: written(move.after),
+          })}`,
+      })),
     );
     const options: ChartConfig = {
       ...baseOptions(input, settings),
@@ -330,6 +357,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
         padding: { px: head / 2 },
         ...title,
         ...formatted(valueAxisFormat(compared.measures, settings.columns, stats)),
+        ...(near ? { tooltipFormat: near.tooltipFormat } : {}),
         ...wholeTicks(compared.measures),
       },
       y: { domain: drawn.map((move) => move.key) },
@@ -337,7 +365,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
       marks: [
         segment(rows, {
           id: "arrows",
-          x: [from, to],
+          x: [from, lengthened ? SEEN : to],
           y: LINE,
           series: DIRECTION,
           // A tooltip is shown over the arrow itself alone, so a thin one could not be pointed at.
@@ -368,6 +396,7 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
           ...(compared.pairs ? { members: drawn.map((move) => move.rows) } : {}),
         },
       },
+      ...(near ? { said: near.said } : {}),
       truncated: result.truncated,
       issues: issues.issues,
     };
@@ -376,11 +405,12 @@ export const implementation: VisualizationImplementation<ChangeSettings> = {
 
 /**
  * The fields of the drawing's own: the two ends where they are one column's
- * values, the line an arrow stands on, which way it points, and how far it
- * goes, written.
+ * values, where an arrow is drawn to (`seenEnds`), the line it stands on,
+ * which way it points, and how far it goes, written.
  */
 const FROM = `${MARK}from`;
 const TO = `${MARK}to`;
+const SEEN = `${MARK}seen`;
 const LINE = `${MARK}line`;
 const DIRECTION = `${MARK}direction`;
 const CHANGE = `${MARK}change`;
@@ -399,6 +429,51 @@ type Direction = (typeof DIRECTIONS)[number];
  */
 const LEAST_HEAD = 9;
 const LARGEST_HEAD = 12;
+
+/** How many lengths of its head an arrow is long at least: one, and what the axis may take to end on a round number. */
+const LEAST_ARROW = 1.25;
+
+/**
+ * Where each arrow is drawn to: the number it ends at, or as far past where
+ * it starts, the way it points, as its head takes to be seen. One of a
+ * number that stayed is a dot. `width` is CSS pixels, the plot's.
+ */
+function seenEnds(
+  moves: readonly Move[],
+  { starts, ends }: Places,
+  width: number,
+  head: number,
+): Float64Array {
+  let [low, high] = [Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+  for (const place of [...starts, ...ends]) {
+    low = Math.min(low, place);
+    high = Math.max(high, place);
+  }
+  const least = ((high - low) / width) * head * LEAST_ARROW;
+  return Float64Array.from(moves, ({ direction }, index) => {
+    const [start, end] = [starts[index] ?? 0, ends[index] ?? 0];
+    if (direction === "same") return end;
+    return direction === "rise" ? Math.max(end, start + least) : Math.min(end, start - least);
+  });
+}
+
+/** The least and the most place of the arrows that point each way. */
+function extremesOf(
+  moves: readonly Move[],
+  starts: Float64Array,
+  seen: Float64Array,
+): ReadonlySet<number> {
+  return new Set(
+    DIRECTIONS.flatMap((way) => {
+      const own = moves.flatMap(({ direction }, index) =>
+        direction === way ? [starts[index] ?? 0, seen[index] ?? 0] : [],
+      );
+      return own.length === 0
+        ? []
+        : [own.reduce((a, b) => Math.min(a, b)), own.reduce((a, b) => Math.max(a, b))];
+    }),
+  );
+}
 
 /** CSS pixels a drawing is high at least to name the two ends under its axis. */
 const TITLED_HEIGHT = 220;
@@ -439,13 +514,19 @@ interface Move {
   direction: Direction;
 }
 
+/** Where some arrows' numbers stand on their axis, before and after. */
+interface Places {
+  starts: Float64Array;
+  ends: Float64Array;
+}
+
 /** What is compared: each name's arrow, and what the drawing reads its ends from. */
 interface Compared {
   moves: Map<string, Move>;
-  /** The fields of the ends, and the columns that hold where they stand. */
+  /** The fields of the ends, and where they stand. */
   from: string;
   to: string;
-  ends: (moves: readonly Move[]) => Record<string, ColumnInput>;
+  places: (moves: readonly Move[]) => Places;
   /** The result's columns in the arrows' table. */
   columns: readonly string[];
   /** Rules that name the ends and write them as their column does. */
@@ -527,9 +608,9 @@ function betweenNumbers(input: Input, issues: IssueList, name: VizColumn, named:
     moves,
     from: from.name,
     to: to.name,
-    ends: (all) => ({
-      [from.name]: Float64Array.from(all, (move) => axis.at(move.before)),
-      [to.name]: Float64Array.from(all, (move) => axis.at(move.after)),
+    places: (all) => ({
+      starts: Float64Array.from(all, (move) => axis.at(move.before)),
+      ends: Float64Array.from(all, (move) => axis.at(move.after)),
     }),
     columns: [name.name, from.name, to.name],
     fields: [...axis.rule(from), ...axis.rule(to)],
@@ -616,7 +697,7 @@ function betweenValues(input: Input, issues: IssueList, name: VizColumn, named: 
     moves,
     from: FROM,
     to: TO,
-    ends: (all) => ({ [FROM]: at(0)(all), [TO]: at(1)(all) }),
+    places: (all) => ({ starts: at(0)(all), ends: at(1)(all) }),
     columns: [name.name],
     fields: [
       ...own.map((rule) => ({ ...rule, match: FROM })),

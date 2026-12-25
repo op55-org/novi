@@ -8,13 +8,23 @@ import {
   type Drawing,
   type DrawingIssue,
   gridModelOptions,
+  type HercegTable,
   pairKey,
   pivotModelOptions,
   type StoredSettings,
   toHercegTable,
 } from "../src/index.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { fieldOf, fieldsOf, isOwnSpans, isSpans, type Spec, specOf, unseen } from "./accounting.ts";
+import {
+  fieldOf,
+  fieldsOf,
+  isOwnSpans,
+  isSpans,
+  placesOf,
+  type Spec,
+  specOf,
+  unseen,
+} from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { cellFaults } from "./cells.ts";
 import { chartClickFaults, gridClickFaults, pivotClickFaults, tileClickFaults } from "./clicks.ts";
@@ -1654,7 +1664,7 @@ function segmentFaults(
   const faults: string[] = [];
   const { map } = colorScaleOf(options);
   for (const { spec, table } of marks) {
-    const [from, to] = fieldsOf(spec, "x");
+    const [from, to] = placesOf(spec, "x");
     const line = fieldOf(spec, "y");
     const series = seriesField(spec);
     if (from === undefined || to === undefined || line === undefined) {
@@ -1715,6 +1725,7 @@ function segmentFaults(
       faults.push(...spanFaults(read, plot, own ? visibleSpans(spanned) : spanned, thickness));
     } else {
       faults.push(...arrowFaults(read, plot, spanned));
+      faults.push(...lengthFaults(spec, table, options, spanned));
       // A series of the mark's own tells the ways the arrows point apart.
       if (series !== undefined) {
         const ways = new Map<string, Set<number>>();
@@ -1731,6 +1742,50 @@ function segmentFaults(
     }
   }
   return faults;
+}
+
+/** CSS pixels an arrow is long at least, to be seen past its dot, and at most where it is drawn past its end. */
+const LEAST_ARROW = 8;
+const MOST_LENGTHENED = 16;
+
+/**
+ * Faults of where arrows are drawn to: the number each says it ends at, or
+ * past it as far as its head takes to be seen, the way it points; one of a
+ * number that stayed, where it starts.
+ */
+function lengthFaults(
+  spec: Spec,
+  table: HercegTable,
+  options: ChartConfig,
+  rows: readonly Spanned[],
+): string[] {
+  const [from = "", to = ""] = fieldsOf(spec, "x");
+  const [starts, ends] = [table.numbers(from), table.numbers(to)];
+  const values = rows.flatMap(({ row }) => [starts[row] ?? 0, ends[row] ?? 0]);
+  const distinct = [...new Set(values)].sort((a, b) => a - b);
+  const pixels = pixelsOf(options, distinct, "x");
+  if (pixels === undefined) return ["where the ends the arrows name stand cannot be read"];
+  const at = new Map(distinct.map((value, index) => [value, pixels[index] ?? 0]));
+  let astray = 0;
+  let unseen = 0;
+  for (const { row, x0, x1 } of rows) {
+    const [start, end] = [starts[row] ?? 0, ends[row] ?? 0];
+    const way = Math.sign(end - start);
+    const [own0, own1] = [at.get(start) ?? 0, at.get(end) ?? 0];
+    const long = (x1 - x0) * way;
+    const past = Math.abs(x1 - own1) > ROUNDING;
+    if (
+      Math.abs(x0 - own0) > ROUNDING ||
+      (past && !(long > (own1 - own0) * way && long <= MOST_LENGTHENED))
+    ) {
+      astray++;
+    }
+    if (way !== 0 && long < LEAST_ARROW) unseen++;
+  }
+  return [
+    ...(astray > 0 ? [`${astray} arrows are not drawn between the numbers they name`] : []),
+    ...(unseen > 0 ? [`${unseen} arrows are too short to show the way they point`] : []),
+  ];
 }
 
 /** CSS pixels a bar drawn by a chart itself is long at least, so a moment is seen. */
@@ -1809,8 +1864,7 @@ function spanFaults(
 /**
  * Faults of segments drawn as arrows: a dot where each row starts and a
  * head whose tip is where it ends, on its line and in its color; a row that
- * ends where it starts has its dot alone. Two a hair apart, whose head has
- * no length to be read by, have their dot held alone.
+ * ends where it starts has its dot alone.
  */
 function arrowFaults(read: DrawingRead, plot: Rect, rows: readonly Spanned[]): string[] {
   const faults: string[] = [];

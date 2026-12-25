@@ -1165,6 +1165,8 @@ function valueFieldsOf(spec: Spec): string[] {
     case "radar":
     case "gauge":
       return fieldsOf(spec, "value");
+    case "segment":
+      return fieldsOf(spec, "x");
     default:
       return channelFields(spec);
   }

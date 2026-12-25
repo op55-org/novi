@@ -237,10 +237,10 @@ describe("the arrows", () => {
 
   describe("between numbers no double tells apart", () => {
     const digits = { baseType: "decimal", encoding: "string" } as const;
-    const large = (rows: [string, string, string][]) =>
+    const large = (rows: readonly (readonly [string, string | null, string])[]) =>
       fixtures.makeResult(
         [TEAM, number("before", "Before", digits), number("after", "After", digits)],
-        rows,
+        rows.map((row) => [...row]),
       );
     const [P, Q, R, S] = [
       "9007199254740992",
@@ -324,10 +324,95 @@ describe("the arrows", () => {
       );
     });
 
+    // Beside a long arrow, a change of one in nine thousand million million takes no pixel.
+    const mixed = [
+      ["Up", P, Q],
+      ["Same", Q, Q],
+      ["Down", Q, P],
+      ["Cross", "-50", "30"],
+      ["Blank", null, "7"],
+    ] as const;
+    for (const width of [320, 640, 1280]) {
+      it(`point their way however small beside another, ${width} pixels wide`, async () => {
+        const { ways, notices } = await seen(large(mixed), {}, { width, height: 360 });
+        const least = (name: string) => Math.abs(ways.get(name) ?? 0);
+        expect([...ways].map(([name, way]) => [name, Math.sign(way)])).toEqual([
+          ["Up", 1],
+          ["Same", 0],
+          ["Down", -1],
+          ["Cross", 1],
+        ]);
+        // Past its dot, the head of an arrow is seen.
+        for (const name of ["Up", "Down", "Cross"]) expect(least(name)).toBeGreaterThan(8);
+        expect(notices).toEqual(["1 row has no Before and is not shown."]);
+      });
+
+      it(`read every end by its digits, ${width} pixels wide`, async () => {
+        const { svg } = await seen(large(mixed), {}, { width, height: 360 });
+        const described = /<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? "";
+        // What Herceg reads off the axis is near; the ends themselves stand beside it.
+        const sentence = "From the original values: ";
+        expect(described).toContain(sentence);
+        for (const [name, before, after] of mixed.slice(0, 4)) {
+          const digits = [before, after].map((end) => BigInt(end ?? 0).toLocaleString("en-US"));
+          expect(described).toContain(`${name} ${digits.join(" to ")}`);
+          expect(svg).toContain(`${name}, Before: ${digits[0]}, After: ${digits[1]}`);
+        }
+        const herceg = described.slice(described.indexOf("Segment chart"));
+        expect(herceg.match(/(?<!≈)-?9,007[\d,]+/g)).toBeNull();
+        expect(herceg.match(/≈9,007[\d,]+/g)).not.toBeNull();
+      });
+    }
+
     it("write how far they go, between two doubles too", async () => {
       const { changes } = await seen(teams([["Up", -2, Number.MAX_SAFE_INTEGER]]));
       expect(changes.get("Up")).toBe("+9,007,199,254,740,993");
     });
+  });
+
+  for (const width of [320, 640, 1280]) {
+    it(`show a small change beside large numbers, ${width} pixels wide`, async () => {
+      const rows = [
+        ["Risen", 4000, 4001],
+        ["Fallen", 4001, 4000],
+        ["First", 0, 1],
+        ["Last", 9000, 9001],
+        ["Whole", 0, 9000],
+        ["Still", 4000, 4000],
+      ] as const;
+      const { ways, changes, svg } = await seen(teams(rows), {}, { width, height: 360 });
+      expect([...ways].map(([name, way]) => [name, Math.sign(way)])).toEqual(
+        rows.map(([name, before, after]) => [name, Math.sign(after - before)]),
+      );
+      for (const [name] of rows.slice(0, 5)) {
+        expect(Math.abs(ways.get(name) ?? 0)).toBeGreaterThan(8);
+      }
+      expect(changes.get("Last")).toBe("+1");
+      // An arrow drawn past the number it ends at is not read as ending there.
+      const described = /<desc[^>]*>([^<]*)<\/desc>/.exec(svg)?.[1] ?? "";
+      const herceg = described.slice(described.indexOf("Segment chart"));
+      const read = [...herceg.matchAll(/(≈?)([\d,.]+) to (≈?)([\d,.]*\d)/g)];
+      expect(read.length).toBeGreaterThan(0);
+      for (const [, near, from, , to] of read) {
+        if (near === "")
+          expect(["0", "1", "4,000", "4,001", "9,000", "9,001"]).toEqual(
+            expect.arrayContaining([from, to]),
+          );
+        else expect(described).toContain("Last 9,000 to 9,001");
+      }
+    });
+  }
+
+  it("says no end is near where each is read as it is", async () => {
+    const { svg } = await seen(
+      teams([
+        ["Up", 10, 25],
+        ["Same", 12, 12],
+        ["A little", 20, 21],
+      ]),
+    );
+    expect(svg).not.toContain("≈");
+    expect(svg).not.toContain("From the original values");
   });
 
   it("are named with what the axis goes from and to, but on a small card", async () => {
