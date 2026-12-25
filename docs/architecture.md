@@ -1736,8 +1736,9 @@ where no index leads with the column.
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
-it, and a time's own only where the time reads, so it never splits the
-blank group.
+it, and a time's or a number's own only where the value reads (not where a
+time shows blank or a double is not finite), so it never splits the group of
+missing values.
 
 The test goes with the value: a later step, a question built on this one,
 a column of one's own, and a bucket keep it. A SQL question's column is

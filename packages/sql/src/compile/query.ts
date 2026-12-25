@@ -228,14 +228,15 @@ const readFrom = (column: Sql, value: Carried): Compiled => ({
 });
 
 /**
- * `value` as a step groups by it. Times that read as blank are one group
- * with the missing ones, and the column behind a time, handed on for a later
- * join (`Compiled.keyValue`), would tell them apart again: it is handed on
- * only where the time reads, as only such a time is ever matched.
+ * `value` as a step groups by it. Times that read as blank and numbers that
+ * are not finite are one group with the missing ones, and the column behind
+ * them, handed on for a later join (`Compiled.keyValue`), would tell them
+ * apart again: it is handed on only where the value reads, as only such a
+ * value is ever matched. Text is there wherever its column is.
  */
 function groupedBy(value: Compiled): Compiled {
   const read = readable(value);
-  if (read.keyValue === undefined || !isTemporal(read.type)) return read;
+  if (read.keyValue === undefined || read.type === "string") return read;
   return { ...read, keyValue: sql`CASE WHEN ${read.sql} IS NOT NULL THEN ${read.keyValue} END` };
 }
 
@@ -1392,7 +1393,8 @@ export class QueryCompiler {
       stage.outputs.forEach(({ expr }, i) => {
         const identity =
           expr.kind === "custom" && merged === undefined ? underlyingColumn(expr) : undefined;
-        const value = identity ? reader.column(identity) : compiled[i];
+        const behind = identity && reader.column(identity);
+        const value = behind ? (stage.grouped ? groupedBy(behind) : behind) : compiled[i];
         if (!value || !joinedLater(i, value)) return;
         const original = value.keyValue ?? storedColumn(value);
         if (original === value.sql) return;
