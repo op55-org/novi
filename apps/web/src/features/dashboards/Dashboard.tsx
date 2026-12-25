@@ -206,6 +206,7 @@ import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
   autoWire,
   clickFilters,
+  stillFits,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
