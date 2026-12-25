@@ -239,6 +239,14 @@ export interface Compiled {
    * in whole-number bins) rather than in doubles.
    */
   binned?: { width: number; origin: number; of: Compiled; exact: boolean } | undefined;
+  /**
+   * For an output of a SQL question whose values are of no one kind known
+   * (`NativeColumns.checkValue` cannot vouch for them): which SQL question of
+   * the statement and which of its outputs. Its values pass from step to step
+   * and into the answer as they are. The first use that needs a kind (a sum, a
+   * comparison, a bin) checks them, and so refuses them in words.
+   */
+  mixed?: { source: number; index: number } | undefined;
   /** For a condition: set when its SQL is never missing (true or false for every row). */
   definite?: boolean | undefined;
   /**
@@ -862,7 +870,12 @@ export interface NativeColumns {
   compatible?: (type: BaseType, before: string, after: string) => boolean;
   /** Undeclared SQL kinds whose values checkValue verifies before transfer. */
   checkedTransfer?: Partial<Record<BaseType, string>>;
-  /** Validate a dynamic output at each read where its declaration cannot guarantee its kind. */
+  /**
+   * Validate a dynamic output at each read where its declaration cannot
+   * guarantee its kind: always, where it has none and where it is a number.
+   * One of no known kind (`Compiled.mixed`) is validated only where something
+   * is computed from it, and then any value refuses it.
+   */
   checkValue?: (
     value: Sql,
     type: BaseType,

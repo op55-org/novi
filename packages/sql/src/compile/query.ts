@@ -94,6 +94,11 @@ const INPUT_TABLE = /^i[1-9][0-9]{0,3}$/;
 export interface StatementOptions {
   /** Checks of the final outputs used as stored keys in a combined question. */
   transferChecks?: readonly (string | undefined)[] | undefined;
+  /**
+   * Set where the answer is loaded into columns of one kind each, as an input
+   * of a combined question is: an output of no one kind is then refused.
+   */
+  transferred?: true | undefined;
   /** The row policy of a table, with user attributes already replaced by constants. */
   rowPolicy?: ((table: TableRef) => Expr | undefined) | undefined;
   /** Saved questions the query reads, by id. */
@@ -181,6 +186,7 @@ type Carried = Pick<
   | "bucket"
   | "nonFinite"
   | "present"
+  | "mixed"
 >;
 
 /**
@@ -200,6 +206,7 @@ const carried = (value: Carried): Carried => ({
   bucket: value.bucket === undefined ? undefined : { unit: value.bucket.unit },
   nonFinite: value.nonFinite,
   present: value.present,
+  mixed: value.mixed,
 });
 
 /** A value a select passed on (`passedOn`), read from `column` of that select. */
@@ -635,6 +642,7 @@ export class QueryCompiler {
       nested: true,
     });
     const nativeIndex = this.native.length;
+    const { checkValue } = this.statement.dialect.nativeColumns;
     this.native.push({ id, cte, text, columns, used, prefix: this.statement.prefix });
     // What the driver said of each column travels with it, so the dialect
     // treats it as it treats a table's column of that type.
@@ -650,9 +658,14 @@ export class QueryCompiler {
         databaseType: column.databaseType,
         widthUnknown: exactNumber(column.baseType) && column.databaseType === undefined,
         stored: true,
+        // A time is one kind, and may not read; values of no known kind have no test of reading.
         present: isTemporal(column.baseType)
           ? this.presentIn(raw("NULL"), { ...column, databaseType: column.databaseType ?? null })
           : undefined,
+        mixed:
+          checkValue && column.baseType === "unknown" && !column.databaseType
+            ? { source: nativeIndex, index }
+            : undefined,
       })),
     };
   }
@@ -992,7 +1005,7 @@ export class QueryCompiler {
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
       let reference = sql`${raw(item.alias)}.${raw(found.alias)}`;
-      if (item.nativeIndex !== undefined && dialect.nativeColumns.checkValue)
+      if (item.nativeIndex !== undefined && !found.mixed && dialect.nativeColumns.checkValue)
         reference = dialect.nativeColumns.checkValue(
           reference,
           found.type,
@@ -1200,7 +1213,10 @@ export class QueryCompiler {
       },
       { perGroup, inGroups: stage.breakouts.length > 0 },
     );
-    const values = stage.outputs.map((output) => rows.compile(output.expr));
+    const values = stage.outputs.map((output) => {
+      const value = rows.compile(output.expr);
+      return final && this.options.transferred ? rows.ofOneKind(value) : value;
+    });
     const merged = layered
       ? undefined
       : this.groupedAsStored(stage, values, from, remaining, compiler);

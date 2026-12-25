@@ -1039,6 +1039,8 @@ it.each([true, false])(
                   field: "onlycount",
                   outputs: ["records"],
                   calculated: true,
+                  calculation: "Count of onlycount",
+                  used: true,
                 },
               ]
             : [],
@@ -1091,7 +1093,9 @@ it.each([true, false])(
       expect(screen.getByText("SQL 8")).toBeTruthy();
       expect(document.body.textContent).toContain("L0000001 can show qty as qty.");
       expect(document.body.textContent).toContain("L0000001 can show qty as routes__qty");
-      expect(document.body.textContent).toContain("L0000001 uses onlycount to calculate records");
+      expect(document.body.textContent).toContain(
+        "L0000001 uses onlycount to calculate records · Count of onlycount.",
+      );
     } else {
       expect(document.body.textContent).not.toMatch(/routes__qty|records|L000000|SQL 1/);
       expect(notice.textContent).not.toContain("Some affected uses are hidden");
@@ -1100,6 +1104,74 @@ it.each([true, false])(
     }
   },
 );
+
+it("lists every output a link calculates, told apart by its link and by what it calculates", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const units = { field: "units", outputs: ["units"], calculated: true };
+  const sum = { ...units, calculation: "Sum of units" };
+  const count = { ...units, calculation: "Count of units", used: true };
+  api.table.impact = {
+    ...impact,
+    links: {
+      count: 3,
+      references: ["L0000003", "L0000004", "L0000005"],
+      broken: none,
+      filters: none,
+      uncertain: none,
+      exposures: [
+        { reference: "L0000003", ...sum },
+        { reference: "L0000004", ...count },
+        { reference: "L0000005", ...sum },
+        { reference: "L0000005", ...count },
+        { reference: "L0000005", field: "units", outputs: ["units", "routes__units"] },
+      ],
+      columns: { shown: ["units"], private: [], gone: [] },
+    },
+  };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  await screen.findByText(/Links can show values from units/);
+  await user.click(await button("Show all"));
+  const list = screen.getByRole("list", { name: "Linked outputs" });
+  expect(
+    within(list)
+      .getAllByRole("listitem")
+      .map((item) => item.textContent),
+  ).toEqual([
+    "L0000003 can show units as units · Sum of units.",
+    "L0000004 uses units to calculate units · Count of units.",
+    "L0000005 can show units as units · Sum of units.",
+    "L0000005 uses units to calculate units · Count of units.",
+    "L0000005 can show units as units.",
+    "L0000005 can show units as routes__units.",
+  ]);
+});
+
+it("offers the details of a link that only shows a column under its own name", async () => {
+  const api = new Files(),
+    user = userEvent.setup();
+  const none = { count: 0, references: [] };
+  const one = { count: 1, references: ["L0000001"] };
+  api.table.impact = {
+    ...impact,
+    links: {
+      ...one,
+      broken: none,
+      filters: none,
+      uncertain: none,
+      exposures: [{ reference: "L0000001", field: "units", outputs: ["units"] }],
+      columns: { shown: ["units"], private: [], gone: [] },
+    },
+  };
+  openApp("/upload?table=" + api.table.id, api);
+  await user.click(await button("Replace rows"));
+  await choose();
+  await user.click(await button("Show all"));
+  expect(screen.getByText("L0000001 can show units as units.")).toBeTruthy();
+});
 
 it("accepts one pending change and its retry, then refuses a second confirmation", async () => {
   const api = new Files();

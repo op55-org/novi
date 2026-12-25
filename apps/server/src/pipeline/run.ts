@@ -16,6 +16,7 @@ import {
   type RunOptions,
   type RunRead,
   type RunRoom,
+  type StrayValue,
   stoppedError,
   transportBytes,
 } from "@novi/connectors";
@@ -87,11 +88,17 @@ import {
   viewEngine,
 } from "@novi/sql";
 import { and, eq } from "drizzle-orm";
+import { z } from "zod";
 import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
-import { type Reservations, type StoredColumns, withReservations } from "../db/result-columns.ts";
+import {
+  currentLayout,
+  type Reservations,
+  type StoredColumns,
+  withReservations,
+} from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { languageNames, queryLanguage, readingRevision } from "../engines.ts";
@@ -143,6 +150,7 @@ import {
   builderConflict,
   columnsAfterEdit,
   nativeNames,
+  sqlSignature,
 } from "./native-names.ts";
 import { type Bound, bindValues, filterOf, namingTag, staleWire } from "./parameters.ts";
 import type { HookPoint } from "./pipeline.ts";
@@ -235,8 +243,13 @@ export type RunSource = { type: "question"; questionId: string } | { type: "quer
 
 /** One run, as an operation describes it. */
 export interface RunSpec {
-  /** A publication observes fresh SQL. Use the saved keys solely to prevent assigning one to another output. */
-  reviewKeys?: { id: string; columns: StoredColumns };
+  /**
+   * For SQL that is read for a saved question without being a run of it (a
+   * draft of it, a publication's review): the question whose history names
+   * the outputs, with its columns, and its chart where the SQL is the
+   * question's own. Nothing is written to it.
+   */
+  namedAs?: { id: string; columns: StoredColumns; settings?: Json | undefined } | undefined;
   /** Only a public card sets this. SQL is sent intact, then projected before sharing the result. */
   confirmed?: readonly string[];
   kind: RunKind;
@@ -255,6 +268,13 @@ export interface RunSpec {
   values?: ParameterValues | undefined;
   /** At most this many rows, within the limits. */
   rowLimit?: number | undefined;
+  /**
+   * Only the columns are wanted. One row tells them where the engine
+   * declares their kinds. Where it reads a kind from the values
+   * (`NativeColumns.checkValue`) the run is an ordinary one, so it learns
+   * as much of a column as a run of the question does.
+   */
+  describes?: true | undefined;
   /** The run's id, when the caller has already announced it (a `started` event). */
   runId?: string | undefined;
   /** A shorter time limit than the server's, in milliseconds. */
@@ -333,7 +353,14 @@ export interface RunDatasource {
 /** A statement ready for the driver, and how to read its rows. */
 export interface CompiledStatement {
   /** `kind` is the language's id: `sql` for the engine's SQL. */
-  request: { kind: string; text: string; params: SqlParam[]; kinds: ParamKind[] };
+  request: {
+    kind: string;
+    text: string;
+    params: SqlParam[];
+    kinds: ParamKind[];
+    /** Set for a question written by hand run on its own (`RunRequest`). */
+    byHand?: true;
+  };
   /**
    * For a question written by hand run on its own: where each piece of its
    * text landed in `request.text`, to find in the text a place the engine
@@ -1307,6 +1334,7 @@ async function prepare(context: RunContext): Promise<void> {
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
   if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
+  if (spec.describes && !context.dialect?.nativeColumns.checkValue) maxRows = 1;
   // A window holds what it asks for, within the server's limit; totals are one row.
   if (window !== undefined)
     maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
@@ -1369,6 +1397,7 @@ async function compileStatement(context: RunContext): Promise<void> {
         text: rendered.text,
         params: rendered.params,
         kinds: rendered.kinds,
+        byHand: true,
       },
       ...(rendered.marks ? { marks: rendered.marks } : {}),
       columns: null,
@@ -2587,6 +2616,37 @@ function columnRefusal(
   );
 }
 
+/** Something is computed from an output whose values are of no one kind known. Running the SQL again as it is may not help. */
+function mixedRefusal(
+  row: Pick<QuestionRow, "name" | "id"> | undefined,
+  column: Pick<QueryColumn, "displayName">,
+): NoviError {
+  const name = row && `“${row.name}”`;
+  return new NoviError(
+    "invalid-query",
+    `${name ? `In ${name}, ` : ""}“${column.displayName}” holds values of more than one kind, or held none when its SQL last ran, so nothing can be computed from it. Convert it to one kind in the SQL and run ${name ?? "it"} again.`,
+    row ? { details: { questionId: row.id } } : undefined,
+  );
+}
+
+const strayValueSchema = z.object({
+  column: z.number().int().nonnegative(),
+  label: z.string(),
+  declared: baseTypeSchema,
+  found: baseTypeSchema,
+}) satisfies z.ZodType<StrayValue>;
+
+/** An answer of a person's own SQL refused for a value that is not of its column's type, which the SQL can convert. */
+function strayRefusal(context: RunContext, stray: StrayValue): NoviError {
+  const { column, label, declared, found } = stray;
+  const { question } = context;
+  return new NoviError(
+    "invalid-query",
+    `${question ? `In “${question.name}”, ` : ""}“${nativeName(label, column)}” holds ${kindWords[found]} where its type is ${kindWords[declared]}. In the SQL, convert it to text to show the values as they are stored, or to a number, then run it again.`,
+    question ? { details: { questionId: question.id } } : undefined,
+  );
+}
+
 /** No answer can be shared, combined or sent until its cursor has closed and this check has passed. */
 interface CheckedHandle extends RunHandle {
   verify?: () => Promise<void>;
@@ -2677,8 +2737,10 @@ async function runStatement(
   }
 }
 
-/** An expression with no declared type can reveal a change only as the engine reads a value. */
+/** A value of another kind than its column's is found only as the engine reads it. */
 function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
+  const stray = strayValueSchema.safeParse(error.details?.strayValue);
+  if (stray.success) return strayRefusal(context, stray.data);
   const source = error.details?.nativeSource;
   const index = error.details?.nativeColumn;
   if (typeof source !== "number" || typeof index !== "number") return error;
@@ -2686,6 +2748,10 @@ function dynamicColumnError(context: RunContext, error: NoviError): NoviError {
   const column = read?.columns[index];
   const now = baseTypeSchema.safeParse(error.details?.nativeType);
   if (!read || !column || !now.success) return error;
+  if (column.baseType === "unknown") {
+    const row = context.graph?.questions.get(read.id)?.row ?? context.question ?? undefined;
+    return mixedRefusal(row, column);
+  }
   if (read.id === VIEW_SOURCE) return expired();
   return columnRefusal(context.graph?.questions.get(read.id)?.row, { column, now: now.data });
 }
@@ -2915,24 +2981,45 @@ function nativeName(name: string, index: number): string {
   return blankColumn(name) ? `column_${index + 1}` : name;
 }
 
+/**
+ * An output as this run read it, or with the kind already known of the
+ * same output of the same SQL where this run saw less: no value to read a
+ * kind from says nothing, and whole numbers in an answer cut short do not
+ * rule out the fraction seen before.
+ */
+function withKnownKind(
+  column: CollectedColumn,
+  known: QueryColumn | undefined,
+  truncated: boolean,
+): CollectedColumn {
+  if (column.inferredFrom === undefined || !known || known.databaseType) return column;
+  const { baseType } = known;
+  if (column.inferredFrom === 0) {
+    const encoding = baseType === "integer" || baseType === "float" ? "f64" : column.encoding;
+    return { ...column, baseType, encoding };
+  }
+  const cut = truncated && column.encoding === "f64" && column.baseType === "integer";
+  return cut && baseType === "float" ? { ...column, baseType } : column;
+}
+
 /** Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
+  const { namedAs } = context.spec;
+  const before = context.question?.resultColumns ?? namedAs?.columns ?? [];
+  const known = new Map(currentLayout(before).map((column) => [column.name, column]));
   const { keys, state } = nativeNames(
     collected.columns.map((c) => c.name),
-    context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [],
+    before,
     context.dialect,
-    context.question?.id ?? context.spec.reviewKeys?.id ?? "",
-    () =>
-      context.env.services.secrets.digest(
-        "sql-output",
-        digestOf(need(context.bound, "load").query),
-      ),
-    context.question?.visualization.settings,
+    context.question?.id ?? namedAs?.id ?? "",
+    () => sqlSignature(context.env.services.secrets, need(context.bound, "load").query),
+    context.question?.visualization.settings ?? namedAs?.settings,
   );
   context.reservations = state;
-  return collected.columns.map((column, index) => {
+  return collected.columns.map((read, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
+    const column = withKnownKind(read, known.get(name), collected.truncated);
     const base = nativeName(column.name, index);
     const description: QueryColumn = {
       name,

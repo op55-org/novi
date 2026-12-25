@@ -47,8 +47,8 @@ const preview = {
           default: "North",
           values: { source: "targets" },
         },
-        cards: [`${name} · Region`],
-        fields: ["orders.region"],
+        cards: [{ text: `${name} · Region` }],
+        fields: [{ text: "orders.region" }],
       },
       {
         parameter: {
@@ -114,6 +114,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
   let sequence = Math.max(0, ...links.map((l) => Number.parseInt(l.reference.slice(1), 36)));
   const state = {
     controls: manage.preview.response.parse(preview).contents.controls,
+    cards: [] as PublicPreview["contents"]["cards"],
+    omitted: [] as PublicPreview["omitted"],
     actor: me().user.id,
     revision: 1,
     seal: preview.seal,
@@ -161,6 +163,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       state.seal,
       inputs,
       state.controls,
+      state.cards,
+      state.omitted,
       link?.id,
       link?.revision,
       values ?? {},
@@ -175,7 +179,8 @@ async function share(allowed = true, existing?: PublicLink | PublicLink[], admin
       return ok(
         manage.preview.response.parse({
           ...preview,
-          contents: { ...preview.contents, controls: state.controls },
+          contents: { ...preview.contents, controls: state.controls, cards: state.cards },
+          omitted: state.omitted,
           reviewValues: values,
           revision: state.revision,
           seal: bound,
@@ -375,7 +380,7 @@ describe("public links in Share", () => {
       for (const { value: operator, label } of operatorsOf(type)) {
         const id = `${type}-${operator}`;
         const parameter = { id, slug: id, name: id, type, operator };
-        controls.push({ parameter, cards: [name], fields: [] });
+        controls.push({ parameter, cards: [{ text: name }], fields: [] });
         expected.push(label);
       }
     }
@@ -392,8 +397,8 @@ describe("public links in Share", () => {
           default: ["Leeds", "Truro"],
           values: { source: "targets" },
         },
-        cards: [name],
-        fields: ["orders.city"],
+        cards: [{ text: name }],
+        fields: [{ text: "orders.city" }],
       });
     }
     state.controls = controls;
@@ -418,6 +423,48 @@ describe("public links in Share", () => {
           .map((item) => item.textContent),
       ).toEqual(["Leeds", "Truro"]);
   });
+  it("marks a card's place beside its words, in the filter, at its query and where it is left out", async () => {
+    const { state } = await share();
+    const parameter = { id: "area", slug: "area", name: "Area", type: "text" as const };
+    const review = async (cards: PublicPreview["omitted"]) => {
+      state.controls = [{ parameter, cards, fields: cards }];
+      fireEvent.click(await screen.findByRole("button", { name: "Make a link" }));
+      const summary = await screen.findByText("What this link shows");
+      const contents = summary.closest("details");
+      if (!contents) throw Error("Missing contents");
+      const filters = within(contents).getByText(/^Filters/);
+      const marks = (part: Element) =>
+        Array.from(part.querySelectorAll(".ui-badge"), (mark) => mark.textContent);
+      const heads = Array.from(contents.querySelectorAll("strong"));
+      const result = {
+        filters: { words: filters.textContent, marks: marks(filters) },
+        queries: heads.map((head) => ({ words: head.textContent, marks: marks(head) })),
+        omitted: screen.queryAllByText("Stock", { selector: ".sharing__change li" }).map(marks),
+      };
+      click("Cancel");
+      await waitFor(() => expect(screen.queryByText("What this link shows")).toBeNull());
+      return result;
+    };
+    state.cards = [
+      { text: "Stock", place: 1, questionId: target.id },
+      { text: "Stock (card 1)", questionId: target.id },
+    ];
+    state.omitted = [{ text: "Stock", place: 2 }];
+    const first = await review([{ text: "Stock · origin", place: 1 }]);
+    const third = await review([{ text: "Stock (card 1) · origin" }]);
+    expect(first).toEqual({
+      filters: { words: "Filters Stock · origin Card 1", marks: ["Card 1"] },
+      queries: [
+        { words: "Stock Card 1", marks: ["Card 1"] },
+        { words: "Stock (card 1)", marks: [] },
+      ],
+      omitted: [["Card 2"]],
+    });
+    expect(third.filters).toEqual({ words: "Filters Stock (card 1) · origin", marks: [] });
+    // A title that spells the mark is still a title.
+    const spelled = await review([{ text: "Stock · origin Card 1" }]);
+    expect(spelled.filters).toEqual({ words: first.filters.words, marks: [] });
+  });
   it("advertises only the settings the comparison offers in the filter bar", async () => {
     const { state } = await share();
     state.controls = [
@@ -431,7 +478,7 @@ describe("public links in Share", () => {
           multiple: true,
           values: { source: "list", options: [{ value: 3 }] },
         },
-        cards: ["Orders · Quantity"],
+        cards: [{ text: "Orders · Quantity" }],
         fields: [],
       },
     ];

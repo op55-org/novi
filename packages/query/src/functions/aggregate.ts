@@ -12,6 +12,7 @@ export const AGGREGATE_FUNCTIONS: FunctionDef[] = [
   aggregate({
     name: "count",
     valueArguments: "none",
+    presence: true,
     displayName: "Count",
     description: "The number of rows; given a value, the number of rows where it is present.",
     params: [param("value", "any", { optional: true })],

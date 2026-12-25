@@ -1,5 +1,15 @@
-import { call, col, custom, lit, metadataFrom, type QueryColumn } from "@novi/core";
-import { expect, it } from "vitest";
+import {
+  type ColumnExpr,
+  call,
+  col,
+  custom,
+  lit,
+  metadataFrom,
+  type QueryColumn,
+  type Stage,
+  type StructuredQuery,
+} from "@novi/core";
+import { describe, expect, it } from "vitest";
 import {
   BUILTIN_FUNCTIONS,
   choiceFields,
@@ -13,7 +23,7 @@ import {
   rowFields,
   withFilterTargets,
 } from "../src/index.ts";
-import { DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
+import { column, DATASOURCE, metadata, ordersQuery, QUESTION } from "./fixtures.ts";
 
 const field = (table: string, column: string, role: "value" | "used" = "value") => ({
   role,
@@ -74,6 +84,171 @@ it("tells a SQL output by its heading and its place, never by a name Novi made",
   expect(direct).toBe(false);
 });
 
+describe("two columns that would print one destination", () => {
+  const city = (name: string, displayName = "City") => column(name, "string", { displayName });
+  const people = {
+    schema: "public",
+    name: "people",
+    displayName: "People",
+    columns: [
+      column("id", "integer", { primaryKey: true }),
+      column("name", "string"),
+      city("home_city"),
+      city("work_city"),
+    ],
+  };
+  const trips = {
+    schema: "public",
+    name: "trips",
+    displayName: "Trips",
+    columns: [
+      column("id", "integer", { primaryKey: true }),
+      column("name", "string"),
+      column("user_id", "integer", {
+        foreignKey: { schema: "public", table: "people", column: "id" },
+      }),
+      city("origin"),
+      city("destination"),
+    ],
+  };
+  const key = (letter: string) => `__novi_${letter.repeat(32)}_${"c".repeat(32)}_amount`;
+  const output = (name: string, displayName: string): QueryColumn => ({
+    name,
+    displayName,
+    kind: "raw",
+    role: "dimension",
+    baseType: "string",
+  });
+  /** The destination of each column, for a filter on the first step of `trips` or of a question. */
+  const labels = (
+    stage: Stage,
+    columns: ColumnExpr[],
+    { tables = [people, trips], question = [] as QueryColumn[], from = "trips" } = {},
+  ) => {
+    const info = metadataFrom(tables, { [QUESTION]: { name: "buyer", columns: question } });
+    const query: StructuredQuery = {
+      ...ordersQuery(stage),
+      source:
+        from === "question"
+          ? { type: "question", questionId: QUESTION }
+          : { type: "table", schema: "public", table: from },
+    };
+    return columns.map((ref) => {
+      const target = { type: "column" as const, stage: 0, column: ref };
+      const resolved = resolve(withFilterTargets(query, [target]), info);
+      expect(resolved.diagnostics).toEqual([]);
+      return filterDestination(target, resolved).label;
+    });
+  };
+  const joined = (source: NonNullable<Stage["joins"]>[number]["source"], on: string): Stage => ({
+    joins: [
+      {
+        alias: "buyer",
+        source,
+        strategy: "left",
+        on: call("=", [col(on), col(on === "user_id" ? "id" : on, { join: "buyer" })]),
+      },
+    ],
+  });
+  const buyers = joined({ type: "table", schema: "public", table: "people" }, "user_id");
+
+  it("are told by the name the database wrote, in the table, a join and a lookup alike", () => {
+    expect(
+      labels(buyers, [
+        col("origin"),
+        col("destination"),
+        col("home_city", { join: "buyer" }),
+        col("work_city", { join: "buyer" }),
+        col("home_city", { via: ["user_id"] }),
+        col("work_city", { via: ["user_id"] }),
+      ]),
+    ).toEqual([
+      "City (origin)",
+      "City (destination)",
+      "buyer → City (home_city)",
+      "buyer → City (work_city)",
+      "via user_id → City (home_city)",
+      "via user_id → City (work_city)",
+    ]);
+  });
+
+  it("are told apart in a join or a lookup whose headings the table itself does not have", () => {
+    const bookings = {
+      ...trips,
+      name: "bookings",
+      columns: trips.columns.filter((each) => each.displayName !== "City"),
+    };
+    expect(
+      labels(
+        buyers,
+        [
+          col("home_city", { join: "buyer" }),
+          col("work_city", { join: "buyer" }),
+          col("home_city", { via: ["user_id"] }),
+          col("work_city", { via: ["user_id"] }),
+        ],
+        { tables: [people, bookings], from: "bookings" },
+      ),
+    ).toEqual([
+      "buyer → City (home_city)",
+      "buyer → City (work_city)",
+      "via user_id → City (home_city)",
+      "via user_id → City (work_city)",
+    ]);
+    // Headings the table repeats say nothing of the one the join has.
+    const oneCity = {
+      ...people,
+      columns: people.columns.filter((each) => each.name !== "work_city"),
+    };
+    expect(
+      labels(buyers, [col("home_city", { join: "buyer" })], { tables: [oneCity, trips] }),
+    ).toEqual(["buyer → City"]);
+  });
+
+  it("stay short where the join or the lookup already tells them apart", () => {
+    expect(
+      labels(buyers, [
+        col("name"),
+        col("name", { join: "buyer" }),
+        col("name", { via: ["user_id"] }),
+      ]),
+    ).toEqual(["Name", "buyer → Name", "via user_id → Name"]);
+  });
+
+  it("are told by place in a joined SQL question, whose names Novi made", () => {
+    const question = [
+      output("name", "Name"),
+      output(key("a"), "Amount"),
+      output(key("b"), "Amount"),
+    ];
+    const found = labels(
+      joined({ type: "question", questionId: QUESTION }, "name"),
+      [col(key("a"), { join: "buyer" }), col(key("b"), { join: "buyer" })],
+      { question },
+    );
+    expect(found).toEqual(["buyer → buyer → Amount, 2nd", "buyer → buyer → Amount, 3rd"]);
+  });
+
+  it("are told apart where the roads to them read alike, or a heading reads like a made label", () => {
+    // A saved question and a joined table both called "buyer", each with a column of one name.
+    const roads = labels(
+      joined({ type: "table", schema: "public", table: "people" }, "name"),
+      [col("home_city"), col("home_city", { join: "buyer" })],
+      { from: "question", question: [output("name", "Name"), output("home_city", "City")] },
+    );
+    expect(new Set(roads).size).toBe(2);
+    for (const label of roads) expect(label).toMatch(/^buyer → City \(home_city\), \d/);
+    const lookalike = {
+      ...trips,
+      columns: [...trips.columns, city("spelled", "City (origin)")],
+    };
+    const headings = labels({}, [col("origin"), col("destination"), col("spelled")], {
+      tables: [people, lookalike],
+    });
+    expect(new Set(headings).size).toBe(3);
+  });
+});
+
 it("traces renamed outputs through joins, multiple inputs, custom columns and stages", () => {
   const query = ordersQuery(
     {
@@ -100,12 +275,13 @@ it("traces renamed outputs through joins, multiple inputs, custom columns and st
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
   expect(outputFields(resolved)).toEqual([
-    { name: "client", fields: [field("people", "name")] },
+    { name: "client", fields: [field("people", "name")], calculation: "lowercase People → Name" },
     {
       name: "revenue",
       fields: [field("orders", "total"), field("orders", "quantity")],
+      calculation: "Sum of Cost",
     },
-    { name: "orders", fields: [] },
+    { name: "orders", fields: [], calculation: "Count" },
   ]);
 });
 
@@ -132,6 +308,51 @@ it("traces a question's output and a filter choice back to the fields the saved 
     { name: "category", fields: [field("products", "category")] },
   ]);
   expect(choiceFields(resolved, target, lookup)).toEqual([field("orders", "total")]);
+});
+
+it("says what an output calculates through steps and saved questions, and nothing of a renamed field", () => {
+  const source = resolve(
+    ordersQuery({
+      custom: [
+        { name: "place", expr: col("status") },
+        { name: "shouted", expr: call("upper", [col("status")]) },
+      ],
+      fields: [col("total"), custom("place"), custom("shouted")],
+    }),
+    metadata,
+  );
+  const columns = source.stages.at(-1)?.outputs.map((output) => output.column) ?? [];
+  const info = metadataFrom([], { [QUESTION]: { name: "Orders", columns } });
+  const from = { type: "question" as const, questionId: QUESTION };
+  const words = (...stages: Stage[]) => {
+    const resolved = resolve({ ...ordersQuery(...stages), source: from }, info);
+    expect(resolved.diagnostics).toEqual([]);
+    return outputFields(resolved, (id) => (id === QUESTION ? source : undefined)).map((output) => [
+      output.name,
+      output.calculation,
+    ]);
+  };
+  expect(words({})).toEqual([
+    ["total", undefined],
+    ["place", undefined],
+    ["shouted", "uppercase Status"],
+  ]);
+  expect(
+    words(
+      {
+        breakouts: [{ name: "status", expr: col("place") }],
+        aggregations: [
+          { name: "total", expr: call("sum", [col("total")]) },
+          { name: "orders", expr: call("count", [col("total")]) },
+        ],
+      },
+      { fields: [col("orders"), col("total"), col("status")] },
+    ),
+  ).toEqual([
+    ["orders", "Count of Total"],
+    ["total", "Sum of Total"],
+    ["status", undefined],
+  ]);
 });
 
 it("separates returned branches and fallbacks from conditions and computed arguments", () => {

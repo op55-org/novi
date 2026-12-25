@@ -982,6 +982,54 @@ describe("the queries of a pivot", () => {
     pivot.sort = [];
     expect(isViewRefusal(read({ ...ENGINE, textBytes: null }))).toBe(false);
   });
+  it("writes each yes or no as 1 and 0 once, however many headings read it", () => {
+    const flags = ["__flag0", "late"];
+    const columns = [
+      nativeColumn("down", "integer"),
+      nativeColumn("across", "integer"),
+      nativeColumn("price", "integer"),
+      ...flags.map((name) => nativeColumn(name, "boolean")),
+    ];
+    const pivot: ReturnType<typeof make> = {
+      ...make(),
+      aggregates: [
+        { name: "price", of: { kind: "column", function: "only", column: "price" } },
+        ...flags.map((column) => ({
+          name: column,
+          of: { kind: "column" as const, function: "only" as const, column },
+        })),
+        // Read twice, and still written once.
+        { name: "again", of: { kind: "column", function: "only", column: "late" } },
+      ],
+      totals: { row: false, columns: false },
+      maxKeys: 3,
+      sort: [{ by: { kind: "cell", name: "late", across: 99 }, direction: "asc" }],
+    };
+    const built = windowQuery({
+      datasourceId: DATASOURCE,
+      columns,
+      view: view({ pivot }),
+      order: { keys: [], unique: true },
+      window: { part: "pivot", keys: [1, 2, 3], limit: 2, after: null, skip: 0 },
+      place: null,
+      engine: ENGINE,
+    });
+    if (!built || isViewRefusal(built)) throw new Error(JSON.stringify(built));
+    const [first, second] = built.query.stages;
+    expect(first?.custom?.map(({ name }) => name)).toEqual(["__flag0_", "__flag1"]);
+    // What the cells read besides goes on as it is.
+    expect(first?.fields?.slice(0, 3)).toEqual([col("down"), col("across"), col("price")]);
+    // Three headings and a sort by a fourth: ten cells of flags, each its column by name.
+    const cells = JSON.stringify(second?.custom);
+    expect(cells.split('"name":"__flag').length - 1).toBe(3 * 3 + 1);
+    expect(JSON.stringify(built.query.stages).split(JSON.stringify(lit(false))).length - 1).toBe(2);
+    const { diagnostics } = resolve(
+      built.query,
+      metadataFrom([], { [VIEW_SOURCE]: { name: "Question", columns } }),
+      windowResolveOptions(),
+    );
+    expect(diagnostics).toEqual([]);
+  });
   it("keeps the question's limit refusal, orders its groups even without a row order and refuses an unknown axis", () => {
     const pivot = make();
     const columns = [nativeColumn("payload", "unknown")];

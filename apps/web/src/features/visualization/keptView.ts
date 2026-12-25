@@ -39,6 +39,13 @@ export interface ViewDrawer {
 }
 
 /**
+ * Why a pivot stays the rows its answer holds: a statement of it is larger
+ * than the engine takes, in the server's words, or two readings in a row
+ * lost records under its headings.
+ */
+export type Bounded = { why: "too-large"; message: string } | { why: "headings" };
+
+/**
  * A table's view as the page keeps it (`TableReads.view`). The grids that
  * read the table on draw it: the last one to start is on top (the card
  * opened large over the card), and says how the table looks; when one
@@ -58,11 +65,19 @@ export interface KeptView {
    */
   drew(key: string, runId: string): void;
   /**
-   * Whether the reading that retried a loss lost records in its turn, none
-   * between the two having drawn: a value the database groups by is then
-   * not one it finds again, and the pivot stays the rows it holds.
+   * A window of these axes needs a statement larger than the engine takes,
+   * which `message` says. Every answer's is as large, so none is read on
+   * again, except where a person's own sort was in it (`sorted`): the next
+   * answer is read without.
    */
-  bounded(key: string, runId: string): boolean;
+  tooLarge(key: string, runId: string, message: string, sorted: boolean): void;
+  /**
+   * Why the pivot stays the rows this answer holds, or null while it reads
+   * on: it is too large, or the reading that retried a loss lost records in
+   * its turn, none between the two having drawn. Data that changed twice
+   * and a key the database does not find again look the same from here.
+   */
+  bounded(key: string, runId: string): Bounded | null;
   /** The view as the grid on top draws it now, or as the last one left it; null before either. */
   current(): LeftView | null;
   /**
@@ -105,6 +120,7 @@ export function keptView(): KeptView {
   let left: LeftView | null = null;
   let count = 0;
   let loss: { key: string; runId: string; repeated: boolean } | undefined;
+  let refused: { key: string; runId: string | null; message: string } | undefined;
   const drawers: ViewDrawer[] = [];
   const listeners = new Set<() => void>();
   const changed = () => {
@@ -112,6 +128,12 @@ export function keptView(): KeptView {
     for (const listener of [...listeners]) listener();
   };
   const current = (): LeftView | null => drawers.at(-1)?.look() ?? left;
+  const bounded = (key: string, runId: string): Bounded | null => {
+    if (refused?.key === key && (refused.runId ?? runId) === runId)
+      return { why: "too-large", message: refused.message };
+    const lost = loss?.key === key && loss.runId === runId && loss.repeated;
+    return lost ? { why: "headings" } : null;
+  };
   return {
     current,
     lost(key, runId) {
@@ -123,9 +145,12 @@ export function keptView(): KeptView {
     drew(key, runId) {
       if (loss?.key === key && loss.runId !== runId) loss = undefined;
     },
-    bounded(key, runId) {
-      return loss?.key === key && loss.runId === runId && loss.repeated;
+    tooLarge(key, runId, message, sorted) {
+      if (bounded(key, runId)?.why === "too-large") return;
+      refused = { key, runId: sorted ? runId : null, message };
+      changed();
     },
+    bounded,
     downloadSort() {
       const top = drawers.at(-1);
       if (top === undefined) return undefined;

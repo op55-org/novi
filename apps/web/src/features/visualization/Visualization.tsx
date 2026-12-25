@@ -308,21 +308,19 @@ export const Visualization = memo(function Visualization({
       : null;
   const cutResult = cutDrawing && state.kind === "draw" ? state.result : null;
   const drawn = outcome?.status === "drawn" ? outcome.drawn.drawing : null;
-  let readsOn = cutDrawing?.allowed;
-  if (
-    readsOn === true &&
-    reads &&
-    drawn?.kind === "pivot" &&
-    cutResult &&
-    kept.bounded(JSON.stringify([reads.key, pivotViewShape(drawn)]), cutResult.runId)
-  ) {
-    const name =
-      cutResult.columns.find((column) => column.name === drawn.pivot)?.displayName ?? drawn.pivot;
-    readsOn = {
-      code: "pivot-heading",
-      message: t("A value of “{name}” cannot be read exactly.", { name }),
-    };
-  }
+  const bounded =
+    cutDrawing?.allowed === true && reads && drawn?.kind === "pivot" && cutResult
+      ? kept.bounded(JSON.stringify([reads.key, pivotViewShape(drawn)]), cutResult.runId)
+      : null;
+  const readsOn = bounded
+    ? {
+        code: bounded.why,
+        message:
+          bounded.why === "too-large"
+            ? bounded.message
+            : t("The other rows could not be read this time."),
+      }
+    : cutDrawing?.allowed;
   // As the view was last kept or chosen, over the page's order, of columns the answer has.
   const sortedFirst = useMemo(() => {
     const view = cutDrawing === null ? null : kept.current();

@@ -217,19 +217,17 @@ function readsAsIs(call: ResolvedCall): boolean {
   }
 }
 
+/** The functions that tell a missing value from one that is there, beside those that ask only that. */
+const TELLS_MISSING = new Set(["coalesce", "count-distinct", "approx-distinct"]);
+
 /**
- * The functions that tell a missing value from one that is there, so a
- * value that reads as blank is given to them as missing (`readable`). A
+ * Whether a call tells a missing value from one that is there
+ * (`FunctionDef.presence`, and those above that read the value too), so a
+ * value that reads as blank is given to it as missing (`readable`). A
  * comparison makes the test itself, beside its bounds.
  */
-const TELLS_MISSING = new Set([
-  "is-null",
-  "not-null",
-  "coalesce",
-  "count",
-  "count-distinct",
-  "approx-distinct",
-]);
+const tellsMissing = (call: ResolvedCall): boolean =>
+  call.fn.presence === true || TELLS_MISSING.has(call.fn.name);
 
 /** How a function's arguments are used, by position. */
 function argumentUse(call: ResolvedCall, index: number): Use {
@@ -296,10 +294,15 @@ export class ExprCompiler {
 
   compile(expr: ResolvedExpr, use: Use = "value"): Compiled {
     switch (expr.kind) {
-      case "column":
-        return this.reader.column(expr.column);
-      case "custom":
-        return this.reader.custom?.(expr.index) ?? this.compile(expr.definition, use);
+      case "column": {
+        const value = this.reader.column(expr.column);
+        return use === "condition" ? this.ofOneKind(value) : value;
+      }
+      case "custom": {
+        const value = this.reader.custom?.(expr.index);
+        if (value === undefined) return this.compile(expr.definition, use);
+        return use === "condition" ? this.ofOneKind(value) : value;
+      }
       case "output":
         return this.reader.output(expr.index);
       case "literal":
@@ -321,6 +324,19 @@ export class ExprCompiler {
         );
         return { sql: raw("NULL"), type: "unknown" };
     }
+  }
+
+  /**
+   * A value something is computed from. Values of no one kind
+   * (`Compiled.mixed`) are read through the dialect's check here, before the
+   * engine can take a text for a number, and refused by it.
+   */
+  ofOneKind(value: Compiled): Compiled {
+    const { mixed, ...rest } = value;
+    const check = this.statement.dialect.nativeColumns.checkValue;
+    if (!mixed || !check) return value;
+    const { source, index } = mixed;
+    return { ...rest, sql: check(value.sql, value.type, source, index, value.databaseType) };
   }
 
   private literal(expr: Extract<ResolvedExpr, { kind: "literal" }>): Compiled {
@@ -353,8 +369,8 @@ export class ExprCompiler {
     const [a, b] = call.args;
     if (call.keyPair && a?.kind === "column" && b?.kind === "column") {
       const [field, key] = call.keyPair;
-      const x = this.reader.column(a.column);
-      const y = this.reader.column(b.column);
+      const x = this.ofOneKind(this.reader.column(a.column));
+      const y = this.ofOneKind(this.reader.column(b.column));
       const left = x.keyValue ?? storedColumn(x);
       const right = y.keyValue ?? storedColumn(y);
       return {
@@ -373,8 +389,12 @@ export class ExprCompiler {
     let compiled: Compiled;
     if (writer) {
       const args = call.args.map((arg, index) => {
-        const value = this.compile(arg, argumentUse(call, index));
-        const read = TELLS_MISSING.has(call.fn.name) ? readable(value) : value;
+        // From the column out: that the value is of one kind, that it reads, that it is
+        // finite. The first is asked of the value as the SQL question gave it, and refuses
+        // only one that is there; what reads as blank or is not finite is then missing.
+        const kept = this.compile(arg, argumentUse(call, index));
+        const value = call.fn.presence ? kept : this.ofOneKind(kept);
+        const read = tellsMissing(call) ? readable(value) : value;
         return readsAsIs(call) ? read : bounded(read, dialect);
       });
       const context: CallContext = {

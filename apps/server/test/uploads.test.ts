@@ -1367,7 +1367,7 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
       const link = await makeLink(admin, { kind: "dashboard", id });
       expect
         .soft(link.preview.contents.controls[0])
-        .toMatchObject({ cards: [`Trip numbers · ${column}`], fields: [] });
+        .toMatchObject({ cards: [{ text: `Trip numbers · ${column}` }], fields: [] });
       const page = await guest.ok(visitorRoutes.page, {}, link.options);
       expect(JSON.stringify(page)).not.toMatch(/origin|destination/i);
       const result = await answer(guest, link, page.publicationId, cardId);
@@ -1376,6 +1376,173 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
     }
   }
 }, 120000);
+
+it("sends every calculation of one name, on each link and within one", async () => {
+  const { table } = await save(await ready("units,city\n3,York\n4,Bath"), "Pallets");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Pallets");
+  if (!table || !row) throw Error("Missing Pallets");
+  await sharing(admin);
+  const question = async (name: string, stage: StructuredQuery["stages"][number]) =>
+    (
+      await admin.ok(questionRoutes.create, {
+        body: {
+          name,
+          collectionId: ROOT_COLLECTION_ID,
+          query: {
+            type: "structured",
+            version: 1,
+            datasourceId: table.source,
+            source: { type: "table", schema: null, table: "Pallets" },
+            stages: [stage],
+          },
+        },
+      })
+    ).id;
+  const measure = (fn: string) => ({
+    aggregations: [{ name: "units", expr: call(fn, [col("units")]) }],
+  });
+  const sum = await question("Units sent", measure("sum"));
+  const count = await question("Pallets sent", measure("count"));
+  const plain = await question("Pallets", { fields: [col("units")] });
+  const { id: board } = await admin.ok(dashboardRoutes.create, {
+    body: { name: "Pallets", collectionId: ROOT_COLLECTION_ID },
+  });
+  const params = { id: board };
+  const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
+  await admin.ok(dashboardRoutes.save, {
+    params,
+    body: {
+      ...doc,
+      cards: [sum, count, plain].map((questionId, i) => ({
+        kind: "question" as const,
+        questionId,
+        id: newId(),
+        x: 0,
+        y: i * 6,
+        w: 8,
+        h: 6,
+        tabId: null,
+      })),
+    },
+  });
+  const links = [
+    await makeLink(admin, { kind: "question", id: sum }),
+    await makeLink(admin, { kind: "question", id: count }),
+    await makeLink(admin, { kind: "dashboard", id: board }),
+  ];
+  const [first, second, whole] = links.map((link) => link.reference);
+  const file = await ready("pieces,city\n9,Hull", { id: row.id, revision: 1, mode: "replace" });
+  const { impact } = await admin.ok(routes.preview, {
+    params: { id: file },
+    body: { header: true, columns: [{ name: "units" }] },
+  });
+  expect(impact.links?.columns?.shown).toEqual(["units"]);
+  const units = { field: "units", outputs: ["units"] };
+  const added = { calculated: true, calculation: "Sum of units" };
+  const counted = { calculated: true, calculation: "Count of units", used: true };
+  expect(impact.links?.exposures).toEqual([
+    { reference: first, ...units, ...added },
+    { reference: second, ...units, ...counted },
+    { reference: whole, ...units, ...added },
+    { reference: whole, ...units, ...counted },
+    { reference: whole, ...units },
+  ]);
+  await admin.ok(routes.discard, { params: { id: file } });
+  for (const { id } of links)
+    await admin.ok(publicLinkRoutes.stop, { params: { id }, body: { linkRevision: 1 } });
+}, 120000);
+
+it("renames a column whose letters alone change case, and keeps everything that reads it", async () => {
+  const { table } = await save(await ready("qty,city\n7,York"), "Crates");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Crates");
+  if (!table || !row) throw Error("Missing Crates");
+  await sharing(admin);
+  const create = async (name: string, query: Query) =>
+    (
+      await admin.ok(questionRoutes.create, {
+        body: { name, collectionId: ROOT_COLLECTION_ID, query },
+      })
+    ).id;
+  const built: StructuredQuery = {
+    type: "structured",
+    version: 1,
+    datasourceId: table.source,
+    source: { type: "table", schema: null, table: "Crates" },
+    stages: [{}],
+  };
+  const everything = await create("Crates", built);
+  const total = await create("Crates in all", {
+    ...built,
+    stages: [{ aggregations: [{ name: "total", expr: call("sum", [col("qty")]) }] }],
+  });
+  const sql = await create("Crates as stored", {
+    type: "native",
+    version: 1,
+    language: "sql",
+    datasourceId: table.source,
+    text: "select * from Crates",
+    tags: [],
+  });
+  const link = await makeLink(admin, { kind: "question", id: everything });
+  const guest = server.client();
+  const { publicationId } = await guest.ok(visitorRoutes.page, {}, link.options);
+  const run = (id: string) => runResult(admin, runRoutes.question, { params: { id }, body: {} });
+  const fields = async () =>
+    (await admin.ok(metadataRoutes.table, { params: { id: row.id } })).fields;
+  const [quantity] = await fields();
+  let revision = 1;
+  for (const [csv, was, now, rows] of [
+    [
+      "QTY,city\n4,Bath\n9,Hull",
+      "qty",
+      "QTY",
+      [
+        [4, "Bath"],
+        [9, "Hull"],
+      ],
+    ],
+    ["city,Qty\nLeeds,2", "QTY", "Qty", [[2, "Leeds"]]],
+  ] as const) {
+    const file = await ready(csv, { id: row.id, revision, mode: "replace" });
+    const { impact, problem } = await admin.ok(routes.preview, {
+      params: { id: file },
+      body: {},
+    });
+    expect(problem).toBeNull();
+    expect(impact.columns).toEqual([`${was} → ${now}`]);
+    // Only a statement can see the letters change.
+    expect(impact.names).toEqual(["Crates as stored"]);
+    expect(impact.links).toMatchObject({
+      direct: { count: 1, references: [link.reference] },
+      broken: { count: 0 },
+      fewer: { count: 0 },
+      columns: { shown: [], private: [], gone: [], possible: [], possibleGone: [] },
+    });
+    expect(impact.links?.atRisk?.references).not.toContain(link.reference);
+    expect((await save(file, "Crates")).stage).toBe("done");
+    const stored = await run(sql);
+    expect(stored.columns.map((c) => c.reportedName ?? c.name)).toEqual([now, "city"]);
+    expect(resultRows(stored)).toEqual(rows.map(([qty, city]) => ({ [now]: qty, city })));
+    const listed = await run(everything);
+    expect(listed.columns.map((c) => c.displayName)).toEqual([now, "city"]);
+    expect(resultRows(listed)).toEqual(rows.map(([qty, city]) => ({ qty, city })));
+    expect(resultRows(await run(total))).toEqual([
+      { total: rows.reduce((sum, [qty]) => sum + qty, 0) },
+    ]);
+    const visited = await answer(guest, link, publicationId, publicationId);
+    if (typeof visited === "string") throw Error(visited);
+    expect(resultRows(visited)).toEqual(rows.map(([qty, city]) => ({ qty, city })));
+    expect((await fields())[0]).toMatchObject({ id: quantity?.id, name: "qty", displayName: now });
+    revision++;
+  }
+  // Another type is still a change to whatever adds it up, in any letters.
+  const file = await ready("QTY,city\nmany,Bath", { id: row.id, revision, mode: "replace" });
+  const { impact } = await admin.ok(routes.preview, { params: { id: file }, body: {} });
+  expect(impact.columns).toEqual(["Qty → QTY"]);
+  expect(impact.names).toEqual(expect.arrayContaining(["Crates in all", "Crates as stored"]));
+  await admin.ok(routes.discard, { params: { id: file } });
+  await admin.ok(publicLinkRoutes.stop, { params: { id: link.id }, body: { linkRevision: 1 } });
+}, 180000);
 
 it("keeps positional SQL working across reordered replacements, appends and a rebuild", async () => {
   const { table } = await save(await ready("qty,city\n7,York"), "Consignments");

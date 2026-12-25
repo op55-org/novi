@@ -72,7 +72,7 @@ it.each([
   ],
   ["the retry of a second loss", ["lost 1", "drew 2", "lost 2", "lost 3"], true],
   ["the lost reading's own rows, drawn before", ["lost 1", "drew 1", "lost 2"], true],
-])("blames a pivot's headings, or not, after %s", (_, told, blamed) => {
+])("stops reading a pivot on, or not, after %s", (_, told, stopped) => {
   const kept = keptView();
   let run = "";
   for (const each of told) {
@@ -81,8 +81,30 @@ it.each([
     if (what === "drew") kept.drew("axes", of);
     else kept.lost("axes", of);
   }
-  expect(kept.bounded("axes", run)).toBe(blamed);
-  // Nor is another pivot's heading blamed, nor another answer's.
-  expect(kept.bounded("other axes", run)).toBe(false);
-  expect(kept.bounded("axes", "later")).toBe(false);
+  expect(kept.bounded("axes", run)).toEqual(stopped ? { why: "headings" } : null);
+  // Another pivot reads on, and so does another answer.
+  expect(kept.bounded("other axes", run)).toBeNull();
+  expect(kept.bounded("axes", "later")).toBeNull();
+});
+
+it("reads no answer of a pivot on once a statement of it was too large", () => {
+  const kept = keptView();
+  const large = { why: "too-large", message: "Too large." };
+  kept.tooLarge("axes", "1", "Too large.", false);
+  const told = kept.version();
+  // The card and its expanded view hear of one refusal, and the grid hears of it more than once.
+  kept.tooLarge("axes", "1", "Too large.", false);
+  expect(kept.version()).toBe(told);
+  for (const run of ["1", "later"]) expect(kept.bounded("axes", run)).toEqual(large);
+  expect(kept.bounded("other axes", "1")).toBeNull();
+});
+
+it("reads the next answer of a pivot on where a person's sort made it too large", () => {
+  const kept = keptView();
+  kept.tooLarge("axes", "1", "Too large.", true);
+  expect(kept.bounded("axes", "1")).toEqual({ why: "too-large", message: "Too large." });
+  expect(kept.bounded("axes", "later")).toBeNull();
+  // Refused without the sort too, it is too large for every answer.
+  kept.tooLarge("axes", "later", "Too large.", false);
+  expect(kept.bounded("axes", "last")).not.toBeNull();
 });

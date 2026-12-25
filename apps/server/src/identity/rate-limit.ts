@@ -1,6 +1,7 @@
 import { isIP } from "node:net";
 import { NoviError } from "@novi/core";
 import { and, eq, lt, or, sql } from "drizzle-orm";
+import type { Executor } from "../db/database.ts";
 import { DB_NOW, interval } from "../db/now.ts";
 import { rateLimits } from "../db/schema.ts";
 import { hashToken } from "../platform/tokens.ts";
@@ -166,10 +167,12 @@ const leftOf = (limit: RateLimit) =>
  * are one statement, so attempts made at once cannot each see room for
  * one more. Attempts that fail stay counted; one that succeeds is given
  * back, so successes alone never lock anyone out. Windows are reckoned on
- * the database's clock (`DB_NOW`).
+ * the database's clock (`DB_NOW`). Given a transaction as `db`, the attempt
+ * counts only if that is committed, and others for the same subject wait
+ * for it, so it is taken last.
  */
 export async function takeAttempt(
-  services: Pick<Services, "db">,
+  services: { db: Executor },
   limit: RateLimit,
   subject: string,
 ): Promise<Attempt> {

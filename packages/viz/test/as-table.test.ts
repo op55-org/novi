@@ -71,4 +71,10 @@ describe("a drawing told as a table", () => {
     expect(table).toMatchObject({ title: "Paid orders", description: "Without returns" });
     expect(shown.map((column) => column.title)).toEqual(["Status in the shop", "Orders"]);
   });
+
+  it("names a column nobody chose by its axis's own title", async () => {
+    const { table, shown } = await told("bar", { xTitle: "Status in the shop", yTitle: "Paid" });
+    expect(table.columns).toHaveLength(2);
+    expect(shown.map((column) => column.title)).toEqual(["Status in the shop", "Paid"]);
+  });
 });
