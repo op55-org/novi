@@ -300,8 +300,9 @@ describe("a day of a list that is not finished", () => {
     const input = drawer.getByLabelText("Choice 1") as HTMLInputElement;
     const validity = leave(input);
     await waitFor(() => expect(input.value).toBe(""));
-    validity.badInput = false;
+    // Leaving the field for the button changes nothing: the day is as unfinished as it was.
     await user.click(screen.getByRole("button", { name: "Undo" }));
+    validity.badInput = false;
     expect(input.value).toBe("2026-04-03");
     expect(drawer.queryByRole("alert")).toBeNull();
     // As it was saved: nothing to save, and nothing wrong.
