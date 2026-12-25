@@ -112,6 +112,28 @@ describe("a copy the dashboard's API in memory makes", () => {
     expect(JSON.stringify(copied)).not.toContain("Pay");
   });
 
+  it.each([
+    ["This question is in the trash.", 0],
+    ["The collection this question is in is in the trash.", 0],
+    ["This question was saved by a newer version of Novi. Update Novi to open it.", 1],
+  ])(
+    "tells one in the trash, which they may see, from one no one can read: %s",
+    async (message, out) => {
+      const api = shop([]);
+      const unavailable = questionCard(
+        { available: false, message },
+        { x: 0, y: 4, w: 8, h: 4, tabId: TAB },
+        { questionId: FAR },
+      );
+      api.board = { ...api.board, cards: [unavailable] };
+      const page = await api.fetch(routeUrl(dashboardRoutes.get.path, { id: DASHBOARD_ID }));
+      expect((await page.json()).copyLeavesOut).toBe(out);
+      const { dashboard: copied, leftOut } = await made(api);
+      expect(leftOut).toBe(out);
+      expect(copied.cards).toHaveLength(1 - out);
+    },
+  );
+
   it("is refused to someone who may not see the dashboard, whatever they send", async () => {
     const api = shop();
     const refused = refuse(404, "not-found", "There is no such dashboard.");

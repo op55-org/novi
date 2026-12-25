@@ -332,6 +332,17 @@ export function cardRows(
   };
 }
 
+/**
+ * Whether the person may see what a card shows, as the server decides it:
+ * its question is shown to them, or is in the trash, which it says only to
+ * someone who may see it. One a newer Novi wrote says why too, and is seen
+ * by no one, for whether they may see it cannot be told.
+ */
+function seesQuestion(card: Card): boolean {
+  if (card.kind !== "question" || card.question.available) return true;
+  return /\bin the trash\.$/.test(card.question.message ?? "");
+}
+
 export class FakeDashboardApi {
   /**
    * Who is signed in; null for no one, when every request but the status
@@ -1194,15 +1205,10 @@ export class FakeDashboardApi {
   /**
    * The stored filter a save or a draft's run of `parameters` would change
    * in what it asks, or take off, where the person may not see every card
-   * (one whose question is unavailable to them, without a reason they may
-   * be told), refused naming it; null when there is none.
+   * (`seesQuestion`), refused naming it; null when there is none.
    */
   private storedFilterRefused(parameters: readonly Parameter[]): NoviError | null {
-    const seesEveryCard = this.board.cards.every(
-      (card) =>
-        card.kind !== "question" || card.question.available || card.question.message !== undefined,
-    );
-    if (seesEveryCard) return null;
+    if (this.board.cards.every(seesQuestion)) return null;
     const given = new Map(parameters.map((each) => [each.id, each]));
     for (const stored of this.board.parameters) {
       const kept = given.get(stored.id);
@@ -1285,8 +1291,7 @@ export class FakeDashboardApi {
 
   /**
    * The cards a copy leaves out, as the server decides it: those of a
-   * question the person may not see (unavailable, with no word why), and
-   * those of the dashboard's own questions that are built on a question of a
+   * question the person may not see (`seesQuestion`), and those of the dashboard's own questions that are built on a question of a
    * dashboard that is not in the copy.
    */
   private notInCopy(board: Dashboard): Card[] {
@@ -1304,7 +1309,7 @@ export class FakeDashboardApi {
     return board.cards.filter((card) => {
       if (card.kind !== "question") return false;
       if (own.has(card.questionId)) return !held.has(card.questionId);
-      return !card.question.available && card.question.message === undefined;
+      return !seesQuestion(card);
     });
   }
 
