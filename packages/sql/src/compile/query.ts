@@ -675,7 +675,7 @@ export class QueryCompiler {
     if (!isTemporal(column.baseType)) {
       const widthUnknown = exactNumber(column.baseType) && databaseType === undefined;
       const value: Compiled = { sql: reference, type: column.baseType, databaseType, widthUnknown };
-      return this.storedRead(reference, value) ?? value;
+      return this.storedRead(reference, value, info.primaryKey) ?? value;
     }
     const storage =
       info.temporalStorage ??
@@ -714,9 +714,10 @@ export class QueryCompiler {
   /**
    * A subquery's column: as it holds it, or, for a value as the database
    * stores it (a native question's), read as the dialect reads a table's
-   * column of that type.
+   * column of that type. `checked`: `reference` checks the value as it
+   * reads it (`NativeColumns.checkValue`).
    */
-  private subqueryColumn(reference: Sql, found: SubqueryColumn): Compiled {
+  private subqueryColumn(reference: Sql, found: SubqueryColumn, checked: boolean): Compiled {
     if (found.unclassified !== undefined) {
       throw new NoviError(
         "unsupported",
@@ -728,18 +729,20 @@ export class QueryCompiler {
       if (text !== undefined) return text;
     }
     const value: Compiled = { sql: reference, ...carried(found) };
-    return (found.stored && this.storedRead(reference, value)) || value;
+    return (found.stored && this.storedRead(reference, value, checked)) || value;
   }
 
   /**
    * A stored column read as the dialect reads it (`Dialect.storedRead`), or
    * undefined where it is read as it is. What is known of the value stays
    * with it, so a select that passes the stored column on can read it again.
+   * `complete`: no value of it stands for a missing one (`StoredFacts`).
    */
-  private storedRead(reference: Sql, value: Compiled): Compiled | undefined {
+  private storedRead(reference: Sql, value: Compiled, complete = false): Compiled | undefined {
     const read = this.statement.dialect.storedRead?.(reference, {
       baseType: value.type,
       databaseType: value.databaseType,
+      complete,
     });
     return read === undefined
       ? undefined
@@ -960,15 +963,17 @@ export class QueryCompiler {
       if (!found) return { sql: raw("NULL"), type: column.baseType };
       item.used?.add(column.read.index);
       let reference = sql`${raw(item.alias)}.${raw(found.alias)}`;
-      if (item.nativeIndex !== undefined && !found.mixed && dialect.nativeColumns.checkValue)
-        reference = dialect.nativeColumns.checkValue(
+      const { checkValue } = dialect.nativeColumns;
+      const checked = item.nativeIndex !== undefined && !found.mixed && checkValue !== undefined;
+      if (checked)
+        reference = checkValue(
           reference,
           found.type,
-          item.nativeIndex,
+          item.nativeIndex as number,
           column.read.index,
           found.databaseType,
         );
-      const value = this.subqueryColumn(reference, found);
+      const value = this.subqueryColumn(reference, found, checked);
       if (found.keyAlias) value.keyValue = sql`${raw(item.alias)}.${raw(found.keyAlias)}`;
       return value;
     };

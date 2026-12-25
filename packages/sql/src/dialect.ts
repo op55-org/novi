@@ -72,8 +72,9 @@ export interface StoredText {
  * A column a data source stores read through an expression
  * (`Dialect.storedRead`): a double (or a decimal) that is infinite or not a
  * number read as missing, a number offered as true or false read as "not
- * zero", or a date that names no day or is infinite read as missing, for
- * some: each as its driver hands it over. Every operation reads `sql`;
+ * zero", a date that names no day or is infinite read as missing, or a
+ * blank in a column of numbers read as missing, for some: each as its
+ * driver hands it over. Every operation reads `sql`;
  * a comparison with a constant compares the column as stored where
  * `compare` or `present` says how, so the engine can still use its
  * indexes, sort keys, and zone maps.
@@ -123,13 +124,27 @@ export interface StoredRead {
    */
   presentBetween?: ((from: string | undefined, to: string | undefined) => boolean) | undefined;
   /**
-   * Set where `sql` is the stored column itself and may hold an infinity
-   * or not a number (a double, or a decimal that holds them, as
+   * Set where `sql` may be an infinity or not a number, as the stored
+   * column is (a double, or a decimal that holds them, as
    * PostgreSQL's `numeric` does): the compiler makes it missing
    * (`Dialect.finite`) only where it is used in a way that would tell such
    * a value from missing (`Compiled.nonFinite`).
    */
   nonFinite?: boolean | undefined;
+}
+
+/** What is known of a stored column a dialect says how to read (`Dialect.storedRead`). */
+export interface StoredFacts {
+  baseType: BaseType;
+  /** The type as the database names it, where known. */
+  databaseType: string | undefined;
+  /**
+   * Set where no value of the column stands for a missing one: a column of
+   * the table's enforced primary key, whose every value names a row, or a
+   * SQL question's whose values the statement checks as it reads them
+   * (`NativeColumns.checkValue`).
+   */
+  complete?: boolean | undefined;
 }
 
 /** A constant of a list bound as one value (`Dialect.bindList`), and the kind it is bound as. */
@@ -696,12 +711,7 @@ export interface Dialect extends RenderTarget {
    * column is asked too, and `time.read` then reads the column as read.
    * Undefined where the column is read as it is.
    */
-  storedRead?:
-    | ((
-        column: Sql,
-        stored: { baseType: BaseType; databaseType: string | undefined },
-      ) => StoredRead | undefined)
-    | undefined;
+  storedRead?: ((column: Sql, stored: StoredFacts) => StoredRead | undefined) | undefined;
   /**
    * A number made missing where it is infinite or not a number: a double,
    * or a decimal that may hold one (`StoredRead.nonFinite`), which it must

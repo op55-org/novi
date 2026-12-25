@@ -400,7 +400,11 @@ function fieldFilter(
           : undefined;
       if (text !== undefined)
         return { sql: text.sql, type: "string", databaseType, storedText: text };
-      const through = dialect.storedRead?.(reference, { baseType: column.baseType, databaseType });
+      const through = dialect.storedRead?.(reference, {
+        baseType: column.baseType,
+        databaseType,
+        complete: info.primaryKey,
+      });
       if (storage && (column.baseType === "date" || column.baseType === "datetime")) {
         const read = dialect.time.read(through?.sql ?? reference, storage, {
           sourceZone: settings.sourceTimeZone,

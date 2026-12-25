@@ -827,6 +827,10 @@ number where `SCALE` says so, and is compared as stored only with that
 check beside it, since a `numeric` past a double's range cannot be
 compared with a double's infinity. So is a date stored as infinite
 (PostgreSQL's and DuckDB's `infinity`), a number where `ISFINITE` says so.
+So is a blank in a SQLite table's column of numbers, which SQLite keeps as
+text and would average as zero; a column of the primary key, and one of a
+SQL question, whose values the statement checks, hold none
+(`StoredFacts.complete`).
 A comparison with a constant
 compares the column as stored, bounded by the infinity on the far side
 (`x > 0` is `x > 0 AND x < +∞`), so indexes, sort keys, and zone maps

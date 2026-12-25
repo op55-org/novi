@@ -109,7 +109,8 @@ describe("a question on tables and views alone", () => {
     );
     expect(shown(await run(visits))).toEqual([
       ["id", "integer", [1, 2], false],
-      ["due", "integer", [5, null], true],
+      // A blank is missing; text that is not is a value that could not be read.
+      ["due", "integer", [5, null], false],
       ["hours", "integer", [2, 9.99], false],
       ["code", "string", ["A1", "B2"], false],
       ["ref", "string", ["f00d-1", "f00d-2"], false],
@@ -138,7 +139,7 @@ describe("a question on tables and views alone", () => {
     );
     expect(shown(await run(joined)).map((column) => column.slice(1))).toEqual([
       ["integer", [1, 2], false],
-      ["integer", [5, null], true],
+      ["integer", [5, null], false],
       ["integer", [2, 9.99], false],
     ]);
   });

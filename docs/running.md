@@ -562,6 +562,11 @@ differently, and the SQL can convert it. In a question on tables and views
 alone, and for a flag, a date or a time anywhere, a value that cannot be
 read as its column's type is shown as missing, and the result says so.
 
+A blank cell in a table's column of numbers is no such value: it is
+missing. It counts in no average, sum, count or largest value, passes no
+comparison, and sorts last. A column of the table's primary key is read as
+it is stored.
+
 A type name that says nothing of its values, such as `STRING`, `UUID` or
 `EURO`, is no declaration. A sync types such a column of a table or a view
 by what its first 10,000 rows hold:

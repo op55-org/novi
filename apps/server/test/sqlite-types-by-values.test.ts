@@ -114,7 +114,7 @@ it("shows, lists and filters text under a type name that says nothing of it", as
   expect(await read(all)).toEqual([
     ["id", "string", ["f00d-1", "f00d-2", "f00d-3"], false],
     ["name", "string", ["Lamp", "7", "Lamp"], false],
-    ["price", "decimal", [1.5, null, 2], true],
+    ["price", "decimal", [1.5, null, 2], false],
     ["doc", "json", ['{"a":1}', null, null], false],
   ]);
   // Before the profile that follows a sync has listed them, and after.

@@ -1,5 +1,14 @@
 import { DatabaseSync } from "node:sqlite";
-import { call, col, custom, lit, metadataFrom, type Stage } from "@novi/core";
+import {
+  type BaseType,
+  type ColumnInfo,
+  call,
+  col,
+  custom,
+  lit,
+  metadataFrom,
+  type Stage,
+} from "@novi/core";
 import { resolve } from "@novi/query";
 import { beforeAll, describe, expect, it as plainIt } from "vitest";
 import { compile, render, sqlite, tryCompile } from "../src/index.ts";
@@ -108,6 +117,147 @@ describe("what SQLite's columns hold", () => {
     // A view is told by what it shows, every part of it.
     expect(read(db, "both", ["name"], { kind: "view" })).toEqual(["text"]);
   });
+});
+
+describe.each<[string, BaseType]>([
+  ["INTEGER", "integer"],
+  ["DECIMAL(8,2)", "decimal"],
+  ["REAL", "float"],
+  // A name SQLite does not know: the column is one of numbers by what it holds.
+  ["EURO", "decimal"],
+])("a blank in a column of numbers declared %s", (declared, baseType) => {
+  forEachEngine(
+    ({ engines, it }) => {
+      const info = (name: string, as: BaseType, type: string, primaryKey = false): ColumnInfo => ({
+        name,
+        displayName: name,
+        baseType: as,
+        databaseType: type,
+        semanticType: null,
+        temporalStorage: null,
+        primaryKey,
+        foreignKey: null,
+        visibility: "visible",
+        display: null,
+        fingerprint: null,
+      });
+      const metadata = metadataFrom([
+        {
+          schema: null,
+          name: "sales",
+          displayName: "Sales",
+          columns: [info("id", "integer", "INTEGER", true), info("price", baseType, declared)],
+        },
+      ]);
+      const price = col("price");
+      const compiled = (...stages: Stage[]) =>
+        compile(resolve(tableQuery("sqlite", "sales", ...stages), metadata), sqlite, {
+          reportTimeZone: "UTC",
+          weekStart: 1,
+        }).request;
+      const rows = async (...stages: Stage[]) => {
+        const { text, params, kinds } = compiled(...stages);
+        const [found] = await Promise.all(engines.map((engine) => engine.raw(text, params, kinds)));
+        return found?.map((row) =>
+          row.map((value) => (typeof value === "bigint" ? Number(value) : value)),
+        );
+      };
+      const summary = (fn: string) =>
+        rows({ aggregations: [{ name: "value", expr: call(fn, [price]) }] });
+
+      beforeAll(async () => {
+        for (const engine of engines) {
+          await engine.raw(`CREATE TABLE sales (id INTEGER PRIMARY KEY, price ${declared})`, []);
+          await engine.raw("CREATE INDEX by_price ON sales (price)", []);
+          await engine.raw(
+            "INSERT INTO sales VALUES (1, 3.5), (2, ''), (3, '  '), (4, NULL), (5, 4), (6, -1.5)",
+            [],
+          );
+        }
+      });
+
+      it("is not averaged as a zero", async () => expect(await summary("avg")).toEqual([[2]]));
+      it("is not counted", async () => expect(await summary("count")).toEqual([[3]]));
+      it("is not the largest", async () => expect(await summary("max")).toEqual([[4]]));
+      it("adds nothing", async () => expect(await summary("sum")).toEqual([[6]]));
+      it("is not greater than a number", async () => {
+        const by = [{ by: col("id"), direction: "asc" as const }];
+        const where = (fn: string, ...values: number[]) =>
+          rows({
+            fields: [col("id")],
+            filters: [call(fn, [price, ...values.map((value) => lit(value))])],
+            orderBy: by,
+          });
+        expect(await where(">", 0)).toEqual([[1], [5]]);
+        expect(await where(">=", 3.5)).toEqual([[1], [5]]);
+        expect(await where("<", 4)).toEqual([[1], [6]]);
+        expect(await where("in", 4, -1.5)).toEqual([[5], [6]]);
+        expect(await where("is-null")).toEqual([[2], [3], [4]]);
+        expect(await where("not-null")).toEqual([[1], [5], [6]]);
+      });
+
+      it("is missing where it is shown, sorted, grouped and computed with", async () => {
+        const sorted = (direction: "asc" | "desc") =>
+          rows({ fields: [price], orderBy: [{ by: price, direction }] });
+        expect(await sorted("asc")).toEqual([[-1.5], [3.5], [4], [null], [null], [null]]);
+        expect(await sorted("desc")).toEqual([[4], [3.5], [-1.5], [null], [null], [null]]);
+        const more = { custom: [{ name: "more", expr: call("+", [price, lit(1)]) }] };
+        for (const [value, stages] of [
+          ["price", [{ breakouts: [{ name: "v", expr: price }] }]],
+          ["more", [{ ...more, breakouts: [{ name: "v", expr: custom("more") }] }]],
+          ["later", [{ fields: [price] }, { breakouts: [{ name: "v", expr: price }] }]],
+        ] as const) {
+          const add = value === "more" ? 1 : 0;
+          const counted = stages.map((stage) => ({
+            ...stage,
+            ...("breakouts" in stage
+              ? { aggregations: [{ name: "n", expr: call("count", []) }] }
+              : {}),
+          })) as Stage[];
+          expect(new Map((await rows(...counted)) as [unknown, unknown][])).toEqual(
+            new Map<unknown, unknown>([
+              [-1.5 + add, 1],
+              [3.5 + add, 1],
+              [4 + add, 1],
+              [null, 3],
+            ]),
+          );
+        }
+      });
+
+      it("leaves a comparison with a constant to the column's index", async () => {
+        for (const engine of engines) {
+          for (const [fn, value] of [
+            ["=", 4],
+            ["<", 4],
+            [">=", 3.5],
+          ] as const) {
+            const { text, params } = compiled({
+              fields: [price],
+              filters: [call(fn, [price, lit(value)])],
+            });
+            const plan = await engine.raw(`EXPLAIN QUERY PLAN ${text}`, params);
+            expect(plan.map((row) => row[3]).join("\n"), fn).toMatch(
+              /SEARCH t0 USING COVERING INDEX by_price \(price/,
+            );
+          }
+        }
+      });
+
+      it("leaves a key as it is, read in its own order", async () => {
+        const { text, params } = compiled({
+          fields: [col("id")],
+          orderBy: [{ by: col("id"), direction: "desc" }],
+          limit: 2,
+        });
+        for (const engine of engines) {
+          const plan = await engine.raw(`EXPLAIN QUERY PLAN ${text}`, params);
+          expect(plan.map((row) => row[3])).toEqual(["SCAN t0"]);
+        }
+      });
+    },
+    { of: [SQLITE] },
+  );
 });
 
 describe("SQLite's exact numbers", () => {

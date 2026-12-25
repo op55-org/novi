@@ -1,7 +1,15 @@
 import type { TimeUnit } from "@novi/core";
 import { formatLocal, parseIsoText, RESULT_READERS, SQLITE_FUNCTIONS } from "@novi/core";
 import { binWriter, likePattern, roundDigits, STANDARD_FUNCTIONS } from "../compile/functions.ts";
-import type { ClockPart, Compiled, Dialect, FunctionWriter, StoredText } from "../dialect.ts";
+import type {
+  ClockPart,
+  Compiled,
+  Dialect,
+  FunctionWriter,
+  StoredFacts,
+  StoredRead,
+  StoredText,
+} from "../dialect.ts";
 import { ident, join, numberOutOfRange, param, raw, type Sql, sql, word } from "../sql.ts";
 import {
   asciiName,
@@ -207,6 +215,41 @@ function storedText(column: Sql, databaseType: string): StoredText | undefined {
   return { sql: text, column };
 }
 
+/**
+ * A column of numbers. SQLite keeps a blank cell in one as the text it is,
+ * whatever type the column declares, and its operators read that text as a
+ * number: an average counts it as zero, and it sorts above every number. A
+ * blank is missing instead, before anything is computed from it. Any other
+ * text is left as it is. Text sorts above every number, so a comparison
+ * with a constant is a range of the stored column, which an index serves.
+ * 9e999 is infinity to SQLite; it stores not a number as missing, and
+ * arithmetic that would make one gives missing.
+ */
+function storedNumber(column: Sql, stored: StoredFacts): StoredRead | undefined {
+  const finite =
+    stored.baseType === "float" ? finiteRead(column, raw("-9e999"), raw("9e999")) : undefined;
+  if (
+    stored.complete ||
+    (!finite && stored.baseType !== "integer" && stored.baseType !== "decimal")
+  )
+    return finite;
+  const present = sql`(${column} < '' OR TRIM(${column}) <> '')`;
+  const read = sql`CASE WHEN ${column} < '' OR TRIM(${column}) <> '' THEN ${column} END`;
+  if (finite) return { ...finite, sql: read };
+  return {
+    sql: read,
+    column,
+    equalsAsStored: true,
+    key: "number",
+    present,
+    absent: sql`(${column} IS NULL OR (${column} >= '' AND TRIM(${column}) = ''))`,
+    compare: (operator, constant) => {
+      const compared = sql`(${column} ${raw(operator)} ${constant.sql})`;
+      return operator === ">" || operator === ">=" ? sql`(${compared} AND ${present})` : compared;
+    },
+  };
+}
+
 export const sqlite: Dialect = {
   id: "sqlite",
   displayName: "SQLite",
@@ -372,10 +415,7 @@ export const sqlite: Dialect = {
         : sql` ORDER BY ${table.sortKey.length ? join(table.sortKey.map(ident), ", ") : raw("rowid")}`;
     return sql`SELECT ${join(kinds, ", ")} FROM (SELECT ${join(columns.map(ident), ", ")} FROM ${ident(table.name)}${order} LIMIT ${raw(String(rows))})`;
   },
-  // 9e999 is infinity to SQLite. It stores not a number as missing, and
-  // arithmetic that would make one gives missing.
-  storedRead: (column, stored) =>
-    stored.baseType === "float" ? finiteRead(column, raw("-9e999"), raw("9e999")) : undefined,
+  storedRead: storedNumber,
   finite: (value) => sql`NULLIF(NULLIF(${value}, 9e999), -9e999)`,
   overflow: "infinity",
   divide: (a, b) => {
