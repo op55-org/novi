@@ -15,7 +15,7 @@ import {
 } from "./support/cluster.ts";
 import { type Answer, open, rebalanceBegins, run, writesShares } from "./support/cluster-runs.ts";
 import type { Stage } from "./support/stage.ts";
-import { opening, sleep, waitFor } from "./support/waiting.ts";
+import { inRounds, opening, sleep, waitFor } from "./support/waiting.ts";
 
 /**
  * A source's statement limit across servers, where a round trip to the
@@ -63,19 +63,38 @@ async function shares(on: Cluster) {
 }
 
 /**
- * Counts a server's heartbeats from now on: its row renewed, and its pool
- * answering, whichever is fewer. Each is sent once the one before it was
- * answered.
+ * Waits until every server's heartbeat has renewed its row `times` over
+ * from now on, as the database has it: each time both when it was seen and
+ * when it lapses are later. Then every server counts itself current.
  */
-function beatsOf(on: Cluster, server: number): () => number {
-  let renewed = 0;
-  let probed = 0;
-  on.servers[server]?.stage.hold((text) => {
-    if (text.startsWith('update "servers"')) renewed++;
-    if (text.startsWith('delete from "servers"') && text.includes('"expires_at" <')) probed++;
-    return false;
-  });
-  return () => Math.min(renewed, probed);
+async function renewedBy(on: Cluster, times: number): Promise<void> {
+  const rows = async () => {
+    const read = await on.db
+      .select({ id: servers.id, seenAt: servers.seenAt, expiresAt: servers.expiresAt })
+      .from(servers);
+    return new Map(read.map((row) => [row.id, row]));
+  };
+  const ids = on.servers.map(({ novi }) => novi.services.membership?.id ?? "");
+  let last = await rows();
+  for (let time = 1; time <= times; time++) {
+    last = await inRounds(
+      rows,
+      (now) =>
+        ids.every((id) => {
+          const [before, after] = [last.get(id), now.get(id)];
+          return (
+            before !== undefined &&
+            after !== undefined &&
+            after.seenAt > before.seenAt &&
+            after.expiresAt > before.expiresAt
+          );
+        }),
+      `every server's heartbeat number ${time}`,
+    );
+  }
+  expect(on.servers.map(({ novi }) => novi.services.membership?.current)).toEqual(
+    ids.map(() => true),
+  );
 }
 
 describe("a returned place across two servers", () => {
@@ -584,7 +603,6 @@ describe("the source's lock", () => {
     // A session stuck inside a rebalance holds the source's lock.
     const release = await on.holdSourceLock();
     const started = Date.now();
-    const beats = on.servers.map((_, index) => beatsOf(on, index));
     const waiting = run(on, 0, "analyst", on.native("select 'waits for its place' as n"));
     const gaveUp = () =>
       on.servers[0]?.logs.lines.filter((line) =>
@@ -594,7 +612,7 @@ describe("the source's lock", () => {
       );
     await waitFor(() => (gaveUp()?.length ?? 0) >= 1, "the rebalance to give up its wait");
     // Both servers' heartbeats go on although a rebalance cannot get the lock.
-    await waitFor(() => beats.every((beat) => beat() >= 5), "five heartbeats of each server");
+    await renewedBy(on, 5);
     expect(on.source.running).toBe(0);
     release();
     const answer = await waiting;
@@ -620,11 +638,10 @@ describe("a server's heartbeat", () => {
     const stuck = on.servers[0]?.stage.hold(rebalanceBegins);
     const first = run(on, 0, "analyst", on.native("select 2 as n"));
     await stuck?.reached;
-    const beats = beatsOf(on, 0);
-    await waitFor(() => beats() >= 10, "ten heartbeats while the rebalance waits");
-    expect(on.servers[0]?.novi.services.membership?.current).toBe(true);
+    await renewedBy(on, 10);
     stuck?.release();
     expect((await first).error).toBeNull();
+    await renewedBy(on, 1);
   });
 
   it("makes a server current from when it was sent, not from when it was answered", async () => {
@@ -949,8 +966,6 @@ for (const { kind, title, skip } of ON) {
       "keeps the limit at every sample under light, bursty load ($signals, a rebalance committing $latencyMs ms late)",
       async ({ signals, latencyMs }) => {
         const LIMIT = 3;
-        /** How often each of six people asks, idle in between: some 180 statements in all. */
-        const BURSTS = 15;
         cluster = await start({
           servers: 3,
           statementLimit: LIMIT,
@@ -994,8 +1009,9 @@ for (const { kind, title, skip } of ON) {
           if (on.source.running > LIMIT) over++;
         }, 1);
         let next = 0;
+        const until = Date.now() + 8_000;
         const worker = async (server: number) => {
-          for (let round = 0; round < BURSTS; round++) {
+          while (Date.now() < until) {
             // Idle a little over the time a place is kept before it is given back, then a burst.
             await sleep(90 + Math.random() * 60);
             const burst = 1 + Math.floor(Math.random() * 3);
@@ -1020,7 +1036,7 @@ for (const { kind, title, skip } of ON) {
 
   /**
    * Places moving at the timings Novi ships with: three servers, each with
-   * people asking one 20 ms question after another, ten each. What is
+   * people asking one 20 ms question after another, twenty each. What is
    * held does not depend on how fast the machine is:
    *
    * - every run is answered, none refused as busy;
@@ -1036,7 +1052,7 @@ for (const { kind, title, skip } of ON) {
    *   that sat idle while runs waited would fall far below it.
    */
   describe.skipIf(skip)(`places moving between servers at the shipped timings, ${title}`, () => {
-    const RUNS = 10;
+    const RUNS = 20;
     const BEATS = 3;
     const SHARE = 0.2;
     /** The most statements other servers may start while one run waits. */
