@@ -598,13 +598,13 @@ describe("a measure on its own axis", () => {
 
   const outside: { name: string; type: string; stored: StoredSettings; said: RegExp }[] = [
     {
-      name: "below zero on a logarithmic axis, set for a measure not drawn",
+      name: "below zero, its measure not drawn",
       type: "line",
       stored: { y: ["revenue"], yScale: "log", goal: -15, goalFor: "rate" },
       said: /^Target \([-\u2212]15\) is outside what the chart shows\.$/,
     },
     {
-      name: "past an end a person set, set for a measure not among the several drawn",
+      name: "past a set end, its measure not drawn",
       type: "line",
       stored: { y: ["revenue", "orders"], yMax: 900000, goal: 1500000, goalFor: "rate" },
       said: /^Target \(1,500,000\) is outside what the chart shows\.$/,
