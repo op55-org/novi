@@ -688,33 +688,36 @@ async function walk(viewport) {
   });
   await view.goto(`/public#${lookLink.token}`);
   await heading("Order lookup");
-  const answers = (matching, chosen) =>
-    view.waitForFunction(
-      (expected) => {
-        const shown = [...document.querySelectorAll(".dash-card")].map((card) => card.textContent);
-        return expected.every((text, i) => new RegExp(text).test(shown[i]));
-      },
-      [matching, chosen],
-    );
+  // What the two tables show under their columns, each number to its end: 1 is not 1,234.
+  const answers = async (...expected) => {
+    const cards = view.locator(".dash-card");
+    let shown;
+    for (let tries = 0; tries < 75; tries++) {
+      shown = await cards.allTextContents();
+      if (expected.every((text, i) => new RegExp(`${text}(?![\\d,])`).test(shown[i]))) return;
+      await view.waitForTimeout(200);
+    }
+    throw new Error(`Expected ${expected.join(" and ")} in ${JSON.stringify(shown)}`);
+  };
   const orderFilter = async (choose) => {
     await openFilters();
     await view.getByRole("button", { name: /^Order/ }).click();
     await choose();
     if (phone) await view.keyboard.press("Escape");
   };
-  await answers("Matching1\\D", "Chosen2\\D");
+  await answers("found1", "chosen2");
   await orderFilter(async () => {
     await view.getByText("Zero", { exact: true }).last().click();
     if (await button(view, "Apply").isVisible()) await button(view, "Apply").click();
   });
-  await answers("Matching0\\D", "Chosen0\\D");
+  await answers("found0", "chosen0");
   await orderFilter(() => button(view, "Clear").click());
-  await answers("Matching\\d\\d,\\d{3}\\D", "cannot be shown");
+  await answers("found\\d\\d,\\d{3}", "cannot be shown");
   await shot(view, "cleared");
   await openFilters();
   await button(view, "Reset filters").click();
   if (phone) await view.keyboard.press("Escape");
-  await answers("Matching1\\D", "Chosen2\\D");
+  await answers("found1", "chosen2");
   await send(`public-links/${lookLink.id}/stop`, { linkRevision: 1 });
   // The same address sees fresh rows and only the fields reviewed for it.
   const tableName = `Dispatches${viewport.width}`;
