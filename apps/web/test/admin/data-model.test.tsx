@@ -553,10 +553,15 @@ describe("a table's main time", () => {
     expect((await control()).textContent).toContain("Created at");
     await user.click(await control());
     expect(screen.getAllByRole("option").map((option) => option.textContent)).toEqual([
+      "From the database",
       "None",
       "Created at",
       "Shipped at",
     ]);
+    // Which of them is chosen now: what sync finds, whatever that is.
+    expect(
+      screen.getByRole("option", { name: "From the database" }).getAttribute("aria-selected"),
+    ).toBe("true");
     await user.click(screen.getByRole("option", { name: "Shipped at" }));
     await waitFor(() => expect(patches(api)).toHaveLength(1));
     expect(patches(api)[0]).toEqual({
@@ -584,6 +589,39 @@ describe("a table's main time", () => {
     expect(saved(api, source.id)?.mainTime).toBeNull();
     expect(patches(api)[0]).toMatchObject({ mainTime: null });
   });
+
+  it.each([
+    { what: "none where sync found none", found: null, choice: "None" },
+    { what: "the field sync found", found: "created_at", choice: "Created at" },
+  ])(
+    "keeps $what as an administrator's choice, until they follow the database again",
+    async ({ found, choice }) => {
+      const user = userEvent.setup();
+      const { api, source, orders } = kept();
+      api.changeTableElsewhere(orders.id, { mainTime: found });
+      const read = saved(api, source.id);
+      if (!read) throw new Error("There is no orders table.");
+      api.seed(source, [{ ...read, edited: [] }]);
+      openApp(`/admin/data-model/${source.id}/${orders.id}`, api);
+      expect((await control()).textContent).toBe(choice);
+      await user.click(await control());
+      await user.click(screen.getByRole("option", { name: choice }));
+      await waitFor(() => expect(patches(api)).toHaveLength(1));
+      expect(patches(api)[0]).toMatchObject({ mainTime: found });
+      await waitFor(() => expect(saved(api, source.id)?.edited).toEqual(["mainTime"]));
+      expect(await screen.findByText("Edited")).toBeTruthy();
+      expect((await control()).textContent).toBe(choice);
+
+      await user.click(await control());
+      expect(screen.getByRole("option", { name: choice }).getAttribute("aria-selected")).toBe(
+        "true",
+      );
+      await user.click(screen.getByRole("option", { name: "From the database" }));
+      await waitFor(() => expect(saved(api, source.id)?.edited).toEqual([]));
+      expect(patches(api)[1]).toMatchObject({ reset: ["mainTime"] });
+      await waitFor(() => expect(screen.queryByText("Edited")).toBeNull());
+    },
+  );
 
   it("is not there for a table whose fields hold no times", async () => {
     const { api, source, customers } = kept();

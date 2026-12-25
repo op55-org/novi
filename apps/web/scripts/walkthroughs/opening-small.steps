@@ -27,6 +27,7 @@
   expect=role=combobox[name="Main time of Events"]
   click=role=combobox[name="Main time of Events"]
   expect=role=option[name="None"]
+  expect=role=option[name="From the database"]
   click=role=option[name="Happened at"]
   expect=role=button[name="Put back what sync found for Main time of Events"]
   wait=300

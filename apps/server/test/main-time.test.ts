@@ -126,6 +126,20 @@ describe("an administrator's main time column", () => {
     expect(await events()).toMatchObject({ mainTime: null, edited: ["mainTime"] });
   });
 
+  it.each([
+    { what: "none", found: null },
+    { what: "the same column", found: "at" },
+  ])("is theirs though sync had found $what", async ({ found }) => {
+    await sync({ mainTime: found });
+    expect(await events()).toMatchObject({ mainTime: found, edited: [] });
+    expect(await change({ mainTime: found })).toMatchObject({
+      mainTime: found,
+      edited: ["mainTime"],
+    });
+    await sync({ mainTime: "day" });
+    expect(await events()).toMatchObject({ mainTime: found, edited: ["mainTime"] });
+  });
+
   it("goes back to what the last sync found, and is sync's again", async () => {
     await change({ mainTime: null });
     await sync({ mainTime: "day" });

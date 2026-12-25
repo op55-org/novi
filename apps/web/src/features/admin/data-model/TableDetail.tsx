@@ -32,7 +32,13 @@ function kindLabel(kind: TableMetadata["kind"]): string {
   }
 }
 
-/** The value the choice of a main time holds for none; a field's holds its name after `field:`. */
+/**
+ * The value the choice of a main time holds for what the last sync found,
+ * whatever later ones find. An administrator who chooses the same field, or
+ * none where sync found none, has chosen it: no sync changes it then.
+ */
+const AS_SYNCED = "synced";
+/** The value it holds for none; a field's holds its name after `field:`. */
 const NO_TIME = "none";
 const timeValue = (name: string | null) => (name === null ? NO_TIME : `field:${name}`);
 
@@ -92,6 +98,8 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
       : table.visible;
   const shownTime = mainTime?.value ? (mainTime.value.shown as string | null) : table.mainTime;
   const times = timeChoices(table, shownTime);
+  const timeOptions = [{ value: NO_TIME, label: t("None") }, ...times];
+  const followsSync = !mainTime?.value && !edited("mainTime");
   const estimate = rowEstimateText(table.rowEstimate);
   const fields = [...table.fields].sort((a, b) => a.position - b.position);
 
@@ -185,12 +193,21 @@ export function TableDetail({ datasourceId, table, keyTypes, issues }: TableDeta
             size="compact"
             className="dm-time"
             aria-label={of(t("Main time"))}
-            value={timeValue(shownTime)}
+            value={followsSync ? AS_SYNCED : timeValue(shownTime)}
+            shown={
+              followsSync
+                ? timeOptions.find((each) => each.value === timeValue(shownTime))?.label
+                : undefined
+            }
             onValueChange={(value) => {
+              if (value === AS_SYNCED) {
+                putBack("mainTime", of(t("Main time")))();
+                return;
+              }
               const next = value === NO_TIME ? null : value.slice("field:".length);
               save("mainTime", { mainTime: next }, of(t("Main time")), { shown: next });
             }}
-            options={[{ value: NO_TIME, label: t("None") }, ...times]}
+            options={[{ value: AS_SYNCED, label: t("From the database") }, ...timeOptions]}
           />
           <SaveError save={mainTime} />
         </div>
