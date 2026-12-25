@@ -4,7 +4,7 @@ import { type ConnectContextOptions, createConnectContext } from "../../src/cont
 import { readServiceAccount } from "../../src/drivers/bigquery/auth.ts";
 import { API_HOST } from "../../src/drivers/bigquery/hosts.ts";
 import { type JsonObject, listOf, objectOf, textOf } from "../../src/drivers/bigquery/json.ts";
-import { pathOf, Rest } from "../../src/drivers/bigquery/rest.ts";
+import { type ApiRequest, pathOf, Rest } from "../../src/drivers/bigquery/rest.ts";
 import { queryParameters, readFields, readRow } from "../../src/drivers/bigquery/types.ts";
 import type { DriverValue, SqlParam } from "../../src/types.ts";
 
@@ -62,10 +62,15 @@ export function openAccount({ key, location, standIn }: TestAccountOptions): Tes
     createConnectContext({ lookup: standIn?.lookup }),
   );
   const made = new Set<string>();
+  /** A request's answer; what fails on the way fails in the driver's words. */
+  const ask = (request: ApiRequest): Promise<JsonObject> =>
+    rest.json("statements", request).catch((error: unknown) => {
+      throw rest.wayFailure(error) ?? error;
+    });
 
   const run: TestAccount["run"] = async (text, params = [], kinds = []) => {
     const values = queryParameters(params, kinds);
-    let answer: JsonObject = await rest.json("statements", {
+    let answer: JsonObject = await ask({
       method: "POST",
       path: pathOf("projects", project, "queries"),
       // It makes tables, which the reading scope covers no part of.
@@ -86,7 +91,7 @@ export function openAccount({ key, location, standIn }: TestAccountOptions): Tes
     const more = (query: Record<string, string>) => {
       if (job === undefined)
         throw new Error("BigQuery named no job for a statement of the tests'.");
-      return rest.json("statements", {
+      return ask({
         method: "GET",
         path: pathOf("projects", project, "queries", job),
         query: { location, "formatOptions.useInt64Timestamp": "true", ...query },

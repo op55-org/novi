@@ -74,7 +74,7 @@ export class Catalog {
     const pages = this.#pages("datasets", pathOf("projects", project, "datasets"), project, "1");
     try {
       await pages.next();
-      await pages.return();
+      await pages.return(undefined);
     } catch (error) {
       throw this.#said(error, undefined);
     }

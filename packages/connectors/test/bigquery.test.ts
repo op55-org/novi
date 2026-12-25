@@ -755,9 +755,9 @@ describe("the hosts it reaches", () => {
       // The stand-in takes a signed request for its own address alone.
       await connection.test();
       expect(new Set(asked)).toEqual(new Set([SIGN_IN, BIGQUERY]));
-      expect(service.seen.filter((seen) => seen.body.includes("assertion=")).map(whole)).toEqual([
-        `${SIGN_IN}/token`,
-      ]);
+      // One for each of the two scopes a test asks with.
+      const signed = service.seen.filter((seen) => seen.body.includes("assertion="));
+      expect(signed.map(whole)).toEqual([`${SIGN_IN}/token`, `${SIGN_IN}/token`]);
     }
   });
 
