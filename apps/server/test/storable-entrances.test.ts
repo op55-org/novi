@@ -28,12 +28,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { builtinTools } from "../src/agents/builtin.ts";
 import { callTool } from "../src/agents/registry.ts";
 import { readAgentSettings } from "../src/agents/settings.ts";
-import { syncDatasource } from "../src/datasources/sync.ts";
 import { identities, users } from "../src/db/schema.ts";
 import { verifyAccessToken } from "../src/identity/access-tokens.ts";
 import { connect, initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { holding, textPlaces } from "./support/contract-text.ts";
-import type { FakeTable } from "./support/fake-driver.ts";
 import { makeLink, sharing } from "./support/public-links.ts";
 import { runError, runResult } from "./support/sample-world.ts";
 import { createTestServer, ORIGIN, type TestClient, type TestServer } from "./support/server.ts";
@@ -43,9 +41,10 @@ import { tablesWithFields } from "./support/tables.ts";
 /**
  * The ways text comes in beside the routes an administrator calls
  * (`storable-routes.test.ts`): what agents send, what a sign-in provider
- * answers, what a data source lists and holds, and what a visitor of a
- * public link sends. None ends as a failure of the server, whatever text it
- * brings; and text a data source compares or runs is answered by the source.
+ * answers, what a data source holds, and what a visitor of a public link
+ * sends (what a data source lists is in `sync-names.test.ts`). None ends as
+ * a failure of the server, whatever text it brings; and text a data source
+ * compares or runs is answered by the source.
  */
 
 const MARK = "Zq7markedtext";
@@ -236,83 +235,6 @@ describe("what a sign-in provider answers", () => {
     }
     expect(failuresOf(world.server)).toEqual([]);
     expect(JSON.stringify(world.server.logs.lines)).not.toContain("\\u0000");
-  });
-});
-
-describe("what a data source lists", () => {
-  it("is kept but for the tables and columns whose names cannot be, and comments that cannot", async () => {
-    const server = await createTestServer();
-    try {
-      const admin = await server.setupAdmin();
-      const column = (name: string, more = {}) => ({ name, baseType: "string" as const, ...more });
-      const table = (name: string, more: Partial<FakeTable> = {}): FakeTable => ({
-        schema: "public",
-        name,
-        columns: [column("id")],
-        ...more,
-      });
-      server.fake.tables = [
-        table("orders", {
-          description: `About ${NUL}`,
-          columns: [
-            column("id", { description: "The order's number 😀" }),
-            column(`re\0gion`),
-            column("status", { description: HALF }),
-            column("kind", { databaseType: "odd\0type" }),
-          ],
-          partitionKey: ["id", "re\0gion", "status"],
-          sortKey: ["re\0gion", "id"],
-          foreignKeys: [
-            {
-              column: "status",
-              references: { schema: "public", table: "sta\0tuses", column: "id" },
-              enforced: true,
-            },
-          ],
-        }),
-        table("cut\ud83d"),
-        table("inside", { schema: "a\0b" }),
-        table("statuses", { description: "Kept as it is\n\t😀" }),
-      ];
-      server.fake.pageSize = 10;
-      const { id } = await admin.ok(datasourceRoutes.create, {
-        body: {
-          name: "Odd",
-          engine: "fake",
-          settings: { host: "h", database: "d", password: "right" },
-          access: "query",
-        },
-      });
-      await syncDatasource(server.services, id);
-      const source = await admin.ok(datasourceRoutes.get, { params: { id } });
-      expect(source.sync).toMatchObject({ status: "ok", lastError: null });
-      const tables = await tablesWithFields(admin, id);
-      expect(
-        tables.map((each) => ({
-          name: each.name,
-          description: each.description,
-          fields: each.fields.map((field) => [field.name, field.description]),
-        })),
-      ).toEqual([
-        {
-          name: "orders",
-          description: null,
-          fields: [
-            ["id", "The order's number 😀"],
-            ["status", null],
-          ],
-        },
-        { name: "statuses", description: "Kept as it is\n\t😀", fields: [["id", null]] },
-      ]);
-      expect(failuresOf(server)).toEqual([]);
-      const said = server.logs.lines.filter((line) => /left out tables/.test(String(line.msg)));
-      expect(said).toEqual([
-        expect.objectContaining({ level: "warn", datasourceId: id, count: 4 }),
-      ]);
-      expect(JSON.stringify(server.logs.lines)).not.toContain(MARK);
-    } finally {
-      await server.stop();
-    }
   });
 });
 

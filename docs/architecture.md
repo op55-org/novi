@@ -292,7 +292,7 @@ it and a new route, field, or tool has it:
 | A route's path, query, and body | The router (`http/router.ts`), before the contract's schemas |
 | An agent's tool | The registry (`agents/registry.ts`), before the tool's schema |
 | A sign-in provider's answer | A subject that cannot be saved is a malformed answer; a claim that cannot is no attribute |
-| A data source's listing | [Sync](#sync) leaves out what cannot be saved |
+| A data source's listing | [Sync](#sync) leaves out a table or column whose name cannot be saved, and tells the administrator |
 | A data source's values | A field's [profile](#sync) lists no values when one cannot be saved |
 | An engine's or a service's error | Quoted with U+FFFD in place of what cannot be saved (`quotable`), so the failure can be told and kept |
 
@@ -1968,8 +1968,9 @@ After a source is added, and on a schedule, Novi:
      read it.
    - A round ends **unfinished** when a pass makes no progress (its
      listing neither ended nor gave a table the round had not read, as
-     when it fails at the same place each time), or when it began more
-     than 24 hours ago. What it read stands; the next sync reads every
+     when it fails at the same place each time), when it began more
+     than 24 hours ago, or when it left out names Novi's database cannot
+     hold (below). What it read stands; the next sync reads every
      table from the start, so a round that ends `ok` has read every table
      once since it began. The administrator sees "Sync did not finish" and
      why.
@@ -1982,10 +1983,23 @@ After a source is added, and on a schedule, Novi:
      `incomplete`, saying what it has read and why it stopped; what it has
      not read stays as it was. One that could not read anything is
      `failed`.
-   - A table whose name [Novi's database cannot hold](#text-the-database-can-hold)
-     is left out, and so is a column whose name or type it cannot hold: no
-     statement could name one either. The log says how many. A comment it
-     cannot hold is left out alone.
+   - A table or column whose name
+     [Novi's database cannot hold](#text-the-database-can-hold) is left
+     out: a name is how it is found again, and it is never kept under
+     another. The sync then ends **unfinished**, and the administrator
+     reads how many schemas, tables, and columns were left out and why. A
+     sync that leaves names out goes on to its end and is not tried again
+     before its time.
+     - What a name was left out of was not read in full, so nothing in it
+       is marked inactive: a table's fields, a schema's tables, or, for a
+       schema's own name, the tables of schemas the listing did not name.
+     - Keys name only columns that are there. A sort or partition key ends
+       before the first column left out. A primary key with one left out is
+       none, since part of a key does not tell one row from another. A
+       foreign key goes with either of its ends.
+     - A comment, or the words a type is described in, is left out alone:
+       the column stays, of the kind the driver read, and what was kept of
+       it before stands.
    - An administrator may limit a source to chosen schemas (`schemas`, for
      engines whose tables live in schemas), by name in the connection
      form's Advanced options. Where a source's tables are counted, a
