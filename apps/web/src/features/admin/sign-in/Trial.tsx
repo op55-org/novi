@@ -43,6 +43,12 @@ import type { TrialTools } from "./ProviderForm.tsx";
  * address's fragment, which is taken out of the address before it is sent
  * to be completed. From the claims shown, a claim can be mapped to a group
  * or an attribute, as a change to save.
+ *
+ * A trial is of the settings this page shows: it carries their revision,
+ * which the server refuses once they are not the saved ones. When the page
+ * reads newer ones, what an older trial found goes, with one still on its
+ * way and a password typed for it. A password is this form's until it is
+ * sent, and is typed again to be tried again.
  */
 export function Trial({
   provider,
@@ -65,7 +71,12 @@ export function Trial({
   const [typed, setTyped] = useState({ name: "", password: "" });
   const [tried, setTried] = useState(false);
   const [going, setGoing] = useState(false);
-  const [answer, setAnswer] = useState<TrialAnswer | null>(null);
+  const { revision } = provider;
+  /** What the last trial found, and the revision it was of. */
+  const [found, setFound] = useState<{ revision: number; answer: TrialAnswer } | null>(null);
+  const answer = found?.revision === revision ? found.answer : null;
+  /** The revision the page came with, whose trial the address speaks of. */
+  const [cameWith] = useState(revision);
   const [completing, setCompleting] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const handled = useRef<string | null>(null);
@@ -98,7 +109,7 @@ export function Trial({
     }).then(
       (result) => {
         if (!drawn.current) return;
-        setAnswer(result);
+        setFound({ revision, answer: result });
         setCompleting(false);
       },
       (caught: unknown) => {
@@ -117,27 +128,45 @@ export function Trial({
     return () => window.removeEventListener("pageshow", onShow);
   }, []);
 
+  // Other settings than those tried: what was under way is not of them, and the password was not
+  // typed for where they send it.
+  const endStart = start.end;
+  const endHere = here.end;
+  const shown = useRef(revision);
+  useEffect(() => {
+    if (shown.current === revision) return;
+    shown.current = revision;
+    endStart();
+    endHere();
+    setError(null);
+    setTried(false);
+    setTyped((now) => ({ ...now, password: "" }));
+  }, [revision, endStart, endHere]);
+
   const { prompt } = kind;
   /** Takes what is typed; an answer to another name or password goes. */
   const retype = (change: Partial<typeof typed>) => {
     here.end();
-    setAnswer(null);
+    setFound(null);
     setTyped((now) => ({ ...now, ...change }));
   };
   /** Tries one that sends the browser nowhere: what it finds is the answer. */
   const tryHere = () => {
     setTried(true);
-    if (prompt && (typed.name.trim() === "" || typed.password === "")) return;
-    setAnswer(null);
+    if (here.busy || (prompt && (typed.name.trim() === "" || typed.password === ""))) return;
+    setFound(null);
+    const body = prompt ? { revision, ...typed } : { revision };
     void here.run(
       (attempt) =>
         call(
           signInProviderRoutes.tryHere,
-          { params: { id: provider.id }, body: prompt ? typed : {} },
+          { params: { id: provider.id }, body },
           { signal: attempt.signal },
         ),
-      { done: setAnswer },
+      { done: (result) => setFound({ revision, answer: result }) },
     );
+    setTyped((now) => ({ ...now, password: "" }));
+    setTried(false);
   };
 
   /** Tries one that sends the browser to the provider, which comes back with the answer. */
@@ -147,7 +176,7 @@ export function Trial({
       (attempt) =>
         call(
           signInProviderRoutes.startTrial,
-          { params: { id: provider.id } },
+          { params: { id: provider.id }, body: { revision } },
           { signal: attempt.signal },
         ),
       {
@@ -226,7 +255,11 @@ export function Trial({
           {error instanceof Error ? error.message : t("Try again.")}
         </Notice>
       ) : null}
-      {failed !== undefined && answer === null && !completing && fragment === null ? (
+      {failed !== undefined &&
+      revision === cameWith &&
+      answer === null &&
+      !completing &&
+      fragment === null ? (
         <Notice tone="danger" role="alert" title={t("The trial did not sign anyone in")}>
           {failureWords(failed, provider.name)}
         </Notice>

@@ -168,7 +168,7 @@ describe("a password a directory could take for none", () => {
       expect(answer.browser.cookies("novi_session")).toEqual([]);
       const tried = await world.admin.call(signInProviderRoutes.tryHere, {
         params: { id: world.provider.id },
-        body: { name: "ada", password },
+        body: { revision: world.provider.revision, name: "ada", password },
       });
       expect(tried.status).toBe(400);
       expect(world.directory.connections).toBe(0);
@@ -633,6 +633,33 @@ describe("a directory that is down or broken", () => {
   });
 });
 
+describe("a trial", () => {
+  it("sends the password nowhere when the provider changed since the page showed it", async () => {
+    const [here, there] = [
+      await ldapWorld({ entries: [ada] }),
+      await startTestDirectory({ entries: [] }),
+    ];
+    try {
+      const { revision } = here.provider;
+      // Another administrator has it go somewhere else.
+      await here.change({ settings: settingsFor(there) });
+      const refused = await here.admin.fails(
+        signInProviderRoutes.tryHere,
+        {
+          params: { id: here.provider.id },
+          body: { revision, name: "ada", password: "ada's password" },
+        },
+        "conflict",
+      );
+      expect(refused.message).toMatch(/^Someone changed Acme since you opened it\./);
+      expect([here.directory.connections, there.connections]).toEqual([0, 0]);
+    } finally {
+      await here.stop();
+      await there.close();
+    }
+  });
+});
+
 describe("what is written down", () => {
   it("holds no password, and nothing the directory said", async () => {
     const secrets = {
@@ -731,7 +758,7 @@ describe("who may use it", () => {
 
   const typed = { name: "ada", password: "ada's password" };
   const tryIt: Call = (client, id) =>
-    client.call(signInProviderRoutes.tryHere, { params: { id }, body: typed });
+    client.call(signInProviderRoutes.tryHere, { params: { id }, body: { revision: 1, ...typed } });
   const signIn: Call = (client, id) =>
     client.call(authRoutes.signInThrough, { params: { id }, body: typed });
   const goOn: Call = (client, id) =>

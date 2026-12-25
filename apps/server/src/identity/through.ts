@@ -134,6 +134,13 @@ export const notOffered = () =>
     "This way of signing in is not available. Reload the page to see the ways there are.",
   );
 
+/** A trial of settings that are not the saved ones any more: it would go where they now say. */
+export const changedSinceRead = (name: string) =>
+  new NoviError(
+    "conflict",
+    `Someone changed ${name} since you opened it. Reload the page to see how it is now, then try it.`,
+  );
+
 export const notReached = (name: string) =>
   new NoviError(
     "unavailable",

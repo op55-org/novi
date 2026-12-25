@@ -200,13 +200,92 @@ describe("a kind that sends the browser nowhere", () => {
     await user.click(within(trial).getByRole("button", { name: "Try it" }));
     expect(await within(trial).findByText("The directory did not take the password.")).toBeTruthy();
 
-    // An answer to another password is out of date.
-    await user.clear(within(trial).getByLabelText("Password"));
+    // Sent, the password is not kept: it is typed again. An answer to another one is out of date.
+    const password = within(trial).getByLabelText("Password") as HTMLInputElement;
+    expect(password.value).toBe("");
+    await user.type(password, "right");
     expect(within(trial).queryByText("The directory did not take the password.")).toBeNull();
-    await user.type(within(trial).getByLabelText("Password"), "right");
     await user.click(within(trial).getByRole("button", { name: "Try it" }));
     expect(await within(trial).findByText("bo@example.com, verification not said")).toBeTruthy();
     expect(goAway).not.toHaveBeenCalled();
+  });
+
+  describe("tried while another administrator changes it", () => {
+    /** Acme's page, whose trial answers in the directory's place, and the change made elsewhere. */
+    async function tryingAcme() {
+      const user = userEvent.setup();
+      const api = new FakeSignInNovi();
+      const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+      api.tryHere = () => ({
+        status: "failed",
+        failure: "refused",
+        problem: null,
+        said: "The directory did not take the password.",
+      });
+      const app = openApp(`/admin/sign-in/${acme.id}`, api);
+      const trial = await screen.findByRole("region", { name: "Try it" });
+      await user.type(within(trial).getByLabelText("User name"), "bo");
+      await user.type(within(trial).getByLabelText("Password"), "bo's password");
+      const change = () =>
+        api.changeElsewhere(acme.id, {
+          settings: { ...DIRECTORY.settings, host: "other.example.com" },
+        });
+      return {
+        api,
+        trial,
+        change,
+        send: () => user.click(within(trial).getByRole("button", { name: "Try it" })),
+        async readAgain() {
+          await act(() => app.queryClient.invalidateQueries());
+          await screen.findByDisplayValue("other.example.com");
+        },
+        password: () => (within(trial).getByLabelText("Password") as HTMLInputElement).value,
+      };
+    }
+    const FOUND = "The directory did not take the password.";
+
+    it("sends the revision its page shows, and is refused where that is not the saved one", async () => {
+      const { api, trial, change, send } = await tryingAcme();
+      change();
+      await send();
+      expect(await within(trial).findByText(/^Someone changed Acme since you opened it\./)).toBeTruthy();
+      expect(api.callsTo("POST", /\/trial\/here$/)[0]?.body).toEqual({
+        revision: 1,
+        name: "bo",
+        password: "bo's password",
+      });
+      expect(within(trial).queryByText(FOUND)).toBeNull();
+    });
+
+    it("drops what it found once the page shows the change", async () => {
+      const { trial, change, send, readAgain } = await tryingAcme();
+      await send();
+      await within(trial).findByText(FOUND);
+      change();
+      await readAgain();
+      expect(within(trial).queryByText(FOUND)).toBeNull();
+    });
+
+    it("drops a password typed for the settings it showed before", async () => {
+      const { change, readAgain, password } = await tryingAcme();
+      expect(password()).toBe("bo's password");
+      change();
+      await readAgain();
+      expect(password()).toBe("");
+    });
+
+    it("drops one still on its way", async () => {
+      const { api, trial, change, send, readAgain } = await tryingAcme();
+      const held = api.wire.hold("POST", /\/trial\/here$/);
+      await send();
+      await waitFor(() => expect(held.count()).toBe(1));
+      change();
+      await readAgain();
+      held.end();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(within(trial).queryByText(FOUND)).toBeNull();
+      expect(within(trial).queryByRole("alert")).toBeNull();
+    });
   });
 
   it("says why this server cannot turn one on, or try it", async () => {

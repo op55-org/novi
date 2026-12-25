@@ -35,6 +35,7 @@ import {
 import { callbackUrl, configOf, findProvider, type ProviderRow } from "./sign-in-providers.ts";
 import type { UserSubject } from "./subject.ts";
 import {
+  changedSinceRead,
   describeTrial,
   notOffered,
   notReached,
@@ -102,6 +103,8 @@ export async function beginAttempt(
     userId: string | null;
     next: string | undefined;
     request: RequestInfo;
+    /** The provider's revision it is meant for, where that is known: another is refused. */
+    revision?: number;
   },
 ): Promise<Begun> {
   // Counted here and given back when the attempt ends in a sign-in: what is limited is what failed.
@@ -110,6 +113,9 @@ export async function beginAttempt(
   const implementation = row ? implementationOf(services, row) : null;
   if (!row || !implementation || (input.purpose === "sign-in" && !isWayIn(services, row))) {
     throw notOffered();
+  }
+  if (input.revision !== undefined && input.revision !== row.revision) {
+    throw changedSinceRead(row.name);
   }
   const state = newToken();
   const nonce = newToken();
@@ -354,11 +360,12 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
   return c.redirect(consumed.returnTo, 303);
 }
 
-/** Begins a trial of a saved provider by an administrator. */
+/** Begins a trial of a saved provider, as it was at `revision`, by an administrator. */
 export function beginTrial(
   services: Services,
   subject: UserSubject,
   providerId: string,
+  revision: number,
   request: RequestInfo,
 ): Promise<Begun> {
   return beginAttempt(services, {
@@ -367,6 +374,7 @@ export function beginTrial(
     userId: subject.userId,
     next: undefined,
     request,
+    revision,
   });
 }
 

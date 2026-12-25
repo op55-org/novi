@@ -226,6 +226,15 @@ export class FakeSignInNovi {
     return { id: provider.id, name: provider.name, shape };
   }
 
+  /** A trial of settings that are not the saved ones any more is refused, as the server refuses it. */
+  private changedSinceRead({ name }: StoredProvider): Answer {
+    return refuse(
+      409,
+      "conflict",
+      `Someone changed ${name} since you opened it. Reload the page to see how it is now, then try it.`,
+    );
+  }
+
   private nextSlug(type: string): string {
     const taken = new Set([...this.providers.values()].map((provider) => provider.slug));
     if (!taken.has(type)) return type;
@@ -445,6 +454,7 @@ export class FakeSignInNovi {
       if (method === "POST" && rest === "/trial/here") {
         const parsed = signInProviderRoutes.tryHere.body?.safeParse(body);
         if (!parsed?.success) return invalid(parsed?.error ?? missing());
+        if (parsed.data.revision !== provider.revision) return this.changedSinceRead(provider);
         const shape = this.kindOf(provider.type)?.shape;
         if (shape === "redirect") {
           return refuse(501, "unsupported", "This provider is tried by signing in at it.");
@@ -460,6 +470,9 @@ export class FakeSignInNovi {
         if (this.kindOf(provider.type)?.shape !== "redirect") {
           return refuse(404, "not-found", "This way of signing in is not available.");
         }
+        const parsed = signInProviderRoutes.startTrial.body?.safeParse(body);
+        if (!parsed?.success) return invalid(parsed?.error ?? missing());
+        if (parsed.data.revision !== provider.revision) return this.changedSinceRead(provider);
         const state = `t${this.trials.size + 1}`;
         this.trials.set(state, { providerId: provider.id, by: ADMIN_ID, done: false });
         return ok({ redirectUrl: `https://login.example.com/authorize?state=${state}` });

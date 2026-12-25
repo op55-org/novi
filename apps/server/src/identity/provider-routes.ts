@@ -67,8 +67,8 @@ export function registerProviderRoutes(router: Router, services: Services): void
     return { ok: true as const };
   });
   router.route(signInProviderRoutes.check, async ({ body }) => checkProvider(services, body));
-  router.route(signInProviderRoutes.startTrial, async ({ params, subject, request, c }) => {
-    const begun = await beginTrial(services, subject, params.id, request);
+  router.route(signInProviderRoutes.startTrial, async ({ params, body, subject, request, c }) => {
+    const begun = await beginTrial(services, subject, params.id, body.revision, request);
     bindAttempt(c, services, begun);
     return { redirectUrl: begun.redirectUrl };
   });

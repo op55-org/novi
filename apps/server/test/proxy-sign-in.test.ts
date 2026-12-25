@@ -325,7 +325,7 @@ describe("a header from anywhere but the listed proxy", () => {
       expect(checked).toEqual({ ok: false, problem: refused.message });
       const tried = await other.admin.fails(
         signInProviderRoutes.tryHere,
-        { params: { id: other.provider.id }, body: {} },
+        { params: { id: other.provider.id }, body: { revision: other.provider.revision } },
         "conflict",
       );
       expect(tried.message).toBe(refused.message);
@@ -764,9 +764,12 @@ describe("what an administrator sets", () => {
     const [name, value] = (world.admin.cookie ?? "").split("=");
     const tried = async (browser: Browser) => {
       browser.jar.set(name ?? "", { value: value ?? "", path: "/" });
+      const { revision } = await world.admin.ok(signInProviderRoutes.get, {
+        params: { id: world.provider.id },
+      });
       return browser.ok(signInProviderRoutes.tryHere, {
         params: { id: world.provider.id },
-        body: {},
+        body: { revision },
       });
     };
     expect(await tried(world.behind("fay", { "x-acme-groups": "staff" }))).toMatchObject({
@@ -800,8 +803,10 @@ describe("what an administrator sets", () => {
 
 describe("who may use it", () => {
   type Call = (client: TestClient, id: string) => Promise<CallResult>;
-  const tryIt: Call = (client, id) =>
-    client.call(signInProviderRoutes.tryHere, { params: { id }, body: {} });
+  const tryIt: Call = async (client, id) => {
+    const { revision } = await world.admin.ok(signInProviderRoutes.get, { params: { id } });
+    return client.call(signInProviderRoutes.tryHere, { params: { id }, body: { revision } });
+  };
   const continues: Call = (client, id) =>
     client.call(authRoutes.continueThrough, { params: { id }, body: { asked: true } });
   const signIn: Call = (client, id) =>

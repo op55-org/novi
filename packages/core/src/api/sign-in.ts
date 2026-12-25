@@ -528,6 +528,9 @@ export const providerImpactSchema = z.strictObject({
 });
 export type ProviderImpact = z.infer<typeof providerImpactSchema>;
 
+/** The provider's revision on the administrator's page, whose settings they mean to try. */
+const triedRevision = z.number().int().min(1);
+
 export const signInProviderRoutes = {
   kinds: defineRoute({
     method: "GET",
@@ -634,9 +637,10 @@ export const signInProviderRoutes = {
     path: "/api/v1/sign-in-providers/:id/trial",
     access: "admin",
     params: idParamsSchema,
+    body: z.strictObject({ revision: triedRevision }),
     response: redirectSchema,
     summary:
-      "Begins a sign-in through a saved provider, enabled or not, that starts no session and changes nothing.",
+      "Begins a sign-in through a saved provider, enabled or not, that starts no session and changes nothing. Refused with `conflict` when someone changed the provider since `revision`.",
   }),
   tryHere: defineRoute({
     method: "POST",
@@ -645,12 +649,13 @@ export const signInProviderRoutes = {
     params: idParamsSchema,
     /** The name and password to try, for a kind that takes them; neither for one that reads the request. */
     body: z.strictObject({
+      revision: triedRevision,
       name: z.string().max(MAX_TYPED_NAME).optional(),
       password: z.string().max(MAX_TYPED_PASSWORD).optional(),
     }),
     response: trialAnswerSchema,
     summary:
-      "Tries a saved provider that sends the browser nowhere, enabled or not, with the name and password typed or with what this request carries, and says what Novi would do. Starts no session and changes nothing; counted against the limits a sign-in is.",
+      "Tries a saved provider that sends the browser nowhere, enabled or not, with the name and password typed or with what this request carries, and says what Novi would do. Starts no session and changes nothing; counted against the limits a sign-in is. Refused with `conflict`, before anything is asked of the provider, when someone changed it since `revision`.",
   }),
   completeTrial: defineRoute({
     method: "POST",

@@ -5800,7 +5800,11 @@ that account.
 session and changes nothing: with the name and password typed on the
 provider's page, or on the administrator's own request
 (`/api/v1/sign-in-providers/:id/trial/here`, counted against the limits a
-sign-in is), or by going to the provider and back. That callback sends the
+sign-in is), or by going to the provider and back. It carries the revision
+the page shows, and is refused with a conflict, before anything is sent
+anywhere, once that is not the saved one: a password goes only where the
+administrator saw it would. The page drops what a trial found, and one
+still on its way, when it reads a newer revision. That callback sends the
 administrator back to
 the provider's page with the provider's answer in the address's fragment
 (`#trial=`), which the page takes out of the address and posts to

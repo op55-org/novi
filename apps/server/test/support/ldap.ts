@@ -180,7 +180,7 @@ export async function ldapWorld(options: {
     try: (name, password) =>
       admin.ok(signInProviderRoutes.tryHere, {
         params: { id: world.provider.id },
-        body: { name, password },
+        body: { revision: world.provider.revision, name, password },
       }),
     async change(changes) {
       const current = await admin.ok(signInProviderRoutes.get, {
