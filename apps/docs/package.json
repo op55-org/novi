@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "rspress dev",
     "build": "rspress build",
+    "build:bases": "NOVI_DOCS_BASE=/novi/ rspress build && NOVI_DOCS_BASE=/ rspress build",
     "preview": "rspress preview",
     "typecheck": "tsc -p .",
     "test": "vitest run"

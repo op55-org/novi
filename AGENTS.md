@@ -61,6 +61,7 @@ pnpm fixtures            # write the web app's engine fixtures from the server's
 pnpm fixtures:check      # fail when those fixtures are out of date
 pnpm docs:dev            # the documentation site, following the documents as they are written
 pnpm docs:build          # build the site into apps/docs/dist/site, and check its links
+pnpm docs:bases          # build it for two paths in turn: neither may keep the other's addresses
 pnpm docs:reference      # write the guide's reference pages from the code
 pnpm docs:reference:check # fail when those pages are out of date
 pnpm docs:pictures       # make the guide's pictures from the served app
@@ -221,8 +222,8 @@ These hold on every screen; each was a real defect found in review.
   `apps/docs/src/map.ts` lists it, as a `##` section of `running.md` or
   `extending.md` is; a `###` under "Connecting data sources" is on the site
   once it is written. `apps/docs/screens.json` names the page of each screen
-  of the app: a route under a screen it names is explained by that screen's
-  page, and any other new route needs its line.
+  of the app: one of the things a screen lists (`/admin/groups/$id`) is
+  explained by that screen's page, and any other new route needs its line.
 - `docs/guide/reference` is written by `pnpm docs:reference` from the code;
   what an environment variable is for is in `scripts/docs/settings.mjs`.
 - `@novi/docs`'s tests hold every document to the repository: links and

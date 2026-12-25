@@ -27,7 +27,8 @@ sources" at each `###`, so every topic has an address.
 | A `###` under "Connecting data sources" | At once, beside the others, at the address its heading makes: `connect/clickhouse`. A line in the map only moves it or renames it. |
 | Any other `###` | At once, on the page of its section. |
 | A `##`, or a page of the guide | With a line in the map. Until then the build, or a test for the guide, fails and says so. |
-| A route of the app under one that `screens.json` names | Explained by that one's page. A line gives it a page or a heading of its own. |
+| A page of the guide that names controls | With a line in `test/support/areas.ts` too: the parts of the app whose controls it may name. |
+| A route of the app for one of the things a screen lists: `/admin/groups/$id` | Explained by the list's page. A line in `screens.json` gives it a page or a heading of its own. |
 | Any other route | With a line in `screens.json`. Until then a test fails. |
 
 `pnpm docs:dev` reads the sidebar once: start it again to see a new page
@@ -42,6 +43,20 @@ there.
 Links in the site leave out `.html`, so its host must answer `run/backups`
 with `run/backups.html`, as GitHub Pages does.
 
-`.github/workflows/docs.yaml` publishes the site to the repository's own
-GitHub Pages when the documents or the site change on `main`, once Pages is
-set to deploy from GitHub Actions.
+## Publishing
+
+`.github/workflows/docs.yaml` checks and builds the site when the documents
+or the site change on `main`. It publishes nothing until it is switched on.
+Before that, in the repository on GitHub, under **Settings**:
+
+1. **Pages**: set the source to GitHub Actions.
+2. **Environments**, then `github-pages`: let only the branch `main` deploy
+   to it. The workflow publishes `main` alone, also when it is started by
+   hand; the environment holds that whatever a branch's own copy of the
+   workflow says.
+3. **Secrets and variables**, **Actions**, **Variables**: add
+   `DOCS_PUBLISH` with the value `true`. Remove it to stop publishing; what
+   is published stays until Pages is turned off.
+
+The site is then at the address the **Pages** settings show. Take it for
+public, also where the repository is private.
