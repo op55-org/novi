@@ -331,19 +331,28 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
   it("goes on while every connection it has is ended again and again under requests and syncs", async () => {
     await call("POST", `/api/v1/datasources/${sourceId}/sync`);
     const asked: Promise<{ status: number }>[] = [];
-    let ended: Record<string, unknown>[] = [];
+    const pids: unknown[] = [];
+    const endAll = async () => {
+      const ended = await session.query(
+        "select pid, pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name like 'novi%'",
+      );
+      pids.push(...ended.map((row) => row.pid));
+    };
     for (let round = 0; round < 30; round++) {
       asked.push(call("GET", `/api/v1/datasources/${sourceId}`));
       asked.push(call("GET", "/api/v1/datasources"));
-      ended = await session.query(
-        "select pid, pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name like 'novi%'",
-      );
+      await endAll();
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
     // Each was answered: as it should have been, or told to try again.
     for (const answer of await Promise.all(asked)) expect([200, 503]).toContain(answer.status);
-    // It goes on: once it has seen the last of them go, each request is answered, the first too.
-    const pids = ended.map((row) => row.pid);
+    // It goes on. Ended once more with nothing asked, so that no request on its way is the one told
+    // to try again: once it has seen the last of them go, each is answered, the first too.
+    await waitFor(
+      async () => (await call("GET", `/api/v1/datasources/${sourceId}`)).status === 200,
+      "an answer, on a connection to end",
+    );
+    await endAll();
     await waitFor(async () => {
       await session.query("select pg_stat_clear_snapshot()");
       const left = await session.query("select 1 from pg_stat_activity where pid = any($1)", [
