@@ -6,8 +6,8 @@
 // four, on cards of the smallest size and of a chart's: on the desktop,
 // each expanded, and the page full screen; on a phone, and on a tablet,
 // where a finger's swipe over a network scrolls the page and, in its
-// expanded card, moves the network; and as a visitor sees it at its public
-// link, signed in as nobody.
+// expanded card too, moves nothing of the network, whose buttons do; and
+// as a visitor sees it at its public link, signed in as nobody.
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync } from "node:fs";
@@ -483,7 +483,7 @@ async function walk() {
       console.log(`  on a ${where}, a swipe over the network scrolled the page ${moved} pixels`);
       assert.ok(moved > 80, `A swipe over a network on a ${where} moved the page ${moved} pixels`);
       if (where === "tablet") {
-        // Opened large, the same swipe moves the network.
+        // Opened large, a swipe leaves the network where it is, and its buttons move it.
         await held
           .getByRole("button", { name: "Options for Views from source to page", exact: true })
           .click();
@@ -494,8 +494,12 @@ async function walk() {
         await held.waitForTimeout(500);
         const still = await large.screenshot();
         await swipe(held, large);
+        assert.ok(still.equals(await large.screenshot()), "A swipe moved the network");
+        await large.tap();
+        await dialog.getByRole("button", { name: "Zoom in", exact: true }).tap();
+        await held.waitForTimeout(500);
         await shot(held, "dashboard-5-tablet-network-moved");
-        assert.ok(!still.equals(await large.screenshot()), "A swipe moved nothing of the network");
+        assert.ok(!still.equals(await large.screenshot()), "Zoom in moved nothing of the network");
       }
       await context.close();
     });

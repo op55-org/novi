@@ -9,13 +9,7 @@ import {
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
 import { layoutAmounts } from "../../charts/amounts.ts";
-import {
-  ALWAYS_A_LEGEND,
-  baseOptions,
-  isSmall,
-  requireColumn,
-  valueNames,
-} from "../../charts/common.ts";
+import { baseOptions, isSmall, requireColumn, valueNames } from "../../charts/common.ts";
 import {
   defaultMeasure,
   isNameGrouping,
@@ -220,7 +214,16 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
         }),
       ],
       ...(context.mode === "interactive" && !isSmall(context)
-        ? { interaction: zooming(context) }
+        ? {
+            // A finger drawn over it scrolls the page, as over any chart, and
+            // the buttons in its corner move and zoom it.
+            interaction: {
+              zoom: true,
+              bindings: [
+                { gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } },
+              ],
+            },
+          }
         : {}),
     };
     const stands = {
@@ -262,20 +265,6 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     };
   },
 };
-
-/**
- * Zoom, and who a finger's drag belongs to: in a card the page, which
- * scrolls past it, and the network zooms by its buttons; opened large, the
- * network, which moves under it.
- */
-const zooming = ({ height }: BuildInput<unknown>["context"]): ChartConfig["interaction"] => ({
-  zoom: true,
-  ...(height < ALWAYS_A_LEGEND
-    ? {
-        bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
-      }
-    : {}),
-});
 
 /** The fields of the links' and things' tables beside the result's: no column is named so. */
 const ROWS = `${MARK}rows`;

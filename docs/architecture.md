@@ -5356,9 +5356,9 @@ thing.
   fewer in larger networks (forty of eighty), and leaves out a name that
   would cover a thing or another name. The tooltip names every one.
 - Things stand by their links, around a circle, or in layers from start to
-  end. It zooms where it is drawn at 360 by 220 pixels or more. A swipe over
-  a card's scrolls the page, and moves the network where it is drawn 400
-  pixels high or more.
+  end. It zooms where it is drawn at 360 by 220 pixels or more: a mouse
+  drags it, a finger drawn over it scrolls the page, and the buttons in its
+  corner move and zoom it.
 - It is offered under a Sankey, which reads better where nothing flows
   back, and never drawn automatically.
 

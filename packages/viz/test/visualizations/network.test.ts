@@ -448,18 +448,22 @@ describe("a network's things", () => {
 });
 
 describe("a network in the app", () => {
-  it("zooms where it has room, and in a card leaves a finger's drag to the page", async () => {
+  it("zooms where it has room, and leaves a finger's drag to the page at every size", async () => {
     const result = fixtures.itemsBetweenShops();
     const at = async (width: number, height: number) => {
       const drawn = await draw("network", result, {}, { ...interactiveContext(), width, height });
       if (drawn.drawing.kind !== "chart") throw new Error("not a chart");
       return drawn.drawing.options.interaction;
     };
-    expect(await at(960, 480)).toEqual({ zoom: true });
-    expect(await at(640, 320)).toEqual({
-      zoom: true,
-      bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
-    });
+    for (const [width, height] of [
+      [960, 480],
+      [640, 320],
+    ] as const) {
+      expect(await at(width, height)).toEqual({
+        zoom: true,
+        bindings: [{ gesture: { type: "drag", pointer: "touch" }, action: { type: "pageScroll" } }],
+      });
+    }
     expect(await at(343, 260)).toBeUndefined();
   });
 
