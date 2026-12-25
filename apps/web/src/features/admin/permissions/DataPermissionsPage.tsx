@@ -411,6 +411,10 @@ function GroupGrants({
   onChange,
 }: GroupGrantsProps) {
   const navigate = useNavigate();
+  const supports = useMemo(
+    () => (source.functions ? new Set(source.functions) : undefined),
+    [source.functions],
+  );
   const choice = sourceChoiceOf(
     grants.get(dataKey({ groupId: group.id, scope: { kind: "source" } })),
   );
@@ -499,6 +503,7 @@ function GroupGrants({
               effects={effects}
               place={placeName(grant.scope)}
               table={grant.scope.kind === "table" ? tableById.get(grant.scope.tableId) : undefined}
+              supports={supports}
               attributes={attributes}
               onChange={onChange}
             />
@@ -529,6 +534,7 @@ function ExceptionRow({
   effects,
   place,
   table,
+  supports,
   attributes,
   onChange,
 }: {
@@ -538,6 +544,7 @@ function ExceptionRow({
   effects: EffectContext;
   place: string;
   table: TableSummary | undefined;
+  supports: ReadonlySet<string> | undefined;
   attributes: readonly string[];
   onChange: (next: Map<string, DataGrant>, said: string) => void;
 }) {
@@ -617,6 +624,7 @@ function ExceptionRow({
           policy={grant.rowPolicy}
           relation={relation}
           fields={read.fields}
+          supports={supports}
           attributes={attributes}
           onChange={(policy) =>
             onChange(

@@ -32,7 +32,7 @@ import {
 } from "../../filters/index.ts";
 import { ChoiceList } from "./ChoiceList.tsx";
 import { type EditorProps, StepHeader } from "./editors.tsx";
-import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.tsx";
+import { columnChoices, entryOf, useListing, useSentenceEnvironment } from "./environment.tsx";
 
 /**
  * A filter: a column, then the editor for its type. Operators are the ones
@@ -42,6 +42,7 @@ import { columnChoices, entryOf, useSentenceEnvironment } from "./environment.ts
  */
 export function FilterEditor({ stage, at, close }: EditorProps) {
   const env = useSentenceEnvironment();
+  const listing = useListing(stage);
   const groups = useMemo(
     () => scope(env.query, stage, "filters", env.metadata.provider, env.context),
     [env.query, stage, env.metadata, env.context],
@@ -76,7 +77,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   if (column === null) {
     const choices = columnChoices(groups, {
       include: (entry) =>
-        entry.ref.type !== "output" && operatorsFor(entry.baseType, env.context).length > 0,
+        entry.ref.type !== "output" && operatorsFor(entry.baseType, listing).length > 0,
     });
     return (
       <ChoiceList
@@ -97,8 +98,8 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
   const original = editing && at ? (partAt(env.query, at) as Expr | undefined) : undefined;
   const build: ColumnFilterProps["build"] = (target, operator, input) =>
     original
-      ? editFilter(original, target, operator, input, env.context)
-      : buildFilter(target, operator, input, env.context);
+      ? editFilter(original, target, operator, input, listing)
+      : buildFilter(target, operator, input, listing);
 
   return (
     <>
@@ -106,6 +107,7 @@ export function FilterEditor({ stage, at, close }: EditorProps) {
       <ColumnFilter
         key={JSON.stringify(column.ref)}
         column={column}
+        operators={operatorsFor(column.baseType, listing)}
         reading={editing ? reading : undefined}
         applyLabel={at ? t("Update filter") : t("Add filter")}
         onApply={commit}
@@ -119,6 +121,8 @@ type OperatorReading = Extract<FilterReading, { kind: "operator" }>;
 
 interface ColumnFilterProps {
   column: ScopeEntry;
+  /** The operators offered for it, in the registry's order. */
+  operators: readonly OperatorChoice[];
   reading: OperatorReading | undefined;
   applyLabel: string;
   onApply: (expr: Expr) => void;
@@ -127,16 +131,10 @@ interface ColumnFilterProps {
 }
 
 function ColumnFilter(props: ColumnFilterProps) {
-  const env = useSentenceEnvironment();
   const family = familyOf(props.column.baseType);
   if (family === "temporal") return <TimeFilter {...props} />;
   if (family === "boolean") return <BooleanFilter {...props} />;
-  return (
-    <OperatorForm
-      {...props}
-      operators={featuredFirst(operatorsFor(props.column.baseType, env.context))}
-    />
-  );
+  return <OperatorForm {...props} operators={featuredFirst(props.operators)} />;
 }
 
 /** An empty input for an operator's editor. */
@@ -191,7 +189,7 @@ function OperatorForm({
   build,
   operators,
   intro,
-}: ColumnFilterProps & { operators: readonly OperatorChoice[]; intro?: ReactNode }) {
+}: ColumnFilterProps & { intro?: ReactNode }) {
   const env = useSentenceEnvironment();
   const initial =
     reading && operators.some((choice) => choice.fn === reading.operator) ? reading : undefined;
@@ -342,15 +340,14 @@ function OperatorForm({
 
 /** True or false: two choices, applied at once; missing values one step away. */
 function BooleanFilter(props: ColumnFilterProps) {
-  const env = useSentenceEnvironment();
+  const { operators } = props;
   const [more, setMore] = useState(
     props.reading !== undefined &&
       !(props.reading.operator === "=" && props.reading.input.editor === "one"),
   );
   const ref = props.column.ref.type === "output" ? null : props.column.ref;
-  const operators = operatorsFor(props.column.baseType, env.context);
   if (more || !ref || !operators.some((choice) => choice.fn === "=")) {
-    return <OperatorForm {...props} operators={operators} />;
+    return <OperatorForm {...props} />;
   }
   const current = props.reading?.input.editor === "one" ? props.reading.input.value : undefined;
   const choose = (value: boolean) => {
@@ -407,10 +404,9 @@ type TimeMode = "quick" | "more";
  * before, after, missing) one step away.
  */
 function TimeFilter(props: ColumnFilterProps) {
-  const { column, reading, onApply, applyLabel, build } = props;
+  const { column, operators, reading, onApply, applyLabel, build } = props;
   const env = useSentenceEnvironment();
   const ref = column.ref.type === "output" ? null : column.ref;
-  const operators = operatorsFor(column.baseType, env.context);
   const relative = operators.find((choice) => choice.editor === "relative");
   const between = operators.find((choice) => choice.fn === "between");
   const atLeast = operators.find((choice) => choice.fn === ">=");
@@ -445,7 +441,7 @@ function TimeFilter(props: ColumnFilterProps) {
   const [error, setError] = useState<string | null>(null);
 
   if (mode === "more" || !ref) {
-    return <OperatorForm {...props} operators={operators} />;
+    return <OperatorForm {...props} />;
   }
   const typed = { ref, baseType: column.baseType };
   const apply = (built: Expr | { error: string }) => {

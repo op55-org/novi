@@ -52,6 +52,8 @@ export interface RowPolicyProps {
   relation: RelationInfo;
   /** The table's fields, for their values. */
   fields: readonly Field[];
+  /** The functions the table's data source can compute; undefined when not known. */
+  supports: ReadonlySet<string> | undefined;
   /** Attribute names people have, offered when comparing with one. */
   attributes: readonly string[];
   onChange: (policy: Expr | undefined) => void;
@@ -63,6 +65,7 @@ export function RowPolicy({
   policy,
   relation,
   fields,
+  supports,
   attributes,
   onChange,
 }: RowPolicyProps) {
@@ -82,6 +85,7 @@ export function RowPolicy({
         <ConditionEditor
           relation={relation}
           fields={fields}
+          supports={supports}
           attributes={attributes}
           applyLabel={t("Limit rows")}
           onApply={(condition) => {
@@ -112,6 +116,7 @@ export function RowPolicy({
                 <ConditionEditor
                   relation={relation}
                   fields={fields}
+                  supports={supports}
                   attributes={attributes}
                   condition={condition}
                   applyLabel={t("Update")}

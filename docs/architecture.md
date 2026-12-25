@@ -1222,6 +1222,7 @@ every edit on generated queries broken in each of these ways.
 | `resolve(query, metadata)` | The query with every reference bound and typed, and diagnostics. The compiler, `describe`, and everything below are built on it. |
 | `describe(query, metadata)` | The columns the query returns (see [Results](#results)). |
 | `scope(query, stage, point, metadata)` | The columns that may be used at a point, grouped by where they come from, including those one foreign key away. Each carries the field its values come from, custom columns that are a field unchanged, truncated, or binned included. Nothing for a stage or index out of range. With `buildableOnly`, the columns of tables the metadata says the person may not build on (`buildable: false`) are left out. |
+| `listingAt(query, stage, context)` | The functions that may be offered at a step: those of the engine that runs it, which is the data source's until the question joins another data source's rows, and the combining engine's from there on (`stepEngine`). The builder lists operators, summaries, groupings, and a formula's functions with it. |
 | `operatorsFor(type)`, `functionsFor(...)` | What the builder may offer for a column, and for a data source's dialect. Each operator says which editor its values need: none, one value, two, a list, a date, a range of dates, or a period relative to now. |
 | `measuresFor(type)`, `groupingsFor(column)` | The summaries the builder offers ("Count of rows", then sum, average, minimum, maximum, distinct values, then the rest that take one column), and the ways to group by a column: a unit of time (the one that gives a chart-sized number of points over the field's range preferred), bins, or its values. |
 | `buildFilter(column, operator, input)`, `readFilter(query, ref, metadata)` | The filter "this column, this operator, these values" for every operator offered, and the column, operator, and values a filter was built from (or "custom" when it has no such shape); building what was read gives the same expression. A date and time compared with a date is compared by its day in the report time zone. |
@@ -1329,10 +1330,10 @@ before resuming reads.
 A dialect covers: identifier quoting and escaping; placeholder style and
 parameter casts (an `exact` number is bound as text and cast to an exact
 type); each registry function it supports (and a `supports` list the
-builder reads: a data source's description carries it as `functions`, and
-the builder offers and accepts only those, while a question that uses
-another says which function the data source cannot run); the joins it
-can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
+builder reads: a data source's description carries it as `functions`,
+beside the combining engine's as `combines`, and the builder offers and
+accepts only those, while a question that uses another says which function
+the data source cannot run); the joins it can make (`joinStrategies`, carried the same way: MySQL and MariaDB have
 no full join, so the builder does not offer "Every row of both"); how it reads each way of storing time (R1), which of them
 sort as their times do (`time.ordered`), and time truncation and
 arithmetic in a zone (R2, R3); null ordering; true division; boolean
@@ -5828,7 +5829,9 @@ and by the admin screens to explain):
   limits their rows with their attributes, as a run would, and says where
   one cannot be applied and their runs are refused.
 - A row policy is checked like any expression on its table before it is
-  applied; one that does not resolve to a condition refuses the run.
+  applied; one that does not resolve to a condition refuses the run. One
+  with a function its data source's engine cannot compute is refused as it
+  is saved, and the permissions page does not offer it.
 - Whole-source access, which native queries need, is what one group gives
   on the source itself, lowered by that group's narrower grants and
   policies.

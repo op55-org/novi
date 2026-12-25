@@ -28,6 +28,8 @@ export interface FormulaSaid {
   operators: ReadonlySet<string>;
   /** Whether the formula is a summary's or a column of one's own's. */
   clause: "custom" | "aggregations";
+  /** Whether it is computed where data sources are combined (`stepEngine`). */
+  combined: boolean;
 }
 
 /** The message for a diagnostic of a formula, or the resolver's own where it needs no other. */
@@ -68,7 +70,9 @@ export function formulaWords(diagnostic: Diagnostic, said: FormulaSaid): string 
       break;
     case "unsupported-function":
       if (node?.kind === "call") {
-        return `This data source's database cannot work out ${fnWords(node.fn, said)}: write the formula without it.`;
+        return said.combined
+          ? `${fnWords(node.fn, said)} cannot be worked out where data sources are combined: write the formula without it.`
+          : `This data source's database cannot work out ${fnWords(node.fn, said)}: write the formula without it.`;
       }
       break;
     case "invalid-option": {

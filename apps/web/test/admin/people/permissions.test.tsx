@@ -1,4 +1,5 @@
 import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { builtinFunctions } from "@novi/query";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -98,6 +99,25 @@ describe("data permissions", () => {
     expect(await within(list).findByText("A row policy takes away SQL.")).toBeTruthy();
     expect(level.textContent).toBe("can build questions");
     expect(customers).toBeTruthy();
+  });
+
+  it("offers a row policy only the conditions the data source can compute", async () => {
+    const user = userEvent.setup();
+    const { api, source } = warehouse();
+    source.functions = builtinFunctions()
+      .list()
+      .map((def) => def.name)
+      .filter((name) => name !== "contains");
+    openApp("/admin/permissions", api);
+    await user.click(
+      await screen.findByRole("button", { name: "Limit the rows of Support on Customers" }),
+    );
+    const editor = await screen.findByRole("dialog", { name: "Limit rows" });
+    await user.click(within(editor).getByRole("combobox", { name: "Column" }));
+    await user.click(await screen.findByRole("option", { name: "Country" }));
+    await user.click(within(editor).getByRole("combobox", { name: "Condition" }));
+    expect(await screen.findByRole("option", { name: "starts with" })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: "contains" })).toBeNull();
   });
 
   it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {

@@ -17,6 +17,7 @@ import {
   builtinFunctions,
   type EditContext,
   type FunctionRegistry,
+  type ResolveOptions,
   requiredMetadata,
   type SourceTableRef,
   tablesToRead,
@@ -57,11 +58,12 @@ export interface QuestionMetadata {
   /** The functions questions may call: what every call of the query library about it is given. */
   functions: FunctionRegistry;
   /**
-   * The functions the data source's engine can run, as its description
-   * says; undefined when it does not say. What the builder offers and
-   * accepts, and what it checks a question against.
+   * What the query library offers, accepts, and checks the question's
+   * calls by: `functions`, and those of them its data source's engine can
+   * run, and the one that combines data sources, as the source's
+   * description says; one it does not say is undefined.
    */
-  supports: ReadonlySet<string> | undefined;
+  calls: Required<Pick<ResolveOptions, "functions" | "supports" | "combines">>;
   /**
    * Whether the person may build on the query's data: `query` on every
    * table it reads, as the API says. Someone with `view` alone sees saved
@@ -141,13 +143,18 @@ export function questionMetadata(
   }
   const table = (ref: { schema: string | null; table: string }) =>
     byTable.get(nameKey(ref.schema, ref.table));
+  const named = (names: readonly string[] | undefined) => (names ? new Set(names) : undefined);
   return {
     provider,
     datasource,
     tables,
     table,
     functions,
-    supports: datasource?.functions ? new Set(datasource.functions) : undefined,
+    calls: {
+      functions,
+      supports: named(datasource?.functions),
+      combines: named(datasource?.combines),
+    },
     field: (origin) => {
       // A field names its data source only where it is not the question's own.
       const at =

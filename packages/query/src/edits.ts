@@ -848,19 +848,20 @@ function settle(
   }
   const blocked = context.buildableOnly ? newlyBlocked(before, query, context.metadata) : undefined;
   if (blocked) return refuse(before, `You may not build questions on ${blocked}.`);
-  const unsupported = context.supports
-    ? newlyUnsupported(
-        resolvedBefore.diagnostics,
-        resolve(query, context.metadata, context).diagnostics,
-      )
-    : undefined;
+  const unsupported =
+    context.supports || context.combines
+      ? newlyUnsupported(
+          resolvedBefore.diagnostics,
+          resolve(query, context.metadata, context).diagnostics,
+        )
+      : undefined;
   if (unsupported) return refuse(before, unsupported);
   return { query, dropped };
 }
 
 /**
- * Why `after` uses a function the data source cannot run more often than
- * `before` did (`supports` leaves it out); undefined when it does not. A
+ * Why `after` uses a function the engine it would run on lacks more often
+ * than `before` did (`stepEngine`); undefined when it does not. A
  * question that used one already can still be changed in other ways.
  */
 function newlyUnsupported(

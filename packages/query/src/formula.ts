@@ -22,8 +22,9 @@ import {
   LITERAL_WORDS,
 } from "./functions/formula-name.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
+import { functionsFor, listingAt } from "./listing.ts";
 import { uniqueName } from "./names.ts";
-import { resolve } from "./resolve.ts";
+import { resolve, stepEngine } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery } from "./resolved.ts";
 import { type ScopePoint, scopeOf } from "./scope.ts";
 import { numberLiteral } from "./types.ts";
@@ -1233,6 +1234,7 @@ export function readFormula(
   const nodes = new Map<string, ResolvedExpr>();
   if (part) nodesOf(part.expr, nodes);
   const functions = context.functions ?? builtinFunctions();
+  const { combined } = stepEngine(placed.query, target.stage, context.metadata, context);
   const problems: FormulaProblem[] = [];
   const seen = new Set<string>();
   // A summary with no aggregate is said once, of the whole formula, not again at each column;
@@ -1266,6 +1268,7 @@ export function readFormula(
       functions,
       operators: WRITTEN_AS_OPERATORS,
       clause: target.clause,
+      combined,
     });
     const key = `${span.from}:${span.to}:${message}`;
     if (seen.has(key)) continue;
@@ -1355,8 +1358,8 @@ export interface FormulaCompletion {
  * functions whose names match the word being written (`[Tot`, or `su`),
  * columns first among a bracket, functions first among a word. With no
  * word at the cursor, every column offered, then every function. Functions
- * are those the data source can compute (`supports`); a column of one's
- * own is offered no summaries.
+ * are those the engine that runs the step can compute (`listingAt`); a
+ * column of one's own is offered no summaries.
  */
 export function formulaCompletions(
   query: StructuredQuery,
@@ -1366,14 +1369,11 @@ export function formulaCompletions(
   context: EditContext,
 ): FormulaCompletion[] {
   const columns = formulaColumns(query, target, context).filter((column) => column.offered);
-  const functions = (context.functions ?? builtinFunctions())
-    .list()
-    .filter(
-      (def) =>
-        !WRITTEN_AS_OPERATORS.has(def.name) &&
-        (!context.supports || context.supports.has(def.name)) &&
-        (target.clause === "aggregations" || def.kind !== "aggregate"),
-    );
+  const functions = functionsFor(listingAt(query, target.stage, context)).filter(
+    (def) =>
+      !WRITTEN_AS_OPERATORS.has(def.name) &&
+      (target.clause === "aggregations" || def.kind !== "aggregate"),
+  );
   const word = wordAt(text, cursor);
   if (word === undefined) return [];
   // 0 for the name itself, 1 for a name that starts with the word, 2 for one that holds it.

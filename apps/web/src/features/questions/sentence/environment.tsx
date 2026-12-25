@@ -1,7 +1,14 @@
 import { type BaseType, type StructuredQuery, typeFamily } from "@novi/core";
-import type { EditContext, EditResult, ScopeEntry, ScopeGroup } from "@novi/query";
+import {
+  type EditContext,
+  type EditResult,
+  type ListingOptions,
+  listingAt,
+  type ScopeEntry,
+  type ScopeGroup,
+} from "@novi/query";
 import { Braces, Calendar, Hash, Key, Link2, ToggleLeft, Type } from "lucide-react";
-import { createContext, type ReactNode, useContext } from "react";
+import { createContext, type ReactNode, useContext, useMemo } from "react";
 import type { QuestionMetadata } from "../metadata.ts";
 import type { Choice } from "./ChoiceList.tsx";
 
@@ -50,6 +57,12 @@ export function useSentenceEnvironment(): SentenceEnvironment {
   const value = useContext(Environment);
   if (!value) throw new Error("Part editors are used inside a question's sentence.");
   return value;
+}
+
+/** What a part's editor lists operators, summaries, and groupings with at a step of the question. */
+export function useListing(stage: number): ListingOptions {
+  const { query, context } = useSentenceEnvironment();
+  return useMemo(() => listingAt(query, stage, context), [query, stage, context]);
 }
 
 /** An icon for a column: a key, a link to another table, or its type. */

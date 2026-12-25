@@ -127,6 +127,45 @@ export function resolveTableExpression(
   return { expr: resolved, diagnostics: resolver.diagnostics };
 }
 
+/** The engine a step of a question runs on, by what it can compute (`stepEngine`). */
+export interface StepEngine {
+  /** The functions it can run; undefined where that is not known, and every function is taken to run. */
+  supports: ReadonlySet<string> | undefined;
+  /** Whether it is the engine that combines data sources, rather than the question's own source's. */
+  combined: boolean;
+}
+
+/**
+ * The engine that computes what a step of `query` adds to its rows (its
+ * columns, filters, groupings, and summaries), as `resolve` checks calls
+ * there: the data source's, or once the question has joined another data
+ * source's rows, the one that combines them.
+ */
+export function stepEngine(
+  query: StructuredQuery,
+  stage: number,
+  metadata: MetadataProvider,
+  options: ResolveOptions = {},
+): StepEngine {
+  const resolver = new Resolver(
+    metadata,
+    options.functions ?? builtinFunctions(),
+    options.supports,
+    options.combines,
+  );
+  resolver.own = query.datasourceId;
+  const split = resolver.combinedFrom(query, resolver.relation(query.source, ["source"]));
+  const combined = isCombined(split, stage, Number.POSITIVE_INFINITY);
+  return { supports: resolver.supported(combined), combined };
+}
+
+/** Where the combined part of a question begins (`combinedFrom`). */
+type Split = { stage: number; join: number } | undefined;
+
+/** Whether join `join` of a stage is in the combined part, as is what follows the join; the last with infinity. */
+const isCombined = (split: Split, stage: number, join: number): boolean =>
+  split !== undefined && (stage > split.stage || (stage === split.stage && join >= split.join));
+
 /** Where aggregates may appear while resolving an expression. */
 type AggregateContext = "forbidden" | "allowed" | "inside";
 
@@ -226,16 +265,18 @@ class Resolver {
    * question starts from a combined question. Undefined for a question of
    * one data source. Only `combines` depends on it.
    */
-  combinedFrom(
-    query: StructuredQuery,
-    source: ResolvedRelation,
-  ): { stage: number; join: number } | undefined {
+  combinedFrom(query: StructuredQuery, source: ResolvedRelation): Split {
     if (source.type === "question" && source.combined === true) return { stage: 0, join: 0 };
     for (const [index, stage] of query.stages.entries()) {
       const join = (stage.joins ?? []).findIndex((each) => this.elsewhere(each.source));
       if (join >= 0) return { stage: index, join };
     }
     return undefined;
+  }
+
+  /** The functions calls are checked against: the data source's, or in the combined part the combining engine's. */
+  supported(combined: boolean): ReadonlySet<string> | undefined {
+    return combined && this.combines !== undefined ? this.combines : this.supports;
   }
 
   /** Whether a join's source makes its stage combined: another data source's, or a combined question. */
@@ -372,14 +413,13 @@ class Resolver {
     input: ResolvedRelation,
     inputColumns: ScopeColumn[],
     first: boolean,
-    split?: { stage: number; join: number } | undefined,
+    split?: Split,
   ): ResolvedStage {
     const at = (...segments: PathSegment[]): PathSegment[] => ["stages", index, ...segments];
     /** Checks calls from join `j` on against what runs there: the data source, or the combining step. */
     const checkFrom = (j: number) => {
-      const combined =
-        split !== undefined && (index > split.stage || (index === split.stage && j >= split.join));
-      this.checking = combined && this.combines !== undefined ? this.combines : this.supports;
+      const combined = isCombined(split, index, j);
+      this.checking = this.supported(combined);
       return combined;
     };
     const via = first ? new ViaResolver(this, inputColumns) : undefined;

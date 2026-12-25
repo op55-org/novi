@@ -36,6 +36,8 @@ import {
 import { transaction, treeChange } from "../db/transactions.ts";
 import { audit } from "../services/audit.ts";
 import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
+import { loadRelations } from "../pipeline/metadata.ts";
+import { checkPolicyCalls, policyOptions } from "../pipeline/policies.ts";
 import type { Actor, Services } from "../services.ts";
 import { type AccessChecker, loadCollectionNodes, pathOf, toDataGrant } from "./checker.ts";
 
@@ -206,7 +208,11 @@ async function sourceTables(executor: Executor, datasourceId: string) {
 
 async function requireSource(executor: Executor, datasourceId: string) {
   const [source] = await executor
-    .select({ id: dataSources.id, grantsRevision: dataSources.grantsRevision })
+    .select({
+      id: dataSources.id,
+      engine: dataSources.engine,
+      grantsRevision: dataSources.grantsRevision,
+    })
     .from(dataSources)
     .where(eq(dataSources.id, datasourceId));
   if (!source) throw new NoviError("not-found", "There is no such data source.");
@@ -397,7 +403,8 @@ async function groupOverlaps(executor: Executor): Promise<DataPermissions["overl
  * Replaces the data grants on one data source. Each grant names the source,
  * an existing group (not Administrators), and for a table grant one of the
  * source's tables; a group has at most one grant per scope; a row policy
- * reads only its table's columns.
+ * reads only its table's columns, and calls only what the source's engine
+ * can compute.
  */
 export async function replaceDataGrants(
   services: Services,
@@ -424,7 +431,7 @@ export async function replaceDataGrants(
     seen.add(key);
   }
   return transaction(services.db, async (tx) => {
-    await requireSource(tx, datasourceId);
+    const source = await requireSource(tx, datasourceId);
     await requireGroups(
       tx,
       input.grants.map((grant) => grant.groupId),
@@ -463,6 +470,12 @@ export async function replaceDataGrants(
     checkGrantTables(datasourceId, input.grants, tableById, (id) =>
       columnRows.filter((row) => row.tableId === id).map((row) => row.name),
     );
+    const relations = await loadRelations(tx, datasourceId, policyTables);
+    const listing = policyOptions(services, source.engine);
+    for (const { rowPolicy, scope } of input.grants) {
+      const table = scope.kind === "table" ? relations.get(scope.tableId) : undefined;
+      if (rowPolicy !== undefined && table) checkPolicyCalls(rowPolicy, table, listing);
+    }
 
     const bumped = await tx
       .update(dataSources)

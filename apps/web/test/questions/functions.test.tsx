@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { draftOf } from "../../src/features/questions/draft.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
-import { datasource, ordersQuery } from "./fixtures.tsx";
+import { customers, datasource, ordersQuery } from "./fixtures.tsx";
 import { FakeQuestionApi, openQuestion, withDraft } from "./harness.tsx";
 
 /**
@@ -33,6 +33,16 @@ function shop() {
   return api;
 }
 
+/** What the list under a formula's field offers; nothing when it is not shown. */
+function offered(): string[] {
+  const list = screen.queryByRole("listbox", { name: "Columns and functions" });
+  return list
+    ? within(list)
+        .queryAllByRole("option")
+        .map((option) => option.textContent ?? "")
+    : [];
+}
+
 describe("functions the data source's engine cannot run", () => {
   useBoxes(1200, 800);
 
@@ -53,16 +63,6 @@ describe("functions the data source's engine cannot run", () => {
     await user.click(await screen.findByRole("button", { name: "Add a measure" }));
     const popover = await screen.findByRole("dialog", { name: "Measure" });
     await user.click(within(popover).getByRole("option", { name: "Formula" }));
-    // What the list under the field offers; nothing when it is not shown.
-    const offered = () => {
-      const list = screen.queryByRole("listbox", { name: "Columns and functions" });
-      return list
-        ? within(list)
-            .queryAllByRole("option")
-            .map((option) => option.textContent ?? "")
-        : [];
-    };
-
     await user.keyboard("me");
     expect(offered().some((label) => label.startsWith("median"))).toBe(false);
     await user.keyboard("{Backspace}{Backspace}av");
@@ -103,5 +103,57 @@ describe("functions the data source's engine cannot run", () => {
     // The page says so itself: it asks the server for no run (which would refuse it with the same words).
     await act(() => new Promise((done) => setTimeout(done, 300)));
     expect(api.runs).toEqual([]);
+  });
+});
+
+describe("functions of a question that joins another data source", () => {
+  useBoxes(1200, 800);
+
+  it("are those of the engine that combines them, in the summaries, a formula, and what is said of one", async () => {
+    const WAREHOUSE = "0193a000-0000-7000-8000-0000000000aa";
+    const api = shop();
+    const every = builtinFunctions().list();
+    api.datasource = {
+      ...api.datasource,
+      combines: every.map((def) => def.name).filter((name) => name !== "power"),
+    };
+    api.others = [
+      {
+        source: { ...datasource, id: WAREHOUSE, name: "Warehouse" },
+        tables: [{ ...customers, datasourceId: WAREHOUSE, displayName: "Buyers" }],
+      },
+    ];
+    const joined: StructuredQuery = {
+      ...ordersQuery(),
+      stages: [
+        {
+          joins: [
+            {
+              alias: "buyers",
+              strategy: "left",
+              source: { type: "table", datasourceId: WAREHOUSE, schema: null, table: "customers" },
+              on: call("=", [col("customer_id"), col("id", { join: "buyers" })]),
+            },
+          ],
+          aggregations: [{ name: "count", expr: call("count", []) }],
+        },
+      ],
+    };
+    openQuestion(api, withDraft("/question/new", draftOf(joined)));
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Add a measure" }));
+    const popover = await screen.findByRole("dialog", { name: "Measure" });
+    // The source has no median; where the rows are combined there is one.
+    expect(within(popover).getByRole("option", { name: /Median/ })).toBeDefined();
+    await user.click(within(popover).getByRole("option", { name: "Formula" }));
+    await user.keyboard("me");
+    expect(offered().some((label) => label.startsWith("median"))).toBe(true);
+    await user.keyboard("{Backspace}{Backspace}pow");
+    expect(offered().some((label) => label.startsWith("power"))).toBe(false);
+    await user.keyboard("er(sum([[Total]), 2)");
+    const problems = await within(popover).findByRole("list", { name: "Problems" });
+    expect(problems.textContent).toBe(
+      "Error: power(…) cannot be worked out where data sources are combined: write the formula without it.",
+    );
   });
 });

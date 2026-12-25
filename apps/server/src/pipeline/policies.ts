@@ -200,6 +200,43 @@ export function applyAttributes(
 }
 
 /**
+ * What a row policy of a data source with `engine` is checked with: the
+ * functions that engine can compute, since a table's rows are limited where
+ * they are read, whatever they are combined with after.
+ */
+export function policyOptions(
+  services: Pick<Services, "engines" | "pipeline">,
+  engine: string,
+): ResolveOptions {
+  const dialect = services.engines.get(engine)?.dialect;
+  return {
+    functions: services.pipeline.functions,
+    ...(dialect ? { supports: services.pipeline.supported(dialect) } : {}),
+  };
+}
+
+/** What a policy that calls such a function is refused with, by its diagnostic. */
+const UNCOMPUTED: ReadonlySet<string> = new Set(["unknown-function", "unsupported-function"]);
+
+/**
+ * Refuses, as it is saved, a policy with a function its data source cannot
+ * compute: applied, it would keep every row from the people it limits.
+ */
+export function checkPolicyCalls(
+  policy: Expr,
+  table: Pick<LoadedTable, "displayName" | "relation">,
+  options: ResolveOptions,
+): void {
+  const { diagnostics } = resolveTableExpression(policy, table.relation, options);
+  const problem = diagnostics.find((diagnostic) => UNCOMPUTED.has(diagnostic.code));
+  if (problem === undefined) return;
+  throw new NoviError(
+    "invalid-request",
+    `The row policy on ${table.displayName} cannot be saved: ${problem.message} Compare the column another way.`,
+  );
+}
+
+/**
  * Which of these tables' row policies cannot be applied for a person with
  * `attributes`, and why: by table id, what a run of theirs that reads the
  * table is refused with. A table whose policies can be applied is left
@@ -221,10 +258,7 @@ export async function policyProblems(
     .where(eq(dataSources.id, datasourceId));
   if (!source) return problems;
   const dialect = engineOf(services.engines, source.engine).dialect;
-  const options: ResolveOptions = {
-    functions: services.pipeline.functions,
-    ...(dialect ? { supports: services.pipeline.supported(dialect) } : {}),
-  };
+  const options = policyOptions(services, source.engine);
   const relations =
     proposed ??
     (await loadRelations(

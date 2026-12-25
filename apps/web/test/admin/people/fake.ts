@@ -15,6 +15,7 @@ import {
   type InstanceSettings,
   isNoviError,
   type Me,
+  NoviError,
   nameSortKey,
   normalizeEmail,
   permissionRoutes,
@@ -24,7 +25,9 @@ import {
   settingsRoutes,
   type TableMetadata,
   tileAddressIssues,
+  toRelationInfo,
 } from "@novi/core";
+import { resolveTableExpression } from "@novi/query";
 import { vi } from "vitest";
 import { tableFieldsAnswer, tableListAnswer } from "../../tables.ts";
 import { listScope, partOf, readRequest } from "../../wire.ts";
@@ -230,6 +233,32 @@ export class FakePeopleNovi {
       grants: grants.map((grant) => ({ ...grant, datasourceId: id })),
     });
     return source;
+  }
+
+  /** Refuses a policy with a function its source's engine lacks, as the server does. */
+  private checkPolicies(
+    sourceId: string,
+    grants: readonly DataGrant[],
+    tables: ReadonlyMap<string, TableMetadata>,
+  ): void {
+    const has = this.sources.find((source) => source.id === sourceId)?.functions;
+    const supports = has && new Set(has);
+    for (const { scope, rowPolicy } of grants) {
+      const table = scope.kind === "table" ? tables.get(scope.tableId) : undefined;
+      if (!table || !rowPolicy) continue;
+      const { diagnostics } = resolveTableExpression(rowPolicy, toRelationInfo(table), {
+        supports,
+      });
+      const problem = diagnostics.find(
+        ({ code }) => code === "unknown-function" || code === "unsupported-function",
+      );
+      if (problem) {
+        throw new NoviError(
+          "invalid-request",
+          `The row policy on ${table.displayName} cannot be saved: ${problem.message} Compare the column another way.`,
+        );
+      }
+    }
   }
 
   tableId(sourceId: string, name: string): string {
@@ -846,6 +875,7 @@ export class FakePeopleNovi {
                 ?.fields.filter((field) => field.active)
                 .map((field) => field.name) ?? [],
           );
+          this.checkPolicies(data[1], grants, tables);
         } catch (error) {
           if (!isNoviError(error)) throw error;
           return refuse(error.status, error.code, error.message);

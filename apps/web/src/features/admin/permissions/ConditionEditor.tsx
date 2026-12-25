@@ -24,7 +24,7 @@ import {
 /**
  * One condition of a row policy: a column of the table, then how it is
  * compared. The operators are the ones `operatorsFor` offers for the
- * column's type, built and read back with `buildFilter` and
+ * column's type on the data source, built and read back with `buildFilter` and
  * `readFilterExpr`, with the value lists and the controls of time the
  * question page's filters use. A row policy may also compare a column with
  * a person's attribute, which the server puts in its place.
@@ -111,6 +111,8 @@ export interface ConditionEditorProps {
   relation: RelationInfo;
   /** The table's fields, for their values. */
   fields: readonly Field[];
+  /** The functions the table's data source can compute, which run its policies; undefined when not known. */
+  supports: ReadonlySet<string> | undefined;
   /** Attribute names people have, offered when comparing with one. */
   attributes: readonly string[];
   /** The condition being changed; absent for a new one. */
@@ -156,6 +158,7 @@ export function ConditionEditor(props: ConditionEditorProps) {
 function Comparison({
   relation,
   fields,
+  supports,
   attributes,
   applyLabel,
   onApply,
@@ -167,8 +170,8 @@ function Comparison({
   const info = relation.columns.find((each) => each.name === column);
   const type = info ? columnType(info) : "unknown";
   const family = familyOf(type);
-  const functions = useFunctions();
-  const operators = operatorsFor(type, { functions });
+  const listing = { functions: useFunctions(), supports };
+  const operators = operatorsFor(type, listing);
   const comparesAttributes = family !== "temporal" && family !== "boolean";
   const [operator, setOperator] = useState(
     reading?.kind === "attribute"
@@ -193,7 +196,7 @@ function Comparison({
           args: [ref, { type: "attribute", name: attribute.trim() }],
         }
     : input
-      ? buildFilter({ ref, baseType: type }, operator, input, { functions })
+      ? buildFilter({ ref, baseType: type }, operator, input, listing)
       : null;
   const error = built && "error" in built ? built.error : null;
   const submit = (event: FormEvent) => {

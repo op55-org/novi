@@ -1,4 +1,5 @@
-import type { BaseType } from "@novi/core";
+import type { BaseType, StructuredQuery } from "@novi/core";
+import type { EditContext } from "./edits.ts";
 import { editorFor, type FilterEditor } from "./filters.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import type {
@@ -8,18 +9,33 @@ import type {
   FunctionRegistry,
   OperatorInfo,
 } from "./functions/registry.ts";
+import { stepEngine } from "./resolve.ts";
 import { familyOf } from "./types.ts";
 
 /**
  * What the builder may offer: the filter operators for a column's type, and
- * the functions that take a value of a type, limited to what the data
- * source's dialect supports.
+ * the functions that take a value of a type, limited to what the engine
+ * that runs them supports (`listingAt`, for a step of a question).
  */
 
 export interface ListingOptions {
   functions?: FunctionRegistry | undefined;
-  /** The functions the data source's dialect can run; all when absent. */
+  /** The functions the engine that will run them has; all when absent. */
   supports?: ReadonlySet<string> | undefined;
+}
+
+/**
+ * What may be offered at a step of `query`: the functions of the engine
+ * that runs the step, which is the data source's until the question joins
+ * another data source's rows (`stepEngine`).
+ */
+export function listingAt(
+  query: StructuredQuery,
+  stage: number,
+  context: EditContext,
+): ListingOptions {
+  const { supports } = stepEngine(query, stage, context.metadata, context);
+  return { functions: context.functions, supports };
 }
 
 /** A filter operator offered for a column. */

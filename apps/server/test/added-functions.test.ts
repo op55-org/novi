@@ -33,6 +33,16 @@ const written =
       ? { sql: write(first.sql, second.sql), type }
       : unsupported("Two arguments are needed.");
 
+/** One that only another engine than the sample's has SQL for. */
+const soundsLike = define({
+  name: "sounds-like",
+  category: "comparison",
+  displayName: "Sounds like",
+  params: [param("text", "string"), param("other", "string")],
+  returns: "boolean",
+  missing: "never",
+});
+
 const functions = createFunctions([
   {
     definition: define({
@@ -57,6 +67,10 @@ const functions = createFunctions([
     writers: {
       sqlite: written("boolean", (value, most) => sql`COALESCE(${value} <= ${most}, 0)`),
     },
+  },
+  {
+    definition: soundsLike,
+    writers: { another: written("boolean", (text, other) => sql`sounds(${text}, ${other})`) },
   },
 ]);
 
@@ -133,5 +147,42 @@ describe("a row policy written with an added function", () => {
     const few = count("SELECT count(*) AS n FROM orders WHERE customer_id <= 10");
     expect(few).toBeGreaterThan(0);
     expect(await counted("ordersOnly")).toEqual([{ n: few }]);
+  });
+
+  it("is refused as it is saved where the source's engine lacks the function", async () => {
+    const { admin } = world.clients;
+    const params = { id: world.ids.source };
+    const { revision, grants } = await admin.ok(permissionRoutes.data, { params });
+    const onOrders = grants.find((each) => JSON.stringify(each.rowPolicy)?.includes("customer_id"));
+    expect(onOrders).toBeDefined();
+    const status = col("status");
+    const alike = call("sounds-like", [status, lit("paid")]);
+    const cases: [Expr, string][] = [
+      [alike, "This data source cannot compute Sounds like."],
+      // Wherever in the policy it is.
+      [
+        call("or", [call("=", [status, lit("paid")]), alike]),
+        "This data source cannot compute Sounds like.",
+      ],
+      [call("rhymes", [status, lit("paid")]), "There is no function named rhymes."],
+    ];
+    for (const [rowPolicy, why] of cases) {
+      const { status: answered, body } = await admin.call(permissionRoutes.replaceData, {
+        params,
+        body: {
+          revision,
+          grants: grants.map((each) => (each === onOrders ? { ...each, rowPolicy } : each)),
+        },
+      });
+      expect(answered).toBe(400);
+      expect(body).toMatchObject({
+        error: {
+          code: "invalid-request",
+          message: `The row policy on Orders cannot be saved: ${why} Compare the column another way.`,
+        },
+      });
+    }
+    // Nothing of a refused change is kept.
+    expect((await admin.ok(permissionRoutes.data, { params })).revision).toBe(revision);
   });
 });

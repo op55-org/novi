@@ -529,6 +529,7 @@ export class FakeQuestionApi {
       [...visible(this.tables), ...this.others.flatMap((other) => visible(other.tables))],
       Object.fromEntries([...this.questions].map(([id, q]) => [id, questionInfo(q)])),
       [this.datasource, ...this.others.map((other) => other.source)],
+      this.functions,
     );
     const reads = requiredMetadata(query, known.provider);
     const levels = [
@@ -554,10 +555,7 @@ export class FakeQuestionApi {
           : "You do not have access to the data this reads. Ask an administrator for access.",
       );
     }
-    const diagnostics = resolve(query, known.provider, {
-      functions: this.functions,
-      supports: known.supports,
-    }).diagnostics;
+    const diagnostics = resolve(query, known.provider, known.calls).diagnostics;
     if (hasErrors(diagnostics)) {
       return refuse(
         400,
