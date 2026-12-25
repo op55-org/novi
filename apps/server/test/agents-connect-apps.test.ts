@@ -171,6 +171,8 @@ describe("apps nobody connects", () => {
     // Connected once, and disconnected: remembered, for whoever may allow it again.
     const ended = await connectApp(own, boss);
     await post(own, "/oauth/revoke", { client_id: ended.clientId, token: ended.access });
+    // Its code is long gone, so nothing but having been connected keeps it.
+    await db.delete(agentCodes).where(eq(agentCodes.clientId, ended.clientId));
     // Allowed today, and its code not traded: someone is connecting it.
     const allowed = await codeFor(own, boss, await registerApp(own));
     // As many strangers as there is room for but one, from as many addresses as it takes.

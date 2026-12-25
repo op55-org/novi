@@ -2,7 +2,11 @@ import { gzipSync } from "node:zlib";
 import { activityRoutes, connectRoutes, tokenRoutes } from "@novi/core";
 import { eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DOCUMENTS_PER_ADDRESS, REMEMBERED_APP_MS } from "../src/agents/authorization/apps.ts";
+import {
+  DOCUMENTS_PER_ADDRESS,
+  pruneApps,
+  REMEMBERED_APP_MS,
+} from "../src/agents/authorization/apps.ts";
 import {
   DOCUMENT_BYTES,
   DOCUMENT_TIMEOUT_MS,
@@ -401,6 +405,41 @@ describe("an app nobody is connected through any more", () => {
   it("is remembered no longer than the ended tokens it is remembered by", () => {
     expect(REMEMBERED_APP_MS).toBe(30 * DAY_MS);
     expect(REMEMBERED_APP_MS).toBeLessThanOrEqual(ENDED_TOKEN_MS);
+  });
+
+  it("goes thirty days after its connection ended, though its ended tokens are kept still", async () => {
+    const own = await createConnectServer();
+    try {
+      const boss = await own.setupAdmin();
+      await turnOnAgents(boss);
+      const { db, clock } = own.services;
+      const lasting = (expiresInDays: number) =>
+        connectApp(own, boss, { choices: { scopes: [], expiresInDays } });
+      const [disconnected, ranOut] = [await lasting(90), await lasting(1)];
+      const { tokens } = await boss.ok(tokenRoutes.list, {});
+      const longest = tokens.reduce((a, b) => (a.expiresAt > b.expiresAt ? a : b));
+      await boss.ok(tokenRoutes.revoke, { params: { id: longest.id } });
+      await db.delete(agentCodes);
+      /** The apps left after `ms` more, once those nobody uses are deleted, and no token is. */
+      const leftAfter = async (ms: number) => {
+        own.clock.advance(ms);
+        await pruneApps({ db, clock });
+        const rows = await db
+          .select({ id: agentClients.id })
+          .from(agentClients)
+          .where(eq(agentClients.kind, "dynamic"));
+        return rows.map((row) => row.id).sort();
+      };
+      expect(await leftAfter(REMEMBERED_APP_MS - 1)).toEqual(
+        [disconnected.clientId, ranOut.clientId].sort(),
+      );
+      expect(await db.$count(accessTokens)).toBe(2);
+      expect(await leftAfter(1)).toEqual([ranOut.clientId]);
+      expect(await leftAfter(DAY_MS)).toEqual([]);
+      expect(await db.$count(accessTokens)).toBe(0);
+    } finally {
+      await own.stop();
+    }
   });
 
   it("is itself again when its person allows it, and starts its thirty days anew", async () => {

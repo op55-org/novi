@@ -1388,7 +1388,9 @@ describe("what a person may be asked for", () => {
     const drafted = await call(first.access, "draft_question", { name: "Orders", ...table() });
     const { id: draftId } = (drafted.value as { draft: { id: string } }).draft;
     const publish = { draftId, change: "Made" };
+    // Asked before the app itself is allowed more, which would take back what another had taken.
     const other = await connectApp(world.server, analyst, { choices: publishing });
+    expect(await call(other.access, "publish_draft", publish)).toMatchObject({ ok: false });
     const next = await connectApp(world.server, analyst, { clientId, choices: publishing });
     // The same app of someone else takes nothing of the analyst's.
     await connectApp(world.server, world.clients.builder, { clientId, choices: publishing });
