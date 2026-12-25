@@ -117,14 +117,14 @@ const CHARTS = [
     title: "Work by team",
     type: "Timeline",
     rows: WORK.length,
-    describes: ["Done: 4 segments", "Under way: 3 segments", "Planned: 2 segments"],
+    describes: ["Done: 4 ranges", "Under way: 3 ranges", "Planned: 2 ranges"],
     writes: ["Research", "Design", "Build", "Wireframes", "Under way", "Planned"],
     change: async (panel, page) => {
       await data(panel);
       await choose(panel, page, "Color by", "Team");
     },
     after: {
-      describes: ["Research: 3 segments", "Design: 3 segments", "Build: 3 segments"],
+      describes: ["Research: 3 ranges", "Design: 3 ranges", "Build: 3 ranges"],
       writes: ["Research", "Design", "Build", "Wireframes"],
       loses: ["Under way"],
     },
@@ -519,7 +519,7 @@ function checkCard(where, chart, words) {
   const { describes = chart.describes } = chart.after;
   const drawn = total(
     words.describes,
-    /(\d+) (?:cells|segments?) in|Map of (\d+) regions colored/g,
+    /(\d+) (?:cells|segments?|ranges?) in|Map of (\d+) regions colored/g,
   );
   const left = total(
     words.describes,

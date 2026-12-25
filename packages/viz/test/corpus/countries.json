@@ -12,7 +12,6 @@
           "kind": "chart",
           "marks": {
             "regions": {
-              "click": "(a function)",
               "dimensions": ["ship_country"],
               "measures": ["sum_total"],
               "table": {
@@ -141,7 +140,6 @@
           "kind": "chart",
           "marks": {
             "regions": {
-              "click": "(a function)",
               "dimensions": ["ship_country"],
               "measures": ["sum_total"],
               "table": {
@@ -270,7 +268,6 @@
           "kind": "chart",
           "marks": {
             "regions": {
-              "click": "(a function)",
               "dimensions": ["ship_country"],
               "measures": ["sum_total"],
               "table": {

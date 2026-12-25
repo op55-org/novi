@@ -7,7 +7,6 @@
       "account": {
         "type": "timeline",
         "drawing": {
-          "annotations": ["between lanes", "still open", "names 1"],
           "issues": [
             {
               "column": "ends_on",
@@ -101,6 +100,14 @@
                       "Operations"
                     ]
                   },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
                   "line": {
                     "kind": "category",
                     "values": [
@@ -116,14 +123,6 @@
                       "3:0",
                       "3:1",
                       "3:0"
-                    ]
-                  },
-                  "until": {
-                    "kind": "time",
-                    "values": [
-                      1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                      1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                      1775260800000, 1774051200000, 1777334400000
                     ]
                   }
                 }
@@ -155,7 +154,7 @@
                 ],
                 "match": "line"
               },
-              { "label": "Ends on", "match": "until" }
+              { "label": "Ends on", "match": "last" }
             ],
             "guides": [
               {
@@ -169,35 +168,14 @@
             "marks": [
               {
                 "mark": {
-                  "dash": "-",
-                  "id": "between lanes",
-                  "pick": false,
-                  "stroke": "#d8dfde",
-                  "strokeWidth": 1,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "at" } }
-                },
-                "table": {
-                  "rows": 3,
-                  "fields": {
-                    "at": {
-                      "kind": "number",
-                      "values": [0.7083333333333333, 0.5694444444444444, 0.29166666666666674]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
                   "id": "bars",
                   "series": "state",
                   "tooltip": {
                     "content": [{ "field": "name" }],
                     "fields": ["starts_on", "ends_on", "team", "state"]
                   },
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["starts_on", "until"],
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
                   "y": "line"
                 },
                 "table": {
@@ -279,6 +257,14 @@
                         "Operations"
                       ]
                     },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
                     "line": {
                       "kind": "category",
                       "values": [
@@ -294,86 +280,6 @@
                         "3:0",
                         "3:1",
                         "3:0"
-                      ]
-                    },
-                    "until": {
-                      "kind": "time",
-                      "values": [
-                        1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                        1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                        1775260800000, 1774051200000, 1777334400000
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "caps": { "to": { "arrow": { "length": 10, "width": 28 } } },
-                  "id": "still open",
-                  "inspect": false,
-                  "legend": false,
-                  "pick": false,
-                  "series": "state",
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["until", "edge"],
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 1,
-                  "fields": {
-                    "state": { "kind": "category", "values": ["Under way"] },
-                    "edge": { "kind": "time", "values": [1777334400000] },
-                    "line": { "kind": "category", "values": ["2:1"] },
-                    "until": { "kind": "time", "values": [1777192760347.5127] }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "id": "names 1",
-                  "inspect": false,
-                  "label": {
-                    "field": "name",
-                    "style": {
-                      "align": "start",
-                      "color": "#ffffff",
-                      "halo": false,
-                      "verticalAlign": "middle"
-                    }
-                  },
-                  "pick": false,
-                  "type": "text",
-                  "x": { "field": "starts_on", "offset": 6 },
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "starts_on": {
-                      "kind": "time",
-                      "values": [
-                        1768348800000, 1769990400000, 1768176000000, 1771200000000, 1769990400000,
-                        1771804800000, 1773014400000, 1773619200000, 1770595200000
-                      ]
-                    },
-                    "line": {
-                      "kind": "category",
-                      "values": ["0:1", "0:0", "1:0", "1:0", "2:0", "2:1", "2:0", "2:1", "3:0"]
-                    },
-                    "name": {
-                      "kind": "category",
-                      "values": [
-                        "Wireframes",
-                        "Visual design",
-                        "Product data",
-                        "Search index",
-                        "Catalog",
-                        "Basket",
-                        "Checkout",
-                        "Accounts",
-                        "Payments"
                       ]
                     }
                   }
@@ -437,7 +343,6 @@
       "account": {
         "type": "timeline",
         "drawing": {
-          "annotations": ["between lanes", "still open", "names 1"],
           "issues": [
             {
               "column": "ends_on",
@@ -531,6 +436,14 @@
                       "Operations"
                     ]
                   },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
                   "line": {
                     "kind": "category",
                     "values": [
@@ -546,14 +459,6 @@
                       "3:0",
                       "3:1",
                       "3:0"
-                    ]
-                  },
-                  "until": {
-                    "kind": "time",
-                    "values": [
-                      1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                      1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                      1775260800000, 1774051200000, 1777334400000
                     ]
                   }
                 }
@@ -585,7 +490,7 @@
                 ],
                 "match": "line"
               },
-              { "label": "Ends on", "match": "until" }
+              { "label": "Ends on", "match": "last" }
             ],
             "guides": [
               {
@@ -599,35 +504,14 @@
             "marks": [
               {
                 "mark": {
-                  "dash": "-",
-                  "id": "between lanes",
-                  "pick": false,
-                  "stroke": "#d8dfde",
-                  "strokeWidth": 1,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "at" } }
-                },
-                "table": {
-                  "rows": 3,
-                  "fields": {
-                    "at": {
-                      "kind": "number",
-                      "values": [0.7083333333333333, 0.5694444444444444, 0.29166666666666674]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
                   "id": "bars",
                   "series": "state",
                   "tooltip": {
                     "content": [{ "field": "name" }],
                     "fields": ["starts_on", "ends_on", "team", "state"]
                   },
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["starts_on", "until"],
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
                   "y": "line"
                 },
                 "table": {
@@ -709,6 +593,14 @@
                         "Operations"
                       ]
                     },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
                     "line": {
                       "kind": "category",
                       "values": [
@@ -724,86 +616,6 @@
                         "3:0",
                         "3:1",
                         "3:0"
-                      ]
-                    },
-                    "until": {
-                      "kind": "time",
-                      "values": [
-                        1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                        1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                        1775260800000, 1774051200000, 1777334400000
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "caps": { "to": { "arrow": { "length": 10, "width": 28 } } },
-                  "id": "still open",
-                  "inspect": false,
-                  "legend": false,
-                  "pick": false,
-                  "series": "state",
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["until", "edge"],
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 1,
-                  "fields": {
-                    "state": { "kind": "category", "values": ["Under way"] },
-                    "edge": { "kind": "time", "values": [1777334400000] },
-                    "line": { "kind": "category", "values": ["2:1"] },
-                    "until": { "kind": "time", "values": [1777192760347.5127] }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "id": "names 1",
-                  "inspect": false,
-                  "label": {
-                    "field": "name",
-                    "style": {
-                      "align": "start",
-                      "color": "#ffffff",
-                      "halo": false,
-                      "verticalAlign": "middle"
-                    }
-                  },
-                  "pick": false,
-                  "type": "text",
-                  "x": { "field": "starts_on", "offset": 6 },
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "starts_on": {
-                      "kind": "time",
-                      "values": [
-                        1768348800000, 1769990400000, 1768176000000, 1771200000000, 1769990400000,
-                        1771804800000, 1773014400000, 1773619200000, 1770595200000
-                      ]
-                    },
-                    "line": {
-                      "kind": "category",
-                      "values": ["0:1", "0:0", "1:0", "1:0", "2:0", "2:1", "2:0", "2:1", "3:0"]
-                    },
-                    "name": {
-                      "kind": "category",
-                      "values": [
-                        "Wireframes",
-                        "Visual design",
-                        "Product data",
-                        "Search index",
-                        "Catalog",
-                        "Basket",
-                        "Checkout",
-                        "Accounts",
-                        "Payments"
                       ]
                     }
                   }
@@ -867,7 +679,6 @@
       "account": {
         "type": "timeline",
         "drawing": {
-          "annotations": ["between lanes", "still open", "names 1"],
           "issues": [
             {
               "column": "ends_on",
@@ -961,6 +772,14 @@
                       "Operations"
                     ]
                   },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
                   "line": {
                     "kind": "category",
                     "values": [
@@ -976,14 +795,6 @@
                       "3:0",
                       "3:1",
                       "3:0"
-                    ]
-                  },
-                  "until": {
-                    "kind": "time",
-                    "values": [
-                      1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                      1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                      1775260800000, 1774051200000, 1777334400000
                     ]
                   }
                 }
@@ -1015,7 +826,7 @@
                 ],
                 "match": "line"
               },
-              { "label": "Ends on", "match": "until" }
+              { "label": "Ends on", "match": "last" }
             ],
             "guides": [
               {
@@ -1029,35 +840,14 @@
             "marks": [
               {
                 "mark": {
-                  "dash": "-",
-                  "id": "between lanes",
-                  "pick": false,
-                  "stroke": "#d8dfde",
-                  "strokeWidth": 1,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "at" } }
-                },
-                "table": {
-                  "rows": 3,
-                  "fields": {
-                    "at": {
-                      "kind": "number",
-                      "values": [0.7083333333333333, 0.5694444444444444, 0.29166666666666674]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
                   "id": "bars",
                   "series": "state",
                   "tooltip": {
                     "content": [{ "field": "name" }],
                     "fields": ["starts_on", "ends_on", "team", "state"]
                   },
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["starts_on", "until"],
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
                   "y": "line"
                 },
                 "table": {
@@ -1139,6 +929,14 @@
                         "Operations"
                       ]
                     },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
                     "line": {
                       "kind": "category",
                       "values": [
@@ -1154,86 +952,6 @@
                         "3:0",
                         "3:1",
                         "3:0"
-                      ]
-                    },
-                    "until": {
-                      "kind": "time",
-                      "values": [
-                        1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                        1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                        1775260800000, 1774051200000, 1777334400000
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "caps": { "to": { "arrow": { "length": 10, "width": 28 } } },
-                  "id": "still open",
-                  "inspect": false,
-                  "legend": false,
-                  "pick": false,
-                  "series": "state",
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["until", "edge"],
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 1,
-                  "fields": {
-                    "state": { "kind": "category", "values": ["Under way"] },
-                    "edge": { "kind": "time", "values": [1777334400000] },
-                    "line": { "kind": "category", "values": ["2:1"] },
-                    "until": { "kind": "time", "values": [1777192760347.5127] }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "id": "names 1",
-                  "inspect": false,
-                  "label": {
-                    "field": "name",
-                    "style": {
-                      "align": "start",
-                      "color": "#ffffff",
-                      "halo": false,
-                      "verticalAlign": "middle"
-                    }
-                  },
-                  "pick": false,
-                  "type": "text",
-                  "x": { "field": "starts_on", "offset": 6 },
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "starts_on": {
-                      "kind": "time",
-                      "values": [
-                        1768348800000, 1769990400000, 1768176000000, 1771200000000, 1769990400000,
-                        1771804800000, 1773014400000, 1773619200000, 1770595200000
-                      ]
-                    },
-                    "line": {
-                      "kind": "category",
-                      "values": ["0:1", "0:0", "1:0", "1:0", "2:0", "2:1", "2:0", "2:1", "3:0"]
-                    },
-                    "name": {
-                      "kind": "category",
-                      "values": [
-                        "Wireframes",
-                        "Visual design",
-                        "Product data",
-                        "Search index",
-                        "Catalog",
-                        "Basket",
-                        "Checkout",
-                        "Accounts",
-                        "Payments"
                       ]
                     }
                   }
@@ -1297,7 +1015,6 @@
       "account": {
         "type": "timeline",
         "drawing": {
-          "annotations": ["between lanes", "still open", "names 1"],
           "issues": [
             {
               "column": "ends_on",
@@ -1391,6 +1108,14 @@
                       "Operations"
                     ]
                   },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
                   "line": {
                     "kind": "category",
                     "values": [
@@ -1406,14 +1131,6 @@
                       "3:0",
                       "3:1",
                       "3:0"
-                    ]
-                  },
-                  "until": {
-                    "kind": "time",
-                    "values": [
-                      1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                      1772841600000, 1773446400000, 1776470400000, 1777166198017.0386,
-                      1775260800000, 1774051200000, 1777334400000
                     ]
                   }
                 }
@@ -1445,7 +1162,7 @@
                 ],
                 "match": "line"
               },
-              { "label": "Ends on", "match": "until" }
+              { "label": "Ends on", "match": "last" }
             ],
             "guides": [
               {
@@ -1459,35 +1176,14 @@
             "marks": [
               {
                 "mark": {
-                  "dash": "-",
-                  "id": "between lanes",
-                  "pick": false,
-                  "stroke": "#d8dfde",
-                  "strokeWidth": 1,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "at" } }
-                },
-                "table": {
-                  "rows": 3,
-                  "fields": {
-                    "at": {
-                      "kind": "number",
-                      "values": [0.7083333333333333, 0.5694444444444444, 0.29166666666666674]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
                   "id": "bars",
                   "series": "state",
                   "tooltip": {
                     "content": [{ "field": "name" }],
                     "fields": ["starts_on", "ends_on", "team", "state"]
                   },
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["starts_on", "until"],
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
                   "y": "line"
                 },
                 "table": {
@@ -1569,6 +1265,14 @@
                         "Operations"
                       ]
                     },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
                     "line": {
                       "kind": "category",
                       "values": [
@@ -1584,85 +1288,6 @@
                         "3:0",
                         "3:1",
                         "3:0"
-                      ]
-                    },
-                    "until": {
-                      "kind": "time",
-                      "values": [
-                        1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                        1772841600000, 1773446400000, 1776470400000, 1777166198017.0386,
-                        1775260800000, 1774051200000, 1777334400000
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "caps": { "to": { "arrow": { "length": 10, "width": 28 } } },
-                  "id": "still open",
-                  "inspect": false,
-                  "legend": false,
-                  "pick": false,
-                  "series": "state",
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["until", "edge"],
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 1,
-                  "fields": {
-                    "state": { "kind": "category", "values": ["Under way"] },
-                    "edge": { "kind": "time", "values": [1777334400000] },
-                    "line": { "kind": "category", "values": ["2:1"] },
-                    "until": { "kind": "time", "values": [1777166198017.0386] }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "id": "names 1",
-                  "inspect": false,
-                  "label": {
-                    "field": "name",
-                    "style": {
-                      "align": "start",
-                      "color": "#ffffff",
-                      "halo": false,
-                      "verticalAlign": "middle"
-                    }
-                  },
-                  "pick": false,
-                  "type": "text",
-                  "x": { "field": "starts_on", "offset": 6 },
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 8,
-                  "fields": {
-                    "starts_on": {
-                      "kind": "time",
-                      "values": [
-                        1769990400000, 1768176000000, 1771200000000, 1769990400000, 1771804800000,
-                        1773014400000, 1773619200000, 1770595200000
-                      ]
-                    },
-                    "line": {
-                      "kind": "category",
-                      "values": ["0:0", "1:0", "1:0", "2:0", "2:1", "2:0", "2:1", "3:0"]
-                    },
-                    "name": {
-                      "kind": "category",
-                      "values": [
-                        "Visual design",
-                        "Product data",
-                        "Search index",
-                        "Catalog",
-                        "Basket",
-                        "Checkout",
-                        "Accounts",
-                        "Payments"
                       ]
                     }
                   }
@@ -1726,7 +1351,6 @@
       "account": {
         "type": "timeline",
         "drawing": {
-          "annotations": ["between lanes", "still open", "names 1"],
           "issues": [
             {
               "column": "ends_on",
@@ -1820,6 +1444,14 @@
                       "Operations"
                     ]
                   },
+                  "last": {
+                    "kind": "time",
+                    "values": [
+                      1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                      1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                      1773964800000, 1777248000000
+                    ]
+                  },
                   "line": {
                     "kind": "category",
                     "values": [
@@ -1835,14 +1467,6 @@
                       "3:0",
                       "3:1",
                       "3:0"
-                    ]
-                  },
-                  "until": {
-                    "kind": "time",
-                    "values": [
-                      1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                      1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                      1775260800000, 1774051200000, 1777334400000
                     ]
                   }
                 }
@@ -1874,7 +1498,7 @@
                 ],
                 "match": "line"
               },
-              { "label": "Ends on", "match": "until" }
+              { "label": "Ends on", "match": "last" }
             ],
             "guides": [
               {
@@ -1888,35 +1512,14 @@
             "marks": [
               {
                 "mark": {
-                  "dash": "-",
-                  "id": "between lanes",
-                  "pick": false,
-                  "stroke": "#d8dfde",
-                  "strokeWidth": 1,
-                  "type": "rule",
-                  "y": { "fraction": { "field": "at" } }
-                },
-                "table": {
-                  "rows": 3,
-                  "fields": {
-                    "at": {
-                      "kind": "number",
-                      "values": [0.7083333333333333, 0.5694444444444444, 0.29166666666666674]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
                   "id": "bars",
                   "series": "state",
                   "tooltip": {
                     "content": [{ "field": "name" }],
                     "fields": ["starts_on", "ends_on", "team", "state"]
                   },
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["starts_on", "until"],
+                  "type": "custom",
+                  "x": ["starts_on", "last"],
                   "y": "line"
                 },
                 "table": {
@@ -1998,6 +1601,14 @@
                         "Operations"
                       ]
                     },
+                    "last": {
+                      "kind": "time",
+                      "values": [
+                        1768521600000, 1769731200000, 1772150400000, 1770940800000, 1774569600000,
+                        1772755200000, 1773360000000, 1776384000000, 1773619200000, 1775174400000,
+                        1773964800000, 1777248000000
+                      ]
+                    },
                     "line": {
                       "kind": "category",
                       "values": [
@@ -2013,86 +1624,6 @@
                         "3:0",
                         "3:1",
                         "3:0"
-                      ]
-                    },
-                    "until": {
-                      "kind": "time",
-                      "values": [
-                        1768608000000, 1769817600000, 1772236800000, 1771027200000, 1774656000000,
-                        1772841600000, 1773446400000, 1776470400000, 1777192760347.5127,
-                        1775260800000, 1774051200000, 1777334400000
-                      ]
-                    }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "caps": { "to": { "arrow": { "length": 10, "width": 28 } } },
-                  "id": "still open",
-                  "inspect": false,
-                  "legend": false,
-                  "pick": false,
-                  "series": "state",
-                  "type": "segment",
-                  "width": 28,
-                  "x": ["until", "edge"],
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 1,
-                  "fields": {
-                    "state": { "kind": "category", "values": ["Under way"] },
-                    "edge": { "kind": "time", "values": [1777334400000] },
-                    "line": { "kind": "category", "values": ["2:1"] },
-                    "until": { "kind": "time", "values": [1777192760347.5127] }
-                  }
-                }
-              },
-              {
-                "mark": {
-                  "id": "names 1",
-                  "inspect": false,
-                  "label": {
-                    "field": "name",
-                    "style": {
-                      "align": "start",
-                      "color": "#ffffff",
-                      "halo": false,
-                      "verticalAlign": "middle"
-                    }
-                  },
-                  "pick": false,
-                  "type": "text",
-                  "x": { "field": "starts_on", "offset": 6 },
-                  "y": "line"
-                },
-                "table": {
-                  "rows": 9,
-                  "fields": {
-                    "starts_on": {
-                      "kind": "time",
-                      "values": [
-                        1768348800000, 1769990400000, 1768176000000, 1771200000000, 1769990400000,
-                        1771804800000, 1773014400000, 1773619200000, 1770595200000
-                      ]
-                    },
-                    "line": {
-                      "kind": "category",
-                      "values": ["0:1", "0:0", "1:0", "1:0", "2:0", "2:1", "2:0", "2:1", "3:0"]
-                    },
-                    "name": {
-                      "kind": "category",
-                      "values": [
-                        "Wireframes",
-                        "Visual design",
-                        "Product data",
-                        "Search index",
-                        "Catalog",
-                        "Basket",
-                        "Checkout",
-                        "Accounts",
-                        "Payments"
                       ]
                     }
                   }
