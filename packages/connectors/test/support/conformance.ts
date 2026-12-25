@@ -1227,7 +1227,9 @@ export function describeConformance(
       }
       const tables: IntrospectedTable[] = [];
       for await (const page of connection.introspect()) tables.push(...page);
-      const visits = tables.find(({ schema, name }) => schema === engine.schema && name === "visits");
+      const visits = tables.find(
+        ({ schema, name }) => schema === engine.schema && name === "visits",
+      );
       expect(visits?.columns.map((column) => column.name)).toEqual(["id", "region", "branch"]);
       // A link holds one column, and one alone matches every branch of a region.
       expect(visits?.foreignKeys).toEqual([]);

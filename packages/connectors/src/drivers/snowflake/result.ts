@@ -184,7 +184,13 @@ function checkAnswer(statement: Statement, reader: AnswerReader, whole: boolean)
   if (code !== null && code !== SUCCEEDED && code !== TOO_LARGE) {
     if (!isTrouble(code)) throw unreadableAnswer();
     // Said as the same code is in a refusal.
-    throw new ServerError({ status: 422, code, sqlState: null, message: "", statementHandle: handle });
+    throw new ServerError({
+      status: 422,
+      code,
+      sqlState: null,
+      message: "",
+      statementHandle: handle,
+    });
   }
   if (code === null && whole) throw unreadableAnswer();
 }

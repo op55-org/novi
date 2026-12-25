@@ -358,7 +358,9 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
         Object.keys(value).sort().join() !== "type,value" ||
         !BINDING_TYPES.has(value.type) ||
         !(value.value === null || typeof value.value === "string") ||
-        (value.type === "FIXED" && value.value !== null && !/^-?\d{1,38}$/.test(String(value.value)))
+        (value.type === "FIXED" &&
+          value.value !== null &&
+          !/^-?\d{1,38}$/.test(String(value.value)))
       ) {
         throw invalid(`Invalid binding ${name}.`);
       }

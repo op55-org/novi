@@ -226,9 +226,7 @@ const CATALOG = (database: string): FixtureCatalog => ({
       rows: 3,
       columns: orderColumns,
       primaryKey: ["id"],
-      foreignKeys: [
-        { columns: ["customer_id"], schema: SCHEMA, table: "customers", to: ["id"] },
-      ],
+      foreignKeys: [{ columns: ["customer_id"], schema: SCHEMA, table: "customers", to: ["id"] }],
     },
     { schema: SCHEMA, name: "big_orders", type: "VIEW", columns: orderColumns },
     { schema: SCHEMA, name: "types_demo", rows: 2, columns: [id] },

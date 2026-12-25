@@ -849,8 +849,16 @@ describe("the rows of a statement", () => {
         refused,
         (text, partition) => (partition === "1" ? text.replace("]}", ',["9"]]}') : text),
       ],
-      ["fewer in all than its partitions hold", refused, (text) => text.replace('"numRows":4', '"numRows":3')],
-      ["more in all than its partitions hold", refused, (text) => text.replace('"numRows":4', '"numRows":5')],
+      [
+        "fewer in all than its partitions hold",
+        refused,
+        (text) => text.replace('"numRows":4', '"numRows":3'),
+      ],
+      [
+        "more in all than its partitions hold",
+        refused,
+        (text) => text.replace('"numRows":4', '"numRows":5'),
+      ],
       ["cancelled", "query-cancelled", (text) => text.replace('"090001"', '"000604"')],
       ["out of time", "query-timeout", (text) => text.replace('"090001"', '"000630"')],
       ["ended otherwise", refused, (text) => text.replace('"090001"', '"012345"')],
@@ -1103,11 +1111,9 @@ describe("stopping a statement at Snowflake", () => {
     });
     const connection = await ready(service);
     const from = Date.now();
-    const { sent } = await stopped(
-      connection,
-      () => until(() => service.statements.length === 1),
-      { timeoutMs: 300 },
-    );
+    const { sent } = await stopped(connection, () => until(() => service.statements.length === 1), {
+      timeoutMs: 300,
+    });
     const [outcome] = await Promise.all(sent);
     expect(outcome).toMatchObject({ confirmed: false, reason: expect.stringMatching(/confirm/) });
     // Held until the statement's own time limit, the run's and two seconds, had passed.
@@ -1295,7 +1301,8 @@ describe("what Snowflake refuses", () => {
 });
 
 describe("a token that comes back", () => {
-  const tokenOf = (arrived: Arrived) => arrived.headers.authorization?.slice("Bearer ".length) ?? "";
+  const tokenOf = (arrived: Arrived) =>
+    arrived.headers.authorization?.slice("Bearer ".length) ?? "";
 
   /** `value` with its text at `at`, counted from 0, replaced; how many texts it holds is counted in `seen`. */
   const replaced = (value: unknown, at: number, by: string, seen: { texts: number }): unknown => {
@@ -1424,7 +1431,10 @@ describe("a token that comes back", () => {
         if (first !== undefined) return undefined;
         first = tokenOf(arrived);
         await waiting;
-        return { status: 401, body: { code: first, message: `Refused: ${first}.`, sqlState: first } };
+        return {
+          status: 401,
+          body: { code: first, message: `Refused: ${first}.`, sqlState: first },
+        };
       },
     });
     const connection = await connect(service, {}, context(), { now: () => now });

@@ -192,8 +192,7 @@ function clockOf(text: string): { milliseconds: number; text: string } | undefin
   const [, clock = "", nanoseconds = ""] = match;
   const [hours, minutes, seconds] = clock.split(":").map(Number) as [number, number, number];
   return {
-    milliseconds:
-      ((hours * 60 + minutes) * 60 + seconds) * 1000 + Number(nanoseconds.slice(0, 3)),
+    milliseconds: ((hours * 60 + minutes) * 60 + seconds) * 1000 + Number(nanoseconds.slice(0, 3)),
     text: `${clock}${fractionText(nanoseconds)}`,
   };
 }

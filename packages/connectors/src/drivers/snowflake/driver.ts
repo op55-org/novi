@@ -679,10 +679,7 @@ class SnowflakeConnection implements Connection {
  * gives is whole: an answer without one of `columns`, one Snowflake says
  * holds only part of the rows, and one too large to hold are refused.
  */
-async function allRows(
-  statement: Statement,
-  columns: readonly string[],
-): Promise<CatalogRow[]> {
+async function allRows(statement: Statement, columns: readonly string[]): Promise<CatalogRow[]> {
   const result = await Result.open(statement, await statement.run());
   const names = result.description.columns.map((column) => column.name);
   const missing = columns.find((name) => !names.includes(name));
