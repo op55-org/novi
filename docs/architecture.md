@@ -1113,6 +1113,7 @@ among them, and stores the name the column has there:
 | One the question's columns have, known or waiting for a run | Itself |
 | A key made for this SQL, before the SQL has run | The key this question's next run gives the same place |
 | A key made for this SQL and these ordered names, once they are known | The name the output has now |
+| A key made for this SQL with variables and other names, by the generation after the question's | The key an answer with those names gives the same place. A variable's value can add columns to an answer, and the question keeps only those it has without one |
 | Any other key, a reserved name, or the label of a column under another key | Nothing. The save asks the person to run the question and choose again |
 
 Both halves of a key's digest are keyed by the server. One proves the

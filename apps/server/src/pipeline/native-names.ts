@@ -330,6 +330,8 @@ export function offersColumns(row: Owner): boolean {
  * for the same SQL becomes the one this question's next run gives the same
  * place. Once the columns are known, a key made for the same SQL and the
  * same ordered names is the column in its place, under the name it has now.
+ * One made for other names is kept only where a variable's value can have
+ * given them.
  */
 export function chosenColumn(name: string, row: Owner, sign: () => string): string | null {
   const waits = !currentLayout(row.resultColumns).length;
@@ -345,7 +347,13 @@ export function chosenColumn(name: string, row: Owner, sign: () => string): stri
   const { prefix, generation, index } = key;
   if (!waits) {
     const made = issuer(columns.map(label), sign)(prefix, generation, index);
-    return made === name ? (columns[index]?.name ?? null) : null;
+    if (made === name) return columns[index]?.name ?? null;
+    // A value for a variable can give the SQL other columns than those the
+    // question keeps, which are its columns without one. Such an answer
+    // names them by the generation after the question's.
+    const ahead =
+      prefix === book.prefix ? generation === book.generation + 1 : prefix === prefixOf("");
+    if (!ahead || row.query.type !== "native" || !row.query.tags.length) return null;
   }
   if (key.mark !== markOf(sign(), tokenOf(prefix, generation, index))) return null;
   // Another question gives keys to single names it may not use. This one can
