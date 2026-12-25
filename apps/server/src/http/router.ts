@@ -13,6 +13,7 @@ import { getCookie } from "hono/cookie";
 import { matchedRoutes } from "hono/route";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
+import { stillNames } from "../identity/arrival.ts";
 import { resolveSession, type SessionInfo, sessionCookieName } from "../identity/sessions.ts";
 import { isAdministrator, loadUserSubject, type UserSubject } from "../identity/subject.ts";
 import type { Actor, RequestInfo, Services } from "../services.ts";
@@ -44,6 +45,8 @@ export interface AppEnv {
   Bindings: { incoming?: unknown };
   Variables: {
     request: RequestInfo;
+    /** Whether the connection came from an address in `NOVI_SIGN_IN_PROXIES`. */
+    fromSignInProxy: boolean;
     /** Loaded once, on first use: who the request is from, or null. */
     auth: Promise<Authenticated | null>;
     /** Set on a page Novi serves: the nonce its `<style>` elements carry (`http/web.ts`). */
@@ -206,7 +209,9 @@ async function readJson(c: Context<AppEnv>, limit: number): Promise<unknown> {
 
 /**
  * Who a request is from: a session cookie's live session and its active
- * person. Loaded at most once per request.
+ * person. A session begun through a provider that reads each request
+ * counts only while this one names its person. Loaded at most once per
+ * request.
  */
 export function authenticate(
   services: Services,
@@ -218,7 +223,7 @@ export function authenticate(
     const token = getCookie(c, sessionCookieName(services.config.site.secure));
     if (!token) return null;
     const session = await resolveSession(services, token);
-    if (!session) return null;
+    if (!session || !(await stillNames(services, c, session))) return null;
     const subject = await loadUserSubject(services.db, session.userId, session.id);
     return subject ? { subject, session } : null;
   })();

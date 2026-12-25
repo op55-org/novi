@@ -7,6 +7,7 @@ import {
   EVERYONE_GROUP_ID,
   type FormValue,
   type GroupMapping,
+  isNoviError,
   NoviError,
   newId,
   type ProviderCheck,
@@ -34,8 +35,7 @@ import { audit } from "../services/audit.ts";
 import { readSignInRequired } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { administratorsWhoCanSignIn, assertAdministratorRemains } from "./administrators.ts";
-import { namesLoopback } from "./outbound.ts";
-import type { ProviderAddresses, RedirectProvider, RedirectProviderConfig } from "./providers.ts";
+import type { ConfiguredProvider, ProviderAddresses, ProviderConfig } from "./providers.ts";
 import {
   capProviderSessions,
   countProviderSessions,
@@ -43,9 +43,10 @@ import {
   isProviderSession,
   noteSessionsEnded,
 } from "./sessions.ts";
+import { wayInIds } from "./ways-in.ts";
 
 /**
- * Sign-in providers that redirect, for administrators: their rows, their
+ * Sign-in providers of every shape, for administrators: their rows, their
  * secrets, and the rules that decide who gets in. A provider is added
  * turned off, saved by revision, and enabled apart from saving.
  */
@@ -99,7 +100,9 @@ function sealSecrets(
 export function configOf(
   services: Pick<Services, "secrets" | "config">,
   row: ProviderRow,
-): RedirectProviderConfig {
+): ProviderConfig {
+  const { requiredClaim } = row.admission.rules;
+  const mappings = [...row.groupMappings.mappings, ...row.attributeMappings.mappings];
   return {
     id: row.id,
     slug: row.slug,
@@ -107,6 +110,12 @@ export function configOf(
     revision: row.revision,
     settings: row.settings,
     secrets: openSecrets(services, row),
+    claims: [
+      ...new Set([
+        ...(requiredClaim ? [requiredClaim.claim] : []),
+        ...mappings.map((mapping) => mapping.claim),
+      ]),
+    ],
   };
 }
 
@@ -114,23 +123,6 @@ export function configOf(
 export function addressesOf(services: Pick<Services, "config">, slug: string): ProviderAddresses {
   const at = `${services.config.site.origin}/auth/${slug}`;
   return { callback: `${at}/callback`, metadata: `${at}/metadata` };
-}
-
-/**
- * Why no one could come back to this server from a provider of this kind,
- * in words that say what to do; null when they can. An answer that a page
- * of the provider's posts needs the cookie that binds the attempt to the
- * browser, which goes with a form from another site only over HTTPS
- * (`setBindingCookie`). This machine's own address is let through: a
- * provider on it is the same site, which is how one is tried.
- */
-export function cannotReturn(
-  services: Pick<Services, "config">,
-  kind: Pick<RedirectProvider, "answers" | "displayName">,
-): string | null {
-  const { origin, secure } = services.config.site;
-  if (kind.answers.by !== "form" || secure || namesLoopback(new URL(origin).hostname)) return null;
-  return `People could not come back from a ${kind.displayName} provider to ${origin}: browsers let its page send them on to Novi only over https. Give Novi an https address, and set NOVI_SITE_URL to it.`;
 }
 
 export async function findProvider(executor: Executor, id: string): Promise<ProviderRow | null> {
@@ -144,8 +136,8 @@ async function loadProvider(executor: Executor, id: string): Promise<ProviderRow
   return row;
 }
 
-function implementationOf(services: Pick<Services, "signIn">, type: string): RedirectProvider {
-  const implementation = services.signIn.redirect(type);
+function implementationOf(services: Pick<Services, "signIn">, type: string): ConfiguredProvider {
+  const implementation = services.signIn.kind(type);
   if (!implementation) {
     throw new NoviError(
       "unsupported",
@@ -176,7 +168,7 @@ function summaryOf(
   return {
     id: row.id,
     type: row.type,
-    typeName: services.signIn.redirect(row.type)?.displayName ?? row.type,
+    typeName: services.signIn.kind(row.type)?.displayName ?? row.type,
     name: row.name,
     enabled: row.enabled,
     people,
@@ -189,7 +181,7 @@ async function describe(
   row: ProviderRow,
 ): Promise<SignInProvider> {
   const people = (await peopleCounts(executor, [row.id])).get(row.id) ?? 0;
-  const implementation = services.signIn.redirect(row.type);
+  const implementation = services.signIn.kind(row.type);
   const secretKeys = new Set(implementation ? secretControlKeys(implementation.form) : []);
   const stored = openSecrets(services, row);
   for (const key of Object.keys(stored)) secretKeys.add(key);
@@ -209,7 +201,7 @@ async function describe(
     ...summaryOf(services, row, people),
     typeAvailable: implementation !== undefined,
     slug: row.slug,
-    registration: implementation?.registration(addressesOf(services, row.slug)) ?? [],
+    registration: implementation?.registration?.(addressesOf(services, row.slug)) ?? [],
     settings: row.settings,
     secrets: Object.fromEntries([...secretKeys].map((key) => [key, { set: key in stored }])),
     admission: row.admission.rules,
@@ -243,15 +235,16 @@ async function nextSlug(executor: Executor, type: string): Promise<string> {
 
 export async function listKinds(services: Services): Promise<SignInProviderKind[]> {
   const kinds: SignInProviderKind[] = [];
-  for (const provider of services.signIn.list()) {
-    if (provider.shape !== "redirect") continue;
-    const slug = await nextSlug(services.db, provider.type);
+  for (const kind of services.signIn.kinds()) {
+    const slug = await nextSlug(services.db, kind.type);
     kinds.push({
-      type: provider.type,
-      displayName: provider.displayName,
-      form: provider.form,
+      type: kind.type,
+      displayName: kind.displayName,
+      shape: kind.shape,
+      ...(kind.shape === "credentials" ? { prompt: { name: kind.nameLabel } } : {}),
+      form: kind.form,
       slug,
-      registration: provider.registration(addressesOf(services, slug)),
+      registration: kind.registration?.(addressesOf(services, slug)) ?? [],
     });
   }
   return kinds;
@@ -274,7 +267,7 @@ export async function publishedMetadata(
     .where(eq(signInProviders.slug, slug));
   const addresses = addressesOf(services, slug);
   if (row) return services.signIn.redirect(row.type)?.metadata?.(addresses) ?? null;
-  for (const kind of services.signIn.list()) {
+  for (const kind of services.signIn.kinds()) {
     if (kind.shape !== "redirect" || !kind.metadata) continue;
     if ((await nextSlug(services.db, kind.type)) === slug) return kind.metadata(addresses);
   }
@@ -318,25 +311,69 @@ async function checkGroupMappings(
   }
 }
 
+/** A saved provider's settings and secrets, for a form that is a change of it. */
+interface Saved {
+  settings: FormValue;
+  secrets: Record<string, string>;
+}
+
+const savedOf = (services: Pick<Services, "secrets">, row: ProviderRow): Saved => ({
+  settings: row.settings,
+  secrets: openSecrets(services, row),
+});
+
+const sameValue = (a: FormValue[string] | undefined, b: FormValue[string] | undefined) =>
+  JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** A form as read: what will be saved, and the stored secrets it leaves alone, by key. */
+interface ReadForm extends Saved {
+  kept: readonly string[];
+  doubt?: string | undefined;
+}
+
 /**
  * The form's value, checked by the form and the kind, with the secrets it
- * will have: those given, and the stored ones it leaves alone.
+ * will have: those given, and the stored ones it leaves alone. Before it
+ * is used, `assertSecretsStay` says whether those may go along.
  */
 async function readForm(
   services: Services,
-  implementation: RedirectProvider,
+  implementation: ConfiguredProvider,
   value: FormValue,
-  stored: Record<string, string>,
-): Promise<{ settings: FormValue; secrets: Record<string, string> }> {
-  checkFormValue(implementation.form, value, new Set(Object.keys(stored)));
+  saved: Saved = { settings: {}, secrets: {} },
+): Promise<ReadForm> {
+  checkFormValue(implementation.form, value, new Set(Object.keys(saved.secrets)));
   const split = splitSecrets(implementation.form, value);
-  const secrets = { ...stored };
+  const secrets = { ...saved.secrets };
   for (const [key, secret] of Object.entries(split.secrets)) {
     if (secret === null) delete secrets[key];
     else secrets[key] = secret;
   }
-  const settings = await implementation.normalize(services, split.settings, secrets);
-  return { settings, secrets };
+  const { settings, doubt } = await implementation.normalize(services, split.settings, secrets);
+  const kept = Object.keys(saved.secrets).filter(
+    (key) => secrets[key] !== undefined && split.secrets[key] === undefined,
+  );
+  return { settings, secrets, kept, doubt };
+}
+
+/**
+ * Refuses a form that would send a stored secret somewhere it was not
+ * entered for: one that changes the settings that say where secrets go
+ * (the kind's `resetOn`) and leaves one alone. It is asked for again.
+ */
+function assertSecretsStay(
+  implementation: ConfiguredProvider,
+  from: FormValue,
+  form: ReadForm,
+): void {
+  const moved = implementation.resetOn?.find((key) => !sameValue(form.settings[key], from[key]));
+  const [kept] = form.kept;
+  if (moved === undefined || kept === undefined) return;
+  throw new NoviError(
+    "invalid-request",
+    `The ${labelOf(implementation, moved)} changed. Enter the ${labelOf(implementation, kept)} again, so it goes only where you mean it to.`,
+    { details: { field: kept } },
+  );
 }
 
 const slugTaken = () =>
@@ -360,7 +397,7 @@ export async function createProvider(
   },
 ): Promise<SignInProvider> {
   const implementation = implementationOf(services, input.type);
-  const { settings, secrets } = await readForm(services, implementation, input.settings, {});
+  const { settings, secrets } = await readForm(services, implementation, input.settings);
   return transaction(services.db, async (tx) => {
     await checkGroupMappings(tx, input.groupMappings ?? []);
     const now = services.clock.now();
@@ -416,7 +453,7 @@ export async function updateProvider(
   const form =
     changes.settings === undefined
       ? null
-      : await readForm(services, implementation, changes.settings, openSecrets(services, read));
+      : await readForm(services, implementation, changes.settings, savedOf(services, read));
   return transaction(services.db, async (tx) => {
     const [current] = await tx
       .select()
@@ -430,13 +467,18 @@ export async function updateProvider(
         `Someone changed ${current.name} while you were editing. Reload it and make your changes again.`,
       );
     }
-    if (form !== null) await assertSubjectsKept(tx, implementation, current, form.settings);
+    if (form !== null) {
+      // First, since a secret entered again would not let that change through.
+      await assertSubjectsKept(tx, implementation, current, form.settings);
+      assertSecretsStay(implementation, current.settings, form);
+    }
     if (changes.groupMappings !== undefined) {
       await checkGroupMappings(tx, changes.groupMappings);
       // Nothing mapped to Administrators any more: what it gave there goes at each next sign-in.
       const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
       if (maps(current.groupMappings.mappings) && !maps(changes.groupMappings)) {
         await assertAdministratorRemains(
+          services,
           tx,
           { provider: { providerId: id, signIn: false, memberships: true } },
           `Mapping nothing to Administrators from ${current.name}`,
@@ -486,13 +528,12 @@ export async function updateProvider(
  */
 async function assertSubjectsKept(
   executor: Executor,
-  implementation: RedirectProvider,
+  implementation: ConfiguredProvider,
   current: ProviderRow,
   settings: FormValue,
 ): Promise<void> {
   const changed = implementation.identifies.filter(
-    (key) =>
-      JSON.stringify(current.settings[key] ?? null) !== JSON.stringify(settings[key] ?? null),
+    (key) => !sameValue(current.settings[key], settings[key]),
   );
   if (changed.length === 0) return;
   const people = (await peopleCounts(executor, [current.id])).get(current.id) ?? 0;
@@ -506,7 +547,7 @@ async function assertSubjectsKept(
 }
 
 /** A form control's label in lower case, for a sentence: "issuer", "client ID". */
-function labelOf(implementation: RedirectProvider, key: string): string {
+function labelOf(implementation: ConfiguredProvider, key: string): string {
   for (const section of implementation.form.sections) {
     for (const control of section.controls) {
       if (control.key === key)
@@ -519,22 +560,28 @@ function labelOf(implementation: RedirectProvider, key: string): string {
 /** Serializes changes to which providers are enabled and whether one is required; an arbitrary constant. */
 export const SIGN_IN_LOCK = 7_366_840_114;
 
-/** Whether `id` is the last enabled provider while single sign-on is required. */
-async function isLastRequired(executor: Executor, id: string): Promise<boolean> {
+/** Whether `id` is the only provider people can sign in through while single sign-on is required. */
+async function isLastRequired(
+  services: Services,
+  executor: Executor,
+  id: string,
+): Promise<boolean> {
   if (!(await readSignInRequired(executor))) return false;
-  const [row] = await executor
-    .select({ count: sql<number>`count(*)::int` })
-    .from(signInProviders)
-    .where(and(eq(signInProviders.enabled, true), sql`${signInProviders.id} <> ${id}`));
-  return (row?.count ?? 0) === 0;
+  const ways = await wayInIds(services, executor);
+  return ways.length === 1 && ways[0] === id;
 }
 
-/** Refuses when `id` is the last enabled provider while single sign-on is required. */
-async function assertNotLastRequired(executor: Executor, id: string, verb: string): Promise<void> {
-  if (await isLastRequired(executor, id)) {
+/** Refuses when `id` is the only way in while single sign-on is required. */
+async function assertNotLastRequired(
+  services: Services,
+  executor: Executor,
+  id: string,
+  verb: string,
+): Promise<void> {
+  if (await isLastRequired(services, executor, id)) {
     throw new NoviError(
       "conflict",
-      `Single sign-on is required and this is the only provider enabled, so it cannot be ${verb}. Stop requiring single sign-on first.`,
+      `Single sign-on is required and this is the only provider people can sign in through, so it cannot be ${verb}. Stop requiring single sign-on first.`,
     );
   }
 }
@@ -551,9 +598,9 @@ async function lockProvider(executor: Executor, id: string): Promise<ProviderRow
 }
 
 /**
- * Turns a provider on or off. Turning it on is refused where no one could
- * come back from it (`cannotReturn`). Turning it off ends the sessions begun
- * through it, and is refused when it is the last one on while single
+ * Turns a provider on or off. Turning it on is refused where this server
+ * cannot use it (its kind's `cannotUse`). Turning it off ends the sessions
+ * begun through it, and is refused when it is the only way in while single
  * sign-on is required, or when no administrator who can sign in would be
  * left.
  */
@@ -568,13 +615,17 @@ export async function setProviderEnabled(
     // Held before the administrators' lock, as a sign-in through it holds it first.
     const current = await lockProvider(tx, id);
     if (enabled) {
-      const cannot = cannotReturn(services, implementationOf(services, current.type));
-      if (cannot !== null) throw new NoviError("conflict", cannot);
+      const cannot = implementationOf(services, current.type).cannotUse?.(
+        services,
+        current.settings,
+      );
+      if (cannot) throw new NoviError("conflict", cannot);
     }
     let signedOut = 0;
     if (!enabled && current.enabled) {
-      await assertNotLastRequired(tx, id, "turned off");
+      await assertNotLastRequired(services, tx, id, "turned off");
       await assertAdministratorRemains(
+        services,
         tx,
         { provider: { providerId: id, signIn: true, memberships: false } },
         `Turning ${current.name} off`,
@@ -603,7 +654,7 @@ export async function setProviderEnabled(
  * Deletes a provider. Its identities, attempts, the sessions begun through
  * it, and the memberships it gave go with it (each membership audited as
  * one removed by hand is); the attributes it gave are removed from their
- * people, whose revisions are raised. Refused when it is the last one on
+ * people, whose revisions are raised. Refused when it is the only way in
  * while single sign-on is required, or when no administrator who can sign
  * in would be left.
  */
@@ -613,7 +664,7 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
     // Locked in the order a sign-in and a change of a person lock them: the provider, the
     // people it changes, their memberships, and then the administrators' lock.
     const current = await lockProvider(tx, id);
-    if (current.enabled) await assertNotLastRequired(tx, id, "deleted");
+    await assertNotLastRequired(services, tx, id, "deleted");
     await tx
       .select({ id: users.id })
       .from(users)
@@ -632,6 +683,7 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
       .orderBy(asc(memberships.userId), asc(memberships.groupId))
       .for("update");
     await assertAdministratorRemains(
+      services,
       tx,
       { provider: { providerId: id, signIn: true, memberships: true } },
       `Deleting ${current.name}`,
@@ -704,6 +756,8 @@ export async function providerImpact(
     async (tx) => {
       const current = await loadProvider(tx, id);
       const required = await readSignInRequired(tx);
+      const ways = await wayInIds(services, tx);
+      const others = ways.filter((way) => way !== id);
       const [lose] = await tx
         .select({ count: sql<number>`count(distinct ${identities.userId})::int` })
         .from(identities)
@@ -713,9 +767,11 @@ export async function providerImpact(
             eq(identities.providerId, id),
             eq(users.active, true),
             required ? undefined : sql`${users.passwordHash} is null`,
+            // One that signs no one in now takes no way in with it.
+            ways.includes(id) ? undefined : sql`false`,
             sql`not exists (
-              select 1 from identities o join sign_in_providers p on p.id = o.provider_id
-              where o.user_id = ${identities.userId} and p.enabled and o.provider_id <> ${id})`,
+              select 1 from identities o
+              where o.user_id = ${identities.userId} and ${inIds(sql.raw("o.provider_id"), others)})`,
           ),
         );
       const given = await tx
@@ -730,15 +786,15 @@ export async function providerImpact(
         .from(providedAttributes)
         .where(eq(providedAttributes.providerId, id));
       // Counted without the administrators' lock: the change itself counts again under it.
-      const now = (await administratorsWhoCanSignIn(tx, null)).length;
+      const now = (await administratorsWhoCanSignIn(services, tx, null)).length;
       const strands = async (memberships: boolean) =>
         now > 0 &&
         (
-          await administratorsWhoCanSignIn(tx, {
+          await administratorsWhoCanSignIn(services, tx, {
             provider: { providerId: id, signIn: true, memberships },
           })
         ).length === 0;
-      const last = current.enabled && (await isLastRequired(tx, id));
+      const last = await isLastRequired(services, tx, id);
       const refusal = async (memberships: boolean): Promise<ProviderRefusal | null> =>
         last ? "required" : (await strands(memberships)) ? "last-administrator" : null;
       return {
@@ -759,16 +815,42 @@ export async function providerImpact(
 }
 
 /**
- * Checks unsaved settings of a kind: that this server can take its
- * answers, and what the provider publishes.
+ * Asks a provider about itself with settings not saved yet: a new one's,
+ * or a change of a saved one's, whose stored secrets stand in for those
+ * left alone. What the form or the kind refuses, or this server cannot
+ * use, is what is wrong.
  */
 export async function checkProvider(
   services: Services,
-  input: { type: string; settings: FormValue },
+  input: {
+    type: string;
+    settings: FormValue;
+    saved?: { id: string; revision: number } | undefined;
+  },
 ): Promise<ProviderCheck> {
   const implementation = implementationOf(services, input.type);
-  const problem = cannotReturn(services, implementation);
-  if (problem !== null) return { ok: false, problem };
-  const { settings } = splitSecrets(implementation.form, input.settings);
-  return implementation.check(services, settings);
+  let saved: Saved | undefined;
+  if (input.saved) {
+    const row = await loadProvider(services.db, input.saved.id);
+    if (row.type !== input.type || row.revision !== input.saved.revision) {
+      throw new NoviError(
+        "conflict",
+        `Someone changed ${row.name} while you were editing. Reload it and make your changes again.`,
+      );
+    }
+    saved = savedOf(services, row);
+  }
+  let form: ReadForm;
+  try {
+    form = await readForm(services, implementation, input.settings, saved);
+    if (saved) assertSecretsStay(implementation, saved.settings, form);
+  } catch (error) {
+    if (isNoviError(error) && error.code === "invalid-request") {
+      return { ok: false, problem: error.message };
+    }
+    throw error;
+  }
+  const problem = implementation.cannotUse?.(services, form.settings) ?? form.doubt;
+  if (problem) return { ok: false, problem };
+  return implementation.check(services, form.settings, form.secrets);
 }

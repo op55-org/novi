@@ -445,7 +445,10 @@ describe("a Novi whose address is plain http", () => {
       const refused = { error: { code: "conflict", message: expect.stringMatching(said) } };
       for (const answer of [
         await admin.call(signInProviderRoutes.setEnabled, { params, body: { enabled: true } }),
-        await admin.call(signInProviderRoutes.startTrial, { params }),
+        await admin.call(signInProviderRoutes.startTrial, {
+          params,
+          body: { revision: added.revision },
+        }),
       ]) {
         expect(answer.status).toBe(409);
         expect(answer.body).toMatchObject(refused);
@@ -458,8 +461,7 @@ describe("a Novi whose address is plain http", () => {
         sql`update sign_in_providers set enabled = true where id = ${added.id}`,
       );
       const start = await plain.client().call(authRoutes.startProvider, { params, body: {} });
-      expect(start.status).toBe(503);
-      expect(JSON.stringify(start.body)).toContain("Tell an administrator");
+      expect(start).toMatchObject({ status: 404, body: { error: { code: "not-found" } } });
 
       // A provider that sends people back by a link is not held to it.
       const linked = await admin.ok(signInProviderRoutes.check, {
@@ -527,8 +529,11 @@ function browserOf(client: TestClient): Browser {
 /** Runs a trial to the page that would complete it. */
 async function tryAs(who: SamlPerson, browser = browserOf(world.admin)) {
   world.idp.approveAs(who);
+  const params = { id: world.provider.id };
+  const { revision } = await world.admin.ok(signInProviderRoutes.get, { params });
   const { redirectUrl } = await browser.ok(signInProviderRoutes.startTrial, {
-    params: { id: world.provider.id },
+    params,
+    body: { revision },
   });
   const { fields } = formIn((await browser.visit(redirectUrl)).body);
   const back = await browser.post(CALLBACK, fields);
@@ -692,7 +697,10 @@ describe("who may see and change it", () => {
     [
       "start a trial",
       (client) =>
-        client.call(signInProviderRoutes.startTrial, { params: { id: world.provider.id } }),
+        client.call(signInProviderRoutes.startTrial, {
+          params: { id: world.provider.id },
+          body: { revision: 1_000_000 },
+        }),
     ],
     [
       "complete a trial",

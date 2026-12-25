@@ -165,7 +165,7 @@ function Requirement({ settings }: { settings: SignInSettings }) {
   const [asking, setAsking] = useState<boolean | null>(null);
   const why =
     settings.cannotRequire === "no-provider"
-      ? t("Turn a provider on first.")
+      ? t("First turn on a provider people can sign in through.")
       : settings.cannotRequire === "not-through-provider"
         ? t("Sign in through a provider that is on first, so you know it works.")
         : undefined;

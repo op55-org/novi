@@ -6,12 +6,14 @@
 # (NOVI_SIGN_IN_LOOPBACK_HTTP=true). It adds a provider, so it runs once per
 # installation; what else it changes it puts back.
 
-# No provider yet. Adding one: its callback address first, its settings
+# No provider yet. Adding one: its kind, its callback address first, its settings
 # checked, then added, turned off, with its secret never shown.
 /admin/sign-in
   expect=text=No sign-in providers yet
   shot=01-none
   click=role=link[name="Add a provider"]
+  expect=role=link[name="OpenID Connect"]
+  shot=01a-kinds
   click=role=link[name="OpenID Connect"]
   expect=role=textbox[name="Callback address"]
   shot=02-new

@@ -8,6 +8,7 @@ import {
   NoviError,
 } from "@novi/core";
 import type { Services } from "../../services.ts";
+import { cannotPostBack } from "../cookies.ts";
 import { mayReach, namesLoopback, outboundCause, outboundFor } from "../outbound.ts";
 import type { RedirectProvider } from "../providers.ts";
 import { type Certificate, CertificateError, readCertificates } from "./certificates.ts";
@@ -264,6 +265,8 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
     form: FORM,
     // A name ID is unique at its issuer; another attribute names people by other words.
     identifies: ["issuer", "subjectAttribute"],
+    // The provider's page posts its answer. Read where ways in are counted, it asks nothing else.
+    cannotUse: ({ config }) => cannotPostBack(config, "SAML"),
     // SAML has no word for it.
     verifiesAddresses: false,
     registration: (addresses) => [
@@ -279,31 +282,24 @@ export function createSamlProvider(options: SamlOptions = {}): RedirectProvider 
     problems: SAML_PROBLEMS,
 
     async normalize(services, value) {
-      const { signOnUrl, issuer, certificates } = await readSettings(services, value);
+      const read = await readSettings(services, value);
       const names = namesIn(value);
-      return {
+      const settings: FormValue = {
         source: "entered",
-        signOnUrl,
-        issuer,
-        certificates: certificates.map((certificate) => certificate.pem).join("\n"),
+        signOnUrl: read.signOnUrl,
+        issuer: read.issuer,
+        certificates: read.certificates.map((certificate) => certificate.pem).join("\n"),
         ...(names.email === null ? {} : { emailAttribute: names.email }),
         ...(names.name === null ? {} : { nameAttribute: names.name }),
         ...(names.subject === null ? {} : { subjectAttribute: names.subject }),
         startsThere: value.startsThere === true,
       };
+      // Kept all the same: a provider may publish it and still except an application.
+      return read.wantsSignedRequests ? { settings, doubt: WANTS_SIGNED_REQUESTS } : { settings };
     },
 
-    async check(services, value) {
-      try {
-        const { wantsSignedRequests } = await readSettings(services, value);
-        namesIn(value);
-        // Said, and saved all the same: a provider may publish it and still except an application.
-        return wantsSignedRequests ? { ok: false, problem: WANTS_SIGNED_REQUESTS } : { ok: true };
-      } catch (error) {
-        if (isNoviError(error)) return { ok: false, problem: error.message };
-        throw error;
-      }
-    },
+    // Reading the settings read all there is to ask: a provider says no more until someone signs in.
+    check: async () => ({ ok: true }),
 
     async begin(services, provider, attempt) {
       const { signOnUrl } = readKept(services, provider.settings);

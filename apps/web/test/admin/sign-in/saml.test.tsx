@@ -39,7 +39,7 @@ describe("adding a SAML provider", () => {
       within(kinds)
         .getAllByRole("link")
         .map((link) => link.textContent),
-    ).toEqual(["OpenID Connect", "SAML"]);
+    ).toEqual(["OpenID Connect", "SAML", "LDAP", "Proxy header"]);
     await user.click(within(kinds).getByRole("link", { name: "SAML" }));
     expect(await screen.findByRole("textbox", { name: /^Metadata address/ })).toBeTruthy();
     expect(app.router.state.location.search).toEqual({ type: "saml" });

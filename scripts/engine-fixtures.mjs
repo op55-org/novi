@@ -50,16 +50,20 @@ const registered = registry.list().map((engine) => ({
   })),
 }));
 const kinds = builtinSignInProviders()
-  .filter((provider) => provider.shape === "redirect")
+  .filter((provider) => provider.shape !== "password")
   .map((provider) => ({
     type: provider.type,
     displayName: provider.displayName,
+    shape: provider.shape,
+    ...(provider.shape === "credentials" ? { prompt: { name: provider.nameLabel } } : {}),
     form: provider.form,
-    registration: provider.registration({
-      callback: `https://novi.example.com/auth/${provider.type}/callback`,
-      metadata: `https://novi.example.com/auth/${provider.type}/metadata`,
-    }),
+    registration:
+      provider.registration?.({
+        callback: `https://novi.example.com/auth/${provider.type}/callback`,
+        metadata: `https://novi.example.com/auth/${provider.type}/metadata`,
+      }) ?? [],
     identifies: provider.identifies,
+    resetOn: provider.resetOn ?? [],
   }));
 
 let failed = false;

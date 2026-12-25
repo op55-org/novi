@@ -6,6 +6,7 @@ import {
   type CollectionAudience,
   type CollectionNode,
   type ContentActions,
+  canSendPassword,
   compareSortKeys,
   type Dashboard,
   type DataAudience,
@@ -14,6 +15,7 @@ import {
   type Me,
   meRoutes,
   nameSortKey,
+  type ProviderShape,
   type Question,
   ROOT_COLLECTION_ID,
   SIGN_IN_AGAIN,
@@ -33,6 +35,11 @@ import { FakeReports } from "./report-fake.ts";
  * collection it is in; the root and personal collections stay in place.
  * Sign-in through a provider starts only at one that is on, keeps where to
  * return only when it is a path of this site, and is limited per address;
+ * one that checks a name and a password answers a wrong name as it does a
+ * wrong password, and refuses an empty one unasked; one that reads who a
+ * request is from signs them in as the page first asks who is signed in,
+ * unless they signed out here since, and is offered only to a request that
+ * says so;
  * while single sign-on is required, the password form is not offered and
  * password sign-in is refused. Making a token asks for the person's
  * password when they may sign in with one, and otherwise for a recent
@@ -130,8 +137,23 @@ export class FakeBrowserNovi {
   signedIn: string | null = null;
   /** What each person opened, newest first. */
   recents = new Map<string, string[]>();
-  /** The sign-in providers, by name. */
-  providers: { id: string; name: string; enabled: boolean }[] = [];
+  /** The sign-in providers, by name; one without a shape is redirected to. */
+  providers: { id: string; name: string; enabled: boolean; shape?: ProviderShape }[] = [];
+  /** Who signs in with which name and password at the providers that check them. */
+  directory = new Map<string, { password: string; personId: string; mustChange?: boolean }>();
+  /** How many more wrong names and passwords this address may give before it is refused for a while. */
+  guessesLeft = Number.POSITIVE_INFINITY;
+  /** Who this browser's requests say they are from, as a proxy adds it; null for no one. */
+  carried: string | null = null;
+  /** Why whoever the requests are from is not signed in, in the server's words, when they are not. */
+  carriedRefused: string | null = null;
+  /**
+   * Whether only the requests of signing in say who they are from: the
+   * session they begin ends at any other request, as the server ends one.
+   */
+  carriedAtFirstOnly = false;
+  /** Whether the person signed out in this browser since they last went on. */
+  signedOutHere = false;
   /** Invitation and password reset links not used yet, by token: whom each is for. */
   links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
   /** Whether single sign-on is required: the sign-in page offers providers only. */
@@ -612,6 +634,72 @@ export class FakeBrowserNovi {
     return start.returnTo;
   }
 
+  /** The provider that reads who a request is from, while this browser's say so. */
+  private reader() {
+    if (this.carried === null) return undefined;
+    return this.providers.find((each) => each.enabled && each.shape === "per-request");
+  }
+
+  private notOffered(): Answer {
+    return refuse(
+      404,
+      "not-found",
+      "This way of signing in is not available. Reload the page to see the ways there are.",
+    );
+  }
+
+  /** Begins a session for whoever the requests are from. */
+  private continues(): void {
+    this.signedIn = this.carried;
+    this.signedInRecently = true;
+    this.signedOutHere = false;
+  }
+
+  /** The page goes on as whoever the request is from: by itself, or because they `asked` to. */
+  private goesOn(asked: boolean): Answer {
+    if (!asked && this.signedOutHere) {
+      return refuse(409, "conflict", "You signed out in this browser. Sign in to go on.");
+    }
+    if (!this.reader()) return this.notOffered();
+    if (this.carriedRefused !== null) return refuse(403, "forbidden", this.carriedRefused);
+    this.continues();
+    const person = this.people.get(this.signedIn ?? "");
+    return person ? ok(this.me(person)) : this.notOffered();
+  }
+
+  /** A provider checks a name and a password, as the server has it do. */
+  private checks(provider: string, body: Record<string, unknown>): Answer {
+    const parsed = authRoutes.signInThrough.body?.safeParse(body);
+    if (!parsed?.success || !canSendPassword(parsed.data.password)) {
+      return refuse(400, "invalid-request", "Enter your password.");
+    }
+    if (this.guessesLeft <= 0) {
+      return refuse(429, "rate-limited", "Too many failed attempts. Try again in 10 minutes.", {
+        retryAfterSeconds: 600,
+      });
+    }
+    const found = this.directory.get(parsed.data.name.toLowerCase());
+    const person = found ? this.people.get(found.personId) : undefined;
+    if (!person || found?.password !== parsed.data.password) {
+      this.guessesLeft--;
+      return refuse(
+        401,
+        "unauthenticated",
+        `${provider} does not take that name and password. Check them and try again. After several wrong passwords, wait half an hour, and if it is still refused then, ask an administrator.`,
+      );
+    }
+    if (found.mustChange) {
+      return refuse(
+        403,
+        "forbidden",
+        `${provider} wants your password changed before you sign in with it. Change it there, then sign in here with the new one.`,
+      );
+    }
+    this.signedIn = person.id;
+    this.signedInRecently = true;
+    return ok(this.me(person));
+  }
+
   private answer({ method, path, query, body = {} }: Call): Answer {
     if (
       path.startsWith("/api/v1/subscriptions") ||
@@ -624,24 +712,47 @@ export class FakeBrowserNovi {
         ? ok([])
         : refuse(403, "forbidden", "Admin only.");
     const route = `${method} ${path}`;
+    if (this.carriedAtFirstOnly && !path.startsWith("/api/v1/auth/")) this.signedIn = null;
     if (route === "GET /api/v1/auth/status") {
+      // It reads, and signs no one in: the page goes on with the provider it names.
+      const offered = this.signedIn === null ? this.reader() : undefined;
       return ok({
         setupRequired: false,
         signedIn: this.signedIn !== null,
         siteName: "Novi",
         methods: [
+          ...(offered
+            ? [
+                {
+                  id: offered.id,
+                  name: offered.name,
+                  shape: "per-request" as const,
+                  ...(this.signedOutHere ? {} : { arriving: true as const }),
+                },
+              ]
+            : []),
           ...(this.ssoRequired
             ? []
             : [{ id: "password", name: "Password", shape: "credentials" as const }]),
           ...this.providers
-            .filter((provider) => provider.enabled)
-            .map((provider) => ({
-              id: provider.id,
-              name: provider.name,
-              shape: "redirect" as const,
+            .filter((provider) => provider.enabled && provider.shape !== "per-request")
+            .map(({ id, name, shape = "redirect" }) => ({
+              id,
+              name,
+              shape,
+              ...(shape === "credentials" ? { prompt: { name: "User name" } } : {}),
             })),
         ],
       });
+    }
+    const through = /^\/api\/v1\/auth\/providers\/([^/]+)\/(sign-in|continue)$/.exec(path);
+    if (method === "POST" && through) {
+      const provider = this.providers.find((each) => each.id === through[1] && each.enabled);
+      const shape = through[2] === "sign-in" ? "credentials" : "per-request";
+      if (provider?.shape !== shape) return this.notOffered();
+      return shape === "credentials"
+        ? this.checks(provider.name, body)
+        : this.goesOn(body.asked === true);
     }
     const start = /^\/api\/v1\/auth\/providers\/([^/]+)\/start$/.exec(path);
     if (method === "POST" && start) {
@@ -654,13 +765,7 @@ export class FakeBrowserNovi {
       }
       this.startsLeft--;
       const provider = this.providers.find((each) => each.id === start[1] && each.enabled);
-      if (!provider) {
-        return refuse(
-          404,
-          "not-found",
-          "This way of signing in is not available. Reload the page to see the ways there are.",
-        );
-      }
+      if (!provider || (provider.shape ?? "redirect") !== "redirect") return this.notOffered();
       this.starts.push({
         providerId: provider.id,
         returnTo: safeReturnPath(parsed.data.next) ?? "/",
@@ -689,6 +794,7 @@ export class FakeBrowserNovi {
     }
     if (route === "POST /api/v1/auth/sign-out") {
       this.signedIn = null;
+      this.signedOutHere = this.reader() !== undefined;
       return ok({ ok: true });
     }
     if (route === "POST /api/v1/auth/link" || route === "POST /api/v1/auth/link/complete") {
@@ -733,6 +839,7 @@ export class FakeBrowserNovi {
       if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       if (parsed.data.revokeTokens) this.revokeTokens(person);
       this.signedIn = null;
+      this.signedOutHere = this.reader() !== undefined;
       return ok({ ok: true });
     }
     if (route === "GET /api/v1/me/tokens") {

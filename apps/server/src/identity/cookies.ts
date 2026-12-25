@@ -5,11 +5,14 @@ import type { AppEnv } from "../http/router.ts";
 import { hashToken } from "../platform/tokens.ts";
 import type { Services } from "../services.ts";
 import type { SignedIn } from "./accounts.ts";
+import { namesLoopback } from "./outbound.ts";
 import { sessionCookieName } from "./sessions.ts";
 
 /**
- * The cookies sign-in sets: the session's, and the one that binds a sign-in
- * through a provider to the browser that began it. Over HTTPS both are
+ * The cookies sign-in sets: the session's, the one that binds a sign-in
+ * through a provider to the browser that began it, and the one that says
+ * its person signed out of a browser whose requests sign them in by
+ * themselves. Over HTTPS all are
  * `__Host-` cookies (no `Domain`, path `/`, `Secure`); over plain http, as
  * on a loopback address, they have no prefix, which browsers would refuse.
  */
@@ -41,6 +44,24 @@ export function clearSessionCookie(c: Context<AppEnv>, config: Config): void {
   });
 }
 
+export const signedOutCookieName = (secure: boolean) => `${secure ? "__Host-" : ""}novi_signed_out`;
+
+/** Remembers, until the browser closes, that its person signed out. It says nothing but that. */
+export function setSignedOutCookie(c: Context<AppEnv>, config: Config): void {
+  const { secure } = config.site;
+  setCookie(c, signedOutCookieName(secure), "1", {
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+    secure,
+  });
+}
+
+export function clearSignedOutCookie(c: Context<AppEnv>, config: Config): void {
+  const { secure } = config.site;
+  deleteCookie(c, signedOutCookieName(secure), { path: "/", secure });
+}
+
 /**
  * `/`, as `__Host-` requires. Only the callback reads the binding cookie,
  * but a cookie with a narrower path could not be `__Host-`, and without it
@@ -68,7 +89,8 @@ export function bindingCookieName(secure: boolean, state: string): string {
  * send a cookie with a post from another site and takes only with
  * `Secure`. Sent so, the cookie gives another site nothing: it is a random
  * value that counts only beside the state of the attempt it was made for.
- * Over plain http such an answer finds its cookie only from the same site.
+ * Over plain http such an answer finds its cookie only from the same site
+ * (`cannotPostBack`).
  */
 export function setBindingCookie(
   c: Context<AppEnv>,
@@ -85,6 +107,20 @@ export function setBindingCookie(
     secure,
     maxAge: maxAgeSeconds,
   });
+}
+
+/**
+ * Why no one could come back to this server from a provider named
+ * `provider` whose page posts the answer, in words that say what to do;
+ * null when they can. What a kind that answers so says as its `cannotUse`:
+ * over plain http the browser keeps the binding cookie from a form posted
+ * by another site. This machine's own address is let through, where a
+ * provider is the same site: that is how one is tried.
+ */
+export function cannotPostBack(config: Config, provider: string): string | null {
+  const { origin, secure } = config.site;
+  if (secure || namesLoopback(new URL(origin).hostname)) return null;
+  return `People could not come back from a ${provider} provider to ${origin}: browsers let its page send them on to Novi only over https. Give Novi an https address, and set NOVI_SITE_URL to it.`;
 }
 
 export function clearBindingCookie(c: Context<AppEnv>, config: Config, state: string): void {

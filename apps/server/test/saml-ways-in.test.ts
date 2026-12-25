@@ -110,8 +110,7 @@ describe("a provider that is on where its answers cannot come back", () => {
     const start = await moved
       .client()
       .call(authRoutes.startProvider, { params: { id: saml.provider.id }, body: {} });
-    expect(start.status).toBeGreaterThanOrEqual(400);
-    expect(JSON.stringify(start.body)).not.toContain("redirectUrl");
+    expect(start).toMatchObject({ status: 404, body: { error: { code: "not-found" } } });
   });
 
   it("lets no one in, by address or by having come before, in what requiring it would do", async () => {

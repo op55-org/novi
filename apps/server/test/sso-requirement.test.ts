@@ -1,8 +1,16 @@
-import { type AdmissionInput, meRoutes, signInSettingsRoutes } from "@novi/core";
+import {
+  type AdmissionInput,
+  authRoutes,
+  meRoutes,
+  signInProviderRoutes,
+  signInSettingsRoutes,
+} from "@novi/core";
 import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Browser } from "./support/browser.ts";
+import { entryOf, ldapWorld } from "./support/ldap.ts";
 import { samlPerson, samlWorld } from "./support/saml.ts";
-import type { TestClient, TestServer } from "./support/server.ts";
+import { createTestServer, type TestClient, type TestServer } from "./support/server.ts";
 import { person, ssoWorld } from "./support/sso.ts";
 
 /**
@@ -54,6 +62,59 @@ async function saml(): Promise<World> {
   };
 }
 
+async function directory(): Promise<World> {
+  // Someone of each member's address: `both` adds them in this order.
+  const world = await ldapWorld({
+    entries: Array.from({ length: 10 }, (_, at) => entryOf(`member-${at + 1}`, "their password")),
+  });
+  return {
+    server: world.server,
+    admin: world.admin,
+    admit: (admission) => world.change({ admission }),
+    async signInAs(email) {
+      const { browser, status } = await world.signIn(
+        email.slice(0, email.indexOf("@")),
+        "their password",
+      );
+      return status === 200 ? (await browser.ok(meRoutes.get, {})).user.id : null;
+    },
+    stop: () => world.stop(),
+  };
+}
+
+async function proxyHeader(): Promise<World> {
+  const ip = "10.0.0.7";
+  const server = await createTestServer({ env: { NOVI_SIGN_IN_PROXIES: ip } });
+  const admin = await server.setupAdmin();
+  const { id } = await admin.ok(signInProviderRoutes.create, {
+    body: {
+      type: "proxy",
+      slug: "proxy",
+      name: "Front door",
+      settings: { userHeader: "X-Acme-User" },
+    },
+  });
+  const params = { id };
+  await admin.ok(signInProviderRoutes.setEnabled, { params, body: { enabled: true } });
+  return {
+    server,
+    admin,
+    async admit(admission) {
+      const { revision } = await admin.ok(signInProviderRoutes.get, { params });
+      return admin.ok(signInProviderRoutes.update, { params, body: { revision, admission } });
+    },
+    async signInAs(email) {
+      const browser = new Browser(server, { ip, added: { "x-acme-user": email } });
+      const { status } = await browser.call(authRoutes.continueThrough, {
+        params,
+        body: { asked: true },
+      });
+      return status === 200 ? (await browser.ok(meRoutes.get, {})).user.id : null;
+    },
+    stop: () => server.stop(),
+  };
+}
+
 const rules = (changes: Partial<AdmissionInput>): AdmissionInput => ({
   newPeople: "none",
   domains: ["example.com"],
@@ -66,6 +127,8 @@ const rules = (changes: Partial<AdmissionInput>): AdmissionInput => ({
 const kinds: [name: string, open: () => Promise<World>, saysVerified: boolean][] = [
   ["OpenID Connect", openIdConnect, true],
   ["SAML", saml, false],
+  ["LDAP", directory, false],
+  ["Proxy header", proxyHeader, false],
 ];
 
 describe.each(kinds)("%s", (_kind, open, saysVerified) => {

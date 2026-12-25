@@ -29,6 +29,7 @@
     "drizzle-orm": "^0.45.4",
     "herceg": "catalog:",
     "hono": "^4.13.23",
+    "ldapts": "9.3.11",
     "nodemailer": "^10.6.7",
     "openid-client": "catalog:",
     "pg": "catalog:",

@@ -13,8 +13,8 @@ import type { Services } from "../../services.ts";
 import { mayReach, namesLoopback, type Outbound, outboundCause, outboundFor } from "../outbound.ts";
 import {
   type ExternalIdentity,
+  type ProviderConfig,
   type RedirectProvider,
-  type RedirectProviderConfig,
   SignInError,
 } from "../providers.ts";
 import { classifyCompletion } from "./classify.ts";
@@ -225,7 +225,7 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
 
   async function configurationOf(
     services: Services,
-    provider: RedirectProviderConfig,
+    provider: ProviderConfig,
   ): Promise<client.Configuration> {
     const settings = readSettings(services, provider.settings);
     const cached = discovered.get(provider.id);
@@ -255,6 +255,8 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
     form: FORM,
     // A subject is unique at its issuer, and a pairwise one (Entra ID's) at its client too.
     identifies: ["issuer", "clientId"],
+    // The client secret goes to the token endpoint the issuer publishes.
+    resetOn: ["issuer"],
     // `email_verified`, which some providers leave out.
     verifiesAddresses: true,
     registration: ({ callback }) => [{ label: "Callback address", value: callback }],
@@ -263,7 +265,13 @@ export function createOidcProvider(options: OidcOptions = {}): RedirectProvider 
 
     async normalize(services, value) {
       const settings = readSettings(services, value);
-      return { issuer: settings.issuer, clientId: settings.clientId, scopes: settings.scopes };
+      return {
+        settings: {
+          issuer: settings.issuer,
+          clientId: settings.clientId,
+          scopes: settings.scopes,
+        },
+      };
     },
 
     async check(services, value) {

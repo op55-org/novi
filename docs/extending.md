@@ -1072,7 +1072,7 @@ where a wrong value does harm; settings most people never change are
 
 A connection form can offer names as soon as the person has filled in
 enough to ask the service. The same control works on a synced kind or a
-redirect sign-in provider.
+sign-in provider.
 
 <!-- held by apps/server/test/form-choices.test.ts -->
 ```ts
@@ -2019,59 +2019,103 @@ against the real service.
 
 ## Adding a sign-in provider
 
-A kind of sign-in provider that sends the browser away and back (as
-OpenID Connect and SAML do) is a **redirect provider**: a settings form,
-what it says of itself, and four operations. The routes, the transactions, who gets in, groups and
-attributes, trials, requiring single sign-on, and every screen are shared
-and know a kind from the registry alone; nothing outside the kind's own
-folder names it. Read [Sign-in](architecture.md#sign-in) first.
+A kind of sign-in provider is a settings form, the rules of its settings,
+and what its shape asks for:
+
+| Shape | For | Its own operations |
+| --- | --- | --- |
+| `RedirectProvider` | One that sends the browser away and back (OpenID Connect, SAML) | `begin`, `complete` |
+| `CredentialsProvider` | A name and a password typed on Novi's page and checked elsewhere (LDAP) | `authenticate` |
+| `PerRequestProvider` | One that every request says by itself who it is from (a trusted proxy's header) | `read` |
+
+The routes, the transactions, the limits, sessions, who gets in, groups
+and attributes, trials, requiring single sign-on, and every screen are
+shared and know a kind from the registry alone; nothing outside the kind's
+own folder names it. Read [Sign-in](architecture.md#sign-in) first.
 
 ### The files to write
 
 | File | Holds |
 | --- | --- |
-| `apps/server/src/identity/<kind>/provider.ts` | The `RedirectProvider`: `type`, `displayName`, `form`, and its four operations. |
+| `apps/server/src/identity/<kind>/provider.ts` | The provider, of one of the three shapes. |
 | `apps/server/src/identity/<kind>/...` | Whatever the protocol needs: parsing, signatures, classifying failures. |
 | `apps/server/test/<kind>-*.test.ts` | Its tests, against a provider of its own in `test/support/` (see [Tests](#tests-1)). |
 | `apps/server/src/identity/builtin.ts` | One entry in `builtinSignInProviders()`. |
 
 Then `pnpm fixtures` writes its form into the web app's test fixture
 (`apps/web/test/admin/sign-in-kinds.json`), and the admin screens offer it.
+The sign-in page draws a redirect or a per-request kind as "Continue with",
+and a credentials one as a name and a password.
 
 ### The contract
 
-`RedirectProvider` (`identity/providers.ts`):
+Every kind (`ProviderKind` in `identity/providers.ts`):
 
 | Member | Does |
 | --- | --- |
-| `type` | The kind's id, stored on each provider an administrator adds; also the first callback address's name (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
+| `shape` | `redirect`, `credentials`, or `per-request`. |
+| `type` | The kind's id, stored on each provider an administrator adds; also the first one's name in addresses (`/auth/<type>/callback`). Lowercase letters, digits, and `-`. |
 | `displayName` | The kind's name on the admin screens. |
 | `form` | A `FormSpec` (`core`'s `form.ts`), drawn by the admin screen as a data source's form is. Secrets are `secret` controls: sealed, never sent back, kept when left out. Rarely changed settings are `advanced`. |
-| `registration(addresses)` | What an administrator registers at the provider, as labels and values shown to copy, in order. `addresses` are Novi's for this provider: `callback` and `metadata`. |
-| `metadata(addresses)` (optional) | A document about Novi's side, served to anyone at `addresses.metadata` (`/auth/<slug>/metadata`), also at the address the kind's next provider would get. |
-| `answers` | How the provider's answer reaches the callback: `{ by: "query" }`, a redirect whose query holds it and Novi's `state`; or `{ by: "form", state }`, a form a page of the provider's posts, `state` naming the field that returns Novi's. For a form the binding cookie is `SameSite=None`, so signing in needs `https`: where Novi's address is plain `http` and not this machine's, the shared code says so in **Check** and turns on and tries no provider of the kind. |
-| `startsThere(settings)` (optional) | Whether an administrator lets sign-ins start at the provider. When it answers false, or is absent, an answer nobody here asked for is refused; when true, `complete` is given one with no attempt. |
-| `problems` | What a trial can find wrong with an answer, or doubtful in a good one: a name for the log, and words that tell an administrator what to change. |
-| `verifiesAddresses` | Whether the provider itself says that an address it gives is verified. Who is told they would be shut out by requiring single sign-on is worked out from it: false where the protocol has no word for it, and addresses then count only where the provider's rules vouch for them. |
 | `identifies` | The keys of `form` whose values say whose subjects the provider's identities are (OpenID Connect: `issuer` and `clientId`; SAML: `issuer` and `subjectAttribute`). While anyone has an identity at a provider, a change to any of them is refused: another issuer's subject of the same text is another person. |
-| `normalize(services, value, secrets)` | The value as it is kept, checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter. |
-| `check(services, settings)` | Reads what the provider publishes about itself; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys, or something it asks for that Novi does not do. A problem does not keep the settings from being saved; what must not be saved, `normalize` refuses. |
+| `resetOn` | Optional: the keys of `form` that decide where its secrets are sent, and how safely. A change to any of them asks for the stored secrets again. |
+| `cannotUse(services, settings)` | Optional: why this server cannot use a provider with these settings, in words that say what to do. Asked as one is turned on, at every sign-in and every request a per-request kind reads, and by every count of who can sign in, so it reads the settings and the configuration and nothing slower. **Check** says it too. A kind that `answers` by a form has one: `cannotPostBack` (`identity/cookies.ts`) says why none could come back over plain `http`. |
+| `verifiesAddresses` | Whether the provider itself says that an address it gives is verified. Who is told they would be shut out by requiring single sign-on is worked out from it: false where nothing it sends has a word for it, and addresses then count only where the provider's rules vouch for them. |
+| `registration(addresses)` | Optional: what an administrator registers at the provider, as labels and values shown to copy, in order. `addresses` are Novi's for this provider: `callback` and `metadata`. A `RedirectProvider` always has it: the callback at the least. |
+| `problems` | Optional: what a trial can find wrong with what the provider said, or doubtful in a good answer: a name for the log, and words that tell an administrator what to change. |
+| `normalize(services, value, secrets)` | The value as it is kept (`settings`), checked and tidied; throws a `NoviError` (`invalid-request`, `details.field` naming the control) in words that say what to enter: what must not be saved, it refuses. What it finds that may be saved and could still keep everyone out (something the provider asks for that Novi does not do), it answers as `doubt`, which **Check** says. It deletes from `secrets` one its settings have no use for. |
+| `check(services, settings, secrets)` | Asks the provider about itself, with the secrets typed or stored, once `normalize` has read the settings; answers `{ ok: true }` or `{ ok: false, problem }` in words for an administrator: not reachable, refused by the host rules and what to set, not this kind of provider, no keys. |
+
+A `RedirectProvider`:
+
+| Member | Does |
+| --- | --- |
+| `answers` | How the provider's answer reaches the callback: `{ by: "query" }`, a redirect whose query holds it and Novi's `state`; or `{ by: "form", state }`, a form a page of the provider's posts, `state` naming the field that returns Novi's. For a form the binding cookie is `SameSite=None`, so signing in needs `https`, which the kind says by its `cannotUse`. |
 | `begin(services, provider, attempt)` | Where to send the browser, given the attempt's `state`, `nonce`, and PKCE `verifier`, and the provider's `addresses`. The server keeps all of them in the attempt's transaction. |
 | `complete(services, provider, answer, attempt)` | Checks what came back (`answer`: the callback's `url`, the posted `form`, and `at`, when it came on the database's clock) against the attempt, and returns an `ExternalIdentity`: the subject, the address and whether the provider says it is verified, a name, and every claim; `once`, where the answer is good for one use by itself (its id, and until when it is good at all: past that the shared code refuses it, however long it waited), which is required for one without an attempt; `endsAt`, the instant the provider's own session ends, which Novi's never outlives; and `warnings`, names of `problems` a trial shows beside a good answer. Throws `SignInError` with a failure kind and the name of one of its `problems`. |
+| `startsThere(settings)` (optional) | Whether an administrator lets sign-ins start at the provider. When it answers false, or is absent, an answer nobody here asked for is refused; when true, `complete` is given one with no attempt. |
+| `metadata(addresses)` (optional) | A document about Novi's side, served to anyone at `addresses.metadata` (`/auth/<slug>/metadata`), also at the address the kind's next provider would get. |
+
+A `CredentialsProvider`:
+
+| Member | Does |
+| --- | --- |
+| `nameLabel` | What the sign-in page calls the name people type. |
+| `refusalTakesMs` | Refusals are answered after a whole number of these, so that one with less to do is not answered sooner. Longer than a refusal usually takes. |
+| `authenticate(services, provider, { name, password }, guess)` | Whose they are, as an `ExternalIdentity`. Before it sends a password on, it asks `guess.at(person, most)`, with the provider's own id for the person: null when it may not, or the guess, now counted, on which it calls `answered("right" \| "wrong" \| "not-judged")` before it asks the provider anything else. Nobody, more than one, a password not to be tried, and a wrong one all throw `refused`, having asked the provider for as much. |
+
+An empty password, and one that could be taken for empty, never reaches
+`authenticate` (`core`'s `canSendPassword`); the limits by name and address
+are counted before it. A kind with an account of its own at the provider
+holds that account's password to the same function, as it is saved
+(`normalize`) and before it connects.
+
+A `PerRequestProvider`:
+
+| Member | Does |
+| --- | --- |
+| `read(settings, arrival)` | Who the request says it is from; null when it says nothing the kind may believe; throws `SignInError` when it says it in a way that cannot be believed. Runs at every request of a session begun through it, so it reads the request and nothing else. `arrival.fromSignInProxy` says whether the connection came from an address in `NOVI_SIGN_IN_PROXIES`, and `arrival.header(name)` gives a header once for each time it was sent. |
 
 What every kind must hold to:
 
-- **Every request through `outboundFor`** (`identity/outbound.ts`), so
-  it meets the operator's host rules, goes to the address they checked,
-  has a size limit and one time limit from looking the host up to the last
-  byte of the answer, and follows no redirect.
-- **Nothing the provider sent leaves `complete`** except the identity:
-  not in an error's message, a log line, or storage. Failures are
-  `SignInError`s named by `SIGN_IN_FAILURES` (in `core`; add to it only
-  for a failure no existing name covers) and by the kind's `problems`.
+- **Every connection to a checked address**: a request through
+  `outboundFor` (`identity/outbound.ts`), another protocol's client on
+  a socket from `outboundSocket` (`packages/connectors`). Both meet the
+  operator's host rules and go to the address they checked. Every exchange
+  has a time and a size limit, and no redirect or referral is followed. A
+  client library must be unable to open a connection of its own.
+- **Nothing the provider sent leaves it** except the identity: not in an
+  error's message, a log line, or storage. Failures are `SignInError`s
+  named by `SIGN_IN_FAILURES` (in `core`; add to it only for a failure no
+  existing name covers) and by the kind's `problems`. What no fixed words
+  say (they hold a number, or a setting's name) goes in the error's
+  `said`. An administrator's trial shows both, the sign-in page neither.
+- **What a person types is a value, never part of a query's text** or of
+  a name; a password is held for the request alone.
 - **The subject is stable and the provider's own**: the same person
-  always has the same one, and it is never an address. Whatever settings
-  it depends on are in `identifies`.
+  always has the same one, and no one else is ever given it. It is an id,
+  not a user name or an address, wherever the provider has one (a header
+  often has not). Whatever settings it depends on are in `identifies`.
 - **An address is what the provider says, and whether it is verified is
   what it says too**: `email` held to `core`'s `emailSchema` (null when it
   refuses it), `emailVerified` true or false only when the provider says
@@ -2085,26 +2129,25 @@ What every kind must hold to:
   against keys the provider publishes, the answer bound to the attempt
   (its state or relay state, its nonce or request id), its audience this
   client, its time window held. Who the person is comes from what was
-  verified, and from nothing beside it.
+  verified, and from nothing beside it; what a request says of itself is
+  believed by where it came from alone.
 - **Settings are checked where they are entered** (`normalize`) and again
-  where they are used; an address is `https` unless it is a loopback
+  where they are used; a web address is `https` unless it is a loopback
   address the operator allows over `http`.
-
-A kind that signs in from a form (LDAP) is a `CredentialsProvider`, and
-one that reads each request (a trusted proxy header) a
-`PerRequestProvider`; their routes are planned.
 
 ### Tests
 
 - A provider of the protocol's own in `test/support/`, as strict as a real
   one, that can be made to misbehave in each way the kind must refuse (see
-  `test/support/oidc-provider.ts` and `saml-provider.ts`). What it signs,
-  it signs without the library the kind verifies with.
+  `test/support/oidc-provider.ts`, `saml-provider.ts`, and
+  `ldap-directory.ts`). What it signs, it signs without the library the
+  kind verifies with.
 - The shared suites run a kind through the routes: `sso-flow.test.ts`
   (each attack and failure refused, with the right words, leaving nothing
   behind), `sso-admission.test.ts` (who gets in), and `sso-admin.test.ts`
   (checks, trials, requiring, access, and what reaches logs). Copy what
-  they do for the new kind with its own provider.
+  they do for the new kind with its own provider. For the other shapes,
+  start from `ldap-security.test.ts` and `proxy-sign-in.test.ts`.
 - Nothing it is sent appears in logs, audit events, or answers: the leak
   test in `sso-admin.test.ts` shows how to look. `saml-answers.test.ts`
   shows a table of answers, each refused by the check it is there for.

@@ -32,7 +32,7 @@ layers finished one at a time.
 | Large tables | Groups by a time's bucket or a number's bin, including a pivot's keys, several keys down a pivot and measures computed again from their input rows ([Large tables](architecture.md#large-tables)). Also drills on rows read on; reading on in a combined question's table, a public link, and a signed embed; filtering in a table's headers. |
 | Sharing | Signed embedding in other sites, PDF and PNG export of dashboards. |
 | Subscriptions and alerts | Reports to Slack; alerts when a question's result crosses a threshold. |
-| Identity | LDAP, proxy-header sign-in, SCIM provisioning, API keys. |
+| Identity | SCIM provisioning, API keys. |
 | Content | Verified content; search across the text of SQL questions (names and descriptions are searched today). |
 | Operations | Usage analytics dashboards; dashboards and questions as files for version control. |
 | Extensions | Loading third-party drivers and visualizations from packages named in configuration. |
