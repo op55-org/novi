@@ -37,6 +37,8 @@ export interface Lanes {
 
 /** A lane of a column: the nearest and farthest ends of the rows it is of. */
 interface Lane {
+  /** The middle of its pixel along the axis. */
+  middle: number;
   near: number;
   far: number;
   fill: string;
@@ -100,13 +102,14 @@ export function crowdedBars({
       slotsHere.set(key, [...(slotsHere.get(key) ?? []), bar]);
     }
     for (const [key, own] of slotsHere) {
-      const [, sign, fill] = JSON.parse(key) as [number, number, string];
+      const [pixel, sign, fill] = JSON.parse(key) as [number, number, string];
       const reach = (bar: (typeof bars)[number]) => (sign > 0 ? bar.high : bar.low);
       const full = own.filter((bar) => bar.opacity >= strongest - 1e-6).map(reach);
       const all = own.map(reach);
       const farthest = (ends: number[]) =>
         ends.reduce((best, one) => (sign * (one - best) > 0 ? one : best), root);
-      out.push({ near: farthest(full), far: farthest(all), fill, sign });
+      const middle = pixel + 0.5;
+      out.push({ middle, near: farthest(full), far: farthest(all), fill, sign });
     }
     lanes.set(from, out);
     return out;
@@ -154,6 +157,14 @@ export function crowdedBars({
     return { own, held: new Set(held.map(({ from }) => from)), alone, pixel, group };
   });
 
+  /** Whether a bar's end, at a pixel along the axis, is a row's of a place standing apart there. */
+  const isApart = (middle: number, reach: number, fill: string) =>
+    accepted.some(
+      ({ own, alone, pixel, group }) =>
+        alone &&
+        Math.abs(middle - pixel) <= group / 2 + ROUNDING &&
+        own.some((one) => colored(fill, one) && near(reach, seen(one.value))),
+    );
   const extra: number[] = [];
   // The one column a lane's end says a place stands in, where it alone has that end.
   const settled = new Map<(typeof accepted)[number], number>();
@@ -169,8 +180,10 @@ export function crowdedBars({
           own.some((one) => colored(lane.fill, one) && near(reach, seen(one.value))),
         );
         const [only] = whose;
-        if (only === undefined) extra.push(Math.abs(reach - root));
-        else if (whose.length === 1) {
+        // A place that may be crowded and is not has its bars where its column would be.
+        if (only === undefined) {
+          if (!isApart(lane.middle, reach, lane.fill)) extra.push(Math.abs(reach - root));
+        } else if (whose.length === 1) {
           if ((settled.get(only) ?? from) !== from) extra.push(Math.abs(reach - root));
           settled.set(only, from);
         }

@@ -83,6 +83,14 @@ describe("bars whose places crowd", () => {
     expect(many).toEqual([expect.stringContaining("have no bar of their length")]);
   });
 
+  it("are read by a place that stands apart, where its column would be if it did not", async () => {
+    // 1659 and 1669 stand so near the least gap that they read as crowded too.
+    const three = [1048, 1659, 1669];
+    expect(await read("row", ROW, orders(three))).toEqual([]);
+    const wrong = await read("row", ROW, orders(three), orders(three, swapped(1659, 1669)));
+    expect(wrong).toEqual([expect.stringContaining("have no bar of their length")]);
+  });
+
   it("may stand in either of two columns where their pixel reads at the edge, and in one elsewhere", () => {
     // Columns of three pixels, from 8.
     const standing = crowdedColumn([188.2, 189, 191, 192.5, 193.1], 3, 8, 305);
