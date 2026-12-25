@@ -134,10 +134,10 @@ for (const engine of ["PGlite", "PostgreSQL"] as const) {
 
         // A failure that names the table is told, with a mark where its name cannot be kept.
         service.next = "misfit";
-        await expect(pass(id)).rejects.toThrow(/does not fit/);
+        await expect(pass(id)).rejects.toThrow(/is not a whole number/);
         const failed = (await read(id)).sync;
         expect(failed.status).toBe("failed");
-        expect(failed.lastError).toMatch(/^A value of ord.ers in ord.ers does not fit the column/);
+        expect(failed.lastError).toMatch(/^A value of ord.ers in ord.ers is not a whole number/);
         expect(isStorable(failed.lastError ?? "")).toBe(true);
 
         service.next = "end";
