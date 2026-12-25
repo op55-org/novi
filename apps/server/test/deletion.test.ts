@@ -2,6 +2,7 @@ import {
   activityRoutes,
   collectionRoutes,
   dashboardRoutes,
+  draftRoutes,
   EVERYONE_GROUP_ID,
   newId,
   permissionRoutes,
@@ -692,6 +693,9 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       .from(drafts)
       .where(inArray(drafts.id, [mentions, shows]));
     expect(left).toEqual([{ id: mentions }]);
+    // The link of the one that went answers as a draft that expired or was discarded does.
+    await world.analyst.fails(draftRoutes.get, { params: { id: shows } }, "not-found");
+    await world.analyst.ok(draftRoutes.get, { params: { id: mentions } });
   });
 
   it.skipIf(skipped)("a change to what goes with it, by the same ids, is refused too", async () => {

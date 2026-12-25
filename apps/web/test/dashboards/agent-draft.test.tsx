@@ -108,6 +108,20 @@ describe("an agent's draft of a dashboard", () => {
   });
 });
 
+describe("the link of a draft that is gone", () => {
+  it("says so plainly, whatever became of it", async () => {
+    openDashboard(new FakeDashboardApi(), `/drafts/${DRAFT}`);
+    expect(
+      await screen.findByRole("heading", { name: "This draft is not available", level: 1 }),
+    ).toBeDefined();
+    expect(
+      screen.getByText(
+        "It has expired or been saved, what it uses was deleted, or it is someone else's.",
+      ),
+    ).toBeDefined();
+  });
+});
+
 describe("an agent's draft of a new dashboard", () => {
   useBoxes(1200, 800);
 
