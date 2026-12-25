@@ -334,14 +334,11 @@ function Found({
 
 /** The collection in a list this page has read: the tree's tops, or a level opened in it. */
 function listedCollection(queryClient: QueryClient, id: string): CollectionNode | undefined {
-  type Listed = { collections: CollectionNode[] };
-  return [
-    queryClient.getQueryData<Listed>(apiKey(collectionRoutes.tree)),
-    ...queryClient
-      .getQueriesData<Listed>({ queryKey: apiKey(collectionRoutes.children) })
-      .map(([, data]) => data),
-  ]
-    .flatMap((data) => data?.collections ?? [])
+  return [collectionRoutes.tree, collectionRoutes.children]
+    .flatMap((route) =>
+      queryClient.getQueriesData<{ collections: CollectionNode[] }>({ queryKey: apiKey(route) }),
+    )
+    .flatMap(([, data]) => data?.collections ?? [])
     .find((node) => node.id === id);
 }
 
