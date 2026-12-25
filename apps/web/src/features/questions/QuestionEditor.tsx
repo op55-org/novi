@@ -511,10 +511,11 @@ export function QuestionEditor({
       });
     }
   });
-  // Dates and times in filters are the report's, the zone its answers are in.
+  // Dates and times in filters are the report's, the zone its answers are in: the one the
+  // question names, else its data source's, else the instance's, before an answer as after it.
   const timeZone = useReportZone(
-    snapshot.result?.timeZone,
-    query?.type === "structured" ? query.options?.timeZone : undefined,
+    structured?.options?.timeZone ?? snapshot.result?.timeZone,
+    metadata?.datasource?.timeZone ?? undefined,
   );
 
   // -- Names and saving --
@@ -923,7 +924,7 @@ export function QuestionEditor({
     ...apiQuery(collectionRoutes.get, { params: { id: startedIn ?? "" } }),
     enabled: question === null && startedIn !== undefined,
   });
-  const startedPlace = !started.isError && started.data?.actions.edit ? started.data.id : undefined;
+  const startedPlace = !started.isError && started.data?.actions.edit ? started.data.id : null;
   // How many questions are built on this one, asked when the person is about to trash it.
   const dependents = useQuery({
     ...apiQuery(questionRoutes.dependents, { params: { id: question?.id ?? "" } }),
@@ -1340,7 +1341,12 @@ export function QuestionEditor({
               : suggestedName
           }
           collectionId={
-            question?.collectionId ?? present.proposed?.collectionId ?? startedPlace ?? null
+            question?.collectionId ??
+            present.proposed?.collectionId ??
+            // Where it was started is not known until the server has said the person may add there.
+            (question === null && startedIn !== undefined && started.isPending
+              ? undefined
+              : startedPlace)
           }
           title={dialog === "save-as" ? t("Save as a new question") : t("Save question")}
           onSaved={(created, sent) => {

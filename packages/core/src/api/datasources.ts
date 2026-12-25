@@ -253,6 +253,11 @@ export const datasourceSummarySchema = z.strictObject({
   engineName: z.string(),
   /** False when its engine is not available on this server. */
   engineAvailable: z.boolean(),
+  /**
+   * Its own zone, which dates and times without one are read in and its
+   * questions report in; null for the instance's.
+   */
+  timeZone: z.string().nullable(),
   access: z.strictObject({
     /** What the person may do on every table of the source, with every row. */
     sourceLevel: dataLevelSchema,
@@ -313,8 +318,6 @@ export const datasourceDetailSchema = datasourceSummarySchema.extend({
   revision: z.number().int().min(1),
   /** Whether each secret setting of the engine's form has a value. */
   secrets: z.record(z.string(), z.strictObject({ set: z.boolean() })),
-  /** The zone dates and times without one are read in; null for UTC. */
-  timeZone: z.string().nullable(),
   /** Minutes between syncs. */
   syncIntervalMinutes: z.number().int(),
   /**

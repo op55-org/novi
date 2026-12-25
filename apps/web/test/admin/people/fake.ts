@@ -204,6 +204,7 @@ export class FakePeopleNovi {
       engine: "sqlite",
       engineName: "SQLite",
       engineAvailable: true,
+      timeZone: null,
       access: { sourceLevel: "query", canQuery: true, canWriteNative: true },
       sync: { status: "ok", startedAt: NOW, lastSyncedAt: NOW, lastError: null, progress: null },
       capabilities: null,

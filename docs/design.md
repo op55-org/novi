@@ -420,6 +420,9 @@ the label, preserving blanks, with publisher, day and state.
   beside each collection at the top (the root first, by its name, open to
   what it holds) and where it differs from the collection above; a
   collection's page under its title ("Everyone can open it").
+- A dialog that saves is filled once each time it opens. A better name may
+  replace a suggested one nobody typed over; once it says where the thing
+  goes, only the person changes that.
 - What a group may do is written as a sentence where it is set: "People in
   Sales can see saved questions that use this data, but cannot build new
   ones."

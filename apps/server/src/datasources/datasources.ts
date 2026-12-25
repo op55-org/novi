@@ -183,6 +183,7 @@ async function summarize(
     engine: row.engine,
     engineName: driver?.displayName ?? row.engine,
     engineAvailable: driver !== undefined,
+    timeZone: row.timeZone,
     access: {
       sourceLevel: source.level,
       canQuery: checker.isAdmin || grants.some((grant) => grant.level === "query"),
@@ -223,7 +224,6 @@ function detail(
     secrets: Object.fromEntries(
       [...secretKeys].map((key) => [key, { set: row.secrets[key] !== undefined }]),
     ),
-    timeZone: row.timeZone,
     syncIntervalMinutes: row.syncIntervalMinutes,
     copyLimitGb:
       services.engines.get(row.engine)?.synced === undefined

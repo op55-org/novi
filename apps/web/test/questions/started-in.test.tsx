@@ -83,7 +83,10 @@ describe("a question started in a collection", () => {
     await user.clear(name);
     await user.type(name, "Every order");
     await user.type(within(dialog).getByRole("textbox", { name: /^Description/ }), "All of them");
-    expect(place(dialog).textContent).not.toContain("Sales");
+    // Nowhere yet, rather than one place and then another; nothing is sent meanwhile.
+    expect(place(dialog).textContent).toBe("Choose a collection");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    expect(api.created).toEqual([]);
     held.release();
     await waitFor(() => expect(place(dialog).textContent).toContain("Sales"));
     await user.click(within(dialog).getByRole("button", { name: "Save" }));
@@ -111,7 +114,7 @@ describe("a question started in a collection", () => {
           api.callsTo("GET", new RegExp(`/collections/${OTHER_COLLECTION_ID}$`)),
         ).not.toHaveLength(0),
       );
-      expect(place(dialog).textContent).toContain("My items");
+      await waitFor(() => expect(place(dialog).textContent).toContain("My items"));
       await user.click(within(dialog).getByRole("button", { name: "Save" }));
       await waitFor(() => expect(api.created).toHaveLength(1));
       expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);

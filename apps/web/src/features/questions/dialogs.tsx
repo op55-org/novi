@@ -51,10 +51,18 @@ export interface SaveDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   draft: QuestionDraft;
-  /** The name it is offered under: the sentence. */
+  /**
+   * The name it is offered under: the sentence. One that arrives while the
+   * dialog is open replaces the one before it, until the person types.
+   */
   suggestedName: string;
-  /** Where it goes unless the person picks another collection. */
-  collectionId: string | null;
+  /**
+   * Where it goes unless the person picks another collection: null for
+   * their own, undefined while the page still reads it, when the dialog
+   * waits to say. Taken once for each opening: whatever is read later does
+   * not move a question between who can see it.
+   */
+  collectionId: string | null | undefined;
   /** "Save" for a new question, "Save as new" for a copy of a saved one. */
   title: string;
   /** Saved, while the page that asked is still there: the question, and the draft that was sent. */
@@ -63,12 +71,13 @@ export interface SaveDialogProps {
 
 /**
  * Saves the question as a new one: a name (the sentence by default), a
- * description, and a collection. A save that was sent cannot be taken
- * back, so the dialog does not pretend it can: while it is on its way,
- * and through the reads that follow its answer, the dialog stays, and
- * Cancel, Escape, and its close button do nothing. Its answer acts on the
- * draft that was sent; when the page is left before the page has taken
- * it, nothing moves, and a line says what was saved.
+ * description, and a collection, filled once for each opening. A save
+ * that was sent cannot be taken back, so the dialog does not pretend it
+ * can: while it is on its way, and through the reads that follow its
+ * answer, the dialog stays, and Cancel, Escape, and its close button do
+ * nothing. Its answer acts on the draft that was sent; when the page is
+ * left before the page has taken it, nothing moves, and a line says what
+ * was saved.
  */
 export function SaveDialog({
   open,
@@ -84,21 +93,25 @@ export function SaveDialog({
   const navigate = useNavigate();
   const toast = useToast();
   const save = useSubmit();
-  const [name, setName] = useState(suggestedName);
+  // What the person typed; until then, the name suggested, which may be told better later.
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed ?? suggestedName.slice(0, 255);
   const [description, setDescription] = useState("");
-  // What the person chose; until then, the place it is offered, which may be told late.
-  const [chosen, setChosen] = useState<string | null>(null);
-  const collection = chosen ?? collectionId ?? me.user.personalCollectionId;
+  // Where it goes, as offered once for this opening or as the person chose; null until known.
+  const [collection, setCollection] = useState<string | null>(null);
   const [tried, setTried] = useState(false);
 
   useEffect(() => {
-    if (open) {
-      setName(suggestedName.slice(0, 255));
-      setDescription("");
-      setChosen(null);
-      setTried(false);
-    }
-  }, [open, suggestedName]);
+    if (!open) return;
+    setTyped(null);
+    setDescription("");
+    setCollection(null);
+    setTried(false);
+  }, [open]);
+  useEffect(() => {
+    if (!open || collectionId === undefined) return;
+    setCollection((held) => held ?? collectionId ?? me.user.personalCollectionId);
+  }, [open, collectionId]);
 
   const close = () => {
     save.end();
@@ -109,7 +122,7 @@ export function SaveDialog({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
-    if (name.trim() === "") return;
+    if (name.trim() === "" || collection === null) return;
     const sent = draft;
     const body = {
       name: name.trim(),
@@ -157,7 +170,7 @@ export function SaveDialog({
         <Field label={t("Name")} error={nameError} required>
           <TextField
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => setTyped(event.target.value)}
             autoFocus
             maxLength={255}
           />
@@ -170,14 +183,14 @@ export function SaveDialog({
           />
         </Field>
         <Field label={t("Where it goes")} required>
-          <CollectionPicker value={collection} onValueChange={setChosen} />
+          <CollectionPicker value={collection} onValueChange={setCollection} />
         </Field>
         <DialogError error={save.error ? withWhoCanChange(save.error) : null} />
         <DialogFooter>
           <Button disabled={save.busy} onClick={close}>
             {t("Cancel")}
           </Button>
-          <Button type="submit" variant="primary" loading={save.busy}>
+          <Button type="submit" variant="primary" loading={save.busy || collection === null}>
             {t("Save")}
           </Button>
         </DialogFooter>
@@ -189,7 +202,9 @@ export function SaveDialog({
 /**
  * Names a question that belongs to a dashboard, for the dashboard's draft:
  * nothing is saved here, so the dialog closes at once and the dashboard's
- * Save saves it. `confirm` is what the button says.
+ * Save saves it. `confirm` is what the button says. It is filled with
+ * `initial` once for each opening; a name that arrives later replaces only
+ * one nobody typed over.
  */
 export function DashboardQuestionDialog({
   open,
@@ -206,15 +221,16 @@ export function DashboardQuestionDialog({
   initial: { name: string; description: string | null };
   onConfirm: (named: { name: string; description: string | null }) => void;
 }) {
-  const [name, setName] = useState(initial.name);
+  const [typed, setTyped] = useState<string | null>(null);
+  const name = typed ?? initial.name.slice(0, 255);
   const [description, setDescription] = useState(initial.description ?? "");
   const [tried, setTried] = useState(false);
   useEffect(() => {
     if (!open) return;
-    setName(initial.name.slice(0, 255));
+    setTyped(null);
     setDescription(initial.description ?? "");
     setTried(false);
-  }, [open, initial.name, initial.description]);
+  }, [open]);
   const submit = (event: FormEvent) => {
     event.preventDefault();
     setTried(true);
@@ -231,7 +247,7 @@ export function DashboardQuestionDialog({
         >
           <TextField
             value={name}
-            onChange={(event) => setName(event.target.value)}
+            onChange={(event) => setTyped(event.target.value)}
             autoFocus
             maxLength={255}
           />

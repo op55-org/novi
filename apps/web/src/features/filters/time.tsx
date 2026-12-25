@@ -28,9 +28,10 @@ export const pickPeriods = (ids: readonly string[]) => periods(ids, t);
 
 /**
  * The zone a report's days are in, for the calendar and the words of its
- * time filters: the zone its answers are in once one has come, else the
- * zone its query names, else the instance's report zone; UTC until that is
- * known.
+ * time filters: the zone its answers are in (`answered`), else the one its
+ * data source has (`named`), else the instance's report zone; UTC until
+ * that is known. A caller that knows what an answer will be in (the zone a
+ * query names) gives it as `answered` before one has come.
  */
 export function useReportZone(answered: string | undefined, named?: string | undefined): string {
   const settings = useQuery({
