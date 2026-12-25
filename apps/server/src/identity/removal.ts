@@ -7,7 +7,7 @@ import {
   type RemovalPreview,
   type RemovedItems,
 } from "@novi/core";
-import { eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { type AccessChecker, accessFor } from "../access/checker.ts";
 import { today } from "../access/public-links.ts";
 import { decideRemoval } from "../access/removal.ts";
@@ -128,8 +128,9 @@ async function readRunningAs(executor: Executor, id: string, lock = false): Prom
 }
 
 /**
- * What deleting a person's own items would take, but for links that end
- * with the person anyway: those hold nothing.
+ * What deleting a person's own items would take, but for what goes with the
+ * person however their items are dealt with: their links hold nothing, and
+ * their tokens are not counted.
  */
 async function planItems(
   executor: Executor,
@@ -140,8 +141,14 @@ async function planItems(
 ): Promise<DeletionPlan> {
   const plan = await planDeletion(executor, "collection", person.personalCollectionId, now, lock);
   const ending = new Set(theirs.openLinks);
+  const others = await executor
+    .select({ id: accessTokens.id })
+    .from(accessTokens)
+    .where(and(inIds(accessTokens.id, plan.tokens), ne(accessTokens.userId, person.id)))
+    .orderBy(accessTokens.id);
   return {
     ...plan,
+    tokens: others.map((token) => token.id),
     heldBy: { ...plan.heldBy, links: plan.heldBy.links.filter((id) => !ending.has(id)) },
   };
 }
@@ -236,10 +243,6 @@ export async function removePerson(
     if (refused) throw refused;
     if (person.revision !== input.revision) throw changed(person.name);
     const marker = newId(services.clock.now().getTime());
-    const tokens = await tx
-      .delete(accessTokens)
-      .where(eq(accessTokens.userId, id))
-      .returning({ id: accessTokens.id });
     await markEvents(tx, id, marker);
 
     await takeTree(tx, "exclusive");
@@ -248,6 +251,11 @@ export async function removePerson(
     const theirs = await readRunningAs(tx, id, true);
     const plan = await planItems(tx, person, theirs, now, true);
     if (sealFor(services, decide, person, theirs, plan) !== input.seal) throw changed(person.name);
+    // Compared first: from here on nothing is as the preview found it.
+    const tokens = await tx
+      .delete(accessTokens)
+      .where(eq(accessTokens.userId, id))
+      .returning({ id: accessTokens.id });
     // Before any is ended: what is recorded of a sending names whoever asked for it.
     await tx.update(sendings).set({ requestedBy: marker }).where(eq(sendings.requestedBy, id));
     await endSubscriptions(services, tx, actor, theirs.subscriptions);

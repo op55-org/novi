@@ -320,6 +320,8 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
     const token = await makeToken(client, ["content:read"], { name: `${name}'s laptop` });
     await client.ok(tokenRoutes.revoke, { params: { id: token.id } });
     await makeToken(client, ["content:read"], { name: `${name}'s other` });
+    // It would open nothing once their items are gone, and goes with them, not with those.
+    await makeToken(client, ["content:read"], { name: `${name}'s own`, collectionIds: [own] });
     await draft(db, { userId: id, now });
     const provider = newId();
     await db.insert(signInProviders).values({
@@ -468,7 +470,7 @@ describe.each(DATABASES)("a removed person $name", ({ skipped, open }) => {
       ).id;
       const shown = await preview(world.admin, gone.id);
       expect(shown).toMatchObject({
-        items: { inside: { collections: 1, dashboards: 1, questions: 3 } },
+        items: { inside: { collections: 1, dashboards: 1, questions: 3 }, tokens: 0 },
         subscriptions: { count: 1, named: [{ id: gone.theirs, name: "Left for everyone" }] },
         publicLinks: {
           count: 1,
