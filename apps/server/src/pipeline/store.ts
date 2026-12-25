@@ -1,6 +1,7 @@
 import { promisify } from "node:util";
 import { deserialize, serialize } from "node:v8";
 import { deflateRaw, inflateRaw } from "node:zlib";
+import type { CollectedColumn } from "@novi/connectors";
 import { newId } from "@novi/core";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { type Database, type Executor, rowsOf } from "../db/database.ts";
@@ -23,14 +24,13 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  * cached results of sources that allow it, and results handed to runs that
  * waited on another server's execution.
  *
- * - **Encoded** with V8's serializer (it keeps every number, `NaN` and
- *   infinities included) on the server's main thread, compressed with raw
- *   deflate at level 1 off it, and sealed with the installation's secret
- *   key, bound to the entry's id and key: results are people's data. The
- *   sealed bytes are kept in chunks of at most `CHUNK_BYTES`, stored
- *   without the database's own compression. Results are encoded and
- *   decoded at most `maxResultBytes` (as sent) at a time (`CodecGate`):
- *   doing so holds memory beyond the result.
+ * - **Encoded** with V8's serializer on the server's main thread,
+ *   compressed with raw deflate at level 1 off it, and sealed with the
+ *   installation's secret key, bound to the entry's id and key: results
+ *   are people's data. The sealed bytes are kept in chunks of at most
+ *   `CHUNK_BYTES`, stored without the database's own compression. Results
+ *   are encoded and decoded at most `maxResultBytes` (as sent) at a time
+ *   (`CodecGate`): doing so holds memory beyond the result.
  * - **Keyed** by a keyed digest of the run's cache key, so neither a key
  *   nor anything else in the tables tells a statement or its values.
  * - **Timed by the database.** Every time an entry is compared with is the
@@ -52,8 +52,10 @@ import { type ClaimedWrite, ClaimLost } from "./claims.ts";
  *   whether a write succeeded. Between tidies the store may hold more than
  *   `maxBytes`: what the servers wrote since, about a quarter of it each.
  * - **Versioned.** The encoding starts with its version; an entry this
- *   release cannot read, or whose seal does not open, is a miss, and is
- *   removed.
+ *   release cannot read, whose seal does not open, or that holds a number
+ *   no result may (one that is not finite, which the serializer keeps as
+ *   it is and JSON would write as missing without a word), is a miss, and
+ *   is removed: the question runs again.
  */
 
 /** Bytes of one stored chunk at most. */
@@ -78,7 +80,21 @@ export async function encodeResult(result: CachedResult): Promise<Buffer> {
   return Buffer.concat([Buffer.from([ENCODING]), packed]);
 }
 
-/** The result `encodeResult` made; null for an encoding this release does not read. */
+/** Whether every number is finite, as a result's are: what is not arrives as missing, and its column says so. */
+function numbersAreFinite(columns: readonly CollectedColumn[]): boolean {
+  for (const { encoding, data } of columns) {
+    if (encoding !== "f64" && encoding !== "epoch-ms") continue;
+    for (const value of data as readonly (number | null)[]) {
+      if (value !== null && !Number.isFinite(value)) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The result `encodeResult` made; null for an encoding this release does
+ * not read, and for a result that holds a number no result may.
+ */
 export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> {
   if (bytes[0] !== ENCODING) return null;
   const raw = await inflate(bytes.subarray(1));
@@ -91,7 +107,8 @@ export async function decodeResult(bytes: Buffer): Promise<CachedResult | null> 
     (value.asOf !== undefined && typeof value.asOf !== "number") ||
     typeof value.collected !== "object" ||
     value.collected === null ||
-    !Array.isArray(value.collected.columns)
+    !Array.isArray(value.collected.columns) ||
+    !numbersAreFinite(value.collected.columns)
   ) {
     return null;
   }
@@ -274,7 +291,7 @@ export class DatabaseResultStore implements ResultStore {
     }
   }
 
-  /** An entry's result; null when its chunks are gone, its seal does not open here, or its encoding is not this release's. */
+  /** An entry's result; null when its chunks are gone, its seal does not open here, or it is not one (`decodeResult`). */
   async #open(entry: StoredEntry): Promise<CachedResult | null> {
     const chunks = await this.#db
       .select({ data: storedResultChunks.data })
