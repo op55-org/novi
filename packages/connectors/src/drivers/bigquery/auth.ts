@@ -14,13 +14,9 @@ import { countOf, type JsonObject, objectOf, textOf } from "./json.ts";
 
 /** What a token may do, by the scope Google grants it. */
 export const SCOPES = {
-  /**
-   * Reads metadata and results and runs queries, and nothing that writes: a
-   * statement that would is refused by BigQuery itself, whatever the account
-   * may do. Every statement runs with it.
-   */
+  /** Reads the tables there are, a job's state, and its results. */
   read: "https://www.googleapis.com/auth/bigquery.readonly",
-  /** Stops a job, follows it, and plans a statement without running it: the reading scope covers none of them. */
+  /** Starts a job by a name of Novi's own, plans one, and stops one: the reading scope covers none of the three. */
   jobs: "https://www.googleapis.com/auth/bigquery",
 } as const;
 export type Scope = keyof typeof SCOPES;

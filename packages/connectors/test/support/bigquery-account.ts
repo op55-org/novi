@@ -70,7 +70,7 @@ export function openAccount({ key, location, standIn }: TestAccountOptions): Tes
       path: pathOf("projects", project, "queries"),
       // It makes tables, which the reading scope covers no part of.
       scope: "jobs",
-      again: "refused",
+      again: "unsent",
       body: {
         query: text,
         useLegacySql: false,

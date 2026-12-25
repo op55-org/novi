@@ -11,18 +11,15 @@ import { integerSetting, secretSetting, textSetting } from "../../config.ts";
 import { invalidSetting, messageOf, notReadOnly, unavailable } from "../../errors.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import { ResourcePool } from "../../pool.ts";
-import type { RunRoom } from "../../room.ts";
+import { unboundedRoom } from "../../room.ts";
 import {
   type BatchSource,
   BatchStream,
   COMPLETE,
-  CONFIRMED,
   cutBy,
   RunControl,
   runLabel,
-  unconfirmed,
   untilStopped,
-  waitedOut,
 } from "../../run-control.ts";
 import { leadingKeyword } from "../../sql-lexer.ts";
 import { checkStatement } from "../../statement-gate.ts";
@@ -38,39 +35,38 @@ import {
   type RunEnd,
   type RunHandle,
   type RunOptions,
-  type RunRead,
   type RunRequest,
   type SqlParam,
-  type StopOutcome,
 } from "../../types.ts";
 import { readServiceAccount, type ServiceAccount } from "./auth.ts";
 import { type FailureContext, ServiceError, sourceFailure, statementFailure } from "./failures.ts";
 import { API_HOST, isApiHost } from "./hosts.ts";
-import { countOf, type JsonObject, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
+import { isLocation, JobRun, jobReference } from "./job.ts";
+import { type JsonObject, listOf, objectOf, textOf, UnreadableAnswer } from "./json.ts";
 import {
   type ApiRequest,
   CATALOG_SOCKETS,
   closedError,
+  type Lane,
   pathOf,
   pause,
   Rest,
-  startedNothing,
 } from "./rest.ts";
-import { PageReader } from "./rows.ts";
+import { ResultPages } from "./results.ts";
 import { type Dataset, datasetOf, readTable, schemaName } from "./tables.ts";
 import { baseTypeOf, type Field, queryParameters, readFields, readRow } from "./types.ts";
 
 /**
  * Google BigQuery over its REST API (v2), with no client library, signed in
- * as a service account by its key. Each run is one job (`jobs.query`), its
- * values typed parameters, its rows pages of JSON read as they arrive.
+ * as a service account by its key. Each run is one job of a name Novi gives
+ * it (`job.ts`), its values typed parameters, its rows pages of JSON read as
+ * they arrive (`results.ts`).
  *
  * A statement that takes longer than a moment is followed by asking for its
  * results again and again, each time for an answer at once, so a run that
- * waits holds no connection open. Its token only reads, so BigQuery itself
- * refuses a statement that writes; it is billed at most what the form
- * allows, ends at the run's time limit, and is stopped by name
- * (`jobs.cancel`), which BigQuery then says it has.
+ * waits holds no connection open. It is billed at most what the form
+ * allows, is told to end at the run's time limit, and is stopped by its
+ * name (`jobs.cancel`), which BigQuery then says it has.
  */
 
 const ROWS_PER_BATCH = 2000;
@@ -182,13 +178,6 @@ interface Settings {
   size: number;
 }
 
-/**
- * Whether `text` is a location as BigQuery names them: a multi-region, a
- * region (`europe-west3`), or one of another cloud's (`aws-us-east-1`).
- */
-const isLocation = (text: string): boolean =>
-  /^(?:US|EU|(?:[a-z]{2,12}-){1,2}[a-z]{2,12}-?\d{1,2})$/i.test(text);
-
 /** A project's id, which one made long ago may begin with its organization's domain (`example.com:shop`). */
 function projectId(text: string, what: string): string {
   if (!/^(?:[a-z0-9.-]+:)?[a-z0-9-]{1,63}$/i.test(text)) {
@@ -296,9 +285,11 @@ export function bigqueryDriver(options: BigqueryDriverOptions = {}): Driver {
       foreignKeys: true,
       // `jobs.cancel`, and then the job's own state, which says when it ended.
       cancellation: "confirmed",
-      // Statements run with a token of the reading scope alone, whatever the
-      // account may do.
-      readOnly: "statement",
+      // A job of a name of Novi's takes a token that may write (`jobs.insert`
+      // has no reading scope), and BigQuery has no mode that only reads: what
+      // is not one query is refused before it is sent, and the account's own
+      // roles are the lock behind that.
+      readOnly: "none",
       binds: true,
       // The job's own time limit, and the most it may be billed for. A
       // result has no limit of its own on rows or bytes: its pages are asked for.
@@ -320,47 +311,20 @@ const READS = new Set(["SELECT", "WITH", "FROM"]);
  */
 const PIPED_WRITES = new Set(["INSERT", "CREATE", "EXPORT", "UPDATE", "DELETE", "MERGE"]);
 
-/** A job, as every request about it names it. */
-interface Job {
-  project: string;
-  id: string;
-  location: string | undefined;
-}
-
-/** What one run holds, and how far it got. */
-interface Lease {
-  /** Ends the run's requests, but the one that starts its job. */
-  readonly controller: AbortController;
-  /** Settles once the request that starts the job was answered or failed, `job` then set where it is known. */
-  asking: Promise<void> | null;
-  job: Job | null;
-  /** Whether nothing of the statement runs: it ended, it was refused, or it never began. */
-  ended: boolean;
-  /** The page being read. */
-  page: PageReader | null;
-  /** The time limit its job is given, in milliseconds, and when that is up, as epoch milliseconds. */
-  readonly limitMs: number;
-  deadline: number;
-  lingering: RunOptions["lingering"];
-  report: RunOptions["reportRead"];
-  /** Whether the job's totals were reported. */
-  reported: boolean;
-  /** How the stop ended, once one was asked for. */
-  stopped: Promise<StopOutcome> | null;
-  slot: symbol | null;
-}
-
-/** The start of an answer with rows: what is around them, and the rows, where they have begun. */
-interface Opened {
-  around: JsonObject;
-  page: PageReader | null;
-}
+/**
+ * Whether `text` is one query however its quotes and comments are read: it
+ * begins as one, with no comment before it, and holds nothing that could
+ * end it or pipe it on. Of any other, BigQuery is asked first what it is.
+ */
+const surelyReads = (text: string): boolean =>
+  /^[\s(]*(?:SELECT|WITH|FROM)\b/i.test(text) && !/;(?!\s*$)|\|>/.test(text);
 
 class BigqueryConnection implements Connection {
   readonly #settings: Settings;
   readonly #context: ConnectContext;
   readonly #rest: Rest;
-  readonly #leases = new Set<Lease>();
+  /** The jobs of runs in flight, for closing to stop. */
+  readonly #jobs = new Set<JobRun>();
   /** Stops and totals still being asked for, which closing waits for. */
   readonly #tasks = new Set<Promise<unknown>>();
   /**
@@ -407,6 +371,7 @@ class BigqueryConnection implements Connection {
 
   /** What went wrong on the way, in words; a refusal is the caller's to word. */
   #onTheWay(error: unknown): NoviError {
+    if (this.#closed) return closedError();
     return (
       this.#rest.wayFailure(error) ??
       unavailable(`Novi could not use BigQuery: ${messageOf(error)}`, this.#rest.secrets)
@@ -444,35 +409,34 @@ class BigqueryConnection implements Connection {
         each,
       );
     }
-    // The account may run queries in the project. A statement that reads no table is not billed.
-    let answer: JsonObject;
+    // The account may run queries in the project, as a question's is run. One that reads no table is not billed.
+    const job = this.#job(TEST_LIMIT_MS, "catalog", {});
+    const timer = setTimeout(() => job.stop(), TEST_LIMIT_MS);
     try {
-      answer = await this.#rest.json("catalog", {
-        method: "POST",
-        path: pathOf("projects", project, "queries"),
-        scope: "read",
-        again: "safe",
-        body: {
+      await job.start({
+        jobTimeoutMs: String(TEST_LIMIT_MS),
+        query: {
           query: "SELECT 1 AS one",
           useLegacySql: false,
-          timeoutMs: TEST_LIMIT_MS,
-          jobTimeoutMs: String(TEST_LIMIT_MS),
           maximumBytesBilled: String(this.#settings.mostBilled),
-          ...(location === undefined ? {} : { location }),
         },
       });
+      await job.results({}, unboundedRoom());
     } catch (error) {
+      if (job.signal.aborted && !this.#closed) {
+        throw unavailable(
+          "BigQuery took the connection's test and did not finish it in half a minute: the project may have none of its capacity free. Try again.",
+        );
+      }
       throw error instanceof ServiceError
         ? sourceFailure(error, this.#failure())
         : this.#onTheWay(error);
+    } finally {
+      clearTimeout(timer);
+      this.#jobs.delete(job);
+      void job.release();
     }
-    if (answer.jobComplete !== true) {
-      throw unavailable(
-        "BigQuery took the connection's test and did not finish it in half a minute: the project may have none of its capacity free. Try again.",
-      );
-    }
-    const said = textOf(objectOf(answer.jobReference).location);
-    const where = said !== undefined && isLocation(said) ? said : location;
+    const where = job.location;
     return { version: `Google BigQuery${where === undefined ? "" : ` in ${where}`}` };
   }
 
@@ -651,58 +615,67 @@ class BigqueryConnection implements Connection {
       control.dispose();
       throw control.settle(translate(error));
     }
-    const limit = control.engineLimit();
-    const lease: Lease = {
-      controller: new AbortController(),
-      asking: null,
-      job: null,
-      ended: true,
-      page: null,
-      limitMs: limit,
-      deadline: Date.now() + limit,
-      lingering: options.lingering,
-      report: options.reportRead,
-      reported: false,
-      stopped: null,
-      slot,
-    };
-    this.#leases.add(lease);
-    control.onStop(() => this.#stop(lease));
+    const limitMs = control.engineLimit();
+    const job = this.#job(limitMs, "statements", options);
+    const release = this.#place(job, slot);
+    control.onStop(() => job.stop());
     try {
       if (request.describeOnly === true) {
-        const fields = await untilStopped(this.#describe(query, lease), control);
+        const { columns } = await untilStopped(this.#plan(query, job.signal), control);
         control.dispose();
-        this.#release(lease);
-        return describedHandle(columnsOf(fields), label);
+        release();
+        return describedHandle(columnsOf(columns), label);
       }
-      const body: JsonObject = {
-        ...query,
-        // A job of its own, which has a name to stop it by, whatever the statement.
-        jobCreationMode: "JOB_CREATION_REQUIRED",
-        timeoutMs: FIRST_ANSWER_MS,
-        jobTimeoutMs: String(limit),
-        maximumBytesBilled: String(mostBilled),
-        // The run's label, beside the text and not in it: BigQuery answers a
-        // text it has answered before from what it kept, for nothing.
-        labels: labelsOf(label),
-        formatOptions: { useInt64Timestamp: true },
-        ...pageSize(options.maxRows, 0),
-        ...(this.#settings.location === undefined ? {} : { location: this.#settings.location }),
+      const begin = async () => {
+        if (!surelyReads(text)) await this.#plan(query, job.signal);
+        await job.start({
+          jobTimeoutMs: String(limitMs),
+          // The run's label, beside the text and not in it: BigQuery may answer a
+          // text it has answered before from what it kept, for nothing.
+          labels: labelsOf(label),
+          query: { ...query, maximumBytesBilled: String(mostBilled) },
+        });
+        return ResultPages.open(job, pageQuery(options.maxRows, 0), control.room);
       };
-      const opened = await untilStopped(
-        this.#begin(body, lease, options.maxRows, control.room),
-        control,
-      );
-      return this.#handle(opened, lease, options, control, translate);
+      const pages = await untilStopped(begin(), control);
+      return this.#handle(job, pages, options, control, translate, release);
     } catch (error) {
       control.dispose();
       const failure = control.settle(translate(error));
-      this.#release(lease);
+      release();
       throw failure;
     }
   }
 
-  /** Refuses what is not one statement that reads, before BigQuery is asked; its reading token is the second lock. */
+  /** A run's job, which nothing was asked of yet. */
+  #job(limitMs: number, lane: Lane, options: Pick<RunOptions, "lingering" | "reportRead">): JobRun {
+    const job = new JobRun({
+      rest: this.#rest,
+      lane,
+      project: this.#settings.project,
+      location: this.#settings.location,
+      limitMs,
+      lingering: options.lingering,
+      reportRead: options.reportRead,
+      track: (task) => this.#track(task),
+    });
+    this.#jobs.add(job);
+    return job;
+  }
+
+  /** Gives `job` the place `slot`, and returns what gives both up, once. */
+  #place(job: JobRun, slot: symbol): () => void {
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#jobs.delete(job);
+      // Its place is had until nothing of it holds a connection, which a stopped request's grace bounds.
+      void job.release().then(() => this.#slots.release(slot, true));
+    };
+  }
+
+  /** Refuses what is not one statement that reads, before BigQuery is asked. */
   #check(text: string): void {
     const statement = checkStatement(text, {
       syntax: this.#context.syntax("sql"),
@@ -727,230 +700,101 @@ class BigqueryConnection implements Connection {
 
   /**
    * A statement's columns, from a plan of it: a dry run reads nothing and is
-   * not billed.
+   * not billed. One BigQuery plans as anything but a query is refused.
    */
-  async #describe(query: JsonObject, lease: Lease): Promise<Field[]> {
+  async #plan(query: JsonObject, signal: AbortSignal): Promise<{ columns: Field[] }> {
     const { project, location } = this.#settings;
     const answer = await this.#rest.json("statements", {
       method: "POST",
       path: pathOf("projects", project, "jobs"),
       scope: "jobs",
       again: "safe",
-      signal: lease.controller.signal,
+      signal,
       body: {
+        jobReference: jobReference(project, location),
         configuration: { dryRun: true, query },
-        ...(location === undefined ? {} : { jobReference: { projectId: project, location } }),
       },
     });
     const planned = objectOf(objectOf(answer.statistics).query);
-    if (planned.statementType !== undefined && planned.statementType !== "SELECT") {
-      throw notReadOnly();
-    }
-    if (planned.schema === undefined) throw new UnreadableAnswer("The plan names no columns.");
-    return readFields(planned.schema);
-  }
-
-  /**
-   * Starts a statement and waits until it has ended: its columns, and its
-   * first rows as they begin. Between one question and the next no
-   * connection is held.
-   */
-  async #begin(
-    body: JsonObject,
-    lease: Lease,
-    maxRows: number | undefined,
-    room: RunRoom,
-  ): Promise<Opened> {
-    const { signal } = lease.controller;
-    lease.ended = false;
-    const first = this.#openPage(
-      lease,
-      {
-        method: "POST",
-        path: pathOf("projects", this.#settings.project, "queries"),
-        scope: "read",
-        again: "refused",
-        body,
-        signal,
-        outlives: true,
-      },
-      room,
-    );
-    lease.asking = first.then(
-      (opened) => {
-        lease.job = jobOf(opened.around, this.#settings);
-        lease.ended = isDone(opened);
-        lease.deadline = Date.now() + lease.limitMs;
-      },
-      (error) => {
-        lease.ended = startedNothing(error);
-        // Sent again where it was refused, a job may have begun as late as now.
-        lease.deadline = Date.now() + lease.limitMs;
-      },
-    );
-    let opened = await first;
-    await lease.asking;
-    let wait = FIRST_POLL_MS;
-    while (!isDone(opened)) {
-      if (lease.job === null) throw new UnreadableAnswer("The answer names no job.");
-      await pause(wait, signal);
-      if (signal.aborted) throw closedError();
-      wait = Math.min(LONGEST_POLL_MS, wait * 1.5);
-      try {
-        opened = await this.#openPage(
-          lease,
-          this.#results(lease.job, lease, { timeoutMs: "0", ...pageQuery(maxRows, 0) }),
-          room,
-        );
-      } catch (error) {
-        // How a job that failed answers. Any other refusal is of the question, and the job goes on.
-        if (error instanceof ServiceError && (error.status === 400 || error.status === 499)) {
-          lease.ended = true;
-        }
-        throw error;
-      }
-    }
-    lease.ended = true;
-    if (signal.aborted) throw closedError();
-    return opened;
-  }
-
-  /** The request for a page of a job's results. */
-  #results(job: Job, lease: Lease, query: Record<string, string | undefined>): ApiRequest {
-    return {
-      method: "GET",
-      path: pathOf("projects", job.project, "queries", job.id),
-      query: { location: job.location, "formatOptions.useInt64Timestamp": "true", ...query },
-      scope: "read",
-      again: "safe",
-      signal: lease.controller.signal,
-    };
-  }
-
-  /**
-   * Sends a request that rows answer, and reads up to the first. Where they
-   * come before what describes them, which `described` says is known
-   * already, they are passed over and `page` is null: they are asked for
-   * again from the start.
-   */
-  async #openPage(
-    lease: Lease,
-    request: ApiRequest,
-    room: RunRoom,
-    described = false,
-  ): Promise<Opened> {
-    const { stream, token } = await this.#rest.open("statements", request);
-    const page = new PageReader(stream, room, token);
-    lease.page = page;
-    await page.open();
-    const around = objectOf(page.envelope());
-    if (!page.inRows) {
-      lease.page = null;
-      return { around, page: null };
-    }
-    if (described || (around.schema !== undefined && around.jobReference !== undefined)) {
-      return { around, page };
-    }
-    let row = await page.row(Number.POSITIVE_INFINITY);
-    while (typeof row === "string") row = await page.row(Number.POSITIVE_INFINITY);
-    if (row !== null) throw new UnreadableAnswer("The answer's rows come before its columns.");
-    lease.page = null;
-    return { around: { ...objectOf(page.envelope()), jobComplete: true }, page: null };
+    if (planned.statementType !== "SELECT") throw notReadOnly();
+    const columns = readFields(planned.schema);
+    if (columns.length === 0) throw new UnreadableAnswer("The plan names no columns.");
+    return { columns };
   }
 
   /** The rows of a statement that has ended, page by page, the first perhaps already begun. */
   #handle(
-    opened: Opened,
-    lease: Lease,
+    job: JobRun,
+    pages: ResultPages,
     options: RunOptions,
     control: RunControl,
     translate: (error: unknown) => NoviError,
+    release: () => void,
   ): RunHandle {
-    const { job } = lease;
-    const { around } = opened;
-    if (job === null || around.schema === undefined) {
-      throw new UnreadableAnswer("The answer names no job, or no columns.");
-    }
     const { maxRows } = options;
-    const fields = readFields(around.schema);
-    const total = countOf(around.totalRows);
+    const { fields } = pages;
     const meter = new ByteMeter(options.maxBytes, options.maxRowBytes, control.room);
-    let page = opened.page;
-    // Where the next page begins: `from` undefined is the first, and null is past the last.
-    let next: { from: string | undefined } | null =
-      page === null && total !== undefined && total > 0 ? { from: undefined } : null;
-    if (page === null) this.#noteTotals(lease, around);
     let read = 0;
     let end: RunEnd | null = null;
-    const source: BatchSource = {
-      read: async () => {
-        if (end !== null) return end;
-        const batch: DriverValue[][] = [];
-        meter.begin();
-        while (batch.length < ROWS_PER_BATCH) {
-          if (page === null) {
-            if (next === null) {
-              // Fewer rows than the job said it has are not its result.
-              if (total !== undefined && read !== total) throw endedEarly();
-              end = COMPLETE;
-              break;
-            }
-            if (maxRows !== undefined && read >= maxRows) {
-              end = cutBy("rows");
-              break;
-            }
-            // Rows in hand are handed over before more are waited for.
-            if (batch.length > 0) break;
-            const query = { pageToken: next.from, ...pageQuery(maxRows, read) };
-            const following = await this.#openPage(
-              lease,
-              this.#results(job, lease, query),
-              control.room,
-              true,
-            );
-            if (following.page === null) {
-              // A page may hold none and name the one after it; rows still to come are not missing otherwise.
-              const token = textOf(following.around.pageToken);
-              if (token === undefined || token === next.from) throw endedEarly();
-              next = { from: token };
-              continue;
-            }
-            page = following.page;
-          }
-          const text = await page.row(meter.rowLimit + CELL_BYTES * fields.length);
-          if (text === null) {
-            const rest = objectOf(page.envelope());
-            const token = textOf(rest.pageToken);
-            next = token === undefined ? null : { from: token };
-            page = null;
-            lease.page = null;
-            this.#noteTotals(lease, rest);
-            continue;
-          }
-          // A row past what the run may still read is not taken in.
-          if (text === TOO_LONG) {
-            end = cutBy("bytes");
-            break;
-          }
-          // One its room could not take was dropped: the rows end with it.
-          if (text === NO_ROOM) {
-            const dropped: DriverValue[] = fields.map(() => null);
-            droppedRow(dropped, page.dropped);
-            batch.push(dropped);
+    /** Rows until the batch is full, the page is, or they end. */
+    const nextBatch = async (): Promise<DriverValue[][]> => {
+      const batch: DriverValue[][] = [];
+      meter.begin();
+      while (batch.length < ROWS_PER_BATCH) {
+        if (pages.betweenPages) {
+          if (!pages.hasMore) {
+            pages.finish();
+            end = COMPLETE;
             break;
           }
           if (maxRows !== undefined && read >= maxRows) {
             end = cutBy("rows");
             break;
           }
-          const row = readRow(text, fields);
-          read += 1;
-          batch.push(row);
-          if (!meter.add(row)) break;
+          // Rows in hand are handed over before more are waited for.
+          if (batch.length > 0) break;
+          await pages.next(pageQuery(maxRows, read), control.room);
+          continue;
         }
-        return batch.length > 0 ? control.counted(batch, meter.batchBytes) : (end ?? COMPLETE);
+        const text = await pages.row(meter.rowLimit + CELL_BYTES * fields.length);
+        if (text === null) continue;
+        // A row past what the run may still read is not taken in.
+        if (text === TOO_LONG) {
+          end = cutBy("bytes");
+          break;
+        }
+        // One its room could not take was dropped: the rows end with it.
+        if (text === NO_ROOM) {
+          const dropped: DriverValue[] = fields.map(() => null);
+          droppedRow(dropped, pages.dropped);
+          batch.push(dropped);
+          break;
+        }
+        if (maxRows !== undefined && read >= maxRows) {
+          end = cutBy("rows");
+          break;
+        }
+        const row = readRow(text, fields);
+        read += 1;
+        batch.push(row);
+        if (!meter.add(row)) break;
+      }
+      return batch;
+    };
+    const source: BatchSource = {
+      read: async () => {
+        try {
+          const batch = end === null ? await nextBatch() : [];
+          if (batch.length > 0) return control.counted(batch, meter.batchBytes);
+        } catch (error) {
+          await job.told();
+          throw error;
+        }
+        // The rows end once what they cost is known, so that whoever counts it counts it with them.
+        await job.told();
+        return end ?? COMPLETE;
       },
-      release: async () => this.#release(lease),
+      release: async () => release(),
       translate,
     };
     return {
@@ -958,89 +802,8 @@ class BigqueryConnection implements Connection {
       batches: new BatchStream(source, control, null),
       engineId: job.id,
       // A row read in part; a whole one is handed over in the batch it was read for.
-      readAhead: () => ({ rows: 0, bytes: page?.held ?? 0 }),
+      readAhead: () => ({ rows: 0, bytes: pages.held }),
     };
-  }
-
-  /** Reports what a job read where an answer to its results says all of it, once. */
-  #noteTotals(lease: Lease, around: JsonObject): void {
-    const bytes = countOf(around.totalBytesProcessed);
-    const billed = countOf(around.totalBytesBilled);
-    if (bytes !== undefined && billed !== undefined) report(lease, bytes, billed);
-  }
-
-  /** Asks a job how far it is, and reports what it read once it has ended; whether it has. */
-  async #hasEnded(job: Job, lease: Lease): Promise<boolean> {
-    const about = await this.#rest.json("control", {
-      method: "GET",
-      path: pathOf("projects", job.project, "jobs", job.id),
-      query: { location: job.location },
-      scope: "jobs",
-      again: "safe",
-    });
-    if (objectOf(about.status).state !== "DONE") return false;
-    const statistics = objectOf(about.statistics);
-    const query = objectOf(statistics.query);
-    const bytes = countOf(query.totalBytesProcessed) ?? countOf(statistics.totalBytesProcessed);
-    if (bytes !== undefined) report(lease, bytes, countOf(query.totalBytesBilled) ?? null);
-    return true;
-  }
-
-  /**
-   * Stops a run, once: its requests are closed at once, and its job, where
-   * one may be running, is cancelled by name and followed until BigQuery
-   * says it is done.
-   */
-  #stop(lease: Lease): void {
-    if (lease.stopped !== null) return;
-    lease.controller.abort();
-    // The answer that began the run is not closed by the signal; once its rows are read, nothing wants the rest.
-    if (lease.ended) lease.page?.destroy();
-    // A job that had ended runs no more: its rows only wait to be read.
-    lease.stopped = lease.ended
-      ? Promise.resolve(CONFIRMED)
-      : this.#track(
-          this.#stopJob(lease).catch((error: unknown) =>
-            waitedOut(lease.deadline, unconfirmed(whyUnconfirmed(error))),
-          ),
-        );
-    lease.lingering?.(lease.stopped);
-  }
-
-  async #stopJob(lease: Lease): Promise<StopOutcome> {
-    // The answer to the request that started the job is what names it.
-    const lost = unconfirmed(
-      "The request that started the statement was lost, and with it the statement's name in BigQuery, so it could not be stopped by it. BigQuery ends it at the time limit it was given, which Novi waited for.",
-    );
-    await Promise.race([lease.asking, waitedOut(lease.deadline, lost)]);
-    const { job } = lease;
-    if (lease.ended) {
-      // It had ended by itself, and what it read is still to be said.
-      if (job !== null && lease.report !== undefined) {
-        await this.#hasEnded(job, lease).catch(() => undefined);
-      }
-      return CONFIRMED;
-    }
-    if (job === null) return waitedOut(lease.deadline, lost);
-    await this.#rest.json("control", {
-      method: "POST",
-      path: `${pathOf("projects", job.project, "jobs", job.id)}/cancel`,
-      query: { location: job.location },
-      scope: "jobs",
-      again: "safe",
-    });
-    let wait = FIRST_POLL_MS;
-    while (!(await this.#hasEnded(job, lease))) {
-      if (Date.now() > lease.deadline) {
-        return unconfirmed(
-          "BigQuery took the request to stop the statement, and had not stopped it by the time limit it was given.",
-        );
-      }
-      await pause(wait);
-      wait = Math.min(LONGEST_POLL_MS, wait * 1.5);
-    }
-    lease.ended = true;
-    return CONFIRMED;
   }
 
   /** Keeps a task that goes on without its run, for closing to wait for. */
@@ -1051,70 +814,22 @@ class BigqueryConnection implements Connection {
     return task;
   }
 
-  /** Gives back what a run holds, its job stopped where it has not ended. */
-  #release(lease: Lease): void {
-    const { slot, asking } = lease;
-    lease.slot = null;
-    if (slot === null) return;
-    if (lease.ended) lease.controller.abort();
-    else this.#stop(lease);
-    this.#leases.delete(lease);
-    // The request that starts a job is not closed by a stop, so its place is had until it is answered.
-    void Promise.resolve(asking).then(() => {
-      lease.page?.destroy();
-      lease.page = null;
-      this.#slots.release(slot, true);
-    });
-    // What it read, where no answer has said it: a job that was followed, that failed, or whose rows were cut.
-    if (lease.report !== undefined && !lease.reported && lease.ended && lease.job !== null) {
-      this.#track(this.#hasEnded(lease.job, lease).catch(() => undefined));
-    }
-  }
-
   async close(): Promise<void> {
     if (this.#closed) return;
     // Runs in flight end at once, nothing new starts, and their jobs are stopped before the way to do it goes.
     this.#closed = true;
     this.#slots.close();
-    for (const lease of [...this.#leases]) this.#stop(lease);
+    for (const job of [...this.#jobs]) job.stop();
     await Promise.race([Promise.allSettled([...this.#tasks]), pause(CLOSE_MS)]);
     this.#rest.close();
   }
 }
 
-/** Reports a job's totals, once. */
-function report(lease: Lease, bytes: number, billedBytes: number | null): void {
-  if (lease.reported) return;
-  lease.reported = true;
-  // BigQuery counts the bytes of the columns read, and not the rows.
-  const read: RunRead = { rows: null, bytes, billedBytes, final: true };
-  lease.report?.(read);
-}
-
-/** Whether an answer about a statement's results says they are all there. */
-const isDone = (opened: Opened): boolean =>
-  opened.page !== null || opened.around.jobComplete === true;
-
-/** The job an answer names, where it does. */
-function jobOf(around: JsonObject, settings: Settings): Job | null {
-  const { projectId: project, jobId, location } = objectOf(around.jobReference);
-  const id = textOf(jobId);
-  if (id === undefined) return null;
-  return {
-    project: textOf(project) ?? settings.project,
-    id,
-    location: textOf(location) ?? settings.location,
-  };
-}
-
 /** The rows to ask for in a page: what the run may still take, or as many as BigQuery puts in one. */
-const pageSize = (maxRows: number | undefined, read: number): { maxResults?: number } =>
-  maxRows === undefined ? {} : { maxResults: Math.min(2 ** 31 - 1, Math.max(1, maxRows - read)) };
-
-const pageQuery = (maxRows: number | undefined, read: number): { maxResults?: string } => {
-  const { maxResults } = pageSize(maxRows, read);
-  return maxResults === undefined ? {} : { maxResults: String(maxResults) };
-};
+const pageQuery = (maxRows: number | undefined, read: number): Record<string, string> =>
+  maxRows === undefined
+    ? {}
+    : { maxResults: String(Math.min(2 ** 31 - 1, Math.max(1, maxRows - read))) };
 
 const columnsOf = (fields: readonly Field[]): RunColumn[] =>
   fields.map((field) => ({
@@ -1183,16 +898,3 @@ async function eachOf<T, R>(items: readonly T[], work: (item: T) => Promise<R>):
 /** Whether a request of Novi's own was refused for `reason`. */
 const refusedAs = (error: unknown, reason: string): boolean =>
   error instanceof NoviError && error.details?.databaseCode === reason;
-
-/** Why a stop could not be confirmed, for an administrator: one of Novi's own sentences, whatever BigQuery said. */
-const whyUnconfirmed = (error: unknown): string =>
-  error instanceof ServiceError
-    ? "BigQuery refused the request to stop the statement, so Novi could not confirm that it stopped. BigQuery ends it at the time limit it was given, which Novi waited for."
-    : "The request to stop the statement was not answered, so Novi could not confirm that it stopped. BigQuery ends it at the time limit it was given, which Novi waited for.";
-
-/** The error for rows that ended before their end. */
-const endedEarly = (): NoviError =>
-  new NoviError(
-    "query-failed",
-    "BigQuery stopped sending this result before its end. Run the question again.",
-  );

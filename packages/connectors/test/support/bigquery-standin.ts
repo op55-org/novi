@@ -24,7 +24,10 @@ import type { AddressInfo, Socket } from "node:net";
  * - A request's members are checked by name and by kind: a member it does not
  *   know is `invalid`, and so is a parameter with no value.
  * - A job is known by its project, its id, and its location, and is asked
- *   for in the location it ran in.
+ *   for in the location it ran in. One is made by the name its request gives
+ *   (`jobs.insert`), and a second by that name is refused as a duplicate.
+ * - A value is what its type says, and a page is asked for by a token it gave
+ *   for that job, or is refused.
  *
  * A test makes it late, wrong, or lost with `next`, and changes what a
  * right answer says with `alters`.
@@ -71,8 +74,8 @@ export interface Answer {
   rows?: readonly (readonly Cell[])[];
   /** How long it runs, in milliseconds; for ever, unless it is cancelled, when infinite. */
   runsFor?: number;
-  /** How it fails when it ends, in place of its rows. */
-  fails?: { status?: number; reason: string; message: string };
+  /** How it fails: when it ends, in place of its rows, or `atStart`, so that there is no job. */
+  fails?: { status?: number; reason: string; message: string; atStart?: true };
   bytesProcessed?: number;
   bytesBilled?: number;
   statementType?: string;
@@ -93,6 +96,8 @@ export interface StandInDataset {
 
 /** What it does with a request instead of answering it well. */
 export interface Instead {
+  /** Does what the request asks all the same, and says nothing of it. */
+  accepts?: true;
   status?: number;
   headers?: Record<string, string>;
   body?: string;
@@ -102,6 +107,8 @@ export interface Instead {
   close?: true | number;
   /** Sends this many bytes of the right answer, and then nothing more. */
   stall?: number;
+  /** Goes on sending blanks before the right answer, one every so many milliseconds, for ever. */
+  drip?: number;
 }
 
 interface Job {
@@ -113,6 +120,8 @@ interface Job {
   cancelled: boolean;
   /** When a cancelled job is done, as `Date.now()` milliseconds. */
   doneAt: number;
+  /** The tokens it gave for its pages, and the row each begins at. */
+  tokens: Map<string, number>;
 }
 
 const SCOPE = "https://www.googleapis.com/auth/bigquery";
@@ -135,27 +144,36 @@ const QUERY_REQUEST: Record<string, string> = {
   formatOptions: "object",
   location: "string",
 };
-/** Those of a `JobConfigurationQuery` Novi sends. */
-const PLANNED_QUERY = [
-  "query",
-  "useLegacySql",
-  "defaultDataset",
-  "parameterMode",
-  "queryParameters",
-  "connectionProperties",
-];
+/** Those of a `JobConfiguration`, and of the `JobConfigurationQuery` within one. */
+const JOB_CONFIGURATION: Record<string, string> = {
+  dryRun: "boolean",
+  jobTimeoutMs: "string",
+  labels: "object",
+  query: "object",
+};
+const JOB_QUERY: Record<string, string> = {
+  query: "string",
+  useLegacySql: "boolean",
+  defaultDataset: "object",
+  parameterMode: "string",
+  queryParameters: "object",
+  connectionProperties: "object",
+  maximumBytesBilled: "string",
+};
 
-const PARAMETER_TYPES = new Set([
-  "STRING",
-  "INT64",
-  "FLOAT64",
-  "NUMERIC",
-  "BIGNUMERIC",
-  "BOOL",
-  "DATE",
-  "DATETIME",
-  "TIMESTAMP",
-]);
+/** The types a value is bound as, and whether a text is a value of each. */
+const PARAMETER_TYPES: Record<string, (text: string) => boolean> = {
+  STRING: () => true,
+  INT64: (text) => /^-?\d{1,19}$/.test(text) && BigInt.asIntN(64, BigInt(text)) === BigInt(text),
+  FLOAT64: (text) => /^(?:-?\d+(?:\.\d+)?(?:e[-+]?\d+)?|nan|[-+]?inf(?:inity)?)$/i.test(text),
+  NUMERIC: (text) => /^-?\d{1,29}(?:\.\d{1,9})?$/.test(text),
+  BIGNUMERIC: (text) => /^-?\d{1,39}(?:\.\d{1,38})?$/.test(text),
+  BOOL: (text) => /^(?:true|false)$/i.test(text),
+  DATE: (text) => /^\d{4}-\d\d-\d\d$/.test(text),
+  DATETIME: (text) => /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,6})?$/.test(text),
+  TIMESTAMP: (text) =>
+    /^\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[-+]\d\d:\d\d| UTC)$/.test(text),
+};
 
 class Refusal extends Error {
   readonly status: number;
@@ -199,7 +217,7 @@ export class BigqueryStandIn {
   readonly #jobs = new Map<string, Job>();
   readonly #answers = new Map<string, Answer>();
   #instead: { matches: (seen: Seen) => boolean; what: Instead; times: number }[] = [];
-  readonly #changes: ((body: JsonObject, seen: Seen) => void)[] = [];
+  readonly #changes = new Set<(body: JsonObject, seen: Seen) => void>();
   /** Every request, in the order they arrived. */
   readonly seen: Seen[] = [];
   /** The most requests it was answering at once. */
@@ -268,9 +286,10 @@ export class BigqueryStandIn {
     this.#instead.push({ matches, what, times });
   }
 
-  /** Has every answer, refusals among them, changed by `change` before it is sent. */
-  alters(change: (body: JsonObject, seen: Seen) => void): void {
-    this.#changes.push(change);
+  /** Has every answer, refusals among them, changed by `change` before it is sent; until what it returns is called. */
+  alters(change: (body: JsonObject, seen: Seen) => void): () => void {
+    this.#changes.add(change);
+    return () => this.#changes.delete(change);
   }
 
   /** Forgets every token, as Google does for a key that was replaced. */
@@ -282,6 +301,11 @@ export class BigqueryStandIn {
   runs(id: string): boolean {
     const job = [...this.#jobs.values()].find((each) => each.id === id);
     return job !== undefined && !this.#isDone(job);
+  }
+
+  /** The jobs there are, by their ids, in the order they were made. */
+  get jobs(): string[] {
+    return [...this.#jobs.values()].map((job) => job.id);
   }
 
   /** The requests to one method, by a pattern of `METHOD path`. */
@@ -314,10 +338,17 @@ export class BigqueryStandIn {
     if (instead !== undefined) {
       instead.times -= 1;
       if (instead.times === 0) this.#instead = this.#instead.filter((each) => each !== instead);
-      const { after, close, stall, status, headers, body } = instead.what;
+      const { accepts, after, close, stall, drip, status, headers, body } = instead.what;
+      if (accepts) this.#answer(seen);
       if (after !== undefined) await new Promise((resolve) => setTimeout(resolve, after));
       if (close === true) {
         request.socket.destroy();
+        return;
+      }
+      if (drip !== undefined) {
+        response.writeHead(200, { "content-type": "application/json" });
+        const dripping = setInterval(() => response.write(" "), drip);
+        response.once("close", () => clearInterval(dripping));
         return;
       }
       const part = close ?? stall;
@@ -436,7 +467,7 @@ export class BigqueryStandIn {
     }
     const method = `${seen.method} ${[kind, name === "" ? "" : "*", ...rest.map((part, index) => (index === 1 ? "*" : part))].filter((part) => part !== "").join("/")}`;
     // The scopes the reference lists for each method.
-    const needsWhole = method.startsWith("POST jobs") || method.startsWith("GET jobs");
+    const needsWhole = method.startsWith("POST jobs");
     if (needsWhole && token.scope !== SCOPE) {
       throw new Refusal(
         403,
@@ -485,7 +516,7 @@ export class BigqueryStandIn {
         );
       }
       case "POST jobs":
-        return this.#plan(seen, project);
+        return this.#insert(seen, project);
       case "GET jobs/*":
         return this.#resource(this.#job(seen, project, name));
       case "POST jobs/*/cancel": {
@@ -527,8 +558,11 @@ export class BigqueryStandIn {
   }
 
   #job(seen: Seen, project: string, id: string): Job {
-    const location = seen.query.location ?? "US";
-    const job = this.#jobs.get(`${project}:${location}.${id}`);
+    // One that names no location is looked for in the two that are whole continents.
+    const { location } = seen.query;
+    const [job] = (location === undefined ? ["US", "EU"] : [location]).flatMap(
+      (place) => this.#jobs.get(jobKey(project, place, id)) ?? [],
+    );
     if (job === undefined) {
       throw new Refusal(404, "notFound", `Not found: Job ${project}:${id}`);
     }
@@ -566,34 +600,65 @@ export class BigqueryStandIn {
     return { statementType: `${verb}_SCHEMA` };
   }
 
+  /** Runs a statement and answers with its results, if it is done (`jobs.query`): its job has a name of the service's. */
   #query(seen: Seen, project: string): JsonObject {
     const body = JSON.parse(seen.body) as JsonObject;
-    for (const [name, value] of Object.entries(body)) {
-      const kind = QUERY_REQUEST[name];
-      if (kind === undefined) {
-        throw invalid(`Invalid JSON payload received. Unknown name "${name}": Cannot find field.`);
-      }
-      const given = typeof value;
-      if (given !== kind) throw invalid(`Invalid value at '${name}', "${String(value)}"`);
-    }
+    checkMembers(body, QUERY_REQUEST);
     checkQuery(body);
-    const { labels, maximumBytesBilled } = body;
-    for (const [name, value] of Object.entries((labels ?? {}) as JsonObject)) {
-      if (!/^[a-z][a-z0-9_-]{0,62}$/.test(name) || !/^[a-z0-9_-]{0,63}$/.test(String(value))) {
-        throw invalid(`Label ${name}:${String(value)} has invalid characters.`);
-      }
+    checkLabels(body.labels);
+    const job = this.#make(project, body, {
+      jobId: `job_${randomUUID().replaceAll("-", "").slice(0, 24)}`,
+      location: body.location,
+    });
+    // The real one waits `timeoutMs` for a job to end; this one answers at once with what there is.
+    const results = this.#results(
+      job,
+      undefined,
+      Number(body.maxResults ?? Number.POSITIVE_INFINITY),
+    );
+    return results.jobComplete === true
+      ? {
+          ...results,
+          kind: "bigquery#queryResponse",
+          totalBytesBilled: String(job.answer.bytesBilled ?? 0),
+        }
+      : results;
+  }
+
+  /** Makes a job, by the name its request gives, or plans one (`jobs.insert`). */
+  #insert(seen: Seen, project: string): JsonObject {
+    const body = JSON.parse(seen.body) as JsonObject;
+    checkMembers(body, { jobReference: "object", configuration: "object" });
+    const reference = (body.jobReference ?? {}) as JsonObject;
+    checkMembers(reference, { projectId: "string", jobId: "string", location: "string" });
+    if (reference.projectId !== project || !/^[\w-]{1,1024}$/.test(String(reference.jobId ?? ""))) {
+      throw invalid("Invalid value for job reference: a project ID and a job ID are required.");
     }
-    const answer = this.#schemaStatement(project, body.query) ?? this.#answerTo(body.query);
-    const most = Number(maximumBytesBilled);
+    const configuration = (body.configuration ?? {}) as JsonObject;
+    checkMembers(configuration, JOB_CONFIGURATION);
+    const query = (configuration.query ?? {}) as JsonObject;
+    checkMembers(query, JOB_QUERY);
+    checkQuery(query);
+    checkLabels(configuration.labels);
+    if (configuration.dryRun === true) return this.#plan(query, project, reference);
+    return this.#resource(this.#make(project, query, reference));
+  }
+
+  #make(project: string, query: JsonObject, reference: JsonObject): Job {
+    const location = typeof reference.location === "string" ? reference.location : this.location;
+    const id = String(reference.jobId);
+    const key = jobKey(project, location, id);
+    if (this.#jobs.has(key)) {
+      throw new Refusal(409, "duplicate", `Already Exists: Job ${project}:${location}.${id}`);
+    }
+    let answer = this.#schemaStatement(project, query.query) ?? this.#answerTo(query.query);
+    if (answer.fails?.atStart) throw refusalOf(answer.fails);
+    const most = Number(query.maximumBytesBilled);
     if ((answer.bytesBilled ?? 0) > most) {
-      throw new Refusal(
-        400,
-        "bytesBilledLimitExceeded",
-        `Query exceeded limit for bytes billed: ${most}. ${answer.bytesBilled} or higher required.`,
-      );
+      // The job is made and ends at once, having read nothing.
+      const message = `Query exceeded limit for bytes billed: ${most}. ${answer.bytesBilled} or higher required.`;
+      answer = { fails: { reason: "bytesBilledLimitExceeded", message } };
     }
-    const location = typeof body.location === "string" ? body.location : this.location;
-    const id = `job_${randomUUID().replaceAll("-", "").slice(0, 24)}`;
     const job: Job = {
       project,
       id,
@@ -602,42 +667,36 @@ export class BigqueryStandIn {
       startedAt: Date.now(),
       cancelled: false,
       doneAt: Number.POSITIVE_INFINITY,
+      tokens: new Map(),
     };
-    this.#jobs.set(`${project}:${location}.${id}`, job);
-    // The real one waits `timeoutMs` for a job to end; this one answers at once with what there is.
-    const results = this.#results(
-      job,
-      undefined,
-      Number(body.maxResults ?? Number.POSITIVE_INFINITY),
-    );
-    return results.jobComplete === true
-      ? { ...results, totalBytesBilled: String(answer.bytesBilled ?? 0) }
-      : results;
+    this.#jobs.set(key, job);
+    return job;
   }
 
   #results(job: Job, pageToken: string | undefined, maxResults: number): JsonObject {
     const reference = { projectId: job.project, jobId: job.id, location: job.location };
-    if (!this.#isDone(job)) {
-      return { kind: "bigquery#queryResponse", jobReference: reference, jobComplete: false };
-    }
+    const kind = "bigquery#getQueryResultsResponse";
+    if (!this.#isDone(job)) return { kind, jobReference: reference, jobComplete: false };
     if (job.cancelled) {
       throw new Refusal(499, "stopped", "Job execution was cancelled: User requested cancellation");
     }
     const { answer } = job;
-    if (answer.fails !== undefined) {
-      const { status, reason, message } = answer.fails;
-      throw new Refusal(status ?? 400, reason, message);
-    }
+    if (answer.fails !== undefined) throw refusalOf(answer.fails);
     const all = answer.rows ?? [];
-    const from = Number(pageToken ?? "0");
+    const from = pageToken === undefined ? 0 : job.tokens.get(pageToken);
+    if (from === undefined) throw invalid("Invalid value for: pageToken is not valid");
     const to = Math.min(all.length, from + Math.min(this.rowsPerPage, maxResults));
     const rows = all.slice(from, to).map((row) => ({ f: row.map((v) => ({ v })) }));
+    // Opaque, and written in letters a query has to write otherwise.
+    const next = `${Buffer.from(`${job.id} ${to}?~`).toString("base64")}+/=`;
+    if (to < all.length) job.tokens.set(next, to);
     const about: JsonObject = {
-      kind: "bigquery#queryResponse",
+      kind,
+      etag: "stand-in",
       schema: { fields: (answer.schema ?? []) as unknown as Json },
       jobReference: reference,
       totalRows: String(answer.totalRows ?? all.length),
-      ...(to < all.length ? { pageToken: String(to) } : {}),
+      ...(to < all.length ? { pageToken: next } : {}),
     };
     const listed = rows.length === 0 ? {} : { rows: rows as unknown as Json };
     const after = {
@@ -648,24 +707,13 @@ export class BigqueryStandIn {
     return this.rowsFirst ? { ...listed, ...about, ...after } : { ...about, ...listed, ...after };
   }
 
-  /** A dry run (`jobs.insert`), the one job Novi asks for this way. */
-  #plan(seen: Seen, project: string): JsonObject {
-    const body = JSON.parse(seen.body) as JsonObject;
-    const configuration = (body.configuration ?? {}) as JsonObject;
-    const query = (configuration.query ?? {}) as JsonObject;
-    if (configuration.dryRun !== true) throw invalid("Only a dry run was expected.");
-    for (const name of Object.keys(query)) {
-      if (!PLANNED_QUERY.includes(name))
-        throw invalid(`Unknown name "${name}": Cannot find field.`);
-    }
-    checkQuery(query);
+  /** What a statement would do (a dry run): nothing runs, and no job is made. */
+  #plan(query: JsonObject, project: string, reference: JsonObject): JsonObject {
     const answer = this.#answerTo(query.query);
-    if (answer.fails !== undefined) {
-      throw new Refusal(answer.fails.status ?? 400, answer.fails.reason, answer.fails.message);
-    }
+    if (answer.fails !== undefined) throw refusalOf(answer.fails);
     return {
       kind: "bigquery#job",
-      jobReference: { projectId: project, location: this.location },
+      jobReference: { projectId: project, location: reference.location ?? this.location },
       status: { state: "DONE" },
       statistics: {
         totalBytesProcessed: String(answer.bytesProcessed ?? 0),
@@ -699,6 +747,32 @@ export class BigqueryStandIn {
   }
 }
 
+/** A job's place among the others: a name is a job's own within its project and location. */
+const jobKey = (project: string, location: string, id: string): string =>
+  `${project}:${location.toUpperCase()}.${id}`;
+
+const refusalOf = ({ status, reason, message }: NonNullable<Answer["fails"]>): Refusal =>
+  new Refusal(status ?? 400, reason, message);
+
+/** Refuses a member the reference does not name, and one of another kind of JSON than it says. */
+function checkMembers(body: JsonObject, kinds: Record<string, string>): void {
+  for (const [name, value] of Object.entries(body)) {
+    const kind = kinds[name];
+    if (kind === undefined) {
+      throw invalid(`Invalid JSON payload received. Unknown name "${name}": Cannot find field.`);
+    }
+    if (typeof value !== kind) throw invalid(`Invalid value at '${name}', "${String(value)}"`);
+  }
+}
+
+function checkLabels(labels: Json | undefined): void {
+  for (const [name, value] of Object.entries((labels ?? {}) as JsonObject)) {
+    if (!/^[a-z][a-z0-9_-]{0,62}$/.test(name) || !/^[a-z0-9_-]{0,63}$/.test(String(value))) {
+      throw invalid(`Label ${name}:${String(value)} has invalid characters.`);
+    }
+  }
+}
+
 /** What the reference asks of a query, however it is asked. */
 function checkQuery(query: JsonObject): void {
   if (query.useLegacySql !== false) throw invalid("The stand-in reads GoogleSQL only.");
@@ -713,8 +787,8 @@ function checkQuery(query: JsonObject): void {
       if (
         typeof parameter.name !== "string" ||
         typeof type !== "string" ||
-        !PARAMETER_TYPES.has(type) ||
-        typeof value !== "string"
+        typeof value !== "string" ||
+        PARAMETER_TYPES[type]?.(value) !== true
       ) {
         throw invalid(`Invalid value for a parameter: ${JSON.stringify(parameter)}`);
       }

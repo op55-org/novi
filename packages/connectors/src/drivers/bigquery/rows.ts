@@ -46,6 +46,8 @@ export class PageReader {
   #offset = 0;
   /** Reading what is around the rows, the rows, or nothing more. */
   #mode: "around" | "rows" | "done" = "around";
+  /** Whether the answer's rows were come to: it has them once. */
+  #hadRows = false;
   #around: Buffer[] = [];
   #aroundBytes = 0;
   /** How many lists and objects enclose the next byte: of the answer around the rows, of a row within one. */
@@ -112,7 +114,21 @@ export class PageReader {
    * `NO_ROOM` for one the room could not take, after which nothing more is
    * read. An answer cut short rejects, and so does a refused room.
    */
-  async row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
+  row(limit: number): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
+    return this.#nextRow(limit, true);
+  }
+
+  /** Reads to the answer's end and keeps none of its rows, whatever their size. */
+  async skip(): Promise<void> {
+    while ((await this.#nextRow(Number.POSITIVE_INFINITY, false)) !== null) {
+      // Passed over.
+    }
+  }
+
+  async #nextRow(
+    limit: number,
+    keep: boolean,
+  ): Promise<string | null | typeof TOO_LONG | typeof NO_ROOM> {
     while (this.#mode === "rows") {
       const piece = this.#piece;
       if (piece === null || this.#offset >= piece.length) {
@@ -147,6 +163,12 @@ export class PageReader {
       }
       const start = this.#offset;
       const end = this.#endOfRow(piece);
+      if (!keep) {
+        this.#offset = end ?? piece.length;
+        if (end === undefined) continue;
+        this.#inRow = false;
+        return "";
+      }
       const part = piece.subarray(start, end ?? piece.length);
       if (this.#held + part.length > limit) return this.#stop(TOO_LONG);
       if (end === undefined) {
@@ -237,6 +259,8 @@ export class PageReader {
       } else if (byte === COLON && this.#depth === 1) this.#name = this.#word;
       else if (byte === COMMA && this.#depth === 1) this.#name = "";
       else if (byte === OPEN_LIST && this.#depth === 1 && this.#name === "rows") {
+        if (this.#hadRows) throw new UnreadableAnswer("The answer has its rows twice.");
+        this.#hadRows = true;
         this.#mode = "rows";
         return at + 1;
       } else if (byte === OPEN_OBJECT || byte === OPEN_LIST) this.#depth++;

@@ -113,12 +113,9 @@ export function readRefusal(text: string): { reason: string; message: string } {
   return { reason, message: text };
 }
 
-/** Whether BigQuery refused a request it took no part of: asked for too much at once, or not ready for it. */
+/** Whether BigQuery was asked for too much at once, or was not ready, so that the same request may go better later. */
 export const isBusy = (error: ServiceError): boolean =>
-  error.status === 429 ||
-  error.status === 503 ||
-  error.reason === "rateLimitExceeded" ||
-  error.reason === "jobRateLimitExceeded";
+  error.status === 429 || error.status === 503 || error.reason === "rateLimitExceeded";
 
 /** What the words of a refusal name. */
 export interface FailureContext {
@@ -232,7 +229,8 @@ function knownFailure(error: ServiceError, context: FailureContext): NoviError |
   const details = databaseDetails(message, options);
   const failed = (code: "query-failed" | "forbidden", words: string) =>
     new NoviError(code, words, { details });
-  if (isBusy(error)) {
+  // A job's own reason is of one that was made and failed: only another job may go better.
+  if (isBusy(error) || reason === "jobRateLimitExceeded") {
     return unavailable(
       "BigQuery is taking no more requests from this service account at the moment. Try again shortly.",
     );
@@ -318,7 +316,13 @@ function knownFailure(error: ServiceError, context: FailureContext): NoviError |
       "BigQuery no longer takes the service account's sign-in. Check that the account and its key are still there, or make a new key.",
     );
   }
-  if (error.status >= 500 || reason === "backendError" || reason === "internalError") {
+  if (
+    error.status >= 500 ||
+    reason === "backendError" ||
+    reason === "internalError" ||
+    reason === "jobBackendError" ||
+    reason === "jobInternalError"
+  ) {
     return unavailable("BigQuery could not answer just now. Try again in a moment.");
   }
   const filter = partitionFilter(message, context);

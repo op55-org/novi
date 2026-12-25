@@ -990,10 +990,13 @@ TO 'serviceAccount:novi-reader@my-project.iam.gserviceaccount.com';
   an [authorized view](https://cloud.google.com/bigquery/docs/authorized-views).
 - A table with a column protected by a policy tag the account may not read
   fails whenever a question reads that column.
-- Whatever the account may do, Novi runs its statements with a token of the
-  reading scope (`bigquery.readonly`), so BigQuery refuses one that writes. A
-  wider one (`bigquery`), which the API asks for, is used only to stop a
-  statement, to ask how far it is, and to plan one without running it.
+- The account's roles are what keeps it from writing: give it none that
+  write. Novi refuses anything but one query before it sends it, and has
+  BigQuery say first what a statement is where only its quotes or comments
+  make it one that reads. It asks for a job by a name of its own, so that a
+  question is never billed twice, and BigQuery's API takes that only with a
+  token of the scope that may write (`bigquery`). Listing tables and reading
+  results go with a token that may not (`bigquery.readonly`).
 - An organization may forbid making keys
   (`iam.disableServiceAccountKeyCreation`). Signing in without a key, by
   workload identity, is not supported yet.
@@ -1064,8 +1067,12 @@ since BigQuery would round it: round a factor first.
 run's id: `SELECT * FROM region-us.INFORMATION_SCHEMA.JOBS WHERE EXISTS
 (SELECT 1 FROM UNNEST(labels) WHERE key = 'novi-run')`. A question that is
 cancelled has its job cancelled; the job also has a time limit of its own, a
-little above the question's ([Stopping queries](#stopping-queries)). BigQuery
-says it tries to end a job at that limit and may not always.
+little above the question's ([Stopping queries](#stopping-queries)). That
+limit is best effort: BigQuery tries to end a job at it and may not succeed
+before the job completes, which then costs what it read. "Most one statement
+may read" holds whatever the time. A job is named `novi_` and a random
+number, which the run's record keeps, and which finds it in BigQuery's
+console.
 
 **Checking Novi against an account.** With a key whose account may also make
 datasets (BigQuery Data Editor on the project, not `novi-reader`):
@@ -1088,8 +1095,8 @@ Google's documentation confirms what the connection relies on for signing in,
 typed parameters, paging, the limits of a statement, stopping one, and the
 errors each refusal names. Only a run on an account shows:
 
-- that a token of the reading scope runs a query (`jobs.query` lists it), and
-  is refused one that writes;
+- that asking for a job by a name it has already is refused as `duplicate`
+  within the job's location, with the location in the refusal's words;
 - that `getQueryResults` answers at once with a `timeoutMs` of 0, and that
   every timestamp arrives as whole microseconds, those within a record or a
   list too;

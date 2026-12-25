@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readServiceAccount, Tokens } from "../src/drivers/bigquery/auth.ts";
 import { placeIn, readableBytes } from "../src/drivers/bigquery/failures.ts";
 import { UnreadableAnswer } from "../src/drivers/bigquery/json.ts";
+import { Rest } from "../src/drivers/bigquery/rest.ts";
 import { PageReader } from "../src/drivers/bigquery/rows.ts";
 import {
   baseTypeOf,
@@ -29,6 +30,8 @@ import {
 import {
   type Answer,
   BigqueryStandIn,
+  type Instead,
+  type JsonObject,
   refusalBody,
   type Seen,
   type WireField,
@@ -140,7 +143,21 @@ async function eventually(check: () => boolean, ms = 5000): Promise<void> {
 }
 
 const whole = (seen: Seen) => `${seen.host}${seen.path}`;
-const isQuery = (seen: Seen) => seen.method === "POST" && seen.path === QUERIES;
+/** What a request that makes a job says of it. */
+const jobIn = (seen: Seen | undefined) =>
+  JSON.parse(seen?.body || "{}") as {
+    jobReference?: { projectId?: string; jobId?: string; location?: string };
+    configuration?: Record<string, unknown> & { query?: Record<string, unknown> };
+  };
+/** The requests that start a statement, and not those that only plan one. */
+const isStart = (seen: Seen) =>
+  seen.method === "POST" && seen.path.endsWith("/jobs") && !jobIn(seen).configuration?.dryRun;
+const isPlan = (seen: Seen) => seen.body.includes('"dryRun":true');
+const started = () => service.seen.filter(isStart);
+const isStatus = (seen: Seen) => seen.method === "GET" && /\/jobs\/[^/]+$/.test(seen.path);
+const isCancel = (seen: Seen) => seen.path.endsWith("/cancel");
+/** The token a request carried. */
+const carriedBy = (seen: Seen | undefined) => seen?.headers.authorization?.slice(7) ?? "";
 const isPage = (seen: Seen) => seen.method === "GET" && seen.path.startsWith(`${QUERIES}/`);
 const numbers = (count: number): Answer => ({
   schema: [{ name: "n", type: "INTEGER" }],
@@ -451,7 +468,7 @@ describe("a service account's key", () => {
     service.projects["other-project"] = {};
     await (await connect()).test();
     await (await connect({ project: "other-project" })).test();
-    const projects = service.to(/^POST .*\/queries$/).map((seen) => seen.path.split("/")[4]);
+    const projects = started().map((seen) => seen.path.split("/")[4]);
     expect(projects).toEqual(["novi-test", "other-project"]);
   });
 });
@@ -500,36 +517,36 @@ describe("the connection form", () => {
 });
 
 describe("signing in", () => {
-  it("reads with a token that only reads, and asks for a wider one only to stop a statement", async () => {
+  it("reads with a token that only reads, and starts and stops a statement with a wider one", async () => {
     const connection = await connect();
-    await connection.test();
-    await read(connection, "SELECT 1 AS one");
-    // One token served every request so far.
+    service.projects["novi-test"] = { sales: { tables: {} } };
+    for await (const _ of connection.introspect()) expect.unreachable();
     expect(service.to(/^POST \/token$/)).toHaveLength(1);
+    service.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY });
+    await read(connection, "SELECT 1 AS one");
+    const stopped = stops();
+    await failure(read(connection, "SELECT slow", { timeoutMs: 300, ...stopped }));
+    expect(await Promise.all(stopped.sent)).toEqual([{ confirmed: true }]);
     const claims = (seen: Seen | undefined) => {
       const assertion = new URLSearchParams(seen?.body).get("assertion") ?? "";
       return JSON.parse(
         Buffer.from(assertion.split(".")[1] ?? "", "base64url").toString("utf8"),
       ) as Record<string, unknown>;
     };
-    const [reading] = service.to(/^POST \/token$/);
+    // One of each served every request.
+    const [reading, wider, ...more] = service.to(/^POST \/token$/);
+    expect(more).toEqual([]);
     expect(claims(reading)).toMatchObject({
       iss: "novi@novi-test.iam.gserviceaccount.com",
       aud: "https://oauth2.googleapis.com/token",
       scope: "https://www.googleapis.com/auth/bigquery.readonly",
     });
+    expect(claims(wider).scope).toBe("https://www.googleapis.com/auth/bigquery");
     // The key's text is never sent, only what it signed.
     expect(reading?.body).not.toMatch(/PRIVATE|private/);
-
-    service.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY });
-    const stopped = stops();
-    await failure(read(connection, "SELECT slow", { timeoutMs: 300, ...stopped }));
-    expect(await Promise.all(stopped.sent)).toEqual([{ confirmed: true }]);
-    const [, wider] = service.to(/^POST \/token$/);
-    expect(claims(wider).scope).toBe("https://www.googleapis.com/auth/bigquery");
-    const token = (seen: Seen | undefined) => seen?.headers.authorization;
-    const [cancel] = service.to(/\/cancel$/);
-    expect(token(cancel)).not.toBe(token(service.to(/^POST .*\/queries$/)[0]));
+    const wide = new Set(service.seen.filter((seen) => isStart(seen) || isCancel(seen)).map(carriedBy));
+    const narrow = new Set(service.seen.filter((seen) => seen.method === "GET").map(carriedBy));
+    expect([wide.size, narrow.size, new Set([...wide, ...narrow]).size]).toEqual([1, 1, 2]);
   });
 
   it("replaces a token before it ends, and one the service no longer takes", async () => {
@@ -538,11 +555,16 @@ describe("signing in", () => {
     service.tokenLasts = 60;
     await read(connection, "SELECT 1 AS one");
     service.tokenLasts = 3600;
+    const asked = () => service.to(/^POST \/token$/).length;
+    // A token of each scope, which each request replaced.
+    const before = asked();
     await read(connection, "SELECT 1 AS one");
-    expect(service.to(/^POST \/token$/)).toHaveLength(2);
+    expect(asked()).toBe(before + 2);
+    await read(connection, "SELECT 1 AS one");
+    expect(asked()).toBe(before + 2);
     service.forgetTokens();
     expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
-    expect(service.to(/^POST \/token$/)).toHaveLength(3);
+    expect(asked()).toBe(before + 4);
   });
 
   it("keeps a token it replaced a secret until Google stops taking it", async () => {
@@ -550,11 +572,7 @@ describe("signing in", () => {
     const minutes = (count: number) => vi.setSystemTime(Date.now() + count * 60_000);
     const connection = await connect();
     /** The token the last statement carried. */
-    const carried = () =>
-      service
-        .to(/^POST .*\/queries$/)
-        .at(-1)
-        ?.headers.authorization?.slice(7) ?? "";
+    const carried = () => carriedBy(started().at(-1));
     await read(connection, "SELECT 1 AS one");
     const first = carried();
     minutes(56);
@@ -598,7 +616,8 @@ describe("signing in", () => {
     const connection = await connect({ maxConnections: 8 });
     service.next((seen) => seen.path === "/token", { after: 50, status: 503, body: "busy" });
     await Promise.all(Array.from({ length: 8 }, () => read(connection, "SELECT 1 AS one")));
-    expect(service.to(/^POST \/token$/)).toHaveLength(2);
+    // One of each scope, and the first was asked for again.
+    expect(service.to(/^POST \/token$/)).toHaveLength(3);
   });
 
   it("says what is wrong where Google refuses the key, and asks no more", async () => {
@@ -729,36 +748,46 @@ describe("a statement", () => {
       timeZone: "UTC",
       sourceTimeZone: "UTC",
     });
-    const [sent] = service.to(/^POST .*\/queries$/);
-    const { jobTimeoutMs, ...body } = JSON.parse(sent?.body ?? "{}") as Record<string, unknown>;
-    expect(body).toEqual({
-      query: text,
-      useLegacySql: false,
-      parameterMode: "NAMED",
-      queryParameters: [
-        { name: "p1", parameterType: { type: "STRING" }, parameterValue: { value: "it's" } },
-        { name: "p2", parameterType: { type: "NUMERIC" }, parameterValue: { value: "10.5" } },
-      ],
-      connectionProperties: [{ key: "time_zone", value: "UTC" }],
-      jobCreationMode: "JOB_CREATION_REQUIRED",
-      timeoutMs: 1000,
-      maximumBytesBilled: String(2 * 2 ** 30),
-      labels: { "novi-run": "0193a000-run" },
-      formatOptions: { useInt64Timestamp: true },
-      maxResults: 500,
+    const [sent] = started();
+    const { jobReference, configuration } = jobIn(sent);
+    const { jobTimeoutMs, ...rest } = configuration ?? {};
+    // A name of Novi's own, before BigQuery has answered anything.
+    expect(jobReference).toEqual({
+      projectId: "novi-test",
+      jobId: expect.stringMatching(/^novi_[0-9a-f]{32}$/),
       location: "EU",
+    });
+    expect(handle.engineId).toBe(jobReference?.jobId);
+    expect(rest).toEqual({
+      labels: { "novi-run": "0193a000-run" },
+      query: {
+        query: text,
+        useLegacySql: false,
+        parameterMode: "NAMED",
+        queryParameters: [
+          { name: "p1", parameterType: { type: "STRING" }, parameterValue: { value: "it's" } },
+          { name: "p2", parameterType: { type: "NUMERIC" }, parameterValue: { value: "10.5" } },
+        ],
+        connectionProperties: [{ key: "time_zone", value: "UTC" }],
+        maximumBytesBilled: String(2 * 2 ** 30),
+      },
     });
     // A little above the run's own.
     expect(Number(jobTimeoutMs)).toBeGreaterThan(10_000);
     expect(Number(jobTimeoutMs)).toBeLessThanOrEqual(12_000);
-    expect(handle.engineId).toMatch(/^job_/);
+    const [asked] = service.seen.filter(isPage);
+    expect(asked?.path.endsWith(`/${handle.engineId}`)).toBe(true);
+    expect(asked?.query).toMatchObject({
+      location: "EU",
+      maxResults: "500",
+      "formatOptions.useInt64Timestamp": "true",
+    });
   });
 
   it("finds a table named without a dataset where the form says", async () => {
     const sent = async (settings: Record<string, string>) => {
       await read(await connect(settings), "SELECT 1 AS one");
-      const last = service.to(/^POST .*\/queries$/).at(-1);
-      return (JSON.parse(last?.body ?? "{}") as Record<string, unknown>).defaultDataset;
+      return jobIn(started().at(-1)).configuration?.query?.defaultDataset;
     };
     expect(await sent({})).toBeUndefined();
     expect(await sent({ dataset: "sales" })).toEqual({
@@ -775,8 +804,7 @@ describe("a statement", () => {
     const connection = await connect({ maxGigabytes: 1 });
     const billed = async (maxReadBytes?: number) => {
       await read(connection, "SELECT 1 AS one", { maxReadBytes });
-      const last = service.to(/^POST .*\/queries$/).at(-1);
-      return (JSON.parse(last?.body ?? "{}") as Record<string, unknown>).maximumBytesBilled;
+      return jobIn(started().at(-1)).configuration?.query?.maximumBytesBilled;
     };
     expect(await billed()).toBe(String(2 ** 30));
     expect(await billed(20_000_000)).toBe("20000000");
@@ -844,6 +872,36 @@ describe("a statement", () => {
     }
   });
 
+  it("is asked about first where its quotes and comments are all that make it one that reads", async () => {
+    const connection = await connect();
+    const planned = async (text: string, statementType?: string) => {
+      service.seen.length = 0;
+      service.answers(text, { ...numbers(1), ...(statementType && { statementType }) });
+      const outcome = await read(connection, text).then(
+        ({ rows }) => rows.length,
+        (error: NoviError) => error.code,
+      );
+      return [service.seen.filter(isPlan).length, started().length, outcome];
+    };
+    for (const text of [
+      "SELECT 'a; DROP TABLE t'",
+      "/* a comment */ SELECT 1",
+      "SELECT 1 -- ; DROP TABLE t",
+      "FROM t |> WHERE TRUE",
+      "WITH a AS (SELECT 1 AS n) FROM a |> SELECT n",
+    ]) {
+      expect({ text, seen: await planned(text) }).toEqual({ text, seen: [1, 1, 1] });
+      // BigQuery reads it otherwise than Novi does: nothing of it runs.
+      expect({ text, seen: await planned(text, "SCRIPT") }).toEqual({
+        text,
+        seen: [1, 0, "invalid-query"],
+      });
+    }
+    for (const text of ["SELECT 1", " (select 1)", "WITH a AS (SELECT 1) SELECT * FROM a;\n"]) {
+      expect({ text, seen: await planned(text) }).toEqual({ text, seen: [0, 1, 1] });
+    }
+  });
+
   it("takes from its dialect a zone, and nothing it does not know", async () => {
     const connection = await connect({}, { session: { settings: { time_zone: "UTC", other: 1 } } });
     for (const work of [() => connection.test(), () => read(connection, "SELECT 1 AS one")]) {
@@ -871,9 +929,12 @@ describe("a statement", () => {
     ]);
     const batches = handle.batches[Symbol.asyncIterator]();
     expect(await batches.next()).toEqual({ done: true, value: { complete: true } });
-    expect(service.to(/^POST .*\/queries$/)).toEqual([]);
-    const [plan] = service.to(/^POST .*\/jobs$/);
-    expect(JSON.parse(plan?.body ?? "{}")).toEqual({
+    expect(started()).toEqual([]);
+    expect(service.jobs).toEqual([]);
+    const [plan] = service.seen.filter(isPlan);
+    // Whole, though nothing is made by it: the reference asks for both parts of a job's name.
+    expect(jobIn(plan)).toEqual({
+      jobReference: { projectId: "novi-test", jobId: expect.stringMatching(/^novi_/) },
       configuration: {
         dryRun: true,
         query: {
@@ -903,13 +964,11 @@ describe("a statement's rows", () => {
     expect(rows).toHaveLength(5000);
     expect(rows.every(([n], index) => n === String(index + 1))).toBe(true);
     expect(end).toEqual({ complete: true });
-    // The first in the answer that began it, and four asked for by the token before each.
-    expect(service.to(/^GET .*\/queries\//).map((seen) => seen.query.pageToken)).toEqual([
-      "1000",
-      "2000",
-      "3000",
-      "4000",
-    ]);
+    // The first, and four asked for by the token before each, as it was given.
+    const tokens = service.seen.filter(isPage).map((seen) => seen.query.pageToken);
+    expect(tokens).toHaveLength(5);
+    expect(tokens[0]).toBeUndefined();
+    expect(new Set(tokens).size).toBe(5);
     // Rows in hand are not kept back for the next page.
     expect(sizes).toEqual([1000, 1000, 1000, 1000, 1000]);
   });
@@ -927,10 +986,10 @@ describe("a statement's rows", () => {
     const connection = await connect();
     service.answers("SELECT n", numbers(2500));
     const cases: [number, number, RunEnd, number][] = [
-      [100, 100, { complete: false, cut: "rows" }, 0],
-      [1500, 1500, { complete: false, cut: "rows" }, 1],
-      [2500, 2500, { complete: true }, 2],
-      [9000, 2500, { complete: true }, 2],
+      [100, 100, { complete: false, cut: "rows" }, 1],
+      [1500, 1500, { complete: false, cut: "rows" }, 2],
+      [2500, 2500, { complete: true }, 3],
+      [9000, 2500, { complete: true }, 3],
     ];
     for (const [maxRows, count, end, pages] of cases) {
       const before = service.to(/^GET .*\/queries\//).length;
@@ -939,7 +998,7 @@ describe("a statement's rows", () => {
       const asked = service.to(/^GET .*\/queries\//).slice(before);
       expect(asked).toHaveLength(pages);
       // What is left of the limit, and not the limit again.
-      if (maxRows === 1500) expect(asked[0]?.query.maxResults).toBe("500");
+      if (maxRows === 1500) expect(asked[1]?.query.maxResults).toBe("500");
     }
   });
 
@@ -995,11 +1054,12 @@ describe("a statement's rows", () => {
     const connection = await connect({ maxConnections: 1 });
     service.answers("SELECT n", numbers(2000));
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
-    // The first answer stops before it names the job, or within its rows, or the next page does.
+    // A page stops before it says anything, or within its rows: the first, or one after it.
+    const isSecond = (seen: Seen) => isPage(seen) && seen.query.pageToken !== undefined;
     for (const [stalls, stall] of [
-      [isQuery, 20],
-      [isQuery, 5000],
+      [isPage, 20],
       [isPage, 5000],
+      [isSecond, 5000],
     ] as const) {
       service.next(stalls, { stall });
       let ended = false;
@@ -1026,8 +1086,6 @@ describe("a statement's rows", () => {
       expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
       service.seen.length = 0;
     }
-    // The job whose name was lost reaches its own limit, so closing waits for nothing.
-    await vi.advanceTimersByTimeAsync(4_000_000);
   }, 30_000);
 
   it("hold a value larger than a run may read as its size, and end there", async () => {
@@ -1047,6 +1105,122 @@ describe("a statement's rows", () => {
     const huge = await read(connection, "SELECT huge", { maxBytes: 10_000 });
     expect(huge.rows).toEqual([]);
     expect(huge.end).toEqual({ complete: false, cut: "bytes" });
+  });
+});
+
+describe("every page of a result", () => {
+  /** Reads 2,500 rows in pages of a thousand, the `nth` page asked for changed on its way. */
+  const changed = async (nth: number, change: (body: JsonObject) => void) => {
+    const connection = await connect({ location: "EU" });
+    service.answers("SELECT n", numbers(2500));
+    let asked = 0;
+    const asBefore = service.alters((body, seen) => {
+      if (isPage(seen) && asked++ === nth) change(body);
+    });
+    const outcome = await read(connection, "SELECT n").then(
+      ({ rows, end }) => ({ rows: rows.length, end }),
+      (error: NoviError) => error.code,
+    );
+    asBefore();
+    return outcome;
+  };
+  const reference = (more: JsonObject) => (body: JsonObject) => {
+    body.jobReference = { ...(body.jobReference as JsonObject), ...more };
+  };
+  const refused = /^(?:datasource-unavailable|query-failed)$/;
+
+  it("is of the run's own job, with the columns and the count of the first", async () => {
+    const changes: Record<string, (body: JsonObject) => void> = {
+      "another job": reference({ jobId: "another" }),
+      "another project": reference({ projectId: "different-project" }),
+      "another location": reference({ location: "US" }),
+      "no job": (body) => delete body.jobReference,
+      "a job that is no name": (body) => {
+        body.jobReference = "job";
+      },
+      "another type": (body) => {
+        body.schema = { fields: [{ name: "n", type: "STRING" }] };
+      },
+      "another column": (body) => {
+        body.schema = { fields: [{ name: "changed", type: "INTEGER" }] };
+      },
+      "columns that are none": (body) => {
+        body.schema = { fields: "none" };
+      },
+      "more rows in all": (body) => {
+        body.totalRows = "2501";
+      },
+      "fewer rows in all": (body) => {
+        body.totalRows = "1";
+      },
+      "no count": (body) => delete body.totalRows,
+      "a count that is none": (body) => {
+        body.totalRows = "many";
+      },
+      "a job that still runs": (body) => {
+        body.jobComplete = false;
+      },
+      "rows that are none": (body) => {
+        body.rows = "none";
+      },
+      "a row too few": (body) => {
+        body.rows = (body.rows as JsonObject[]).slice(1);
+      },
+      "a cell of another type": (body) => {
+        body.rows = [{ f: [{ v: "1.5" }] }, ...(body.rows as JsonObject[]).slice(1)];
+      },
+    };
+    for (const rowsFirst of [false, true]) {
+      service.rowsFirst = rowsFirst;
+      const pages = rowsFirst ? 4 : 3;
+      for (const [name, change] of Object.entries(changes)) {
+        for (let page = 0; page < pages; page++) {
+          // Passed over for what comes after its rows, the first is not read as rows.
+          if (rowsFirst && page === 0 && /too few|cell of another type/.test(name)) continue;
+          const outcome = await changed(page, change);
+          expect({ rowsFirst, name, page, outcome }).toEqual({
+            rowsFirst,
+            name,
+            page,
+            outcome: expect.stringMatching(refused),
+          });
+        }
+      }
+      expect(await changed(0, () => undefined)).toEqual({ rows: 2500, end: { complete: true } });
+    }
+    // Whatever a page called its job, no other is asked to stop.
+    const own = new Set(service.jobs);
+    for (const { path, query } of service.seen.filter(isCancel)) {
+      expect(path).toMatch(/^\/bigquery\/v2\/projects\/novi-test\/jobs\/novi_/);
+      expect(own.has(path.split("/").at(-2) ?? "")).toBe(true);
+      expect(query.location).toBe("EU");
+    }
+  }, 120_000);
+
+  it("is named by a token of its own, and asked for once", async () => {
+    let first: JsonObject[string];
+    const outcome = await changed(-1, () => undefined);
+    expect(outcome).toEqual({ rows: 2500, end: { complete: true } });
+    for (const page of [1, 2]) {
+      service.seen.length = 0;
+      const asBefore = service.alters((body, seen) => {
+        if (!isPage(seen)) return;
+        const number = service.seen.filter(isPage).length - 1;
+        if (number === 0) first = body.pageToken;
+        if (number === page) body.pageToken = first;
+      });
+      expect(await changed(-1, () => undefined)).toMatch(refused);
+      expect(service.seen.filter(isPage)).toHaveLength(page + 1);
+      asBefore();
+    }
+  });
+
+  it("holds no more than one says there are, and no fewer", async () => {
+    const connection = await connect();
+    for (const totalRows of [0, 2, 999]) {
+      service.answers("SELECT three", { ...numbers(3), totalRows });
+      expect((await failure(read(connection, "SELECT three"))).code).toMatch(refused);
+    }
   });
 });
 
@@ -1121,8 +1295,8 @@ describe("a statement that takes a while", () => {
     const polls = service.to(/^GET .*\/queries\//);
     expect(polls.length).toBeGreaterThanOrEqual(2);
     expect(polls.length).toBeLessThanOrEqual(6);
-    for (const poll of polls) {
-      expect(poll.query).toMatchObject({ timeoutMs: "0", location: "US" });
+    for (const [index, poll] of polls.entries()) {
+      expect(poll.query).toMatchObject({ timeoutMs: index === 0 ? "1000" : "0", location: "US" });
     }
     expect(service.mostAtOnce).toBe(1);
   });
@@ -1151,7 +1325,7 @@ describe("a statement that takes a while", () => {
     expect(error.details).toMatchObject({ databaseMessage: "division by zero: 1 / 0" });
     expect(stopped.sent).toEqual([]);
     expect(service.to(/\/cancel$/)).toEqual([]);
-    await eventually(() => reads.length > 0);
+    // Known by the time the failure is.
     expect(reads).toEqual([{ rows: null, bytes: 700, billedBytes: 0, final: true }]);
   });
 });
@@ -1186,16 +1360,16 @@ describe("stopping a statement", () => {
     expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
   });
 
-  it("waits for the answer that names the job, where it is stopped before that", async () => {
+  it("waits for its job to be there, where it is stopped before that", async () => {
     const connection = await connect();
     service.answers("SELECT slow", forever);
-    service.next(isQuery, { after: 400 });
+    service.next(isStart, { after: 400 });
     const controller = new AbortController();
     const stopped = stops();
     const work = failure(
       read(connection, "SELECT slow", { signal: controller.signal, ...stopped }),
     );
-    await eventually(() => service.to(/^POST .*\/queries$/).length > 0);
+    await eventually(() => started().length > 0);
     const at = Date.now();
     controller.abort();
     expect(await work).toMatchObject({ code: "query-cancelled" });
@@ -1278,20 +1452,34 @@ describe("stopping a statement", () => {
     expect(JSON.stringify(outcome)).not.toMatch(/really|accessDenied/);
   });
 
-  it("accounts for a statement whose name was lost on its way back", async () => {
-    const connection = await connect();
-    service.next(isQuery, { close: true });
-    const stopped = stops();
-    const at = Date.now();
-    const error = await failure(
-      read(connection, "SELECT 1 AS one", { timeoutMs: 500, ...stopped }),
-    );
-    expect(error.code).toBe("datasource-unavailable");
-    // Sent once: a second would be billed again.
-    expect(service.to(/^POST .*\/queries$/)).toHaveLength(1);
-    const [outcome] = await Promise.all(stopped.sent);
-    expect(outcome).toMatchObject({ confirmed: false });
-    expect(Date.now() - at).toBeGreaterThanOrEqual(2200);
+  it("is by the name Novi gave the job, whatever an answer calls it", async () => {
+    service.answers("SELECT slow", forever);
+    for (const change of [
+      { projectId: "different-project" },
+      { jobId: "another" },
+      { location: "US" },
+    ]) {
+      for (const changes of [isStart, isPage]) {
+        const connection = await connect({ location: "EU" });
+        service.seen.length = 0;
+        let changed = 0;
+        service.alters((body, seen) => {
+          if (!changes(seen) || changed > 0) return;
+          changed += 1;
+          body.jobReference = { ...(body.jobReference as JsonObject), ...change };
+        });
+        const stopped = stops();
+        const error = await failure(read(connection, "SELECT slow", stopped));
+        expect(error.code).toBe("datasource-unavailable");
+        expect(await Promise.all(stopped.sent)).toEqual([{ confirmed: true }]);
+        const id = jobIn(started()[0]).jobReference?.jobId ?? "";
+        const cancels = service.seen.filter(isCancel);
+        expect(cancels.map((seen) => [seen.path, seen.query.location])).toEqual([
+          [`/bigquery/v2/projects/novi-test/jobs/${id}/cancel`, "EU"],
+        ]);
+        expect(service.runs(id)).toBe(false);
+      }
+    }
   });
 
   it("is what closing does with what runs", async () => {
@@ -1318,35 +1506,157 @@ describe("a service that is busy or failing", () => {
     body: JSON.stringify(refusalBody(status, reason, `Said the service: ${reason}`)),
   });
 
-  it("is asked again where it took no part of the request, after as long as it asks", async () => {
+  it("is asked again for a statement by the same name, after as long as it asks", async () => {
     const connection = await connect();
     for (const instead of [
       refusal(403, "rateLimitExceeded"),
       refusal(429, "rateLimitExceeded", { "retry-after": "1" }),
       refusal(503, "backendError"),
     ]) {
-      service.next(isQuery, instead);
+      service.next(isStart, instead);
       const at = Date.now();
-      const before = service.to(/^POST .*\/queries$/).length;
+      const [before, jobs] = [started().length, service.jobs.length];
       expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
-      expect(service.to(/^POST .*\/queries$/)).toHaveLength(before + 2);
+      const names = started()
+        .slice(before)
+        .map((seen) => jobIn(seen).jobReference?.jobId);
+      expect(names).toHaveLength(2);
+      expect(new Set(names).size).toBe(1);
+      expect(service.jobs).toHaveLength(jobs + 1);
       if (instead.headers["retry-after"] !== undefined) {
         expect(Date.now() - at).toBeGreaterThanOrEqual(990);
       }
     }
   });
 
-  it("is sent no statement twice where the first may have run", async () => {
-    const connection = await connect();
-    service.next(isQuery, refusal(500, "internalError"));
+  it("runs a statement once, however the answer to its start is lost", async () => {
+    const about = { ...numbers(1200), bytesProcessed: 1000, bytesBilled: 2000 };
+    service.answers("SELECT billed", about);
+    const lost: [string, Instead][] = [
+      ["taken, and then the connection lost", { accepts: true, close: true }],
+      ["taken, and then cut within its answer", { close: 20 }],
+      ["taken, and then refused as busy", { accepts: true, ...refusal(503, "backendError") }],
+      ["taken, and then failed within", { accepts: true, ...refusal(500, "internalError") }],
+      ["taken, and then over a rate", { accepts: true, ...refusal(403, "rateLimitExceeded") }],
+      ["not taken, and the connection lost", { close: true }],
+      ["not taken, and failed within", refusal(500, "internalError")],
+    ];
+    // Where BigQuery finds a job without being told where to look, where it does not, and where Novi says.
+    for (const [at, settings] of [
+      ["US", {}],
+      ["europe-west3", {}],
+      ["europe-west3", { location: "europe-west3" }],
+    ] as const) {
+      service.location = at;
+      const connection = await connect(settings);
+      for (const [name, instead] of lost) {
+        const before = service.jobs.length;
+        service.seen.length = 0;
+        service.next(isStart, instead);
+        const reads: RunRead[] = [];
+        const { rows, end, handle } = await read(connection, "SELECT billed", {
+          maxReadBytes: 2000,
+          reportRead: (one) => reads.push(one),
+        });
+        expect({ at, name, rows: rows.length, end }).toEqual({
+          at,
+          name,
+          rows: 1200,
+          end: { complete: true },
+        });
+        // One job, by one name, and what it cost, once.
+        expect({ at, name, jobs: service.jobs.slice(before) }).toEqual({
+          at,
+          name,
+          jobs: [handle.engineId],
+        });
+        expect(started().length).toBeLessThanOrEqual(2);
+        for (const seen of started()) {
+          expect(jobIn(seen).jobReference?.jobId).toBe(handle.engineId);
+        }
+        expect(reads).toEqual([{ rows: null, bytes: 1000, billedBytes: 2000, final: true }]);
+      }
+    }
+  }, 60_000);
+
+  it("accounts for a statement nothing was ever heard of", async () => {
+    const connection = await connect({ location: "US" });
+    service.next(isStart, { close: true }, 4);
     const stopped = stops();
+    const at = Date.now();
     const error = await failure(
-      read(connection, "SELECT 1 AS one", { timeoutMs: 100, ...stopped }),
+      read(connection, "SELECT 1 AS one", { timeoutMs: 6000, ...stopped }),
     );
     expect(error.code).toBe("datasource-unavailable");
-    expect(service.to(/^POST .*\/queries$/)).toHaveLength(1);
-    expect(stopped.sent).toHaveLength(1);
-  });
+    expect(new Set(started().map((seen) => jobIn(seen).jobReference?.jobId)).size).toBe(1);
+    expect(started()).toHaveLength(4);
+    // It might still come to be: Novi goes on asking to stop it until its own time limit.
+    const [outcome] = await Promise.all(stopped.sent);
+    expect(outcome).toMatchObject({ confirmed: false });
+    expect(JSON.stringify(outcome)).toMatch(/knew of no statement by its name/);
+    expect(Date.now() - at).toBeGreaterThanOrEqual(8000);
+    expect(service.seen.filter(isCancel).length).toBeGreaterThan(1);
+  }, 30_000);
+
+  it("stops a statement whose start is not answered, by the name it was asked for", async () => {
+    // One place, so what comes after shows when it was given up.
+    const connection = await connect({ maxConnections: 1 });
+    service.answers("SELECT slow", { runsFor: Number.POSITIVE_INFINITY });
+    service.next(isStart, { stall: 20 });
+    const controller = new AbortController();
+    const stopped = stops();
+    const work = failure(
+      read(connection, "SELECT slow", { signal: controller.signal, ...stopped }),
+    );
+    await eventually(() => service.jobs.length === 1);
+    const at = Date.now();
+    controller.abort();
+    expect(await work).toMatchObject({ code: "query-cancelled" });
+    expect(Date.now() - at).toBeLessThan(200);
+    expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
+    expect(await Promise.all(stopped.sent)).toEqual([{ confirmed: true }]);
+    // The answer's grace, long before the run's own limit of twenty seconds.
+    expect(Date.now() - at).toBeLessThan(9000);
+    expect(service.runs(service.jobs[0] ?? "")).toBe(false);
+    expect(started()[0]?.closed).toBe(true);
+  }, 30_000);
+
+  it("is given up where it goes on answering for ever", async () => {
+    const connection = await connect({ maxConnections: 1 });
+    service.answers("SELECT n", numbers(3));
+    // Its start, or its rows: never silent, and never done.
+    for (const goesOn of [isStart, isPage]) {
+      service.seen.length = 0;
+      service.next(goesOn, { accepts: true, drip: 50 });
+      const stopped = stops();
+      const at = Date.now();
+      const error = await failure(read(connection, "SELECT n", { timeoutMs: 700, ...stopped }));
+      expect(error.code).toBe("query-timeout");
+      expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
+      // Two seconds past the run's own time, its job's is up, and its place is another's.
+      expect(Date.now() - at).toBeLessThan(6500);
+      expect(await Promise.all(stopped.sent)).toEqual([{ confirmed: true }]);
+      expect(service.seen.find(goesOn)?.closed).toBe(true);
+    }
+    // One of Novi's own ends at the time it is given.
+    const account = readServiceAccount(service.key());
+    const rest = new Rest(
+      { account, host: BIGQUERY, size: 1, port: service.port, plain: true },
+      context(),
+    );
+    service.next((seen) => seen.path.endsWith("/datasets"), { drip: 50 });
+    const at = Date.now();
+    const whole = rest.json("catalog", {
+      method: "GET",
+      path: "/projects/novi-test/datasets",
+      scope: "read",
+      again: "safe",
+      until: at + 600,
+    });
+    await expect(whole).rejects.toThrow();
+    expect(Date.now() - at).toBeLessThan(3000);
+    rest.close();
+  }, 30_000);
 
   it("is asked again for a page of rows, which costs nothing", async () => {
     const connection = await connect();
@@ -1456,8 +1766,14 @@ describe("what BigQuery refuses", () => {
         /could not run this query/,
       ],
     ];
-    for (const [status, reason, message, code, words] of cases) {
-      service.answers("SELECT wrong", { fails: { status, reason, message } });
+    // When its job ends, or before there is one; only a job that runs is stopped.
+    const asked = cases.flatMap((each) =>
+      each[1] === "stopped" ? [[each, false] as const] : [[each, false] as const, [each, true] as const],
+    );
+    for (const [[status, reason, message, code, words], atStart] of asked) {
+      service.answers("SELECT wrong", {
+        fails: { status, reason, message, ...(atStart && { atStart }) },
+      });
       const error = await failure(read(connection, "SELECT wrong"));
       expect({ message, code: error.code }).toEqual({ message, code });
       expect(error.message).toMatch(words);
@@ -1484,7 +1800,7 @@ describe("what BigQuery refuses", () => {
     expect(await said(events, "novi-test.sales.events", "day")).toMatch(
       /^The table “events” is read only with a filter on “day”,/,
     );
-    const token = service.to(/^POST .*\/queries$/)[0]?.headers.authorization?.slice(7) ?? "";
+    const token = carriedBy(started()[0]);
     expect(token).toMatch(/^ya29\./);
     for (const [table, column] of [
       [token, "day"],
@@ -1520,7 +1836,7 @@ describe("what BigQuery refuses", () => {
     expect(line.length).toBeGreaterThan(40);
     const connection = await connect();
     await read(connection, "SELECT 1 AS one");
-    const token = service.to(/^POST .*\/queries$/)[0]?.headers.authorization?.slice(7) ?? "";
+    const token = carriedBy(started()[0]);
     expect(token).toMatch(/^ya29\./);
     const said = `Said back: ${token} and ${line}`;
     const errors: NoviError[] = [];
@@ -1550,7 +1866,7 @@ describe("what BigQuery refuses", () => {
   it("hides the token a refused request carried, though another replaced it meanwhile", async () => {
     const connection = await connect({ maxConnections: 2 });
     await read(connection, "SELECT 1 AS one");
-    const token = service.to(/^POST .*\/queries$/)[0]?.headers.authorization?.slice(7) ?? "";
+    const token = carriedBy(started()[0]);
     service.answers("SELECT before", {});
     service.next((seen) => seen.body.includes("SELECT before"), {
       after: 400,
@@ -1562,7 +1878,7 @@ describe("what BigQuery refuses", () => {
     // Google takes the token no more, which another statement finds out first.
     service.forgetTokens();
     expect((await read(connection, "SELECT 1 AS one")).rows).toEqual([["1"]]);
-    expect(service.to(/^POST .*\/queries$/).at(-1)?.headers.authorization).not.toContain(token);
+    expect(carriedBy(started().at(-1))).not.toBe(token);
     const error = await before;
     expect(JSON.stringify(error.details)).toContain("Said back: [hidden]");
     expect(everythingOf(error)).not.toContain(token);
@@ -1733,6 +2049,27 @@ describe("a run's room", () => {
     expect(room.overdrawn).toBe(0);
   });
 
+  it("holds nothing of rows that come before what describes them", async () => {
+    const connection = await connect();
+    service.rowsFirst = true;
+    service.answers("SELECT wide", {
+      schema: [{ name: "t", type: "STRING" }],
+      rows: [["x".repeat(4_000_000)], ["never"]],
+    });
+    const room = new RecordingRoom(64 * 1024);
+    const { rows, end } = await read(connection, "SELECT wide", {
+      room,
+      maxBytes: 1024,
+      maxRowBytes: 1024,
+    });
+    // Passed over, asked for again, and then cut as any row past the run's limit is.
+    expect(rows).toEqual([]);
+    expect(end).toEqual({ complete: false, cut: "bytes" });
+    expect(service.seen.filter(isPage)).toHaveLength(2);
+    expect(room.peak).toBeLessThan(150_000);
+    expect(room.taken).toBe(0);
+  });
+
   it("drops a row it cannot take, saying how large it was", async () => {
     const connection = await connect();
     service.answers("SELECT wide", {
@@ -1753,7 +2090,7 @@ describe("a run's room", () => {
 });
 
 describe("what a statement read", () => {
-  it("is reported once, whether it was answered at once or followed", async () => {
+  it("is reported once, with the end of its rows, whether it was answered at once or followed", async () => {
     const connection = await connect();
     const about = { ...numbers(1200), bytesProcessed: 4096, bytesBilled: 10_485_760 };
     service.answers("SELECT at once", about);
@@ -1761,18 +2098,35 @@ describe("what a statement read", () => {
     for (const text of ["SELECT at once", "SELECT later"]) {
       const reads: RunRead[] = [];
       await read(connection, text, { reportRead: (one) => reads.push(one) });
-      await eventually(() => reads.length > 0);
       expect({ text, reads }).toEqual({
         text,
         reads: [{ rows: null, bytes: 4096, billedBytes: 10_485_760, final: true }],
       });
+      // Cut by a limit, it cost as much.
+      reads.length = 0;
+      await read(connection, text, { reportRead: (one) => reads.push(one), maxRows: 10 });
+      expect(reads).toEqual([{ rows: null, bytes: 4096, billedBytes: 10_485_760, final: true }]);
     }
-    // Asked for only where the answer had not said it, and only by a run that wants it.
-    expect(service.to(/^GET .*\/jobs\//)).toHaveLength(1);
+    // Asked for once a run, and only by one that wants it.
+    expect(service.seen.filter(isStatus)).toHaveLength(4);
     await read(connection, "SELECT later");
     await connection.close();
-    expect(service.to(/^GET .*\/jobs\//)).toHaveLength(1);
+    expect(service.seen.filter(isStatus)).toHaveLength(4);
   });
+
+  it("is not waited for long, and is reported all the same", async () => {
+    const connection = await connect();
+    service.answers("SELECT n", { ...numbers(3), bytesProcessed: 5, bytesBilled: 6 });
+    service.next(isStatus, { after: 4500 });
+    const reads: RunRead[] = [];
+    const at = Date.now();
+    const { rows } = await read(connection, "SELECT n", { reportRead: (one) => reads.push(one) });
+    expect(rows).toHaveLength(3);
+    expect(Date.now() - at).toBeLessThan(4400);
+    expect(reads).toEqual([]);
+    await eventually(() => reads.length > 0);
+    expect(reads).toEqual([{ rows: null, bytes: 5, billedBytes: 6, final: true }]);
+  }, 30_000);
 });
 
 describe("listing tables", () => {
@@ -2057,11 +2411,13 @@ describe("testing the connection", () => {
     expect(await connection.test()).toEqual({ version: "Google BigQuery in US" });
     // Said only where it is a place BigQuery has.
     service.location = "somewhere; see https://example.com/help";
-    expect(await connection.test()).toEqual({ version: "Google BigQuery" });
+    const nowhere = await failure(connection.test());
+    expect(nowhere.message).toMatch(/an answer Novi cannot read/);
+    expect(everythingOf(nowhere)).not.toContain("example.com");
     service.location = "aws-us-east-1";
     expect(await connection.test()).toEqual({ version: "Google BigQuery in aws-us-east-1" });
     service.location = "US";
-    service.next(isQuery, {
+    service.next(isStart, {
       status: 403,
       body: JSON.stringify(
         refusalBody(

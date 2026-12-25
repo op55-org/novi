@@ -31,12 +31,14 @@ const ANSWER_BYTES = 16 * 1024 * 1024;
 /** A pooled connection unused this long is closed, before Google's own limit (four minutes). */
 const IDLE_SOCKET_MS = 60_000;
 /** How many times a request is sent in all, where sending it again is safe. */
-const TRIES = 4;
+export const TRIES = 4;
+/** The longest a request may take from its start to the end of its answer, where its caller sets no time of its own. */
+const REQUEST_MS = 5 * 60_000;
 /** The first wait before sending again, doubled for each after it, and the most waited, in milliseconds. */
 const FIRST_WAIT_MS = 500;
 const MOST_WAIT_MS = 8000;
 
-/** Requests that stop, follow, and sign in: a capacity of their own, apart from the connections statements hold. */
+/** Requests that stop a statement, and sign in: a capacity of their own, apart from the connections statements hold. */
 const CONTROL_SOCKETS = 4;
 /**
  * Requests that read the catalog at once: a table's columns are a request
@@ -45,8 +47,12 @@ const CONTROL_SOCKETS = 4;
  */
 export const CATALOG_SOCKETS = 8;
 
-/** Whose connections a request uses: a statement's, those kept for stopping and signing in, or the listing's. */
-export type Lane = "statements" | "control" | "catalog";
+/**
+ * Whose connections a request uses: a statement's, those that ask what a
+ * statement read while its rows arrive, those kept for stopping and signing
+ * in, or the listing's.
+ */
+export type Lane = "statements" | "totals" | "control" | "catalog";
 
 export interface RestSettings {
   account: ServiceAccount;
@@ -69,16 +75,22 @@ export interface ApiRequest {
   /** Closes the request, and ends its tries. */
   signal?: AbortSignal | undefined;
   /**
-   * The signal ends the tries and not a request already sent, whose answer
-   * is wanted all the same: it names the job there is to stop.
+   * How long a request already sent goes on once the signal said to stop, in
+   * milliseconds: its answer says whether there is something to stop. None
+   * when absent.
    */
-  outlives?: boolean;
+  graceMs?: number;
+  /**
+   * When the request is closed whether or not its answer has all arrived, as
+   * epoch milliseconds; `REQUEST_MS` from its start when absent.
+   */
+  until?: number;
   /**
    * Whether the request may be sent again after any failure that passes, or
-   * only where BigQuery said it took no part of it: a statement sent twice
-   * is billed twice.
+   * only where no part of it can have reached BigQuery: one that starts a
+   * statement is asked about by its name instead.
    */
-  again: "safe" | "refused";
+  again: "safe" | "unsent";
 }
 
 /**
@@ -111,6 +123,15 @@ export function pause(ms: number, signal?: AbortSignal): Promise<void> {
 /** The error a request ends with when its signal closes it. */
 const aborted = (): Error =>
   Object.assign(new Error("The request was stopped."), { name: "AbortError" });
+
+/** A request no part of which was sent: it was stopped before, or got no token, and `why` says so. */
+class NeverSent extends Error {
+  readonly why: unknown;
+  constructor(why: unknown = aborted()) {
+    super("The request was not sent.");
+    this.why = why;
+  }
+}
 
 /** Failures of the way there that pass, after which a request that is safe to repeat is sent again. */
 const PASSING = new Set(["ECONNRESET", "EPIPE", "ETIMEDOUT", "EAI_AGAIN", "ECONNREFUSED"]);
@@ -148,6 +169,7 @@ export class Rest {
       );
     this.#agents = {
       statements: agent(settings.size),
+      totals: agent(settings.size),
       control: agent(CONTROL_SOCKETS),
       catalog: agent(CATALOG_SOCKETS),
     };
@@ -165,8 +187,10 @@ export class Rest {
     for (let tried = 1; ; tried++) {
       let token = "";
       try {
-        token = await this.#tokens.token(request.scope);
-        if (request.signal?.aborted) throw aborted();
+        token = await this.#tokens.token(request.scope).catch((error: unknown) => {
+          throw new NeverSent(error);
+        });
+        if (request.signal?.aborted) throw new NeverSent();
         return { stream: await this.#send(lane, request, token), token };
       } catch (error) {
         if (request.signal?.aborted || this.#closed) throw error;
@@ -177,8 +201,9 @@ export class Rest {
           continue;
         }
         if (tried >= TRIES || !mayPass(error, request.again)) throw error;
+        if (request.until !== undefined && Date.now() >= request.until) throw error;
         await pause(waitAfter(error, tried), request.signal);
-        if (request.signal?.aborted) throw aborted();
+        if (request.signal?.aborted) throw new NeverSent();
       }
     }
   }
@@ -204,7 +229,9 @@ export class Rest {
         request.body === undefined
           ? undefined
           : { type: "application/json", text: JSON.stringify(request.body) },
-      signal: request.outlives === true ? undefined : request.signal,
+      signal: request.signal,
+      graceMs: request.graceMs ?? 0,
+      until: request.until ?? Date.now() + REQUEST_MS,
       secret: token,
     });
   }
@@ -225,6 +252,8 @@ export class Rest {
             text: tokenRequest(account, scope),
           },
           signal: undefined,
+          graceMs: 0,
+          until: Date.now() + REQUEST_MS,
           // What a refused sign-in says is only looked through, never shown (`refusal`).
           secret: "",
         });
@@ -249,6 +278,8 @@ export class Rest {
     headers: Record<string, string>;
     body: { type: string; text: string } | undefined;
     signal: AbortSignal | undefined;
+    graceMs: number;
+    until: number;
     /** What the request carries that a refusal may say back, and must not be read out of it. */
     secret: string;
   }): Promise<http.IncomingMessage> {
@@ -258,7 +289,7 @@ export class Rest {
     const send = this.#settings.plain ? http.request : https.request;
     const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
       if (signal?.aborted) {
-        reject(aborted());
+        reject(new NeverSent());
         return;
       }
       const request = send({
@@ -278,16 +309,23 @@ export class Rest {
         },
       });
       let answer: http.IncomingMessage | undefined;
-      const silent = setTimeout(
-        () => request.destroy(Object.assign(new Error("No answer."), { code: "ETIMEDOUT" })),
-        SILENCE_MS,
-      );
+      let grace: NodeJS.Timeout | undefined;
       // An answer that has all arrived gave its connection back, which may
       // carry another request: only one still arriving is closed.
-      const abort = () => (answer === undefined ? request.destroy(aborted()) : answer.destroy());
+      const end = (error: Error) => (answer ?? request).destroy(error);
+      const silent = setTimeout(() => end(noAnswer()), SILENCE_MS);
+      // However steadily an answer goes on arriving, it has a last moment.
+      const whole = setTimeout(
+        () => end(answer === undefined ? noAnswer() : new StalledAnswer("The answer went on.")),
+        Math.max(0, asked.until - Date.now()),
+      );
+      const abort = () => {
+        if (asked.graceMs === 0) end(aborted());
+        else grace = setTimeout(() => end(aborted()), asked.graceMs);
+      };
       signal?.addEventListener("abort", abort, { once: true });
       request.once("close", () => {
-        clearTimeout(silent);
+        for (const timer of [silent, whole, grace]) clearTimeout(timer);
         signal?.removeEventListener("abort", abort);
       });
       request.once("response", (response: http.IncomingMessage) => {
@@ -326,7 +364,8 @@ export class Rest {
   }
 
   /** A failure of the way there, in words; undefined for one that is not. */
-  wayFailure(error: unknown): NoviError | undefined {
+  wayFailure(failure: unknown): NoviError | undefined {
+    const error = failure instanceof NeverSent ? failure.why : failure;
     if (error instanceof NoviError) return error;
     if (this.#closed) return closedError();
     if (error instanceof UnreadableAnswer) {
@@ -363,15 +402,19 @@ export class Rest {
   }
 }
 
+/** The error of a request that got no answer in its time. */
+const noAnswer = (): Error => Object.assign(new Error("No answer."), { code: "ETIMEDOUT" });
+
 /**
  * Whether a request that failed surely started nothing at BigQuery: it was
- * never sent, or was refused. One that was lost on its way back, or that
- * failed within BigQuery, may have.
+ * never sent, or was refused for what it asks. One whose answer was lost,
+ * that failed within BigQuery, or that came while it was busy may have.
  */
 export function startedNothing(error: unknown): boolean {
-  if (error instanceof ServiceError) return error.status < 500 || isBusy(error);
-  if (error instanceof NoviError) return true;
-  if (error instanceof Error && error.name === "AbortError") return true;
+  if (error instanceof ServiceError) {
+    return error.status >= 400 && error.status < 499 && error.status !== 408 && !isBusy(error);
+  }
+  if (error instanceof NoviError || error instanceof NeverSent) return true;
   return NEVER_SENT.has(String(errorField(error, "code"))) || tlsMessage(error) !== undefined;
 }
 
@@ -387,15 +430,16 @@ const NEVER_SENT = new Set([
 export const closedError = (): NoviError => unavailable("This connection to BigQuery was closed.");
 
 /** Whether sending a request again may go better, and is allowed (`ApiRequest.again`). */
-function mayPass(error: unknown, again: ApiRequest["again"]): boolean {
+export function mayPass(error: unknown, again: ApiRequest["again"]): boolean {
   if (error instanceof ServiceError) {
-    return isBusy(error) || (again === "safe" && error.status >= 500);
+    return again === "safe" && (isBusy(error) || error.status >= 500);
   }
-  return again === "safe" && PASSING.has(String(errorField(error, "code")));
+  const code = String(errorField(error, "code"));
+  return again === "safe" ? PASSING.has(code) : code === "ECONNREFUSED" || code === "EAI_AGAIN";
 }
 
 /** How long to wait before trying again: what the service asks, or a wait that doubles, a part of it by chance. */
-function waitAfter(error: unknown, tried: number): number {
+export function waitAfter(error: unknown, tried: number): number {
   const asked = error instanceof ServiceError ? error.retryAfterMs : undefined;
   const doubled = FIRST_WAIT_MS * 2 ** (tried - 1);
   return Math.min(MOST_WAIT_MS, Math.max(asked ?? 0, doubled * (0.5 + Math.random() / 2)));
