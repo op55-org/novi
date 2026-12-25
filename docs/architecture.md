@@ -5640,7 +5640,8 @@ apart.
 | --- | --- |
 | It is read one way | One parser (`@xmldom/xmldom`, `xml-crypto`'s own) reads all XML. A document type or a processing instruction is refused before it reads any, so there are no entities but XML's five and nothing is fetched. Every tag must end the element that is open. At most 250,000 characters, 20,000 tags, 40 levels, 100 attributes on one element, and 200 different names, counted before the parser reads it: anyone may post one, and the work of reading grows with the square of some of these. |
 | It holds one assertion | One `Response`, one `Assertion` directly in it, none anywhere else, no `ID` twice in any spelling. |
-| Every signature in it stands where it should and verifies | Directly in the assertion or the response, over exactly that element by its `ID`, with the two transforms SAML names (enveloped signature, exclusive canonical form). At least one; both when there are two. |
+| The assertion is signed itself | Its signature stands directly in it, over exactly that element by its `ID`, with the two transforms SAML names (enveloped signature, exclusive canonical form), and verifies. A response signed around an assertion that is not signs nobody in. |
+| Every other signature in it verifies too | The response may have one of its own, held to the same rules; nothing is read from what it covers. One anywhere else is a refusal. |
 | By an algorithm on the list | RSA with SHA-256 or SHA-512, or RSA-PSS with SHA-256; digests SHA-256 or SHA-512. |
 | With a certificate the administrator gave | One the answer carries is never a key: it only tells a trial that the provider has a new one. |
 | What is read is what was signed | The assertion is parsed from the canonical text whose digest was verified, never from the document it came in. That text has no comments, so none can cut a name short. |

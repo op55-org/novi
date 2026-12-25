@@ -15,7 +15,10 @@ export const SAML_PROBLEMS = {
   assertions: "The response does not hold exactly one assertion in its place.",
   encrypted:
     "The assertion is encrypted, which Novi does not read. Turn assertion encryption off for Novi at the provider.",
-  unsigned: "Neither the response nor its assertion is signed. Have the provider sign assertions.",
+  unsigned:
+    "Neither the response nor its assertion is signed. Have the provider sign the assertion.",
+  "unsigned-assertion":
+    "The response is signed, but the assertion in it is not. Have the provider sign the assertion itself.",
   "signature-place": "A signature is not over the assertion or the response it stands in.",
   algorithm:
     "The response is signed with an algorithm Novi does not accept. Have the provider sign with RSA and SHA-256.",

@@ -34,6 +34,11 @@ import {
 const EXCLUSIVE = "http://www.w3.org/2001/10/xml-exc-c14n#";
 const ENVELOPED = "http://www.w3.org/2000/09/xmldsig#enveloped-signature";
 
+declare const VERIFIED: unique symbol;
+
+/** Text a verified signature covers, as the library hands it back. Only `verifiedText` makes one. */
+export type VerifiedText = string & { readonly [VERIFIED]: true };
+
 /** RSA with SHA-2, as PKCS #1 v1.5 or PSS. */
 export const SIGNATURE_ALGORITHMS: readonly string[] = [
   "http://www.w3.org/2001/04/xmldsig-more#rsa-sha256",
@@ -56,7 +61,7 @@ export function verifiedText(
   element: XmlElement,
   signature: XmlElement,
   certificates: readonly Certificate[],
-): string {
+): VerifiedText {
   const made = checkForm(signature, element);
   for (const { key } of certificates) {
     if (!isMadeWith(key, made)) continue;
@@ -65,7 +70,7 @@ export function verifiedText(
     try {
       verifier.loadSignature(signature);
       const [text, ...others] = verifier.checkSignature(xml) ? verifier.getSignedReferences() : [];
-      if (text !== undefined && others.length === 0) return text;
+      if (text !== undefined && others.length === 0) return text as VerifiedText;
     } catch {
       // The library's message holds the signature, so it goes nowhere.
     }

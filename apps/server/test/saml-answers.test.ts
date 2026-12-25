@@ -63,6 +63,10 @@ interface Kit {
   signing(changes?: Partial<Signing>): Signing;
   /** A whole answer the provider signed. */
   genuine(changes?: Partial<Said>, what?: SignedPart, signing?: Partial<Signing>): string;
+  /** Its answer with the assertion changed by `edit` before it signed it. */
+  edited(edit: (assertion: string) => string, changes?: Partial<Said>): string;
+  /** Its answer with the response signed too, by `signing` rather than as it does. */
+  around(signing: Partial<Signing>, changes?: Partial<Said>): string;
 }
 
 function kitFor(asked: Asked): Kit {
@@ -72,6 +76,15 @@ function kitFor(asked: Asked): Kit {
     signing: (changes = {}) => signingWith(world.idp.key, changes),
     genuine: (changes = {}, what = "assertion", signing = {}) =>
       writeResponse(kit.said(changes), what, kit.signing(signing)),
+    edited: (edit, changes = {}) => {
+      const said = kit.said(changes);
+      return responseXml(said, signed(edit(assertionXml(said)), kit.signing()));
+    },
+    around: (signing, changes = {}) => {
+      const said = kit.said(changes);
+      const assertion = signed(assertionXml(said), kit.signing());
+      return signed(responseXml(said, assertion), kit.signing(signing));
+    },
   };
   return kit;
 }
@@ -112,8 +125,7 @@ type Refusal = [name: string, problem: SamlProblem, forge: (kit: Kit) => string]
 describe("believes", () => {
   const cases: Case[] = [
     ["a signed assertion", (kit) => kit.genuine()],
-    ["a signed response around an unsigned assertion", (kit) => kit.genuine({}, "response")],
-    ["both signed", (kit) => kit.genuine({}, "both")],
+    ["a signed assertion in a signed response", (kit) => kit.genuine({}, "both")],
     ["a signature that names no certificate", (kit) => kit.genuine({}, "both", { keyInfo: null })],
     [
       "RSA with SHA-512, and its digest",
@@ -223,6 +235,11 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
   refuses([
     ["no signature at all", "unsigned", (kit) => kit.genuine({}, "none")],
     [
+      "its response signed and its assertion not",
+      "unsigned-assertion",
+      (kit) => kit.genuine({}, "response"),
+    ],
+    [
       "its name ID edited after it was signed",
       "signature",
       (kit) => kit.genuine().replace(">victim<", ">administrator<"),
@@ -230,7 +247,7 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
     [
       "its assertion edited where the response is signed",
       "signature",
-      (kit) => kit.genuine({}, "response").replace(">victim<", ">administrator<"),
+      (kit) => kit.genuine({}, "both").replace(">victim<", ">administrator<"),
     ],
     [
       "a response edited around an assertion whose own signature holds",
@@ -239,6 +256,11 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
         kit
           .genuine({}, "both")
           .replace("<samlp:Status>", "<samlp:Extensions></samlp:Extensions><samlp:Status>"),
+    ],
+    [
+      "a response signed by a forger around an assertion the provider signed",
+      "unknown-certificate",
+      (kit) => kit.around({ ...signingWith(forger) }),
     ],
     [
       "an assertion signed by a forger in a response the provider signed",
@@ -253,7 +275,7 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
       "wrapping 1: a forged response, with the signed one inside its signature",
       "assertions",
       (kit) => {
-        const { signature, bare } = apart(kit.genuine({}, "response"));
+        const { signature, bare } = apart(kit.genuine({}, "both"));
         return withSignature(
           writeResponse(forgedSaid(kit), "none", kit.signing()),
           inside(signature, bare),
@@ -264,7 +286,7 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
       "wrapping 2: a forged response, with the signed one before its signature",
       "assertions",
       (kit) => {
-        const { signature, bare } = apart(kit.genuine({}, "response"));
+        const { signature, bare } = apart(kit.genuine({}, "both"));
         return withSignature(
           writeResponse(forgedSaid(kit), "none", kit.signing()),
           `${bare}${signature}`,
@@ -388,7 +410,12 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
     [
       "a reference to the whole document",
       "signature-place",
-      (kit) => kit.genuine({}, "response", { uri: "" }),
+      (kit) => kit.genuine({}, "assertion", { uri: "" }),
+    ],
+    [
+      "a reference to the whole document in the response's signature",
+      "signature-place",
+      (kit) => kit.around({ uri: "" }),
     ],
     [
       "a reference by a path",
@@ -485,10 +512,8 @@ describe("refuses an answer whose signature does not cover what it says:", () =>
 describe("refuses an algorithm that is not on its list:", () => {
   const more = "http://www.w3.org/2001/04/xmldsig-more#";
   const inclusive = "http://www.w3.org/TR/2001/REC-xml-c14n-20010315";
-  const withSigning =
-    (changes: Partial<Signing>, what: SignedPart = "assertion") =>
-    (kit: Kit) =>
-      kit.genuine({}, what, changes);
+  const withSigning = (changes: Partial<Signing>) => (kit: Kit) =>
+    kit.genuine({}, "assertion", changes);
   refuses([
     ["RSA with SHA-1", "algorithm", withSigning({ signature: `${DSIG}rsa-sha1` })],
     ["RSA with MD5", "algorithm", withSigning({ signature: `${more}rsa-md5` })],
@@ -497,7 +522,7 @@ describe("refuses an algorithm that is not on its list:", () => {
     [
       "a SHA-1 digest over the response",
       "algorithm",
-      withSigning({ digest: `${DSIG}sha1` }, "response"),
+      (kit) => kit.around({ digest: `${DSIG}sha1` }),
     ],
     ["HMAC keyed with the public key", "algorithm", withSigning({ signature: `${DSIG}hmac-sha1` })],
     [
@@ -724,14 +749,16 @@ describe("reads what was signed, whole:", () => {
   });
 
   it("a value made of elements says nothing", async () => {
-    const landing = await answerWith((kit) => {
-      const said = kit.said({ nameId: "nested-value" });
-      const assertion = assertionXml(said).replace(
-        ">victim@example.com<",
-        '><x:a xmlns:x="urn:x">victim@example.com</x:a><',
-      );
-      return responseXml(said, signed(assertion, kit.signing()));
-    });
+    const landing = await answerWith((kit) =>
+      kit.edited(
+        (assertion) =>
+          assertion.replace(
+            ">victim@example.com<",
+            '><x:a xmlns:x="urn:x">victim@example.com</x:a><',
+          ),
+        { nameId: "nested-value" },
+      ),
+    );
     // It has no address then, which Novi's rules ask of a new person.
     expect(landing).toMatchObject({ signedIn: false, problem: null });
     expect(await subjects()).not.toContain("nested-value");
@@ -776,7 +803,7 @@ describe("refuses an answer that is not for this sign-in:", () => {
     [
       "signed as a response that names no address",
       "recipient",
-      (kit) => kit.genuine({ destination: null }, "response"),
+      (kit) => kit.genuine({ destination: null }, "both"),
     ],
     [
       "confirmed otherwise than by who bears it",
@@ -820,11 +847,8 @@ describe("refuses an answer that is not for this sign-in:", () => {
     [
       "whose time is no time",
       "time",
-      (kit) => {
-        const said = kit.said();
-        const assertion = assertionXml(said).replace(/ NotBefore="[^"]*"/, ' NotBefore="soon"');
-        return responseXml(said, signed(assertion, kit.signing()));
-      },
+      (kit) =>
+        kit.edited((assertion) => assertion.replace(/ NotBefore="[^"]*"/, ' NotBefore="soon"')),
     ],
     [
       "from a session at the provider that is over",

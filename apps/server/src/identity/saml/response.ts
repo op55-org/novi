@@ -2,7 +2,7 @@ import { SignInError } from "../providers.ts";
 import type { Certificate } from "./certificates.ts";
 import type { XmlElement } from "./library.ts";
 import { untrusted } from "./problems.ts";
-import { signaturesOf, verifiedText } from "./signature.ts";
+import { signaturesOf, type VerifiedText, verifiedText } from "./signature.ts";
 import {
   attributeOf,
   childrenOf,
@@ -72,28 +72,15 @@ const BEARER = "urn:oasis:names:tc:SAML:2.0:cm:bearer";
 /** Reads the `SAMLResponse` a browser posted. Throws a `SignInError` unless everything holds. */
 export function readResponse(encoded: string, expected: Expected): Assertion {
   const xml = decode(encoded);
-  const response = parsed(xml, MAX_LENGTH);
-  const assertion = checkEnvelope(response, expected);
-  const [ofResponse] = signaturesOf(response);
-  const [ofAssertion] = signaturesOf(assertion);
-  // Both are verified where there are both; the assertion's own is over less, so it is read.
-  const wholeText = ofResponse
-    ? verifiedText(xml, response, ofResponse, expected.certificates)
-    : null;
-  const assertionText = ofAssertion
-    ? verifiedText(xml, assertion, ofAssertion, expected.certificates)
-    : null;
-  const id = attributeOf(assertion, "ID");
-  const believed =
-    assertionText !== null
-      ? parsed(assertionText, 2 * MAX_LENGTH)
-      : wholeText !== null
-        ? onlyChild(parsed(wholeText, 2 * MAX_LENGTH), SAML, "Assertion")
-        : null;
-  if (!believed || !isNamed(believed, SAML, "Assertion") || attributeOf(believed, "ID") !== id) {
-    throw untrusted("signature-place");
+  const { response, assertion } = checkEnvelope(parsed(xml, MAX_LENGTH), expected);
+  // Nothing is read from what the response's own signature covers: where there is one, it must hold.
+  if (response.signature !== null) {
+    verifiedText(xml, response.element, response.signature, expected.certificates);
   }
-  return readAssertion(believed, expected);
+  return readAssertion(
+    verifiedText(xml, assertion.element, assertion.signature, expected.certificates),
+    expected,
+  );
 }
 
 function decode(encoded: string): string {
@@ -115,11 +102,18 @@ function parsed(xml: string, maxLength: number): XmlElement {
   }
 }
 
+/** What there is to verify in a response as it came. */
+interface Envelope {
+  /** The response and its own signature, which a provider may leave out. */
+  response: { element: XmlElement; signature: XmlElement | null };
+  assertion: { element: XmlElement; signature: XmlElement };
+}
+
 /**
- * Refuses a response for what stands around its assertion, and returns the
- * assertion as it came, to verify. Nothing here is believed yet.
+ * Refuses a response for what stands around its assertion, and returns what
+ * is to be verified. Nothing here is believed yet.
  */
-function checkEnvelope(response: XmlElement, expected: Expected): XmlElement {
+function checkEnvelope(response: XmlElement, expected: Expected): Envelope {
   if (!isNamed(response, SAMLP, "Response") || attributeOf(response, "Version") !== "2.0") {
     throw untrusted("malformed");
   }
@@ -128,11 +122,11 @@ function checkEnvelope(response: XmlElement, expected: Expected): XmlElement {
   const answers = attributeOf(response, "InResponseTo");
   if (expected.requestId === null && answers !== null) throw new SignInError("expired", "request");
   if (answers !== null && answers !== expected.requestId) throw untrusted("request");
-  const signatures = signaturesOf(response);
+  const ofResponse = signaturesOf(response);
   const destination = attributeOf(response, "Destination");
   // A signed response must say where it was sent (SAML bindings, 3.5.5.2). An unsigned one's
   // assertion says so itself, as its recipient.
-  if (destination === null ? signatures.length > 0 : destination !== expected.callback) {
+  if (destination === null ? ofResponse.length > 0 : destination !== expected.callback) {
     throw untrusted("recipient");
   }
   const [issuer, ...issuers] = childrenOf(response, SAML, "Issuer");
@@ -150,16 +144,21 @@ function checkEnvelope(response: XmlElement, expected: Expected): XmlElement {
     throw untrusted("assertions");
   }
   const ofAssertion = signaturesOf(assertion);
-  const inPlace = signatures.length + ofAssertion.length;
+  const inPlace = ofResponse.length + ofAssertion.length;
   if (inPlace === 0) throw untrusted("unsigned");
   if (
-    signatures.length > 1 ||
+    ofResponse.length > 1 ||
     ofAssertion.length > 1 ||
     everyElement(response, DSIG, "Signature").length !== inPlace
   ) {
     throw untrusted("signature-place");
   }
-  return assertion;
+  const [signature] = ofAssertion;
+  if (!signature) throw untrusted("unsigned-assertion");
+  return {
+    response: { element: response, signature: ofResponse[0] ?? null },
+    assertion: { element: assertion, signature },
+  };
 }
 
 /** Refuses a response that says the sign-in did not go through. */
@@ -179,8 +178,10 @@ function checkStatus(response: XmlElement): void {
   );
 }
 
-/** Checks the verified assertion against what is expected, and returns what it says. */
-function readAssertion(assertion: XmlElement, expected: Expected): Assertion {
+/** Reads the assertion that was signed, checks it against what is expected, and returns what it says. */
+function readAssertion(signed: VerifiedText, expected: Expected): Assertion {
+  const assertion = parsed(signed, 2 * MAX_LENGTH);
+  if (!isNamed(assertion, SAML, "Assertion")) throw untrusted("signature-place");
   const id = attributeOf(assertion, "ID");
   if (!id || id.length > 1024 || attributeOf(assertion, "Version") !== "2.0") {
     throw untrusted("malformed");
