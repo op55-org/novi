@@ -4,7 +4,7 @@ import { act, fireEvent, screen, waitFor, within } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { DATASOURCE } from "../questions/fixtures.tsx";
-import { useBoxes } from "../visualization/harness.tsx";
+import { titleGoesWithTheWords, useBoxes } from "../visualization/harness.tsx";
 import { windowAsk } from "../windows.ts";
 import { columnTarget, DASHBOARD_ID, dashboard, parameter, questionCard } from "./fixtures.ts";
 import {
@@ -473,6 +473,25 @@ describe("a dashboard card's table the row limit cut", () => {
     expect(region.querySelector(".viz-reading")).not.toBeNull();
     expect(region.textContent).not.toMatch(/Too many columns/);
   });
+
+  it.each([
+    { what: "table", made: () => shop() },
+    { what: "pivot", made: pivotShop },
+  ])(
+    "takes a cell's title away as its words change, in a $what that reads on",
+    async ({ made }) => {
+      openDashboard(made().api);
+      const region = await card();
+      const cell = await waitFor(() => {
+        const found = cardGrid(region).querySelector<HTMLElement>("[role=gridcell]");
+        if (!found?.textContent) throw new Error("No cell read yet.");
+        return found;
+      });
+      Object.defineProperty(cell, "scrollWidth", { configurable: true, value: 330 });
+      Object.defineProperty(cell, "clientWidth", { configurable: true, value: 100 });
+      await titleGoesWithTheWords(cell);
+    },
+  );
 
   it("reads on through the card's window route, at the revisions the page read", async () => {
     const { api, windows } = shop();
