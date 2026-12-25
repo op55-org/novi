@@ -1,5 +1,5 @@
 import type { Json, TimeUnit, ZonedParts } from "@novi/core";
-import { isDateOnly, parseTime, startOf, zonedParts } from "@novi/core";
+import { isDateOnly, parseTime, readsTwice, startOf, zonedParts, zoneOffset } from "@novi/core";
 import { arity } from "./functions/registry.ts";
 import type { ResolvedCall, ResolvedExpr, ScopeColumn } from "./resolved.ts";
 
@@ -66,6 +66,21 @@ export function finestTimeParts(
   return second !== 0 ? { second: "2-digit" } : {};
 }
 
+/**
+ * How far ahead of UTC `timeZone`'s clock is at an instant, which a time is
+ * written with where its reading alone does not say which instant is meant
+ * (`readsTwice`): "UTC−4", "UTC+10:30".
+ */
+export function offsetWords(epochMs: number, timeZone: string): string {
+  const offset = zoneOffset(epochMs, timeZone);
+  const seconds = Math.round(Math.abs(offset) / 1000);
+  const two = (part: number) => String(part).padStart(2, "0");
+  let words = `UTC${offset < 0 ? "−" : "+"}${Math.floor(seconds / 3600)}`;
+  if (seconds % 3600 !== 0) words += `:${two(Math.floor(seconds / 60) % 60)}`;
+  if (seconds % 60 !== 0) words += `:${two(seconds % 60)}`;
+  return words;
+}
+
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>();
 
 /** A clock's reading as the date whose UTC fields are it, which the formats here write. */
@@ -97,12 +112,24 @@ function dateTimeWords(reading: Date): string {
   return format.format(reading);
 }
 
+/** An instant on `timeZone`'s clock, with its offset where `offset` says, or its reading comes twice. */
+function instantText(
+  epochMs: number,
+  timeZone: string,
+  offset = readsTwice(epochMs, timeZone),
+): string {
+  const words = dateTimeWords(readingDate(zonedParts(epochMs, timeZone)));
+  return offset ? `${words} (${offsetWords(epochMs, timeZone)})` : words;
+}
+
 /**
  * A date or time of a query in words: "March 5, 2026", "March 5, 2026 at
  * 14:30:05.250" (`finestTimeParts`). An instant (a time with `Z` or an
  * offset) is what `timeZone`'s clock, the report's, reads then; a day, or a
- * time without an offset, is that clock's reading already. With a unit, the
- * period it starts there: "March 2026", "Q1 2026".
+ * time without an offset, is that clock's reading already. One whose
+ * reading the clock shows twice, as it goes back, is written with its
+ * offset: "November 1, 2026 at 01:30 (UTC−4)". With a unit, the period it
+ * starts there: "March 2026", "Q1 2026".
  */
 export function formatTimeText(text: string, unit?: TimeUnit, timeZone = "UTC"): string {
   const day = isDateOnly(text.trim());
@@ -122,10 +149,13 @@ export function formatTimeText(text: string, unit?: TimeUnit, timeZone = "UTC"):
       return `the week of ${dayFormat.format(date)}`;
     case "day":
       return dayFormat.format(date);
-    case undefined:
-      return day ? dayFormat.format(date) : dateTimeWords(date);
-    default:
+    case "hour":
+      // An hour the clock shows twice is one bucket, which holds both.
       return dateTimeWords(date);
+    case undefined:
+      return day ? dayFormat.format(date) : instantText(epoch, zone);
+    default:
+      return instantText(epoch, zone);
   }
 }
 
@@ -144,7 +174,8 @@ const monthWords = (parts: ZonedParts) =>
  * 2026", "is in 2026", "is on March 5, 2026", "is from March 5, 2026
  * through March 11, 2026", "is on or after March 5, 2026". Otherwise its
  * ends are that clock's times (`formatTimeText`): "is from March 5, 2026
- * at 09:30 up to March 5, 2026 at 17:00".
+ * at 09:30 up to March 5, 2026 at 17:00"; both with their offsets where the
+ * clock shows either's reading twice, so how far apart they are is said.
  */
 export function timeRangeText(
   from: string | undefined,
@@ -157,10 +188,19 @@ export function timeRangeText(
     return epoch !== null && startOf(epoch, "day", timeZone) === epoch ? epoch : undefined;
   };
   const words = (text: string) => formatTimeText(text, undefined, timeZone);
+  const both = (first: string, last: string) => {
+    const at = (text: string) => (isDateOnly(text.trim()) ? null : parseTime(text, timeZone));
+    const offset = [at(first), at(last)].some((end) => end !== null && readsTwice(end, timeZone));
+    const said = (text: string) => {
+      const end = at(text);
+      return end === null ? words(text) : instantText(end, timeZone, offset);
+    };
+    return `is from ${said(first)} up to ${said(last)}`;
+  };
   const start = dayStart(from);
   const end = dayStart(to);
   if (from !== undefined && to !== undefined && start !== undefined && end !== undefined) {
-    if (end <= start) return `is from ${words(from)} up to ${words(to)}`;
+    if (end <= start) return both(from, to);
     const first = zonedParts(start, timeZone);
     const next = zonedParts(end, timeZone);
     // The day of the last moment it holds.
@@ -179,9 +219,7 @@ export function timeRangeText(
       ? `is on ${dayWords(first)}`
       : `is from ${dayWords(first)} through ${dayWords(last)}`;
   }
-  if (from !== undefined && to !== undefined) {
-    return `is from ${words(from)} up to ${words(to)}`;
-  }
+  if (from !== undefined && to !== undefined) return both(from, to);
   if (from !== undefined) {
     return start !== undefined
       ? `is on or after ${dayWords(zonedParts(start, timeZone))}`

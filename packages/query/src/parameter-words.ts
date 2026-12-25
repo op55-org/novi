@@ -5,9 +5,10 @@ import {
   type Parameter,
   type ParameterValue,
   parseTime,
+  readsTwice,
   startOf,
 } from "@novi/core";
-import { finestTimeParts, markBlanks } from "./display.ts";
+import { finestTimeParts, markBlanks, offsetWords } from "./display.ts";
 import { type RelativeOptions, relativeText } from "./functions/time.ts";
 import { hasValue } from "./parameters.ts";
 
@@ -107,10 +108,11 @@ export function dayWords(text: string, locale = "en"): string {
 /**
  * An instant written for the locale on `timeZone`'s clock, to its finest
  * part as every filter's time is (`finestTimeParts`): "Dec 5, 2026, 1:45 PM",
- * "Dec 5, 2026, 1:45:30.250 PM".
+ * "Dec 5, 2026, 1:45:30.250 PM"; with its offset where `offset` says:
+ * "Nov 1, 2026, 1:55 AM (UTC−4)".
  */
-function instantWords(epochMs: number, timeZone: string, locale: string): string {
-  return new Intl.DateTimeFormat(locale, {
+function instantWords(epochMs: number, timeZone: string, locale: string, offset: boolean): string {
+  const words = new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -119,13 +121,15 @@ function instantWords(epochMs: number, timeZone: string, locale: string): string
     ...finestTimeParts(epochMs, timeZone),
     timeZone,
   }).format(new Date(epochMs));
+  return offset ? `${words} (${offsetWords(epochMs, timeZone)})` : words;
 }
 
 /**
  * Two ends of a range, written as one in the report's zone: "1 Jan 2026 –
  * 31 Jan 2026", "From 1 Jan 2026". An end is a day or an instant; an
  * instant at midnight is written as a day (the end as the last day the
- * range includes), and any other with its time.
+ * range includes), and any other with its time, and with its offset where
+ * the clock shows either end's time twice.
  */
 export function rangeWords(
   from: string | null,
@@ -135,12 +139,19 @@ export function rangeWords(
   t: Translate = english,
 ): string {
   const days = rangeDays({ from, to }, timeZone);
+  /** The instant an end is written as; null for one written as its day, or none. */
+  const timeOf = (text: string | null): number | null => {
+    if (text === null || isDateOnly(text.trim())) return null;
+    const instant = parseTime(text, timeZone);
+    return instant === null || startOf(instant, "day", timeZone) === instant ? null : instant;
+  };
+  const offset = [from, to].map(timeOf).some((at) => at !== null && readsTwice(at, timeZone));
   const words = (text: string | null, day: string | null): string | null => {
     if (text === null || day === null) return null;
-    const instant = isDateOnly(text.trim()) ? null : parseTime(text, timeZone);
-    if (instant === null || startOf(instant, "day", timeZone) === instant)
-      return dayWords(day, locale);
-    return instantWords(instant, timeZone, locale);
+    const instant = timeOf(text);
+    return instant === null
+      ? dayWords(day, locale)
+      : instantWords(instant, timeZone, locale, offset);
   };
   const first = words(from, days.from);
   const last = words(to, days.to);
