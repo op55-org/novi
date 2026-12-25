@@ -8,7 +8,7 @@ import { trustedBeside } from "../../authorities.ts";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
 import { JsonRows, UnreadableAnswer } from "../../json-rows.ts";
-import { engineText, MESSAGE_BYTES, readMessage } from "../../message.ts";
+import { engineText, HIDDEN_FROM, MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { OutboundError, openOutbound, prepareOutbound, STORAGE_CALLER } from "../../outbound.ts";
 import { retryAfterSeconds } from "../../synced/fetch.ts";
 import type { ConnectContext } from "../../types.ts";
@@ -379,7 +379,8 @@ export class Workspace {
     if (answer.statusCode !== 200) throw await readRefusal(answer, { signingIn: true });
     const token = record(await readSmall(answer));
     const value = token.access_token;
-    if (typeof value !== "string" || value === "") throw unreadable();
+    // One too short to be hidden is none: an error that repeated it would show it.
+    if (typeof value !== "string" || value.length < HIDDEN_FROM) throw unreadable();
     const seconds = typeof token.expires_in === "number" ? token.expires_in : 0;
     const life = Math.max(0, seconds) * 1000;
     // Every token that may have been sent is kept out of errors for as long as it opens anything.

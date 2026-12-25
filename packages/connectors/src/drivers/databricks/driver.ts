@@ -17,6 +17,7 @@ import {
 } from "../../config.ts";
 import { type DatabasePosition, invalidSetting, notReadOnly, unavailable } from "../../errors.ts";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
+import { HIDDEN_FROM } from "../../message.ts";
 import { ResourcePool } from "../../pool.ts";
 import {
   type BatchSource,
@@ -144,6 +145,7 @@ const FORM: FormSpec = {
           kind: "secret",
           label: "Client secret",
           required: true,
+          minLength: HIDDEN_FROM,
           visibleWhen: { key: "signIn", in: ["principal"] },
         },
         {
@@ -151,6 +153,7 @@ const FORM: FormSpec = {
           kind: "secret",
           label: "Access token",
           required: true,
+          minLength: HIDDEN_FROM,
           visibleWhen: { key: "signIn", in: ["token"] },
         },
       ],
@@ -212,6 +215,10 @@ function credential(config: FormValue, key: string, message: string): string {
   if (value === undefined || value === "") throw invalidSetting(message);
   if (!/^[\x21-\x7e]+$/.test(value)) {
     throw invalidSetting(`${message} The one given holds a character none has.`);
+  }
+  // Too short to be hidden where the service repeats it.
+  if (value.length < HIDDEN_FROM) {
+    throw invalidSetting(`${message} The one given is too short: copy all of it.`);
   }
   return value;
 }

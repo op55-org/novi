@@ -140,6 +140,11 @@ export const formControlSchema = z.discriminatedUnion("kind", [
      * text, a private key above all, before it is stored.
      */
     certificates: z.boolean().optional(),
+    /**
+     * The fewest characters it has, blanks around it left out: the server
+     * refuses fewer before they are stored.
+     */
+    minLength: z.number().int().positive().optional(),
   }),
   z.strictObject({
     ...controlBase,

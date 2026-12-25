@@ -11,8 +11,9 @@ import {
 /**
  * Checking a connection form's value against the driver's `FormSpec`
  * before it is stored or used: no unknown keys, each value of its control's
- * kind and within its bounds, certificates that are certificates and hold no
- * private key, and every required control that is shown given a value.
+ * kind and within its bounds, a secret as long as one of its kind is,
+ * certificates that are certificates and hold no private key, and every
+ * required control that is shown given a value.
  */
 
 function controls(spec: FormSpec): FormControl[] {
@@ -33,6 +34,12 @@ function checkControl(control: FormControl, raw: Json): void {
       if (control.kind === "secret" && control.certificates === true) {
         const problem = certificatesProblem(raw, label);
         if (problem !== null) throw invalid(problem, control.key);
+      }
+      if (control.kind === "secret" && raw.trim().length < (control.minLength ?? 0)) {
+        throw invalid(
+          `${label} is too short: it has at least ${control.minLength} characters. Copy all of it.`,
+          control.key,
+        );
       }
       return;
     case "number":

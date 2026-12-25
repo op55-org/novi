@@ -843,6 +843,7 @@
               "kind": "secret",
               "label": "Client secret",
               "required": true,
+              "minLength": 4,
               "visibleWhen": { "key": "signIn", "in": ["principal"] }
             },
             {
@@ -850,6 +851,7 @@
               "kind": "secret",
               "label": "Access token",
               "required": true,
+              "minLength": 4,
               "visibleWhen": { "key": "signIn", "in": ["token"] }
             }
           ]

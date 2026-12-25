@@ -1,5 +1,6 @@
 import { datasourceRoutes, type NativeQuery, runRoutes } from "@novi/core";
 import { afterAll, beforeAll, expect, it } from "vitest";
+import { dataSources } from "../src/db/schema.ts";
 import { builtinEngines } from "../src/engines.ts";
 import {
   BASIC,
@@ -50,6 +51,59 @@ it("keeps no credential in a sync's saved status, where a name of the workspace'
   const { sync } = await admin.ok(datasourceRoutes.get, { params: { id } });
   expect(sync.lastError).toMatch(/The schema “dev\.\[hidden\]” is not in the catalogs/);
   expect(JSON.stringify([sync, server.logs.lines])).not.toContain(SECRET);
+});
+
+it("saves no secret too short to be hidden, and repeats none", async () => {
+  const { settings } = workspace;
+  const add = (own: object) => ({
+    body: {
+      name: "Lakehouse, short",
+      engine: "databricks",
+      settings: { ...settings, ...own },
+      access: "query" as const,
+      profiling: false,
+    },
+  });
+  const saved = await admin.ok(datasourceRoutes.create, {
+    body: { ...add({}).body, name: "Lakehouse, long" },
+  });
+  const kept = () =>
+    server.services.db
+      .select({ id: dataSources.id, settings: dataSources.settings, secrets: dataSources.secrets })
+      .from(dataSources)
+      .orderBy(dataSources.id);
+  const stored = await kept();
+  const token = { signIn: "token", clientId: null, clientSecret: null };
+  for (const [own, field, label] of [
+    [{ clientSecret: "Q7Z" }, "clientSecret", "Client secret"],
+    [{ clientSecret: "  Q7Z  " }, "clientSecret", "Client secret"],
+    [{ ...token, token: "Q7Z" }, "token", "Access token"],
+  ] as const) {
+    const sent = { ...settings, ...own };
+    for (const refused of [
+      await admin.fails(datasourceRoutes.create, add(own), "invalid-request"),
+      await admin.fails(
+        datasourceRoutes.test,
+        { body: { engine: "databricks", settings: sent } },
+        "invalid-request",
+      ),
+      await admin.fails(
+        datasourceRoutes.update,
+        {
+          params: { id: saved.id },
+          body: { settings: sent, settingsVersion: saved.settingsVersion },
+        },
+        "invalid-request",
+      ),
+    ]) {
+      expect(refused.message).toBe(
+        `${label} is too short: it has at least 4 characters. Copy all of it.`,
+      );
+      expect(refused.details).toEqual({ field });
+    }
+  }
+  expect(await kept()).toEqual(stored);
+  expect(JSON.stringify(server.logs.lines)).not.toContain("Q7Z");
 });
 
 it("shows neither a person nor the log what the workspace repeats of a credential", async () => {

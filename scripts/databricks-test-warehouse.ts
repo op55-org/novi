@@ -250,7 +250,8 @@ function client(warehouse: TestWarehouse, options: TestSchemaOptions): TestSchem
     if (answer.status?.state !== "SUCCEEDED") {
       const { error, sql_state, state } = answer.status ?? {};
       const failure = new Error(sayable(String(error?.message ?? state), token));
-      const sqlState = /^[0-9A-Z]{5}$/.exec(String(sql_state))?.[0];
+      // Five letters and digits, which a token may be, or hold.
+      const sqlState = /^[0-9A-Z]{5}$/.exec(sayable(String(sql_state), token))?.[0];
       throw Object.assign(failure, { sqlState });
     }
     const rows = [...(answer.result?.data_array ?? [])];

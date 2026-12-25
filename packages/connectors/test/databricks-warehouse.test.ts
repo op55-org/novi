@@ -151,6 +151,37 @@ it("keeps its token out of every failure, whatever repeats it", async () => {
   }
 });
 
+it("keeps a token out of the failure's SQLSTATE, which one may be, or be part of", async () => {
+  const failed = (sqlState: string, message: string) => ({
+    status: 200,
+    body: {
+      statement_id: "01ef",
+      status: { state: "FAILED", sql_state: sqlState, error: { message } },
+    },
+  });
+  const sqlState = async (token: string, state: string) => {
+    standin.interfere = () => failed(state, `Bad ${token}`);
+    const error = await openTestSchema(address().replace(TOKEN, token), {
+      ca: standin.certificate.cert,
+      lookup,
+    }).then(
+      () => new Error("It did not fail."),
+      (error: unknown) => error as Error,
+    );
+    expect(inspect(error, { depth: null, showHidden: true })).not.toMatch(new RegExp(token, "i"));
+    expect(error.cause).toMatchObject({ message: "Bad [hidden]" });
+    return (error.cause as { sqlState?: string }).sqlState;
+  };
+  for (const [token, state] of [
+    ["QX731", "QX731"],
+    ["qx731", "QX731"],
+    ["Q7Z", "4Q7Z2"],
+  ] as const) {
+    expect(await sqlState(token, state)).toBeUndefined();
+  }
+  expect(await sqlState("QX731", "42P06")).toBe("42P06");
+});
+
 it("ends every request, whatever does not come", async () => {
   standin.interfere = () => ({ hold: "body" });
   const from = Date.now();

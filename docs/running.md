@@ -953,7 +953,7 @@ documentation, and tested against a stand-in for its API. A SQL warehouse
 | Workspace | | The workspace's address, as its browser shows it: `dbc-a1b2c3d4-e5f6.cloud.databricks.com`, `adb-1234567890123456.7.azuredatabricks.net`. `https://` and what follows the host may stay. |
 | SQL warehouse ID | | The last part of the HTTP path on the warehouse's **Connection details** (`/sql/1.0/warehouses/abcdef0123456789`), or the whole path. |
 | Sign in with | A service principal | Or an access token: a personal access token of an account of its own. |
-| Client ID, Client secret | | The service principal's, with the first choice. Novi exchanges them for a token of an hour, kept in memory only, and renews it. |
+| Client ID, Client secret | | The service principal's, with the first choice. Novi exchanges them for a token of an hour, kept in memory only, and renews it. A secret of fewer than 4 characters is refused, as is such a token: Novi could not keep it out of what Databricks says of a failure. |
 | Access token | | With the second. |
 | Catalogs, one a line (advanced) | Every catalog the account may see, but `system` and `samples` | The catalogs whose tables are listed. Name `samples` here to try Databricks' example data. |
 | Read results from (advanced) | Cloud storage | Where a question's result is fetched from (below): the cloud storage Databricks leaves it in, or the workspace, which hands over at most 25 MB of one. |

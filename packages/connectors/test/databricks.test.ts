@@ -283,6 +283,9 @@ describe("Databricks' connection form", () => {
       [{ token: "" }, /Enter the access token/],
       [{ ...PRINCIPAL, clientId: "" }, /client ID/],
       [{ ...PRINCIPAL, clientSecret: "" }, /secret/],
+      // Saved before the form refused them, or by blanks around them.
+      [{ token: "QX7" }, /too short/],
+      [{ ...PRINCIPAL, clientSecret: " Q7Z " }, /too short/],
     ];
     for (const [extra, message] of cases) {
       const error = await failure(connect(extra));
@@ -1924,6 +1927,17 @@ describe("what Databricks repeats of a credential", () => {
       },
     });
     expect(hidesIt(await failure(rowsOf(connection))).details).toEqual(hidden);
+  });
+
+  it("is no token where it is too short to be hidden", async () => {
+    standin.interfere = ({ path }) =>
+      path === "/oidc/v1/token"
+        ? { instead: '{"access_token":"Q7Z","expires_in":3600}' }
+        : { status: 400, body: { error_code: "BAD_REQUEST", message: "Bad Q7Z" } };
+    const error = await failure(rowsOf(await connect(PRINCIPAL)));
+    expect(error.message).toMatch(/an answer Novi cannot read/);
+    expect(JSON.stringify(error.toBody())).not.toContain("Q7Z");
+    expect(standin.count("/statements")).toBe(0);
   });
 
   it("is hidden as a sign-in carries it, and for every token that may still be in use", async () => {

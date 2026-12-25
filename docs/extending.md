@@ -1074,6 +1074,12 @@ A setting that holds certificates is a `secret` control with
 private key above all, is refused with words when the form is sent, before
 anything is stored.
 
+A secret the service may repeat in an error, as part of its own words,
+declares the fewest characters it has (`minLength`), at least
+`HIDDEN_FROM` (`message.ts`): fewer are not hidden in those words, since
+they would take ordinary ones apart. A shorter one is refused with words
+when the form is sent, before anything is stored.
+
 ### Offering names on a form
 
 A connection form can offer names as soon as the person has filled in
