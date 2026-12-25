@@ -987,7 +987,8 @@ GRANT USE SCHEMA ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
 GRANT SELECT ON SCHEMA main.sales TO `fab9e00e-ca35-11ec-9d64-0242ac120002`;
 ```
 
-5. Check what it may do in the end (below), before calling it read-only.
+5. Check what it may do in the end (below). Until then it is not known to
+   be read-only.
 
 `SELECT` on a schema covers the tables and views made in it later. Row
 filters and column masks of Unity Catalog hold for Novi as for any
@@ -997,49 +998,122 @@ account: everyone who asks through Novi sees what this one may.
 grants. It is in the group `account users` and among the workspace's
 users, and has what they have. Where Databricks enabled Unity Catalog by
 itself, that is `CREATE TABLE`, `CREATE VOLUME`, `CREATE FUNCTION`, and
-more on the schema `default` of the workspace's own catalog. List what is
-more than reading, as an administrator of the metastore (anyone else is
-shown only a part):
+more on the schema `default` of the workspace's own catalog. So write down
+every group it is in first, and every group those are in, whose rights it
+has too. An administrator lists them with
 
 ```sql
-SELECT grantee, privilege, place, inherited_from
+SHOW GROUPS WITH USER `fab9e00e-ca35-11ec-9d64-0242ac120002`;
+```
+
+Databricks describes that for users. Hold the list against each group's
+members in the workspace's settings, whose **Parent group** tab says which
+groups it is in itself, and add `account users` and `users` where it does
+not have them.
+
+Then run these two as an administrator of the metastore: anyone else is
+shown only a part. The first lists every right that is more than reading
+tables, on whatever it was granted and whatever that was inherited from:
+
+```sql
+SELECT grantee, privilege, kind, place, inherited_from
 FROM (
-  SELECT grantee, REPLACE(privilege_type, '_', ' ') AS privilege, 'metastore' AS place, inherited_from
+  SELECT grantee, REPLACE(privilege_type, '_', ' ') AS privilege, 'metastore' AS kind, metastore_id AS place, inherited_from
   FROM system.information_schema.metastore_privileges
   UNION ALL
-  SELECT grantee, REPLACE(privilege_type, '_', ' '), catalog_name, inherited_from
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'catalog', catalog_name, inherited_from
   FROM system.information_schema.catalog_privileges
   UNION ALL
-  SELECT grantee, REPLACE(privilege_type, '_', ' '), CONCAT(catalog_name, '.', schema_name), inherited_from
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'schema', CONCAT(catalog_name, '.', schema_name), inherited_from
   FROM system.information_schema.schema_privileges
   UNION ALL
-  SELECT grantee, REPLACE(privilege_type, '_', ' '), CONCAT(table_catalog, '.', table_schema, '.', table_name), inherited_from
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'table', CONCAT(table_catalog, '.', table_schema, '.', table_name), inherited_from
   FROM system.information_schema.table_privileges
   UNION ALL
-  SELECT grantee, REPLACE(privilege_type, '_', ' '), CONCAT('connection ', connection_name), inherited_from
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'volume', CONCAT(volume_catalog, '.', volume_schema, '.', volume_name), inherited_from
+  FROM system.information_schema.volume_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'routine', CONCAT(specific_catalog, '.', specific_schema, '.', specific_name), inherited_from
+  FROM system.information_schema.routine_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'external location', external_location_name, inherited_from
+  FROM system.information_schema.external_location_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'storage credential', storage_credential_name, inherited_from
+  FROM system.information_schema.storage_credential_privileges
+  UNION ALL
+  SELECT grantee, REPLACE(privilege_type, '_', ' '), 'connection', connection_name, inherited_from
   FROM system.information_schema.connection_privileges
 ) AS granted
 WHERE privilege NOT IN ('USE CATALOG', 'USE SCHEMA', 'SELECT', 'BROWSE')
-  AND grantee NOT LIKE '%@%' -- people
-ORDER BY grantee, place, privilege;
+ORDER BY grantee, kind, place, privilege;
 ```
 
-- Every row whose `grantee` is the service principal, or a group it is in,
-  is something it may do besides reading. Revoke it, or take the service
-  principal out of the group; what a group of everyone has, revoke from
-  the group and grant to those who need it.
+The second lists who owns anything, how many of each kind, and one of
+them: an owner may do everything with what it owns.
+
+```sql
+SELECT owner, kind, COUNT(*) AS owned, MIN(place) AS one
+FROM (
+  SELECT metastore_owner AS owner, 'metastore' AS kind, metastore_name AS place
+  FROM system.information_schema.metastores
+  UNION ALL
+  SELECT catalog_owner, 'catalog', catalog_name
+  FROM system.information_schema.catalogs
+  UNION ALL
+  SELECT schema_owner, 'schema', CONCAT(catalog_name, '.', schema_name)
+  FROM system.information_schema.schemata
+  UNION ALL
+  SELECT table_owner, 'table', CONCAT(table_catalog, '.', table_schema, '.', table_name)
+  FROM system.information_schema.tables
+  UNION ALL
+  SELECT volume_owner, 'volume', CONCAT(volume_catalog, '.', volume_schema, '.', volume_name)
+  FROM system.information_schema.volumes
+  UNION ALL
+  SELECT external_location_owner, 'external location', external_location_name
+  FROM system.information_schema.external_locations
+  UNION ALL
+  SELECT storage_credential_owner, 'storage credential', storage_credential_name
+  FROM system.information_schema.storage_credentials
+  UNION ALL
+  SELECT connection_owner, 'connection', connection_name
+  FROM system.information_schema.connections
+) AS owners
+GROUP BY owner, kind
+ORDER BY owner, kind;
+```
+
+- A row is the service principal's where its `grantee` or `owner` is the
+  application ID, or any group on your list. A group's name may look like
+  a person's address.
+- `ALL PRIVILEGES`, `MANAGE`, `MODIFY`, `INSERT`, `UPDATE`, `DELETE`,
+  `REFRESH`, `WRITE VOLUME`, `WRITE FILES`, and each `CREATE …` change
+  data or files, or make some. `EXECUTE` runs a function, which may do
+  more than read; `USE CONNECTION` reaches outside the warehouse; `READ
+  VOLUME` and `READ FILES` let a hand-written question read files.
+- Revoke each, or take the service principal out of the group. What a
+  group of everyone has, revoke from the group and grant to those who need
+  it. What the service principal or a group of its owns, give to another
+  owner.
 - ``SHOW GRANTS `fab9e00e-ca35-11ec-9d64-0242ac120002` ON SCHEMA main.sales``
-  shows what holds on one object, inherited privileges included.
-- An owner may do everything with what it owns: the service principal must
-  own nothing (`catalog_owner`, `schema_owner`, and `table_owner` in
-  `catalogs`, `schemata`, and `tables` of the same schema).
-- `USE CONNECTION`, and `EXECUTE` on a function that uses one, reach
-  outside the warehouse.
+  shows what it holds on one object.
+
+These are in neither list. Look at each before calling the service
+principal read-only:
+
+| What | Where it is seen |
+| --- | --- |
+| A role as administrator of the account, or of the workspace (the group `admins`); the metastore's administrator is its owner, in the second list | **User management** in the account console. A service principal's own page does not show the roles its groups give it |
+| Who owns a function or a model | **Catalog Explorer**, or `DESCRIBE FUNCTION EXTENDED main.sales.margin` for one |
+| What a function it may run does | Its definition, in **Catalog Explorer** |
+| Rights granted on one secret, service credential, model, feature, flow, service, share, or clean room itself, not on the schema or catalog it is in | **Permissions** on each, in **Catalog Explorer** |
+| What is outside Unity Catalog: tables of `hive_metastore`, files and jobs of the workspace | The workspace's own permissions |
 
 **The secret's lifetime.** A year is the most from March 15, 2027, and two
 years (730 days) until then. One made without a lifetime lasts 14 days in
 an account made on or after December 17, 2026, and in every account from
 March 15, 2027; until then, in an older account, the most there is.
+An account may have a shorter maximum of its own, which then bounds both.
 Databricks deletes a secret nobody used for 90 days. A service principal
 may have five at once: make the next one and save it in Novi before the
 first runs out.
