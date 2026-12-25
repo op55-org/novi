@@ -1,5 +1,5 @@
 import { type ChartConfig, heatmap } from "herceg";
-import { summedRows } from "../../charts/amounts.ts";
+import { partsOf, summedRows, sumsNeedDigits } from "../../charts/amounts.ts";
 import { axisTitle, baseOptions, requireColumn } from "../../charts/common.ts";
 import { cellSums, type RampScale, rampControl, rampKey, readRamp } from "../../charts/ramp.ts";
 import {
@@ -11,7 +11,6 @@ import {
   type VizColumn,
 } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
-import { carriedAsDigits } from "../../exact.ts";
 import { valueWriter } from "../../fields.ts";
 import { IssueList, keptRows, leaveOutRepeated, type Needed, rowsMeeting } from "../../issues.ts";
 import {
@@ -130,9 +129,11 @@ export const implementation: VisualizationImplementation<HeatmapSettings> = {
     const summed = isAdditive(color);
     if (!summed) leaveOutRepeated(input.table, [x.name, y.name], kept, issues, x.name);
     const rows = keptRows(input.table, kept, [x.name, y.name, color.name]);
+    const place = [x.name, y.name];
+    const parts = summed ? partsOf(input, rows, place, color.name) : [];
     const reduced =
-      summed && carriedAsDigits(color)
-        ? summedRows(input, rows, [x.name, y.name], color, input.fields)
+      summed && sumsNeedDigits(input, rows, color, input.fields, parts)
+        ? summedRows(input, rows, place, color, input.fields, { parts })
         : undefined;
     const data = reduced?.table ?? rows;
     const fields = reduced?.fields ?? input.fields;

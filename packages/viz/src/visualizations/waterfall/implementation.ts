@@ -10,6 +10,7 @@ import {
   waterfall,
 } from "herceg";
 import type { FieldRule } from "herceg/fields";
+import { amountWriter } from "../../charts/amounts.ts";
 import {
   axisTitle,
   baseOptions,
@@ -24,8 +25,8 @@ import {
 import { chosenColor } from "../../colors.ts";
 import { isAdditive, isDimension, isMeasure, type VizColumn } from "../../columns.ts";
 import type { ChartDrawing, StoredSettings, VisualizationImplementation } from "../../contracts.ts";
-import { amountsOf, carriedAsDigits, sumDigits, writeDigits } from "../../exact.ts";
-import { formatOf, labelOf, valueWriter } from "../../fields.ts";
+import { amountsOf, sumDigits } from "../../exact.ts";
+import { labelOf, valueWriter } from "../../fields.ts";
 import { IssueList, unmet } from "../../issues.ts";
 import type { PanelControl } from "../../panel.ts";
 import {
@@ -299,11 +300,7 @@ export const implementation: VisualizationImplementation<WaterfallSettings> = {
     // Amounts and balances are written as the column writes its values,
     // as its tooltips write them: a number carried as digits as its digits.
     const write = valueWriter(named.fields, y, context);
-    const balanceFormat = formatOf(named.fields, y.name);
-    const balanceText = (value: string) =>
-      carriedAsDigits(y)
-        ? writeDigits(value, balanceFormat, context.locale)
-        : write.amount(Number(value));
+    const balanceText = amountWriter(named.fields, y, context);
     // Each step's body: its role, its amount, and the balance before and after it.
     const bodies = kept.map((row, at) => ({
       role: roleOf(row),

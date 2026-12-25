@@ -8,7 +8,7 @@ import {
   table,
   text,
 } from "herceg";
-import { layoutAmounts, partsOf, summedRows } from "../../charts/amounts.ts";
+import { layoutAmounts, partsOf, summedRows, sumsNeedDigits } from "../../charts/amounts.ts";
 import {
   baseOptions,
   categoryValues,
@@ -33,7 +33,7 @@ import type {
   StoredSettings,
   VisualizationImplementation,
 } from "../../contracts.ts";
-import { belowShare, carriedAsDigits, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
+import { belowShare, compareDigits, sumDigits, writeDigits } from "../../exact.ts";
 import { formatOf } from "../../fields.ts";
 import { IssueList } from "../../issues.ts";
 import { recordByName } from "../../records.ts";
@@ -252,7 +252,7 @@ export const implementation: VisualizationImplementation<PieSettings> = {
       gathered && titles[OTHER] === undefined ? { ...titles, [OTHER]: say("Other") } : titles;
     const fields = withSeriesTitles(input.fields, dimension.name, named);
     const approximate = layoutAmounts(input, issues, rows, measure, fields, [by]);
-    const reduced = carriedAsDigits(measure)
+    const reduced = sumsNeedDigits(input, rows, measure, fields, parts)
       ? summedRows(input, rows, by, measure, fields, {
           parts,
           names: parts.map((part) => part.name),

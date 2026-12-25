@@ -216,6 +216,40 @@ export function difference(a: string, b: string): string {
   return sumDigits([a, b.startsWith("-") ? b.slice(1) : "-" + b]);
 }
 
+/**
+ * Whether these numbers' sums, however they are grouped, are all doubles:
+ * whole numbers whose sizes add up to no more than 2^53. Their sums can be
+ * left to doubles.
+ */
+export function sumAsDoubles(values: ArrayLike<number>): boolean {
+  let size = 0;
+  for (let row = 0; row < values.length; row++) {
+    const value = values[row] ?? Number.NaN;
+    if (Number.isNaN(value)) continue;
+    if (!Number.isInteger(value)) return false;
+    size += Math.abs(value);
+    if (size > Number.MAX_SAFE_INTEGER) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether an amount (a sum, a difference) placed at a double would be read
+ * there as another number, so it is written from its own digits: 2^53 + 1
+ * is, and 0.3 at 0.1 + 0.2 is not in a format of a few decimals. A format
+ * in units (a duration, bytes) rounds to figures any double holds.
+ */
+export function readsOtherwise(
+  value: number,
+  amount: string,
+  format: unknown,
+  locale: string | undefined,
+): boolean {
+  const written = Number.isFinite(value) ? shortestDigits(value) : undefined;
+  if (written === undefined || written === amount || inUnits(format)) return false;
+  return writeDigits(written, format, locale) !== writeDigits(amount, format, locale);
+}
+
 /** Whether the share of a positive whole is below a setting, before any rounding. */
 export function belowShare(part: string, whole: string, threshold: number): boolean {
   const cutoff = digitsOf(threshold);
@@ -256,9 +290,18 @@ export function ratio(a: string, b: string): number {
   return Number(`${negative ? "-" : ""}${rounded}e${exponent - 16}`);
 }
 
+const writers = new Map<string, Intl.NumberFormat>();
+
 /** Exact decimal input to Intl.NumberFormat, whose TypeScript signature only names numbers. */
 function decimal(digits: string, options: Intl.NumberFormatOptions, locale?: string): string {
-  return new Intl.NumberFormat(locale, options).format(digits as unknown as number);
+  // Making one takes far longer than writing with it, and a drawing writes many amounts alike.
+  const key = JSON.stringify([locale, options]);
+  let writer = writers.get(key);
+  if (writer === undefined) {
+    writer = new Intl.NumberFormat(locale, options);
+    writers.set(key, writer);
+  }
+  return writer.format(digits as unknown as number);
 }
 
 const PATTERN = /^([+( -])?(,)?(?:\.(\d+))?(~)?([dfegs%])?$/;
@@ -329,6 +372,15 @@ function patternText(
   return (sign === "+" || sign === " " ? sign : "") + body;
 }
 
+/** Whether a format converts to units of its own: a duration, a unit's prefixes, bytes. */
+function inUnits(format: unknown): boolean {
+  return (
+    typeof format === "object" &&
+    format !== null &&
+    ("duration" in format || "si" in format || "binary" in format)
+  );
+}
+
 /**
  * A number written from its decimal digits. Patterns and Intl options
  * round the digits directly. Unit conversions would round through a
@@ -338,7 +390,7 @@ export function writeDigits(digits: string, format: unknown, locale: string | un
   if (format && typeof format === "object") {
     if ("number" in format && typeof format.number === "string")
       return patternText(digits, format as { number: string }, locale);
-    if ("duration" in format || "si" in format || "binary" in format) return digits;
+    if (inUnits(format)) return digits;
     return decimal(digits, format as Intl.NumberFormatOptions, locale);
   }
   const small = compareDigits(digits.replace(/^-/, ""), "1") < 0 && digits !== "0";
