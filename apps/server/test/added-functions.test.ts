@@ -57,9 +57,9 @@ const functions = createFunctions([
   },
   {
     definition: define({
-      name: "at-most",
+      name: "no-more-than",
       category: "comparison",
-      displayName: "At most",
+      displayName: "No more than",
       params: [param("value", "number"), param("most", "number")],
       returns: "boolean",
       missing: "never",
@@ -139,7 +139,7 @@ describe("a row policy written with an added function", () => {
         revision,
         grants: grants.map((each) =>
           limited.includes(each)
-            ? { ...each, rowPolicy: call("at-most", [col("customer_id"), lit(10)]) }
+            ? { ...each, rowPolicy: call("no-more-than", [col("customer_id"), lit(10)]) }
             : each,
         ),
       },

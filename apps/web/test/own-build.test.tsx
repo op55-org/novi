@@ -103,7 +103,7 @@ describe("a build's web app", () => {
       for (const match of text.matchAll(/(?:from|import) "([^"]+)"/g)) imports.push(match[1] ?? "");
     }
     const novi = imports.filter((name) => /^(@novi\/|\.)/.test(name));
-    const allowed = /^(@novi\/(core|query|viz|web\/(app|no-eval|public))|\.\/[a-z]+\.ts)$/;
+    const allowed = /^(@novi\/(core|query|viz|web\/(app|no-eval|public))|\.\/[a-z-]+\.ts)$/;
     expect(novi.filter((name) => !allowed.test(name))).toEqual([]);
     expect(novi).toEqual(expect.arrayContaining(["@novi/web/app", "@novi/web/public"]));
   });
@@ -136,7 +136,7 @@ describe("a build's web app", () => {
     await act(async () => {
       await import("./own-build/main.tsx");
     });
-    expect(await firstDot(document.body)).toMatch(/Paid.*3/);
+    expect(await firstDot(document.body)).toContain("Sum of cube of Total: 3 at Paid");
     expect(screen.getByRole("button", { name: "Chart type: Dot plot" })).toBeDefined();
     expect(screen.queryByText(/There is no function/)).toBeNull();
   });
@@ -178,6 +178,6 @@ describe("a build's web app", () => {
       await import("./own-build/public.tsx");
     });
     const card = await screen.findByRole("region", { name: "Cubed" });
-    expect(await firstDot(card)).toMatch(/Paid.*3/);
+    expect(await firstDot(card)).toContain("Sum of cube of Total: 3 at Paid");
   });
 });

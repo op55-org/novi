@@ -150,8 +150,8 @@ forEachEngine(({ engines, it }) => {
           const sorted: Stage = {
             ...each,
             orderBy: [
-              { by: col("total"), direction: "desc" },
-              { by: col("id"), direction: "asc" },
+              { by: { type: "output", name: "total" }, direction: "desc" },
+              { by: { type: "output", name: "id" }, direction: "asc" },
             ],
           };
           expect(await ids(sorted)).toEqual([1, 2, 3]);

@@ -19,7 +19,9 @@ const ROOT = dirname(HERE);
 
 /** Whether a Vitest configuration, or one project of it, starts its servers with this file. */
 const startsServers = (config) =>
-  [config?.test?.globalSetup ?? []].flat().some((file) => file.endsWith("/engine-test-servers.mjs"));
+  [config?.test?.globalSetup ?? []]
+    .flat()
+    .some((file) => file.endsWith("/engine-test-servers.mjs"));
 
 /**
  * The tests servers are started for, as `startedFor` names them: each

@@ -148,7 +148,7 @@ describe("functions of a question that joins another data source", () => {
     };
     openQuestion(api, withDraft("/question/new", draftOf(joined)));
     const user = userEvent.setup();
-    await user.click(await screen.findByRole("button", { name: "Add a measure" }));
+    await user.click(await screen.findByRole("button", { name: "Add another measure" }));
     const popover = await screen.findByRole("dialog", { name: "Measure" });
     // The source has no median; where the rows are combined there is one.
     expect(within(popover).getByRole("option", { name: /Median/ })).toBeDefined();

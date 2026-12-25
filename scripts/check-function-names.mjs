@@ -131,7 +131,8 @@ function named(text, ids) {
     } else if (
       [".", "?."].includes(token.text) &&
       next?.text === "get" &&
-      tokens[index + 2]?.text === "("
+      tokens[index + 2]?.text === "(" &&
+      tokens[index + 4]?.text === ")"
     ) {
       take(tokens[index + 3]);
     } else if (token.text === "[" && next?.value !== undefined) {
@@ -169,7 +170,8 @@ const EXAMPLES = [
   ['const count = functions.get("count") ?? context.registry?.get("sum");', ["count", "sum"]],
   ['["sum", "min"].includes(name)', ["sum", "min"]],
   ['const MERGES = { count: "SUM", sum: "SUM", min: "MIN" };', ["count", "sum", "min"]],
-  // Writing a call, a setting of the same word, and words in a comment or a text name no function.
+  // Adding a route, writing a call, a setting of the same word, and words in a comment or a text name no function.
+  ['app.get("*", page);', []],
   ['add(call("sum", [col("total")])); // "sum" === fn.name', []],
   [`const bounds = { min: 0, max: 1 }; const text = \`\${a} === "sum"\`;`, []],
   ['if (share.name === "sum" || kind === "count") return ["Total", "sum"];', []],

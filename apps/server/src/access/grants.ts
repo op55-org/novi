@@ -34,10 +34,10 @@ import {
   users,
 } from "../db/schema.ts";
 import { transaction, treeChange } from "../db/transactions.ts";
-import { audit } from "../services/audit.ts";
-import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
 import { loadRelations } from "../pipeline/metadata.ts";
 import { checkPolicyCalls, policyOptions } from "../pipeline/policies.ts";
+import { audit } from "../services/audit.ts";
+import { bumpCounter, CONTENT_GRANTS_REVISION, readCounter } from "../services/settings.ts";
 import type { Actor, Services } from "../services.ts";
 import { type AccessChecker, loadCollectionNodes, pathOf, toDataGrant } from "./checker.ts";
 

@@ -14,13 +14,8 @@ import { type Diagnostic, formatPath, parsePath, pathWithin } from "./diagnostic
 import type { EditContext } from "./edits.ts";
 import { sameExpr } from "./equal.ts";
 import { closestName, formulaWords, signature } from "./formula-words.ts";
+import { formulaKey, formulaName, LITERAL_FORMS, LITERAL_WORDS } from "./functions/formula-name.ts";
 import { builtinFunctions } from "./functions/index.ts";
-import {
-  formulaKey,
-  formulaName,
-  LITERAL_FORMS,
-  LITERAL_WORDS,
-} from "./functions/formula-name.ts";
 import type { FunctionDef, FunctionRegistry } from "./functions/registry.ts";
 import { functionsFor, listingAt } from "./listing.ts";
 import { uniqueName } from "./names.ts";
