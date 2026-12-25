@@ -2143,12 +2143,18 @@ asks its questions there.
   copies. Publishing first copies the closed file into the folder of
   copies under its working name, flushed and closed, and then goes on as
   without the setting. The working copy names its server
-  (`working.server`): while that server is up, another that gets the
-  source's job gives it back to the queue (`ForAnotherServer`, no attempt
-  counted), for at most the 15 minutes a sync job may run, so passes of one
-  round stay on the server that has the file. When that server is gone,
-  the round begins again from the published copy, and the log and the
-  sync's note say so. Copying a large file over takes minutes, and a
+  (`working.server`) and says when its last pass let it go
+  (`working.leftAt`): the other servers leave the source's job alone in the
+  statement that claims jobs (`maySync`, `mayTake` in `jobs/queue.ts`), so
+  passes of one round stay on the server that has the file, however the
+  servers' polls fall. They leave it from when the pass before ended and
+  the job was queued, for the 15 minutes a sync job may run while that
+  server is up, and for a job's lease (2 minutes) while it is not: a server
+  paused past its lease in `servers` looks there like one that is gone. All
+  of it is judged on the database's clock. After that the round begins
+  again from the published copy, and the log and the sync's note say so; it
+  keeps the age it had, so a round servers keep taking from each other
+  still ends after a day. Copying a large file over takes minutes, and a
   finished copy that was not published cannot be gone on with, so a pass
   that read the last of the service in the second half of its time leaves
   finishing to the next. Each server tidies its own folder by the rules

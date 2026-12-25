@@ -33,11 +33,12 @@ import {
   NoviError,
   type SyncProgress,
 } from "@novi/core";
-import { and, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, type SQL, sql } from "drizzle-orm";
 import { type Executor, RELEASE, rowsOf } from "../db/database.ts";
+import { interval } from "../db/now.ts";
 import { dataSources, jobs, servers, syncedCopies } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
-import { ForAnotherServer, WouldRepeat } from "../jobs/queue.ts";
+import { JOB_LEASE_MS, WouldRepeat } from "../jobs/queue.ts";
 import type { Services } from "../services.ts";
 import { copyInputs, failFiles, publishFiles, reportFileRows } from "../uploads/copy.ts";
 import { copyFolder, datasourceSecret } from "./connections.ts";
@@ -92,6 +93,12 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   stopped goes on the same way. One an administrator stopped goes on with
  *   the next sync. One the service asked to wait goes on once the wait is
  *   over (`wait_until`, at most a day away).
+ * - **A stop holds until the copy is published.** Whether an administrator
+ *   asked is looked for every second, while the finished copy is closed and
+ *   copied over too, and once more by the publishing transaction, which
+ *   holds the row the stop is written in. A sync stopped once its copy was
+ *   closed publishes nothing, and the next begins again from the copy
+ *   before (`stopFinished`).
  * - **A pass that stops its server is not handed on and on.** Taking the
  *   claim counts a pass begun (`unended_passes`); recording how it ended,
  *   or letting the claim go after what follows a publish, counts none. A
@@ -109,6 +116,8 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   (`copy_limit_gb`, `DEFAULT_COPY_LIMIT_GB`) and by the disk's free space
  *   (`MIN_FREE_BYTES`, `MIN_FREE_SHARE`), checked between batches; past
  *   either the sync fails saying so, and its working copy is discarded.
+ *   The size is checked again once it is closed, which can grow it, and as
+ *   it is published.
  * - **The copy's data is as old as its round's first pass** (`as_of`): the
  *   earliest moment anything in it was read.
  * - **A copy is published whole**: in one transaction, it becomes the
@@ -140,18 +149,22 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  *   database. Then a finished working copy, its file closed, is copied into
  *   the shared folder under its own name, flushed and closed (`carryOver`),
  *   and published from there as any other. A round goes on only on the
- *   server that has its working copy, so while that server is up another
- *   gives the job back for it (`heldElsewhere`); once it is not, or after
- *   the time one pass may take, the next sync begins the round again from
- *   the published copy, and says so in the log and in the sync's note.
- *   Finishing a large copy and copying it over takes minutes, and a
- *   finished copy that was not published cannot be gone on with, so a pass
- *   that read the last of the service late leaves both to the next one,
- *   which has its whole time for them.
+ *   server that has its working copy, so the others leave the job to it
+ *   when they claim jobs (`maySync`): for the time one pass may take while it
+ *   is up, and for a job's lease while it is not (it may only be paused).
+ *   After that the next sync begins the round again from the published copy,
+ *   and says so in the log and in the sync's note; the round keeps its age,
+ *   so servers that keep taking it from each other end it as any other
+ *   that is a day old. Finishing a large copy and copying it over takes
+ *   minutes, and a finished copy that was not published cannot be gone on
+ *   with, so a pass that read the last of the service late leaves both to
+ *   the next one, which has its whole time for them.
  * - **Every failure after a sync begins is recorded** (`fail`), with the
  *   form's secrets taken out of its words.
  * - Copies no longer published are removed once no run can still be
- *   reading them (`tidyCopies`); a source's folder goes with the source.
+ *   reading them (`tidyCopies`): counted from the publication that replaced
+ *   them, on the application database's clock. A source's folder goes with
+ *   the source.
  *
  * How a pass ends, and what the job queue does then (`jobs/queue.ts`):
  *
@@ -167,7 +180,7 @@ import { claimSyncFolder, copyNotFound, installationId, ownsSyncFolder } from ".
  * | Its server died or stalled | Still `running`: nothing was recorded | Queued again when its lease runs out | Takes the claim from it, and runs once more |
  * | A pass after `MAX_UNENDED_PASSES` that left no outcome | `failed`, its working copy let go | Done | When an administrator asks |
  * | Its claim taken by another sync | Nothing recorded | Done | The sync that took it |
- * | Not begun: its working copy is on another server's own disk, and that server is up | As it was | Queued again a second later (`ForAnotherServer`) | On that server |
+ * | Its working copy is on another server's own disk | As it was | Left queued by the others (`maySync`) | On that server; on any once the wait is over |
  */
 
 /** How long one pass of a copy's sync reads before it stops and leaves the rest to the next. */
@@ -272,37 +285,40 @@ async function workPlace(
   return { folder: copyFolder(own, datasourceId), shared: false };
 }
 
+/** The server a working copy written in `work` is named with: this one, where only it has the file. */
+const serverOf = (services: Services, work: WorkPlace): string | undefined =>
+  work.shared ? undefined : services.membership?.id;
+
 /**
- * Whether the round's working copy is on the disk of another server that is
- * up, so the job is that server's to run: for as long after the job was
- * queued as one pass may take, since that server may be busy with another.
+ * Which `sync` jobs this server may take, as a condition on their rows in
+ * `jobs`; undefined where every server may take any, their working copies
+ * being in the folder servers share.
+ *
+ * A round's next pass is its working copy's server's: another server
+ * leaves the job alone, from when the pass before let the working copy go
+ * and the job was queued, for as long as one pass may take while that
+ * server is up (it may be busy with another job). A server that is not up may
+ * have been stopped or only paused past its lease in `servers`, and nothing
+ * there tells which, so its job is left for as long as a stalled server
+ * keeps a job it runs. All of it on the database's clock.
  */
-async function heldElsewhere(
-  services: Services,
-  datasourceId: string,
-  jobId: string,
-  folder: string,
-): Promise<boolean> {
-  const [copy] = await services.db
-    .select({ working: syncedCopies.working, claim: syncedCopies.claim })
-    .from(syncedCopies)
-    .where(eq(syncedCopies.datasourceId, datasourceId));
-  const working = copy?.working;
-  // One whose sync never let its claim go is gone on with by none.
-  if (!working?.server || copy?.claim !== null) return false;
-  if (working.server === services.membership?.id) return false;
-  if (await exists(join(folder, working.file))) return false;
-  const [up] = await services.db
-    .select({ id: servers.id })
-    .from(servers)
-    .where(and(eq(servers.id, working.server), gt(servers.expiresAt, sql`now()`)));
-  if (!up) return false;
-  const [job] = await services.db
-    .select({ queuedAt: jobs.createdAt })
-    .from(jobs)
-    .where(eq(jobs.id, jobId));
-  const waited = services.clock.now().getTime() - (job?.queuedAt.getTime() ?? 0);
-  return waited < SYNC_JOB_TIMEOUT_MS;
+export function maySync(services: Services): SQL | undefined {
+  const { membership } = services;
+  if (services.config.syncWorkDir === null || membership === null) return undefined;
+  const server = sql`${syncedCopies.working} ->> 'server'`;
+  const leftAt = sql`(${syncedCopies.working} ->> 'leftAt')::timestamptz`;
+  return sql`not exists (
+    select 1 from ${syncedCopies}
+    where ${syncedCopies.datasourceId} = (${jobs.payload} ->> 'datasourceId')::uuid
+      and ${syncedCopies.claim} is null
+      and ${server} <> ${membership.id}
+      and now() < greatest(${jobs.createdAt}, ${leftAt}) + case
+        when exists (
+          select 1 from ${servers} where ${servers.id} = ${server} and ${servers.expiresAt} > now()
+        ) then ${interval(SYNC_JOB_TIMEOUT_MS)}
+        else ${interval(JOB_LEASE_MS)}
+      end
+  )`;
 }
 
 /** The form's value of a source with its secrets opened. */
@@ -336,9 +352,9 @@ async function copyRow(executor: Executor, datasourceId: string, now: Date) {
   return row;
 }
 
-/** The application database's clock. */
+/** The application database's clock as it is now, not as its transaction began. */
 async function databaseNow(executor: Executor): Promise<Date> {
-  const [row] = rowsOf(await executor.execute(sql`select now()::text as now`));
+  const [row] = rowsOf(await executor.execute(sql`select clock_timestamp()::text as now`));
   return new Date(String(row?.now ?? ""));
 }
 
@@ -369,7 +385,8 @@ async function held<T>(
 const clearStopOf = (jobId: string) =>
   sql`case when ${syncedCopies.stopJobId} = ${jobId}::uuid then null else ${syncedCopies.stopJobId} end`;
 
-type Working = NonNullable<typeof syncedCopies.$inferSelect.working>;
+type CopyRow = typeof syncedCopies.$inferSelect;
+type Working = NonNullable<CopyRow["working"]>;
 
 /** What a sync has, once it holds the claim. */
 interface Taken {
@@ -380,15 +397,18 @@ interface Taken {
   databaseNow: Date;
   /** Passes in a row before this one that left no outcome (`synced_copies.unended_passes`). */
   unended: number;
-  /** A round for the same scope was under way whose sync never let its working copy go. */
+  /** The working copy of the round under way for the same scope, whether or not it can be gone on with. */
+  before: Working | null;
+  /** Its sync never let that one go: its server died or stalled, and may still be writing it. */
   abandoned: boolean;
 }
 
 /**
  * Takes the copy's claim for a sync, in one transaction with marking the
- * source's sync running: a working copy in `folder` whose sync let its
- * claim go is renamed to this claim's and gone on with (if begun for the
- * same scope); one whose sync still holds a claim is left alone.
+ * source's sync running: a working copy whose sync let its claim go is
+ * renamed to this claim's and gone on with (if begun for the same scope),
+ * under this server's name where it is on its own disk; one whose sync
+ * still holds a claim is left alone.
  */
 async function takeClaim(
   services: Services,
@@ -396,7 +416,7 @@ async function takeClaim(
   claim: string,
   scope: Json,
   began: Date,
-  folder: string,
+  work: WorkPlace,
 ): Promise<Taken> {
   return transaction(services.db, async (tx) => {
     await copyRow(tx, datasourceId, began);
@@ -408,12 +428,12 @@ async function takeClaim(
     if (!row) throw new NoviError("not-found", "There is no such data source.");
     const now = await databaseNow(tx);
     let working: Working | null = null;
-    const before = row.working;
-    const abandoned = before !== null && row.claim !== null && same(before.scope, scope);
-    if (before !== null && row.claim === null && same(before.scope, scope)) {
+    const before = row.working !== null && same(row.working.scope, scope) ? row.working : null;
+    const abandoned = before !== null && row.claim !== null;
+    if (before !== null && !abandoned) {
       const mine = workingFile(claim);
-      await renameWorking(folder, before.file, mine);
-      working = { ...before, file: mine };
+      await renameWorking(work.folder, before.file, mine);
+      working = { ...before, file: mine, server: serverOf(services, work) };
     }
     // This pass counts as one without an outcome until it records how it ended.
     const unended = row.unendedPasses;
@@ -425,7 +445,14 @@ async function takeClaim(
       .update(dataSources)
       .set({ syncStatus: "running", syncStartedAt: began })
       .where(eq(dataSources.id, datasourceId));
-    return { row: { ...row, claim, working }, working, databaseNow: now, unended, abandoned };
+    return {
+      row: { ...row, claim, working },
+      working,
+      databaseNow: now,
+      unended,
+      before,
+      abandoned,
+    };
   });
 }
 
@@ -481,10 +508,7 @@ export async function syncCopy(
   const began = services.clock.now();
   const folder = copyFolder(services.config.syncDir, datasourceId);
   const work = await workPlace(services, datasourceId);
-  // Before anything is written: the source stays as the pass before left it.
-  if (!work.shared && (await heldElsewhere(services, datasourceId, options.jobId, work.folder)))
-    throw new ForAnotherServer();
-  const taken = await takeClaim(services, datasourceId, claim, scope, began, work.folder);
+  const taken = await takeClaim(services, datasourceId, claim, scope, began, work);
   const run: Run = {
     services,
     datasourceId,
@@ -661,17 +685,25 @@ async function syncHeld(
       { datasourceId },
     );
   }
-  /** Named with a working copy only this server has. */
-  const server = work.shared ? undefined : services.membership?.id;
+  /**
+   * When the round under way began, where a working copy may be begun again
+   * for want of the one before on this server's disk: the round's bound
+   * (`SYNC_ROUND_MS`) counts from its first pass, however often servers
+   * take it from each other.
+   */
+  const roundBegan =
+    !work.shared && taken.before?.settings === run.settings
+      ? taken.before.roundStartedAt
+      : undefined;
   const begin = async (): Promise<Working> => {
     const fresh: Working = {
       version: 1,
       file: workingFile(claim),
       scope,
       startedAt: run.began.toISOString(),
-      roundStartedAt: taken.databaseNow.toISOString(),
+      roundStartedAt: roundBegan ?? taken.databaseNow.toISOString(),
       settings: run.settings,
-      ...(server === undefined ? {} : { server }),
+      server: serverOf(services, work),
       requests: 0,
     };
     await removeCopy(work.folder, fresh.file);
@@ -685,12 +717,8 @@ async function syncHeld(
     return fresh;
   };
   if (working === null) working = await begin();
-  else {
-    if (working.roundStartedAt === undefined) {
-      working = { ...working, roundStartedAt: taken.databaseNow.toISOString() };
-    }
-    // This process now, on the disk of the one that began it.
-    if (server !== undefined) working = { ...working, server };
+  else if (working.roundStartedAt === undefined) {
+    working = { ...working, roundStartedAt: taken.databaseNow.toISOString() };
   }
 
   // A round that began more than a day ago ends here.
@@ -810,15 +838,11 @@ async function syncHeld(
     if (stop.signal.aborted && stop.signal.reason === lostReason) return lost(run);
     throw new SyncFailure({ error, discard: discards(error) });
   }
-  await unwatch();
   await connection.close().catch(() => undefined);
   counted({ rows: end.rows, requests });
-  if (stop.signal.aborted && isNoviError(stop.signal.reason) && stop.signal.reason === lostReason) {
-    await copy.close();
-    return lost(run);
-  }
-  const now = services.clock.now();
-  const record = (outcome: "published" | "stopped" | "waiting") => ({
+  /** Whether an administrator asked it to stop, as far as the watch has seen. */
+  const stopAsked = () => stop.signal.aborted && stop.signal.reason !== lostReason;
+  const record = (outcome: "published" | "stopped" | "waiting", now: Date) => ({
     version: 1 as const,
     startedAt: run.began.toISOString(),
     endedAt: now.toISOString(),
@@ -830,12 +854,15 @@ async function syncHeld(
 
   // Read late: the next pass, which finds nothing left to read, finishes it and copies it over.
   const late = Date.now() - passBegan > budgetMs / 2 && end.batches + end.pullsEnded > 0;
-  if (end.finished && !work.shared && late) {
-    end = { ...end, finished: false, stoppedBy: "time-limit", retryAfterMs: null, table: null };
+  if (end.finished && (stopAsked() || (!work.shared && late))) {
+    const stoppedBy = stopAsked() ? "stopped" : "time-limit";
+    end = { ...end, finished: false, stoppedBy, retryAfterMs: null, table: null };
   }
 
   if (!end.finished) {
-    await copy.close();
+    await closeAll();
+    if (stop.signal.aborted && stop.signal.reason === lostReason) return lost(run);
+    const now = services.clock.now();
     // A pass that wrote nothing and ended no pull, for no reason but its time: the round is stuck.
     if (end.stoppedBy === "time-limit" && end.batches === 0 && end.pullsEnded === 0) {
       return endRound(
@@ -846,23 +873,16 @@ async function syncHeld(
         requests,
       );
     }
-    const requested = end.stoppedBy === "stopped" && stop.signal.aborted;
-    if (requested && run.files)
-      throw new SyncFailure({
-        error: new NoviError(
-          "query-cancelled",
-          "An administrator stopped this upload. Choose the file again.",
-        ),
-        discard: true,
-      });
+    const requested = end.stoppedBy === "stopped" && stopAsked();
+    if (requested && run.files) throw stoppedUpload();
     const waitUntil =
       end.stoppedBy === "throttled" ? new Date(now.getTime() + (end.retryAfterMs ?? 60_000)) : null;
     const recorded = await held(services, datasourceId, claim, async (tx) => {
       await tx
         .update(syncedCopies)
         .set({
-          working: { ...ours, requests: ours.requests + requests },
-          lastRun: record(end.stoppedBy === "throttled" ? "waiting" : "stopped"),
+          working: await asLeft(tx, ours, requests),
+          lastRun: record(end.stoppedBy === "throttled" ? "waiting" : "stopped", now),
           waitUntil,
           stopJobId: clearStopOf(options.jobId),
           claim: null,
@@ -893,14 +913,32 @@ async function syncHeld(
     return "unfinished";
   }
 
-  // Finished: the working copy becomes the next generation, if this sync still holds the claim
-  // and its job is still its own.
+  // Finished: the working copy becomes the next generation, if this sync still holds the claim,
+  // its job is still its own, and no one asked it to stop. All three are watched until then.
   if (signal.aborted) {
-    await copy.close();
+    await closeAll();
     return letGo(run, ours, requests, row.asOf);
   }
-  const marks = await copy.marks();
-  const declaration = { ...(await copy.finish()), release: RELEASE };
+  let marks: Awaited<ReturnType<WorkingCopy["marks"]>>;
+  let declaration: Awaited<ReturnType<WorkingCopy["finish"]>> & { release: string };
+  try {
+    marks = await copy.marks();
+    declaration = { ...(await copy.finish()), release: RELEASE };
+    // Its last statements and the log folded into it can grow it past what its batches left.
+    checkSize((await stat(join(work.folder, ours.file))).size, limitBytes);
+  } catch (error) {
+    await unwatch();
+    throw new SyncFailure({ error, discard: discards(error) });
+  }
+  // Closed so, it cannot be gone on with: no server's next pass is worth waiting for.
+  const closed: Working = { ...ours, server: undefined };
+  /** Not published after all, for the reason the watch or the publication found. */
+  const unpublished = async (requested: boolean): Promise<CopyOutcome> => {
+    await unwatch();
+    if (!requested) return letGo(run, closed, requests, row.asOf);
+    if (run.files) throw stoppedUpload();
+    return stopFinished(run, closed, latest, record, row.asOf);
+  };
   const generation = row.generation + 1;
   // A name that says nothing: SQL on the copy can read its file's path (docs/architecture.md).
   const file = `copy-${token()}.duckdb`;
@@ -921,29 +959,38 @@ async function syncHeld(
       await carryOver(join(work.folder, ours.file), from, signal);
     } catch (error) {
       await putBack().catch(() => undefined);
-      if (signal.aborted) return letGo(run, ours, requests, row.asOf);
+      if (signal.aborted) return unpublished(stopAsked());
+      await unwatch();
       throw new SyncFailure({ error, discard: discards(error) });
     }
   }
+  await unwatch();
   let bytes = 0;
   let published: boolean;
+  /** Asked to stop since the watch last looked. */
+  let stoppedLast = false;
   try {
     published =
       (await held(services, datasourceId, claim, async (tx, current) => {
+        // The last word on a stop: one recorded from here on finds this copy published.
+        stoppedLast = current.stopJobId === options.jobId;
         // A sync whose job was taken from it (its signal aborted) publishes nothing.
-        if (signal.aborted || current.generation !== row.generation) return false;
+        if (stoppedLast || signal.aborted || current.generation !== row.generation) return false;
         // Renamed, and described, while the row is held, before the row names it.
         if (await exists(from)) await rename(from, to);
         await writeFile(`${to}.json`, JSON.stringify(declaration));
         bytes = (await stat(to)).size;
-        if (inputs) {
-          try {
-            await publishFiles(services, tx, inputs.pending, generation, bytes);
-          } catch (error) {
-            if (isNoviError(error)) throw new SyncFailure({ error, discard: true });
-            throw error;
-          }
+        try {
+          checkSize(bytes, limitBytes);
+          if (inputs) await publishFiles(services, tx, inputs.pending, generation, bytes);
+        } catch (error) {
+          if (isNoviError(error)) throw new SyncFailure({ error, discard: true });
+          throw error;
         }
+        const now = services.clock.now();
+        // Read by questions until this commits: how long it is kept counts from here, on the
+        // clock `tidyCopies` judges it by.
+        const retiredAt = (await databaseNow(tx)).toISOString();
         await tx
           .update(syncedCopies)
           .set({
@@ -960,11 +1007,10 @@ async function syncHeld(
               version: 1,
               files: [
                 ...current.superseded.files,
-                ...(current.file === null ? [] : [{ file: current.file, at: now.toISOString() }]),
+                ...(current.file === null ? [] : [{ file: current.file, at: retiredAt }]),
               ].slice(-1000),
             },
-            lastRun: { ...record("published"), requests: ours.requests + requests },
-            stopJobId: clearStopOf(options.jobId),
+            lastRun: { ...record("published", now), requests: ours.requests + requests },
             waitUntil: null,
             updatedAt: now,
           })
@@ -980,16 +1026,16 @@ async function syncHeld(
       })) === true;
   } catch (error) {
     // The transaction failed, or its COMMIT was made and the answer lost: the row decides.
-    const now = await (async () => {
-      const [found] = await services.db
+    const found = await (async () => {
+      const [row] = await services.db
         .select({ file: syncedCopies.file })
         .from(syncedCopies)
         .where(eq(syncedCopies.datasourceId, datasourceId));
-      return found ?? null;
+      return row ?? null;
     })().catch(() => undefined);
     // Unread, nothing is renamed: the next sync that takes the claim finds the row as it is.
-    if (now === undefined) throw error;
-    if (now?.file !== file) {
+    if (found === undefined) throw error;
+    if (found?.file !== file) {
       await putBack();
       throw error;
     }
@@ -997,7 +1043,7 @@ async function syncHeld(
   }
   if (!published) {
     await putBack();
-    return letGo(run, ours, requests, row.asOf);
+    return unpublished(stoppedLast || stopAsked());
   }
   if (!work.shared) await removeCopy(work.folder, ours.file).catch(() => undefined);
   await services.connections.invalidate(datasourceId);
@@ -1075,7 +1121,7 @@ async function letGo(
     await tx
       .update(syncedCopies)
       .set({
-        working: { ...working, requests: working.requests + requests },
+        working: await asLeft(tx, working, requests),
         claim: null,
         unendedPasses: 0,
         updatedAt: now,
@@ -1091,6 +1137,74 @@ async function letGo(
     return true;
   }).catch(() => null);
   return recorded === null ? lost(run) : "unfinished";
+}
+
+/**
+ * A working copy as its sync lets it go, having sent `requests` more: one
+ * only its server has says when, for the servers that leave it that
+ * server's next pass (`maySync`).
+ */
+async function asLeft(tx: Executor, working: Working, requests: number): Promise<Working> {
+  return {
+    ...working,
+    requests: working.requests + requests,
+    leftAt: working.server === undefined ? undefined : (await databaseNow(tx)).toISOString(),
+  };
+}
+
+/** What an administrator who stops an upload reads: its file is not kept to go on with. */
+const stoppedUpload = () =>
+  new SyncFailure({
+    error: new NoviError(
+      "query-cancelled",
+      "An administrator stopped this upload. Choose the file again.",
+    ),
+    discard: true,
+  });
+
+/**
+ * Ends a sync an administrator stopped once it had read everything and
+ * closed its working copy, before it published it: nothing is published,
+ * and that copy, which cannot be gone on with, is let go.
+ */
+async function stopFinished(
+  run: Run,
+  working: Working,
+  progress: Parameters<typeof progressOf>[0],
+  record: (outcome: "stopped", now: Date) => NonNullable<CopyRow["lastRun"]>,
+  asOf: Date | null,
+): Promise<CopyOutcome> {
+  const { services, datasourceId, claim, work } = run;
+  const now = services.clock.now();
+  const recorded = await held(services, datasourceId, claim, async (tx) => {
+    await tx
+      .update(syncedCopies)
+      .set({
+        working: null,
+        lastRun: record("stopped", now),
+        waitUntil: null,
+        stopJobId: clearStopOf(run.jobId),
+        claim: null,
+        unendedPasses: 0,
+        updatedAt: now,
+      })
+      .where(eq(syncedCopies.datasourceId, datasourceId));
+    await tx
+      .update(dataSources)
+      .set({
+        syncStatus: "incomplete",
+        syncProgress: progressOf(progress, "requested"),
+        lastSyncError: `Stopped before it was published. ${asOf === null ? "There is no copy to read yet, and the next sync begins again." : "Questions read the copy before, and the next sync begins again from it."}`,
+      })
+      .where(eq(dataSources.id, datasourceId));
+    return true;
+  });
+  if (recorded === null) return lost(run);
+  await removeCopy(work.folder, working.file).catch(() => undefined);
+  services.logger.info("A synced source's sync was stopped before it published its copy.", {
+    datasourceId,
+  });
+  return "unfinished";
 }
 
 /**
@@ -1196,6 +1310,16 @@ async function workingBytes(folder: string, file: string): Promise<number> {
   return total;
 }
 
+/** Refuses a copy of more bytes than the source's largest copy. */
+function checkSize(bytes: number, limitBytes: number): void {
+  if (bytes <= limitBytes) return;
+  throw new NoviError(
+    "datasource-unavailable",
+    `The sync stopped: the copy it was making grew past this data source's largest copy (${Math.round(limitBytes / 1024 ** 3)} GB). Raise it in the source's advanced options, or read less of the service. The copy before is kept.`,
+    DISCARD,
+  );
+}
+
 /**
  * Between batches: refuses to go on when the working copy has grown past
  * the source's largest copy, or the disk it is on is nearly full, or the
@@ -1208,13 +1332,7 @@ async function checkRoom(
   limitBytes: number,
 ): Promise<void> {
   const size = await workingBytes(work.folder, file);
-  if (size > limitBytes) {
-    throw new NoviError(
-      "datasource-unavailable",
-      `The sync stopped: the copy it was making grew past this data source's largest copy (${Math.round(limitBytes / 1024 ** 3)} GB). Raise it in the source's advanced options, or read less of the service. The copy before is kept.`,
-      DISCARD,
-    );
-  }
+  checkSize(size, limitBytes);
   await checkDisk(work.folder, work.shared ? "shared" : "own");
   if (!work.shared) await checkDisk(folder, "shared", size);
 }
@@ -1371,10 +1489,7 @@ async function fail(run: Run, rows: number, requests: number, failure: Failure):
     await tx
       .update(syncedCopies)
       .set({
-        working:
-          working === null || failure.discard
-            ? null
-            : { ...working, requests: working.requests + requests },
+        working: working === null || failure.discard ? null : await asLeft(tx, working, requests),
         lastRun: {
           version: 1,
           startedAt: run.began.toISOString(),
@@ -1472,6 +1587,7 @@ export async function startCopyOver(
       .where(eq(syncedCopies.datasourceId, datasourceId))
       .for("update");
     if (!row) throw new NoviError("not-found", "There is no such data source.");
+    const retiredAt = (await databaseNow(tx)).toISOString();
     await tx
       .update(syncedCopies)
       .set({
@@ -1490,7 +1606,7 @@ export async function startCopyOver(
           version: 1,
           files: [
             ...row.superseded.files,
-            ...(row.file === null ? [] : [{ file: row.file, at: now.toISOString() }]),
+            ...(row.file === null ? [] : [{ file: row.file, at: retiredAt }]),
           ].slice(-1000),
         },
         stopJobId: pending?.status === "running" ? pending.id : row.stopJobId,
@@ -1661,9 +1777,10 @@ async function tidyFolders(
         .where(eq(syncedCopies.datasourceId, name))
         .for("update");
       if (!row) return;
-      // The clock superseded copies are stamped with, as files are timed.
+      // Superseded copies are stamped by the database's clock, and files timed by the server's.
+      const retired = (await databaseNow(tx)).getTime() - keepMs;
+      const kept = row.superseded.files.filter((entry) => Date.parse(entry.at) > retired);
       const now = services.clock.now().getTime();
-      const kept = row.superseded.files.filter((entry) => now - Date.parse(entry.at) < keepMs);
       const named = new Set(
         [row.file, row.working?.file, ...kept.map((entry) => entry.file)].filter(
           (file): file is string => typeof file === "string",

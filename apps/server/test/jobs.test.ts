@@ -3,12 +3,7 @@ import { eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Database, Readiness } from "../src/db/database.ts";
 import { jobs } from "../src/db/schema.ts";
-import {
-  createJobQueue,
-  ForAnotherServer,
-  type JobHandler,
-  WouldRepeat,
-} from "../src/jobs/queue.ts";
+import { createJobQueue, type JobHandler, WouldRepeat } from "../src/jobs/queue.ts";
 import type { Clock } from "../src/platform/clock.ts";
 import { memoryLogger } from "../src/platform/logger.ts";
 import { freshDatabase, hasPostgres, ON_REAL_SESSIONS } from "./support/postgres.ts";
@@ -391,29 +386,33 @@ describe("deadlines", () => {
     expect(await runner.runNext()).toBe(false);
   });
 
-  it("gives a job back for another server without counting an attempt or a failure", async () => {
+  it("leaves a job to the server that may take it, however often another looks first", async () => {
     const name = kind();
     const [without, having] = [queue(), queue()];
-    without.register(name, async () => {
-      throw new ForAnotherServer();
-    });
-    const ran: number[] = [];
-    having.register(name, async (_payload, run) => {
-      ran.push(run.attempt);
-    });
+    const ran: string[] = [];
+    let may = sql`false`;
+    without.register(name, async () => void ran.push("without"), { mayTake: () => may });
+    having.register(name, async () => void ran.push("having"), { mayTake: () => undefined });
+    // Judged on the job's own row, and for its kind alone.
+    const other = kind();
+    without.register(other, async () => void ran.push("other"));
     const id = await server.services.jobs.enqueue(server.services.db, { kind: name });
-    // More often than a job has attempts.
-    for (let turn = 0; turn < 5; turn++) {
-      expect(await without.runNext()).toBe(true);
-      expect(await row(id)).toMatchObject({ status: "queued", attempts: 0, lastError: null });
-      // Not at once: the others look at it first.
-      expect(await without.runNext()).toBe(false);
-      server.clock.advance(1_000);
-    }
+    await server.services.jobs.enqueue(server.services.db, { kind: other });
+    expect(await without.runNext()).toBe(true);
+    for (let turn = 0; turn < 5; turn++) expect(await without.runNext()).toBe(false);
+    expect(await row(id)).toMatchObject({ status: "queued", attempts: 0, lastError: null });
     expect(await having.runNext()).toBe(true);
     expect(await row(id)).toMatchObject({ status: "done", attempts: 1 });
-    expect(ran).toEqual([1]);
-    expect(without.logger.lines.filter(({ level }) => level === "warn")).toEqual([]);
+
+    const next = await server.services.jobs.enqueue(server.services.db, { kind: name });
+    may = sql`${jobs.createdAt} < now() - interval '1 minute'`;
+    expect(await without.runNext()).toBe(false);
+    await server.services.db
+      .update(jobs)
+      .set({ createdAt: sql`now() - interval '2 minutes'` })
+      .where(eq(jobs.id, next ?? ""));
+    expect(await without.runNext()).toBe(true);
+    expect(ran).toEqual(["other", "having", "without"]);
   });
 
   it("stops a handler at its deadline, and the job fails saying so", async () => {

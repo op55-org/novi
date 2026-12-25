@@ -1320,7 +1320,8 @@ own disk and puts the finished file in `NOVI_SYNC_DIR`.
 - Give that disk room for the largest copy a source may have, and more for
   the copies of syncs that are waiting to go on.
 - A long sync goes on only on the server that has the copy it is making.
-  When that server is gone, the sync begins again from the copy questions
+  When that server has been gone for 2 minutes, or is up but has not come
+  to it for 15, the sync begins again on another from the copy questions
   read; the log and the source's last sync say so.
 - Leave it unset for one server, or a shared folder that is a local disk.
   The folder needs no backup.
