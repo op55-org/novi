@@ -13,11 +13,9 @@ import { locale, t } from "../i18n/index.ts";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 
-export interface NumberFieldProps
-  extends Omit<
-    InputHTMLAttributes<HTMLInputElement>,
-    "value" | "defaultValue" | "onChange" | "type" | "min" | "max" | "step" | "size"
-  > {
+/** A field that can be left empty: nothing means something there ("automatic"), or the page says what is missing. */
+export interface NumberFieldProps extends SharedProps {
+  needed?: false;
   value: number | null;
   /**
    * Called with each number typed, or null when the field is emptied; with
@@ -25,6 +23,29 @@ export interface NumberFieldProps
    * dropped.
    */
   onValueChange: (value: number | null) => void;
+}
+
+/**
+ * A field whose page has no use for nothing. Emptied, it is an entry to
+ * mend like any other that is no number: the page has the value from
+ * before the edit, the field says that a number is needed, and the form
+ * around it waits.
+ */
+export interface NeededNumberFieldProps extends SharedProps {
+  needed: true;
+  value: number;
+  /**
+   * Called with each number typed; with the value from before the edit
+   * once what is typed is no number, or is dropped.
+   */
+  onValueChange: (value: number) => void;
+}
+
+interface SharedProps
+  extends Omit<
+    InputHTMLAttributes<HTMLInputElement>,
+    "value" | "defaultValue" | "onChange" | "type" | "min" | "max" | "step" | "size"
+  > {
   /**
    * Called before the page is given the first number of an edit, and again
    * where an entry that was no number is mended: the page may have changed
@@ -56,17 +77,19 @@ const write = (value: number | null) => (value === null ? "" : String(value));
 type Entry = { value: number | null } | { problem: Problem };
 
 /**
- * `unfinished` is a number's beginning ("-", "1e"); `digits`, more of them
+ * `missing` is nothing at all where a number is needed; `unfinished`, a
+ * number's beginning ("-", "1e"); `digits`, more of them
  * than a double holds; `size`, further from zero or closer to it than one
  * goes, or so close that it holds fewer digits.
  */
-type Problem = "unfinished" | "number" | "whole" | "digits" | "size";
+type Problem = "missing" | "unfinished" | "number" | "whole" | "digits" | "size";
 
 const NUMBER = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i;
 const BEGINNING = /^[-+]?(\.?|(\d+\.?\d*|\.\d+)e[-+]?)$/i;
 
-function read(text: string, integer: boolean): Entry {
+function read(text: string, integer: boolean, needed: boolean): Entry {
   const typed = text.trim();
+  if (needed && typed === "") return { problem: "missing" };
   if (typed === "") return { value: null };
   if (!NUMBER.test(typed)) return { problem: BEGINNING.test(typed) ? "unfinished" : "number" };
   const value = Number(typed);
@@ -94,6 +117,7 @@ function decimal(written: string): string {
 
 /** What to type in place of an entry that was not taken, which is still in the field to mend. */
 function problemText(problem: Problem, integer: boolean): string {
+  if (problem === "missing") return t("A number is needed.");
   if (problem === "digits") return t("This has too many digits to keep. Type up to 15.");
   if (problem === "size") return t("This is too large, or too close to zero, to keep.");
   if (problem === "whole") return t("Type a whole number, like 1000.");
@@ -109,7 +133,7 @@ interface Edit {
   from: number | null;
   /** Whether the page was given another value since. */
   given: boolean;
-  /** Whether the person was done with it (left the field, sent the form): a number's beginning is then no number. */
+  /** Whether the person was done with it (left the field, sent the form): nothing, or a number's beginning, is then no number. */
   done: boolean;
 }
 
@@ -123,6 +147,7 @@ interface Edit {
  * Arrow keys step the value within its bounds.
  */
 export function NumberField({
+  needed,
   value,
   onValueChange,
   hold,
@@ -137,12 +162,12 @@ export function NumberField({
   onBlur,
   onKeyDown,
   ...rest
-}: NumberFieldProps) {
+}: NumberFieldProps | NeededNumberFieldProps) {
   const [edit, setEdit] = useState<Edit | null>(null);
-  const entry = edit === null ? null : read(edit.text, integer);
+  const entry = edit === null ? null : read(edit.text, integer, needed === true);
   const problem = entry !== null && "problem" in entry ? entry.problem : null;
   const says =
-    problem === null || (problem === "unfinished" && !edit?.done)
+    problem === null || ((problem === "missing" || problem === "unfinished") && !edit?.done)
       ? null
       : problemText(problem, integer);
   const problemId = useId();
@@ -205,7 +230,8 @@ export function NumberField({
 
   const give = (next: number | null) => {
     answering.current = true;
-    onValueChange(next);
+    if (!needed) onValueChange(next);
+    else if (next !== null) onValueChange(next);
   };
 
   /** Puts back what was there before the edit, where the page was given anything since. */
@@ -218,7 +244,7 @@ export function NumberField({
 
   const changeTo = (text: string) => {
     const before = edit ?? { text, from: value, given: false, done: false };
-    const next = read(text, integer);
+    const next = read(text, integer, needed === true);
     const taken = "value" in next && !finished;
     if (taken) {
       if (!before.given) putBack.current = hold?.() ?? null;
@@ -271,6 +297,7 @@ export function NumberField({
   return (
     <div className="ui-number" ref={box}>
       <input
+        aria-required={needed}
         {...rest}
         {...field}
         type="text"

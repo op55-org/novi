@@ -481,6 +481,10 @@ like 1000." A form around it is not sent until it is mended or dropped.
 Escape drops the edit and leaves open what the field is in; the next
 closes it.
 
+Where a number is needed, as in the previous 30 days, a field left empty
+is such an entry too, and says "A number is needed." Where nothing means
+something, as an automatic number of decimals, it is a value.
+
 A refusal withdraws the table’s fields and any list offering it, including
 recent choices, until the server answers again. A result kept on screen
 from before the refusal is out of date and cannot be used.

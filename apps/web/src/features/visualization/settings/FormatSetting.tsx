@@ -328,7 +328,7 @@ function TimeFormat({ display, update }: { display: Display; update: Update }) {
 }
 
 interface Step {
-  value: number | null;
+  value: number;
   color: string;
 }
 
@@ -339,7 +339,7 @@ function Thresholds({ display, update, hold }: NumbersProps) {
   const steps: Step[] = Array.isArray(thresholds?.steps)
     ? thresholds.steps.flatMap((step): Step[] =>
         isObject(step) && typeof step.color === "string"
-          ? [{ value: typeof step.value === "number" ? step.value : null, color: step.color }]
+          ? [{ value: typeof step.value === "number" ? step.value : 0, color: step.color }]
           : [],
       )
     : [];
@@ -351,7 +351,7 @@ function Thresholds({ display, update, hold }: NumbersProps) {
     update({
       thresholds: {
         ...(nextBase !== null ? { base: nextBase } : {}),
-        steps: nextSteps.map((step) => ({ value: step.value ?? 0, color: step.color })),
+        steps: nextSteps.map((step) => ({ value: step.value, color: step.color })),
       },
     });
   };
@@ -374,6 +374,7 @@ function Thresholds({ display, update, hold }: NumbersProps) {
           <NumberField
             size="compact"
             aria-label={t("Step {number} starts at", { number: index + 1 })}
+            needed
             value={step.value}
             hold={hold}
             onValueChange={(value) =>

@@ -398,14 +398,14 @@ const LIMITS = [10, 100, 1000];
 export function LimitEditor({ stage, close }: EditorProps) {
   const env = useSentenceEnvironment();
   const current = env.query.stages[stage]?.limit;
-  const [value, setValue] = useState<number | null>(current ?? 10);
+  const [value, setValue] = useState(current ?? 10);
   const commit = (limit: number) => {
     env.apply((query) => setLimit(query, stage, limit));
     close();
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (value !== null && value >= 1) commit(value);
+    if (value >= 1) commit(value);
   };
   return (
     <form className="question-limit" onSubmit={submit}>
@@ -431,14 +431,10 @@ export function LimitEditor({ stage, close }: EditorProps) {
           min={1}
           max={1_000_000}
           integer
+          needed
           autoFocus
         />
-        <Button
-          type="submit"
-          variant="primary"
-          size="compact"
-          disabled={value === null || value < 1}
-        >
+        <Button type="submit" variant="primary" size="compact" disabled={value < 1}>
           {current === undefined ? t("Add limit") : t("Update limit")}
         </Button>
       </div>
