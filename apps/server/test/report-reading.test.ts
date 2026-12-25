@@ -192,7 +192,8 @@ it("says which filter a scheduled card could not take, and reads the card withou
       body: { revision: wired.revision, query: status("not-equals") },
     });
     const item = { kind: "dashboard" as const, id: d.id };
-    const all = w.sample.prepare("select count(*) as n from orders").get();
+    // A report writes its numbers as the page does, in groups of three digits.
+    const all = w.sample.prepare("select printf('%,d', count(*)) as n from orders").get();
     const tables = (parts: Awaited<ReturnType<typeof read>>) =>
       parts.flatMap((part) => (part.kind === "table" ? [part.lines[1]] : []));
     expect(tables(await read(w.server, viewer, item))).toEqual([[String(all?.n)], ["7"]]);
