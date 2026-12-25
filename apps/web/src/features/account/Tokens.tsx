@@ -359,6 +359,7 @@ function NewTokenDialog({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (make.busy) return;
     setTried(true);
     if (name.trim() === "" || (oneCollection && collectionId === null)) return;
     if (needsPassword && password === "") return;
@@ -384,6 +385,9 @@ function NewTokenDialog({
         });
       },
     });
+    // The field's until it is sent: refused, it is typed again.
+    setPassword("");
+    setTried(false);
   };
 
   /** Signed in again: the form is as they left it, to be sent once more. */

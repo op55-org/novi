@@ -150,12 +150,16 @@ function ChoosePassword({
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (complete.busy) return;
     setTried(true);
     if (password.length < 8) return;
     const sent = { password, revokeTokens };
     void complete.run(() => call(authRoutes.completeLink, { body: { token, ...sent } }), {
       done: (me) => signedIn(me, sent.revokeTokens),
     });
+    // The field's until it is sent: refused, it is typed again.
+    setPassword("");
+    setTried(false);
   };
 
   return (

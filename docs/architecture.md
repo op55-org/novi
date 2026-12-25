@@ -5477,6 +5477,10 @@ too, for scheduled reports, and titles a chart's items the same way.
     with a link to the permissions on collections. It asks again when the
     chosen groups change, and says nothing until the answer for the groups
     chosen now has come.
+  - A password a person types leaves its field as it is sent, on every page
+    that takes one (signing in, setup, an invitation, a reset, a change,
+    making a token, a provider's trial), and no cache of the app holds it.
+    Refused, it is typed again; the rest of the form stays.
   - A sign-in starts its session, and writes a rehash, only if the password
     it checked is still the person's and they are still active, read under
     a lock on their row; a password change is written only over the one it

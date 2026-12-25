@@ -3,7 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
-import { openTab } from "./harness.tsx";
+import { openTab, remembered } from "./harness.tsx";
 
 /**
  * The account page says how the person signs in, and offers a password
@@ -81,8 +81,11 @@ describe("making a token", () => {
     expect(await within(dialog).findByText("That password is not right.")).toBeTruthy();
     expect(api.liveTokens(ana)).toHaveLength(0);
 
-    await user.clear(within(dialog).getByLabelText("Your password"));
-    await user.type(within(dialog).getByLabelText("Your password"), ana.password);
+    // Sent, it is not kept: it is typed again, and the rest of the form is as it was.
+    const password = within(dialog).getByLabelText("Your password") as HTMLInputElement;
+    expect(password.value).toBe("");
+    expect(within(dialog).queryByText("Enter your password.")).toBeNull();
+    await user.type(password, ana.password);
     await user.click(within(dialog).getByRole("button", { name: "Make token" }));
     expect(await screen.findByRole("dialog", { name: "Claude" })).toBeTruthy();
     expect(api.liveTokens(ana).map((token) => token.name)).toEqual(["Claude"]);
@@ -287,6 +290,37 @@ describe("what a person does about a session someone took", () => {
 });
 
 describe("a new password", () => {
+  it("and the current one leave their fields as they are sent, and are typed again when refused", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    const ana = api.addPerson("Ana");
+    api.signedIn = ana.id;
+    const tab = openTab(api, "/account");
+    const current = (await screen.findByLabelText("Current password")) as HTMLInputElement;
+    const next = screen.getByLabelText("New password") as HTMLInputElement;
+    const send = () => user.click(screen.getByRole("button", { name: "Change password" }));
+    const typed = () => [current.value, next.value];
+
+    const held = api.wire.hold("PUT", /\/me\/password$/);
+    await user.type(current, "not the current one");
+    await user.type(next, "a longer password");
+    await send();
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(typed()).toEqual(["", ""]);
+    held.end();
+    expect(await screen.findByText("That is not your current password.")).toBeTruthy();
+    expect(screen.queryByText("A password needs at least 8 characters.")).toBeNull();
+    expect(typed()).toEqual(["", ""]);
+    expect(remembered(tab)).not.toMatch(/not the current one|a longer password/);
+
+    await user.type(current, ana.password);
+    await user.type(next, "a longer password");
+    await send();
+    expect(await screen.findByText("Password changed")).toBeTruthy();
+    expect(ana.password).toBe("a longer password");
+    expect(typed()).toEqual(["", ""]);
+  });
+
   it("among the most used is refused under its field, and nothing changes", async () => {
     const user = userEvent.setup();
     const api = new FakeBrowserNovi();

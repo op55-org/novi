@@ -4,7 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { goAway } from "../../src/features/auth/away.ts";
 import { FakeBrowserNovi, newId } from "./fake.ts";
-import { cached, openTab, signIn, signOut, type Tab } from "./harness.tsx";
+import { openTab, remembered, signIn, signOut, type Tab } from "./harness.tsx";
 
 /**
  * The sign-in page: signing in through a provider, which leaves for the
@@ -356,24 +356,15 @@ describe("signing in with a name and password a provider checks", () => {
     const user = await signInWithAcme(tab);
     await waitFor(() => expect(held.count()).toBe(1));
     const field = () => tab.page().getByLabelText("Password") as HTMLInputElement;
-    const requests = () =>
-      JSON.stringify(
-        tab.app
-          .queryClient()
-          .getMutationCache()
-          .getAll()
-          .map((mutation) => mutation.state),
-      );
     // On its way, answered, and left.
     expect(field().value).toBe("");
     held.end();
     await tab.page().findByRole("alert");
     expect(field().value).toBe("");
-    expect(requests()).not.toContain("from the directory");
+    expect(remembered(tab)).not.toContain("from the directory");
     await user.click(tab.page().getByRole("button", { name: "Sign in another way" }));
     expect(field().value).toBe("");
-    expect(requests()).not.toContain("from the directory");
-    expect(cached(tab)).not.toContain("from the directory");
+    expect(remembered(tab)).not.toContain("from the directory");
   });
 
   it("sends someone whose password must be changed to where it is changed", async () => {
@@ -537,8 +528,79 @@ describe("a proxy that has signed the person in already", () => {
   });
 });
 
+describe("setting Novi up", () => {
+  it("keeps the first password nowhere once it is sent, and takes another when it is refused", async () => {
+    const user = userEvent.setup();
+    const api = new FakeBrowserNovi();
+    api.setupToken = "setup-token-0001";
+    const tab = openTab(api, "/setup#token=setup-token-0001");
+    await user.type(await tab.page().findByLabelText("Your name"), "Ada");
+    await user.type(tab.page().getByLabelText("Email"), "ada@example.com");
+    const field = tab.page().getByLabelText("Password") as HTMLInputElement;
+    const send = () =>
+      user.click(tab.page().getByRole("button", { name: "Create administrator" }));
+
+    const held = api.wire.hold("POST", /\/setup$/);
+    await user.type(field, "baseball");
+    await send();
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(field.value).toBe("");
+    held.end();
+    expect(await tab.page().findByText(/one of the most used/)).toBeTruthy();
+    expect(tab.page().queryByText("A password needs at least 8 characters.")).toBeNull();
+    expect(field.value).toBe("");
+    expect(remembered(tab)).not.toContain("baseball");
+    // What is no password stays as it was typed.
+    expect((tab.page().getByLabelText("Email") as HTMLInputElement).value).toBe("ada@example.com");
+
+    await user.type(field, "a long password");
+    await send();
+    await waitFor(() => expect(tab.path()).toBe("/"));
+    expect([...api.people.values()]).toMatchObject([
+      { name: "Ada", email: "ada@example.com", password: "a long password", isAdmin: true },
+    ]);
+    expect(remembered(tab)).not.toContain("a long password");
+  });
+});
+
 describe("a link sent to someone", () => {
   const TOKEN = "invitation-token-0001";
+
+  it.each([
+    ["an invitation", "invitation", "/auth/invitation", "Set password and sign in"],
+    ["a reset", "password-reset", "/auth/reset-password", "Save password and sign in"],
+  ] as const)(
+    "keeps the password nowhere once it is sent, and takes another when it is refused: %s",
+    async (_name, kind, path, button) => {
+      const user = userEvent.setup();
+      const { api, bo } = browser();
+      api.links.set(TOKEN, { kind, personId: bo.id });
+      const tab = openTab(api, `${path}#token=${TOKEN}`);
+      const field = (await tab.page().findByLabelText(/New password/)) as HTMLInputElement;
+      const held = api.wire.hold("POST", /\/link\/complete$/);
+      await user.type(field, "baseball");
+      await user.click(tab.page().getByRole("button", { name: button }));
+      await waitFor(() => expect(held.count()).toBe(1));
+      const tooShort = () => tab.page().queryByText("A password needs at least 8 characters.");
+      // On its way: Enter again asks for nothing more, and calls the empty field no mistake.
+      expect(field.value).toBe("");
+      await user.type(field, "{Enter}");
+      expect(tooShort()).toBeNull();
+      held.end();
+      // Refused, in the server's words.
+      expect(await tab.page().findByText(/one of the most used/)).toBeTruthy();
+      expect(tooShort()).toBeNull();
+      expect(field.value).toBe("");
+      expect(remembered(tab)).not.toContain("baseball");
+      expect(api.wire.calls.filter((call) => call.path.endsWith("/complete"))).toHaveLength(1);
+
+      await user.type(field, "a long password");
+      await user.click(tab.page().getByRole("button", { name: button }));
+      await waitFor(() => expect(tab.path()).toBe("/"));
+      expect(bo.password).toBe("a long password");
+      expect(remembered(tab)).not.toContain("a long password");
+    },
+  );
 
   it("signs an invited person in at home, with no toast to say what the page does", async () => {
     const { api, bo } = browser();

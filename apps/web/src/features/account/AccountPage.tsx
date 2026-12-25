@@ -214,6 +214,7 @@ function PasswordForm() {
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (change.busy) return;
     setTried(true);
     if (current === "" || next.length < 8) return;
     const body = { currentPassword: current, newPassword: next, revokeTokens };
@@ -222,10 +223,7 @@ function PasswordForm() {
     void change.run(() => call(meRoutes.changePassword, { body }), {
       done: (updated) => {
         rememberMe(queryClient, updated);
-        setCurrent("");
-        setNext("");
         setRevokeTokens(true);
-        setTried(false);
         changed(revoking);
       },
       doneAfterLeaving: (updated) => {
@@ -233,6 +231,10 @@ function PasswordForm() {
         changed(revoking);
       },
     });
+    // The fields' until they are sent: refused, both are typed again.
+    setCurrent("");
+    setNext("");
+    setTried(false);
   };
 
   return (

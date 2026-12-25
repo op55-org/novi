@@ -156,6 +156,8 @@ export class FakeBrowserNovi {
   signedOutHere = false;
   /** Invitation and password reset links not used yet, by token: whom each is for. */
   links = new Map<string, { kind: "invitation" | "password-reset"; personId: string }>();
+  /** The setup link's token, until the first administrator is made with it; null once Novi is set up. */
+  setupToken: string | null = null;
   /** Whether single sign-on is required: the sign-in page offers providers only. */
   ssoRequired = false;
   /** Sign-ins begun through a provider, oldest first: whose, and where they return to. */
@@ -717,7 +719,7 @@ export class FakeBrowserNovi {
       // It reads, and signs no one in: the page goes on with the provider it names.
       const offered = this.signedIn === null ? this.reader() : undefined;
       return ok({
-        setupRequired: false,
+        setupRequired: this.setupToken !== null,
         signedIn: this.signedIn !== null,
         siteName: "Novi",
         methods: [
@@ -797,7 +799,37 @@ export class FakeBrowserNovi {
       this.signedOutHere = this.reader() !== undefined;
       return ok({ ok: true });
     }
+    if (route === "POST /api/v1/setup") {
+      const parsed = authRoutes.setup.body?.safeParse(body);
+      if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
+      const { token, name, email, password } = parsed.data;
+      const common = this.refuseCommon(password, "password");
+      if (common) return common;
+      if (this.setupToken === null) {
+        return refuse(409, "conflict", "Novi is already set up. Sign in instead.");
+      }
+      if (token !== this.setupToken) {
+        return refuse(
+          404,
+          "not-found",
+          "This setup link is not valid. Use the newest link the server printed.",
+        );
+      }
+      this.setupToken = null;
+      const person = this.addPerson(name, { isAdmin: true, password });
+      person.email = email;
+      this.signedIn = person.id;
+      this.signedInRecently = true;
+      return ok(this.me(person));
+    }
     if (route === "POST /api/v1/auth/link" || route === "POST /api/v1/auth/link/complete") {
+      const parsed = authRoutes.completeLink.body?.safeParse(body);
+      // A password it refuses uses up no link: it is refused before the link is looked at.
+      const common =
+        route.endsWith("/complete") && parsed?.success
+          ? this.refuseCommon(parsed.data.password, "password")
+          : null;
+      if (common) return common;
       const link = this.links.get(String(body.token));
       const person = link ? this.people.get(link.personId) : undefined;
       if (!link || !person) {
@@ -816,12 +848,9 @@ export class FakeBrowserNovi {
           liveTokens: this.liveTokens(person).length,
         });
       }
-      const parsed = authRoutes.completeLink.body?.safeParse(body);
       if (!parsed?.success) return refuse(400, "invalid-request", "That request is not valid.");
       // Used once: the person has the password and a session, and the link is gone.
       this.links.delete(parsed.data.token);
-      const common = this.refuseCommon(parsed.data.password, "password");
-      if (common) return common;
       person.password = parsed.data.password;
       // As a change of password does: their tokens go unless they say not to.
       if (parsed.data.revokeTokens) this.revokeTokens(person);
