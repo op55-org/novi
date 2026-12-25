@@ -1,5 +1,5 @@
 import type { Expr, Join, Query, Stage, StructuredQuery } from "@novi/core";
-import { call, col, custom, lit, metadataFrom } from "@novi/core";
+import { call, col, custom, lit, metadataFrom, TIME_UNITS } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import {
   type Calendar,
@@ -169,15 +169,40 @@ describe("the period filters hold a time to", () => {
     expect(either(last(7), current("month"))).toEqual([null, null, "2 month"]);
     expect(either(last(40), current("month"))).toEqual([null, null, "3 month"]);
     expect(either(next(2, "week"), current("year"))).toEqual([null, null, "2 year"]);
-    // Each of several that hold together, with each of the others.
-    expect(either(call("and", [last(7), last(60)]), last(30))).toEqual([
-      null,
-      null,
-      "30 day",
-      "60 day",
-    ]);
+    // Two that hold together are the days both hold; none, where they hold none.
+    expect(either(call("and", [last(7), last(60)]), last(30))).toEqual([null, null, "30 day"]);
+    expect(either(call("and", [last(7), next(7)]), last(30))).toEqual([null, null, "30 day"]);
     // A fixed period lies anywhere from now.
     expect(either(last(7), call("=", [created, day("2026-01-01")]))).toEqual([null, null]);
+  });
+
+  it("keeps as little of a filter that joins many relative periods as of a small one", () => {
+    // Each of twelve alternatives is five periods at once: read pair by pair, five to the power of
+    // twelve. Each alternative is its shortest, and the longest of those is the last's.
+    const last = (amount: number, unit = "day") => relative({ direction: "last", amount, unit });
+    const alternatives = Array.from({ length: 12 }, (_, i) =>
+      call(
+        "and",
+        Array.from({ length: 5 }, (_, j) => last(10 * i + j + 1)),
+      ),
+    );
+    const million = call("or", alternatives);
+    expect(period(filtered(million))).toEqual([null, null, "111 day"]);
+    // One of each unit is all that is ever kept, however they are joined.
+    const mixed = Array.from({ length: 12 }, (_, i) =>
+      call(
+        "and",
+        TIME_UNITS.map((unit) => last(i + 1, unit)),
+      ),
+    );
+    const { lengths } = heldPeriod(
+      { query: filtered(call("or", mixed), million), stage: 0, expr: created },
+      "datetime",
+      undefined,
+      metadata,
+      UTC,
+    );
+    expect(lengths.map(({ unit }) => unit).sort()).toEqual([...TIME_UNITS].sort());
   });
 
   it("takes comparisons that mean the same to hold the same, however their constants are written", () => {
@@ -241,6 +266,13 @@ describe("the period filters hold a time to", () => {
     const backwards = call("between", [created, day("2026-05-10"), day("2026-05-01")]);
     expect(period(filtered(call("or", [backwards, january])))).toEqual(JANUARY);
     expect(period(filtered(call("or", [january, backwards])))).toEqual(JANUARY);
+    // From a day on and before that day: a period that ends where it starts holds no moment.
+    const empty = call("and", [
+      call(">=", [created, day("2020-01-01")]),
+      call("<", [created, day("2020-01-01")]),
+    ]);
+    expect(period(filtered(call("or", [january, empty])))).toEqual(JANUARY);
+    expect(period(filtered(call("or", [empty, january])))).toEqual(JANUARY);
   });
 
   it("reads days and weeks on the report's calendar", () => {

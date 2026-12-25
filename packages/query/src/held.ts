@@ -58,7 +58,9 @@ export interface Held {
   /**
    * The relative periods it lies in too, by their lengths and where they
    * are from now: when that is depends on when the question runs, and how
-   * long they are does not.
+   * long they are does not. One of each unit at most: two of a unit are the
+   * units they share (`together`), so however many conditions a filter
+   * joins, what is kept of them stays as small.
    */
   lengths: readonly PeriodLength[];
   /**
@@ -77,14 +79,6 @@ const largest = (a: number | null, b: number | null) =>
 const smallest = (a: number | null, b: number | null) =>
   a === null ? b : b === null ? a : Math.min(a, b);
 
-/** Held to both. */
-const both = (a: Held, b: Held): Held => ({
-  from: largest(a.from, b.from),
-  to: smallest(a.to, b.to),
-  lengths: [...a.lengths, ...b.lengths],
-  ...(a.unread || b.unread ? { unread: true } : {}),
-});
-
 /** What a condition nothing meets holds a column to: no value, from after every one to before every one. */
 const NOTHING: Held = {
   from: Number.MAX_SAFE_INTEGER,
@@ -92,8 +86,32 @@ const NOTHING: Held = {
   lengths: [],
 };
 
-/** Whether what a column is held to leaves no value it may have. */
-const isNothing = ({ from, to }: Held): boolean => from !== null && to !== null && from > to;
+/**
+ * Periods all of which hold, one of each unit: the units two of one share.
+ * Null where they share none.
+ */
+function together(periods: readonly PeriodLength[]): PeriodLength[] | null {
+  const held = new Map<TimeUnit, PeriodLength>();
+  for (const period of periods) {
+    const other = held.get(period.unit) ?? period;
+    const start = Math.max(other.start, period.start);
+    const amount = Math.min(other.start + other.amount, period.start + period.amount) - start;
+    if (amount <= 0) return null;
+    held.set(period.unit, { start, amount, unit: period.unit });
+  }
+  return [...held.values()];
+}
+
+/** Held to both. */
+function both(a: Held, b: Held): Held {
+  const lengths = together([...a.lengths, ...b.lengths]);
+  return {
+    ...(lengths === null
+      ? NOTHING
+      : { from: largest(a.from, b.from), to: smallest(a.to, b.to), lengths }),
+    ...(a.unread || b.unread ? { unread: true } : {}),
+  };
+}
 
 const size = (unit: TimeUnit): number => TIME_UNITS.indexOf(unit);
 
@@ -115,14 +133,18 @@ function across(a: PeriodLength, b: PeriodLength, timeZone: string): PeriodLengt
 }
 
 /** Held to one or the other: from where the first begins to where the last ends. */
-function either(a: Held, b: Held, timeZone: string): Held {
-  if (isNothing(a)) return b;
-  if (isNothing(b)) return a;
+function either(a: Held, b: Held, { timeZone, isNone }: Reading): Held {
+  if (isNone(a)) return b;
+  if (isNone(b)) return a;
   return {
     from: a.from === null || b.from === null ? null : Math.min(a.from, b.from),
     to: a.to === null || b.to === null ? null : Math.max(a.to, b.to),
     // Both are counted from now, so they lie as far apart whenever that is; a fixed period does not.
-    lengths: a.lengths.flatMap((one) => b.lengths.map((other) => across(one, other, timeZone))),
+    // Each of these holds, and each holds some value, so they share some units.
+    lengths:
+      together(
+        a.lengths.flatMap((one) => b.lengths.map((other) => across(one, other, timeZone))),
+      ) ?? [],
   };
 }
 
@@ -132,6 +154,8 @@ interface Reading {
   timeZone: string;
   /** What `column op constant` holds the column to; with `bucket`, the same said of its buckets. */
   compare(operator: Comparison, constant: LiteralExpr, bucket: TimeUnit | null): Held;
+  /** Whether what a column is held to leaves no value it may have. */
+  isNone(held: Held): boolean;
 }
 
 /** An end of a period, null where it is not on the calendar. */
@@ -146,6 +170,8 @@ const onCalendar = (at: number | undefined): number | null =>
  */
 const timeReading = (of: "date" | "datetime", calendar: Calendar, picks: boolean): Reading => ({
   timeZone: calendar.timeZone,
+  // A period stops before its end, so one that ends where it starts holds no instant.
+  isNone: ({ from, to }) => from !== null && to !== null && from >= to,
   compare(operator, constant, bucket) {
     let condition: Condition | undefined = timeCondition(operator, constant, of, calendar);
     if (condition === undefined) return NOT_HELD;
@@ -173,6 +199,8 @@ const timeReading = (of: "date" | "datetime", calendar: Calendar, picks: boolean
 /** Conditions on numbers: a number held above another is held from it on. */
 const NUMBERS: Reading = {
   timeZone: "UTC",
+  // Both ends are included: a range that ends where it starts holds that number.
+  isNone: ({ from, to }) => from !== null && to !== null && from > to,
   compare(operator, { value, as }) {
     const number =
       typeof value === "number"
@@ -204,10 +232,7 @@ function heldByFilter(
   if (fn === "and" || fn === "or") {
     const [first, ...rest] = args.map((arg) => heldByFilter(arg, on, reading));
     if (first === undefined) return NOT_HELD;
-    return rest.reduce(
-      (a, b) => (fn === "and" ? both(a, b) : either(a, b, reading.timeZone)),
-      first,
-    );
+    return rest.reduce((a, b) => (fn === "and" ? both(a, b) : either(a, b, reading)), first);
   }
   const [subject, ...values] = args;
   const [other] = values;
@@ -240,7 +265,7 @@ function heldBySubject(
     case "in":
       return values
         .map((value) => compare("=", value))
-        .reduce((a, b) => either(a, b, reading.timeZone), values.length > 0 ? NOTHING : NOT_HELD);
+        .reduce((a, b) => either(a, b, reading), values.length > 0 ? NOTHING : NOT_HELD);
     case "time-relative": {
       const parsed = relativeOptionsSchema.safeParse(options);
       if (!parsed.success) return NOT_HELD;

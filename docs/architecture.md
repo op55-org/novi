@@ -617,8 +617,13 @@ decided from the question and what is already known of the column
   (`conditions.ts`), so filters that keep the same rows take the same
   unit. Filters joined by "or" hold it from the first of them to the last,
   relative periods too: the previous 7 days or the previous 30 are the 30.
-  A condition that is not a comparison with constants or a relative period
-  holds nothing.
+  One of them that no value meets (a period that ends where it starts)
+  counts for nothing. A condition that is not a comparison with constants
+  or a relative period holds nothing.
+- **What is kept of the filters is small whatever they join**: two ends,
+  and one relative period of each unit, since two of one unit that both
+  hold are the units they share (`together`). So a filter that would
+  multiply out to millions of combinations is read in one pass.
 - **Bins follow the filters only where nothing reads them**: a grouping of
   the last step, in a question no other question reads (`asSource`). A
   number of bins anywhere else (in a condition, in a formula, in a step
