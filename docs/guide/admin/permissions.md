@@ -128,8 +128,8 @@ other. Novi asks before you leave with changes, and leaving drops them.
 
 **One person** shows, for a person and a data source, whether they can write
 SQL or see saved SQL, what they may do with each table, whether they see all
-rows, and which groups each of these comes from. It reads what is saved, not what you are changing. Use it after every
-change that matters.
+rows, and which groups each of these comes from. It reads what is saved, not
+what you are changing. Use it after every change that matters.
 
 - It is about data. For collections, open the collection: its page names
   who can open it.

@@ -36,7 +36,7 @@ it reads:
 | Orders by the customer's country, while Sales has no access to Orders | That they do not have access. |
 | The same, once Sales **can see saved questions** on Orders | Their country, and every other country's orders added up under "(empty)". |
 | The same, made with a join that keeps [only rows that match in both](../questions/more-data.md#join) | Their country alone. |
-| Any question written in SQL | That they do not have access: the limit on Customers [takes it away](permissions.md#sql). |
+| Any question written in SQL | The same refusal, for another reason: SQL needs [the whole data source](permissions.md#sql), and Sales has two tables of it at most. |
 
 The third is the one to watch. The limit is on Customers, and the sample's
 Orders have no country to limit: a manager may see every order, and only the
