@@ -1,4 +1,5 @@
 import {
+  type AuditAction,
   activityRoutes,
   collectionRoutes,
   dashboardRoutes,
@@ -804,7 +805,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     const inside = await question("Revenue then", collection.id);
     await trash(world.server, world.analyst, "collection", collection.id);
     await deleteForGood(world.analyst, "collection", collection.id);
-    const of = async (id: string, kind: "collection.delete" | "question.delete") => {
+    const of = async (id: string, kind: AuditAction) => {
       const { events } = await world.admin.ok(activityRoutes.list, { query: { kind, limit: 100 } });
       return events.find((event) => event.entity?.id === id);
     };
@@ -820,6 +821,8 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     });
     // Nothing of the question but its name.
     expect(Object.keys(within?.details ?? {}).sort()).toEqual(["name", "with"]);
+    // What was done to it before says which it was, too.
+    expect((await of(collection.id, "collection.trash"))?.entity?.name).toBe("Last quarter");
   });
 
   it.skipIf(skipped)(

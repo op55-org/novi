@@ -138,5 +138,7 @@
   expect=text=deleted the collection Old reports ${TRASH_RUN} for good
   expect=text=removed a person for good and moved their own items
   expect-none=text=Lea Leaving ${TRASH_RUN}
+  # What was done to it before it was deleted names it too.
+  expect-none=text=the question a deleted question
   wait=300
   shot=14-activity
