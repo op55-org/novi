@@ -1,5 +1,5 @@
 import type { BaseType, Expr, MetadataProvider, StructuredQuery, TimeUnit } from "@novi/core";
-import { AUTOMATIC_UNIT, call } from "@novi/core";
+import { AUTOMATIC_UNIT, call, TIME_UNITS } from "@novi/core";
 import { automaticUnit } from "./automatic.ts";
 import { builtinFunctions } from "./functions/index.ts";
 import { unitWord } from "./functions/time.ts";
@@ -97,14 +97,15 @@ export interface GroupingColumn {
   semanticType?: string | null | undefined;
 }
 
-const DATE_UNITS: readonly TimeUnit[] = ["day", "week", "month", "quarter", "year"];
+/** The units a date is cut in; a time is in any (`TIME_UNITS`), as an automatic grouping of one is. */
+const DATE_UNITS = TIME_UNITS.slice(TIME_UNITS.indexOf("day"));
 const BIN_COUNTS = [10, 50, 100] as const;
 
 /**
  * The ways the builder offers to group by a column. A date or a time is
  * grouped by the unit that fits the period shown (`automatic.ts`),
- * preferred, or by one a person names (day, week, month, quarter, year;
- * and hour for a time); a number by its values or in 10, 50, or 100 bins;
+ * preferred, or by one a person names (day to year; and minute and hour
+ * for a time); a number by its values or in 10, 50, or 100 bins;
  * a key and any other column by its values. Units and bins are offered
  * only where the data source can compute them (`supports`).
  */
@@ -115,8 +116,8 @@ export function groupingsFor(
   const family = familyOf(column.baseType);
   const supported = (name: string) => !options.supports || options.supports.has(name);
   if (family === "temporal" && supported("time-bucket")) {
-    const hours: TimeUnit[] = column.baseType === "date" ? [] : ["hour"];
-    return [AUTOMATIC_UNIT, ...hours, ...DATE_UNITS].map((unit) => ({
+    const units = column.baseType === "date" ? DATE_UNITS : TIME_UNITS;
+    return [AUTOMATIC_UNIT, ...units].map((unit) => ({
       kind: "time",
       label: unitWord(unit),
       expr: call("time-bucket", [column.ref], { unit }),

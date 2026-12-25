@@ -69,6 +69,7 @@ describe("groupingsFor", () => {
     const choices = groupingsFor({ ref: col("created_at"), baseType: "datetime" });
     expect(choices.map((choice) => choice.label)).toEqual([
       "Automatic",
+      "Minute",
       "Hour",
       "Day",
       "Week",
@@ -79,7 +80,7 @@ describe("groupingsFor", () => {
     expect(choices.filter((choice) => choice.preferred).map((choice) => choice.expr)).toEqual([
       call("time-bucket", [col("created_at")], { unit: "auto" }),
     ]);
-    // A date has no hours to group by.
+    // A date has no minutes or hours to group by.
     expect(
       groupingsFor({ ref: col("signed_up"), baseType: "date" }).map((choice) => choice.label),
     ).toEqual(["Automatic", "Day", "Week", "Month", "Quarter", "Year"]);

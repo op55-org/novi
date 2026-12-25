@@ -161,7 +161,7 @@ describe("a saved question that leaves its unit to Novi", () => {
             data: { question?: { columns: QueryColumn[] }; columns?: QueryColumn[] };
           };
           const [column] = data.question?.columns ?? data.columns ?? [];
-          expect([name, column?.displayName]).toEqual([name, expected.label]);
+          expect([name, chosen(column)]).toEqual([name, expected]);
         }
       } finally {
         await client.close();

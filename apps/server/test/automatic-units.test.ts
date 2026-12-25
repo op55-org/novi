@@ -458,12 +458,28 @@ describe("an agent", () => {
         data: {
           problems: [],
           sentence: expect.stringContaining("by Created at: Automatic"),
-          columns: [{ name: "at", displayName: "Created at: Week" }, { name: "count" }],
+          columns: [{ name: "at", displayName: "Created at: Week", unit: "week" }, { name: "count" }],
         },
       });
       const ran = await client.callTool({ name: "run_query", arguments: { query } });
       expect(ran.isError ?? false).toBe(false);
       expect(JSON.stringify(structured(ran))).toContain("Created at: Week");
+
+      // Under a name of its own too, which says nothing of a unit.
+      const [stage] = query.stages;
+      const named = {
+        ...query,
+        stages: [{ ...stage, breakouts: [{ name: "at", displayName: "When", expr: automatic() }] }],
+      };
+      for (const name of ["check_query", "run_query"]) {
+        const { data } = structured(await client.callTool({ name, arguments: { query: named } }));
+        expect(data).toMatchObject({
+          columns: [{ name: "at", displayName: "When", unit: "week" }, { name: "count" }],
+        });
+        if (name === "check_query") {
+          expect(data).toMatchObject({ sentence: expect.stringContaining("by When: Automatic") });
+        }
+      }
     } finally {
       await client.close();
     }

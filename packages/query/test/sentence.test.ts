@@ -248,7 +248,7 @@ describe("the sentence of the rest of the builder", () => {
       ...summary,
       breakouts: [{ ...(summary.breakouts?.[0] as NamedExpr), displayName: "When" }],
     });
-    expect(said(named, { answer })).toBe("Count from Orders by When (Week)");
+    expect(said(named, { answer })).toBe("Count from Orders by When: Automatic (Week)");
     expect(
       sentence(named, metadata, { answer }).find((part) => part.kind === "grouping")?.name,
     ).toBe("When");

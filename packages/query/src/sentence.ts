@@ -6,7 +6,7 @@ import type {
   StructuredQuery,
   TimeUnit,
 } from "@novi/core";
-import { typeFamily } from "@novi/core";
+import { AUTOMATIC_UNIT, typeFamily } from "@novi/core";
 import { automaticUnit, unitsTaken } from "./automatic.ts";
 import { type Diagnostic, formatPath, pathWithin } from "./diagnostics.ts";
 import {
@@ -19,7 +19,7 @@ import {
   timeRangeText,
 } from "./display.ts";
 import type { Clause, PartRef } from "./edits.ts";
-import { relativeText, UNIT_WORDS } from "./functions/time.ts";
+import { relativeText, UNIT_WORDS, unitWord } from "./functions/time.ts";
 import { type ResolveOptions, resolve } from "./resolve.ts";
 import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
 
@@ -32,7 +32,7 @@ import type { ResolvedExpr, ResolvedQuery, ResolvedStage } from "./resolved.ts";
  *
  * A grouping by time that leaves its unit to Novi reads "Created at:
  * Automatic", and once there is an answer says what it came to: "Created
- * at: Automatic (Month)".
+ * at: Automatic (Month)". So does one with a name of its own, by that name.
  *
  * A broken question still reads: a missing piece is written `…` (as people
  * write a blank) and its phrase is kept, so it can be clicked and fixed.
@@ -216,9 +216,12 @@ export function sentenceOf(resolved: ResolvedQuery, options: SentenceOptions = {
           if (automaticUnit(named.expr) === undefined) return part(text);
           const unit = unitOf(index, b);
           const [time] = named.expr.kind === "call" ? named.expr.args : [];
+          const name = named.displayName ?? (time ? exprText(time) : text);
+          // Of a grouping with a name of its own too, it says that the unit is Novi's to choose.
+          const automatic = `${name}: ${unitWord(AUTOMATIC_UNIT)}`;
           return {
-            ...part(unit ? `${text} (${UNIT_WORDS[unit].adjective})` : text),
-            name: named.displayName ?? (time ? exprText(time) : text),
+            ...part(unit ? `${automatic} (${unitWord(unit)})` : automatic),
+            name,
           };
         }),
       );

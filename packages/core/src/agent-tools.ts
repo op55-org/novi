@@ -12,7 +12,7 @@ import {
 } from "./api/index.ts";
 import { idSchema } from "./ids.ts";
 import { parameterValuesSchema, querySchema } from "./query.ts";
-import { baseTypeSchema, jsonSchema, semanticTypeSchema } from "./types.ts";
+import { baseTypeSchema, jsonSchema, semanticTypeSchema, timeUnitSchema } from "./types.ts";
 
 /**
  * The input and output of the first tools for agents. Every output keeps
@@ -97,6 +97,9 @@ export const toolColumnSchema = z.strictObject({
   displayName: holds("name", z.string()),
   baseType: baseTypeSchema,
   semanticType: holds("structure", semanticTypeSchema.nullable()),
+  unit: timeUnitSchema
+    .optional()
+    .describe("For times put in buckets: the unit of time, chosen by a person or by Novi."),
 });
 export type ToolColumn = z.infer<typeof toolColumnSchema>;
 

@@ -105,6 +105,7 @@ describe("choosing how a time is grouped", () => {
     const popover = await units(user);
     expect(rows(popover)).toEqual([
       "AutomaticSuggestedDay",
+      "Minute",
       "Hour",
       "Day",
       "Week",
