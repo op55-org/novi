@@ -429,6 +429,15 @@ async function tap(page, figure) {
   return "";
 }
 
+/** That the menu a tap opened is whole in the window: what is above or below it is out of reach. */
+async function inWindow(page, where) {
+  const box = await page.getByRole("menu", { name: "Explore this value" }).boundingBox();
+  const high = page.viewportSize()?.height ?? 0;
+  if (!box || box.y < 0 || box.y + box.height > high) {
+    fault(where, `its menu, ${JSON.stringify(box)}, goes out of a window ${high} pixels high`);
+  }
+}
+
 async function download(page, name, format) {
   await page.getByRole("button", { name: "Download", exact: true }).click();
   const [file] = await Promise.all([
@@ -677,6 +686,7 @@ try {
       const menu = await tap(phone.page, await figureIn(area));
       console.log(`  tapped: ${JSON.stringify(menu)}`);
       if (menu === "") fault(`${chart.title}, tapped`, "no menu stays open");
+      else await inWindow(phone.page, `${chart.title}, tapped`);
       await shot(phone.page, `phone-tapped-${chart.key.toLowerCase()}`);
     });
   }
