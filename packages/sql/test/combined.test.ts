@@ -243,7 +243,13 @@ async function runCombined(
           role: "dimension",
         });
       }
-      infos[input.id] = { name: input.name, columns: loadedColumns(columns, loaded.columns) };
+      infos[input.id] = {
+        name: input.name,
+        columns: loadedColumns(columns, loaded.columns, {
+          ...provider(input.datasourceId),
+          keyTypes: engine.dialect.keyTypes,
+        }),
+      };
       nested[input.id] = { type: "input", ...loaded };
     }
     const metadata = { ...metadataFrom([], infos), keyTypes: duckdb.keyTypes };

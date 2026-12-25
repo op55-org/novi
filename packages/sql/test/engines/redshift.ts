@@ -129,6 +129,8 @@ export const REDSHIFT: EngineDescriptor = {
   schema: OWN_SCHEMA,
   instances: [{ name: "redshift", open }],
   keys: {
+    blankCalendar: ["290000-01-01", "290000-01-01 00:00:00", "290000-01-01 00:00:00+00"],
+    blankEpoch: [8_700_000_000_000, 8_700_000_000_000_000],
     catalog: catalogTypes,
     spellings: [
       ["integer", "integer", "int2", "int4", "int8"],
@@ -212,6 +214,10 @@ export const REDSHIFT: EngineDescriptor = {
   plan: postgresPlan,
   differences: {
     costs: {
+      "count by day": {
+        states: 2,
+        why: "a date may lie past the last day a result shows, which reads as blank: the days are grouped as stored, then each group read once and those past it counted with the missing ones",
+      },
       "first rows by a double kept in order": {
         aim: 2,
         why: "no order is kept: every row is sorted, by the double read as finite",

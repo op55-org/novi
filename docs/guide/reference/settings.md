@@ -15,6 +15,7 @@ administrator changes while Novi runs is under
 | `NOVI_HOST` | `localhost` | The name or address it listens on: `0.0.0.0` in a container. |
 | `NOVI_SITE_URL` | `http://localhost:<port>` | The address people open. Sign-in and every change are refused from any other. `https` makes cookies `Secure`. Takes an `http` or `https` address without a path. |
 | `NOVI_TRUSTED_PROXIES` | None | The proxies whose `X-Forwarded-For` is believed. See [Behind a proxy](../../running.md#behind-a-proxy). Takes addresses and networks, separated by commas. |
+| `NOVI_SIGN_IN_PROXIES` | None | The proxies whose word is taken for who a person is, and nothing else. See [Behind a proxy that signs people in](../../running.md#behind-a-proxy-that-signs-people-in). Takes addresses, and networks no wider than a `/24` (a `/64` for IPv6), separated by commas. |
 | `NOVI_LOG_LEVEL` | `info` | The least important line logged. Logs are JSON, a line each. Takes one of debug, info, warn, error. |
 | `NOVI_STOP_NOT_READY_SECONDS` | 2 with PostgreSQL, 0 without | How long a stopping server answers not ready, still serving, before it stops. See [Behind a proxy](../../running.md#behind-a-proxy). Takes a number of seconds, 0 to 300. |
 

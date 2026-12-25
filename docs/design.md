@@ -70,7 +70,7 @@ winter: limestone, deep bay water, and the yellow of mimosa in bloom.
 | `--bay-wash` | `#E2F0F1` | `#143A41` | Selected rows, the active nav item's ground |
 | `--mimosa` | `#F2C230` | `#F5CB45` | The marker: what is selected or being edited, focus rings, the ball of the logo |
 | `--mimosa-wash` | `#FDF3CF` | `#3A3212` | The marker's ground behind text |
-| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action) |
+| `--on-ink-accent` | `#F2C230` | `#0B5C66` | What can be pressed on a ground of `--ink` (a toast's action), and its focus ring |
 | `--danger` | `#B3261E` | `#FF8A80` | Destructive actions, errors |
 | `--success` | `#1F7A4D` | `#6FD3A0` | Confirmations |
 
@@ -188,8 +188,11 @@ stairs, and Novi turns a cell of a table into a point.
   toasts sit under a dialog's overlay, and never cover a control: at the
   bottom of the window where that is clear, otherwise in the lowest band
   that holds no control (nor a bar marked `data-toast-clear`), at any size
-  and zoom. A toast never says what the page itself shows (no welcome on
+  and zoom. An action that needs the screen it was offered on goes when
+  the person leaves it; what the toast says stays. A toast never says what the page itself shows (no welcome on
   arriving).
+- **A name edited in place** reads as a title: one too long for its line
+  ends in an ellipsis, and shows from its start while nobody types in it.
 - **The line under an answer** says how many rows and when it ran; how
   long it took only when that was a second or more.
 - **Density**: controls are 32 px tall (28 px in toolbars and tables);
@@ -271,8 +274,10 @@ A question is shown, and edited, as a sentence of parts:
 - Under 720 CSS pixels wide or 480 high (a phone, a laptop at 200% zoom)
   the prompts fold into Add, the sentence is set at title size, and a
   sentence longer than three lines shows them, fading, with **Show all**.
-- **Data from another table** is a table or a saved question of the same
-  data source. Through a foreign key the pair is the key's and the join
+- **Data from another table** is a table or a saved question, of the same
+  data source or of another
+  ([Questions over several data sources](architecture.md#questions-over-several-data-sources)).
+  Through a foreign key the pair is the key's and the join
   is added at once; otherwise a column of each is paired, the second
   offered by the first's type. Which rows stay is asked in words: "Every
   row of Orders" (the default), "Only rows that match in both", and
@@ -295,9 +300,10 @@ A question is shown, and edited, as a sentence of parts:
 - **Saved questions** are offered beside tables wherever data is chosen.
   One in SQL whose columns are not known until it runs says so, and opens
   to be run first.
-- **View the SQL** shows what the sentence compiles to. Planned: **Convert
-  to SQL** turns the question into a SQL question; that cannot be turned
-  back.
+- **View the SQL** shows what the sentence compiles to. **Edit as SQL**,
+  beside it for whoever may write SQL on that data source, opens a new SQL
+  question of the statement; it no longer follows the sentence, and the
+  dialog says so.
 
 ## Dashboards
 
@@ -305,6 +311,12 @@ A question is shown, and edited, as a sentence of parts:
   final size before any answer; a card's menu appears on hover or focus,
   and how old a cached answer is shows there too. An empty dashboard says
   "Nothing here yet." and offers "Add a question".
+- **A card's title and a section's heading can always be read whole**, to
+  tell two cards apart. On a phone, where cards stand in one column, they
+  take as many lines as they need, and the card grows by those lines: its
+  answer is as tall as under a title of one. At wider sizes they stand on
+  one line; one cut short there shows its whole text to a pointer over it,
+  and a screen reader always reads it whole.
 - **Expand**, first in a card's menu, shows the answer on screen at the
   window's size inside the dashboard: with the dashboard's filters (said
   under its title), as a chart or a table, with its download (its rows,
@@ -331,7 +343,12 @@ A question is shown, and edited, as a sentence of parts:
   the list (a click, or Enter on the one the keyboard is on), what is
   checked stays checked across searches, and one "Add 3" places them in
   the order they were checked, as one step of Undo. Replacing a card's
-  question takes the one clicked.
+  question takes the one clicked. Until they are on the dashboard, Save
+  waits and a line above the cards says so; one that could not be added
+  is named there, with Retry and "Leave it out".
+- **A refused save** is said where it is mended: at the filter's setting
+  or the name, and otherwise in a line above the cards that names the card
+  or question, says why, and leads there.
 - **On a phone** a dashboard is edited in the layout a phone shows: cards
   in one column, each moved a step up or down from its menu, what is added
   going last. There is no dragging or resizing there; each card keeps its
@@ -343,8 +360,11 @@ A question is shown, and edited, as a sentence of parts:
   asks only its kind; it is named and wired at once, and its settings show
   card by card the column it filters, "Not filtered", or "No matching
   column".
-- **Full screen** shows the dashboard without the app around it; its
-  filters, menus, dialogs, and messages open there.
+- **Full screen** shows the dashboard without the app around it, laid out
+  as on its page; its filters, menus, dialogs, and messages open there.
+- **The header's buttons are whole at every width**, in the page and full
+  screen: under a phone's width they stand on a line of their own, and a
+  long name is cut short.
 - **Share** is in the header while viewing, as on a saved question's
   page: who can open it, in one sentence, which also says who of them can
   see its data where some cannot ("Everyone can open this question, but
@@ -378,9 +398,10 @@ A question is shown, and edited, as a sentence of parts:
 A visitor sees the title, tabs, filters and cards in the dashboard grid.
 A single question uses the page for its answer. The visitor's system
 chooses light or dark. On a phone the filters open in a sheet, with cards
-in reading order. There is no navigation, sign-in prompt, branding, card
-menu, download, picture command or drill. A card that cannot answer says
-so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
+in reading order. The grid is as wide as the page and never wider, here
+and wherever else it is put, whatever its cards hold. There is no
+navigation, sign-in prompt, branding, card menu, download, picture command
+or drill. A card that cannot answer says so in one line and offers Retry. A chart failure keeps technical details off the public page. A changed page reloads once and offers
 Reload if it cannot catch up. A closed link replaces everything with
 “This link does not work. Ask whoever sent it for a new one.”
 
@@ -476,7 +497,10 @@ from before the refusal is out of date and cannot be used.
 
 When a saved question supplies columns for another, a failed read says
 why and offers Retry in the editor or the affected card’s menu. Other
-cards keep their own choices.
+cards keep their own choices. A lost column reads as missing with its
+label when known. If two choices share a label, the editor includes
+their positions in the source (“amount, 1st” and “amount, 2nd”). Even
+a single matching choice needs the person to select it.
 
 A list read a part at a time is never drawn as empty because a part
 failed: a first part that failed is the Error state, and a later one says
@@ -497,21 +521,29 @@ more, a count ("4 more") that opens them all.
 ## Accessibility
 
 - Everything works from the keyboard, with a visible focus ring (2 px
-  mimosa over a 2 px surface gap).
+  mimosa, or `--on-ink-accent` on a toast, over a 2 px surface gap).
 - Controls are native elements or follow the ARIA Authoring Practices
-  patterns; popovers return focus to what opened them.
+  patterns; popovers and dialogs return focus to what opened them. When
+  that is gone (its row was removed), focus goes to the dialog still open
+  over the page, or else to the page's main area.
 - A select, and a combobox whose list is searched, are told alike, as the
   practices' select-only combobox: named by their label, their value the
   chosen option's label (the placeholder while nothing is chosen),
   expanded while their popup is open, and naming that popup then. The
   search inside a combobox's popup is a combobox of its own, named apart.
-  Holding a select’s scroll arrow only scrolls. A key or second touch
-  during the hold cannot turn its release into a choice.
+  Holding a select’s scroll arrow only scrolls. Each press ends on its
+  own release or cancellation, even outside the list. A key, second touch
+  or closing and reopening the list cannot turn the hold into a choice.
 - What is focused or scrolled to comes to rest below the top bar and any
   bar that stays in view, never under them; a menu whose control is partly
   out of view brings it into view before it opens.
 - A table's heading keeps the focus through the sort it asks for, also
   where the sorted answer is a new run or a table that reads on.
+- Escape closes what is on top, and that alone, from the moment it is
+  shown and whatever opened it: a dialog, a panel, the command palette, a
+  popover, a list, a menu. A toast that shows meanwhile stays; Escape puts
+  it away once nothing else is open. What floats over the page takes its
+  content's ref from `useEscape` for this.
 - A tooltip shows on hover and on focus the keyboard moved there, not on
   focus a closing menu or dialog hands back, and closes when a menu or
   dialog opens over it.

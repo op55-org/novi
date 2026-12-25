@@ -107,7 +107,7 @@ function Settings({ saved }: { saved: ChannelSettings }) {
           <p>{t("Replace or remove the saved credentials for this connection.")}</p>
         ) : null}
         {submit.error ? <DialogError error={submit.error} /> : null}
-        {tested ? <p role="status">{t("Test sent to your address. Settings saved.")}</p> : null}
+        {tested ? <p role="status">{t("Test sent to your address.")}</p> : null}
         <div className="reports__actions">
           <Button variant="primary" type="submit" disabled={needsSecret} loading={submit.busy}>
             {t("Send a test")}

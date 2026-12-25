@@ -4,12 +4,14 @@ import {
   type Dashboard,
   type DownloadFormat,
   dashboardRoutes,
-  type Item,
+  dashboardStartSchema,
   isNoviError,
   newId,
   type OwnedQuestion,
   type Parameter,
+  type ParameterKind,
   type ParameterValue,
+  parameterIssue,
   type Question,
   questionRoutes,
   type ResultSet,
@@ -17,12 +19,20 @@ import {
   runRoutes,
   type CardQuestion as ShownQuestion,
 } from "@novi/core";
-import { applyParameters, canDrill, type Drill, drills, type ParameterWiring } from "@novi/query";
-import { useMutation, useQueries, useQueryClient } from "@tanstack/react-query";
+import {
+  applyParameters,
+  canDrill,
+  type Drill,
+  drills,
+  outsideList,
+  type ParameterWiring,
+} from "@novi/query";
+import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useNavigate, useRouter, useSearch } from "@tanstack/react-router";
 import {
   ChartColumnBig,
   Ellipsis,
+  FolderInput,
   Heading,
   History as HistoryIcon,
   Link2,
@@ -46,22 +56,29 @@ import {
   Suspense,
   useCallback,
   useEffect,
+  useId,
   useMemo,
   useReducer,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { apiKey, apiQuery, call, failedTableRun } from "../../api/index.ts";
+import { apiKey, apiQuery, call, failedTableRun, isRefusal } from "../../api/index.ts";
 import { useKeptWork, useShownKept } from "../../app/keep.ts";
 import { PHONE, useMediaQuery } from "../../app/media.ts";
-import { ConflictDialog } from "../../app/saving.tsx";
+import {
+  ConflictDialog,
+  LeaveDialog,
+  useLeaveSignal,
+  useSaveMutation,
+  useSayEnded,
+} from "../../app/saving.tsx";
 import { useKeepOnEnd } from "../../app/session.ts";
 import { Page } from "../../app/shell/Page.tsx";
 import { locale, t } from "../../i18n/index.ts";
 import {
   Button,
-  ConfirmDialog,
+  ButtonLink,
   EmptyState,
   errorMessage,
   FloatingContainer,
@@ -76,7 +93,7 @@ import { isShared, reaches } from "../collections/audience.ts";
 import { invalidateContent } from "../collections/dialogs.tsx";
 import { type MovedAlong, ShareDialog } from "../collections/ShareDialog.tsx";
 import { DrillMenu, type MenuReturn, menuReturn } from "../drills/index.ts";
-import { fieldValuesSource, useReportZone, type ValuesSource } from "../filters/index.ts";
+import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
 import { draftAddress, draftOf as questionDraft } from "../questions/draft.ts";
 import { downloadRun, downloadSortOf, tableReads } from "../runs/index.ts";
@@ -105,9 +122,11 @@ import {
   cardTitle,
   currentTab,
   type DashboardDraft,
+  type DashboardRead,
   type DraftCard,
   documentOf,
   draftOf,
+  newDocument,
   type QuestionCard as QuestionCardData,
   questionsRead,
   sameDraft,
@@ -119,6 +138,7 @@ import {
   editorReducer,
   initialEditor,
   isDirty,
+  packedDraft,
   restoredEditor,
 } from "./editor.ts";
 import { FilterBar } from "./filterbar/FilterBar.tsx";
@@ -141,7 +161,17 @@ import type { EditGridItem } from "./grid/EditGrid.tsx";
 import { ViewGrid, type ViewGridItem } from "./grid/ViewGrid.tsx";
 import { type Box, DEFAULT_SIZES, keyboardPlace, MIN_SIZES, readingOrder } from "./layout.ts";
 import type { ReplacedThing } from "./merge.ts";
+import { NewDashboardDialog } from "./NewDashboardDialog.tsx";
 import { PastDashboard } from "./PastDashboard.tsx";
+import {
+  arrives,
+  type Choice,
+  keptChoices,
+  questionsIn,
+  type Reading,
+  usePlacing,
+  type Waiting,
+} from "./placing.ts";
 import { QuestionPicker } from "./QuestionPicker.tsx";
 import {
   type CardQuestion,
@@ -152,6 +182,7 @@ import {
   useCardQuestions,
   withMetadata,
 } from "./questions.ts";
+import { asRefused, type Refusal, refusalsOf } from "./refusals.ts";
 import {
   type CardRoute,
   type CardRunState,
@@ -159,21 +190,23 @@ import {
   DashboardRunner,
   type PlannedCard,
 } from "./runs.ts";
-import { savedValuesSource } from "./saved-values.ts";
+import { filterValuesSource } from "./saved-values.ts";
 import { cardShape, phoneHeight } from "./shape.ts";
 import {
+  clearReturnedQuestion,
   clearStashedEdit,
+  peekReturnedQuestion,
   peekStashedEdit,
   type ReturnedQuestion,
+  returnedQuestionKey,
   stashEdit,
   stashedEditKey,
-  takeReturnedQuestion,
 } from "./stash.ts";
 import { VisualizationDrawer } from "./VisualizationDrawer.tsx";
 import {
-  autoWire,
   clickFilters,
   sameTarget,
+  startFilter,
   type TargetChoice,
   targetsFor,
   wiringForQuestion,
@@ -233,7 +266,25 @@ interface SentDashboard {
   fromDraft: string | null;
 }
 
-export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
+/** Why the page saves no more: what it holds is only there to copy. */
+type Finished =
+  /** The draft was saved as another dashboard, whose id is given to those who may see it. */
+  | { why: "saved-elsewhere"; id: string | null }
+  /** Its own first save was made; what was changed since could not be taken along. */
+  | { why: "left-behind"; id: string };
+
+interface DashboardViewProps {
+  dashboard: DashboardRead &
+    Pick<Dashboard, "id" | "collectionId" | "audience" | "archived"> & {
+      actions: Pick<Dashboard["actions"], "edit" | "move">;
+    };
+  /** A draft without a saved dashboard. Only the first save makes the document. */
+  creating?: DashboardDraft & { creatingIn: string };
+}
+
+/** A dashboard and its editor, including the first save from a draft. */
+export function DashboardView({ dashboard, creating }: DashboardViewProps) {
+  const leaving = useLeaveSignal();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const toast = useToast();
@@ -260,21 +311,82 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // replaced.
   const asking =
     stash?.saving === "asked" || (stash?.saving === "sent" && dashboard.revision > stash.revision);
-  const [state, dispatch] = useReducer(
-    editorReducer,
-    dashboard,
-    (read): EditorState => (stash ? restoredEditor(stash, read, !asking) : initialEditor(read)),
-  );
+  const [state, dispatch] = useReducer(editorReducer, dashboard, (read): EditorState => {
+    if (creating) {
+      const present = stash?.draft ?? creating;
+      return {
+        ...initialEditor(read),
+        present,
+        packed: packedDraft(present),
+        fromDraft: dashboard.id,
+      };
+    }
+    return stash ? restoredEditor(stash, read, !asking) : initialEditor(read);
+  });
   const [history, setHistory] = useState(false);
-  const [editing, setEditing] = useState(stash !== null);
-  useEffect(() => {
-    if (stash && !asking) clearStashedEdit(keep, dashboard.id);
-    else if (!stash && peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
+  const draft = state.present;
+  const { creatingIn } = draft;
+
+  // -- Questions on their way to the dashboard (`placing.ts`) --
+  const named = (key: "add" | "built"): string | null => {
+    const value = pageValue(search, key, draft.parameters);
+    return typeof value === "string" && value ? value : null;
+  };
+  const linkedId = named("add");
+  const builtId = named("built");
+  /**
+   * What is brought here to be placed: the question built for the
+   * dashboard, which this tab keeps until its card is drawn, whatever the
+   * address says; and the saved question a link names, unless it is on the
+   * dashboard already.
+   */
+  const arriving = (present: DashboardDraft): Choice[] => {
+    const returned = peekReturnedQuestion(keep, dashboard.id);
+    const known = (id: string) =>
+      returned?.question.id === id ||
+      present.questions.some((question) => question.id === id) ||
+      present.cards.some((card) => card.kind === "question" && card.questionId === id);
+    return [
+      ...(returned ? [{ kind: "own" as const, returned, tabId: stash?.tabId ?? null }] : []),
+      ...(linkedId && !known(linkedId)
+        ? [
+            {
+              kind: "add" as const,
+              questions: [{ id: linkedId, name: null }],
+              tabId: null,
+              linked: true as const,
+            },
+          ]
+        : []),
+    ];
+  };
+  const placing = usePlacing(
+    () => [...arriving(draft), ...(stash?.confirmed ?? [])],
+    (choice, signal) => readChoice(choice, signal),
+  );
+  // One for a card no longer on the dashboard has nowhere to go, unless Undo brings the card back.
+  const waiting = placing.waiting.filter(
+    ({ choice }) =>
+      choice.kind !== "replace" || draft.cards.some((card) => card.id === choice.cardId),
+  );
+  const latestWaiting = useRef(waiting);
+  latestWaiting.current = waiting;
+  const arrivalWaits = waiting.some(({ choice }) => arrives(choice));
+  const [editing, setEditing] = useState(!!creating || stash !== null || waiting.length > 0);
+  // The kept changes stay in the tab until what came with them is placed, so a reload before that
+  // brings both back; after that, only a save on its way or waiting for a choice is kept there.
+  const released = useRef(false);
+  const release = () => {
+    if (released.current) return;
+    released.current = true;
+    if (stash ? !asking : peekStashedEdit(keep, dashboard.id)?.saving === "sent") {
       clearStashedEdit(keep, dashboard.id);
     }
-  }, []);
-  const dirty = isDirty(state);
-  const draft = state.present;
+  };
+  useEffect(() => {
+    if (waiting.length === 0) release();
+  }, [waiting.length === 0]);
+  const dirty = !!creating || waiting.length > 0 || isDirty(state);
   // How many questions are built on each of the saved dashboard's own questions, read while it
   // is edited, so removing a card can say what stops running when the dashboard is saved.
   const ownedSaved = editing ? dashboard.questions.map((question) => question.id) : [];
@@ -343,7 +455,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // -- Tabs --
   const shownTab = pageValue(search, "tab", draft.parameters);
-  const tabId = currentTab(draft.tabs, typeof shownTab === "string" ? shownTab : undefined);
+  const tabId = currentTab(draft.tabs, typeof shownTab === "string" ? shownTab : stash?.tabId);
   const selectTab = useCallback(
     (id: string) =>
       void navigate({
@@ -359,7 +471,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const otherRevision = useRef<(cardId: string) => void>(() => undefined);
   const [runner] = useState(
     () =>
-      new DashboardRunner(dashboard.id, {
+      new DashboardRunner(creatingIn ? { collectionId: creatingIn } : dashboard.id, {
         onFailure: (id, error) => failedRun.current(id, error),
         onOtherRevision: (cardId) => otherRevision.current(cardId),
         // A card's question may have moved out of sight or into the trash: the dashboard is read
@@ -380,6 +492,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     },
     [runner, tracker],
   );
+  // A preview is read as the dashboard will be made: in the collection chosen for it now.
+  useEffect(() => {
+    if (creatingIn) runner.retarget({ collectionId: creatingIn });
+  }, [runner, creatingIn]);
   useEffect(() => {
     void preloadDrawing();
   }, []);
@@ -506,10 +622,29 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   };
 
   // -- Editing --
+  const nameAtFocus = useRef(draft.name);
+  const nameErrorId = useId();
+  const nameCheck = dashboardStartSchema.shape.name.safeParse(draft.name);
+  const nameProblem =
+    editing && !nameCheck.success ? nameCheck.error.issues[0]?.message : undefined;
+  // What the last save was refused for, until the person changes that part of the dashboard.
+  const [refused, setRefused] = useState<{ sent: SentDashboard; refusals: Refusal[] } | null>(null);
+  const refusals =
+    refused?.refusals.filter((each) =>
+      asRefused(
+        each,
+        { draft: refused.sent.draft, collectionId: refused.sent.draft.creatingIn },
+        { draft, collectionId: creatingIn },
+      ),
+    ) ?? [];
+  const nameError = nameProblem ?? refusals.find((each) => each.part.kind === "name")?.message;
+  // The dialog that asks what a new dashboard starts with, open again on the one being edited.
+  const [starting, setStarting] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
   const [picker, setPicker] = useState<Picker>(null);
   const [linking, setLinking] = useState(false);
   const [conflict, setConflict] = useState(asking);
+  const [finished, setFinished] = useState<Finished | null>(null);
   const [saveErrors, setSaveErrors] = useState<ReadonlyMap<string, string>>(new Map());
   const [announcement, setAnnouncement] = useState("");
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
@@ -521,25 +656,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     enableBeforeUnload: editing && dirty,
     withResolver: true,
   });
-
-  const undo = useCallback(() => dispatch({ type: "undo" }), []);
-  const redo = useCallback(() => dispatch({ type: "redo" }), []);
-  useEffect(() => {
-    if (!editing || history) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
-      const key = event.key.toLowerCase();
-      if (key === "z" && !event.shiftKey) {
-        event.preventDefault();
-        undo();
-      } else if ((key === "z" && event.shiftKey) || key === "y") {
-        event.preventDefault();
-        redo();
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [editing, history, undo, redo]);
 
   // A new card is scrolled to and focused once it is on the page.
   useEffect(() => {
@@ -568,12 +684,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   }, [focusCard, editing, phone]);
 
   const targetsByCard = useCallback(
-    (type: Parameter["type"]): Map<string, readonly TargetChoice[]> => {
+    (parameter: ParameterKind): Map<string, readonly TargetChoice[]> => {
       const map = new Map<string, readonly TargetChoice[]>();
       for (const card of draft.cards) {
         if (card.kind !== "question" || !card.question.available) continue;
         const entry = cardQuestions.byId.get(card.questionId);
-        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, type));
+        if (entry) map.set(card.id, targetsFor(entry.question, entry.metadata, parameter));
       }
       return map;
     },
@@ -599,7 +715,6 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   const timeZone = useReportZone(useAnswerZone(runner, questionCards));
 
   const addFilter = (type: Parameter["type"]) => {
-    const targets = targetsByCard(type);
     const taken = new Map(
       questionCards.map((card) => [
         card.id,
@@ -610,16 +725,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           .map((wire) => wire.target),
       ]),
     );
-    const wiring = autoWire(
-      questionCards.flatMap((card) => {
-        const choices = targets.get(card.id);
-        return choices ? [{ cardId: card.id, targets: choices }] : [];
-      }),
+    const started = startFilter(
+      type,
+      (start) => {
+        const targets = targetsByCard(start);
+        return questionCards.flatMap((card) => {
+          const choices = targets.get(card.id);
+          return choices ? [{ cardId: card.id, targets: choices }] : [];
+        });
+      },
       kindName(type),
       taken,
     );
     const name = uniqueName(
-      wiring.name,
+      started.name,
       draft.parameters.map((parameter) => parameter.name),
     );
     const parameter: Parameter = {
@@ -629,62 +748,10 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         name,
         draft.parameters.map((each) => each.slug),
       ),
-      type,
-      ...(type === "text" ? { values: { source: "targets" as const }, multiple: true } : {}),
-      ...(type === "number" ? { values: { source: "targets" as const } } : {}),
+      ...started.start,
     };
-    dispatch({ type: "add-parameter", parameter, wiring: wiring.wiring });
+    dispatch({ type: "add-parameter", parameter, wiring: started.wiring });
     setPanel({ kind: "filter", id: parameter.id });
-  };
-
-  /**
-   * Places a question: added as a new card, or replacing a card's question.
-   * It is fetched with its metadata first, so it is wired to the filters
-   * at once, in the one step Undo takes back.
-   */
-  const addQuestion = async (item: Pick<Item, "id">, replacing?: string) => {
-    let added: Awaited<ReturnType<typeof fetchCardQuestion>>;
-    try {
-      added = await fetchCardQuestion(queryClient, item.id);
-    } catch (error) {
-      toast({
-        title: t("Novi could not add that question"),
-        description: messageOf(error),
-        tone: "error",
-      });
-      return;
-    }
-    await place(added, shownOf(added.question), replacing === undefined ? {} : { replacing });
-  };
-
-  /**
-   * Places saved questions on new cards in the order given, as one step of
-   * undo. They are read with their metadata all at once; one that cannot be
-   * read is said by name and left out, and the rest are placed.
-   */
-  const addQuestions = async (items: readonly Pick<Item, "id" | "name">[]) => {
-    const read = await Promise.allSettled(
-      items.map((item) => fetchCardQuestion(queryClient, item.id)),
-    );
-    const merge = `add-${newId()}`;
-    let first: string | undefined;
-    for (const [index, result] of read.entries()) {
-      if (result.status === "rejected") {
-        toast({
-          title: t("Novi could not add {name}", { name: items[index]?.name ?? "" }),
-          description: messageOf(result.reason),
-          tone: "error",
-        });
-        continue;
-      }
-      const id = await place(result.value, shownOf(result.value.question), {
-        merge,
-        focus: false,
-      });
-      first ??= id;
-    }
-    // The first of them takes the focus: the rest follow it in reading order.
-    if (first !== undefined) setFocusCard(first);
   };
 
   /** A saved question as a card shows it. The dashboard's own may be changed by its editors. */
@@ -722,86 +789,177 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       );
   };
 
+  const latestQuestions = useRef({ byId: cardQuestions.byId, local: localQuestions });
+  latestQuestions.current = { byId: cardQuestions.byId, local: localQuestions };
   /**
-   * Places a question on a new card, or on a card in place of its question,
-   * wired to the filters as the cards already wired to them are. `owned` is
-   * a question the dashboard makes with the card; cards placed with one
-   * `merge` are one step of undo. The card takes the focus unless `focus`
-   * is false. Says the card's id.
+   * What every card wired to a filter shows, which a question placed now is
+   * wired like. The person goes on editing while it is read, so it reads
+   * until no card wired by then is missing; one that cannot be read is
+   * left out.
    */
-  const place = async (
-    added: CardQuestion & { failed?: unknown },
-    shownQuestion: ShownQuestion,
-    options: { replacing?: string; owned?: OwnedQuestion; merge?: string; focus?: boolean },
-  ): Promise<string> => {
-    const { question } = added;
-    const replacing = options.replacing;
-    // The dashboard as it is now: the person may have gone on editing while the question came.
-    const present = latestState.current.present;
-    const wiredCards = present.cards.filter(
-      (card): card is QuestionCardData => card.kind === "question" && card.wiring.length > 0,
-    );
-    const wired = (
+  const readWired = async (signal: AbortSignal) => {
+    const read = new Map<string, CardQuestion | null>();
+    const entryOf = (id: string) => latestQuestions.current.byId.get(id) ?? read.get(id);
+    const wiredCards = () =>
+      latestState.current.present.cards.filter(
+        (card): card is QuestionCardData => card.kind === "question" && card.wiring.length > 0,
+      );
+    for (;;) {
+      const missing = new Set(
+        wiredCards().flatMap((card) =>
+          entryOf(card.questionId) === undefined ? [card.questionId] : [],
+        ),
+      );
+      if (missing.size === 0) break;
       await Promise.all(
-        wiredCards.map(async (card) => {
-          const entry =
-            cardQuestions.byId.get(card.questionId) ??
-            (await fetchCardQuestion(queryClient, card.questionId).catch(() => undefined));
-          return entry ? [{ entry, wiring: card.wiring }] : [];
+        [...missing].map(async (id) => {
+          const local = latestQuestions.current.local.get(id);
+          const entry = await (local
+            ? withMetadata(queryClient, local)
+            : fetchCardQuestion(queryClient, id)
+          ).catch(() => null);
+          read.set(id, entry);
         }),
-      )
-    ).flat();
-    const wiring = wiringForQuestion(added, present.parameters, wired);
-    if (added.failed !== undefined && present.parameters.length > 0) {
+      );
+      signal.throwIfAborted();
+    }
+    return () =>
+      wiredCards().flatMap((card) => {
+        const entry = entryOf(card.questionId);
+        return entry ? [{ entry, wiring: card.wiring }] : [];
+      });
+  };
+  /** The tab a choice was made on, or the one shown when that tab is gone. */
+  const tabFor = (chosen: string | null): string | null =>
+    latestState.current.present.tabs.some((tab) => tab.id === chosen) ? chosen : latestTab.current;
+  /** Moves to a card that arrived, unless the person is typing on the dashboard by now. */
+  const showCard = (id: string | undefined) => {
+    const at = document.activeElement;
+    if (id === undefined || (isTyping(at) && root.current?.contains(at))) return;
+    setFocusCard(id);
+  };
+  /** A question's wires to the filters as the dashboard has them now; says when it could not be read for them. */
+  const wiresFor = (
+    entry: CardQuestion & { failed?: unknown },
+    wired: Parameters<typeof wiringForQuestion>[2],
+  ): CardWiring[] => {
+    const { parameters } = latestState.current.present;
+    if (entry.failed !== undefined && parameters.length > 0) {
       toast({
         title: t("Novi could not wire this question to the filters"),
-        description: messageOf(added.failed),
+        description: messageOf(entry.failed),
         tone: "error",
       });
     }
-    if (replacing) {
-      dispatch({
-        type: "replace-question",
-        id: replacing,
-        questionId: question.id,
-        question: shownQuestion,
-        wiring,
-      });
-      setFocusCard(replacing);
-      return replacing;
-    }
-    const id = newId();
-    const probe: DraftCard = {
-      id,
-      tabId,
-      x: 0,
-      y: 0,
-      w: 1,
-      h: 1,
-      kind: "question",
-      questionId: question.id,
-      question: shownQuestion,
-      overrides: {},
-      wiring: [],
-    };
-    dispatch({
-      type: "add-card",
-      id,
-      tabId,
-      card: {
+    return wiringForQuestion(entry, parameters, wired);
+  };
+  /**
+   * Puts questions on new cards of a tab, wired to the filters as the cards
+   * already wired to them are, in one step of undo. `owned` is a question
+   * the dashboard makes with its card.
+   */
+  const addCards = (
+    entries: readonly (CardQuestion & { shown: ShownQuestion; owned?: OwnedQuestion })[],
+    chosenTab: string | null,
+    wired: Parameters<typeof wiringForQuestion>[2],
+  ) => {
+    const merge = `add-${newId()}`;
+    const destination = tabFor(chosenTab);
+    const ids = entries.map((entry) => {
+      const id = newId();
+      const probe: DraftCard = {
+        id,
+        tabId: destination,
+        x: 0,
+        y: 0,
+        w: 1,
+        h: 1,
         kind: "question",
-        questionId: question.id,
-        question: shownQuestion,
-        wiring,
-        ...(options.owned ? { owned: options.owned } : {}),
-      },
-      size: DEFAULT_SIZES[cardShape(registry, probe)],
-      // A phone adds it last, where a phone shows what was added.
-      ...(phone ? { at: "end" as const } : {}),
-      ...(options.merge === undefined ? {} : { merge: options.merge }),
+        questionId: entry.question.id,
+        question: entry.shown,
+        overrides: {},
+        wiring: [],
+      };
+      dispatch({
+        type: "add-card",
+        id,
+        tabId: destination,
+        card: {
+          kind: "question",
+          questionId: entry.question.id,
+          question: entry.shown,
+          wiring: wiresFor(entry, wired),
+          ...(entry.owned ? { owned: entry.owned } : {}),
+        },
+        size: DEFAULT_SIZES[cardShape(registry, probe)],
+        // A phone adds it last, where a phone shows what was added.
+        ...(phone ? { at: "end" as const } : {}),
+        merge,
+      });
+      return id;
     });
-    if (options.focus !== false) setFocusCard(id);
-    return id;
+    // The first of them takes the focus: the rest follow it in reading order.
+    showCard(ids[0]);
+  };
+
+  /**
+   * Reads what a choice needs to be on a card: its questions with their
+   * metadata, all at once, and what the cards wired to the filters show.
+   * Then `place` puts it on the dashboard as the dashboard is by then: on
+   * the tab it was chosen on, while that tab is there, and wired to the
+   * filters there are. Of several questions the ones that can be read are
+   * placed, in the order chosen, and the others go on waiting by name.
+   */
+  const readChoice = async (choice: Choice, signal: AbortSignal): Promise<Reading> => {
+    if (choice.kind === "own") return readOwned(choice.returned, choice.tabId, signal);
+    const questions = choice.kind === "add" ? choice.questions : [choice.question];
+    const answers = await Promise.allSettled(
+      questions.map((question) => fetchCardQuestion(queryClient, question.id)),
+    );
+    signal.throwIfAborted();
+    const read = answers.flatMap((answer) =>
+      answer.status === "fulfilled"
+        ? [{ ...answer.value, shown: shownOf(answer.value.question) }]
+        : [],
+    );
+    const unread = questions.flatMap((question, index) => {
+      const answer = answers[index];
+      return answer?.status === "rejected" ? [{ question, why: answer.reason as unknown }] : [];
+    });
+    const wired = read.length > 0 ? await readWired(signal) : () => [];
+    return {
+      place: () => {
+        if (choice.kind === "add") {
+          addCards(read, choice.tabId, wired());
+          return;
+        }
+        const [entry] = read;
+        const cards = latestState.current.present.cards;
+        if (!entry || !cards.some((card) => card.id === choice.cardId)) return;
+        dispatch({
+          type: "replace-question",
+          id: choice.cardId,
+          questionId: entry.question.id,
+          question: entry.shown,
+          wiring: wiresFor(entry, wired()),
+        });
+        showCard(choice.cardId);
+      },
+      ...(unread.length > 0
+        ? {
+            unread: {
+              choice:
+                choice.kind === "add"
+                  ? { ...choice, questions: unread.map(({ question }) => question) }
+                  : choice,
+              failures: unread.map(({ question, why }) => ({
+                name: question.name,
+                message: messageOf(why),
+              })),
+            },
+          }
+        : {}),
+    };
   };
 
   /**
@@ -809,54 +967,71 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
    * one goes on a new card; a changed one changes on its cards, which keep
    * the wires that still fit it. Either is saved with the dashboard.
    */
-  const takeOwned = async (returned: ReturnedQuestion) => {
-    const present = latestState.current.present;
-    const before = present.questions.find((question) => question.id === returned.question.id);
-    const owned: OwnedQuestion = {
-      ...returned.question,
-      ...(before?.revision === undefined ? {} : { revision: before.revision }),
-    };
-    const added = await withMetadata(
-      queryClient,
-      draftQuestion(owned, dashboard, returned.resultColumns),
-    );
-    const shown: ShownQuestion = {
-      available: true,
-      name: owned.name,
-      description: owned.description,
-      queryType: owned.query.type,
-      datasourceId: owned.query.datasourceId,
-      visualization: owned.visualization,
-      resultColumns: returned.resultColumns,
-      ownedByDashboard: true,
-      canEdit: true,
-      // Not saved yet, it runs as its query, which no revision is asked of.
-      revision: owned.revision ?? 1,
-      audience: dashboard.audience,
-    };
-    const showing = latestState.current.present.cards.filter(
-      (card): card is QuestionCardData => card.kind === "question" && card.questionId === owned.id,
-    );
-    if (!before || showing.length === 0) {
-      await place(added, shown, { owned });
-      return;
-    }
-    const parameters = latestState.current.present.parameters;
-    const fits = (wire: CardWiring) => {
-      const parameter = parameters.find((each) => each.id === wire.parameterId);
-      // Without its metadata nothing can be judged here; the save judges every wire.
-      if (!parameter || (owned.query.type === "structured" && !added.metadata)) return true;
-      return targetsFor(added.question, added.metadata, parameter.type).some((choice) =>
-        sameTarget(choice.target, wire.target),
+  const readOwned = async (
+    returned: ReturnedQuestion,
+    chosenTab: string | null,
+    signal: AbortSignal,
+  ): Promise<Reading> => {
+    /** The question at the revision the dashboard has it at, when it has it. */
+    const asOwned = (): OwnedQuestion => {
+      const before = latestState.current.present.questions.find(
+        (question) => question.id === returned.question.id,
       );
+      return {
+        ...returned.question,
+        ...(before?.revision === undefined ? {} : { revision: before.revision }),
+      };
     };
-    dispatch({
-      type: "change-owned",
-      question: returned.question,
-      shown,
-      wiring: new Map(showing.map((card) => [card.id, card.wiring.filter(fits)])),
-    });
-    setFocusCard(showing[0]?.id ?? null);
+    const entry = await withMetadata(
+      queryClient,
+      draftQuestion(asOwned(), dashboard, returned.resultColumns),
+    );
+    signal.throwIfAborted();
+    if (entry.failed !== undefined) throw entry.failed;
+    const wired = await readWired(signal);
+    return {
+      place: () => {
+        const owned = asOwned();
+        const { cards, parameters, questions } = latestState.current.present;
+        const shown: ShownQuestion = {
+          available: true,
+          name: owned.name,
+          description: owned.description,
+          queryType: owned.query.type,
+          datasourceId: owned.query.datasourceId,
+          visualization: owned.visualization,
+          resultColumns: returned.resultColumns,
+          ownedByDashboard: true,
+          canEdit: true,
+          // Not saved yet, it runs as its query, which no revision is asked of.
+          revision: owned.revision ?? 1,
+          audience: dashboard.audience,
+        };
+        const showing = cards.filter(
+          (card): card is QuestionCardData =>
+            card.kind === "question" && card.questionId === owned.id,
+        );
+        if (showing.length === 0 || !questions.some((question) => question.id === owned.id)) {
+          addCards([{ ...entry, shown, owned }], chosenTab, wired());
+          return;
+        }
+        const fits = (wire: CardWiring) => {
+          const parameter = parameters.find((each) => each.id === wire.parameterId);
+          // Without its metadata nothing can be judged here; the save judges every wire.
+          if (!parameter || (owned.query.type === "structured" && !entry.metadata)) return true;
+          return targetsFor(entry.question, entry.metadata, parameter).some((target) =>
+            sameTarget(target.target, wire.target),
+          );
+        };
+        dispatch({
+          type: "change-owned",
+          question: returned.question,
+          shown,
+          wiring: new Map(showing.map((card) => [card.id, card.wiring.filter(fits)])),
+        });
+        showCard(showing[0]?.id);
+      },
+    };
   };
 
   const addContent = (kind: "text" | "heading") => {
@@ -878,7 +1053,9 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   // made on, so the choice is asked again after the sign-in, as after a reload.
   useKeepOnEnd(() => {
     const current = latestState.current;
-    if (!latest.current.editing || !isDirty(current)) return false;
+    const waits = latestWaiting.current;
+    if (!latest.current.editing || (!creating && waits.length === 0 && !isDirty(current)))
+      return false;
     const kept = peekStashedEdit(keep, dashboard.id);
     const saving = kept?.saving;
     return (
@@ -888,6 +1065,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         draft: current.present,
         tabId: latestTab.current,
         forSignIn: true,
+        confirmed: keptChoices(waits),
         ...(saving ? { saving } : {}),
         ...(current.fromDraft === null ? {} : { fromDraft: current.fromDraft }),
       }) !== null
@@ -896,22 +1074,25 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
 
   // The page is left only once the draft is kept somewhere to come back to.
   const keepForQuestion = (): boolean => {
+    if (save.isPending || arrivalWaits || finished) return false;
     const kept = stashEdit(keep, dashboard.id, {
       revision: state.revision,
       base: state.saved,
       draft: state.present,
       tabId,
+      confirmed: keptChoices(waiting),
       ...(state.fromDraft === null ? {} : { fromDraft: state.fromDraft }),
     });
-    if (kept === null) {
+    if (!kept || !peekStashedEdit(keep, dashboard.id)) {
       toast({
         title: t(
           "This browser could not keep your changes while you build a question. Save them first.",
         ),
         tone: "error",
       });
+      return false;
     }
-    return kept !== null;
+    return true;
   };
   const newQuestion = () => {
     if (!keepForQuestion()) return;
@@ -941,26 +1122,65 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     });
   };
 
-  // Back from building a question for this dashboard: it is placed, or its cards changed.
-  const adding = pageValue(search, "add", draft.parameters);
-  const added = typeof adding === "string" ? adding : null;
-  const taken = useRef<string | null>(null);
-  useEffect(() => {
-    if (!added || taken.current === added) return;
-    taken.current = added;
-    if (!editing) setEditing(true);
+  // What came with the page leaves the address and the tab's store only after a render has its
+  // card, or once the person takes it back: a reload before that brings it back.
+  const dropArrival = () => {
+    clearReturnedQuestion(keep, dashboard.id);
+    if (linkedId === null && builtId === null) return;
     void navigate({
       to: ".",
-      search: (previous: DashboardSearch) =>
-        withPageValue(previous, "add", undefined, draft.parameters),
+      search: (previous: DashboardSearch) => {
+        const { parameters } = latestState.current.present;
+        const without = withPageValue(
+          withPageValue(previous, "add", undefined, parameters),
+          "built",
+          undefined,
+          parameters,
+        );
+        // Keep the tab in the address when a first save takes the draft to its permanent page.
+        const tab = latestTab.current;
+        return tab ? withPageValue(without, "tab", tab, parameters) : without;
+      },
       replace: true,
     });
-    const returned = takeReturnedQuestion(keep, dashboard.id, added);
-    if (returned) void takeOwned(returned);
-    else if (!draft.cards.some((card) => card.kind === "question" && card.questionId === added)) {
-      void addQuestion({ id: added });
+  };
+  const arrivalWaited = useRef(false);
+  useEffect(() => {
+    if (!arrivalWaits && arrivalWaited.current) dropArrival();
+    arrivalWaited.current = arrivalWaits;
+  }, [arrivalWaits]);
+  // An address that comes to name a question while the page is open is taken as one it opens with
+  // is; one that stops naming it ends nothing.
+  const marker = builtId ?? linkedId;
+  const takenMarker = useRef(arrivalWaits ? marker : null);
+  useEffect(() => {
+    if (marker === takenMarker.current) return;
+    takenMarker.current = marker;
+    if (marker === null || arrivalWaits) return;
+    const { present } = latestState.current;
+    const choices = arriving(present);
+    if (choices.length > 0) {
+      setEditing(true);
+      for (const choice of choices) placing.confirm(choice);
+      return;
     }
-  }, [added]);
+    dropArrival();
+    // Never read as a saved question: it was built here and saved nowhere.
+    if (builtId && !present.questions.some((question) => question.id === builtId)) {
+      toast({
+        title: t("This browser no longer has the question you built. Build it again."),
+        tone: "error",
+      });
+    }
+  }, [marker]);
+  /** Lets go of everything that waits for its card: it was discarded, or the page is left. */
+  const endPlacing = (left = false) => {
+    // Leaving, the address is on its way elsewhere.
+    if (left) clearReturnedQuestion(keep, dashboard.id);
+    else if (arrivalWaits) dropArrival();
+    arrivalWaited.current = false;
+    placing.end();
+  };
 
   // A save on its way, and one waiting for the person's choice, keeps what was sent in the tab, with
   // the revision it was made on, so a reload brings it back as it was (`stash.ts`).
@@ -970,15 +1190,61 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       base: latestState.current.saved,
       draft: saving === "sent" ? sent.draft : latestState.current.present,
       tabId: latestTab.current,
+      ...(saving === "asked" ? { confirmed: keptChoices(latestWaiting.current) } : {}),
       saving,
       ...(sent.fromDraft === null ? {} : { fromDraft: sent.fromDraft }),
     });
-  useShownKept([editing ? stashedEditKey(dashboard.id) : null]);
+  useShownKept([
+    editing ? stashedEditKey(dashboard.id) : null,
+    arrivalWaits ? returnedQuestionKey(dashboard.id) : null,
+  ]);
 
+  // The first save's answer takes the person to the dashboard's own address. This page stays on
+  // screen, and takes edits, until that one shows: whatever is changed here after it was sent is
+  // kept for that one, on top of the first revision, through every change until then.
+  const handedOver = useRef<{ type: "saved"; dashboard: Dashboard; sent: DashboardDraft } | null>(
+    null,
+  );
+  /** Keeps what is not saved for the dashboard's own page. False when it cannot be read back there. */
+  const handOver = (action: NonNullable<typeof handedOver.current>): boolean => {
+    const { id } = action.dashboard;
+    const waits = latestWaiting.current;
+    if (waits.length === 0 && sameDraft(latestState.current.present, action.sent)) {
+      clearStashedEdit(keep, id);
+      return true;
+    }
+    const next = editorReducer(latestState.current, action);
+    const kept = stashEdit(keep, id, {
+      revision: next.revision,
+      base: next.saved,
+      draft: next.present,
+      tabId: latestTab.current,
+      confirmed: keptChoices(waits),
+    });
+    if (kept && peekStashedEdit(keep, id)) return true;
+    clearStashedEdit(keep, id);
+    return false;
+  };
+  useEffect(() => {
+    if (handedOver.current) handOver(handedOver.current);
+  }, [state.present, placing.waiting]);
+
+  const say = useSayEnded();
   // What was sent is remembered: changes made while the save is on its way are kept, unsaved.
-  const save = useMutation({
+  const save = useSaveMutation({
+    target: dashboard.id,
     mutationFn: (sent: SentDashboard) => {
       keepSaving("sent", sent);
+      const { creatingIn } = sent.draft;
+      if (creatingIn) {
+        return call(dashboardRoutes.create, {
+          body: {
+            ...newDocument(sent.draft),
+            collectionId: creatingIn,
+            draftId: dashboard.id,
+          },
+        });
+      }
       return call(dashboardRoutes.save, {
         params: { id: dashboard.id },
         body: {
@@ -990,23 +1256,64 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     onSuccess: (saved, sent) => {
       clearStashedEdit(keep, dashboard.id);
       queryClient.setQueryData(apiKey(dashboardRoutes.get, { params: { id: saved.id } }), saved);
-      const left = !sameDraft(latestState.current.present, sent.draft);
-      dispatch({ type: "saved", dashboard: saved, sent: sent.draft });
+      // Changes made since, and questions confirmed since that are not on it yet, are not saved.
+      const left =
+        latestWaiting.current.length > 0 || !sameDraft(latestState.current.present, sent.draft);
+      const action = { type: "saved" as const, dashboard: saved, sent: sent.draft };
+      if (creating) {
+        void invalidateContent(queryClient);
+        handedOver.current = action;
+        // What cannot be read back there stays on screen, to copy.
+        if (!handOver(action)) {
+          handedOver.current = null;
+          setFinished({ why: "left-behind", id: saved.id });
+          return;
+        }
+        if (!left) toast({ title: t("Saved"), tone: "success" });
+        const tab = latestTab.current;
+        const { tabs, parameters } = latestState.current.present;
+        return navigate({
+          to: "/dashboard/$id",
+          params: { id: saved.id },
+          search: (previous: DashboardSearch) =>
+            tab && tab !== tabs[0]?.id ? withPageValue(previous, "tab", tab, parameters) : previous,
+          replace: true,
+          ignoreBlocker: true,
+        });
+      }
+      dispatch(action);
       setSaveErrors(new Map());
       if (left) return;
       setEditing(false);
       setPanel(null);
       toast({ title: t("Saved"), tone: "success" });
     },
+    onLeft: (end, sent) => {
+      const { name, creatingIn } = sent.draft;
+      const open = (id: string) =>
+        void navigate({ to: "/dashboard/$id", params: { id }, search: {} });
+      say(
+        {
+          saved: () =>
+            creatingIn ? t("Created “{name}”", { name }) : t("Saved “{name}”", { name }),
+          open: (saved) => open(saved.id),
+          failed: t("Novi could not save “{name}”", { name }),
+          ...(creatingIn ? {} : { back: () => open(dashboard.id) }),
+        },
+        end,
+      );
+    },
     onError: (error, sent) => {
       // The agent's draft this save names was saved already, as another dashboard: nothing was
       // saved, and there is nothing of someone else's to merge with.
       if (isNoviError(error) && error.code === "conflict" && error.details?.draftSaved === true) {
+        clearStashedEdit(keep, dashboard.id);
         const savedAs = error.details.savedAs;
         const id =
           typeof savedAs === "object" && savedAs !== null && !Array.isArray(savedAs)
             ? savedAs.id
             : undefined;
+        setFinished({ why: "saved-elsewhere", id: typeof id === "string" ? id : null });
         toast({
           title: t("Novi could not save the dashboard"),
           description: messageOf(error),
@@ -1023,21 +1330,32 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         });
         return;
       }
-      if (isNoviError(error) && error.code === "conflict") {
+      if (!creating && isNoviError(error) && error.code === "conflict") {
         keepSaving("asked", sent);
         setConflict(true);
         return;
       }
-      const parameterId = isNoviError(error) ? error.details?.parameterId : undefined;
-      // A filter the draft no longer has (one taken off) has no settings to say it in.
-      if (
-        typeof parameterId === "string" &&
-        latestState.current.present.parameters.some((each) => each.id === parameterId)
-      ) {
-        setSaveErrors(new Map([[parameterId, messageOf(error)]]));
-        setPanel({ kind: "filter", id: parameterId });
-        return;
+      // Refused for certain, it is on its way no more: a reload has nothing to wait for. One that
+      // may have been made is still marked, and a session that ended keeps it for the sign-in.
+      if (isRefusal(error) && !(isNoviError(error) && error.code === "unauthenticated")) {
+        clearStashedEdit(keep, dashboard.id);
       }
+      const now = latestState.current.present;
+      const said = refusalsOf(error, sent.draft).filter(({ part }) => {
+        // A filter the draft no longer has (one taken off) has no settings to say it in.
+        if (part.kind === "filter") return now.parameters.some((each) => each.id === part.id);
+        // Only a dashboard being made is asked what it starts with.
+        return part.kind === "name" || sent.draft.creatingIn !== undefined || "id" in part;
+      });
+      const filters = said.flatMap(({ part, message }) =>
+        part.kind === "filter" ? [[part.id, message] as const] : [],
+      );
+      setSaveErrors(new Map(filters));
+      if (filters[0]) setPanel({ kind: "filter", id: filters[0][0] });
+      setRefused({ sent, refusals: said });
+      // Its place may have changed for everyone: the collections offered are read again.
+      if (said.some(({ part }) => part.kind === "place")) void invalidateContent(queryClient);
+      if (said.length > 0) return;
       toast({
         title: t("Novi could not save the dashboard"),
         description: messageOf(error),
@@ -1045,6 +1363,35 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       });
     },
   });
+
+  // While the first save makes the dashboard, a step to another place waits: only the name and
+  // description would follow it.
+  const mayStep = (to: DashboardDraft | undefined) =>
+    to !== undefined && (to.creatingIn === creatingIn || !save.isPending);
+  const undoes = mayStep(state.past.at(-1));
+  const redoes = mayStep(state.future.at(-1));
+  const undo = useCallback(() => {
+    if (undoes) dispatch({ type: "undo" });
+  }, [undoes]);
+  const redo = useCallback(() => {
+    if (redoes) dispatch({ type: "redo" });
+  }, [redoes]);
+  useEffect(() => {
+    if (!editing || history) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || isTyping(event.target)) return;
+      const key = event.key.toLowerCase();
+      if (key === "z" && !event.shiftKey) {
+        event.preventDefault();
+        undo();
+      } else if ((key === "z" && event.shiftKey) || key === "y") {
+        event.preventDefault();
+        redo();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [editing, history, undo, redo]);
 
   const latestDashboard = async (): Promise<Dashboard> => {
     const key = apiKey(dashboardRoutes.get, { params: { id: dashboard.id } });
@@ -1058,6 +1405,14 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     setEditing(true);
   };
   const discard = () => {
+    endPlacing();
+    clearStashedEdit(keep, dashboard.id);
+    if (creating) {
+      void navigate({ to: "/account", replace: true, ignoreBlocker: true });
+      return;
+    }
+    setFinished(null);
+    setRefused(null);
     dispatch({ type: "discard" });
     setEditing(false);
     setPanel(null);
@@ -1093,7 +1448,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
     wiring.flatMap((wire) => {
       const parameter = parametersById.get(wire.parameterId);
       if (!parameter) return [];
-      const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
+      const choice = targetsFor(entry.question, entry.metadata, parameter).find(
         (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
       );
       return [{ parameter, field: choice?.field }];
@@ -1345,6 +1700,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           // Saved or discarded since: there is no draft to put it back in.
           if (latest.current.editing) dispatch({ type: "restore-card", card, index });
         },
+        until: leaving(),
       },
     });
   };
@@ -1464,29 +1820,28 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
   latestTab.current = tabId;
 
   // -- Values lists for the filters --
-  const sourceFor = useCallback(
-    (parameter: Parameter): ValuesSource | null => {
-      if (!parameter.values) return null;
-      const savedParameter = parametersById.get(parameter.id);
-      if (savedParameter && !editing) {
-        return savedValuesSource(dashboard.id, parameter, runValues);
-      }
-      // While editing, a filter not saved yet lists the values of the first field it is wired to.
-      for (const card of questionCards) {
-        const wire = card.wiring.find((each) => each.parameterId === parameter.id);
-        const entry = cardQuestions.byId.get(card.questionId);
-        if (!wire || !entry?.metadata) continue;
-        const choice = targetsFor(entry.question, entry.metadata, parameter.type).find(
-          (each) => JSON.stringify(each.target) === JSON.stringify(wire.target),
-        );
-        const field = choice?.field ? entry.metadata.field(choice.field) : undefined;
-        const source = fieldValuesSource(field);
-        if (source) return { ...source, whole: true };
-      }
-      return null;
-    },
-    [parametersById, editing, runValues, dashboard.id, questionCards, cardQuestions.byId],
+  const sourceFor = (parameter: Parameter) =>
+    filterValuesSource(
+      dashboard.id,
+      parameter,
+      runValues,
+      editing
+        ? {
+            saved: lastRead,
+            cards: questionCards,
+            questions: cardQuestions.byId,
+            unsaved,
+          }
+        : undefined,
+    );
+  const invalidFilter = useMemo(
+    () =>
+      editing
+        ? draft.parameters.find((parameter) => parameterIssue(parameter) !== undefined)
+        : undefined,
+    [draft.parameters, editing],
   );
+  const invalidDefault = editing && draft.parameters.find((p) => outsideList(p, p.default));
 
   // -- Sharing --
   const subscribe = useSubscriptionEntry("dashboard", dashboard.id);
@@ -1598,7 +1953,12 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       icon: <Search aria-hidden />,
       onSelect: () => setPicker({ mode: "add" }),
     },
-    { label: t("New question"), icon: <ChartColumnBig aria-hidden />, onSelect: newQuestion },
+    {
+      label: t("New question"),
+      icon: <ChartColumnBig aria-hidden />,
+      onSelect: newQuestion,
+      disabled: save.isPending || arrivalWaits || !!finished,
+    },
     { kind: "separator" },
     { label: t("Text"), icon: <Text aria-hidden />, onSelect: () => addContent("text") },
     { label: t("Heading"), icon: <Heading aria-hidden />, onSelect: () => addContent("heading") },
@@ -1613,6 +1973,16 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
           },
         ]
       : []),
+    { kind: "separator" },
+    // What a dashboard not made yet starts with can be chosen again; one there is has a history.
+    creatingIn
+      ? {
+          label: t("Name and collection"),
+          icon: <FolderInput aria-hidden />,
+          onSelect: () => setStarting(true),
+          disabled: save.isPending,
+        }
+      : showHistory,
   ];
 
   const actionsBar = editing ? (
@@ -1621,20 +1991,20 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         label={t("Undo")}
         shortcut={isMac() ? "⌘Z" : "Ctrl Z"}
         icon={<Undo2 />}
-        disabled={state.past.length === 0}
+        disabled={!undoes}
         onClick={undo}
       />
       <IconButton
         label={t("Redo")}
         shortcut={isMac() ? "⇧⌘Z" : "Ctrl Y"}
         icon={<Redo2 />}
-        disabled={state.future.length === 0}
+        disabled={!redoes}
         onClick={redo}
       />
       <Menu
         align="end"
         trigger={<Button icon={<Plus aria-hidden />}>{t("Add")}</Button>}
-        entries={[...addEntries, { kind: "separator" }, showHistory]}
+        entries={addEntries}
       />
       <Button variant="quiet" disabled={save.isPending} onClick={discard}>
         {t("Discard")}
@@ -1642,14 +2012,22 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
       <Button
         variant="primary"
         loading={save.isPending}
-        disabled={!dirty}
-        onClick={() =>
+        disabled={
+          !dirty ||
+          !!nameProblem ||
+          waiting.length > 0 ||
+          !!invalidFilter ||
+          !!invalidDefault ||
+          !!finished
+        }
+        onClick={() => {
+          setRefused(null);
           save.mutate({
             draft: state.present,
             revision: state.revision,
             fromDraft: state.fromDraft,
-          })
-        }
+          });
+        }}
       >
         {t("Save")}
       </Button>
@@ -1835,7 +2213,24 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                     className="dash__name dash__name--field"
                     aria-label={t("Name")}
                     value={draft.name}
-                    maxLength={255}
+                    aria-invalid={nameError ? true : undefined}
+                    aria-describedby={nameError ? nameErrorId : undefined}
+                    onFocus={() => {
+                      nameAtFocus.current = draft.name;
+                    }}
+                    // The router scrolls what a page draws to where the page before it had what
+                    // stood there. After a first save that is this field's end, and with no one
+                    // typing in it, the ellipsis there shows nothing of a long name.
+                    onScroll={({ currentTarget: field }) => {
+                      if (field !== document.activeElement) field.scrollLeft = 0;
+                    }}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || event.nativeEvent.isComposing) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      dispatch({ type: "rename", name: nameAtFocus.current, merge: "typing" });
+                      event.currentTarget.blur();
+                    }}
                     onChange={(event) =>
                       dispatch({ type: "rename", name: event.target.value, merge: "typing" })
                     }
@@ -1845,6 +2240,68 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 )}
                 <div className="dash__actions">{actionsBar}</div>
               </header>
+              {nameError ? (
+                <Notice role="alert" tone="danger">
+                  <span id={nameErrorId}>{nameError}</span>
+                </Notice>
+              ) : null}
+              <PlacingNotices
+                waiting={waiting}
+                onRetry={placing.retry}
+                onTakeBack={placing.takeBack}
+              />
+              {finished ? (
+                <Notice
+                  role="alert"
+                  tone="danger"
+                  action={
+                    finished.id ? (
+                      <ButtonLink
+                        size="compact"
+                        to="/dashboard/$id"
+                        params={{ id: finished.id }}
+                        search={{}}
+                        target="_blank"
+                        rel="noopener"
+                      >
+                        {t("Open saved dashboard")}
+                      </ButtonLink>
+                    ) : null
+                  }
+                >
+                  {finished.why === "left-behind"
+                    ? t(
+                        "The dashboard was saved, without what you changed since. Copy those changes before leaving this page.",
+                      )
+                    : t(
+                        "This draft was saved already. Copy your changes before leaving this page.",
+                      )}
+                </Notice>
+              ) : null}
+              <RefusedNotice
+                refusals={refusals}
+                draft={draft}
+                onStart={() => setStarting(true)}
+                onEditQuestion={editOwned}
+                onShowTab={selectTab}
+                onShowCard={(card) => {
+                  if (card.tabId) selectTab(card.tabId);
+                  setFocusCard(card.id);
+                }}
+              />
+              {invalidFilter && panelFilter?.id !== invalidFilter.id ? (
+                <Notice role="alert" tone="danger">
+                  {parameterIssue(invalidFilter)?.message}
+                </Notice>
+              ) : null}
+              {invalidDefault && panelFilter?.id !== invalidDefault.id ? (
+                <Notice role="alert" tone="danger">
+                  {t(
+                    "The default for {name} is not in the list. Choose another value or clear it.",
+                    { name: invalidDefault.name },
+                  )}
+                </Notice>
+              ) : null}
               {history ? (
                 <History
                   target={{ kind: "dashboard", id: dashboard.id }}
@@ -1862,6 +2319,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                       { signal },
                     );
                     if (signal.aborted) return;
+                    endPlacing();
                     clearStashedEdit(keep, dashboard.id);
                     queryClient.setQueryData(
                       apiKey(dashboardRoutes.get, { params: { id: saved.id } }),
@@ -1940,7 +2398,7 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
                 parameters={draft.parameters}
                 saved={savedIds.has(panelFilter.id)}
                 cards={questionCards}
-                targets={targetsByCard(panelFilter.type)}
+                targets={targetsByCard(panelFilter)}
                 failures={cardFailures}
                 onRetry={() => cardQuestions.retry()}
                 error={saveErrors.get(panelFilter.id)}
@@ -1976,19 +2434,45 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         choice={
           picker?.mode === "replace"
             ? {
-                one: (item) => {
+                one: ({ id, name }) => {
                   setPicker(null);
-                  void addQuestion(item, picker.cardId);
+                  placing.confirm({
+                    kind: "replace",
+                    question: { id, name },
+                    cardId: picker.cardId,
+                  });
                 },
               }
             : {
                 several: (items) => {
                   setPicker(null);
-                  void addQuestions(items);
+                  placing.confirm({
+                    kind: "add",
+                    questions: items.map(({ id, name }) => ({ id, name })),
+                    tabId,
+                  });
                 },
               }
         }
       />
+      {creatingIn ? (
+        <NewDashboardDialog
+          open={starting}
+          onOpenChange={setStarting}
+          words={{ title: t("Name and collection"), confirm: t("Apply") }}
+          collectionId={creatingIn}
+          initial={{ name: draft.name, description: draft.description }}
+          refused={{
+            name: nameError,
+            description: refusals.find((each) => each.part.kind === "description")?.message,
+            collectionId: refusals.find((each) => each.part.kind === "place")?.message,
+          }}
+          onStart={({ name, description, collectionId }) => {
+            setStarting(false);
+            dispatch({ type: "describe", name, description, creatingIn: collectionId });
+          }}
+        />
+      ) : null}
       {linking ? (
         <LinkDialog
           open
@@ -2092,29 +2576,158 @@ export function DashboardView({ dashboard }: { dashboard: Dashboard }) {
         }}
         onTakeTheirs={async () => {
           const latestRead = await latestDashboard();
+          endPlacing();
           dispatch({ type: "discard", dashboard: latestRead });
           setEditing(false);
           setPanel(null);
         }}
       />
-      <ConfirmDialog
-        open={blocker.status === "blocked"}
-        onOpenChange={(open) => {
-          if (!open && blocker.status === "blocked") blocker.reset();
-        }}
-        title={t("Leave without saving?")}
-        description={t("Your changes to “{name}” will be lost.", { name: draft.name })}
-        confirmLabel={t("Leave")}
-        tone="danger"
-        onConfirm={async () => {
-          if (blocker.status === "blocked") blocker.proceed();
+      <LeaveDialog
+        blocker={blocker}
+        sent={save.isSent}
+        unsaved={editing && dirty}
+        lost={t("Your changes to “{name}” will be lost.", { name: draft.name })}
+        onLeave={() => {
+          save.end();
+          endPlacing(true);
+          // Changes brought here that what waited held in the tab: they are left too.
+          if (!released.current) clearStashedEdit(keep, dashboard.id);
         }}
       />
     </Page>
   );
 }
 
-/** Auto-refresh: every `minutes`, while the tab is shown and nothing is running; never two at once. */
+/**
+ * What a save was refused for, where it is not a field on screen: what was
+ * refused, named, why, and the way to it.
+ */
+function RefusedNotice({
+  refusals,
+  draft,
+  onStart,
+  onEditQuestion,
+  onShowTab,
+  onShowCard,
+}: {
+  refusals: readonly Refusal[];
+  draft: DashboardDraft;
+  onStart: () => void;
+  onEditQuestion: (cardId: string) => void;
+  onShowTab: (id: string) => void;
+  onShowCard: (card: DraftCard) => void;
+}) {
+  // A name and a filter's setting are said at their own fields.
+  const refusal = refusals.find(({ part }) => part.kind !== "name" && part.kind !== "filter");
+  if (!refusal) return null;
+  const { part, message } = refusal;
+  const found = (): { name: string | null; label: string; go: () => void } | null => {
+    switch (part.kind) {
+      case "tab": {
+        const tab = draft.tabs.find((each) => each.id === part.id);
+        return tab ? { name: tab.name, label: t("Show it"), go: () => onShowTab(tab.id) } : null;
+      }
+      case "card": {
+        const card = draft.cards.find((each) => each.id === part.id);
+        if (!card) return null;
+        const name = card.kind === "question" ? cardTitle(card) : null;
+        return { name, label: t("Show it"), go: () => onShowCard(card) };
+      }
+      case "question": {
+        const question = draft.questions.find((each) => each.id === part.id);
+        const card = draft.cards.find(
+          (each) => each.kind === "question" && each.questionId === part.id,
+        );
+        if (!question || !card) return null;
+        // One written in SQL has no page of its own to change it on.
+        return question.query.type === "structured"
+          ? { name: question.name, label: t("Edit question"), go: () => onEditQuestion(card.id) }
+          : { name: question.name, label: t("Show it"), go: () => onShowCard(card) };
+      }
+      default:
+        return { name: null, label: t("Name and collection"), go: onStart };
+    }
+  };
+  const to = found();
+  if (!to) return null;
+  return (
+    <Notice
+      role="alert"
+      tone="danger"
+      title={
+        to.name === null
+          ? t("Novi could not save the dashboard")
+          : t("Novi could not save “{name}”", { name: to.name })
+      }
+      action={
+        <Button size="compact" onClick={to.go}>
+          {to.label}
+        </Button>
+      }
+    >
+      {message}
+    </Notice>
+  );
+}
+
+/**
+ * What waits for its card, in a line: questions still being read, and each
+ * choice that could not be, named, with a way to read it again and a way
+ * to go on without it.
+ */
+function PlacingNotices({
+  waiting,
+  onRetry,
+  onTakeBack,
+}: {
+  waiting: readonly Waiting[];
+  onRetry: (id: string) => void;
+  onTakeBack: (id: string) => void;
+}) {
+  const reading = waiting.filter((each) => each.failures === null);
+  return (
+    <>
+      {waiting.map(({ id, failures }) => {
+        if (failures === null) return null;
+        const names = failures.flatMap(({ name }) => (name === null ? [] : [name]));
+        return (
+          <Notice
+            key={id}
+            role="alert"
+            tone="danger"
+            title={
+              names.length > 0
+                ? t("Novi could not add {name}", {
+                    name: new Intl.ListFormat(locale(), { type: "conjunction" }).format(names),
+                  })
+                : t("Novi could not add the question")
+            }
+            action={
+              <>
+                <Button size="compact" variant="quiet" onClick={() => onTakeBack(id)}>
+                  {t("Leave it out")}
+                </Button>
+                <Button size="compact" onClick={() => onRetry(id)}>
+                  {t("Retry")}
+                </Button>
+              </>
+            }
+          >
+            {[...new Set(failures.map(({ message }) => message))].join(" ")}
+          </Notice>
+        );
+      })}
+      {reading.length > 0 ? (
+        <Notice role="status">
+          {t("Adding {count} questions. You can save when they are on the dashboard.", {
+            count: questionsIn(reading),
+          })}
+        </Notice>
+      ) : null}
+    </>
+  );
+}
+
 /** Whether the runner has finished its first stream, or had nothing to run for a few seconds. */
 function useSettled(runner: DashboardRunner): boolean {
   const [settled, setSettled] = useState(false);
@@ -2134,6 +2747,7 @@ function useSettled(runner: DashboardRunner): boolean {
   return settled;
 }
 
+/** Auto-refresh: every `minutes`, while the tab is shown and nothing is running; never two at once. */
 function useAutoRefresh(runner: DashboardRunner, minutes: number) {
   useEffect(() => {
     if (minutes === 0) return;

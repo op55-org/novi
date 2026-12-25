@@ -197,6 +197,7 @@ export const GROUPS: PageGroup<PageSource | PartsSource>[] = [
     closed: true,
     pages: [
       { path: "extend", file: "extending.md", opening: true, label: "Overview" },
+      extending("extend/stored-document", "Changing a stored document"),
       extending("extend/chart-type", "Adding a chart type"),
       extending("extend/data-source-engine", "Adding a data source engine"),
       extending("extend/synced-source", "Adding a synced source"),

@@ -8,6 +8,7 @@ import {
   type ParameterValue,
   type ParameterValues,
   type Visualization as StoredVisualization,
+  storedName,
   type TemplateTag,
 } from "@novi/core";
 import { textPlace } from "@novi/query";
@@ -25,6 +26,7 @@ import {
 } from "react";
 import { PHONE, useMediaQuery } from "../../../app/media.ts";
 import { t } from "../../../i18n/index.ts";
+import { upperLayer, watchCoverage } from "../../../ui/floating.tsx";
 import {
   Button,
   Dialog,
@@ -84,6 +86,8 @@ export interface SqlWorkspaceProps {
   snapshot: RunSnapshot;
   /** The saved question's run as saved, while the draft is the saved question: the page runs it. */
   savedRequest: RunRequest | null;
+  /** The saved question the draft is over: its answers name their columns as that one will. */
+  draftOf?: string | undefined;
   answerKey: number;
   values: ParameterValues;
   onValues: (values: ParameterValues) => void;
@@ -127,6 +131,7 @@ export function SqlWorkspace({
   runner,
   snapshot,
   savedRequest,
+  draftOf,
   answerKey,
   values,
   onValues,
@@ -221,7 +226,7 @@ export function SqlWorkspace({
       ? ran.request
       : (asSaved ??
         (editable
-          ? { kind: "query", answerKey, query: live, parameters: valuesFor(live, values) }
+          ? { kind: "query", answerKey, draftOf, query: live, parameters: valuesFor(live, values) }
           : null));
   // A draft only reruns text the person already ran, including a selection.
   // An access change while editing cannot submit the text being typed.
@@ -243,7 +248,13 @@ export function SqlWorkspace({
       const next: RunRequest =
         asSaved && withValues === values
           ? asSaved
-          : { kind: "query", answerKey, query: live, parameters: valuesFor(live, withValues) };
+          : {
+              kind: "query",
+              answerKey,
+              draftOf,
+              query: live,
+              parameters: valuesFor(live, withValues),
+            };
       setRan({ key: pageKey(text, tags, withValues), request: next, from: 0 });
       runner.run(next);
       return;
@@ -258,6 +269,7 @@ export function SqlWorkspace({
     const next: RunRequest = {
       kind: "query",
       answerKey,
+      draftOf,
       query: part,
       parameters: valuesFor(part, withValues),
     };
@@ -327,8 +339,11 @@ export function SqlWorkspace({
     return tags.map((tag) => tagParameter(tag, needed.has(tag.name)));
   }, [tags, found]);
   // A run refused for a tag's value opens that tag's control: a required tag the request
-  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic).
+  // left without one (`details.tag`), or a tag the text cannot run without (a diagnostic). It
+  // takes focus, so it waits until nothing lies over the page: opened under a dialog or the
+  // search, it would take the rest of what is being typed there.
   const [opened, setOpened] = useState<{ id: string; nonce: number } | null>(null);
+  const root = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (!isNoviError(failure)) return;
     const details = failure.details ?? {};
@@ -342,7 +357,20 @@ export function SqlWorkspace({
       }),
     ];
     const tag = named.find((name) => tags.some((candidate) => candidate.name === name));
-    if (tag !== undefined) setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
+    if (tag === undefined || !root.current) return;
+    let waits = true;
+    const open = () => {
+      waits = false;
+      setOpened((before) => ({ id: tag, nonce: (before?.nonce ?? 0) + 1 }));
+    };
+    // On a phone the controls are a sheet over the page: it goes on to the tag by itself.
+    if (upperLayer(document)?.querySelector(".dash-sheet")) {
+      open();
+      return;
+    }
+    return watchCoverage(root.current, (covered) => {
+      if (waits && !covered) open();
+    });
   }, [failure]);
   const sourceFor = useValuesSources(source.id, tags);
   const current = answersRequest(snapshot, request);
@@ -388,7 +416,7 @@ export function SqlWorkspace({
         if (phone) setReference(false);
       }}
       onField={(_table, field) => {
-        if (syntax) editor.current?.insert(nameInSql(field.name, syntax));
+        if (syntax) editor.current?.insert(nameInSql(storedName(field), syntax));
         if (phone) setReference(false);
       }}
     />
@@ -472,7 +500,7 @@ export function SqlWorkspace({
   if (language === undefined && languages.length > 0) {
     const mayChoose = source.access.canWriteNative;
     return (
-      <div className="sql-workspace">
+      <div className="sql-workspace" ref={root}>
         <p className="sql-workspace__notice">
           {mayChoose
             ? t(
@@ -518,7 +546,7 @@ export function SqlWorkspace({
   // Someone who may see the question and not write its SQL: its controls and its answer.
   if (!editable) {
     return (
-      <div className="sql-workspace">
+      <div className="sql-workspace" ref={root}>
         {filterBar}
         {asSaved ? (
           answer
@@ -530,7 +558,7 @@ export function SqlWorkspace({
   }
 
   return (
-    <div className="sql-workspace">
+    <div className="sql-workspace" ref={root}>
       <div className="sql-workspace__bar">
         {writable.length > 1 ? (
           <Select

@@ -7,6 +7,7 @@ import {
   formatDay,
   formatLocal,
   parseTime,
+  readableCalendar,
   resolveDateRange,
   shiftBucket,
   skippedLabelDistances,
@@ -19,6 +20,13 @@ import {
 const NY = "America/New_York";
 const KOLKATA = "Asia/Kolkata";
 const utc = (text: string) => Date.parse(text);
+
+it.each(["UTC", NY, KOLKATA])("bounds the wall readings the collector can read in %s", (zone) => {
+  const [first, last] = readableCalendar(zone);
+  const read = (wall: number) => zonedToEpoch(zonedParts(wall, "UTC"), zone);
+  for (const wall of [first, last]) expect(Math.abs(read(wall))).toBeLessThanOrEqual(8.64e15);
+  for (const wall of [first - 1, last + 1]) expect(Math.abs(read(wall)) <= 8.64e15).toBe(false);
+});
 
 describe("zonedParts and zonedToEpoch", () => {
   it("reads a zone's wall clock", () => {

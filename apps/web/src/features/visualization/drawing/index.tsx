@@ -116,7 +116,7 @@ export function DrawingView({
   reading,
   describedBy,
 }: DrawingViewProps) {
-  const { drawing } = drawn;
+  const drawing = (reading && drawn.readingDrawing) ?? drawn.drawing;
   const common = { result, label, onClick, takesClick, onRender };
   const described = { describedBy };
   // A grid's description is Herceg's to write, from words: the notices', where the page shows any.

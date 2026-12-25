@@ -24,8 +24,11 @@ it, or none.
 - If a save fails, your changes stay on the page.
 - If someone else changed the person first, choose **Keep my changes on top
   of theirs** or **Discard my changes**.
-- If you leave while it saves, Novi stops waiting for the answer. What you
-  sent may be saved or not: open the person again to see.
+- If you leave while it saves, what you sent may still be saved. Novi says
+  on the page you went to how it ended.
+- A new address ends an invitation they have not accepted: choose **New
+  invitation link**. [Reports by email](../dashboards/subscriptions.md) wait
+  until they sign in again with it.
 
 | In the menu | Does |
 | --- | --- |

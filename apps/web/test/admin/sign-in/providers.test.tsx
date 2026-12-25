@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 
 import { createNoviApp, NoviApp } from "../../../src/app/create.tsx";
 import { goAway } from "../../../src/features/auth/away.ts";
 import { changedRows } from "../../conflict.ts";
-import { openApp } from "../harness.tsx";
+import { toastSaying } from "../../toast.ts";
+import { openApp, refuse } from "../harness.tsx";
 import { ADMIN_ID, FakeSignInNovi, SALES_ID } from "./fake.ts";
 
 /**
@@ -23,6 +24,28 @@ vi.mock("../../../src/features/auth/away.ts", () => ({ goAway: vi.fn(() => true)
 beforeEach(() => vi.mocked(goAway).mockClear());
 afterEach(() => vi.unstubAllGlobals());
 
+/** A directory, as a provider that is saved holds it. */
+const DIRECTORY = {
+  type: "ldap",
+  slug: "ldap",
+  settings: {
+    host: "ldap.example.com",
+    security: "tls",
+    bindAs: "account",
+    bindDn: "cn=novi",
+    base: "ou=people",
+    loginAttributes: "uid",
+    idAttribute: "entryUUID",
+    nameAttribute: "cn",
+    emailAttribute: "mail",
+    wrongPasswords: 4,
+    groups: "attribute",
+    groupAttribute: "memberOf",
+    nested: false,
+  },
+  secrets: { bindPassword: true },
+};
+
 const patches = (api: FakeSignInNovi) => api.callsTo("PATCH", /^\/api\/v1\/sign-in-providers\//);
 
 describe("adding a provider", () => {
@@ -33,7 +56,7 @@ describe("adding a provider", () => {
       settings.issuer === "https://login.example.com"
         ? { ok: true }
         : { ok: false, problem: "Novi could not reach id.example.com." };
-    const app = openApp("/admin/sign-in/new", api);
+    const app = openApp("/admin/sign-in/new?type=oidc", api);
 
     const callback = await screen.findByRole("textbox", { name: "Callback address" });
     expect((callback as HTMLInputElement).value).toBe(
@@ -77,7 +100,7 @@ describe("adding a provider", () => {
   it("says what the server found wrong with a setting, beside it", async () => {
     const user = userEvent.setup();
     const api = new FakeSignInNovi();
-    openApp("/admin/sign-in/new", api);
+    openApp("/admin/sign-in/new?type=oidc", api);
     await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Okta");
     await user.type(screen.getByRole("textbox", { name: /^Issuer/ }), "http://id.example.com");
     await user.type(screen.getByRole("textbox", { name: /^Client ID/ }), "novi");
@@ -86,6 +109,386 @@ describe("adding a provider", () => {
       (await screen.findAllByText("The issuer must be an https address.")).length,
     ).toBeGreaterThan(0);
     expect(api.providers.size).toBe(0);
+  });
+});
+
+describe("a kind that sends the browser nowhere", () => {
+  it("is chosen among the kinds, and has no address to register", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const app = openApp("/admin/sign-in/new", api);
+    await user.click(await screen.findByRole("link", { name: "LDAP" }));
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Acme");
+    expect(screen.queryByRole("textbox", { name: "Callback address" })).toBeNull();
+
+    await user.type(screen.getByRole("textbox", { name: /^Server/ }), "ldap.example.com");
+    await user.type(screen.getByRole("textbox", { name: /^Account(?! password)/ }), "cn=novi");
+    await user.type(screen.getByLabelText(/^Account password/), "s3cret");
+    await user.type(screen.getByRole("textbox", { name: /^Search base/ }), "ou=people");
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/admin\/sign-in\/0/));
+    const [created] = api.callsTo("POST", /^\/api\/v1\/sign-in-providers$/);
+    expect(created?.body).toMatchObject({
+      type: "ldap",
+      slug: "ldap",
+      settings: {
+        host: "ldap.example.com",
+        security: "tls",
+        bindDn: "cn=novi",
+        bindPassword: "s3cret",
+        base: "ou=people",
+      },
+    });
+    expect(screen.queryByDisplayValue("s3cret")).toBeNull();
+  });
+
+  it("says what the server refuses of its account's password, and adds nothing", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    openApp("/admin/sign-in/new?type=ldap", api);
+    await user.type(await screen.findByRole("textbox", { name: /^Name/ }), "Acme");
+    await user.type(screen.getByRole("textbox", { name: /^Server/ }), "ldap.example.com");
+    await user.type(screen.getByRole("textbox", { name: /^Account(?! password)/ }), "cn=novi");
+    await user.type(screen.getByRole("textbox", { name: /^Search base/ }), "ou=people");
+    // Pasted with a character that shows nothing: there is something in the field to send.
+    await user.click(screen.getByLabelText(/^Account password/));
+    await user.paste("\u200b");
+    const words = /^Enter the account's password\. One that is blank, or shows nothing/;
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect((await screen.findByText(words)).closest("[role=alert]")?.textContent).toContain(
+      "Novi cannot use this provider",
+    );
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    expect(await screen.findByText("Novi could not add this provider")).toBeTruthy();
+    expect(screen.getAllByText(words)).toHaveLength(2);
+    expect(api.providers.size).toBe(0);
+  });
+
+  describe("the stand-in for the server, asked about the account's password", () => {
+    /** Checks, adds, and saves a directory with `changes` to its settings; what each came to. */
+    async function ask(changes: Record<string, string | null>) {
+      const api = new FakeSignInNovi();
+      const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+      const settings = { ...DIRECTORY.settings, ...changes };
+      const send = async (method: string, path: string, body: unknown) => {
+        const answer = await api.fetch(`/api/v1/sign-in-providers${path}`, {
+          method,
+          body: JSON.stringify(body),
+        });
+        return { status: answer.status, body: await answer.json() };
+      };
+      const saved = { id: acme.id, revision: acme.revision };
+      return {
+        checkedNew: await send("POST", "/check", { type: "ldap", settings }),
+        checkedSaved: await send("POST", "/check", { type: "ldap", settings, saved }),
+        added: await send("POST", "", { type: "ldap", slug: "ldap-2", name: "Bolt", settings }),
+        changed: await send("PATCH", `/${acme.id}`, { revision: 1, settings }),
+        providers: [...api.providers.values()].map(({ name, revision }) => [name, revision]),
+        stored: () => api.providers.get(acme.id)?.secrets,
+      };
+    }
+    const refused = {
+      status: 400,
+      body: { error: { code: "invalid-request", details: { field: "bindPassword" } } },
+    };
+    const cannot = {
+      status: 200,
+      body: { ok: false, problem: expect.stringMatching(/^Enter the account's password\./) },
+    };
+    const can = { status: 200, body: { ok: true } };
+
+    it.each([
+      ["blanks", " \t "],
+      ["a zero-width space", "\u200b"],
+      ["a NUL", "s3cret\0"],
+      ["half a character", "\ud83d"],
+      ["none, in place of the stored one", null],
+    ])(
+      "refuses one that no directory could check, as the server does: %s",
+      async (_name, given) => {
+        const { stored, ...answers } = await ask({ bindPassword: given });
+        expect(answers).toMatchObject({
+          checkedNew: cannot,
+          checkedSaved: cannot,
+          added: refused,
+          changed: refused,
+          providers: [["Acme", 1]],
+        });
+        expect(stored()).toEqual({ bindPassword: true });
+      },
+    );
+
+    it("keeps the stored one when it is left out, which a new provider has none of", async () => {
+      const { stored, ...answers } = await ask({});
+      expect(answers).toMatchObject({
+        checkedNew: cannot,
+        checkedSaved: can,
+        added: refused,
+        changed: { status: 200 },
+        providers: [["Acme", 2]],
+      });
+      expect(stored()).toEqual({ bindPassword: true });
+    });
+
+    it("needs none where people are found as no one, and keeps none", async () => {
+      // Nor is a stored one asked for again when the server changes: it goes nowhere.
+      const { stored, ...answers } = await ask({ bindAs: "anonymous", host: "other.example.com" });
+      expect(answers).toMatchObject({
+        checkedNew: can,
+        checkedSaved: can,
+        added: { status: 200 },
+        changed: { status: 200 },
+        providers: [
+          ["Acme", 2],
+          ["Bolt", 1],
+        ],
+      });
+      expect(stored()).toEqual({ bindPassword: false });
+    });
+  });
+
+  it("says in one line what an unencrypted connection means", async () => {
+    openApp("/admin/sign-in/new?type=ldap", new FakeSignInNovi());
+    const open = await screen.findByRole("radio", { name: /^Not encrypted/ });
+    expect((open as HTMLInputElement).checked).toBe(false);
+    expect(
+      screen.getByText(
+        "Anyone on the network between Novi and the directory can read everyone's password.",
+      ),
+    ).toBeTruthy();
+  });
+
+  it("checks a saved one with its stored password, which it asks for again where it would go elsewhere", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Novi can use this provider")).toBeTruthy();
+    const [checked] = api.callsTo("POST", /\/check$/);
+    expect(checked?.body).toMatchObject({ saved: { id: acme.id, revision: 1 } });
+    expect(JSON.stringify(checked?.body)).not.toContain("bindPassword");
+
+    await user.type(screen.getByRole("textbox", { name: /^Server/ }), ".elsewhere.example");
+    await user.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Novi cannot use this provider")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect(await screen.findByText("Novi could not save the changes")).toBeTruthy();
+    expect(api.providers.get(acme.id)?.settings.host).toBe("ldap.example.com");
+  });
+
+  it("is tried with a name and a password, and says what was wrong in its own words", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+    api.tryHere = ({ name, password }) =>
+      name === "bo" && password === "right"
+        ? {
+            status: "signed-in",
+            identity: { subject: "id-1", email: "bo@example.com", emailVerified: null, name: "Bo" },
+            claims: [{ name: "groups", value: ["cn=sales"] }],
+            decision: { admitted: false, failure: "not-admitted", user: null },
+          }
+        : {
+            status: "failed",
+            failure: "refused",
+            problem: null,
+            said: "The directory did not take the password.",
+          };
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    const trial = await screen.findByRole("region", { name: "Try it" });
+    await user.type(within(trial).getByLabelText("User name"), "bo");
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(within(trial).getByText("Enter a password.")).toBeTruthy();
+    expect(api.callsTo("POST", /\/trial/)).toHaveLength(0);
+
+    await user.type(within(trial).getByLabelText("Password"), "wrong");
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(await within(trial).findByText("The directory did not take the password.")).toBeTruthy();
+
+    // Sent, the password is not kept: it is typed again. An answer to another one is out of date.
+    const password = within(trial).getByLabelText("Password") as HTMLInputElement;
+    expect(password.value).toBe("");
+    await user.type(password, "right");
+    expect(within(trial).queryByText("The directory did not take the password.")).toBeNull();
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(await within(trial).findByText("bo@example.com, verification not said")).toBeTruthy();
+    expect(goAway).not.toHaveBeenCalled();
+  });
+
+  describe("tried while another administrator changes it", () => {
+    /** Acme's page, whose trial answers in the directory's place, and the change made elsewhere. */
+    async function tryingAcme() {
+      const user = userEvent.setup();
+      const api = new FakeSignInNovi();
+      const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+      api.tryHere = () => ({
+        status: "failed",
+        failure: "refused",
+        problem: null,
+        said: "The directory did not take the password.",
+      });
+      const app = openApp(`/admin/sign-in/${acme.id}`, api);
+      const trial = await screen.findByRole("region", { name: "Try it" });
+      await user.type(within(trial).getByLabelText("User name"), "bo");
+      await user.type(within(trial).getByLabelText("Password"), "bo's password");
+      const change = () =>
+        api.changeElsewhere(acme.id, {
+          settings: { ...DIRECTORY.settings, host: "other.example.com" },
+        });
+      return {
+        api,
+        trial,
+        change,
+        send: () => user.click(within(trial).getByRole("button", { name: "Try it" })),
+        async readAgain() {
+          await act(() => app.queryClient.invalidateQueries());
+          await screen.findByDisplayValue("other.example.com");
+        },
+        password: () => (within(trial).getByLabelText("Password") as HTMLInputElement).value,
+      };
+    }
+    const FOUND = "The directory did not take the password.";
+
+    it("sends the revision its page shows, and is refused where that is not the saved one", async () => {
+      const { api, trial, change, send } = await tryingAcme();
+      change();
+      await send();
+      expect(
+        await within(trial).findByText(/^Someone changed Acme since you opened it\./),
+      ).toBeTruthy();
+      expect(api.callsTo("POST", /\/trial\/here$/)[0]?.body).toEqual({
+        revision: 1,
+        name: "bo",
+        password: "bo's password",
+      });
+      expect(within(trial).queryByText(FOUND)).toBeNull();
+    });
+
+    it("drops what it found once the page shows the change", async () => {
+      const { trial, change, send, readAgain } = await tryingAcme();
+      await send();
+      await within(trial).findByText(FOUND);
+      change();
+      await readAgain();
+      expect(within(trial).queryByText(FOUND)).toBeNull();
+    });
+
+    it("drops a password typed for the settings it showed before", async () => {
+      const { change, readAgain, password } = await tryingAcme();
+      expect(password()).toBe("bo's password");
+      change();
+      await readAgain();
+      expect(password()).toBe("");
+    });
+
+    it("drops one still on its way", async () => {
+      const { api, trial, change, send, readAgain } = await tryingAcme();
+      const held = api.wire.hold("POST", /\/trial\/here$/);
+      await send();
+      await waitFor(() => expect(held.count()).toBe(1));
+      change();
+      await readAgain();
+      held.end();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(within(trial).queryByText(FOUND)).toBeNull();
+      expect(within(trial).queryByRole("alert")).toBeNull();
+    });
+  });
+
+  describe("checked while another administrator changes it", () => {
+    const GOOD = "Novi can use this provider";
+
+    /** Acme's page, whose first server answers and whose other does not, and the change made elsewhere. */
+    async function checkingAcme() {
+      const user = userEvent.setup();
+      const api = new FakeSignInNovi();
+      const acme = api.addProvider({ name: "Acme", ...DIRECTORY });
+      api.check = ({ host }) =>
+        host === DIRECTORY.settings.host
+          ? { ok: true }
+          : { ok: false, problem: "Novi could not connect to it." };
+      const app = openApp(`/admin/sign-in/${acme.id}`, api);
+      const button = await screen.findByRole("button", { name: "Check" });
+      return {
+        user,
+        api,
+        check: () => user.click(button),
+        async changedElsewhere() {
+          api.changeElsewhere(acme.id, {
+            settings: { ...DIRECTORY.settings, host: "other.example.com" },
+          });
+          await act(() => app.queryClient.invalidateQueries());
+        },
+        shows: (host: string) => screen.findByDisplayValue(host),
+      };
+    }
+
+    it("drops what it found once the page shows the change, and checks that when asked", async () => {
+      const { api, check, changedElsewhere, shows } = await checkingAcme();
+      await check();
+      await screen.findByText(GOOD);
+      await changedElsewhere();
+      await shows("other.example.com");
+      expect(screen.queryByText(GOOD)).toBeNull();
+      await check();
+      expect(await screen.findByText("Novi could not connect to it.")).toBeTruthy();
+      expect(api.callsTo("POST", /\/check$/).at(-1)?.body).toMatchObject({
+        saved: { revision: 2 },
+      });
+    });
+
+    it("drops one still on its way", async () => {
+      const { api, check, changedElsewhere, shows } = await checkingAcme();
+      const held = api.wire.hold("POST", /\/check$/);
+      await check();
+      await waitFor(() => expect(held.count()).toBe(1));
+      expect(screen.getByText("Checking the provider…")).toBeTruthy();
+      await changedElsewhere();
+      await shows("other.example.com");
+      expect(screen.queryByText("Checking the provider…")).toBeNull();
+      // Nobody waits for it: it is stopped, and what might still come of it is no one's.
+      await waitFor(() => expect(held.count()).toBe(0));
+      held.end();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(screen.queryByText(GOOD)).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+    });
+
+    it("keeps what it found of a draft, which stays on the read it was started from", async () => {
+      const { user, check, changedElsewhere, shows } = await checkingAcme();
+      await user.type(screen.getByRole("textbox", { name: /^Name/ }), " directory");
+      await check();
+      await screen.findByText(GOOD);
+      await changedElsewhere();
+      await shows(DIRECTORY.settings.host);
+      expect(screen.getByText(GOOD)).toBeTruthy();
+    });
+  });
+
+  it("says why this server cannot turn one on, or try it", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    api.cannotUse.set("proxy", "This server takes no proxy's word for who someone is.");
+    const door = api.addProvider({
+      name: "Front door",
+      type: "proxy",
+      slug: "proxy",
+      settings: { userHeader: "X-Acme-User", groupsSeparator: "comma" },
+      secrets: {},
+    });
+    openApp(`/admin/sign-in/${door.id}`, api);
+    await user.click(await screen.findByRole("button", { name: "Turn on" }));
+    expect(
+      await screen.findByText("This server takes no proxy's word for who someone is."),
+    ).toBeTruthy();
+    expect(api.providers.get(door.id)?.enabled).toBe(false);
+    const trial = screen.getByRole("region", { name: "Try it" });
+    expect(within(trial).queryByLabelText("Password")).toBeNull();
+    await user.click(within(trial).getByRole("button", { name: "Try it" }));
+    expect(
+      await within(trial).findByText("This server takes no proxy's word for who someone is."),
+    ).toBeTruthy();
   });
 });
 
@@ -111,6 +514,27 @@ describe("a provider's page", () => {
     expect(patches(api)[1]?.body).toMatchObject({
       revision: 2,
       settings: { clientSecret: "new-secret" },
+    });
+  });
+
+  it("asks for the secret again when the issuer changes, and saves with the one typed", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const acme = api.addProvider({ name: "Acme" });
+    openApp(`/admin/sign-in/${acme.id}`, api);
+    await user.type(await screen.findByRole("textbox", { name: /^Issuer/ }), "/other");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    expect((await screen.findAllByText("Enter the clientSecret again.")).length).toBeGreaterThan(0);
+    expect(api.providers.get(acme.id)?.settings.issuer).toBe("https://login.example.com");
+
+    await user.click(screen.getByRole("button", { name: "Replace Client secret" }));
+    await user.type(screen.getByLabelText(/^Client secret/), "for the other issuer");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() =>
+      expect(api.providers.get(acme.id)?.settings.issuer).toBe("https://login.example.com/other"),
+    );
+    expect(patches(api).at(-1)?.body).toMatchObject({
+      settings: { clientSecret: "for the other issuer" },
     });
   });
 
@@ -173,6 +597,107 @@ describe("a provider's page", () => {
     expect(patches(api)).toHaveLength(1);
     expect((name as HTMLInputElement).value).toBe("Okta AB");
     expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
+  });
+
+  it("keeps a name put back while its save is on its way as a change", async () => {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const okta = api.addProvider({ name: "Okta" });
+    openApp(`/admin/sign-in/${okta.id}`, api);
+    const name = (await screen.findByRole("textbox", { name: /^Name/ })) as HTMLInputElement;
+    await user.type(name, " A");
+    const held = api.wire.hold("PATCH", /sign-in-providers\//);
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    await user.clear(name);
+    await user.type(name, "Okta");
+    held.end();
+    expect(await screen.findByText(toastSaying("Saved"))).toBeTruthy();
+    expect(name.value).toBe("Okta");
+    expect(screen.getByRole("button", { name: "Save changes" })).toHaveProperty("disabled", false);
+  });
+
+  it.each([
+    ["made", "Saved Okta A"],
+    ["refused", "Novi could not save Okta"],
+  ])(
+    "asks before the page is left during a save, and says there that it was %s",
+    async (end, says) => {
+      const user = userEvent.setup();
+      const api = new FakeSignInNovi();
+      const okta = api.addProvider({ name: "Okta" });
+      const app = openApp(`/admin/sign-in/${okta.id}`, api);
+      await user.type(await screen.findByRole("textbox", { name: /^Name/ }), " A");
+      if (end === "refused") {
+        api.wire.interrupt("PATCH", /sign-in-providers\//, () =>
+          refuse(403, "forbidden", "Only administrators can do this."),
+        );
+      }
+      const held = api.wire.hold("PATCH", /sign-in-providers\//);
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(held.count()).toBe(1));
+      act(() => void app.router.navigate({ to: "/admin/sign-in" }));
+      const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+      await user.click(within(leave).getByRole("button", { name: "Leave" }));
+      await waitFor(() => expect(app.router.state.location.pathname).toBe("/admin/sign-in"));
+      held.end();
+      expect(await screen.findByText(toastSaying(says))).toBeTruthy();
+      // The list they went to has it, though it was read before the answer.
+      if (end === "made") expect(await screen.findByRole("link", { name: /Okta A/ })).toBeTruthy();
+      else expect(screen.getByText("Only administrators can do this.")).toBeTruthy();
+      await user.click(screen.getByRole("button", { name: "Open" }));
+      await waitFor(() =>
+        expect(app.router.state.location.pathname).toBe(`/admin/sign-in/${okta.id}`),
+      );
+    },
+  );
+
+  /** The form of a new provider named Okta, whose adding waits for its answer. */
+  async function adding() {
+    const user = userEvent.setup();
+    const api = new FakeSignInNovi();
+    const held = api.wire.hold("POST", /^\/api\/v1\/sign-in-providers$/);
+    const app = openApp("/admin/sign-in/new", api);
+    const name = (await screen.findByRole("textbox", { name: /^Name/ })) as HTMLInputElement;
+    await user.type(name, "Okta");
+    await user.type(screen.getByRole("textbox", { name: /^Issuer/ }), "https://id.example.com");
+    await user.type(screen.getByRole("textbox", { name: /^Client ID/ }), "novi");
+    await user.type(screen.getByLabelText(/^Client secret/), "s3cret");
+    await user.click(screen.getByRole("button", { name: "Add provider" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    return { user, api, app, held, name };
+  }
+
+  it("does not bring back a person who chose to leave while a provider was being added", async () => {
+    const { user, api, app, held } = await adding();
+    act(() => void app.router.navigate({ to: "/admin/groups" }));
+    const leave = await screen.findByRole("alertdialog", { name: "Leave while saving?" });
+    // The answer comes once they said so, before the page they chose is shown.
+    const stop = app.router.history.subscribe(() => {
+      stop();
+      held.end();
+    });
+    await user.click(within(leave).getByRole("button", { name: "Leave" }));
+    await screen.findByRole("heading", { name: "Groups", level: 1 });
+    expect(await screen.findByText(toastSaying("Added Okta"))).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe("/admin/groups");
+    const [made] = [...api.providers.keys()];
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toBe(`/admin/sign-in/${made}`));
+  });
+
+  it("keeps what was changed while a provider was being added, to be saved to it", async () => {
+    const { user, api, app, held, name } = await adding();
+    await user.type(name, " main");
+    held.end();
+    expect(await screen.findByText(toastSaying("Added Okta"))).toBeTruthy();
+    expect(app.router.state.location.pathname).toBe("/admin/sign-in/new");
+    expect(name.value).toBe("Okta main");
+    await user.click(screen.getByRole("button", { name: "Save changes" }));
+    await waitFor(() => expect(app.router.state.location.pathname).toMatch(/^\/admin\/sign-in\/0/));
+    // The name alone: the secret was kept with what was added.
+    expect(patches(api).map((call) => call.body)).toEqual([{ revision: 1, name: "Okta main" }]);
+    expect(api.callsTo("POST", /^\/api\/v1\/sign-in-providers$/)).toHaveLength(1);
   });
 
   it("sets who gets an account, and refuses rules the server would refuse before sending", async () => {
@@ -284,7 +809,7 @@ describe("a provider's page", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Turn off Okta?" });
     expect(
       await within(dialog).findByText(
-        "Single sign-on is required and this is the only provider on. Stop requiring single sign-on first.",
+        "Single sign-on is required and this is the only provider people can sign in through. Stop requiring single sign-on first.",
       ),
     ).toBeTruthy();
     const confirm = within(dialog).getByRole("button", { name: "Turn off" });
@@ -492,6 +1017,24 @@ describe("requiring single sign-on", () => {
     expect(
       screen.getByText("Sign in through a provider that is on first, so you know it works."),
     ).toBeTruthy();
+  });
+
+  it("does not count one that is on where this server cannot use it", async () => {
+    const api = new FakeSignInNovi();
+    api.cannotUse.set("proxy", "This server takes no proxy's word for who someone is.");
+    const door = api.addProvider({
+      name: "Front door",
+      type: "proxy",
+      slug: "proxy",
+      enabled: true,
+      settings: { userHeader: "X-Acme-User", groupsSeparator: "comma" },
+      secrets: {},
+    });
+    api.sessionThrough = door.id;
+    openApp("/admin/sign-in", api);
+    const toggle = await screen.findByRole("switch", { name: /Require single sign-on/ });
+    expect(toggle).toHaveProperty("disabled", true);
+    expect(screen.getByText("First turn on a provider people can sign in through.")).toBeTruthy();
   });
 
   it("says who could not sign in before it is turned on", async () => {

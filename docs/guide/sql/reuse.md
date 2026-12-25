@@ -11,10 +11,12 @@ data source too. To see the answer, others need what
 [any SQL question](editor.md#who-sees-what) needs.
 
 A question built on SQL reads the columns the query gave when it last ran
-as saved. After you change them, run the saved question once more.
+as saved. After you change the SQL, run the saved question once more: until
+then, questions built on it do not run.
 
-- Give every column a name of its own: `count(*) AS orders`. Two columns
-  with one name cannot be told apart.
+- Give every column a name of its own: `count(*) AS orders`. Two of one name
+  are told apart by their place, as "amount, 2nd" and "amount, 3rd", and
+  after a change to the SQL they have to be chosen again.
 - Give its [variables](variables.md) defaults, or leave them optional. The
   question on top has no controls for them.
 - The query must be in SQL. A question in InfluxQL cannot be built on.

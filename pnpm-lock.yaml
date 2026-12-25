@@ -328,6 +328,9 @@ importers:
       hono:
         specifier: ^4.13.23
         version: 4.13.23
+      ldapts:
+        specifier: 9.3.11
+        version: 9.3.11
       nodemailer:
         specifier: ^10.6.7
         version: 10.6.7
@@ -3222,7 +3225,7 @@ packages:
     resolution: {integrity: sha512-1ALZXSmCGmW3h8AMz4R4+QKSKFi7sNgXLVwmwB8FYVtl1CwQ3WDkSAEY/d5tp1g/vbQgq2s1WlHgfO3jbw1TsA==}
 
   herceg@file:vendor/herceg-0.1.0.tgz:
-    resolution: {integrity: sha512-bx90ooxsF1bLFzaS99ATcPr+ZFxFt5sqLcDriDyJoe95bpekqs/FfpZXNCYgyOjAZpJHi8bONke2MaMCsw+frA==, tarball: file:vendor/herceg-0.1.0.tgz}
+    resolution: {integrity: sha512-v0U/dytoN9k+hx4ovPZOYKacrC+/g4BDMQBDjeLVBeawI8rnuz/GWlC6EUa29FyiFYghuIDOF6vkuYyDGbuINA==, tarball: file:vendor/herceg-0.1.0.tgz}
     version: 0.1.0
     engines: {node: '>=20'}
 
@@ -3278,6 +3281,10 @@ packages:
 
   js-tokens@4.0.0:
     resolution: {integrity: sha512-RdJUflcE3cUzKiMqQgsCu06FPu9UdIJO0beYbPhHN4k6apgJtifcoCtT9bcxOpYBtpD2kCM6Sbzg4CausW/PKQ==}
+
+  ldapts@9.3.11:
+    resolution: {integrity: sha512-uc0DQcwQvYVgYJCAlhhzxeI7Ltw7kqskbCUF2+QCTowYonjZm7HkXx2oluooQoCx+VwngqJ1WMQA+FYdSO+p7A==}
+    engines: {node: '>=22'}
 
   lightningcss-android-arm64@1.33.0:
     resolution: {integrity: sha512-gEpRTalKdosp4Bb8qWtc2iOgE5SeIHlpS1up9bFq2wAyYhl1UdTObYiHe98zEM9SQvSoqQZ1IQD0JNpg3Ml5pg==}
@@ -4009,6 +4016,9 @@ packages:
 
   stringify-entities@4.0.5:
     resolution: {integrity: sha512-jNuI2fNNw5ecxrWmgm90R3iH0Kc/94AQwoQWoSUYphWzvmUA2pjFG34H56Z7Z3FkvH3FpYwwewKAa97oQnPFhw==}
+
+  strict-event-emitter-types@2.0.0:
+    resolution: {integrity: sha512-Nk/brWYpD85WlOgzw5h173aci0Teyv8YdIAEtV+N88nDB0dLlazZyJMIsN6eo1/AR61l+p6CJTG1JIyFaoNEEA==}
 
   style-mod@4.1.5:
     resolution: {integrity: sha512-WQ2llCZa9sZSkJA+aOwpg5DkfbAXFKGh//t3MRTBeruFiSBC+GXUmbBzrw3bXyboCWAbtCW9InDfBsXrRD/rAg==}
@@ -6753,6 +6763,10 @@ snapshots:
 
   js-tokens@4.0.0: {}
 
+  ldapts@9.3.11:
+    dependencies:
+      strict-event-emitter-types: 2.0.0
+
   lightningcss-android-arm64@1.33.0:
     optional: true
 
@@ -7834,6 +7848,8 @@ snapshots:
     dependencies:
       character-entities-html4: 2.1.0
       character-entities-legacy: 3.0.0
+
+  strict-event-emitter-types@2.0.0: {}
 
   style-mod@4.1.5: {}
 

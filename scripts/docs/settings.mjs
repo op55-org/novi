@@ -35,6 +35,14 @@ export const SETTINGS = [
           "The proxies whose `X-Forwarded-For` is believed. See [Behind a proxy](../../running.md#behind-a-proxy).",
       },
       {
+        name: "NOVI_SIGN_IN_PROXIES",
+        unset: "None",
+        accepts:
+          "addresses, and networks no wider than a `/24` (a `/64` for IPv6), separated by commas",
+        holds:
+          "The proxies whose word is taken for who a person is, and nothing else. See [Behind a proxy that signs people in](../../running.md#behind-a-proxy-that-signs-people-in).",
+      },
+      {
         name: "NOVI_LOG_LEVEL",
         default: "info",
         holds: "The least important line logged. Logs are JSON, a line each.",

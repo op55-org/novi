@@ -22,6 +22,7 @@ export {
   type DialogProps,
 } from "./Dialog.tsx";
 export { Entries, type EntriesProps, type Entry } from "./Entries.tsx";
+export { useEscape } from "./escape.ts";
 export { Field, FieldSet, useFieldControl, useFieldLabel } from "./Field.tsx";
 export { AdvancedOptions, Form } from "./Form.tsx";
 export { FloatingContainer, useFloatingContainer } from "./floating.tsx";
@@ -76,3 +77,4 @@ export {
   useToast,
 } from "./Toast.tsx";
 export { Tooltip, TooltipProvider } from "./Tooltip.tsx";
+export { wholeOnHover } from "./wholeOnHover.ts";

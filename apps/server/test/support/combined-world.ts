@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { DuckDBInstance } from "@duckdb/node-api";
-import { duckdbCombiner, duckdbDriver, sqliteDriver } from "@novi/connectors";
+import { type Driver, duckdbCombiner, duckdbDriver, sqliteDriver } from "@novi/connectors";
 import {
   attr,
   call,
@@ -144,6 +144,8 @@ export interface CombinedWorldOptions {
   shopSql?: string;
   /** Additional tables for a run on Ledger and its copy. */
   ledgerSql?: string;
+  /** The driver of Ledger and its copy, in place of DuckDB's as it is. */
+  duckdb?: Driver;
 }
 
 export async function buildCombinedWorld(
@@ -184,11 +186,12 @@ async function buildIn(dir: string, options: CombinedWorldOptions): Promise<Comb
   copyFileSync(ledgerPath, ledgerCopyPath);
 
   const holds = options.holds;
+  const ledgers = options.duckdb ?? duckdbDriver();
   const server = await createTestServer({
     engines: [
       { driver: holds ? holds.driver(sqliteDriver()) : sqliteDriver(), dialect: sqlite },
       {
-        driver: holds ? holds.driver(duckdbDriver()) : duckdbDriver(),
+        driver: holds ? holds.driver(ledgers) : ledgers,
         dialect: duckdb,
         combines: holds ? holds.combiner(duckdbCombiner()) : duckdbCombiner(),
       },

@@ -56,5 +56,9 @@ types cannot change the query.
 
 ## On a dashboard
 
-[A dashboard's filter](../dashboards/filters.md) connects to a value of the
-same type, and to a field filter as it does to the column itself.
+[A dashboard's filter](../dashboards/filters.md) connects to a variable of
+the same type. Where people may choose several values, the variable has to
+take several too, and a field filter has to have the same **Condition**.
+
+A filter someone cleared stays clear: the variable's **Default** does not
+come back. It counts only for a filter nobody has set.

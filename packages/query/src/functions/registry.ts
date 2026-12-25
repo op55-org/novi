@@ -110,9 +110,15 @@ export interface FunctionDef {
   /** The options it takes, checked when resolving. Absent: it takes none. */
   options?: z.ZodType<Record<string, Json>> | undefined;
   returns: ReturnRule;
-  /** Arguments whose values can pass through to the result unchanged.
-   * Absent for functions which only compute a value from their inputs. */
-  valueArguments?: "all" | ((call: CallInfo) => readonly number[]);
+  /** Arguments whose values the result might reveal, including part of a value.
+   * Assume all unless the function rules some out. */
+  valueArguments?: "all" | "none" | ((call: CallInfo) => readonly number[]);
+  /**
+   * Set where it asks only whether its argument is there (a count, a test for
+   * missing), so a column of no one kind can be given to it. Anything else
+   * computes from its arguments, and refuses such a column.
+   */
+  presence?: true;
   /** When its result is missing. */
   missing: MissingRule;
   /** A further check of the arguments and options; returns what is wrong. */

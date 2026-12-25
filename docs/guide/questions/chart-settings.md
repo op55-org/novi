@@ -67,11 +67,13 @@ view.
 
 | A cell | Means |
 | --- | --- |
-| Blank | No records there, or a value that cannot be worked out from parts, such as an average of averages. |
+| Blank | No records there. |
+| Several values | Its records differ in a value that cannot be added up, such as an average, a text, or yes and no. |
 | The words given for **Missing values**, in the settings of its column | There are records, but no value. |
 
-With text, or yes and no, in its cells, a pivot shows only the rows the
-question returned.
+A pivot with too many columns to draw is shown as a table. One too large for
+the database to work out shows the rows the question returned. The line
+under each says so. Choose fewer values, or filter the grouping across.
 
 ## Others
 

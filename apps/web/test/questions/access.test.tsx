@@ -88,4 +88,76 @@ describe("building with less access", () => {
     expect(api.runs[1]?.query?.stages[0]?.breakouts).toBeUndefined();
     expect(screen.queryByText(/build questions on Customers/)).toBeNull();
   });
+
+  describe("choosing other data", () => {
+    /** Orders of past years: each of a gift card, which has no name, where Orders has a customer. */
+    const archive: TableMetadata = {
+      ...orders,
+      id: "0193a000-0000-7000-9000-0000000000e0",
+      name: "archive",
+      displayName: "Archive",
+      fields: orders.fields.map((field, index) => ({
+        ...field,
+        id: `0193a000-0000-7000-8000-0000000000e${index}`,
+        foreignKey: field.foreignKey ? { ...field.foreignKey, table: "cards" } : null,
+      })),
+    };
+    const cards: TableMetadata = {
+      ...customers,
+      id: "0193a000-0000-7000-9000-0000000000c0",
+      name: "cards",
+      displayName: "Cards",
+      fields: customers.fields
+        .filter((field) => field.name !== "name")
+        .map((field, index) => ({ ...field, id: `0193a000-0000-7000-8000-0000000000c${index}` })),
+      access: { level: "view", rowsLimited: false },
+    };
+
+    /** The page on Orders grouped by Status and a column of its customer; may only see Cards. */
+    async function groupedBy(name: string) {
+      const api = shop();
+      api.tables = [orders, customers, archive, cards];
+      const grouped: StructuredQuery = {
+        ...ordersQuery(),
+        stages: [
+          {
+            breakouts: [
+              { name: "status", expr: { type: "column", name: "status" } },
+              { name, expr: { type: "column", name, via: ["customer_id"] } },
+            ],
+            aggregations: [{ name: "count", expr: { type: "call", fn: "count", args: [] } }],
+          },
+        ],
+      };
+      openQuestion(api, withDraft("/question/new", draftOf(grouped)));
+      const user = userEvent.setup();
+      await user.click(await screen.findByRole("button", { name: "Data: Orders" }));
+      const data = await screen.findByRole("dialog", { name: "Data" });
+      const choose = async (option: RegExp) =>
+        user.click(await within(data).findByRole("option", { name: option }));
+      return { api, data, choose };
+    }
+
+    it("takes data that keeps nothing of a table the person may only see, and says what went", async () => {
+      const { api, choose } = await groupedBy("name");
+      await choose(/^Archive/);
+      await screen.findByRole("button", { name: "Data: Archive" });
+      expect(await screen.findByText(/^Removed .*Cards has no column named name\./)).toBeDefined();
+      await waitFor(() =>
+        expect(api.runs.at(-1)?.query).toMatchObject({
+          source: { type: "table", schema: null, table: "archive" },
+          stages: [{ breakouts: [{ name: "status" }] }],
+        }),
+      );
+    });
+
+    it("refuses data that would keep a column of one, and keeps the question", async () => {
+      const { data, choose } = await groupedBy("country");
+      await choose(/^Archive/);
+      expect((await within(data).findByRole("alert")).textContent).toBe(
+        "You may not build questions on Cards.",
+      );
+      expect(screen.getByRole("button", { name: "Data: Orders" })).toBeDefined();
+    });
+  });
 });

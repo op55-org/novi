@@ -11,7 +11,8 @@ import { FakeQuestionApi, openQuestion, savedQuestion } from "./harness.tsx";
 /**
  * A filter a drill made, a range of instants, read back into its editor:
  * the calendar shows its days in the report's zone, whatever the
- * browser's, and Update keeps it as it was until a day is changed.
+ * browser's, and Update keeps it as it was: every end but one whose day
+ * is changed.
  */
 
 const REPORT = "Europe/Berlin";
@@ -58,17 +59,35 @@ describe("a range a drill made", () => {
     });
   }
 
-  it("becomes whole days once a day is changed", async () => {
+  // "Is within" stays "is within": as "is between", the untouched end would let April's first instant through.
+  it.each([
+    {
+      changed: "Last day",
+      to: "2026-03-15",
+      ends: [lit(MARCH.from, "datetime"), lit("2026-03-16", "date")],
+      words: "is from March 1, 2026 through March 15, 2026",
+    },
+    {
+      changed: "First day",
+      to: "2026-03-10",
+      ends: [lit("2026-03-10", "date"), lit(MARCH.to, "datetime")],
+      words: "is from March 10, 2026 through March 31, 2026",
+    },
+    {
+      changed: "First day",
+      to: "",
+      ends: [lit(null), lit(MARCH.to, "datetime")],
+      words: "is before April 1, 2026",
+    },
+  ])("keeps the instant at its other end when its $changed becomes “$to”", async (edit) => {
     process.env.TZ = "America/Los_Angeles";
     const view = renderSentence(drilled(), REPORT);
     const { user, day, update } = await open();
-    fireEvent.change(day("Last day"), { target: { value: "2026-03-15" } });
+    fireEvent.change(day(edit.changed), { target: { value: edit.to } });
     await user.click(update());
-    await screen.findByRole("button", {
-      name: "Filter: Created at is between March 1, 2026 and March 15, 2026",
-    });
+    await screen.findByRole("button", { name: `Filter: Created at ${edit.words}` });
     expect(view.query().stages[0]?.filters).toEqual([
-      call("between", [col("created_at"), lit("2026-03-01", "date"), lit("2026-03-15", "date")]),
+      call("time-range", [col("created_at"), ...edit.ends]),
     ]);
   });
 });
