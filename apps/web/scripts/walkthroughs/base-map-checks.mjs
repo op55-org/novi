@@ -80,9 +80,11 @@ export async function checkMaps({
   const browser = await chromium.launch({ channel: "chrome" });
   try {
     const problems = [];
-    const open = async (viewport) => {
+    const open = async (viewport, touch = false) => {
       const page = await browser.newPage({
         viewport,
+        hasTouch: touch,
+        isMobile: touch,
         colorScheme: theme,
         deviceScaleFactor: viewport === phone ? 2 : 1,
       });
@@ -239,6 +241,12 @@ export async function checkMaps({
       await checkQueue(view.page, view.requests, `${base}/dashboard/${scrolling.id}`);
       await view.page.close();
     }
+    const mouse = await open(desktop);
+    await checkMouse(mouse.page, `${base}/dashboard/${scrolling.id}`);
+    await mouse.page.close();
+    const finger = await open(phone, true);
+    await checkFinger(finger.page, `${base}/dashboard/${scrolling.id}`);
+    await finger.page.close();
     assert.deepEqual(problems, []);
     console.log(`Checked tile requests, coverage, zoom, layout and theme recovery in ${theme}`);
   } finally {
@@ -367,6 +375,92 @@ async function checkQueue(page, requests, dash) {
       await page.unroute(pattern);
     }
   }
+}
+
+/** Opens a dashboard's first map: its canvas, and where its points are drawn now. */
+async function firstMap(page, dash) {
+  const card = ".dash-card .viz-chart";
+  await page.goto(dash);
+  await drawn(page, card);
+  await page.waitForLoadState("networkidle");
+  const canvas = page.locator(`${card} canvas`).first();
+  await canvas.scrollIntoViewIfNeeded();
+  const points = async () => {
+    await settle(page);
+    return canvas.evaluate((c) => c.frame.points.map(([x, y]) => [x, y]));
+  };
+  const scrolled = () => page.evaluate(() => window.scrollY);
+  return { chart: page.locator(card).first(), canvas, points, scrolled };
+}
+
+/** How far apart the first and the last of some points are, as the map's scale spreads them. */
+const spread = (points) =>
+  Math.hypot(points[0][0] - points.at(-1)[0], points[0][1] - points.at(-1)[1]);
+
+/** How far every point moved, where they all moved alike: the view was panned, not zoomed. */
+function panned(before, after) {
+  const [x, y] = [after[0][0] - before[0][0], after[0][1] - before[0][1]];
+  assert.equal(after.length, before.length);
+  after.forEach((point, at) => {
+    assert(Math.abs(point[0] - before[at][0] - x) < 1, "The points moved apart");
+    assert(Math.abs(point[1] - before[at][1] - y) < 1, "The points moved apart");
+  });
+  return { x, y };
+}
+
+/** A mouse drags the map, and the page stays. */
+async function checkMouse(page, dash) {
+  const { canvas, points, scrolled } = await firstMap(page, dash);
+  const [before, at] = [await points(), await scrolled()];
+  const box = await canvas.boundingBox();
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 4];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x - 60, y + 40, { steps: 8 });
+  await page.mouse.up();
+  const moved = panned(before, await points());
+  assert(Math.abs(moved.x + 60) < 2 && Math.abs(moved.y - 40) < 2, "A mouse did not drag the map");
+  assert.equal(await scrolled(), at, "A mouse's drag scrolled the page");
+}
+
+/**
+ * A finger drawn over the map scrolls the page and leaves the map where it
+ * was; a tap shows the map's buttons, which zoom and move it.
+ */
+async function checkFinger(page, dash) {
+  const { chart, canvas, points, scrolled } = await firstMap(page, dash);
+  const bar = chart.getByRole("toolbar", { name: "Map" });
+  const seen = () => bar.evaluate((each) => getComputedStyle(each).opacity === "1");
+  assert(!(await seen()), "The buttons show before the map is touched");
+  const [before, at] = [await points(), await scrolled()];
+  const box = await canvas.boundingBox();
+  const session = await page.context().newCDPSession(page);
+  await session.send("Input.synthesizeScrollGesture", {
+    x: box.x + box.width / 2,
+    y: box.y + box.height / 2,
+    yDistance: -150,
+    gestureSourceType: "touch",
+  });
+  const down = (await scrolled()) - at;
+  assert(down > 100, `A finger drawn 150 pixels over the map moved the page ${down}`);
+  assert.deepEqual(await points(), before, "The finger moved the map too");
+
+  // A corner no point stands in, so the tap asks for nothing but the buttons.
+  await canvas.scrollIntoViewIfNeeded();
+  const now = await canvas.boundingBox();
+  await page.touchscreen.tap(now.x + 12, now.y + 12);
+  await page.waitForFunction(
+    (each) => getComputedStyle(each).opacity === "1",
+    await bar.elementHandle(),
+  );
+  await bar.getByRole("button", { name: "Zoom out" }).tap();
+  const zoomed = await points();
+  assert(spread(zoomed) < spread(before) - 2, "Zoom out did not zoom the map");
+  await bar.getByRole("button", { name: "Pan right" }).tap();
+  const { x, y } = panned(zoomed, await points());
+  assert(x < -10 && Math.abs(y) < 1, `Pan right moved the points ${x}, ${y}`);
+  assert(await seen(), "The buttons went away while they were used");
+  console.log(`A finger moved the page ${down} pixels, and the buttons the map`);
 }
 
 async function clearCredit(page, selector, text, noRoom = false) {
