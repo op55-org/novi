@@ -1,6 +1,7 @@
 import { NoviError } from "@novi/core";
 import { family, isDimension, type VizColumn } from "../columns.ts";
 import { type IssueList, keptRows, rowsMeeting } from "../issues.ts";
+import { type ResultStats, statsOf } from "../stats.ts";
 import { isAdditiveMeasure, NEEDS_ADDITIVE } from "../suitability.ts";
 import type { HercegTable } from "../table.ts";
 
@@ -15,12 +16,38 @@ export const isNameGrouping = (column: VizColumn): boolean =>
   isDimension(column) && (family(column) === "string" || family(column) === "boolean");
 
 /**
- * Refuses to size parts by a measure that does not add up: a part's size
- * is its share of the sum of all of them, and a part of several rows is
- * their sum.
+ * A number a part of a whole is sized by: a measure whose values add up,
+ * since a part's size is its share of the sum of all of them (and a part
+ * of several rows is their sum).
  */
+export const isPartMeasure = isAdditiveMeasure;
+
+/** The first measure that adds up. */
+export function defaultMeasure(columns: readonly VizColumn[]): string | null {
+  return columns.find(isPartMeasure)?.name ?? null;
+}
+
+/** Refuses to size parts by a measure that does not add up. */
 export function requireAdditive(column: VizColumn): void {
-  if (!isAdditiveMeasure(column)) throw new NoviError("unsupported", NEEDS_ADDITIVE);
+  if (!isPartMeasure(column)) throw new NoviError("unsupported", NEEDS_ADDITIVE);
+}
+
+/** The groupings of names, fewest values first where `stats` says, up to `count`. */
+export function nameGroupings(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  count: number,
+): string[] {
+  return columns
+    .filter(isNameGrouping)
+    .map((column, index) => ({
+      name: column.name,
+      index,
+      distinct: statsOf(stats, column.name).distinct,
+    }))
+    .sort((a, b) => a.index - b.index)
+    .slice(0, count)
+    .map((entry) => entry.name);
 }
 
 /**

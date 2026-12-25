@@ -113,6 +113,7 @@ export const authStatusSchema = z.strictObject({
   siteName: z.string(),
   methods: z.array(signInMethodSchema),
 });
+export type AuthStatus = z.infer<typeof authStatusSchema>;
 
 /** What a one-time link is for, shown before someone chooses a password. */
 export const linkInfoSchema = z.strictObject({
