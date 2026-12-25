@@ -13,7 +13,8 @@ the two.
 
 | You want to show | Use |
 | --- | --- |
-| One number | **Number**, or **Trend** to set it against the period before |
+| One number | **Number** |
+| Where a number stands now against the period before | **Trend**, of a number by month or another unit of time |
 | A number against a target | **Progress**, or **Gauge** when ranges matter |
 | Change over time | **Line**. **Area** when the parts add up to a whole |
 | Amounts side by side | **Bar**. **Row** when names are long or many |
@@ -30,8 +31,8 @@ the two.
 | Places | **Map of points** |
 | The rows themselves | **Table** |
 
-[What each chart needs](../reference/charts.md) lists the shape of answer
-for each.
+[Chart types](../reference/charts.md) lists the least each one draws, and
+what more it needs.
 
 ## Shape the question for the chart
 

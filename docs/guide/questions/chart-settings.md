@@ -24,7 +24,7 @@ visualization**.
 Measures of very different sizes get separate axes by themselves, where
 the largest value of one is at least ten times the other's. Revenue in
 millions, orders in thousands, and a conversion rate can each have a scale
-on one chart.
+on one chart: left, right, and one of its own.
 
 - Once you choose an **Axis** for one measure, those without a choice go on
   the left. Put every choice back to automatic, and the chart decides again.

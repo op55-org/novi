@@ -9,13 +9,16 @@
 //
 //   --no-build   use apps/web/dist as it is
 //
-// The pictures are written only when every step passed. Not run by any
-// check: a picture made on another machine differs by its fonts' edges.
+// The pictures are replaced only when every step passed and all of them are
+// there, as a set. Not run by any check: a picture made on another machine
+// differs by its fonts' edges.
 
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { replacePictures } from "./docs/pictures.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const STEPS = join(ROOT, "apps/web/scripts/walkthroughs/guide-pictures.steps");
@@ -50,22 +53,13 @@ if (ran.status !== 0) process.exit(ran.status ?? 1);
 const names = [...readFileSync(STEPS, "utf8").matchAll(/^\s+crop=([^:]+)::/gm)].map(
   (match) => match[1],
 );
-const shot = join(OUT, "light/guide-pictures");
-const files = readdirSync(shot);
-mkdirSync(PICTURES, { recursive: true });
-for (const old of readdirSync(PICTURES)) rmSync(join(PICTURES, old));
-let total = 0;
-for (const name of names) {
-  const made = files.find((file) => file.endsWith(`-${name}-guide-light.png`));
-  if (made === undefined) throw new Error(`The walkthrough made no picture named ${name}.`);
-  const place = join(PICTURES, `${name}.png`);
-  copyFileSync(join(shot, made), place);
-  const { size } = statSync(place);
-  total += size;
-  console.log(`docs/guide/pictures/${name}.png  ${Math.round(size / 1000)} kB`);
-}
-console.log(`${names.length} pictures, ${Math.round(total / 1000)} kB together.`);
-if (total > MOST_BYTES) {
-  console.error(`That is more than ${MOST_BYTES / 1000} kB: crop closer, or keep fewer.`);
-  process.exit(1);
+const pictures = replacePictures({
+  made: join(OUT, "light/guide-pictures"),
+  names,
+  place: PICTURES,
+  work: OUT,
+  most: MOST_BYTES,
+});
+for (const { name, bytes } of pictures) {
+  console.log(`docs/guide/pictures/${name}.png  ${Math.round(bytes / 1000)} kB`);
 }

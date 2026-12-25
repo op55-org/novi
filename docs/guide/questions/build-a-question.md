@@ -14,6 +14,10 @@ search. **Browse data**, in the sidebar, lists the tables too, and one
 click there starts a question. The rows it says a table has are the
 database's own estimate.
 
+Where you may see saved questions on some data but not build your own, its
+tables are not offered, and **Browse data** says so. An administrator can let
+your group build questions on it.
+
 ## Add to it
 
 Quiet words in the sentence, such as **group by**, add the most common
