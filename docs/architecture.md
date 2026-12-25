@@ -1363,8 +1363,10 @@ loses a connection, by a change to a question it reads.
 | A run without a value for the filter | Runs: nothing is compared |
 | A run with a value the tag still takes: one, of a filter that may ask for several | Runs |
 | A run with any other value | Refused, naming the filter. It never runs the SQL's own comparison under the dashboard's name for it |
+| A public link made or replaced | Leaves the card out, and the review lists it |
 
-A published copy's wires and a scheduled report's run by the same rules.
+A published copy's wires and a scheduled report's run by the same rules as
+the page's.
 
 The widget, settings, review and server ask one rule which settings a
 comparison uses (`filterOptions`). A fixed list restricts what may be
