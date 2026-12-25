@@ -58,8 +58,10 @@ const SMALL_ANSWER_BYTES = 4 * 1024 * 1024;
 const PART_BYTES = 1024 * 1024 * 1024;
 /** A token is renewed this long before it expires. */
 const RENEW_BEFORE_MS = 5 * 60_000;
-/** How many of the tokens it was given last a connection keeps out of its errors. */
-const ISSUED_KEPT = 4;
+/** How long after a token has expired an answer to a request that carried it may still come. */
+const TOKEN_MARGIN_MS = 10 * 60_000;
+/** How long a token is taken to live that does not say. */
+const TOKEN_LIFE_MS = 60 * 60_000;
 /** The scope a service principal's token is asked for: running statements and reading their results. */
 const SCOPE = "sql";
 /** How often a request the service is too busy for is sent, and the longest wait it is given in between. */
@@ -125,8 +127,8 @@ export class Workspace {
   #checked: Promise<void> | undefined;
   /** The service principal's token, or the request for one, shared by whatever needs it. */
   #token: Promise<{ value: string; renewAt: number }> | undefined;
-  /** Tokens given in this connection's life, which no error may show. */
-  readonly #issued = new Set<string>();
+  /** The tokens given that an answer may still repeat, and until when it may (epoch milliseconds). */
+  readonly #issued = new Map<string, number>();
 
   constructor(settings: WorkspaceSettings, context: ConnectContext) {
     this.#settings = settings;
@@ -146,11 +148,18 @@ export class Workspace {
     this.#agents = { results: agent(settings.size), control: agent(CONTROL_CONNECTIONS) };
   }
 
-  /** Everything no error may show: what Novi signs in with, and the tokens it was given. */
+  /**
+   * Everything no error may show: what Novi signs in with, as it is and as
+   * the header of a sign-in carries it, and the tokens it was given.
+   */
   get #secrets(): string[] {
     const { credentials } = this.#settings;
-    const own = credentials.kind === "token" ? credentials.token : credentials.clientSecret;
-    return [own, ...this.#issued];
+    const own =
+      credentials.kind === "token"
+        ? [credentials.token]
+        : // Without the padding that ends it, which an answer may leave out.
+          [credentials.clientSecret, basicOf(credentials).replace(/=+$/, "")];
+    return [...own, ...this.#issued.keys()];
   }
 
   /** A failure as a `NoviError` a person can act on, with every secret removed. */
@@ -203,7 +212,7 @@ export class Workspace {
         Authorization: `Bearer ${token}`,
       });
       if (answer.statusCode === 200) return answer;
-      const refusal = await readRefusal(answer, request.method === "GET");
+      const refusal = await readRefusal(answer, { reading: request.method === "GET" });
       if (refusal.status !== 401 || renewed || this.#settings.credentials.kind === "token") {
         throw refusal;
       }
@@ -302,32 +311,26 @@ export class Workspace {
   async #signIn(
     credentials: Extract<Credentials, { kind: "principal" }>,
   ): Promise<{ value: string; renewAt: number }> {
-    const basic = Buffer.from(`${credentials.clientId}:${credentials.clientSecret}`, "utf8");
     const answer = await this.#send(
       { method: "POST", path: "/oidc/v1/token" },
       Buffer.from(`grant_type=client_credentials&scope=${SCOPE}`, "utf8"),
       AbortSignal.timeout(SIGN_IN_MS),
       {
         Accept: "application/json",
-        Authorization: `Basic ${basic.toString("base64")}`,
+        Authorization: `Basic ${basicOf(credentials)}`,
         "Content-Type": "application/x-www-form-urlencoded",
       },
     );
-    if (answer.statusCode !== 200) {
-      const refusal = await readRefusal(answer, false);
-      // OAuth answers 400 for credentials it does not accept.
-      const status =
-        refusal.status === 400 && refusal.code !== "invalid_scope" ? 401 : refusal.status;
-      throw new RefusedRequest({ ...refusal, status, message: refusal.message });
-    }
+    if (answer.statusCode !== 200) throw await readRefusal(answer, { signingIn: true });
     const token = record(await readSmall(answer));
     const value = token.access_token;
     if (typeof value !== "string" || value === "") throw unreadable();
-    this.#issued.add(value);
-    // One that has expired opens nothing.
-    for (const old of [...this.#issued].slice(0, -ISSUED_KEPT)) this.#issued.delete(old);
     const seconds = typeof token.expires_in === "number" ? token.expires_in : 0;
     const life = Math.max(0, seconds) * 1000;
+    // Every token that may have been sent is kept out of errors for as long as it opens anything.
+    const now = Date.now();
+    for (const [old, until] of this.#issued) if (until < now) this.#issued.delete(old);
+    this.#issued.set(value, now + (life || TOKEN_LIFE_MS) + TOKEN_MARGIN_MS);
     return { value, renewAt: Date.now() + Math.max(life - RENEW_BEFORE_MS, life / 2) };
   }
 
@@ -449,6 +452,10 @@ export function storageError(error: OutboundError | StorageRefused): NoviError {
   }
 }
 
+/** What a service principal's sign-in carries in its `Authorization` header, after `Basic`. */
+const basicOf = ({ clientId, clientSecret }: Extract<Credentials, { kind: "principal" }>): string =>
+  Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64");
+
 /** A value as an object's fields; one of none where it is not an object. */
 export function record(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -475,20 +482,21 @@ async function readSmall(answer: http.IncomingMessage): Promise<unknown> {
  * The refusal an answer carries: `{"error_code": …, "message": …}` from the
  * API, `{"error": …, "error_description": …}` from its sign-in, or a page
  * of a server in between. At most `MESSAGE_BYTES` of it are kept.
- * `reading`: whether the request read what a statement started before gave.
+ * `reading`: whether the request read what a statement started before gave;
+ * `signingIn`: whether it was the sign-in's.
  */
 async function readRefusal(
   answer: http.IncomingMessage,
-  reading: boolean,
+  request: { reading?: boolean; signingIn?: boolean },
 ): Promise<RefusedRequest> {
   const status = answer.statusCode ?? 0;
   const seconds = retryAfterSeconds(answer.headers["retry-after"], Date.now());
   const waitMs = seconds === null ? null : seconds * 1000;
   const head = await readMessage(answer as AsyncIterable<Buffer>).catch(() => null);
-  if (head === null) return new RefusedRequest({ status, reading, message: "", waitMs });
+  if (head === null) return new RefusedRequest({ ...request, status, message: "", waitMs });
   const text = head.text().trim();
   if (head.bytes > MESSAGE_BYTES) {
-    return new RefusedRequest({ status, reading, message: text, waitMs, bytes: head.bytes });
+    return new RefusedRequest({ ...request, status, message: text, waitMs, bytes: head.bytes });
   }
   try {
     const body = record(JSON.parse(text));
@@ -496,8 +504,8 @@ async function readRefusal(
     const message = errorField(body, "message") ?? errorField(body, "error_description");
     if (code !== undefined || message !== undefined) {
       return new RefusedRequest({
+        ...request,
         status,
-        reading,
         code: String(code ?? ""),
         message: String(message ?? code),
         waitMs,
@@ -506,5 +514,5 @@ async function readRefusal(
   } catch {
     // Not JSON: its text.
   }
-  return new RefusedRequest({ status, reading, message: text, waitMs });
+  return new RefusedRequest({ ...request, status, message: text, waitMs });
 }

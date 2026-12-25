@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { inspect } from "node:util";
 import {
   type FormValue,
   identifierSchema,
@@ -38,6 +39,7 @@ import {
 } from "./support/databricks-standin.ts";
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
+import { written } from "./support/written.ts";
 
 /**
  * The Databricks driver against a stand-in for its API and for the cloud
@@ -129,10 +131,20 @@ async function until(done: () => boolean): Promise<void> {
   while (!done()) await new Promise((resolve) => setTimeout(resolve, 5));
 }
 
-/** Nothing an error says or holds may be a credential. */
+/** The header a sign-in of the service principal carries, after `Basic`. */
+const BASIC = Buffer.from(`${CLIENT_ID}:${CLIENT_SECRET}`).toString("base64");
+
+/** Nothing an error says or holds may be a credential: what a person is sent, and all that a log could write. */
 function holdsNoSecret(error: NoviError): void {
-  const said = JSON.stringify([error.message, error.details, String(error.cause ?? "")]);
-  for (const secret of [TOKEN, CLIENT_SECRET, "of-the-principal", "of-a-link", "X-Signature"]) {
+  const said = `${JSON.stringify(error.toBody())}${inspect(error, { depth: null })}${error.stack}`;
+  for (const secret of [
+    TOKEN,
+    CLIENT_SECRET,
+    BASIC.replace(/=+$/, ""),
+    "of-the-principal",
+    "of-a-link",
+    "X-Signature",
+  ]) {
     expect(said).not.toContain(secret);
   }
 }
@@ -1049,6 +1061,119 @@ describe("a Databricks service principal", () => {
     await failure(rowsOf(connection));
     expect(standin.issued).toHaveLength(1);
   });
+});
+
+describe("what Databricks repeats of a credential", () => {
+  it("in the answer to a sign-in goes no further: only what kind of refusal it is does", async () => {
+    const description = `Authorization: Basic ${BASIC} was refused for ${CLIENT_SECRET}`;
+    const refused = async (status: number, body: string | object) => {
+      standin.interfere = ({ path }) =>
+        path === "/oidc/v1/token" ? { status, body } : undefined;
+      const error = await failure(rowsOf(await connect(PRINCIPAL)));
+      holdsNoSecret(error);
+      expect(JSON.stringify(error.toBody())).not.toContain("Authorization");
+      return error;
+    };
+    for (const status of [400, 401, 403]) {
+      const error = { error: "invalid_client", error_description: description };
+      expect(await refused(status, error)).toMatchObject({
+        code: "datasource-unavailable",
+        message: expect.stringMatching(/refused the service principal/),
+        details: { databaseCode: "invalid_client" },
+      });
+    }
+    expect(await refused(400, { error: "invalid_scope", error_description: BASIC })).toMatchObject({
+      message: expect.stringMatching(/scope “sql” at full access/),
+    });
+    // What is no code of a sign-in's is not taken for one.
+    expect(await refused(401, { error: CLIENT_SECRET })).toMatchObject({
+      details: { databaseCode: "401" },
+    });
+    expect(await refused(404, `<html>${description}</html>`)).toMatchObject({
+      message: expect.stringMatching(/did not answer a sign-in as a Databricks workspace does/),
+    });
+    await refused(500, description);
+  });
+
+  it("is hidden in every field of an error, whatever the service calls it", async () => {
+    const connection = await connect();
+    const named = { error_code: TOKEN, message: `Bad ${TOKEN}` };
+    standin.interfere = () => ({ status: 400, body: named });
+    const refusal = await failure(connection.run(sql("SELECT 1"), options()));
+    holdsNoSecret(refusal);
+    expect(refusal.details).toMatchObject({
+      databaseMessage: "Bad [hidden]",
+      databaseCode: "400",
+    });
+    standin.interfere = () => undefined;
+    standin.answer = () => ({ fails: { code: TOKEN, sqlState: TOKEN, message: `Bad ${TOKEN}` } });
+    const failed = await failure(connection.run(sql("SELECT 1"), options()));
+    holdsNoSecret(failed);
+    expect(failed.details).toMatchObject({
+      databaseMessage: "Bad [hidden]",
+      databaseCode: "FAILED",
+    });
+  });
+
+  it("is hidden as a sign-in carries it, and for every token that may still be in use", async () => {
+    const connection = await connect(PRINCIPAL);
+    for (let renewal = 0; renewal < 7; renewal++) {
+      await rowsOf(connection);
+      standin.revoke();
+    }
+    expect(standin.issued).toHaveLength(7);
+    const [first] = standin.issued;
+    // With the padding that ends base64, and without it.
+    const message = `Bearer ${first}, Basic ${BASIC}, Basic ${BASIC.replace(/=+$/, "")}.`;
+    standin.answer = () => ({ fails: { code: "UNKNOWN", message } });
+    const error = await failure(rowsOf(connection));
+    holdsNoSecret(error);
+    expect(String(error.details?.databaseMessage).replaceAll("=", "")).toBe(
+      "Bearer [hidden], Basic [hidden], Basic [hidden].",
+    );
+  });
+
+  it("in a cell is no version, and no time zone", async () => {
+    standin.answer = ({ text }) =>
+      /current_version|current_timezone/.test(text)
+        ? { columns: [["it", "STRING"]], rows: [[TOKEN]] }
+        : { columns: [["at", "TIMESTAMP"]], rows: [["2026-03-08 07:30:00"]] };
+    const connection = await connect({ results: "workspace" });
+    expect(await connection.test()).toEqual({ version: "Databricks SQL" });
+    holdsNoSecret(await failure(rowsOf(connection)));
+  });
+
+  it("is written to no log: the driver writes none, and words a stop's reason itself", async () => {
+    const reasons: StopOutcome[] = [];
+    const lines = await written(contextWith(), async (heard) => {
+      const connection = await connect(PRINCIPAL, heard);
+      standin.answer = () => ({ before: ["RUNNING"], forever: true });
+      standin.cancels = false;
+      const echo = `Bearer ${standin.issued[0]} ${CLIENT_SECRET} ${BASIC}`;
+      standin.interfere = ({ path }) =>
+        path.endsWith("/cancel") ? { status: 500, body: { message: echo } } : undefined;
+      const stops: Promise<StopOutcome>[] = [];
+      await failure(
+        connection.run(
+          sql("SELECT 1"),
+          options({
+            timeoutMs: 300,
+            lingering: (stop) => {
+              stops.push(stop);
+            },
+          }),
+        ),
+      );
+      reasons.push(...(await Promise.all(stops)));
+      standin.interfere = () => ({ status: 401, body: { error: "x", error_description: echo } });
+      await failure(rowsOf(await connect(PRINCIPAL, heard)));
+    });
+    expect(lines).toEqual([]);
+    expect(reasons).toEqual([
+      { confirmed: false, reason: expect.stringMatching(/^Databricks did not confirm that/) },
+    ]);
+    expect(JSON.stringify(reasons)).not.toContain(CLIENT_SECRET);
+  }, 20_000);
 });
 
 /** Unity Catalog's information schema, on SQLite: the listing's statements run on it as they are written. */

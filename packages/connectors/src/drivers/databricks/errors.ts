@@ -14,14 +14,36 @@ import {
  * with HTTP 200). Databricks says its message texts change between releases
  * and its error conditions and SQLSTATEs do not ("Error handling in
  * Databricks"), so what a failure is is read from those; its own text goes
- * in the error's details, with every secret removed.
+ * in the error's details, with every credential Novi sent removed. A name or
+ * a code is kept only where it is written as one: anything else in its
+ * place is text nobody has read.
  */
+
+/** A code as the service writes its own (`BAD_REQUEST`); empty for anything else in its place. */
+const codeOf = (code: string | undefined): string =>
+  code !== undefined && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "";
+
+/** The codes a sign-in refuses with ("The OAuth 2.0 Authorization Framework", section 5.2). */
+const SIGN_IN_CODES = new Set([
+  "invalid_request",
+  "invalid_client",
+  "invalid_grant",
+  "unauthorized_client",
+  "unsupported_grant_type",
+  "invalid_scope",
+]);
 
 /** A request the workspace refused: its status, and the error it wrote. */
 export class RefusedRequest extends Error {
   readonly status: number;
   /** The service's name for it (`RESOURCE_DOES_NOT_EXIST`); empty where it gave none. */
   readonly code: string;
+  /**
+   * Whether it was the sign-in that was refused. It was sent the secret
+   * itself, so its answer says only what kind of refusal it is: none of
+   * its text goes on to anybody.
+   */
+  readonly signingIn: boolean;
   /** How long it asks to wait before another request, in milliseconds; null where it does not say. */
   readonly waitMs: number | null;
   /** Whether it was to read a statement started before, not to start one. */
@@ -31,7 +53,8 @@ export class RefusedRequest extends Error {
   constructor(refusal: {
     status: number;
     reading?: boolean;
-    code?: string;
+    signingIn?: boolean;
+    code?: string | undefined;
     message: string;
     waitMs?: number | null;
     bytes?: number | undefined;
@@ -39,26 +62,36 @@ export class RefusedRequest extends Error {
     super(refusal.message);
     this.name = "RefusedRequest";
     this.status = refusal.status;
-    this.code = refusal.code ?? "";
+    this.signingIn = refusal.signingIn ?? false;
+    this.code =
+      this.signingIn && SIGN_IN_CODES.has(refusal.code ?? "")
+        ? (refusal.code as string)
+        : codeOf(refusal.code);
     this.reading = refusal.reading ?? false;
     this.waitMs = refusal.waitMs ?? null;
     this.bytes = refusal.bytes;
   }
 }
 
+/** Every state a statement has ("Statement Execution API", `status.state`). */
+export const STATES = ["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "CANCELED", "CLOSED"] as const;
+export type State = (typeof STATES)[number];
+
 /** A statement that ended without a result: what the service says of it. */
 export class FailedStatement extends Error {
   /** `FAILED`, `CANCELED`, or `CLOSED`. */
-  readonly state: string;
+  readonly state: State;
   readonly code: string;
   readonly sqlState: string | undefined;
-  constructor(failure: { state: string; code: string; sqlState: string | null; message: string }) {
+  constructor(failure: { state: State; code: string; sqlState: string | null; message: string }) {
     super(failure.message);
     this.name = "FailedStatement";
     this.state = failure.state;
-    this.code = failure.code;
+    this.code = codeOf(failure.code);
     // Where the answer does not have it apart, the message ends with it.
-    this.sqlState = failure.sqlState ?? /\bSQLSTATE: ([0-9A-Z]{5})\b/.exec(failure.message)?.[1];
+    this.sqlState = /^[0-9A-Z]{5}$/.test(failure.sqlState ?? "")
+      ? (failure.sqlState as string)
+      : /\bSQLSTATE: ([0-9A-Z]{5})\b/.exec(failure.message)?.[1];
   }
 }
 
@@ -83,8 +116,10 @@ export function requestError(
   signIn: SignIn,
   secrets: readonly (string | undefined)[],
 ): NoviError {
-  const { status, code, message, bytes } = error;
-  const details = { details: databaseDetails(message, { code: code || status, secrets, bytes }) };
+  const { status, code, message, bytes, signingIn } = error;
+  const details = signingIn
+    ? { details: { databaseCode: code || String(status) } }
+    : { details: databaseDetails(message, { code: code || status, secrets, bytes }) };
   const refused = (text: string) => new NoviError("datasource-unavailable", text, details);
   if (status >= 300 && status < 400) {
     return refused(
@@ -107,11 +142,17 @@ export function requestError(
       `The ${signIn === "token" ? "access token" : "service principal's secret"} does not have the API scope Novi needs. Make one with the scope “sql” at full access: “Restricted query” may start a query, and may not read its result.`,
     );
   }
-  if (status === 401) {
+  // A sign-in's refusal of what it was sent is 400 or 401 ("The OAuth 2.0 Authorization Framework").
+  if (status === 401 || (signingIn && (status === 400 || status === 403))) {
     return refused(
       signIn === "token"
         ? "Databricks refused the access token. It may have expired, been revoked, or be another workspace's: make a new one in this workspace."
         : "Databricks refused the service principal. Check its client ID and secret, that the secret has not expired, and that the service principal was added to this workspace.",
+    );
+  }
+  if (signingIn && status < 500 && status !== 429) {
+    return refused(
+      "This address did not answer a sign-in as a Databricks workspace does. Check the workspace's address.",
     );
   }
   if (status === 403) {
