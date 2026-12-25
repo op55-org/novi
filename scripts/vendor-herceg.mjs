@@ -98,7 +98,8 @@ function packageOf(path) {
 
 /**
  * The files read of either package that are neither the source being
- * compiled (`source`, without what was built of it) nor staged before it.
+ * compiled (`source`, without what was built of it or installed under it)
+ * nor staged before it.
  * Which package a file is of is by where it is, not by how an import of it
  * is written.
  */
@@ -106,7 +107,9 @@ function strayFiles(files, source) {
   return files.filter(
     ({ path }) =>
       !inside(staging, path) &&
-      (!inside(source, path) || inside(join(source, "dist"), path)) &&
+      (!inside(source, path) ||
+        inside(join(source, "dist"), path) ||
+        relative(source, path).split(sep).includes("node_modules")) &&
       PACKAGES.some(({ name }) => name === packageOf(path)),
   );
 }
