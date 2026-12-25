@@ -11,6 +11,17 @@ import {
 } from "./query.ts";
 import { isDateOnly, parseTime } from "./time.ts";
 
+/**
+ * Digits without the zeroes at their end, in one scan from there. A pattern
+ * (`/0+$/`) starts again at every zero before the last other digit: work
+ * that grows with the square of a length the sender of the text chooses.
+ */
+export function withoutEndZeroes(digits: string): string {
+  let end = digits.length;
+  while (end > 0 && digits[end - 1] === "0") end--;
+  return digits.slice(0, end);
+}
+
 /** A decimal's digits without redundant zeroes, and how many of them are before its point. */
 function readDecimal(value: string | number) {
   const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(value).trim());
@@ -22,7 +33,7 @@ function readDecimal(value: string | number) {
   if (first === -1) return { sign: "", significant: "", point: 0 };
   return {
     sign: sign === "-" ? "-" : "",
-    significant: digits.slice(first).replace(/0+$/, ""),
+    significant: withoutEndZeroes(digits.slice(first)),
     point: whole.length + Number(exponent) - first,
   };
 }

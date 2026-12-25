@@ -4,6 +4,7 @@ import {
   collectionRoutes,
   dashboardRoutes,
   newId,
+  type ParameterValues,
   type Query,
   questionRoutes,
   type RunEvent,
@@ -281,7 +282,14 @@ describe("a wire, when it is saved", () => {
 });
 
 describe("a card whose wire no longer fits", () => {
-  it("fails, naming the filter, when the filter has a value, and runs when it has none", async () => {
+  /** An optional filter set, cleared, and never set. */
+  const states: Record<string, ParameterValues> = {
+    set: { status: "Shipped" },
+    cleared: { status: null },
+    "never set": {},
+  };
+
+  it("fails without its column, naming the filter, only while the filter has a value", async () => {
     const question = await save("Statuses, counted", {
       ...world.table("orders"),
       stages: [
@@ -315,10 +323,46 @@ describe("a card whose wire no longer fits", () => {
       message: expect.stringMatching(/“Status” is wired to something this question no longer has/),
       details: { parameterId: "status" },
     });
-    expect(cardOutcome(await runCards(id, [cardId]), cardId)).toBe("ok");
+    for (const state of ["cleared", "never set"]) {
+      expect(cardOutcome(await runCards(id, [cardId], states[state]), cardId), state).toBe("ok");
+    }
   });
 
-  it("fails, naming the filter, when the SQL no longer has its tag, never running unfiltered", async () => {
+  it("fails without its step, naming the filter, whether the filter has a value or not", async () => {
+    const counted = {
+      breakouts: [{ name: "status", expr: col("status") }],
+      aggregations: [{ name: "count", expr: call("count", []) }],
+    };
+    const question = await save("Statuses, then a step", {
+      ...world.table("orders"),
+      stages: [counted, { limit: 10 }],
+    });
+    const cardId = newId();
+    const { id } = await saveDashboard(
+      world.clients.admin,
+      world.ids.shared,
+      [text("status")],
+      [
+        {
+          id: cardId,
+          questionId: question,
+          wiring: [
+            { parameterId: "status", target: { type: "column", stage: 1, column: col("status") } },
+          ],
+        },
+      ],
+    );
+    expect(cardOutcome(await runCards(id, [cardId], states.set), cardId)).toBe("ok");
+    await updateQuestion(question, { ...world.table("orders"), stages: [counted] });
+    for (const [state, values] of Object.entries(states)) {
+      expect(cardOutcome(await runCards(id, [cardId], values), cardId), state).toMatchObject({
+        code: "invalid-query",
+        details: { parameterId: "status" },
+      });
+    }
+  });
+
+  it("fails without its tag, naming the filter, whether the filter has a value or not", async () => {
     const tags = [
       {
         name: "status",
@@ -343,11 +387,14 @@ describe("a card whose wire no longer fits", () => {
         },
       ],
     );
+    expect(cardOutcome(await runCards(id, [cardId], states.cleared), cardId)).toBe("ok");
     await updateQuestion(question, world.native("SELECT count(*) AS n FROM orders"));
-    expect(cardOutcome(await runCards(id, [cardId], { status: "Shipped" }), cardId)).toMatchObject({
-      code: "invalid-query",
-      details: { parameterId: "status" },
-    });
+    for (const [state, values] of Object.entries(states)) {
+      expect(cardOutcome(await runCards(id, [cardId], values), cardId), state).toMatchObject({
+        code: "invalid-query",
+        details: { parameterId: "status" },
+      });
+    }
   });
 });
 

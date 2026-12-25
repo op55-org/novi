@@ -28,9 +28,13 @@ import { valueWords } from "./words.ts";
 
 export interface FilterBarProps {
   parameters: readonly Parameter[];
-  /** The values the address sets, by parameter id. */
+  /** The values given, by parameter id: null for a filter cleared, none for one left at its default. */
   values: ParameterValues;
-  /** Sets a filter's value; undefined puts back its default. */
+  /**
+   * Sets a filter's value, or null where the person cleared it; undefined
+   * for its default. Keep the two apart: a card's SQL may have a default of
+   * its own, which stands for a filter left alone and not for one cleared.
+   */
   onChange: (parameter: Parameter, value: ParameterValue | undefined) => void;
   onReset: () => void;
   sourceFor: (parameter: Parameter) => ValuesSource | null;
@@ -59,7 +63,7 @@ export function FilterBar(props: FilterBarProps) {
   const changed = parameters.some(
     (parameter) =>
       Object.hasOwn(values, parameter.id) &&
-      !parameterValuesFor(parameter).same(values[parameter.id], parameter.default ?? null),
+      applied(parameter, values[parameter.id] ?? null) !== undefined,
   );
   if (parameters.length === 0 && !editing) return null;
 
@@ -161,15 +165,13 @@ function FilterChip({
   );
 }
 
-/** What the address keeps for a value chosen: the default is left out, so the link stays short. */
+/**
+ * What is given for a filter whose control was applied: its default is left
+ * out, so a link stays short, and one cleared is always said to be.
+ */
 function applied(parameter: Parameter, value: ParameterValue): ParameterValue | undefined {
-  const fallback = parameter.default ?? null;
-  if (
-    parameterValuesFor(parameter).same(value, fallback) ||
-    (!hasValue(value) && !hasValue(fallback))
-  )
-    return undefined;
-  return value;
+  if (!hasValue(value)) return null;
+  return parameterValuesFor(parameter).same(value, parameter.default ?? null) ? undefined : value;
 }
 
 /** On a phone: one button for every filter, opening a sheet that lists them and shows one's control. */
