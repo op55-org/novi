@@ -314,7 +314,8 @@ class IntegerBuilder implements Builder {
         if (big <= EXACT_LIMIT_BIG && big >= -EXACT_LIMIT_BIG) return [Number(big), null];
         return [null, big.toString()];
       }
-      if (NUMBER_TEXT.test(text)) return [Number(text), null];
+      // `1e999` reads as an infinity, and `1e18` is past 2^53: checked as any double is.
+      if (NUMBER_TEXT.test(text)) return this.#read(Number(text));
       if (NON_FINITE_TEXT.test(text)) {
         this.#nonFinite = true;
         return [null, null];
@@ -388,7 +389,8 @@ class NumberBuilder implements Builder {
     } else if (typeof value === "bigint") {
       number = Number(value);
       if (value > EXACT_LIMIT_BIG || value < -EXACT_LIMIT_BIG) {
-        if (BigInt(number) !== value) this.#lossy = true;
+        // Past the largest double it is an infinity, which `BigInt` refuses.
+        if (Number.isFinite(number) && BigInt(number) !== value) this.#lossy = true;
       }
     } else if (typeof value === "boolean") {
       number = value ? 1 : 0;

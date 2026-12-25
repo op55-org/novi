@@ -115,6 +115,19 @@ describe("integers", () => {
     expect(result.nonFinite).toBe(true);
   });
 
+  it("checks a number written with a point or an exponent like one given as a number", async () => {
+    const past = await one("integer", [3, "1e999", "-1e999", "2.5", "1e3"]);
+    expect(past.encoding).toBe("f64");
+    expect(past.data).toEqual([3, null, null, 2.5, 1000]);
+    expect(past.nonFinite).toBe(true);
+    expect(past.lossy).toBeUndefined();
+    // Past 2^53 the column goes out as digits, as it does for the same double.
+    const large = await one("integer", ["1e18", 7]);
+    expect(large).toEqual(await one("integer", [1e18, 7]));
+    expect(large.data).toEqual(["1000000000000000000", "7"]);
+    expect(large.lossy).toBe(true);
+  });
+
   it("turns text that is not a number into null and marks the column lossy", async () => {
     const result = await one("integer", ["abc", 7]);
     expect(result.data).toEqual([null, 7]);
@@ -161,6 +174,15 @@ describe("floats and decimals", () => {
   it("marks a bigint in a decimal column that a double cannot hold", async () => {
     expect((await one("decimal", [2n ** 53n + 1n])).lossy).toBe(true);
     expect((await one("decimal", [2n ** 60n])).lossy).toBeUndefined();
+  });
+
+  it("turns numbers past the largest double into null and says so", async () => {
+    for (const type of ["float", "decimal"] as const) {
+      const result = await one(type, ["1e999", "-1e999", 10n ** 400n, -(10n ** 400n), 1.5]);
+      expect(result.data).toEqual([null, null, null, null, 1.5]);
+      expect(result.nonFinite).toBe(true);
+      expect(result.lossy).toBeUndefined();
+    }
   });
 });
 
