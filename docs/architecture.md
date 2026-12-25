@@ -4005,6 +4005,10 @@ the rule, and nothing else says what large means:
 - An answer without rows whose only filter is a relative period on the
   main time column (`onlyPeriod`) says "No rows from the previous 30 days
   and today" and offers "Show all dates", which removes the filter.
+- Rows of a period come in no order the question asks for, so the table
+  shows the first of them and [reads on](#large-tables) once a header
+  sorts it, as any filtered table does. Opened whole, a table with a key
+  reads on by itself. No sort is added to make up for it.
 - An agent is told instead: `list_tables` and `describe_table` say whether
   a table is large, as its person's page is told, and what its main time
   column is. Nothing is added to an agent's query.

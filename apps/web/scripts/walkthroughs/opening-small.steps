@@ -57,7 +57,9 @@
 /browse
   click=role=list[name="Tables in Shop events"] >> role=link[name=/^Events/]
   expect=role=button[name="Filter: Happened at is in the previous 20 years and this year"]
-  expect=css=.viz-reading [role=row][aria-rowindex="2"]
+  # Rows of a period are in no order, so the first of them are shown; whole, the table reads on.
+  expect=css=.viz-grid [role=row][aria-rowindex="2"]
+  expect=text=Showing the first 2,000 rows
   wait=600
   shot=05-recent-rows
   # Removed like any filter, from the keyboard.
