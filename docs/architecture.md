@@ -5905,10 +5905,10 @@ and by the admin screens to explain):
   returns (`audience`): its owner alone for a personal collection,
   everyone when Everyone may see it, or the groups that may (the first
   three by name, and how many more), each decided by `core`'s
-  `groupsThatCanSee`: every group's grants are read once for a request and
-  indexed by collection (`ContentGrantIndex`), and each collection's path
-  is walked once, reading only the grants on it. Screens say it wherever a
-  collection is offered or shown.
+  `groupsThatCanSee`: where the collections are and every group's grants
+  on their paths are read in one statement each time it is said, so it
+  names who could open them at one moment, and reads no other grant.
+  Screens say it wherever a collection is offered or shown.
 - New data sources ask who may use them: everyone may build questions,
   everyone may see saved questions, or administrators only.
 
@@ -5956,6 +5956,26 @@ groups themselves, and API responses carry what the person may do
 rename, edit, move, trash, restore; `canEditQuery`, `canQuery`), decided by
 the same function the routes refuse with (`access/actions.ts`), so the web
 app offers exactly those and never recomputes them.
+
+### Access that stands still
+
+A request reads each grant and each collection's place once and decides
+everything on them, and grants change while it does. Nothing is let out
+on access read before the thing itself, or something made after a grant
+was taken away would show to those who lost it.
+
+| Read | Keeps to it by |
+| --- | --- |
+| Questions, one or several (`readQuestions`); recent items; the data sources | Their order: the things first, where each is after it, then the grants |
+| Every list, the collection tree, and a dashboard with its cards | One last statement (`AccessChecker.stands`): whether the person, their groups, those groups' grants, and the places of the collections walked are what the answer was decided on |
+| Who can open a collection | One statement that reads its path and the grants on it |
+| A change | Its own transaction, under the locks that hold access still |
+
+When the last statement finds a difference, the read is made once more on
+access as it is then; if that moves too, it is refused (`unavailable`,
+"Try again in a moment.") and the web app asks again
+(`access/steady.ts`). A run is decided when it starts, on what is
+committed then.
 
 ### Lists
 

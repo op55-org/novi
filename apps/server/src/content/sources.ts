@@ -3,6 +3,7 @@ import { and, eq, ilike, isNull, or, type SQL, sql } from "drizzle-orm";
 import { isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows, unseenSource } from "../access/checker.ts";
 import { canChangeQuery, queryAccess } from "../access/query-access.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { cursorSeal, judgedPart, type KeyPart, likeLiteral, readKeyed } from "../db/pages.ts";
 import { byBytes, dataSources, questions } from "../db/schema.ts";
 import { queryLanguage } from "../engines.ts";
@@ -62,7 +63,15 @@ type Row = {
  * is read is judged again, as search is. A source they may not use answers
  * as one that does not exist.
  */
-export async function questionSources(
+export const questionSources = (
+  services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
+  checker: AccessChecker,
+  datasourceId: string,
+  input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
+): Promise<{ questions: SourceQuestion[]; nextCursor: string | null }> =>
+  onSteadyAccess(checker, () => questionSourcesOnce(services, checker, datasourceId, input));
+
+async function questionSourcesOnce(
   services: Pick<Services, "db" | "secrets" | "logger" | "engines">,
   checker: AccessChecker,
   datasourceId: string,

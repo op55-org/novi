@@ -55,7 +55,7 @@ import {
 /** Collections, questions, dashboards, search, recent items, the trash, and instance settings. */
 export function registerContentRoutes(router: Router, services: Services): void {
   router.route(collectionRoutes.tree, async ({ subject }) =>
-    collectionTops(services, accessFor(services, subject), subject),
+    collectionTops(services, accessFor(services, subject)),
   );
   router.route(collectionRoutes.children, async ({ subject, params, query }) => {
     const part = await collectionChildren(services, accessFor(services, subject), params.id, query);

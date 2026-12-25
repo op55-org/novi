@@ -4,6 +4,7 @@ import { actionsOf, type ContentFacts, isTrashed } from "../access/actions.ts";
 import { type AccessChecker, contentAllows } from "../access/checker.ts";
 import { canSeeData, queryAccess } from "../access/query-access.ts";
 import { collectionAllows, queryReadable, questionDataAllows } from "../access/statements.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import {
@@ -435,7 +436,13 @@ export async function recentItems(
  * and those they may once what holds them is restored (`actions.restore`
  * tells them apart).
  */
-export async function trashItems(
+export const trashItems = (
+  services: Pick<Services, "db" | "secrets" | "logger">,
+  checker: AccessChecker,
+  page: { cursor?: string | undefined; limit?: number | undefined },
+): Promise<Part<Item>> => onSteadyAccess(checker, () => trashItemsOnce(services, checker, page));
+
+async function trashItemsOnce(
   services: Pick<Services, "db" | "secrets" | "logger">,
   checker: AccessChecker,
   page: { cursor?: string | undefined; limit?: number | undefined },

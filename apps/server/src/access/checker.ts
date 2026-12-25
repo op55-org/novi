@@ -26,9 +26,18 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { rowsOf } from "../db/database.ts";
-import { contentGrants, dashboards, dataGrants, groups, tables } from "../db/schema.ts";
+import {
+  collections,
+  contentGrants,
+  dashboards,
+  dataGrants,
+  groups,
+  memberships,
+  tables,
+  users,
+} from "../db/schema.ts";
 import type { Invocation } from "../identity/invocation.ts";
-import { isAdministrator, type Subject } from "../identity/subject.ts";
+import { isAdministrator, loadUserSubject, type Subject } from "../identity/subject.ts";
 import type { Services } from "../services.ts";
 import {
   type BuiltOnUnread,
@@ -45,7 +54,10 @@ import {
  * screens cannot disagree. Administrators and the system pass everything.
  *
  * A checker belongs to one subject and one request: it loads each grant
- * table once and remembers collection paths it has walked.
+ * table once and remembers collection paths it has walked. So a decision
+ * can rest on grants read before the thing it is about: a list and a
+ * dashboard therefore end by asking whether all of it still stands
+ * (`steady.ts`, `stands`), and begin again when it does not.
  *
  * **Agents.** For an agent (a subject with an invocation) every decision is
  * first made as for its person, administrators included, and then narrowed
@@ -85,7 +97,7 @@ export interface QuestionPlace {
 }
 
 /** A data grant row as `core`'s rules read it. */
-export function toDataGrant(row: typeof dataGrants.$inferSelect): DataGrant {
+export function toDataGrant(row: Omit<typeof dataGrants.$inferSelect, "id">): DataGrant {
   return {
     groupId: row.groupId,
     datasourceId: row.datasourceId,
@@ -103,11 +115,13 @@ export function toDataGrant(row: typeof dataGrants.$inferSelect): DataGrant {
 
 /**
  * Loads collections and all their ancestors, nearest first, in one query.
- * Returns every node met, by id.
+ * Returns every node met, by id. Given `grants`, the same query adds every
+ * group's content grants on them.
  */
 export async function loadCollectionNodes(
   executor: Executor,
   ids: readonly string[],
+  grants?: ContentGrant[],
 ): Promise<Map<string, CollectionNode>> {
   const nodes = new Map<string, CollectionNode>();
   if (ids.length === 0) return nodes;
@@ -119,8 +133,21 @@ export async function loadCollectionNodes(
       select c.id, c.parent_id, c.owner_id, c.name, c.archived_at
         from collections c join tree t on c.id = t.parent_id
     )
-    select id, parent_id, owner_id, name, archived_at from tree`);
+    ${
+      grants
+        ? sql`select t.*, g.group_id, g.level from tree t
+            left join content_grants g on g.collection_id = t.id`
+        : sql`select id, parent_id, owner_id, name, archived_at from tree`
+    }`);
   for (const row of rowsOf(result)) {
+    if (grants && row.group_id !== null) {
+      const { id, group_id: groupId, level } = row;
+      grants.push({
+        groupId: String(groupId),
+        collectionId: String(id),
+        level: level as ContentGrant["level"],
+      });
+    }
     const archived = row.archived_at;
     nodes.set(String(row.id), {
       id: String(row.id),
@@ -182,17 +209,86 @@ export interface CheckerOptions {
   drafting?: boolean;
 }
 
+/** One fact decisions rest on, as text that two readings of it are compared by. */
+const fact = (...parts: unknown[]): string => JSON.stringify(parts);
+
+const memberFact = (groupId: string | null) => fact("member", groupId);
+const contentFact = (grant: ContentGrant) =>
+  fact("content", grant.groupId, grant.collectionId, grant.level);
+const dataFact = (grant: DataGrant) =>
+  fact(
+    "data",
+    grant.groupId,
+    grant.datasourceId,
+    grant.scope.kind,
+    grant.scope.kind === "schema" ? grant.scope.schema : null,
+    grant.scope.kind === "table" ? grant.scope.tableId : null,
+    grant.level,
+    grant.native === true,
+    grant.rowPolicy ?? null,
+  );
+const factsOf = (grants: readonly DataGrant[]) => grants.map(dataFact).sort();
+const placeFact = (
+  node: Pick<CollectionNode, "id" | "parentId" | "ownerId"> & { trashed: boolean },
+) => fact("place", node.id, node.parentId, node.ownerId, node.trashed);
+
+const nodeFact = (node: CollectionNode) =>
+  placeFact({ ...node, trashed: node.archivedAt !== null });
+
+/** A row of the statement that reads the facts again (`AccessChecker.stands`), as the fact it says. */
+function factRead(row: Record<string, unknown>): string {
+  const id = (value: unknown) => (value === null || value === undefined ? null : String(value));
+  const more = (row.e ?? {}) as Record<string, unknown>;
+  const [a, b, c] = [id(row.a), id(row.b), id(row.c)];
+  switch (row.fact) {
+    case "content":
+      return contentFact({
+        groupId: a ?? "",
+        collectionId: b ?? "",
+        level: row.d as ContentGrant["level"],
+      });
+    case "data":
+      return dataFact(
+        toDataGrant({
+          groupId: a ?? "",
+          datasourceId: b ?? "",
+          tableId: c,
+          level: row.d as DataGrant["level"],
+          scope: more.scope as DataGrant["scope"]["kind"],
+          schema: more.schema as string | null,
+          native: more.native === true,
+          // Read as the column reads it, so that the same policy is the same text.
+          rowPolicy:
+            row.f === null || row.f === undefined
+              ? null
+              : (dataGrants.rowPolicy.mapFromDriverValue(
+                  row.f,
+                ) as (typeof dataGrants.$inferSelect)["rowPolicy"]),
+        }),
+      );
+    case "place":
+      return placeFact({
+        id: a ?? "",
+        parentId: b,
+        ownerId: c,
+        trashed: more.trashed === true,
+      });
+    default:
+      return memberFact(a);
+  }
+}
+
 export class AccessChecker {
-  readonly subject: Subject;
+  #subject: Subject;
   readonly #services: CheckerServices;
   readonly #drafting: boolean;
   #contentGrants: Promise<ContentGrant[]> | undefined;
-  /** Every group's content grants on each collection asked about so far, by its id. */
-  readonly #everyGrant = new Map<string, readonly ContentGrant[]>();
   readonly #dataGrants = new Map<string, Promise<DataGrant[]>>();
+  /** The grants of the subject's groups on every data source, once they were read at once. */
+  #everyDataGrant: readonly DataGrant[] | undefined;
   readonly #nodes = new Map<string, CollectionNode>();
-  /** The collection each dashboard met is in, by the dashboard's id. */
-  readonly #dashboardPlaces = new Map<string, string>();
+  /** Whether two readings of one thing already differed, so that no later one can make them agree. */
+  #moved = false;
   readonly #namedTables = new Map<string, Promise<TableAccess>>();
   readonly #contentReach = new Map<string, Promise<ContentReach>>();
   readonly #dataReach = new Map<string, Promise<DataReach>>();
@@ -200,8 +296,103 @@ export class AccessChecker {
 
   constructor(services: CheckerServices, subject: Subject, options: CheckerOptions = {}) {
     this.#services = services;
-    this.subject = subject;
+    this.#subject = subject;
     this.#drafting = options.drafting === true;
+  }
+
+  get subject(): Subject {
+    return this.#subject;
+  }
+
+  /**
+   * Whether everything decided here still stands: the person is active and
+   * in the same groups, those groups' grants on collections and on the data
+   * asked about are the same, and so are the places of the collections
+   * walked. One statement reads all of it again, so it is as of one moment,
+   * after every row the decisions let out. False says that an answer may
+   * mix two states of access that never were together.
+   */
+  async stands(): Promise<boolean> {
+    const subject = this.#subject;
+    if (subject.type !== "user") return true;
+    if (this.#moved) return false;
+    const groupIds = [...this.#groupIds];
+    const held = new Set(
+      [null, ...groupIds.filter((id) => id !== EVERYONE_GROUP_ID)].map(memberFact),
+    );
+    const reads = [
+      sql`select 'member' as fact, null::uuid as a, null::uuid as b, null::uuid as c,
+            null::text as d, null::jsonb as e, null::jsonb as f
+          from ${users} where ${users.id} = ${subject.userId}::uuid and ${users.active}`,
+      sql`select 'member', ${memberships.groupId}, null, null, null, null, null
+          from ${memberships} where ${memberships.userId} = ${subject.userId}::uuid`,
+    ];
+    if (this.#contentGrants && groupIds.length > 0) {
+      for (const grant of await this.#contentGrants) held.add(contentFact(grant));
+      reads.push(sql`select 'content', ${contentGrants.groupId}, ${contentGrants.collectionId},
+            null, ${contentGrants.level}, null, null
+          from ${contentGrants} where ${inIds(contentGrants.groupId, groupIds)}`);
+    }
+    const every = this.#everyDataGrant;
+    if ((every || this.#dataGrants.size > 0) && groupIds.length > 0) {
+      const read = every ?? (await Promise.all(this.#dataGrants.values())).flat();
+      for (const grant of read) held.add(dataFact(grant));
+      const where = and(
+        inIds(dataGrants.groupId, groupIds),
+        every ? undefined : inIds(dataGrants.datasourceId, [...this.#dataGrants.keys()]),
+      );
+      reads.push(sql`select 'data', ${dataGrants.groupId}, ${dataGrants.datasourceId},
+            ${dataGrants.tableId}, ${dataGrants.level},
+            jsonb_build_object('scope', ${dataGrants.scope}, 'schema', ${dataGrants.schema},
+              'native', ${dataGrants.native}),
+            ${dataGrants.rowPolicy}
+          from ${dataGrants} where ${where}`);
+    }
+    if (this.#nodes.size > 0) {
+      for (const node of this.#nodes.values()) held.add(nodeFact(node));
+      reads.push(sql`select 'place', ${collections.id}, ${collections.parentId},
+            ${collections.ownerId}, null,
+            jsonb_build_object('trashed', ${collections.archivedAt} is not null), null
+          from ${collections} where ${inIds(collections.id, [...this.#nodes.keys()])}`);
+    }
+    const now = new Set(
+      rowsOf(await this.#services.db.execute(sql.join(reads, sql` union all `))).map(factRead),
+    );
+    return now.size === held.size && [...held].every((each) => now.has(each));
+  }
+
+  /**
+   * Forgets every reading, the person's groups included, so that the same
+   * decisions made again are made on access as it is now. Refuses when the
+   * person was deactivated meanwhile.
+   */
+  async startAgain(): Promise<void> {
+    const before = this.#subject;
+    if (before.type === "user") {
+      const now = await loadUserSubject(this.#services.db, before.userId, before.sessionId);
+      if (!now) {
+        throw new NoviError("unauthenticated", "Sign in to continue. Your session may have ended.");
+      }
+      // What narrows the person (an agent's token, a link, a report) is as the request came.
+      const { groupIds, isAdmin, attributes, personalCollectionId, email, name } = now;
+      this.#subject = {
+        ...before,
+        ...{ groupIds, isAdmin, attributes, personalCollectionId, email, name },
+      };
+    }
+    this.#contentGrants = undefined;
+    this.#everyDataGrant = undefined;
+    this.#moved = false;
+    for (const kept of [
+      this.#dataGrants,
+      this.#nodes,
+      this.#namedTables,
+      this.#contentReach,
+      this.#dataReach,
+      this.#builtOnUnread,
+    ]) {
+      kept.clear();
+    }
   }
 
   /**
@@ -346,29 +537,17 @@ export class AccessChecker {
   }
 
   /**
-   * Every group's content grants on these collections, for saying who can
-   * open one: the grants on its path decide it, so no others are read, and
-   * each collection's are read once for a request.
+   * Where these collections are and every group's grants on their paths,
+   * for saying who can open one. One statement reads both, each time it is
+   * asked: an audience said of a path from before a move and grants from
+   * after it would be true of neither.
    */
-  async #everyGrantOn(ids: readonly string[]): Promise<ContentGrantIndex> {
-    const missing = [...new Set(ids)].filter((id) => !this.#everyGrant.has(id));
-    if (missing.length > 0) {
-      const read = new Map<string, ContentGrant[]>(missing.map((id) => [id, []]));
-      for (const grant of await this.#services.db
-        .select()
-        .from(contentGrants)
-        .where(inIds(contentGrants.collectionId, missing))) {
-        read.get(grant.collectionId)?.push(grant);
-      }
-      for (const [id, grants] of read) this.#everyGrant.set(id, grants);
-    }
-    return new ContentGrantIndex(ids.flatMap((id) => this.#everyGrant.get(id) ?? []));
-  }
-
-  /** The ids on a collection's path, once its nodes are loaded; none for a personal one, which takes no grants. */
-  #sharedPath(id: string): string[] {
-    const path = pathOf(this.#nodes, id);
-    return path.at(-1)?.ownerId != null ? [] : path.map((node) => node.id);
+  async #openTo(
+    ids: readonly string[],
+  ): Promise<{ nodes: ReadonlyMap<string, CollectionNode>; grants: ContentGrantIndex }> {
+    const grants: ContentGrant[] = [];
+    const nodes = await loadCollectionNodes(this.#services.db, ids, grants);
+    return { nodes, grants: new ContentGrantIndex(grants) };
   }
 
   /**
@@ -376,18 +555,15 @@ export class AccessChecker {
    * personal collection; otherwise every group `core`'s rules give `view`
    * there (`groupsThatCanSee`), said as everyone when Everyone is among
    * them. A collection whose path does not reach the top of its tree is
-   * open to administrators alone. It reads the grants on their paths, once
-   * for the request, and for each collection only those on its own.
+   * open to administrators alone. Only the grants on their paths are read,
+   * and all of it is as of one moment (`#openTo`).
    */
   async collectionAudiences(ids: readonly string[]): Promise<Map<string, CollectionAudience>> {
-    await this.#ensureNodes(ids);
-    const grants = await this.#everyGrantOn([
-      ...new Set(ids.flatMap((id) => this.#sharedPath(id))),
-    ]);
+    const { nodes, grants } = await this.#openTo(ids);
     const seeing = new Map<string, string[]>();
     const audiences = new Map<string, CollectionAudience>();
     for (const id of ids) {
-      const path = pathOf(this.#nodes, id);
+      const path = pathOf(nodes, id);
       if (isWholePath(path) && path.at(-1)?.ownerId != null) {
         audiences.set(id, { kind: "personal" });
       } else {
@@ -468,18 +644,23 @@ export class AccessChecker {
       .select()
       .from(dataGrants)
       .where(and(inIds(dataGrants.datasourceId, missing), inIds(dataGrants.groupId, groupIds)));
-    this.#keepDataGrants(missing, rows);
+    await this.#keepDataGrants(missing, rows);
   }
 
-  /** Keeps the grants of whole data sources, for those not read yet: `rows` holds every one of theirs. */
-  #keepDataGrants(
+  /**
+   * Keeps the grants of whole data sources, for those not read yet: `rows`
+   * holds every one of theirs. One read before with other grants has moved.
+   */
+  async #keepDataGrants(
     datasourceIds: readonly string[],
     rows: readonly (typeof dataGrants.$inferSelect)[],
-  ): void {
+  ): Promise<void> {
     const read = new Map<string, DataGrant[]>(datasourceIds.map((id) => [id, []]));
     for (const row of rows) read.get(row.datasourceId)?.push(toDataGrant(row));
     for (const [id, grants] of read) {
-      if (!this.#dataGrants.has(id)) this.#dataGrants.set(id, Promise.resolve(grants));
+      const before = this.#dataGrants.get(id);
+      if (!before) this.#dataGrants.set(id, Promise.resolve(grants));
+      else if (!isDeepStrictEqual(factsOf(await before), factsOf(grants))) this.#moved = true;
     }
   }
 
@@ -596,7 +777,8 @@ export class AccessChecker {
     const sources = [...new Set(rows.map((row) => row.datasourceId))].filter((id) =>
       this.#withinSources(id),
     );
-    this.#keepDataGrants(sources, rows);
+    this.#everyDataGrant = rows.map(toDataGrant);
+    await this.#keepDataGrants(sources, rows);
     const tableIds = [...new Set(rows.flatMap((row) => (row.tableId ? [row.tableId] : [])))];
     const granted =
       tableIds.length === 0
@@ -655,6 +837,8 @@ export class AccessChecker {
     const missing = ids.filter((id) => !this.#nodes.has(id));
     if (missing.length === 0) return;
     for (const [id, node] of await loadCollectionNodes(this.#services.db, missing)) {
+      const before = this.#nodes.get(id);
+      if (before && nodeFact(before) !== nodeFact(node)) this.#moved = true;
       this.#nodes.set(id, node);
     }
   }
@@ -747,15 +931,11 @@ export class AccessChecker {
   async questionCollection(place: QuestionPlace): Promise<string | null> {
     if (place.collectionId !== null) return place.collectionId;
     if (place.dashboardId === null) return null;
-    const known = this.#dashboardPlaces.get(place.dashboardId);
-    if (known !== undefined) return known;
     const [dashboard] = await this.#services.db
       .select({ collectionId: dashboards.collectionId })
       .from(dashboards)
       .where(eq(dashboards.id, place.dashboardId));
-    if (!dashboard) return null;
-    this.#dashboardPlaces.set(place.dashboardId, dashboard.collectionId);
-    return dashboard.collectionId;
+    return dashboard?.collectionId ?? null;
   }
 
   /**
@@ -765,12 +945,12 @@ export class AccessChecker {
    * (administrators alone) when its path does not reach the top.
    */
   async openers(id: string): Promise<Openers> {
-    await this.#ensureNodes([id]);
-    const path = pathOf(this.#nodes, id);
+    const { nodes, grants } = await this.#openTo([id]);
+    const path = pathOf(nodes, id);
     if (!isWholePath(path)) return { kind: "groups", groupIds: [] };
     if (path.at(-1)?.ownerId != null) return { kind: "personal" };
     const can = groupsThatCanSee(
-      await this.#everyGrantOn(this.#sharedPath(id)),
+      grants,
       path.map((node) => node.id),
     );
     return can.includes(EVERYONE_GROUP_ID)

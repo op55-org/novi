@@ -38,6 +38,7 @@ import {
   unseen,
 } from "../access/checker.ts";
 import { authorizeWire, canSeeData, queryAccess } from "../access/query-access.ts";
+import { onSteadyAccess } from "../access/steady.ts";
 import { inIds, notInIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
 import { isUnreadableDocument } from "../db/documents.ts";
@@ -498,18 +499,21 @@ export async function getDashboard(
   options: { remember?: boolean } = {},
 ): Promise<Dashboard> {
   checker.requireReportItem("dashboard", id);
-  const row = await loadDashboard(services.db, checker, id);
-  await requireLevel(checker, row, "view");
+  const dashboard = await onSteadyAccess(checker, async () => {
+    const row = await loadDashboard(services.db, checker, id);
+    await requireLevel(checker, row, "view");
+    try {
+      return await describeDashboard(services, checker, row);
+    } catch (error) {
+      // A card's own documents this version cannot read: the dashboard cannot be shown whole.
+      if (isUnreadableDocument(error)) throw newerVersion("dashboard");
+      throw error;
+    }
+  });
   if (options.remember !== false) {
     await recordView(services, services.db, subject.userId, "dashboard", id);
   }
-  try {
-    return await describeDashboard(services, checker, row);
-  } catch (error) {
-    // A card's own documents this version cannot read: the dashboard cannot be shown whole.
-    if (isUnreadableDocument(error)) throw newerVersion("dashboard");
-    throw error;
-  }
+  return dashboard;
 }
 
 export async function createDashboard(

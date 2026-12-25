@@ -234,8 +234,9 @@ describe("who can open a collection", () => {
       kind: "groups",
       groups: [{ name: "Analysts" }, { name: "Sales" }],
     });
-    // The root's two grants and its own two.
-    expect(opened.byTable.content_grants?.rows).toBe(4);
+    // The root's two grants and its own two, read with the path.
+    const grants = opened.queries.filter((query) => query.text.includes("content_grants"));
+    expect(grants.map((query) => query.rows)).toEqual([4]);
   });
 });
 
