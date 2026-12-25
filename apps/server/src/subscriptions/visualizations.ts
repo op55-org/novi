@@ -16,14 +16,18 @@ import {
 /** The module that lists Novi's own. */
 export const BUILTIN_VISUALIZATIONS = new URL("./builtin-visualizations.ts", import.meta.url);
 
-/** A registry of the visualizations `module` lists. Throws an `Error` saying what is wrong with it. */
-export async function loadVisualizations(module: URL): Promise<VisualizationRegistry> {
+/** The visualizations `module` lists. Throws an `Error` saying what is wrong with it. */
+export async function listedVisualizations(module: URL): Promise<VisualizationDefinition[]> {
   const { default: listed }: { default?: unknown } = await import(module.href);
   if (!Array.isArray(listed) || !listed.every(isDefinition)) {
     throw new Error("its default export is not a list of visualizations");
   }
-  return createVisualizationRegistry(listed);
+  return listed;
 }
+
+/** A registry of the visualizations `module` lists. */
+export const loadVisualizations = async (module: URL): Promise<VisualizationRegistry> =>
+  createVisualizationRegistry(await listedVisualizations(module));
 
 const isDefinition = (value: unknown): value is VisualizationDefinition =>
   typeof value === "object" &&

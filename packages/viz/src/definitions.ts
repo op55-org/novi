@@ -1,3 +1,4 @@
+import { novisOwn } from "@novi/core";
 import type { VisualizationDefinition } from "./contracts.ts";
 import { area } from "./visualizations/area/definition.ts";
 import { bar } from "./visualizations/bar/definition.ts";
@@ -66,14 +67,16 @@ export const TABLE_VISUALIZATION = "table";
 
 /** Fresh definitions of every built-in visualization, for a registry to hold. */
 export function builtinVisualizations(): VisualizationDefinition[] {
-  return BUILTIN.map((definition) => ({
-    ...definition,
-    async load() {
-      const [implementation, { withValueSeries }] = await Promise.all([
-        definition.load(),
-        import("./series.ts"),
-      ]);
-      return withValueSeries(implementation);
-    },
-  }));
+  return novisOwn(
+    BUILTIN.map((definition) => ({
+      ...definition,
+      async load() {
+        const [implementation, { withValueSeries }] = await Promise.all([
+          definition.load(),
+          import("./series.ts"),
+        ]);
+        return withValueSeries(implementation);
+      },
+    })),
+  );
 }

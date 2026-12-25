@@ -3,22 +3,31 @@ import { fileURLToPath } from "node:url";
 import { createAdaptorServer, type ServerType } from "@hono/node-server";
 import { createConnectContext } from "@novi/connectors";
 import { isNoviError, NoviError } from "@novi/core";
-import type { FunctionRegistry } from "@novi/query";
+import { BUILTIN_FUNCTIONS, type FunctionRegistry } from "@novi/query";
+import { builtinVisualizations } from "@novi/viz";
 import { sql } from "drizzle-orm";
+import { builtinTools } from "./agents/builtin.ts";
 import { type AnyTool, createToolRegistry } from "./agents/registry.ts";
 import { type AppDependencies, createApp, type NoviApp } from "./app.ts";
-import { type Channel, type ChannelRules, createChannelRegistry } from "./channels/registry.ts";
+import {
+  builtinChannels,
+  type Channel,
+  type ChannelRules,
+  createChannelRegistry,
+} from "./channels/registry.ts";
 import { type Config, ConfigError, loadConfig } from "./config.ts";
 import type { ConnectContextFactory } from "./datasources/connections.ts";
 import { ensureSampleDatasource } from "./datasources/sample.ts";
 import { claimSyncFolder } from "./datasources/sync-folder.ts";
 import { databaseFailure, SchemaError } from "./db/database.ts";
 import type { Signals } from "./db/signals.ts";
-import type { EngineDefinition } from "./engines.ts";
+import { builtinEngines, type EngineDefinition } from "./engines.ts";
 import { createRemainderHandler } from "./http/remainder.ts";
 import { DEFAULT_WEB_DIST } from "./http/web.ts";
 import { ensureSetupLink, recoveryLink } from "./identity/accounts.ts";
+import { builtinSignInProviders } from "./identity/builtin.ts";
 import { createSignInRegistry, type SignInProvider } from "./identity/providers.ts";
+import { offered, PARTS } from "./offered.ts";
 import { createLogger, type Logger } from "./platform/logger.ts";
 import { createSecretBox } from "./platform/secret-box.ts";
 import { reportingStop } from "./platform/stopping.ts";
@@ -31,7 +40,7 @@ import {
   saysEnough,
   startStep,
 } from "./starting.ts";
-import { loadVisualizations } from "./subscriptions/visualizations.ts";
+import { listedVisualizations } from "./subscriptions/visualizations.ts";
 
 /**
  * Starting the server: the commands of `main.ts`, for any set of engines,
@@ -76,7 +85,11 @@ export interface StartOptions {
   webDist?: URL | undefined;
 }
 
-/** What the app is made with of what a build adds, each kind as the registry the server uses everywhere. */
+/**
+ * What the app is made with of what a build adds, each kind as the registry
+ * the server uses everywhere. Refuses a part that takes a name of Novi's
+ * own, or one another part has (`offered`).
+ */
 function registriesOf(
   options: StartOptions,
   config: Config,
@@ -85,13 +98,21 @@ function registriesOf(
   "engines" | "functions" | "visualizations" | "tools" | "channels" | "signIn"
 > {
   const { engines, functions, visualizations, tools, channels, signInProviders } = options;
+  const rules: ChannelRules = { allowedHosts: config.allowedHosts };
+  if (functions) offered(PARTS.function, functions.list(), BUILTIN_FUNCTIONS);
   return {
-    engines,
+    engines: offered(PARTS.engine, engines, builtinEngines()),
     functions,
     visualizations,
-    tools: tools && createToolRegistry(tools),
-    channels: channels && createChannelRegistry(channels({ allowedHosts: config.allowedHosts })),
-    signIn: signInProviders && createSignInRegistry(signInProviders),
+    tools: tools && createToolRegistry(offered(PARTS.tool, tools, builtinTools())),
+    channels:
+      channels &&
+      createChannelRegistry(offered(PARTS.channel, channels(rules), builtinChannels(rules))),
+    signIn:
+      signInProviders &&
+      createSignInRegistry(
+        offered(PARTS.signInProvider, signInProviders, builtinSignInProviders()),
+      ),
   };
 }
 
@@ -194,17 +215,19 @@ function listen(novi: NoviApp, config: Config): Promise<ServerType> {
 }
 
 async function runServer(config: Config, logger: Logger, options: StartOptions): Promise<void> {
+  const registries = registriesOf(options, config);
   const { visualizations } = options;
   if (visualizations !== undefined) {
     // The drawing thread loads it for the first report: what is wrong with it is said now.
-    await startStep(
+    const listed = await startStep(
       {
         doing: `loading the visualizations of ${visualizations.href}`,
         cause: ownWords,
         left: "Nothing was changed.",
       },
-      () => loadVisualizations(visualizations),
+      () => listedVisualizations(visualizations),
     );
+    offered(PARTS.visualization, listed, builtinVisualizations());
   }
   const runtime = await openRuntime(config, logger);
   logger.info(`Novi is starting. ${runtime.description}`, { mode: config.mode });
@@ -249,7 +272,7 @@ async function runServer(config: Config, logger: Logger, options: StartOptions):
       config,
       db: runtime.database.db,
       ready: runtime.database.ready,
-      ...registriesOf(options, config),
+      ...registries,
       connectContext: connectContextOf(config),
       logger,
       secrets: createSecretBox(runtime.secretKeys),
@@ -407,6 +430,7 @@ async function printRecoveryLink(
   email: string | undefined,
 ) {
   if (!email) throw new Error("Give the person's email: recovery-link <email>.");
+  const registries = registriesOf(options, config);
   const runtime = await openRuntime(config, logger);
   try {
     await prepareDatabase(runtime);
@@ -414,7 +438,7 @@ async function printRecoveryLink(
       config,
       db: runtime.database.db,
       ready: runtime.database.ready,
-      ...registriesOf(options, config),
+      ...registries,
       connectContext: connectContextOf(config),
       logger,
       secrets: createSecretBox(runtime.secretKeys),

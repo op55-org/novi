@@ -68,7 +68,9 @@ variables Novi's own entry point does ([Running Novi](running.md)).
 | `webDist` | The folder of [a web app of its own](#the-web-app-of-a-build), built | Novi's | |
 
 - **A list is the whole of its kind**, in the order people see it, so a
-  build spreads Novi's first. Two parts under one id stop the start.
+  build spreads Novi's first.
+- **A name is one part's.** A part whose id, type, or name is one of
+  Novi's own, or is given twice, stops the start, in words that say which.
 - **What a build adds is held to the rules Novi's own is**, by the code
   around it where that can be, and otherwise by what it is written with:
   each section says which.

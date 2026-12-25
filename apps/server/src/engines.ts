@@ -16,7 +16,7 @@ import {
   syncedDriver,
   uploadedFiles,
 } from "@novi/connectors";
-import { type NativeSyntax, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
+import { type NativeSyntax, novisOwn, type SessionNeeds, SQL_LANGUAGE } from "@novi/core";
 import {
   clickhouse,
   type Dialect,
@@ -246,7 +246,7 @@ export function builtinSyncedKinds(): SyncedKind[] {
  * driver folder, its dialect file, and a line here.
  */
 export function builtinEngines(): EngineDefinition[] {
-  return [
+  return novisOwn([
     { driver: postgresDriver(), dialect: postgres },
     { driver: mysqlDriver(), dialect: mysql },
     { driver: mariadbDriver(), dialect: mariadb },
@@ -260,5 +260,5 @@ export function builtinEngines(): EngineDefinition[] {
       languages: [sqlLanguage(influxdb), influxql],
     },
     ...builtinSyncedKinds().map(syncedEngine),
-  ];
+  ]);
 }

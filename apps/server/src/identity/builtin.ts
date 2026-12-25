@@ -1,3 +1,4 @@
+import { novisOwn } from "@novi/core";
 import { createOidcProvider } from "./oidc/provider.ts";
 import { passwordProvider, type SignInProvider } from "./providers.ts";
 
@@ -7,5 +8,5 @@ import { passwordProvider, type SignInProvider } from "./providers.ts";
  * here; nothing else names it.
  */
 export function builtinSignInProviders(): SignInProvider[] {
-  return [passwordProvider, createOidcProvider()];
+  return novisOwn([passwordProvider, createOidcProvider()]);
 }

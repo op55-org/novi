@@ -48,8 +48,8 @@ export interface VisualizationRegistry {
 }
 
 /**
- * A registry holding `definitions`, which a page or a test can add to
- * with `register`.
+ * A registry holding `definitions`, each once however often it is given,
+ * which a page or a test can add to with `register`.
  */
 export function createVisualizationRegistry(
   definitions: Iterable<VisualizationDefinition> = [],
@@ -138,6 +138,6 @@ export function createVisualizationRegistry(
       return pending;
     },
   };
-  for (const definition of definitions) registry.register(definition);
+  for (const definition of new Set(definitions)) registry.register(definition);
   return registry;
 }

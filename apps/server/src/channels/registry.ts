@@ -1,4 +1,4 @@
-import type { FormSpec, FormValue } from "@novi/core";
+import { type FormSpec, type FormValue, novisOwn } from "@novi/core";
 import type { Report } from "../subscriptions/message.ts";
 import { email } from "./email.ts";
 /** Only identity-backed facts are available to choose a destination. */
@@ -37,7 +37,7 @@ export interface ChannelRules {
 }
 /** The channels Novi ships. This is the one list a channel joins. */
 export function builtinChannels(rules: ChannelRules): Channel[] {
-  return [email({ allowedHosts: rules.allowedHosts })];
+  return novisOwn([email({ allowedHosts: rules.allowedHosts })]);
 }
 /** Channels offered on this installation, by id. */
 export type ChannelRegistry = ReadonlyMap<string, Channel>;
