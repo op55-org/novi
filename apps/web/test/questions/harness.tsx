@@ -170,6 +170,8 @@ export class FakeQuestionApi {
   dependents = new Map<string, number>();
   /** The most rows a download writes, as the server's settings say. */
   downloadRows = 1_000_000;
+  /** The instance's report zone, as the server's settings say. */
+  reportTimeZone = "UTC";
   /** Dashboards search finds, with what the person may do to each. */
   dashboards: Item[] = [];
   tables: TableMetadata[] = [orders, customers];
@@ -745,7 +747,7 @@ export class FakeQuestionApi {
     if (route === "GET /api/v1/settings") {
       return ok({
         siteName: "Novi",
-        reportTimeZone: "UTC",
+        reportTimeZone: this.reportTimeZone,
         weekStart: 1,
         runsKeptDays: 90,
         auditKeptDays: 730,
