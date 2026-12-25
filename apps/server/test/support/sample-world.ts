@@ -500,7 +500,7 @@ export async function runError<R extends RouteContract>(
 
 /** A request for a route as the client sends it, for reading a stream by hand. */
 export async function rawRequest<R extends RouteContract>(
-  server: TestServer,
+  server: Pick<TestServer, "app">,
   client: TestClient,
   route: R,
   input: RouteInput<R>,

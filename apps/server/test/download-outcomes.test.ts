@@ -203,18 +203,36 @@ describe("a download's outcome", () => {
   });
 });
 
-it("is told by any server, not only the one that wrote the file", { timeout: 60_000 }, async () => {
+it("is recorded before the file ends, so whoever read its last byte can ask any server", {
+  timeout: 60_000,
+}, async () => {
   const on = await startCluster({ servers: 2, statementLimit: 4 });
   try {
-    const written = await on.client(0, "admin").call(runRoutes.downloadAdHoc, {
+    const [writer] = on.servers;
+    if (!writer) throw new Error("Missing server");
+    const recording = writer.stage.hold((text) =>
+      text.startsWith('insert into "query_executions"'),
+    );
+    const response = await rawRequest(writer.novi, on.client(0, "admin"), runRoutes.downloadAdHoc, {
       body: { query: on.byRegion(), format: "csv" },
     });
-    expect(written.status).toBe(200);
-    const id = written.headers.get(DOWNLOAD_ID_HEADER) ?? "";
-    expect(await outcomeOf(on.client(1, "admin"), id)).toEqual({
-      state: "whole",
-      rows: rowsOf(String(written.body), "csv").length,
+    const params = { id: idOf(response) };
+    const other = on.client(1, "admin");
+    let ended = false;
+    const read = response.text().finally(() => {
+      ended = true;
     });
+    try {
+      await recording.reached;
+      // Every row is written, and how it ended is not: its reader still waits for the end.
+      await other.fails(runRoutes.downloadOutcome, { params }, "not-found");
+      for (let turn = 0; turn < 50; turn++) await new Promise((resolve) => setImmediate(resolve));
+      expect(ended).toBe(false);
+    } finally {
+      recording.release();
+    }
+    const rows = rowsOf(await read, "csv").length;
+    expect(await outcomeOf(other, params.id)).toEqual({ state: "whole", rows });
   } finally {
     await on.stop();
   }
