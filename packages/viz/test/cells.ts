@@ -93,9 +93,23 @@ interface Cells {
 const cellKey = (across: string | undefined, down: string | undefined) =>
   JSON.stringify([across, down]);
 
-/** Adds a row's value to its cell: summed where the measure adds up, else in place of the last. */
-function put(cells: Cells["cells"], key: string, value: number, summed: boolean): void {
+/**
+ * Adds a row's value to its cell: summed where the measure adds up, else in
+ * place of the last. The last row is the one shown whatever it holds: with
+ * no value, its place is empty. An endless one is left out, and no last row.
+ */
+function put(
+  cells: Cells["cells"],
+  key: string,
+  value: string | number | boolean | null,
+  summed: boolean,
+): void {
   const before = cells.get(key);
+  if (value === null || Number.isNaN(value)) {
+    if (!summed) cells.delete(key);
+    return;
+  }
+  if (typeof value !== "number" || !Number.isFinite(value)) return;
   cells.set(key, {
     value: (summed ? (before?.value ?? 0) : 0) + value,
     rows: (before?.rows ?? 0) + 1,
@@ -128,9 +142,7 @@ function cellsOfTwo(
     const yKey = keyOf(rowValue(result, y, row));
     places.x.add(xKey);
     places.y.add(yKey);
-    const value = rowValue(result, color, row);
-    if (typeof value !== "number" || !Number.isFinite(value)) continue;
-    put(cells, cellKey(xKey, yKey), value, summed);
+    put(cells, cellKey(xKey, yKey), rowValue(result, color, row), summed);
   }
   // Along the side axis, numbers and times run upward, names down.
   const down = bandsOf(result, y, places.y);
@@ -181,9 +193,7 @@ function cellsOfDays(
     const y = months ? month : weekday;
     across.push(x);
     down.push(y);
-    if (typeof value === "number" && Number.isFinite(value)) {
-      put(cells, cellKey(String(x), String(y)), value, summed);
-    }
+    put(cells, cellKey(String(x), String(y)), value, summed);
   }
   const written = (options: Intl.DateTimeFormatOptions, day: number) =>
     new Intl.DateTimeFormat("en-US", { ...options, timeZone: "UTC" }).format(day * 86_400_000);
