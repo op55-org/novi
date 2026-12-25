@@ -321,7 +321,11 @@ function numberOf(
   if (!grouped && whole) return undefined;
   return {
     ...(one !== undefined && "value" in one ? one : { column: measure.name }),
-    of: grouped && rows.length <= MOST_GROUPS ? rows.map(groupOf) : [],
+    // Two rows of one group are that group, once.
+    of:
+      grouped && rows.length <= MOST_GROUPS
+        ? [...new Map(rows.map(groupOf).map((group) => [JSON.stringify(group), group])).values()]
+        : [],
     ...(whole ? { whole: true as const } : {}),
   };
 }

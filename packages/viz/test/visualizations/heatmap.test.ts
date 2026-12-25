@@ -76,6 +76,16 @@ describe("rows sharing a heatmap's cell", () => {
     expect(clickedValues(click, { result, drawing: drawn.drawing })).toEqual([
       { column: "team", value: "A" },
       { column: "region", value: "East" },
+      {
+        column: "amount",
+        of: [
+          [
+            { column: "team", value: "A" },
+            { column: "region", value: "East" },
+          ],
+        ],
+        whole: true,
+      },
     ]);
   });
 });

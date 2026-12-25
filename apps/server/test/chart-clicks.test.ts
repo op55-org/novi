@@ -441,8 +441,9 @@ function radarRows(result: ResultSet, rows: number[], shape: Record<string, unkn
   );
   const groups = new Map<string, number[]>();
   for (const row of rows) {
+    // A row with no amount is a spoke with no vertex; one infinite is not drawn.
     const amount = valueIn(result, String(shape.value), row);
-    if (amount == null || !Number.isFinite(Number(amount))) continue;
+    if (amount !== null && !Number.isFinite(Number(amount))) continue;
     const key = JSON.stringify(fields.map((field) => valueIn(result, field, row)));
     const held = shape.reduce === "sum" ? (groups.get(key) ?? []) : [];
     held.push(row);
@@ -758,14 +759,16 @@ function clicksOf(
 /**
  * The rows a click selects: those of the drill that shows them; none where
  * it offers none. In a question of rows, a click of one value (a box, a
- * node) is said by its first filter, the rows holding the value.
+ * node) is said by its first filter, the rows holding the value: its
+ * number, which may leave some of them out, opens none by itself.
  */
 function follow(query: StructuredQuery, values: readonly ClickedValue[]): number[] | undefined {
   if (values.length === 0) return [];
   const offered = drills(query, values, metadata, { timeZone: "UTC" });
+  const named = values.filter((value) => "value" in value || "from" in value);
   const these =
     offered.find((drill) => drill.kind === "underlying") ??
-    (values.length === 1 && "value" in (values[0] ?? {})
+    (named.length === 1 && "value" in (named[0] ?? {})
       ? offered.find((drill) => drill.kind === "filter")
       : undefined);
   return these?.query === undefined ? undefined : selected(these.query);
@@ -1067,7 +1070,12 @@ describe("a drill that changes the groups, followed to the rows it groups", () =
               : [],
         );
         for (const regrouping of regroupings) {
-          const held = rowsOfGroups(regrouping.query, where);
+          // A name clicked is of every row of its group; a number of those it counts.
+          const numbers = result.columns.filter((column) => column.role === "measure");
+          const ofNumber = click.values.some((value) =>
+            numbers.some(({ name }) => name === value.column),
+          );
+          const held = rowsOfGroups(regrouping.query, ofNumber ? where : undefined);
           // Rows the chart leaves out that hold every value the click names may be among them.
           if (held < click.want.length || held > click.want.length + click.apart.length) {
             wrong.push(
