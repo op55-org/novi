@@ -157,13 +157,16 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
     const links = keptRows(found.table, kept, [
       ...new Set([source.name, target.name, found.from, found.to, width]),
     ]);
-    const nodes = table({
-      [NODE]: category(things.map(({ key }) => key)),
-      [SIZE]: exactColumn(
-        things.map(({ total }) => total),
-        things.length,
-      ).values,
-    });
+    const sizes = exactColumn(
+      things.map(({ total }) => total),
+      things.length,
+    );
+    const nodes = table(
+      recordByName<ColumnInput>([
+        [NODE, category(things.map(({ key }) => key))],
+        [SIZE, sizes.values],
+      ]),
+    );
     const say = wordsOf(context);
     const format =
       value === undefined ? { maximumFractionDigits: 0 } : formatOf(input.fields, value.name);
@@ -230,13 +233,13 @@ export const implementation: VisualizationImplementation<NetworkSettings> = {
       dimensions: [source.name, target.name],
       measures: value ? [value.name] : [],
     };
-    const drawing = {
+    const drawing: Omit<ChartDrawing, "marks"> = {
       kind: "chart",
       options,
       series: [],
       truncated: result.truncated,
       issues: issues.issues,
-    } as const;
+    };
     // A thing's number is of the rows of its links, whichever end it is at,
     // and is read as any number of several rows is.
     const ofThings = { ...stands, table: nodes, members: things.map(({ rows }) => rows) };
