@@ -114,6 +114,13 @@ async function connect(
   return connection;
 }
 
+/** A connection whose session was already seen, for a run with too short a time limit to ask within. */
+async function ready(to: StandIn): Promise<Connection> {
+  const connection = await connect(to);
+  await connection.test();
+  return connection;
+}
+
 let runs = 0;
 const nextId = () => `0193b000-0000-7000-8000-${String(++runs).padStart(12, "0")}`;
 const run = (
@@ -1065,9 +1072,10 @@ describe("stopping a statement at Snowflake", () => {
             return asked ? answer(arrived) : undefined;
           },
         });
+        const connection = await ready(service);
         const from = Date.now();
         const { sent } = await stopped(
-          await connect(service),
+          connection,
           () => until(() => service.statements.length === 1),
           { timeoutMs: 500 },
         );
@@ -1093,9 +1101,10 @@ describe("stopping a statement at Snowflake", () => {
       fault: (arrived) =>
         isCancel(arrived) ? { status: 403, body: { message: "Not now." } } : undefined,
     });
+    const connection = await ready(service);
     const from = Date.now();
     const { sent } = await stopped(
-      await connect(service),
+      connection,
       () => until(() => service.statements.length === 1),
       { timeoutMs: 300 },
     );
@@ -1108,7 +1117,7 @@ describe("stopping a statement at Snowflake", () => {
   it("happens at the run's time limit", async () => {
     const service = await standIn({ script: () => ENDLESS });
     const sent: Promise<StopOutcome>[] = [];
-    const error = await runFailure(await connect(service), "SELECT 1", {
+    const error = await runFailure(await ready(service), "SELECT 1", {
       timeoutMs: 200,
       lingering: (each) => sent.push(each),
     });
@@ -1337,7 +1346,7 @@ describe("a token that comes back", () => {
   };
   /** All that Novi gives of an account, each kind of work once. */
   const everything = async (service: StandIn, tested: StandIn): Promise<string[]> => {
-    const connection = await connect(service);
+    const connection = await ready(service);
     const read = async (text: string) => {
       const handle = await run(connection, text);
       const { columns, engineId } = handle;
