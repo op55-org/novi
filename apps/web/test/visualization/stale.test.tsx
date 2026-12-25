@@ -158,6 +158,7 @@ describe("a title written for a column", () => {
   });
 
   describe("of a comparison", () => {
+    useBoxes();
     const sales = (years: readonly number[]) =>
       fixtures.makeResult(
         [
