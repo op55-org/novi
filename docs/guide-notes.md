@@ -447,7 +447,8 @@ sampled yet is sampled after the next sync, if sampling is on.
   questions* takes away writing SQL; one the group cannot see, or a row
   policy, takes away seeing questions written in SQL too. The choice stays
   as made, to change or keep. A group that writes no SQL loses the second in
-  the same way, and the line says so in the words of **One person**.
+  the same way, and the line says so in the words of **One person**, unless
+  Everyone sees the whole data source, as its people then do.
 - **Collection levels.** *Cannot see*, *can see* (open and run what it
   holds), *can edit* (add, rename, move, and trash). A collection follows
   its parent until it has a grant of its own. Personal collections are

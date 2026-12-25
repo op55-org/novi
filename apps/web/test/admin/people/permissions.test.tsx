@@ -164,6 +164,31 @@ describe("data permissions", () => {
     },
   );
 
+  it("does not say so of a group while Everyone sees the whole source", async () => {
+    const { api, support, source, customers } = warehouse();
+    const held = api.dataGrants.get(source.id);
+    if (!held) throw new Error("No grants");
+    const whole = {
+      datasourceId: source.id,
+      scope: { kind: "source" as const },
+      level: "query" as const,
+    };
+    held.grants = [
+      { ...whole, groupId: EVERYONE_GROUP_ID },
+      { ...whole, groupId: support.id },
+      {
+        groupId: support.id,
+        datasourceId: source.id,
+        scope: { kind: "table", tableId: customers },
+        level: "none",
+      },
+    ];
+    openApp("/admin/permissions", api);
+    const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+    within(list).getByRole("combobox", { name: "What Support may do on Customers" });
+    expect(within(list).queryByText(/written in SQL/)).toBeNull();
+  });
+
   it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
     const user = userEvent.setup();
     const { api, support, source, orders } = warehouse();

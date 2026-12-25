@@ -6,11 +6,13 @@ import {
   type DataScope,
   type DatasourceSummary,
   datasourceRoutes,
+  EVERYONE_GROUP_ID,
   type GrantedPlaces,
   type GroupSummary,
   metadataRoutes,
   permissionRoutes,
   resolveGroupSourceAccess,
+  resolveSourceAccess,
   type SourceSchema,
   type TableSummary,
   toRelationInfo,
@@ -420,10 +422,12 @@ function GroupGrants({
   // keeps SQL from a group whose grant on the source gives it.
   const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
   const sqlTaken = choice === "native" && !whole.native;
-  // One that does not write SQL still sees questions written in it, until a table is closed to
-  // it or its rows are limited.
-  const sqlHidden = (choice === "query" || choice === "view") && whole.level === "none";
   const all = [...grants.values()];
+  // One that does not write SQL still sees questions written in it, until a table is closed to
+  // it or its rows are limited; not even then while Everyone, whose people they all are, sees
+  // the whole source.
+  const people = resolveSourceAccess(all, new Set([group.id, EVERYONE_GROUP_ID]), source.id);
+  const sqlHidden = (choice === "query" || choice === "view") && people.level === "none";
   const exceptions = all
     .filter((grant) => grant.groupId === group.id && grant.scope.kind !== "source")
     .sort((a, b) => scopeOrder(a.scope, schemaOf).localeCompare(scopeOrder(b.scope, schemaOf)));
@@ -485,7 +489,7 @@ function GroupGrants({
       </div>
       {sqlTaken || sqlHidden ? (
         <p className="perm-group__note">
-          {sqlTaken ? sqlTakenWords(whole) : sqlWords(whole, source.name)}
+          {sqlTaken ? sqlTakenWords(whole) : sqlWords(people, source.name)}
         </p>
       ) : null}
       {exceptions.length > 0 ? (
