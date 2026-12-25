@@ -46,7 +46,7 @@ Under **Advanced options**:
 | **Sample tables after each sync** | Whether Novi also reads some rows, to learn what fields hold. |
 
 How many questions run on it at once, and how long answers are kept to be
-served again, are set [through the API](../../running.md#with-postgresql).
+served again, are set [through the API](../../running.md#settings-of-one-data-source).
 
 To change the connection later, change the fields and choose **Save
 changes**. Novi tests the new settings before it keeps them, then reads the

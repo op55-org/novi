@@ -77,7 +77,7 @@ from the admin screens.
 `deploy/compose.yaml` runs Novi with PostgreSQL as its application database.
 
 ```sh
-cp deploy/example.env deploy/.env     # then fill it in
+install -m 600 deploy/example.env deploy/.env     # for you alone to read; then fill it in
 docker compose -f deploy/compose.yaml up -d
 docker compose -f deploy/compose.yaml logs novi   # the setup link
 ```
@@ -105,7 +105,9 @@ docker compose -f deploy/compose.yaml logs novi   # the setup link
   shared folder for `NOVI_SYNC_DIR` (a shared volume) if they serve
   [synced sources](#azure-devops-boards), including [uploads](#uploaded-files). Each copy and every uploaded part is a file there.
 
-**What several servers share.** Servers act as one installation through
+### What several servers share
+
+Servers act as one installation through
 the application database and, for synced sources, the sync folder.
 
 | Shared | So that |
@@ -132,7 +134,9 @@ pooler in front of PostgreSQL must let `LISTEN` through (session
 pooling), or the servers fall back to looking five times a second while
 they wait.
 
-**Limits on every connection.** Novi sets these on each session as it
+### Limits on every connection
+
+Novi sets these on each session as it
 opens (by statements, so a pooler that refuses connection parameters
 still works):
 
@@ -145,34 +149,86 @@ still works):
 | Opening a connection | 10 seconds | |
 | Keepalive | Probes after 10 seconds of silence | A connection to a database that went away is found lost |
 
-**What an administrator sets per data source.** Through the API, since the
-admin form does not show them (`PATCH /api/v1/datasources/:id`):
+### Settings of one data source
+
+Two are set through the API, since the admin form does not show them
+(`PATCH /api/v1/datasources/:id`):
 
 | Setting | Default | Means |
 | --- | --- | --- |
 | `statementLimit` | The engine's (16 unless the engine says) | How many queries Novi runs on the source at once, all servers together or on each server for a synced copy. Give a warehouse its number of slots, less any kept for others. A quarter of it (at least one) is kept for people's questions: downloads and profiling never take those places, and profiling runs one query at a time and never on a source limited to one. |
 | `cacheTtlSeconds` | None | How long a result is kept and served again. Within the last tenth of it (at most a minute), a result still asked for is computed again once while it is served. |
 
-The API answers an administrator who signed in, not a token. With a
-password, and `account.json` holding
-`{"email": "ada@example.com", "password": "…"}`:
+The API answers an administrator who signed in, not a token. This signs one
+in who has a password, and signs them out at the end. Put your site's
+address in it, and save it as `source-settings.sh`:
 
 ```sh
+#!/bin/sh
+# Shows a data source's settings, or changes them:
+#   sh source-settings.sh <id> ['{"revision": 1, "statementLimit": 5}']
+set -eu
 site=https://bi.example.com
-source=...    # the end of the data source's address under Admin, Data sources
-curl -c novi.cookies -H "Origin: $site" -H "X-Novi-Request: 1" \
-  -H "Content-Type: application/json" -d @account.json "$site/api/v1/auth/sign-in"
-curl -b novi.cookies "$site/api/v1/datasources/$source"    # shows its "revision"
-curl -b novi.cookies -H "Origin: $site" -H "X-Novi-Request: 1" \
-  -H "Content-Type: application/json" -X PATCH \
-  -d '{"revision": 1, "statementLimit": 5, "cacheTtlSeconds": 3600}' \
-  "$site/api/v1/datasources/$source"
-rm novi.cookies account.json
+source=${1:?give the id of a data source}
+change=${2:-}
+
+umask 077
+work=
+api() {
+  curl --silent --show-error --fail-with-body \
+    --cookie "$work/session" --cookie-jar "$work/session" \
+    -H "Origin: $site" -H "X-Novi-Request: 1" -H "Content-Type: application/json" "$@"
+}
+finish() {
+  if [ -t 0 ]; then stty echo; fi
+  [ -n "$work" ] || return 0
+  [ ! -s "$work/session" ] || api -X POST "$site/api/v1/auth/sign-out" >/dev/null 2>&1 || :
+  rm -rf "$work"
+}
+trap finish EXIT
+trap 'exit 130' HUP INT TERM
+work=$(mktemp -d "${TMPDIR:-/tmp}/novi.XXXXXX")
+: >"$work/session"
+
+printf 'Email: ' >&2
+IFS= read -r email
+printf 'Password: ' >&2
+if [ -t 0 ]; then stty -echo; fi
+IFS= read -r password
+if [ -t 0 ]; then stty echo; fi
+echo >&2
+
+json() { printf '%s' "$1" | sed 's/[\\"]/\\&/g'; }
+printf '{"email": "%s", "password": "%s"}' "$(json "$email")" "$(json "$password")" |
+  api -d @- "$site/api/v1/auth/sign-in" >/dev/null
+
+if [ -n "$change" ]; then
+  api -X PATCH -d "$change" "$site/api/v1/datasources/$source"
+else
+  api "$site/api/v1/datasources/$source"
+fi
+echo
 ```
 
-`revision` is the one the second command shows; it grows with every
-change, and a change based on an earlier one is refused. `null` puts a
-setting back to its default.
+The id is the end of the data source's address under **Admin → Data
+sources**. Look first, then change:
+
+```sh
+sh source-settings.sh 0198c0de-0000-7000-8000-000000000000
+sh source-settings.sh 0198c0de-0000-7000-8000-000000000000 \
+  '{"revision": 1, "statementLimit": 5, "cacheTtlSeconds": 3600}'
+```
+
+`revision` is the one the first command shows; it grows with every change,
+and a change based on an earlier one is refused. `null` puts a setting back
+to its default.
+
+The password is asked for, not shown, and never written to a file or seen in
+the list of processes. The session is in a folder only you can read, which
+goes when the script ends, also when you stop it. If the machine itself
+stops, or the script is killed with `kill -9`, end the session with
+**Sign out everywhere** on your account, and remove the folder, `novi.` and
+six letters in `$TMPDIR` or `/tmp`.
 
 A server's own `NOVI_QUERY_CACHE_MB` is memory for the small cached
 results it serves most; "Connections at most" in a source's connection
@@ -1607,13 +1663,26 @@ through it:
 | **Groups from claims** | Puts people in a group while a claim holds a value (`groups` holding `sales`), and takes them out when it does not. They cannot be removed from it in Novi. Groups an administrator gave are kept. The last administrator is not taken out of Administrators. |
 | **Attributes from claims** | Sets a person's attribute from a claim, and removes it when the claim is gone. [Row policies](guide/admin/permissions.md#limit-the-rows) read attributes, so this decides which rows they see. |
 
+### When someone leaves
+
+Removing someone at the provider stops their next sign-in through it, and
+nothing more: Novi hears of it only then. So also open their page under
+**Admin → People** and choose **Deactivate**.
+
+| Theirs in Novi | Removed at the provider alone | Deactivated in Novi |
+| --- | --- | --- |
+| Open sessions | Go on until "Sign in again after" has passed: a week, unless you set another. | End at once. |
+| A password, or a connection to another provider | Still signs them in. | Signs them in no more. |
+| [Tokens for agents](#when-a-token-stops) | Go on until they expire, reading what the person may see. | Revoked, for good. |
+| Groups and attributes the provider gave | Stay as they were at their last sign-in, and decide what a session or a token sees. | Kept, and used by nothing. |
+| [Emails on a schedule](#email-and-subscriptions) | Go on. | Stop, and those they made for others pause. |
+| [Public links](#public-links) they published | Stay open. | Close, until another administrator takes them over. |
+
+Then look at what they knew: a data source's password, or an address of a
+public link, is not theirs alone, and is changed where it was made.
+
 ### What an administrator relies on
 
-- **Removing someone at the provider takes effect at their next sign-in
-  through it, at most "Sign in again after" later.** Until then their
-  session goes on with the groups and attributes it gave them at their
-  last sign-in. To end it at once, **Sign out everywhere** or
-  **Disconnect from Okta**, say, on their page, or deactivate them.
 - **Turning a provider off signs out everyone who signed in through it.**
   Deleting it does too, and removes their identities there and the
   groups and attributes it gave. Each says first how many people that
@@ -2011,10 +2080,15 @@ Any client that speaks the protocol over Streamable HTTP and can send a
 header works: the address, and the token as a bearer token.
 
 ```sh
-# Claude Code
+# Claude Code. Paste the token when asked, so that it is not in your shell's history.
+printf 'Token: '; read -rs token; echo
 claude mcp add --transport http novi https://novi.example.com/mcp \
-  --header "Authorization: Bearer novi_pat_..."
+  --header "Authorization: Bearer $token"
+unset token
 ```
+
+The client keeps the token in its own settings, for whoever can read them.
+**Revoke** it in Novi when you stop using the client.
 
 | Need | Detail |
 | --- | --- |
@@ -2190,7 +2264,7 @@ docker compose -f deploy/compose.yaml exec novi node apps/server/src/main.ts rec
 # Embedded mode: only one process may use the data directory, so stop Novi first
 docker stop -t 30 novi
 docker run --rm -v novi:/data novi recovery-link you@example.com
-docker start novi
+docker start novi     # also when the line before it failed, or you stopped it
 ```
 
 ## When Novi does not start

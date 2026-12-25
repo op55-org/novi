@@ -32,7 +32,8 @@ changed the person first, choose **Keep my changes on top of theirs** or
 | **Reactivate** | Lets them sign in again, with the groups they had. Revoked links and tokens stay dead: they make new tokens, and someone who never accepted their invitation needs a new one. Public links they published can open again. |
 
 There is no way to delete a person: deactivate them. To see someone out
-completely, read [what removing them at a provider does not do](../../running.md#what-an-administrator-relies-on).
+completely, and not only at your sign-in provider, read
+[When someone leaves](../../running.md#when-someone-leaves).
 
 Nobody can deactivate themselves. Novi always keeps one administrator who
 can sign in, so the last one cannot be deactivated or taken out of
