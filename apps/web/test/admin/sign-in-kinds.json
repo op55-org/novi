@@ -2,6 +2,7 @@
   {
     "type": "oidc",
     "displayName": "OpenID Connect",
+    "shape": "redirect",
     "form": {
       "sections": [
         {
@@ -35,6 +36,7 @@
   {
     "type": "saml",
     "displayName": "SAML",
+    "shape": "redirect",
     "form": {
       "sections": [
         {
@@ -63,7 +65,7 @@
               "kind": "text",
               "key": "metadata",
               "label": "Metadata",
-              "placeholder": "<EntityDescriptor \u2026",
+              "placeholder": "<EntityDescriptor …",
               "multiline": true,
               "required": true,
               "visibleWhen": { "key": "source", "in": ["document"] }
