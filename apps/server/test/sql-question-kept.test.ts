@@ -595,6 +595,59 @@ describe("a chart", () => {
     expect(await drawn(id)).toBe(300);
   });
 
+  it("is held to its question by the first save of a dashboard too, which makes nothing it refuses", async () => {
+    const { admin } = world.clients;
+    const chosen = number((await draft(pair())).columns[1]?.name);
+    const table = { type: "table", settings: {} };
+    const make = (id: string, query: Query, questionChart: Chart, visualization: Chart) =>
+      admin.call(dashboardRoutes.create, {
+        body: {
+          name: "Made whole",
+          description: null,
+          collectionId: world.ids.shared,
+          parameters: [],
+          tabs: [],
+          cards: [
+            {
+              id: newId(),
+              tabId: null,
+              kind: "question",
+              questionId: id,
+              x: 0,
+              y: 0,
+              w: 12,
+              h: 6,
+              overrides: { visualization },
+            },
+          ],
+          questions: [{ id, name: "Sales", description: null, query, visualization: questionChart }],
+        },
+      });
+    const kept = newId();
+    const made = await make(kept, pair(), chosen, chosen);
+    const own = (await run(kept)).columns[1]?.name;
+    expect(own).not.toBe(chosen.settings.value);
+    expect(made).toMatchObject({
+      status: 200,
+      body: { revision: 1, cards: [{ overrides: { visualization: number(own) } }] },
+    });
+    expect(await drawn(kept)).toBe(300);
+
+    const swapped = world.native("SELECT 300 AS amount, 20 AS amount");
+    // Whether the question's chart was drawn from the older answer, or only the card's.
+    for (const [questionChart, cardChart] of [
+      [chosen, table],
+      [table, chosen],
+    ] as const) {
+      const id = newId();
+      expect(await make(id, swapped, questionChart, cardChart)).toMatchObject({
+        status: 400,
+        body: { error: { code: "invalid-request", message: outOfDate } },
+      });
+      await admin.fails(questionRoutes.get, { params: { id } }, "not-found");
+    }
+  });
+
   it("shows a visitor the column chosen before the question ran as saved", async () => {
     const other = await save(world.native("SELECT 20 AS amount"));
     await run(other);
