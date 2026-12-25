@@ -339,7 +339,11 @@ async function checkPivot(
           labels.length,
           keys.length,
           labels.length,
-          ...keys.map((key) => labels.filter((label) => label === key).length),
+          // The records under each heading, then the measure, which counts them.
+          ...keys.flatMap((key) => {
+            const members = labels.filter((label) => label === key).length;
+            return [members, members];
+          }),
           labels.length,
         ],
       ]);
