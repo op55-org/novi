@@ -3,6 +3,7 @@ import { emailSchema, type Json } from "@novi/core";
 import { type CredentialsProvider, type ExternalIdentity, SignInError } from "../providers.ts";
 import { type ConnectionLimits, withDirectory } from "./connection.ts";
 import {
+  accountOf,
   asksForGroups,
   authenticate,
   bindAccount,
@@ -13,6 +14,7 @@ import {
   textsOf,
 } from "./directory.ts";
 import {
+  assertAccountPassword,
   FORM,
   isAttributeName,
   type LdapSettings,
@@ -132,18 +134,20 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
     async normalize(_services, value, secrets) {
       const settings = readSettings(value);
       if (settings.bindDn === null) delete secrets.bindPassword;
+      else assertAccountPassword(secrets.bindPassword);
       return writeSettings(settings);
     },
 
     async check(services, value, secrets) {
       try {
         const settings = readSettings(value);
+        const account = accountOf(settings, secrets.bindPassword);
         const problem = await withDirectory(
           services.config.allowedHosts,
           settings,
           limits,
           async (client) => {
-            await bindAccount(client, settings, secrets.bindPassword);
+            await bindAccount(client, account);
             return peopleProblem(client, settings);
           },
         );
@@ -159,9 +163,9 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
 
     async authenticate(services, provider, typed, guess) {
       const settings = readSettings(provider.settings);
-      const { bindPassword } = provider.secrets;
+      const account = accountOf(settings, provider.secrets.bindPassword);
       return withDirectory(services.config.allowedHosts, settings, limits, async (client) => {
-        await bindAccount(client, settings, bindPassword);
+        await bindAccount(client, account);
         const person = await authenticate(
           client,
           settings,
@@ -170,7 +174,7 @@ export function createLdapProvider(options: LdapOptions = {}): CredentialsProvid
           (id) => guess.at(id, settings.wrongPasswords),
         );
         // The connection is the person's now; what is read of the groups is read as Novi's account.
-        if (asksForGroups(settings)) await bindAccount(client, settings, bindPassword);
+        if (asksForGroups(settings)) await bindAccount(client, account);
         const groups = await groupsOf(client, settings, person);
         return identityOf(settings, person, groups, provider.claims);
       });

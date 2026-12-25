@@ -2,6 +2,7 @@ import {
   ADMIN_GROUP_ID,
   type Admission,
   type AttributeMapping,
+  canSendPassword,
   DEFAULT_ADMISSION,
   DEFAULT_SESSION_HOURS,
   EVERYONE_GROUP_ID,
@@ -461,7 +462,7 @@ export class FakeSignInNovi {
         }
         const cannot = this.cannotUse.get(provider.type);
         if (cannot) return refuse(409, "conflict", cannot);
-        if (shape === "credentials" && !parsed.data.password?.trim()) {
+        if (shape === "credentials" && !canSendPassword(parsed.data.password ?? "")) {
           return refuse(400, "invalid-request", "Enter your password.");
         }
         return ok(this.tryHere(parsed.data));

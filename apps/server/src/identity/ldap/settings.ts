@@ -1,6 +1,7 @@
 import { X509Certificate } from "node:crypto";
 import { isIPv6 } from "node:net";
 import {
+  canSendPassword,
   type FormControl,
   type FormSpec,
   type FormValue,
@@ -394,6 +395,19 @@ export function readSettings(value: FormValue): LdapSettings {
       typeof value.wrongPasswords === "number" ? value.wrongPasswords : WRONG_PASSWORDS,
     groups: groupsOf(value),
   };
+}
+
+/**
+ * Refuses, for its field, a password of Novi's own account that a person's
+ * could not be either (`canSendPassword`): a directory would answer it as
+ * no one, with success. Finding people as no one is chosen, never left out.
+ */
+export function assertAccountPassword(password: string | undefined): void {
+  if (password !== undefined && canSendPassword(password)) return;
+  throw invalid(
+    "bindPassword",
+    "Enter the account's password. One that is blank, or shows nothing, a directory takes for no one. To find people without an account, choose No one (anonymous).",
+  );
 }
 
 /** The settings as the form's value, which is how they are kept. */

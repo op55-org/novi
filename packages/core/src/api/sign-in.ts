@@ -472,6 +472,30 @@ export type TrialAnswer = z.infer<typeof trialAnswerSchema>;
 export const MAX_TYPED_NAME = 256;
 export const MAX_TYPED_PASSWORD = 1024;
 
+/**
+ * Characters that show nothing, as the inside of a regular expression's
+ * brackets: the preparation of names and passwords drops them (RFC 4518,
+ * 2.2; RFC 4013, 2.1). Control and format characters, those Unicode says to
+ * ignore, the Mongolian soft hyphen, and the object replacement character.
+ */
+export const UNSEEN_CHARACTERS = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u1806\uFFFC`;
+const SHOWS = new RegExp(`[^\\s${UNSEEN_CHARACTERS}]`, "u");
+
+/**
+ * Whether a password can be sent on to a provider that checks it, a
+ * person's or that of an account Novi has there: it holds a character that
+ * shows, and nothing a provider would stop at. RFC 4513 calls a bind with
+ * an empty password unauthenticated, and directories answer it as success;
+ * one that prepares a password drops the characters that show nothing,
+ * which can leave none; and one written in C may end it at a NUL. One of
+ * blanks alone is not empty by either document, but is no one's password,
+ * and refusing it costs nobody anything. A lone half of a surrogate pair
+ * has no octets of its own to send.
+ */
+export function canSendPassword(password: string): boolean {
+  return !/[\p{Surrogate}\0]/u.test(password) && SHOWS.test(password);
+}
+
 /** Where to send the browser to sign in at a provider. */
 export const redirectSchema = z.strictObject({ redirectUrl: z.string() });
 

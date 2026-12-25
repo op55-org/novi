@@ -2079,8 +2079,10 @@ A `CredentialsProvider`:
 | `authenticate(services, provider, { name, password }, guess)` | Whose they are, as an `ExternalIdentity`. Before it sends a password on, it asks `guess.at(person, most)`, with the provider's own id for the person: null when it may not, or the guess, now counted, on which it calls `answered("right" \| "wrong" \| "not-judged")` before it asks the provider anything else. Nobody, more than one, a password not to be tried, and a wrong one all throw `refused`, having asked the provider for as much. |
 
 An empty password, and one that could be taken for empty, never reaches
-`authenticate` (`canSendPassword` in `identity/credentials.ts`); the limits
-by name and address are counted before it.
+`authenticate` (`core`'s `canSendPassword`); the limits by name and address
+are counted before it. A kind with an account of its own at the provider
+holds that account's password to the same function, as it is saved
+(`normalize`) and before it connects.
 
 A `PerRequestProvider`:
 

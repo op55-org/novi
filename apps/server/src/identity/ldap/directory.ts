@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import type { Json } from "@novi/core";
+import { canSendPassword, type Json } from "@novi/core";
 import {
   AndFilter,
   type Client,
@@ -140,24 +140,40 @@ export function idOf(entry: Entry, attribute: string): string | null {
   return /^[\x21-\x7e]+$/.test(text) && !text.startsWith("0x") ? text : asDigits(bytes);
 }
 
-/** Becomes the account Novi finds people as, or no one. */
-export async function bindAccount(
-  client: Client,
-  settings: Pick<LdapSettings, "bindDn">,
+/** The account Novi finds people as. */
+interface Account {
+  dn: string;
+  password: string;
+}
+
+/**
+ * The account the settings and its stored password make, or null for no
+ * one; asked before anything is connected to. A password that could be
+ * taken for none is refused, since the bind would be one by no one,
+ * answered as success.
+ */
+export function accountOf(
+  { bindDn }: Pick<LdapSettings, "bindDn">,
   password: string | undefined,
-): Promise<void> {
-  const { bindDn } = settings;
-  // A bind without a password would be taken as one by no one, and answered as success.
-  if (bindDn !== null && !password) throw misconfigured("Novi's own account has no password.");
+): Account | null {
+  if (bindDn === null) return null;
+  if (password === undefined || !canSendPassword(password)) {
+    throw misconfigured("Novi's own account has no password it could use. Enter it again.");
+  }
+  return { dn: bindDn, password };
+}
+
+/** Becomes the account Novi finds people as, or no one. */
+export async function bindAccount(client: Client, account: Account | null): Promise<void> {
   try {
-    await client.bind(bindDn ?? "", bindDn === null ? "" : password);
+    await client.bind(account?.dn ?? "", account?.password ?? "");
   } catch (error) {
     const code = resultCode(error);
     if (code === null) throw error;
     throw (
       notNow(code) ??
       misconfigured(
-        bindDn === null
+        account === null
           ? "The directory lets no one search without an account. Enter one."
           : "The directory does not take the account and password Novi finds people with. Check both.",
       )

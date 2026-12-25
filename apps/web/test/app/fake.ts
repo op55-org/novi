@@ -6,6 +6,7 @@ import {
   type CollectionAudience,
   type CollectionNode,
   type ContentActions,
+  canSendPassword,
   compareSortKeys,
   type Dashboard,
   type DataAudience,
@@ -669,7 +670,7 @@ export class FakeBrowserNovi {
   /** A provider checks a name and a password, as the server has it do. */
   private checks(provider: string, body: Record<string, unknown>): Answer {
     const parsed = authRoutes.signInThrough.body?.safeParse(body);
-    if (!parsed?.success || parsed.data.password.trim() === "") {
+    if (!parsed?.success || !canSendPassword(parsed.data.password)) {
       return refuse(400, "invalid-request", "Enter your password.");
     }
     if (this.guessesLeft <= 0) {

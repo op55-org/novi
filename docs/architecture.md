@@ -5643,7 +5643,9 @@ one sign-in, in this order:
    the document, but no one's, and one made only of characters that show
    nothing may be prepared into an empty one (RFC 4013), so both are
    refused too, as is one holding a NUL, where a directory might stop
-   reading.
+   reading. Novi's own account is held to the same, as it is saved and
+   before anything is connected to: finding people as no one is a choice
+   on the form, never what an empty password comes to.
 2. **The attempt is counted** ([Limits](#limits)).
 3. **Novi finds the person** as an account of its own, or as no one where
    the administrator chose so: a search under the search base for the
@@ -5800,12 +5802,7 @@ that account.
 session and changes nothing: with the name and password typed on the
 provider's page, or on the administrator's own request
 (`/api/v1/sign-in-providers/:id/trial/here`, counted against the limits a
-sign-in is), or by going to the provider and back. It carries the revision
-the page shows, and is refused with a conflict, before anything is sent
-anywhere, once that is not the saved one: a password goes only where the
-administrator saw it would. The page drops what a trial found, and one
-still on its way, when it reads a newer revision. That callback sends the
-administrator back to
+sign-in is), or by going to the provider and back. That callback sends the administrator back to
 the provider's page with the provider's answer in the address's fragment
 (`#trial=`), which the page takes out of the address and posts to
 `/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
@@ -5813,7 +5810,14 @@ once, for the administrator who began it, and answers with who the
 provider said signed in, every claim, and what Novi would do with them.
 It is shown once and stored nowhere. Where a kind can say what was wrong
 in words of its own (`SignInError`'s `said`), the trial shows them, and
-the sign-in page never does. From the claims shown, a value can be mapped to a group or a claim to an attribute, as a change to save.
+the sign-in page never does. From the claims shown, a value can be mapped
+to a group or a claim to an attribute, as a change to save.
+
+A trial carries the revision the page shows, and is refused with a
+conflict, before anything is sent anywhere, once that is not the saved
+one: a password goes only where the administrator saw it would. When the
+page reads a newer revision, it drops what a trial found and one still on
+its way.
 
 ### Requiring single sign-on
 

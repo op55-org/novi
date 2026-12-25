@@ -1,5 +1,5 @@
 import { setTimeout as wait } from "node:timers/promises";
-import { NoviError, type TrialAnswer } from "@novi/core";
+import { canSendPassword, NoviError, type TrialAnswer, UNSEEN_CHARACTERS } from "@novi/core";
 import { and, eq } from "drizzle-orm";
 import { identities } from "../db/schema.ts";
 import { audit } from "../services/audit.ts";
@@ -51,29 +51,7 @@ import { isWayIn } from "./ways-in.ts";
  * held by this request alone: it is in no log, error, or row.
  */
 
-/**
- * Characters that show nothing, which the preparation of names and
- * passwords drops (RFC 4518, 2.2; RFC 4013, 2.1): control and format
- * characters, those Unicode says to ignore, the Mongolian soft hyphen, and
- * the object replacement character.
- */
-const UNSEEN = String.raw`\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u1806\uFFFC`;
-const SHOWS = new RegExp(`[^\\s${UNSEEN}]`, "u");
-const UNSEEN_RUNS = new RegExp(`[${UNSEEN}]+`, "gu");
-
-/**
- * Whether a password can be sent on: it holds a character that shows, and
- * nothing a provider would stop at. RFC 4513 calls a bind with an empty
- * password unauthenticated, and directories answer it as success; one that
- * prepares a password drops the characters that show nothing, which can
- * leave none; and one written in C may end it at a NUL. One of blanks
- * alone is not empty by either document, but is no one's password, and
- * refusing it costs nobody anything. A lone half of a surrogate pair has
- * no octets of its own to send.
- */
-export function canSendPassword(password: string): boolean {
-  return !/[\p{Surrogate}\0]/u.test(password) && SHOWS.test(password);
-}
+const UNSEEN_RUNS = new RegExp(`[${UNSEEN_CHARACTERS}]+`, "gu");
 
 /**
  * A name as its attempts are counted: letter case, blanks, look-alike

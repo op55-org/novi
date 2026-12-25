@@ -4,6 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { rowsOf } from "../src/db/database.ts";
 import { rateLimits } from "../src/db/schema.ts";
 import { MAX_GUESSES, takeGuess } from "../src/identity/guesses.ts";
+import { createLdapProvider } from "../src/identity/ldap/provider.ts";
 import { Browser } from "./support/browser.ts";
 import { makeCertificate } from "./support/certificate.ts";
 import {
@@ -184,16 +185,34 @@ describe("a password a directory could take for none", () => {
     expect(world.directory.binds.map(({ dn }) => dn)).not.toContain("");
   });
 
-  it("is refused as Novi's own password at the directory", async () => {
-    const answer = await world.admin.call(signInProviderRoutes.update, {
-      params: { id: world.provider.id },
-      body: {
-        revision: world.provider.revision,
-        settings: { ...world.provider.settings, bindPassword: null },
-      },
-    });
-    expect(answer.status).toBe(400);
-  });
+  it.each([["left out", null], ...empty] as [string, string | null][])(
+    "is refused as that of Novi's own account, saved, checked, or stored: %s",
+    async (_name, bindPassword) => {
+      world.directory.misbehave = { emptyPasswords: true };
+      const settings = { ...world.provider.settings, bindPassword };
+      const { id, revision } = world.provider;
+      const saved = await world.admin.fails(
+        signInProviderRoutes.update,
+        { params: { id }, body: { revision, settings } },
+        "invalid-request",
+      );
+      expect(JSON.stringify(saved.details)).toContain("bindPassword");
+      const checked = await world.admin.ok(signInProviderRoutes.check, {
+        body: { type: "ldap", settings, saved: { id, revision } },
+      });
+      expect(checked.ok).toBe(false);
+      // One that is stored already is not tried either.
+      const ldap = createLdapProvider();
+      expect(
+        await ldap.check(
+          world.server.services,
+          world.provider.settings,
+          bindPassword === null ? {} : { bindPassword },
+        ),
+      ).toEqual({ ok: false, problem: expect.stringMatching(/no password it could use/) });
+      expect(world.directory.connections).toBe(0);
+    },
+  );
 });
 
 describe("no such person, two of them, and a wrong password", () => {
