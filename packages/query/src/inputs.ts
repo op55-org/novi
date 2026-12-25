@@ -34,6 +34,37 @@ function collect(unique: Map<string, InputField>, field: InputField, returned: b
     unique.set(key, returned ? field : { ...field, role: "used" });
 }
 
+/** An expression, with the stage and the query it stands in. */
+interface Place {
+  query: ResolvedQuery;
+  stage: ResolvedStage;
+  expr: ResolvedExpr;
+}
+
+/** Where a column read from a step before or a saved question is defined. */
+function defined({ query, stage, expr }: Place, question?: Question): Place | undefined {
+  if (expr.kind !== "column" || expr.column.read.type === "table") return;
+  const { from, read } = expr.column;
+  const relation =
+    from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
+  const source = relation?.type === "question" ? question?.(relation.questionId) : query;
+  const before =
+    relation?.type === "stage" ? source?.stages[relation.index] : source?.stages.at(-1);
+  const output = before?.outputs[read.index];
+  if (!source || !before || !output) return;
+  return { query: source, stage: before, expr: output.expr };
+}
+
+/** What an output calculates, in words, found through the steps and saved questions it comes
+ * from. Nothing for a field given as it is, whatever name it is given under. */
+function calculation(place: Place, question?: Question): string | undefined {
+  const { expr } = place;
+  if (expr.kind === "custom") return calculation({ ...place, expr: expr.definition }, question);
+  const at = defined(place, question);
+  if (at) return calculation(at, question);
+  return expr.kind === "column" ? undefined : exprText(expr);
+}
+
 function trace(question?: Question) {
   // Definitions can be shared by many references in the same expression.
   const known = new Map<ResolvedExpr, InputField[]>();
@@ -61,30 +92,29 @@ function trace(question?: Question) {
       return output ? fields(query, stage, output.expr) : [];
     }
     if (expr.kind !== "column") return [];
-    const { from, read, field } = expr.column;
+    const { read, field } = expr.column;
     if (read.type === "table") {
       if (!field) return [];
       const { schema, table, column, datasourceId = query.query.datasourceId } = field;
       return [{ datasourceId, schema, table, column, role: "value" }];
     }
-    const relation =
-      from.kind === "join" ? stage.joins.find((j) => j.alias === from.alias)?.source : stage.input;
-    const source = relation?.type === "question" ? question?.(relation.questionId) : query;
-    const before =
-      relation?.type === "stage" ? source?.stages[relation.index] : source?.stages.at(-1);
-    const output = before?.outputs[read.index];
-    return source && before && output ? fields(source, before, output.expr) : [];
+    const at = defined({ query, stage, expr }, question);
+    return at ? fields(at.query, at.stage, at.expr) : [];
   }
   return fields;
 }
 
-/** Fields supplying each result, excluding fields used only for matching,
- * ordering or filtering rows. Native sources remain opaque. */
+/** Fields supplying each result and what it calculates from them, excluding fields used only
+ * for matching, ordering or filtering rows. Native sources remain opaque. */
 export function outputFields(query: ResolvedQuery, question?: Question) {
   const stage = query.stages.at(-1);
   const fields = trace(question);
   return stage
-    ? stage.outputs.map(({ name, expr }) => ({ name, fields: fields(query, stage, expr) }))
+    ? stage.outputs.map(({ name, expr }) => ({
+        name,
+        fields: fields(query, stage, expr),
+        calculation: calculation({ query, stage, expr }, question),
+      }))
     : [];
 }
 

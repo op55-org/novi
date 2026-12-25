@@ -248,17 +248,18 @@ export function Impact({
       : null,
     impact.others ? t("Other affected uses · {count}.", { count: impact.others }) : null,
   ].filter(Boolean);
-  const mapped = links?.exposures?.filter(
-    ({ field, outputs, calculated }) => calculated || outputs.some((name) => name !== field),
-  );
+  const mapped = links?.exposures;
   const expandable = details.length || readers?.others || links?.losses?.length || mapped?.length;
   if (all && mapped?.length) {
-    const mappings = mapped.flatMap(({ reference, field, calculated, outputs }) =>
-      outputs.map((output) =>
-        calculated
-          ? t("{link} uses {field} to calculate {output}.", { link: reference, field, output })
-          : t("{link} can show {field} as {output}.", { link: reference, field, output }),
-      ),
+    // Every mapping the server sent, whatever its names. Two of one name differ by their link or
+    // by what they calculate.
+    const mappings = mapped.flatMap(({ reference: link, field, calculation, used, outputs }) =>
+      outputs.map((output) => {
+        const words = used
+          ? t("{link} uses {field} to calculate {output}", { link, field, output })
+          : t("{link} can show {field} as {output}", { link, field, output });
+        return calculation ? `${words} · ${calculation}.` : `${words}.`;
+      }),
     );
     details.push({ title: t("Linked outputs"), items: mappings });
   }

@@ -2592,8 +2592,12 @@ rows keeps the schema.
   even when the field does not appear in the answer. A fixed list reads
   no field. Separate missing inputs from lost outputs and the audience
   of linked results from the audience of rows. Link managers see references
-  and losses per address. For a calculation or a renamed output, show
-  the whole mapping, including a matching name on a self-join.
+  and losses per address, and every way a changed field reaches an output
+  of an address: under its own name or another, or by a calculation. The
+  server says of each mapping whether it is a calculation, which, and
+  whether a value of the field can be read from it. Two of one name are
+  told apart by their address and by what they calculate, so the page
+  leaves none out by its name.
   Other senders see counts and the file's own column names.
   Tell them once, with the audience, who can identify the links.
   Put losses before possible SQL readers. Page long lists of names

@@ -1377,6 +1377,81 @@ it("names the field each fixed or typed filter reaches and shows the rows that w
   }
 }, 120000);
 
+it("sends every calculation of one name, on each link and within one", async () => {
+  const { table } = await save(await ready("units,city\n3,York\n4,Bath"), "Pallets");
+  const row = (await admin.ok(routes.mine, { query: {} })).tables.find((t) => t.name === "Pallets");
+  if (!table || !row) throw Error("Missing Pallets");
+  await sharing(admin);
+  const question = async (name: string, stage: StructuredQuery["stages"][number]) =>
+    (
+      await admin.ok(questionRoutes.create, {
+        body: {
+          name,
+          collectionId: ROOT_COLLECTION_ID,
+          query: {
+            type: "structured",
+            version: 1,
+            datasourceId: table.source,
+            source: { type: "table", schema: null, table: "Pallets" },
+            stages: [stage],
+          },
+        },
+      })
+    ).id;
+  const measure = (fn: string) => ({
+    aggregations: [{ name: "units", expr: call(fn, [col("units")]) }],
+  });
+  const sum = await question("Units sent", measure("sum"));
+  const count = await question("Pallets sent", measure("count"));
+  const plain = await question("Pallets", { fields: [col("units")] });
+  const { id: board } = await admin.ok(dashboardRoutes.create, {
+    body: { name: "Pallets", collectionId: ROOT_COLLECTION_ID },
+  });
+  const params = { id: board };
+  const doc = documentOf(await admin.ok(dashboardRoutes.get, { params }));
+  await admin.ok(dashboardRoutes.save, {
+    params,
+    body: {
+      ...doc,
+      cards: [sum, count, plain].map((questionId, i) => ({
+        kind: "question" as const,
+        questionId,
+        id: newId(),
+        x: 0,
+        y: i * 6,
+        w: 8,
+        h: 6,
+        tabId: null,
+      })),
+    },
+  });
+  const links = [
+    await makeLink(admin, { kind: "question", id: sum }),
+    await makeLink(admin, { kind: "question", id: count }),
+    await makeLink(admin, { kind: "dashboard", id: board }),
+  ];
+  const [first, second, whole] = links.map((link) => link.reference);
+  const file = await ready("pieces,city\n9,Hull", { id: row.id, revision: 1, mode: "replace" });
+  const { impact } = await admin.ok(routes.preview, {
+    params: { id: file },
+    body: { header: true, columns: [{ name: "units" }] },
+  });
+  expect(impact.links?.columns?.shown).toEqual(["units"]);
+  const units = { field: "units", outputs: ["units"] };
+  const added = { calculated: true, calculation: "Sum of units" };
+  const counted = { calculated: true, calculation: "Count of units", used: true };
+  expect(impact.links?.exposures).toEqual([
+    { reference: first, ...units, ...added },
+    { reference: second, ...units, ...counted },
+    { reference: whole, ...units, ...added },
+    { reference: whole, ...units, ...counted },
+    { reference: whole, ...units },
+  ]);
+  await admin.ok(routes.discard, { params: { id: file } });
+  for (const { id } of links)
+    await admin.ok(publicLinkRoutes.stop, { params: { id }, body: { linkRevision: 1 } });
+}, 120000);
+
 it("keeps positional SQL working across reordered replacements, appends and a rebuild", async () => {
   const { table } = await save(await ready("qty,city\n7,York"), "Consignments");
   const row = (await admin.ok(routes.mine, { query: {} })).tables.find(

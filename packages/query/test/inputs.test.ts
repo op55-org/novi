@@ -242,12 +242,13 @@ it("traces renamed outputs through joins, multiple inputs, custom columns and st
   const resolved = resolve(query, metadata);
   expect(resolved.diagnostics).toEqual([]);
   expect(outputFields(resolved)).toEqual([
-    { name: "client", fields: [field("people", "name")] },
+    { name: "client", fields: [field("people", "name")], calculation: "lowercase People → Name" },
     {
       name: "revenue",
       fields: [field("orders", "total"), field("orders", "quantity")],
+      calculation: "Sum of Cost",
     },
-    { name: "orders", fields: [] },
+    { name: "orders", fields: [], calculation: "Count" },
   ]);
 });
 
@@ -274,6 +275,51 @@ it("traces a question's output and a filter choice back to the fields the saved 
     { name: "category", fields: [field("products", "category")] },
   ]);
   expect(choiceFields(resolved, target, lookup)).toEqual([field("orders", "total")]);
+});
+
+it("says what an output calculates through steps and saved questions, and nothing of a renamed field", () => {
+  const source = resolve(
+    ordersQuery({
+      custom: [
+        { name: "place", expr: col("status") },
+        { name: "shouted", expr: call("upper", [col("status")]) },
+      ],
+      fields: [col("total"), custom("place"), custom("shouted")],
+    }),
+    metadata,
+  );
+  const columns = source.stages.at(-1)?.outputs.map((output) => output.column) ?? [];
+  const info = metadataFrom([], { [QUESTION]: { name: "Orders", columns } });
+  const from = { type: "question" as const, questionId: QUESTION };
+  const words = (...stages: Stage[]) => {
+    const resolved = resolve({ ...ordersQuery(...stages), source: from }, info);
+    expect(resolved.diagnostics).toEqual([]);
+    return outputFields(resolved, (id) => (id === QUESTION ? source : undefined)).map((output) => [
+      output.name,
+      output.calculation,
+    ]);
+  };
+  expect(words({})).toEqual([
+    ["total", undefined],
+    ["place", undefined],
+    ["shouted", "uppercase Status"],
+  ]);
+  expect(
+    words(
+      {
+        breakouts: [{ name: "status", expr: col("place") }],
+        aggregations: [
+          { name: "total", expr: call("sum", [col("total")]) },
+          { name: "orders", expr: call("count", [col("total")]) },
+        ],
+      },
+      { fields: [col("orders"), col("total"), col("status")] },
+    ),
+  ).toEqual([
+    ["orders", "Count of Total"],
+    ["total", "Sum of Total"],
+    ["status", undefined],
+  ]);
 });
 
 it("separates returned branches and fallbacks from conditions and computed arguments", () => {

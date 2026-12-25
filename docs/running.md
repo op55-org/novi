@@ -1111,8 +1111,9 @@ table's column order, including for SQL that reads columns by position.
   A link can also lose columns from its results. Check the affected questions and
   filters before removing a table, too.
 
-Link managers can expand calculations and renamed outputs for each
-address. A self-join can show a field under both names. Other senders
+Link managers can expand every output a changed column reaches, by
+address, with what a calculation does: a sum and a count both called
+`units` are two lines. A self-join can show a field under both names. Other senders
 see counts and the file’s column names. The audience notice tells them
 an administrator can identify the links.
 
