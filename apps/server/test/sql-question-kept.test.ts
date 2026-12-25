@@ -535,15 +535,17 @@ describe("a chart", () => {
   it("stays without a lost column in a copy, whatever else of it was changed", async () => {
     const query = world.native("SELECT 20 AS amount, 4 AS units");
     const id = await lostAmount(query);
-    const missing = await drawn(id);
+    const lost = String(await drawn(id));
     const renamed: Chart = { type: "number", settings: { value: "amount", label: "This month" } };
+    // The words name the number by the chart's own label, where it has one.
+    const lostMonth = lost.replace("amount", "This month");
     const other = world.native("SELECT 21 AS amount, 4 AS units");
-    for (const changed of [
-      {},
-      { visualization: renamed },
-      { query: other },
-      { query: other, visualization: renamed },
-    ]) {
+    for (const [changed, missing] of [
+      [{}, lost],
+      [{ visualization: renamed }, lostMonth],
+      [{ query: other }, lost],
+      [{ query: other, visualization: renamed }, lostMonth],
+    ] as const) {
       const copy = await saveAsNew(id, changed);
       expect(await drawn(copy)).toBe(missing);
       // Nor does a later run or edit of the copy give the name to another column.
@@ -626,8 +628,8 @@ describe("a chart", () => {
     await run(id);
     await edit(id, query);
     expect(await drawn(id)).toMatch(/amount/);
-    // One they may not see and one that is not there are one to them.
-    for (const copyOf of [{}, { id: newId() }]) {
+    // One they may not see, as it is or as it was, and one that is not there are one to them.
+    for (const copyOf of [{}, { revision: 1 }, { revision: 99 }, { id: newId() }]) {
       const sent = await asNew(id, {}, copyOf);
       const { id: copy } = await analyst.ok(questionRoutes.create, sent);
       expect(await stored(copy)).toEqual([]);
@@ -742,6 +744,41 @@ describe("a chart", () => {
     await edit(id, other, { type: "table", settings: {} });
     await run(id);
     expect(await refused(id, other, number(choice))).toBe(outOfDate);
+  });
+
+  it("asks again for a column of an answer that the question gives no more", async () => {
+    // Its SQL went away and came back since, so what that answer named is lost.
+    const tags = [{ name: "other", kind: "value" as const, type: "number" as const }];
+    const query = world.native("SELECT 20 AS amount [[, {{other}} AS amount]]", tags);
+    const id = await save(query);
+    await run(id);
+    const filtered = () =>
+      runResult(world.clients.admin, runRoutes.question, {
+        params: { id },
+        body: { parameters: { other: 300 }, fresh: true },
+      });
+    const before = (await filtered()).columns[1]?.name;
+    await edit(id, world.native("SELECT 1 AS rid"));
+    await run(id);
+    await edit(id, query);
+    await run(id);
+    const now = (await filtered()).columns[1]?.name;
+    expect(now).not.toBe(before);
+    expect(await refused(id, query, number(before))).toBe(outOfDate);
+    await edit(id, query, number(now));
+    expect(await drawn(id, await filtered())).toBe(300);
+
+    // The table had the column for a while. No value for a variable brings it back.
+    const daily = (columns: string) =>
+      shop.exec(`DROP VIEW IF EXISTS daily_sales; CREATE VIEW daily_sales AS SELECT ${columns}`);
+    daily("1 AS rid");
+    const star = world.native("SELECT 20 AS amount, * FROM daily_sales");
+    const wide = await save(star);
+    await run(wide);
+    daily("1 AS rid, 300 AS amount");
+    const added = (await draftOver(wide, star))[2];
+    daily("1 AS rid");
+    expect(await refused(wide, star, number(added))).toBe(outOfDate);
   });
 
   it("is kept with a question of a dashboard's own, on the draft and once saved", async () => {
