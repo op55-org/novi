@@ -101,6 +101,7 @@ describe("starting on PostgreSQL", () => {
         ok: false,
         reason:
           "The database could not be read: nothing is listening at that address and port. Check that PostgreSQL is running and that the host and port are right.",
+        unreachable: true,
       });
     } finally {
       await database.close();

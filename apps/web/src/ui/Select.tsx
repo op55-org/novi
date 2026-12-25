@@ -7,6 +7,7 @@ import { type PointerEvent, type ReactNode, useRef } from "react";
 import { cx } from "./cx.ts";
 import { useFieldControl } from "./Field.tsx";
 import { useFloatingContainer } from "./floating.tsx";
+import { movedOn } from "./returnFocus.ts";
 import { styleNonce } from "./styleNonce.ts";
 
 export interface SelectOption {
@@ -125,6 +126,11 @@ export function Select({
                 : released.current;
             if (id !== null && scrolling.current.delete(id)) event.stopPropagation();
             if (released.current === id) released.current = null;
+          }}
+          // Focus is given back a moment after the list closes: a key pressed by then may have
+          // moved it on, to the field after the select.
+          onCloseAutoFocus={(event) => {
+            if (movedOn()) event.preventDefault();
           }}
           position="popper"
           sideOffset={4}

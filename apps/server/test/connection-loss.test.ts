@@ -378,6 +378,46 @@ describe.skipIf(!hasPostgres)(`losing connections to the database ${ON_REAL_SESS
     await seenEnded([page]);
     await answers();
   });
+
+  it.each([
+    {
+      reads: "whether the schema is its own",
+      table: "drizzle.__drizzle_migrations",
+      says: "Background work is paused.",
+    },
+    { reads: "what work is due", table: "jobs", says: "The job runner" },
+  ])(
+    "goes on when its job runner loses its connection as it reads $reads, and warns of it",
+    async ({ table, says }) => {
+      await quiet(session);
+      const written = server.output().length;
+      /** What the server has said since. */
+      const said = () =>
+        server
+          .output()
+          .slice(written)
+          .split("\n")
+          .filter((line) => line.startsWith("{") && line.endsWith("}"))
+          .map((line) => JSON.parse(line) as { level: string; msg: string; error?: unknown });
+      // Each of its polls waits for the table, and is ended there.
+      await session.query("begin");
+      await session.query(`lock table ${table} in access exclusive mode`);
+      while (!said().some((line) => line.msg.startsWith(says))) {
+        await session.query("select pg_stat_clear_snapshot()");
+        await session.query(
+          "select pg_terminate_backend(pid) from pg_stat_activity where datname = current_database() and application_name = 'novi' and wait_event_type = 'Lock'",
+        );
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      await session.query("rollback");
+      // It polls again: a sync asked for now is run to its end.
+      const asked = await call("POST", `/api/v1/datasources/${sourceId}/sync`);
+      expect(asked.status).toBe(200);
+      await quiet(session);
+      await answers();
+      expect(said().filter((line) => line.level === "error")).toEqual([]);
+    },
+  );
 });
 
 describe.skipIf(!hasPostgres)(
