@@ -207,6 +207,21 @@ describe("the period filters hold a time to", () => {
       "2025-01-01T12:00:00.001Z",
       "2025-04-11T12:00:00.001Z",
     ]);
+    // From the middle of a day on is that whole day too, and before it none of the day.
+    const midday = moment("2025-01-01T12:00:00Z");
+    const held = (fn: string) =>
+      written(
+        heldPeriod(
+          { query: filtered(call(fn, [created, midday])), stage: 0, expr: created },
+          "date",
+          undefined,
+          metadata,
+          UTC,
+        ),
+      );
+    expect(held(">=")).toEqual(["2025-01-01T00:00Z", null]);
+    expect(held("<")).toEqual([null, "2025-01-01T00:00Z"]);
+    expect(held("=")).toEqual(["2025-01-01T00:00Z", "2025-01-02T00:00Z"]);
     // From the middle of a month on, the months that start then: from the next.
     const month = call("time-bucket", [created], { unit: "month" });
     for (const from of ["2026-02-01", "2026-01-15"])
@@ -220,6 +235,12 @@ describe("the period filters hold a time to", () => {
     const january = call("time-range", [created, day("2026-01-01"), day("2026-02-01")]);
     expect(period(filtered(call("or", [never, january])))).toEqual(JANUARY);
     expect(period(filtered(call("or", [january, never])))).toEqual(JANUARY);
+    const recent = relative({ direction: "last", amount: 30 });
+    expect(period(filtered(call("or", [never, recent])))).toEqual([null, null, "30 day"]);
+    expect(period(filtered(call("or", [recent, never])))).toEqual([null, null, "30 day"]);
+    const backwards = call("between", [created, day("2026-05-10"), day("2026-05-01")]);
+    expect(period(filtered(call("or", [backwards, january])))).toEqual(JANUARY);
+    expect(period(filtered(call("or", [january, backwards])))).toEqual(JANUARY);
   });
 
   it("reads days and weeks on the report's calendar", () => {
