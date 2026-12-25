@@ -1586,6 +1586,7 @@ it.each([
         fewer: { count: 0 },
         // Any other link with SQL on this source is at risk as well.
         atRisk: { references: renamed ? expect.arrayContaining([byName.reference]) : [] },
+        // A name in SQL is matched whatever its letters' case, so a file that mends it warns too.
         missingSql: { references: renamed && !found ? [byName.reference] : [] },
         columns: {
           shown: [],
@@ -1613,9 +1614,9 @@ it.each([
       expect(resultRows(await run(filtered, { amount: largest?.[0] }))).toEqual([
         { city: largest?.[1] },
       ]);
-      // What the preview said of SQL that spells the name itself is what happens to it.
+      // SQL that spells the first name finds the third as well: only a letter of A to Z differs.
       const statement = await visit(byName);
-      expect(typeof statement !== "string").toBe(found);
+      expect(typeof statement !== "string").toBe(found || now === third);
       expect((await fields())[0]).toMatchObject({
         id: quantity?.id,
         name: first,
