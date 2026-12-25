@@ -1,6 +1,6 @@
 import { isIP } from "node:net";
-import { join, resolve } from "node:path";
-import { type LoopbackPlace, parseLoopbackPlaces } from "@novi/connectors";
+import { isAbsolute, join, resolve } from "node:path";
+import { type LoopbackPlace, LoopbackPlaceError, parseLoopbackPlaces } from "@novi/connectors";
 import { COMBINED_VALUES_CEILING } from "@novi/core";
 import { z } from "zod";
 import { DEFAULT_RUN_LIMITS } from "./pipeline/limits.ts";
@@ -184,14 +184,30 @@ export function decodeSecretKey(text: string): Buffer | null {
 const intIn = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
 /**
- * What a refused setting was given, for whoever runs Novi; not said of one
- * that may hold a secret put in the wrong place: a URL with someone's name
- * and password in it, a key.
+ * Whether what a setting was given may hold a secret put in the wrong
+ * place: a URL or a connection string with a password in it (`@`, `=`), a
+ * key or a token (32 characters or more with no dot between them). The one
+ * judge of it: whatever a start says of a setting's value asks this first.
+ * `part` is one entry of a list, and `whole` all the setting holds: a
+ * password with a comma in it is several entries, each harmless alone.
  */
-const given = (value: string): string =>
-  value.includes("@") || (value.length >= 32 && !value.includes("."))
-    ? "a value not shown here (it may hold a secret)"
-    : `"${value}"`;
+export const mayHoldSecret = (part: string, whole: string = part): boolean =>
+  /[@=]/.test(whole) || part.split(".").some((piece) => piece.length >= 32);
+
+/** What a refused setting was given, for whoever runs Novi, unless it may hold a secret. */
+const given = (part: string, whole: string = part): string =>
+  mayHoldSecret(part, whole) ? "a value not shown here (it may hold a secret)" : `"${part}"`;
+
+/**
+ * Whether a folder's setting is plainly one, and so may be named wherever a
+ * folder is: not a URL, and no key or password, which would be read as a
+ * folder of that name beside the server's own.
+ */
+const isFolder = (text: string): boolean =>
+  !text.includes("://") && (isAbsolute(text) || text.startsWith(".") || !mayHoldSecret(text));
+
+/** Text that can be a host's name: labels of letters, digits, hyphens, and underscores. */
+const HOST_NAME = /^[A-Za-z0-9_-]{1,63}(\.[A-Za-z0-9_-]{1,63})*\.?$/;
 
 /** The log level `env` asks for, whatever else in it is wrong; `info` where it asks for none there is. */
 export function askedLogLevel(env: Record<string, string | undefined>): LogLevel {
@@ -201,7 +217,8 @@ export function askedLogLevel(env: Record<string, string | undefined>): LogLevel
 
 /**
  * Reads the configuration from `env`. Throws a `ConfigError` listing every
- * variable that is wrong and what it should be.
+ * variable that is wrong and what it should be. What a variable holds comes
+ * into a problem through `given` alone, and no other error's words do.
  */
 export function loadConfig(env: Record<string, string | undefined>, cwd = process.cwd()): Config {
   const problems: string[] = [];
@@ -217,7 +234,10 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   const port = read("NOVI_PORT", intIn(1, 65535), 3000, "it must be a port number, 1 to 65535.");
   const host = read(
     "NOVI_HOST",
-    z.string().max(255),
+    z
+      .string()
+      .max(255)
+      .refine((text) => isIP(text) !== 0 || HOST_NAME.test(text)),
     "localhost",
     "it must be a host name or address to listen on.",
   );
@@ -250,7 +270,23 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     }
   }
 
-  const dataDir = resolve(cwd, env.NOVI_DATA_DIR?.trim() || ".novi");
+  /** Refuses each of `entries`, folders `name` gives, that is not plainly one. */
+  const checkFolders = (name: string, entries: readonly string[]) => {
+    for (const entry of entries) {
+      if (isFolder(entry)) continue;
+      problems.push(
+        `${name}: ${given(entry, env[name])} is not plainly a folder. Give its whole path, such as /srv/novi, or begin it with ./ where it is beside the server.`,
+      );
+    }
+  };
+  const folder = (name: string, text: string | undefined): string | null => {
+    const path = text?.trim();
+    if (!path) return null;
+    checkFolders(name, [path]);
+    return resolve(cwd, path);
+  };
+
+  const dataDir = folder("NOVI_DATA_DIR", env.NOVI_DATA_DIR) ?? resolve(cwd, ".novi");
 
   let databaseUrl: string | null = null;
   const databaseText = env.NOVI_DATABASE_URL?.trim();
@@ -284,12 +320,14 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     );
   }
 
-  const fileRoots = list(env.NOVI_FILE_ROOTS).map((root) => resolve(cwd, root));
+  const roots = list(env.NOVI_FILE_ROOTS);
+  checkFolders("NOVI_FILE_ROOTS", roots);
+  const fileRoots = roots.map((root) => resolve(cwd, root));
   const allowedHosts = list(env.NOVI_ALLOWED_HOSTS);
   for (const item of allowedHosts) {
     if (!isAddressOrNetwork(item) && !/^[A-Za-z0-9.*-]+(:\d+)?$/.test(item)) {
       problems.push(
-        `NOVI_ALLOWED_HOSTS: ${given(item)} is not a host name, an address, or a network such as 10.0.0.0/8.`,
+        `NOVI_ALLOWED_HOSTS: ${given(item, env.NOVI_ALLOWED_HOSTS)} is not a host name, an address, or a network such as 10.0.0.0/8.`,
       );
     }
   }
@@ -297,7 +335,7 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   for (const item of trustedProxies) {
     if (!isAddressOrNetwork(item)) {
       problems.push(
-        `NOVI_TRUSTED_PROXIES: ${given(item)} is not an address or a network such as 10.0.0.0/8.`,
+        `NOVI_TRUSTED_PROXIES: ${given(item, env.NOVI_TRUSTED_PROXIES)} is not an address or a network such as 10.0.0.0/8.`,
       );
     }
   }
@@ -312,8 +350,12 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
     try {
       return parseLoopbackPlaces(env[key] ?? "");
     } catch (error) {
+      const refused =
+        error instanceof LoopbackPlaceError
+          ? `${given(error.entry, env[key])} ${error.why}`
+          : "it cannot be read.";
       problems.push(
-        `${key}: ${(error as Error).message} It names each place on this machine it opens, separated by commas.`,
+        `${key}: ${refused} It names each place on this machine it opens, separated by commas.`,
       );
     }
     return [];
@@ -326,11 +368,10 @@ export function loadConfig(env: Record<string, string | undefined>, cwd = proces
   };
   const syncLoopbackHttp = loopbackPlaces("NOVI_SYNC_LOOPBACK_HTTP");
   const baseMapLoopbackHttp = loopbackPlaces("NOVI_BASE_MAP_LOOPBACK_HTTP");
-  const syncDir = resolve(cwd, env.NOVI_SYNC_DIR?.trim() || join(dataDir, "synced"));
-  const syncWork = env.NOVI_SYNC_WORK_DIR?.trim();
+  const syncDir = folder("NOVI_SYNC_DIR", env.NOVI_SYNC_DIR) ?? join(dataDir, "synced");
+  const syncWork = folder("NOVI_SYNC_WORK_DIR", env.NOVI_SYNC_WORK_DIR);
   // The sync folder itself is what it is when not set.
-  const syncWorkDir =
-    syncWork && resolve(cwd, syncWork) !== syncDir ? resolve(cwd, syncWork) : null;
+  const syncWorkDir = syncWork === syncDir ? null : syncWork;
   const syncServerCredentials = read(
     "NOVI_SYNC_SERVER_CREDENTIALS",
     z.enum(["true", "false"]),

@@ -11,6 +11,7 @@ import {
   type Config,
   ConfigError,
   loadConfig,
+  mayHoldSecret,
   type UnknownSettings,
   unknownSettings,
 } from "./config.ts";
@@ -222,6 +223,10 @@ async function runServer(
       "NOVI_SYNC_SERVER_CREDENTIALS lets synced sources sign in as this server: anyone who may add a data source can read whatever the server's cloud role or environment's credentials can, and the AWS SDK finds those credentials its own way, outside Novi's host rules.",
     );
   }
+  /** Where it listens, as its log may say it. */
+  const address = mayHoldSecret(config.host)
+    ? `the address NOVI_HOST gives (not shown here, as it may hold a secret) and port ${config.port}`
+    : `${config.host}:${config.port}`;
   let signals: Signals | null = null;
   let begun: NoviApp | null = null;
   let novi: NoviApp;
@@ -310,7 +315,7 @@ async function runServer(
     }
     server = await startStep(
       {
-        doing: `listening on ${config.host}:${config.port}`,
+        doing: `listening on ${address}`,
         cause: listenFailure,
         left: nothingServed,
       },
@@ -323,9 +328,7 @@ async function runServer(
     await runtime.close().catch(() => {});
     throw error;
   }
-  logger.info(
-    `Novi is listening on ${config.host}:${config.port}; people open ${config.site.origin}.`,
-  );
+  logger.info(`Novi is listening on ${address}; people open ${config.site.origin}.`);
   novi.services.jobs.start();
 
   let stopping = false;

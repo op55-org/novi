@@ -7069,7 +7069,7 @@ startup.
 | --- | --- | --- |
 | `NOVI_PORT`, `NOVI_HOST` | `3000`, `localhost` | Where the server listens (`0.0.0.0` in a container). |
 | `NOVI_SITE_URL` | `http://localhost:<port>` | The origin people open, without a path. HTTPS makes cookies `Secure`. |
-| `NOVI_DATA_DIR` | `.novi` in the folder the server starts in: `apps/server` for `pnpm start` | Embedded mode's database, lock, and key file. A relative path starts at that folder too. |
+| `NOVI_DATA_DIR` | `.novi` in the folder the server starts in: `apps/server` for `pnpm start` | Embedded mode's database, lock, and key file. A relative path starts at that folder too, as one of any folder's setting does. One that is a URL, or relative and may be a key or hold a password, is refused, so that a secret in the wrong setting is not a folder's name. |
 | `NOVI_DATABASE_URL` | | A PostgreSQL 15 or later URL; selects PostgreSQL mode. |
 | `NOVI_SECRET_KEY` | | 32 bytes in base64 (`openssl rand -base64 32`); several, comma-separated, newest first, to replace a key. Required with `NOVI_DATABASE_URL`. |
 | `NOVI_FILE_ROOTS`, `NOVI_ALLOWED_HOSTS` | | Comma-separated directories and hosts or networks data sources may use. |

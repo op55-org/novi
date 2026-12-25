@@ -111,6 +111,21 @@ describe("starting on PostgreSQL", () => {
     expect(output).not.toContain("postgres://");
   }, 60_000);
 
+  it("does not take the rest of a password with a slash in it for the database's name", async () => {
+    const port = await freePort();
+    const { code, output } = await run({
+      // The user is read as the host and the password's beginning as the port.
+      NOVI_DATABASE_URL: `postgres://127.0.0.1:${port}/not-for-logs@db.internal/novi`,
+      NOVI_SECRET_KEY: KEY,
+      NOVI_PORT: String(await freePort()),
+    });
+    expect(code).toBe(1);
+    expect(failure(output)).toContain(
+      `connecting to the database at 127.0.0.1:${port}/(a name not shown here, as it may hold a secret) failed`,
+    );
+    expect(output).not.toContain("not-for-logs");
+  }, 60_000);
+
   it("is not ready while the database does not answer, and says so", async () => {
     const database = await openPostgresDatabase(
       `postgres://novi@127.0.0.1:${await freePort()}/novi_app`,
@@ -204,6 +219,19 @@ describe("starting embedded", () => {
     }
   }, 60_000);
 
+  it("does not repeat a host it cannot listen on that may be a secret put there", async () => {
+    const { code, output } = await run({
+      NOVI_DATA_DIR: join(await scratch(), "data"),
+      NOVI_HOST: `${"notforlogs".repeat(4)}.invalid`,
+      NOVI_PORT: "8080",
+    });
+    expect(code).toBe(1);
+    expect(failure(output)).toBe(
+      "Novi could not start: listening on the address NOVI_HOST gives (not shown here, as it may hold a secret) and port 8080 failed: the name could not be looked up. Set NOVI_HOST to one of this machine's addresses, or to 0.0.0.0 for all of them. Novi stopped before serving anything or running any background work.",
+    );
+    expect(output).not.toContain("notforlogs");
+  }, 60_000);
+
   it("says which Novi it is, and names each setting it does not know but never its value", async () => {
     const taken: Server = createServer();
     await new Promise<void>((resolve) => taken.listen(0, "127.0.0.1", resolve));
@@ -271,6 +299,8 @@ describe("starting embedded", () => {
         NOVI_LOG_LEVEL: level,
         NOVI_PORT: "none",
         NOVI_ALLOWED_HOSTS: "postgres://novi:not-for-logs@db.internal/novi",
+        NOVI_SYNC_LOOPBACK_HTTP: "http://someone:not-for-logs@localhost:8080",
+        NOVI_BASE_MAP_LOOPBACK_HTTP: "http://someone:not-for-logs@localhost:8080",
         NOVI_PROT: "x",
         ["NOVI_DATABASE_URL: postgres://novi:not-for-logs@db/novi"]: "x",
       });

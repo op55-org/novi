@@ -143,10 +143,58 @@ describe("configuration", () => {
       "127.0.0.1:0",
     ]) {
       const found = problems({ NOVI_SYNC_LOOPBACK_HTTP: wrong });
+      // What it was given is said too, as here it is plainly no secret.
       expect(found, wrong).toEqual([
-        expect.stringMatching(/^NOVI_SYNC_LOOPBACK_HTTP: .*such as 127\.0\.0\.1:3241/),
+        `NOVI_SYNC_LOOPBACK_HTTP: "${wrong}" is not a loopback address or localhost with a port, such as 127.0.0.1:3241. It names each place on this machine it opens, separated by commas.`,
       ]);
     }
+  });
+
+  it("refuses for every setting what may be a secret put there, and repeats none of it", () => {
+    const held = [
+      "http://someone:not-for-logs@localhost:8080",
+      // A password with a comma in it is two entries of a list.
+      "127.0.0.1:3241, http://someone:not-for-logs,not-for-logs@localhost:8080",
+      "host=db.internal password=not-for-logs",
+      "https://bi.example.com/?token=not-for-logs",
+      "notforlogs".repeat(4),
+      `127.0.0.1:3241,${"notforlogs".repeat(4)}=`,
+      `eyJhbGciOiJIUzI1NiJ9.${"notforlogs".repeat(4)}.c2ln`,
+      `https://bi.example.com/${"notforlogs".repeat(4)}`,
+    ];
+    const names = settingNames();
+    const refused = new Set<string>();
+    for (const value of held) {
+      for (const name of names) {
+        const said = problems({ [name]: value }).join("\n");
+        expect(said, `${name}=${value}`).not.toMatch(/not-?for-?logs/);
+        if (said.includes(name)) refused.add(name);
+      }
+      const all = problems(Object.fromEntries(names.map((name) => [name, value]))).join("\n");
+      expect(all, value).not.toMatch(/not-?for-?logs/);
+    }
+    // A setting that takes them all would say none here, and might wherever a start names it.
+    expect([...refused].sort()).toEqual([...names].sort());
+  });
+
+  it("takes a folder for a folder, however long its path", () => {
+    const long = "a-folder-with-a-name-as-long-as-a-key-has";
+    const config = loadConfig(
+      {
+        NOVI_DATA_DIR: `/srv/${long}`,
+        NOVI_SYNC_DIR: `./${long}`,
+        NOVI_FILE_ROOTS: "/srv/someone@example.com/files, samples",
+      },
+      "/srv/novi",
+    );
+    expect(config).toMatchObject({
+      dataDir: `/srv/${long}`,
+      syncDir: `/srv/novi/${long}`,
+      fileRoots: ["/srv/someone@example.com/files", "/srv/novi/samples"],
+    });
+    expect(problems({ NOVI_SYNC_DIR: "s3://copies" })).toEqual([
+      expect.stringMatching(/^NOVI_SYNC_DIR: "s3:\/\/copies" is not plainly a folder/),
+    ]);
   });
 
   it("knows every setting its source reads, and no other", async () => {

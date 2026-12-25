@@ -86,6 +86,10 @@ export function listenFailure(error: unknown): string {
       return "this user may not listen on that port: ports below 1024 need extra rights. Set NOVI_PORT to 1024 or higher.";
     case "EADDRNOTAVAIL":
       return "this machine has no such address. Set NOVI_HOST to one of its addresses, or to 0.0.0.0 for all of them.";
+    // The error's own words repeat the name.
+    case "ENOTFOUND":
+    case "EAI_AGAIN":
+      return "the name could not be looked up. Set NOVI_HOST to one of this machine's addresses, or to 0.0.0.0 for all of them.";
     default:
       return ownWords(error);
   }
