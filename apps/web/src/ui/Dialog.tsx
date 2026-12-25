@@ -6,6 +6,7 @@ import {
   type ReactElement,
   type ReactNode,
   type RefObject,
+  useInsertionEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -84,6 +85,11 @@ function DialogInput({
 }) {
   const waiting = useRef<HTMLElement | null>(null);
   const parts = useRef<Element[]>([]);
+  // Let go of before what is drawn next takes the focus as it is put in place (`autoFocus`, the
+  // choice after a conflict): what is inert cannot have it.
+  useInsertionEffect(() => {
+    if (!held) for (const part of parts.current) part.removeAttribute("inert");
+  }, [held]);
   // Given back here and not on cleaning up, after which React puts the focus where it was before.
   useLayoutEffect(() => {
     const element = area.current;

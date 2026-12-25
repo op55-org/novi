@@ -37,16 +37,22 @@ async function newCollection(user: ReturnType<typeof userEvent.setup>, tab: Tab)
   return screen.findByRole("dialog", { name: "New collection" });
 }
 
-/** Leaves the screen for the trash and comes back, as Back and Forward do whatever dialog is open. */
-async function away(tab: Tab, collectionId: string, name: string) {
+/** Goes to the trash, as Back and Forward go to a page whatever dialog is open. */
+const toTrash = (tab: Tab) =>
   act(() => {
     void tab.app.router().navigate({ to: "/trash" });
   });
-  await tab.page().findByRole("heading", { name: "Trash" });
-  act(() => {
-    void tab.app.router().navigate({ to: "/collection/$id", params: { id: collectionId } });
-  });
-  await tab.page().findByRole("heading", { name });
+
+/** Asks to rename the collection in view, and sends it. */
+async function rename(user: ReturnType<typeof userEvent.setup>, tab: Tab, name: string) {
+  await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
+  await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
+  const dialog = await screen.findByRole("dialog", { name: "Rename collection" });
+  const field = within(dialog).getByRole("textbox", { name: "Name" });
+  await user.clear(field);
+  await user.type(field, name);
+  await user.click(within(dialog).getByRole("button", { name: "Save" }));
+  return dialog;
 }
 
 describe("a dialog that is saving", () => {
@@ -75,11 +81,7 @@ describe("a dialog that is saving", () => {
     await tab.page().findByRole("heading", { name: "First" });
 
     const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
-    await user.click(tab.page().getByRole("button", { name: "Collection actions" }));
-    await user.click(await screen.findByRole("menuitem", { name: "Rename" }));
-    const renaming = await screen.findByRole("dialog", { name: "Rename collection" });
-    await user.type(within(renaming).getByRole("textbox", { name: "Name" }), " of all");
-    await user.click(within(renaming).getByRole("button", { name: "Save" }));
+    const renaming = await rename(user, tab, "First of all");
     await waitFor(() => expect(saved.count()).toBe(1));
     expect(held(renaming)).toEqual({ busy: "true", input: "none" });
     await user.keyboard("{Escape}");
@@ -90,37 +92,24 @@ describe("a dialog that is saving", () => {
 });
 
 describe("a dialog whose screen the person left", () => {
-  it("does not act on what it asked for, and says in a line what was made", async () => {
+  it("does not act on what it asked for, and says in a line what was saved", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
     const tab = openTab(api, `/collection/${sales}`);
     await tab.page().findByRole("heading", { name: "Sales" });
-    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    const saved = api.wire.hold("PATCH", /^\/api\/v1\/collections\//);
+    await rename(user, tab, "Revenue");
+    await waitFor(() => expect(saved.count()).toBe(1));
+    toTrash(tab);
+    await tab.page().findByRole("heading", { name: "Trash" });
+    saved.end();
 
-    let dialog = await newCollection(user, tab);
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
-    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
-    await waitFor(() => expect(made.count()).toBe(1));
-    await away(tab, sales, "Sales");
-
-    dialog = await newCollection(user, tab);
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
-    made.release();
+    // The page has not moved; the server saved it, and a line says so, with a way to it.
+    expect(await screen.findByText("Saved “Revenue”")).toBeTruthy();
     await settle();
-
-    // The dialog is as the person left it, and the page has not moved.
-    expect(screen.getByRole("dialog", { name: "New collection" })).toBeTruthy();
-    expect(screen.getByDisplayValue("Second")).toBeTruthy();
-    expect(tab.path()).toBe(`/collection/${sales}`);
-    // The server made "First": a line says so, with a way to it.
-    expect(await screen.findByText("Created “First”")).toBeTruthy();
-    // (Behind the open dialog until it closes.)
-    expect(screen.getByRole("button", { name: "Open", hidden: true })).toBeTruthy();
-
-    // The second goes through as asked.
-    await user.click(screen.getByRole("button", { name: "Create collection" }));
-    made.end();
-    await tab.page().findByRole("heading", { name: "Second" });
+    expect(tab.path()).toBe("/trash");
+    await user.click(screen.getByRole("button", { name: "Open" }));
+    await tab.page().findByRole("heading", { name: "Revenue" });
   });
 
   it("does not act either when they left while what it changed was read again", async () => {
@@ -128,27 +117,38 @@ describe("a dialog whose screen the person left", () => {
     const { api, sales } = office();
     const tab = openTab(api, `/collection/${sales}`);
     await tab.page().findByRole("heading", { name: "Sales" });
-
-    let dialog = await newCollection(user, tab);
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
-    // The server makes "First" at once; the reads that follow its answer are slow.
+    // The server saves it at once; the reads that follow its answer are slow.
     const reads = api.wire.hold("GET", /^\/api\/v1\/collections/);
-    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await rename(user, tab, "Revenue");
     await waitFor(() => expect(reads.count()).toBeGreaterThan(0));
-    await away(tab, sales, "Sales");
-
-    dialog = await newCollection(user, tab);
-    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "Second");
+    toTrash(tab);
+    await tab.page().findByRole("heading", { name: "Trash" });
     reads.end();
+    expect(await screen.findByText("Saved “Revenue”")).toBeTruthy();
     await settle();
-
-    // The dialog is as the person left it, and the page has not moved to "First".
-    expect(screen.getByRole("dialog", { name: "New collection" })).toBeTruthy();
-    expect(screen.getByDisplayValue("Second")).toBeTruthy();
-    expect(tab.path()).toBe(`/collection/${sales}`);
-    expect(await screen.findByText("Created “First”")).toBeTruthy();
+    expect(tab.path()).toBe("/trash");
   });
 
+  it("stays, when it is not of that screen, and goes on to what it made", async () => {
+    const user = userEvent.setup();
+    const { api, sales } = office();
+    const tab = openTab(api, `/collection/${sales}`);
+    await tab.page().findByRole("heading", { name: "Sales" });
+    const made = api.wire.hold("POST", /^\/api\/v1\/collections$/);
+    const dialog = await newCollection(user, tab);
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "First");
+    await user.click(within(dialog).getByRole("button", { name: "Create collection" }));
+    await waitFor(() => expect(made.count()).toBe(1));
+    toTrash(tab);
+    await waitFor(() => expect(tab.path()).toBe("/trash"));
+    expect(screen.getByRole("dialog", { name: "New collection" })).toBe(dialog);
+    made.end();
+    await tab.page().findByRole("heading", { name: "First" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("what a dialog sends", () => {
   it("acts on what was sent, and sends once however often it is pressed", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
