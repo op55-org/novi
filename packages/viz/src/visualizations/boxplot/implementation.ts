@@ -8,6 +8,7 @@ import {
   wholeTicks,
 } from "../../charts/common.ts";
 import { isSpreadGroup, isSpreadValue, spreadGroup, spreadValue } from "../../charts/spread.ts";
+import { isNumber } from "../../columns.ts";
 import type { ChartDrawing, VisualizationImplementation } from "../../contracts.ts";
 import { IssueList, rowsMeeting } from "../../issues.ts";
 import {
@@ -75,7 +76,9 @@ export const implementation: VisualizationImplementation<BoxPlotSettings> = {
     const common = readCommon(reader);
     // A box for each category, of the values that spread most.
     const x = reader.column("x", isSpreadGroup, () => spreadGroup(columns, stats));
-    const y = reader.column("y", isSpreadValue, () => spreadValue(columns, stats));
+    // Of a result with no measure, the first number, a key too: a drawing
+    // stored with no choice of values stays as it is.
+    const y = reader.column("y", isSpreadValue, () => spreadValue(columns, stats, isNumber));
     return {
       settings: {
         ...common,

@@ -63,12 +63,19 @@ export function spreadGroup(columns: readonly VizColumn[], stats: ResultStats): 
   return candidates[0]?.column.name ?? columns.find(isSpreadGroup)?.name ?? null;
 }
 
-/** The number drawn when no one has chosen: the measure with the most distinct values. */
-export function spreadValue(columns: readonly VizColumn[], stats: ResultStats): string | null {
+/**
+ * The number drawn when no one has chosen: the measure with the most
+ * distinct values; where there is none, the first column `otherwise` takes.
+ */
+export function spreadValue(
+  columns: readonly VizColumn[],
+  stats: ResultStats,
+  otherwise: (column: VizColumn) => boolean = isSpreadValue,
+): string | null {
   const spread = columns
     .filter(isMeasure)
     .sort((a, b) => statsOf(stats, b.name).distinct - statsOf(stats, a.name).distinct);
-  return (spread[0] ?? columns.find(isSpreadValue))?.name ?? null;
+  return (spread[0] ?? columns.find(otherwise))?.name ?? null;
 }
 
 /** The most groups whose exact quartiles a notice gives: a line's worth. */
