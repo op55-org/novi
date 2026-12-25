@@ -73,7 +73,7 @@ export interface TestSchema {
   name: string;
   /** The same as SQL writes it, each part quoted. */
   quoted: string;
-  /** Runs one statement to its end; rejects with what Databricks says where it fails (`sqlState`). */
+  /** Runs one statement to its end; rejects with what Databricks says where it fails (`sqlState`), without the token. */
   run(text: string, parameters?: readonly TestParameter[]): Promise<TestAnswer>;
   /** Drops the schema and all it holds, once. */
   drop(): Promise<void>;
@@ -113,6 +113,19 @@ interface Status {
 interface Chunk {
   chunk_index?: number;
   data_array?: (string | null)[][];
+}
+
+/** The most of a reply's text that a failure repeats. */
+const SAID_CHARACTERS = 2000;
+
+/**
+ * What a failure repeats of a reply, or of an error that may hold one: its
+ * text, without the token however its letters are written. No failure keeps
+ * the reply, or that error, itself.
+ */
+function sayable(text: string, token: string): string {
+  const literal = token.replace(/[^A-Za-z0-9]/g, "\\$&");
+  return text.replace(new RegExp(literal, "gi"), "[hidden]").slice(0, SAID_CHARACTERS);
 }
 
 /** Makes a schema on the warehouse `address` names. */
@@ -163,7 +176,8 @@ export async function openTestSchema(
 function client(warehouse: TestWarehouse, options: TestSchemaOptions): TestSchema["run"] {
   const { host, port, token, id: warehouseId } = warehouse;
   const ask = (path: string, body?: object): Promise<unknown> =>
-    new Promise((resolve, reject) => {
+    new Promise((resolve, fail) => {
+      const reject = (error: Error) => fail(new Error(sayable(error.message, token)));
       const payload = body === undefined ? undefined : Buffer.from(JSON.stringify(body), "utf8");
       const request = https.request({
         host,
@@ -204,8 +218,8 @@ function client(warehouse: TestWarehouse, options: TestSchemaOptions): TestSchem
         response.on("end", () => {
           try {
             resolve(JSON.parse(Buffer.concat(pieces).toString("utf8")));
-          } catch (error) {
-            reject(error);
+          } catch {
+            reject(new Error("Databricks answered with what is not JSON."));
           }
         });
       });
@@ -235,7 +249,9 @@ function client(warehouse: TestWarehouse, options: TestSchemaOptions): TestSchem
     }
     if (answer.status?.state !== "SUCCEEDED") {
       const { error, sql_state, state } = answer.status ?? {};
-      throw Object.assign(new Error(error?.message ?? String(state)), { sqlState: sql_state });
+      const failure = new Error(sayable(String(error?.message ?? state), token));
+      const sqlState = /^[0-9A-Z]{5}$/.exec(String(sql_state))?.[0];
+      throw Object.assign(failure, { sqlState });
     }
     const rows = [...(answer.result?.data_array ?? [])];
     for (let chunk = 1; chunk < (answer.manifest?.total_chunk_count ?? 1); chunk++) {

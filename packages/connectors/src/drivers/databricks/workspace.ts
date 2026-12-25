@@ -182,7 +182,9 @@ export class Workspace {
 
   /**
    * Everything no error may show: what Novi signs in with, as it is and as
-   * the header of a sign-in carries it, and the tokens it was given.
+   * the header of a sign-in carries it, and the tokens it was given; each
+   * also in lower case, as a host and Unity Catalog's names are written, and
+   * in upper case, as the service's codes are.
    */
   get #secrets(): string[] {
     const { credentials } = this.#settings;
@@ -191,18 +193,15 @@ export class Workspace {
         ? [credentials.token]
         : // Without the padding that ends it, which an answer may leave out.
           [credentials.clientSecret, basicOf(credentials).replace(/=+$/, "")];
-    return [...own, ...this.#issued.keys()];
+    const all = [...own, ...this.#issued.keys()];
+    return [...new Set(all.flatMap((each) => [each, each.toLowerCase(), each.toUpperCase()]))];
   }
 
   /**
    * Text the service gave, or that repeats a name of its, as an error may
-   * hold it: every secret hidden, also in lower case, as a host and Unity
-   * Catalog's names are written, and its length bounded.
+   * hold it: every secret hidden, and its length bounded.
    */
-  shown = (text: string): string => {
-    const secrets = this.#secrets;
-    return engineText(text, [...secrets, ...secrets.map((secret) => secret.toLowerCase())]);
-  };
+  shown = (text: string): string => engineText(text, this.#secrets);
 
   /** A failure as a `NoviError` a person can act on, with every secret removed. */
   translate = (error: unknown, position?: Parameters<typeof statementError>[2]): unknown => {

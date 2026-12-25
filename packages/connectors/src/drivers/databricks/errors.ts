@@ -15,14 +15,14 @@ import {
  * with HTTP 200). Databricks says its message texts change between releases
  * and its error conditions and SQLSTATEs do not ("Error handling in
  * Databricks"), so what a failure is is read from those; its own text goes
- * in the error's details, with every credential Novi sent removed. A name or
- * a code is kept only where it is written as one: anything else in its
- * place is text nobody has read.
+ * in the error's details, with every credential Novi sent removed, from what
+ * it calls a code as well (`databaseDetails`). A name or a code is kept only
+ * where it is written as one: anything else in its place is text nobody has
+ * read.
  */
 
 /** A code as the service writes its own (`BAD_REQUEST`); empty for anything else in its place. */
-const codeOf = (code: string | undefined): string =>
-  code !== undefined && /^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "";
+const codeOf = (code: string): string => (/^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "");
 
 /** The codes a sign-in refuses with ("The OAuth 2.0 Authorization Framework", section 5.2). */
 const SIGN_IN_CODES = new Set([
@@ -41,8 +41,9 @@ export class RefusedRequest extends Error {
   readonly code: string;
   /**
    * Whether it was the sign-in that was refused. It was sent the secret
-   * itself, so its answer says only what kind of refusal it is: none of
-   * its text goes on to anybody.
+   * itself, so its answer says only what kind of refusal it is, by its
+   * status and by a code a sign-in is refused with: none of its text goes on
+   * to anybody.
    */
   readonly signingIn: boolean;
   /** How long it asks to wait before another request, in milliseconds; null where it does not say. */
@@ -64,10 +65,9 @@ export class RefusedRequest extends Error {
     this.name = "RefusedRequest";
     this.status = refusal.status;
     this.signingIn = refusal.signingIn ?? false;
-    this.code =
-      this.signingIn && SIGN_IN_CODES.has(refusal.code ?? "")
-        ? (refusal.code as string)
-        : codeOf(refusal.code);
+    const { code = "" } = refusal;
+    if (this.signingIn) this.code = SIGN_IN_CODES.has(code) ? code : "";
+    else this.code = codeOf(code);
     this.reading = refusal.reading ?? false;
     this.waitMs = refusal.waitMs ?? null;
     this.bytes = refusal.bytes;

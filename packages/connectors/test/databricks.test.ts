@@ -1643,6 +1643,45 @@ describe("what Databricks repeats of a credential", () => {
     });
   });
 
+  it("is hidden where it is written as a code is, and in either case", async () => {
+    const own = "SecretExample42";
+    const hidesIt = (error: NoviError) => {
+      const said = `${JSON.stringify(error.toBody())}${inspect(error, { depth: null })}`;
+      expect(said.toLowerCase()).not.toContain(own.toLowerCase());
+      return error;
+    };
+    const echo = own.toUpperCase();
+    // Of a sign-in's answer, its status and the codes a sign-in is refused with are all there is.
+    const principal = { ...PRINCIPAL, clientSecret: own };
+    for (const status of [303, 400, 401, 403, 404, 429, 500, 503]) {
+      for (const body of [{ error: echo }, { error_code: echo, message: echo }, echo]) {
+        standin.interfere = () => ({ status, body });
+        const signIn = await connect(principal);
+        for (const work of [() => signIn.test(), () => rowsOf(signIn)]) {
+          expect(hidesIt(await failure(work())).details).toEqual({ databaseCode: String(status) });
+        }
+      }
+    }
+    // The stand-in takes the token it knows alone: these answers are given to any.
+    const connection = await connect({ token: own });
+    const said = `Bad ${own}, ${echo}, ${own.toLowerCase()}`;
+    const hidden = {
+      databaseCode: "[hidden]",
+      databaseMessage: "Bad [hidden], [hidden], [hidden]",
+    };
+    standin.interfere = () => ({ status: 400, body: { error_code: echo, message: said } });
+    expect(hidesIt(await failure(rowsOf(connection))).details).toEqual(hidden);
+    const failed = { state: "FAILED", error: { error_code: echo, message: said } };
+    standin.interfere = ({ method }) => ({
+      status: 200,
+      body: {
+        statement_id: "01ef-1",
+        status: method === "POST" ? { state: "PENDING" } : failed,
+      },
+    });
+    expect(hidesIt(await failure(rowsOf(connection))).details).toEqual(hidden);
+  });
+
   it("is hidden as a sign-in carries it, and for every token that may still be in use", async () => {
     const connection = await connect(PRINCIPAL);
     for (let renewal = 0; renewal < 7; renewal++) {

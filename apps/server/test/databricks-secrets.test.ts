@@ -95,6 +95,17 @@ it("shows neither a person nor the log what the workspace repeats of a credentia
   );
   expect(again.message).toMatch(/refused the service principal/);
   said.push(again);
+  // One that gives the secret itself as its code, which is written as a code is.
+  const own = "SECRETEXAMPLE42";
+  workspace.signIn = { status: 401, body: { error: own, error_description: own } };
+  const typed = { ...settings, clientSecret: own };
+  const echoed = await admin.fails(
+    datasourceRoutes.test,
+    { body: { engine: "databricks", settings: typed } },
+    "datasource-unavailable",
+  );
+  expect(echoed.details).toEqual({ databaseCode: "401" });
+  expect(JSON.stringify([echoed, server.logs.lines])).not.toContain(own);
 
   const everything = JSON.stringify([said, server.logs.lines]);
   for (const secret of [TOKEN, SECRET, BASIC, "Authorization: Basic"]) {

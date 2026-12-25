@@ -1,4 +1,5 @@
 import type { LookupFunction } from "node:net";
+import { inspect } from "node:util";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it } from "vitest";
 import {
   openTestSchema,
@@ -108,6 +109,46 @@ it("sends its token over TLS alone, to the address given alone", async () => {
   });
   await expect(open()).rejects.toMatchObject({ cause: { message: "Databricks answered 307." } });
   expect(standin.requests).toEqual(["POST /api/2.0/sql/statements"]);
+});
+
+it("keeps its token out of every failure, whatever repeats it", async () => {
+  const echo = `Bad ${TOKEN}, ${TOKEN.toUpperCase()}`;
+  const said = async (work: Promise<unknown>): Promise<string> => {
+    const error = await work.then(
+      () => new Error("It did not fail."),
+      (error: unknown) => error,
+    );
+    const all = `${inspect(error, { depth: null, showHidden: true })}${(error as Error).stack}`;
+    expect(all.toLowerCase()).not.toContain(TOKEN.toLowerCase());
+    return all;
+  };
+  const fails = { code: TOKEN, sqlState: TOKEN, message: echo };
+  // The schema's own statement, one that fills it, and the drop after that as well.
+  standin.answer = () => ({ fails });
+  expect(await said(open())).toMatch(/was not made[\s\S]*Bad \[hidden\], \[hidden\]/);
+  for (const dropped of [true, false]) {
+    standin.answer = ({ text }) =>
+      text.startsWith("CREATE TABLE") || (!dropped && text.startsWith("DROP"))
+        ? { fails }
+        : { columns: [], rows: [] };
+    const work = open("main", {
+      prepare: async ({ quoted, run }) => {
+        await run(`CREATE TABLE ${quoted}.t (a INT)`);
+      },
+    });
+    expect(await said(work)).toMatch(/Bad \[hidden\], \[hidden\]/);
+  }
+  // What is no JSON, a state there is none of, and a refusal.
+  standin.answer = () => ({ columns: [], rows: [] });
+  for (const found of [
+    { status: 200, body: `${TOKEN} is not JSON` },
+    { status: 200, body: { statement_id: TOKEN.repeat(9), status: { state: TOKEN } } },
+    { status: 200, body: { statement_id: "01ef", status: { state: TOKEN } } },
+    { status: 400, headers: { "X-Echo": TOKEN }, body: { error_code: TOKEN, message: echo } },
+  ]) {
+    standin.interfere = () => found;
+    await said(open());
+  }
 });
 
 it("ends every request, whatever does not come", async () => {
