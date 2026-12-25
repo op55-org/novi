@@ -93,7 +93,7 @@ describe("the click contract", () => {
     expect(range?.anchor.height).toBeGreaterThan(0);
   });
 
-  it("a calendar's day of several hours: the whole day, from the keyboard", async () => {
+  it("a calendar's day of several hours: the whole day and the hours its number counts, from the keyboard", async () => {
     // Monday, January 5, 2026, and the Tuesday after, twelve hours each.
     const monday = Date.UTC(2026, 0, 5);
     const hours = makeResult(
@@ -116,7 +116,17 @@ describe("the click contract", () => {
     expect(clicks()).toEqual([
       expect.objectContaining({
         kind: "item",
-        values: [{ column: "hour", from: monday, to: monday + 86_400_000 }],
+        values: [
+          { column: "hour", from: monday, to: monday + 86_400_000 },
+          {
+            column: "count",
+            of: Array.from({ length: 12 }, (_, index) => {
+              const from = monday + index * 2 * 3_600_000;
+              return [{ column: "hour", from, to: from + 3_600_000 }];
+            }),
+            whole: true,
+          },
+        ],
         cause: "keyboard",
       }),
     ]);
