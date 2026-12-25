@@ -55,7 +55,7 @@ import type { Subject } from "./subject.ts";
  */
 
 async function describeUsers(
-  services: Services,
+  services: Pick<Services, "signIn" | "config">,
   executor: Executor,
   ids?: readonly string[],
 ): Promise<UserDetail[]> {
@@ -175,7 +175,7 @@ async function describeUsers(
 
 /** People by name, a part at a time; with `q`, those whose name, email, or group holds it. */
 export async function listUsers(
-  services: Pick<Services, "db" | "secrets">,
+  services: Pick<Services, "db" | "secrets" | "signIn" | "config">,
   reader: Subject,
   input: { q?: string | undefined; cursor?: string | undefined; limit?: number | undefined },
 ): Promise<{ users: UserDetail[]; nextCursor: string | null; total: number }> {

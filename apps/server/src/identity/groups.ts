@@ -184,7 +184,7 @@ export async function deleteGroup(services: Services, actor: Actor, id: string):
 }
 
 export async function listMembers(
-  services: Pick<Services, "db">,
+  services: Pick<Services, "db" | "signIn" | "config">,
   id: string,
 ): Promise<GroupMember[]> {
   await getGroup(services.db, id);

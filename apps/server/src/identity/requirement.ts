@@ -129,7 +129,7 @@ export async function updateSignInSettings(
       if (reason === "no-provider") {
         throw new NoviError(
           "conflict",
-          "Enable a sign-in provider before requiring single sign-on.",
+          "Turn on a provider people can sign in through before requiring single sign-on.",
         );
       }
       if (reason === "not-through-provider") {

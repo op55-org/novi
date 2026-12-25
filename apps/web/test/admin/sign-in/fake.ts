@@ -304,16 +304,23 @@ export class FakeSignInNovi {
     };
   }
 
+  /** The providers people can sign in through: on, and of a kind this server can use. */
+  private waysIn(): StoredProvider[] {
+    return [...this.providers.values()].filter(
+      (provider) => provider.enabled && !this.cannotUse.has(provider.type),
+    );
+  }
+
   private settingsAnswer() {
-    const enabled = [...this.providers.values()].filter((provider) => provider.enabled);
+    const ways = this.waysIn();
     return {
       required: this.required,
       revision: this.settingsRevision,
       cannotRequire: this.required
         ? null
-        : enabled.length === 0
+        : ways.length === 0
           ? ("no-provider" as const)
-          : enabled.some((provider) => provider.id === this.sessionThrough)
+          : ways.some((provider) => provider.id === this.sessionThrough)
             ? null
             : ("not-through-provider" as const),
       stranded: { people: this.stranded.slice(0, 20), total: this.stranded.length },
@@ -354,8 +361,8 @@ export class FakeSignInNovi {
   }
 
   private lastOnWhileRequired(provider: StoredProvider): boolean {
-    const on = [...this.providers.values()].filter((each) => each.enabled);
-    return this.required && provider.enabled && on.length === 1;
+    const ways = this.waysIn();
+    return this.required && ways.length === 1 && ways[0] === provider;
   }
 
   /** Why turning `provider` off, or deleting it, is refused now, as the server says. */
@@ -371,7 +378,7 @@ export class FakeSignInNovi {
       return refuse(
         409,
         "conflict",
-        "Single sign-on is required, and this is the only provider that is on. Stop requiring it first.",
+        `Single sign-on is required and this is the only provider people can sign in through, so it cannot be ${action === "delete" ? "deleted" : "turned off"}. Stop requiring single sign-on first.`,
       );
     }
     if (why === "last-administrator") {
@@ -597,7 +604,7 @@ export class FakeSignInNovi {
         return refuse(
           409,
           "conflict",
-          "Enable a sign-in provider before requiring single sign-on.",
+          "Turn on a provider people can sign in through before requiring single sign-on.",
         );
       }
       if (why === "not-through-provider") {

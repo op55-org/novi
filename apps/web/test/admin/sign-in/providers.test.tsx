@@ -530,7 +530,7 @@ describe("a provider's page", () => {
     const dialog = await screen.findByRole("alertdialog", { name: "Turn off Okta?" });
     expect(
       await within(dialog).findByText(
-        "Single sign-on is required and this is the only provider on. Stop requiring single sign-on first.",
+        "Single sign-on is required and this is the only provider people can sign in through. Stop requiring single sign-on first.",
       ),
     ).toBeTruthy();
     const confirm = within(dialog).getByRole("button", { name: "Turn off" });
@@ -738,6 +738,24 @@ describe("requiring single sign-on", () => {
     expect(
       screen.getByText("Sign in through a provider that is on first, so you know it works."),
     ).toBeTruthy();
+  });
+
+  it("does not count one that is on where this server cannot use it", async () => {
+    const api = new FakeSignInNovi();
+    api.cannotUse.set("proxy", "This server takes no proxy's word for who someone is.");
+    const door = api.addProvider({
+      name: "Front door",
+      type: "proxy",
+      slug: "proxy",
+      enabled: true,
+      settings: { userHeader: "X-Acme-User", groupsSeparator: "comma" },
+      secrets: {},
+    });
+    api.sessionThrough = door.id;
+    openApp("/admin/sign-in", api);
+    const toggle = await screen.findByRole("switch", { name: /Require single sign-on/ });
+    expect(toggle).toHaveProperty("disabled", true);
+    expect(screen.getByText("First turn on a provider people can sign in through.")).toBeTruthy();
   });
 
   it("says who could not sign in before it is turned on", async () => {
