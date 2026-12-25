@@ -398,6 +398,26 @@ describe("an answer", () => {
     }
   });
 
+  it("is refused when the provider is changed, or turned off, once it has passed the checks", async () => {
+    const enable = (enabled: boolean) =>
+      world.admin.ok(signInProviderRoutes.setEnabled, {
+        params: { id: world.provider.id },
+        body: { enabled },
+      });
+    const { sessionHours } = world.provider;
+    heldFor(0, async () => void (await world.change({ sessionHours: sessionHours + 1 })));
+    expect(await world.signIn(someone())).toMatchObject({ failed: "changed", signedIn: false });
+    heldFor(0, async () => void (await enable(false)));
+    try {
+      const landing = await world.signIn(someone());
+      expect(landing).toMatchObject({ failed: "unavailable", signedIn: false });
+    } finally {
+      await enable(true);
+      await world.change({ sessionHours });
+    }
+    expect(await world.signIn(someone())).toMatchObject({ failed: null, signedIn: true });
+  });
+
   it("comes as a form, once in each field, and in no other way", async () => {
     const { browser, fields } = await toCallback(someone());
     const query = new URLSearchParams(fields).toString();

@@ -174,6 +174,11 @@ describe("the signed part is read as the document is", () => {
   const refused: [name: string, text: () => string, problem: SamlProblem][] = [
     ["one that is no assertion", () => responseXml(inTheSigned(), good()), "signature-place"],
     [
+      "one that is another element with the assertion's ID",
+      () => good().replaceAll("saml:Assertion", "saml:Advice"),
+      "signature-place",
+    ],
+    [
       "one that is another assertion than the one found",
       () => assertionXml(inTheSigned({ assertionId: "_another" })),
       "signature-place",
