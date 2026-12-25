@@ -1683,12 +1683,16 @@ A proxy that signs people in itself, and names each one in a header of the
 requests it passes on, can sign them in to Novi. **All of this must be true
 of your network first, or anyone can sign in as anyone:**
 
-1. **The proxy removes the header from every request it receives**, on
-   every path, before it adds its own. Novi cannot see whether it does.
+1. **The proxy removes each header you name in Novi from every request it
+   receives** (the person's, and those with their email, name, and groups),
+   on every path, before it adds its own. Novi cannot see whether it does.
    (nginx's
    [`proxy_set_header`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_set_header)
    replaces what a visitor sent, where it applies: a `location` with
-   directives of its own does not inherit them.)
+   directives of its own does not inherit them.) Where anything on the way
+   takes a dash and an underscore in a header's name for the same, both
+   spellings must go: Novi takes them for two headers, and reads the one
+   named.
 2. **`NOVI_SIGN_IN_PROXIES` lists that proxy's own addresses and nothing
    else**, separated by commas. Novi believes the header from every one of
    them: another program on that machine, another container on that

@@ -5719,9 +5719,10 @@ From anywhere else, the request is read as naming no one.
 - **Without it**, the provider cannot be turned on, and one already on
   signs no one in.
 
-Whether the proxy removes the same header from what it is sent, Novi
+Whether the proxy removes the same headers from what it is sent, Novi
 cannot see; the form says that it must, and there is no header by default,
-not even one proxies commonly send.
+not even one proxies commonly send. A header is read by its exact name, in
+any letter case: one spelled with an underscore for a dash is another.
 [Running Novi](running.md#behind-a-proxy-that-signs-people-in) says what
 must be true of the network.
 

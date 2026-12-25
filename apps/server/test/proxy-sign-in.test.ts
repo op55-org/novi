@@ -1,4 +1,5 @@
 import { once } from "node:events";
+import { createServer, type OutgoingHttpHeaders, request, type Server } from "node:http";
 import { type AddressInfo, createConnection } from "node:net";
 import type { ServerType } from "@hono/node-server";
 import {
@@ -594,6 +595,15 @@ describe("a header sent twice", () => {
     });
   });
 
+  it("counts another spelling of it as another header, which says nothing", async () => {
+    expect((await ask(["X-Acme-User: ada", "X_Acme_User: mallory"])).status).toBe(200);
+    expect(await ask(["X_Acme_User: mallory", "X-Acme_User: mallory"])).toEqual({
+      cookie: false,
+      status: 404,
+      refused: "not-found",
+    });
+  });
+
   it.each([
     ["with two names", ["X-Acme-User: mallory", "X-Acme-User: ada"]],
     ["with one name twice", ["X-Acme-User: ada", "x-acme-user: ada"]],
@@ -609,6 +619,152 @@ describe("a header sent twice", () => {
       status: 503,
       refused: "unavailable",
     });
+  });
+});
+
+/**
+ * Over real connections, through a proxy of the kind Novi asks for: it
+ * takes away every header Novi reads from what a browser sends, however
+ * its name is spelled, and then sets its own.
+ */
+describe("behind a proxy that takes away what browsers send", () => {
+  const SAID = { user: "mallory", email: "admin@example.com", name: "Mallory", groups: "admins" };
+  /** What a browser sends in the hope of being believed: each header Novi reads, by every spelling. */
+  const FORGED = Object.fromEntries(
+    Object.entries(SAID).flatMap(([what, value]) =>
+      [`X-Acme-${what}`, `X_Acme_${what}`, `X-Acme_${what}`, `X_Acme-${what}`].map((name) => [
+        name,
+        value,
+      ]),
+    ),
+  );
+  const read = new Set(Object.values(HEADERS).map((name) => name.toLowerCase()));
+
+  let served: ProxyWorld;
+  let novi: ServerType;
+  /** Who the proxy has signed in; null for no one. */
+  let person: typeof SAID | null = null;
+  /** The headers of each request that reached Novi, by name as it arrived. */
+  const reached: [string, string][][] = [];
+  /** The names the proxy took away. */
+  const taken = new Set<string>();
+  const proxy = createServer((incoming, answer) => {
+    const headers: OutgoingHttpHeaders = {};
+    for (const [name, value] of Object.entries(incoming.headers)) {
+      if (read.has(name.replaceAll("_", "-"))) taken.add(name);
+      else if (name !== "connection") headers[name] = value;
+    }
+    headers.host = new URL(ORIGIN).host;
+    for (const [what, value] of Object.entries(person ?? {})) headers[`x-acme-${what}`] = value;
+    const { port } = novi.address() as AddressInfo;
+    const onward = request(
+      { host: "127.0.0.1", port, path: incoming.url, method: incoming.method, headers, agent: false },
+      (reply) => {
+        answer.writeHead(reply.statusCode ?? 502, reply.headers);
+        reply.pipe(answer);
+      },
+    );
+    onward.on("error", () => answer.destroy());
+    incoming.pipe(onward);
+  });
+
+  beforeAll(async () => {
+    served = await proxyWorld({ env: { NOVI_SIGN_IN_PROXIES: "127.0.0.1" } });
+    await served.admin.ok(signInProviderRoutes.update, {
+      params: { id: served.provider.id },
+      body: {
+        revision: served.provider.revision,
+        groupMappings: [{ claim: "groups", value: "admins", groupId: ADMIN_GROUP_ID }],
+      },
+    });
+    novi = createHttpServer(served.server.app.fetch);
+    (novi as Server).on("request", ({ rawHeaders }) => {
+      const headers: [string, string][] = [];
+      for (let index = 0; index + 1 < rawHeaders.length; index += 2) {
+        headers.push([String(rawHeaders[index]).toLowerCase(), String(rawHeaders[index + 1])]);
+      }
+      reached.push(headers);
+    });
+    novi.listen(0, "127.0.0.1");
+    proxy.listen(0, "127.0.0.1");
+    await Promise.all([once(novi, "listening"), once(proxy, "listening")]);
+  });
+  afterAll(async () => {
+    proxy.closeAllConnections();
+    await new Promise((resolve) => proxy.close(resolve));
+    await new Promise((resolve) => novi.close(resolve));
+    await served.stop();
+  });
+
+  /** A browser whose every request carries the forged headers, and goes through the proxy. */
+  const forging = () => {
+    const { port } = proxy.address() as AddressInfo;
+    const app = {
+      request: (path: string, init: RequestInit) =>
+        fetch(new URL(path, `http://127.0.0.1:${port}`), { ...init, redirect: "manual" }),
+    };
+    return new Browser({ app } as unknown as TestServer, { added: FORGED });
+  };
+  const named = (user: string) => ({
+    user,
+    email: `${user}@example.com`,
+    name: `${user} of Acme`,
+    groups: "staff",
+  });
+
+  it("signs in whom the proxy names, by what the proxy says of them and nothing the browser sent", async () => {
+    person = named("ada");
+    reached.length = 0;
+    const browser = forging();
+    expect((await arrive(browser)).signedIn).toBe(true);
+    const me = await browser.ok(meRoutes.get, {});
+    expect(me.user).toMatchObject({ name: "ada of Acme", email: "ada@example.com" });
+    expect(me.isAdmin).toBe(false);
+
+    // The browser did send each of them, and the proxy's own are all that arrived.
+    expect([...taken].sort()).toEqual(Object.keys(FORGED).map((name) => name.toLowerCase()).sort());
+    expect(reached).toHaveLength(3);
+    for (const headers of reached) {
+      const acme = headers.filter(([name]) => /^x[-_]acme/.test(name));
+      expect(Object.fromEntries(acme)).toEqual({
+        "x-acme-user": "ada",
+        "x-acme-email": "ada@example.com",
+        "x-acme-name": "ada of Acme",
+        "x-acme-groups": "staff",
+      });
+      expect(acme).toHaveLength(4);
+    }
+  });
+
+  it("is no one where the proxy has signed no one in", async () => {
+    person = null;
+    const browser = forging();
+    const status = await arrive(browser);
+    expect(status).toMatchObject({ signedIn: false, refused: null });
+    expect(status.methods.map((method) => method.id)).toEqual(["password"]);
+    expect((await goOn(browser, served.provider.id, true)).status).toBe(404);
+    expect(sessions(browser)).toEqual([]);
+  });
+
+  it("stays signed out after signing out, until they go on", async () => {
+    person = named("bo");
+    const browser = forging();
+    await arrive(browser);
+    await browser.ok(authRoutes.signOut, {});
+    expect((await browser.call(meRoutes.get, {})).status).toBe(401);
+    expect((await arrive(browser)).signedIn).toBe(false);
+    expect((await goOn(browser, served.provider.id, true)).status).toBe(200);
+    expect((await browser.ok(meRoutes.get, {})).user.email).toBe("bo@example.com");
+  });
+
+  it("is the next person's once the proxy names someone else", async () => {
+    person = named("cam");
+    const browser = forging();
+    await arrive(browser);
+    person = named("dee");
+    expect((await browser.call(meRoutes.get, {})).status).toBe(401);
+    expect((await arrive(browser)).signedIn).toBe(true);
+    expect((await browser.ok(meRoutes.get, {})).user.email).toBe("dee@example.com");
   });
 });
 

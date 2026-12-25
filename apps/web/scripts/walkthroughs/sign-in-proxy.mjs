@@ -9,14 +9,19 @@
 //    this server takes none, and the provider cannot be turned on.
 // 2. Every address listed: the server does not start, and says why.
 // 3. The proxy's address listed: trying it, turning it on, then arriving
-//    signed in, signing out, going on, and what follows when the proxy
-//    names someone else, or no one.
+//    signed in with nothing to press, signing out, going on, and what
+//    follows when the proxy names someone else, or no one.
 // 4. Another address listed: the same requests, from the same proxy, sign
 //    no one in, and the sign-in page says nothing of headers.
 //
 // The stand-in proxy is here too. A browser is given it as its own proxy,
 // so it sees Novi at Novi's address, as people do whose proxy stands there.
 // It passes requests to that address alone: nothing leaves the machine.
+//
+// Every browser behind it sends, with each request, the very headers Novi is
+// told to read, naming someone else, by every way their names are spelled.
+// The proxy takes them all away before it sets its own, as Novi asks of one;
+// the walkthrough ends by checking that each was sent and taken away.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, rmSync } from "node:fs";
@@ -67,11 +72,34 @@ async function start(name, listed) {
   });
 }
 
+/** What each header Novi reads would say, were a visitor believed. */
+const FORGED = {
+  user: administrator.email,
+  email: administrator.email,
+  name: "Mallory",
+  groups: "forged",
+};
+const MALLORY = /mallory|forged/i;
+/** Those headers by every spelling: with dashes, with underscores, and with both. */
+const FORGED_HEADERS = Object.fromEntries(
+  Object.entries(FORGED).flatMap(([what, value]) =>
+    [`x-acme-${what}`, `x_acme_${what}`, `x-acme_${what}`, `x_acme-${what}`].map((name) => [
+      name,
+      value,
+    ]),
+  ),
+);
+/** The names the proxy has taken away from what browsers sent. */
+const taken = new Set();
+
 /** `headers` without those `dropped` matches. */
 const without = (headers, dropped) =>
   Object.fromEntries(Object.entries(headers).filter(([name]) => !dropped.test(name)));
 /** What a message says of its own connection, which is not the next one's. */
 const CONNECTION = /^(connection|keep-alive|proxy-.*)$/;
+
+/** The headers that name someone, however they are spelled. */
+const NAMES = /^x[-_]acme[-_]/;
 
 /**
  * The proxy: it takes the headers that name someone out of every request,
@@ -85,9 +113,11 @@ async function startProxy() {
       answer.writeHead(403).end();
       return;
     }
-    const headers = without(without(incoming.headers, CONNECTION), /^x-acme-/);
+    for (const name of Object.keys(incoming.headers)) if (NAMES.test(name)) taken.add(name);
+    const headers = without(without(incoming.headers, CONNECTION), NAMES);
     if (proxy.person) {
       headers["x-acme-user"] = proxy.person.address;
+      headers["x-acme-email"] = proxy.person.address;
       headers["x-acme-name"] = proxy.person.name;
       headers["x-acme-groups"] = "analysts, staff";
     }
@@ -117,7 +147,7 @@ async function open(size, { proxy, state, expected } = {}) {
     baseURL: base,
     colorScheme: theme,
     reducedMotion: "reduce",
-    ...(proxy ? { proxy: { server: proxy.address } } : {}),
+    ...(proxy ? { proxy: { server: proxy.address }, extraHTTPHeaders: FORGED_HEADERS } : {}),
     ...(state ? { storageState: state } : {}),
   });
   await context.addInitScript(() => {
@@ -226,6 +256,7 @@ async function unlisted(size) {
     await shot(page, size, "02-refused-header");
   }
   await header.fill("X-Acme-User");
+  await page.getByLabel(/^Header with their email/).fill("X-Acme-Email");
   await page.getByLabel(/^Header with their full name/).fill("X-Acme-Name");
   await page.getByLabel(/^Header with their groups/).fill("X-Acme-Groups");
   await button(page, "Check").click();
@@ -290,6 +321,12 @@ async function administer(size, proxy) {
   await button(page, "Try it").click();
   await says(page, /Join Ada Admin's account .* by its address, and sign them in\./);
   await says(page, `Claims from ${PROVIDER}`);
+  // What the proxy says of them, whole, and nothing of what the browser sent.
+  const claims = await page.getByRole("region", { name: "Try it" }).textContent();
+  for (const said of ["Ada Admin", administrator.email, "analysts", "staff"]) {
+    assert.ok(claims.includes(said), `The trial does not show ${said}.`);
+  }
+  assert.doesNotMatch(claims, MALLORY);
   await button(page, "Actions for groups").scrollIntoViewIfNeeded();
   await shot(page, size, "05-tried");
   if (size === SIZES.at(-1)) {
@@ -321,6 +358,7 @@ async function arrive(size, proxy) {
   const profile = page.getByRole("region", { name: "Profile" });
   await profile.getByText(PROVIDER).waitFor();
   await profile.getByText(named("Bo").address).waitFor();
+  assert.doesNotMatch(await page.locator("body").textContent(), MALLORY);
   await shot(page, size, "08-account");
 
   // Signing out is of Novi, in this browser, and lasts until they ask to go on.
@@ -396,6 +434,7 @@ try {
   await start("server-elsewhere", "192.0.2.7");
   for (const [index, size] of SIZES.entries()) await elsewhere(size, proxies[index], states[index]);
 
+  assert.deepEqual([...taken].sort(), Object.keys(FORGED_HEADERS).sort());
   assert.deepEqual(errors, []);
 } finally {
   if (errors.length > 0) console.log(errors.join("\n"));
