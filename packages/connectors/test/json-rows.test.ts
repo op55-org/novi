@@ -142,6 +142,109 @@ it("reads rows only from one list of them, each a comma apart from the next", as
   }
 });
 
+/** What `text` says around its rows, with what is at `skipped` skipped; however its pieces fall, the same. */
+async function around(text: string): Promise<unknown> {
+  const answers: unknown[] = [];
+  for (let size = 1; size <= Buffer.byteLength(text); size++) {
+    const rows = new JsonRows(pieces(text, size), {
+      rows: ["data"],
+      skip: [["skipped"], ["more", "skipped"]],
+      documentBytes: 1000,
+    });
+    answers.push(
+      await all(rows)
+        .then(() => rows.rest())
+        .catch((error: unknown) => error),
+    );
+  }
+  const [first] = answers;
+  if (first instanceof Error) {
+    for (const each of answers) expect(each, text).toBeInstanceOf(UnreadableAnswer);
+    throw first;
+  }
+  for (const each of answers) expect(each, text).toEqual(first);
+  return first;
+}
+
+it("skips exactly one value, and reads what follows it, however its pieces fall", async () => {
+  for (const value of [
+    "[]",
+    "{}",
+    "[ ]",
+    "{ }",
+    "null",
+    "true",
+    "-0.5e+10",
+    "12345678901234567890123",
+    '""',
+    '"a, \\"b\\" ] } \\\\"',
+    '"\\u00e9\\n\\/ é 😀"',
+    '[1, "]", {"a" : [null, {"b":{}}], "error": 1}, [[]], -2.5]',
+    `${"[".repeat(5000)}${"]".repeat(5000)}`,
+  ]) {
+    // Around a value that long, a few ways to cut it are enough.
+    const text = (skipped: string) =>
+      `{"id":"q", "skipped" : ${skipped} , "more":{"skipped":${skipped}},"error":{"message":"no"}}`;
+    const expected = { id: "q", skipped: null, more: { skipped: null }, error: { message: "no" } };
+    if (value.length < 1000) {
+      expect(await around(text(value))).toEqual(expected);
+      continue;
+    }
+    const rows = new JsonRows(pieces(text(value), 777), {
+      rows: ["data"],
+      skip: [["skipped"], ["more", "skipped"]],
+      documentBytes: 1000,
+    });
+    expect(await rows.rest()).toEqual(expected);
+  }
+});
+
+it.each([
+  // What follows would be taken for a part of it, and the error read past.
+  ["no comma after it", '{"skipped":[] "error":{"message":"no"}}'],
+  ["no comma after a word", '{"skipped":null "error":1}'],
+  ["no comma after a text", '{"skipped":"a" "error":1}'],
+  ["no comma after it, inside", '{"more":{"skipped":{} "error":1}}'],
+  ["two values", '{"skipped":[][],"error":1}'],
+  ["two words", '{"skipped":1 2,"error":1}'],
+  ["a word that is none", '{"skipped":nil,"error":1}'],
+  ["a number that is none", '{"skipped":01,"error":1}'],
+  ["a number without an end", '{"skipped":1.,"error":1}'],
+  ["no value", '{"skipped":,"error":1}'],
+  ["no value at the end", '{"error":1,"skipped":}'],
+  ["values without a comma in it", '{"skipped":[1 2],"error":1}'],
+  ["texts without a comma in it", '{"skipped":["a""b"],"error":1}'],
+  ["a comma with nothing after it", '{"skipped":[1,],"error":1}'],
+  ["a comma with nothing before it", '{"skipped":[,1],"error":1}'],
+  ["a colon in an array", '{"skipped":["a":1],"error":1}'],
+  ["a key without a value", '{"skipped":{"a"},"error":1}'],
+  ["a key that is no text", '{"skipped":{a:1},"error":1}'],
+  ["a key without a colon", '{"skipped":{"a" 1},"error":1}'],
+  ["members without a comma", '{"skipped":{"a":1 "b":2},"error":1}'],
+  ["a comma with no member after it", '{"skipped":{"a":1,},"error":1}'],
+  ["an array an object's end closes", '{"skipped":[1},"error":1}'],
+  ["an object an array's end closes", '{"skipped":{"a":1],"error":1}'],
+  ["an escape there is none of", '{"skipped":"\\x","error":1}'],
+  ["half an escape", '{"skipped":"\\u12","error":1}'],
+  ["a line's end in a text", '{"skipped":"a\nb","error":1}'],
+  ["no end", '{"skipped":[1,2'],
+  ["a text without an end", '{"skipped":"a'],
+])("refuses an answer in which what is skipped has %s", async (_, text) => {
+  await expect(around(text)).rejects.toThrow(UnreadableAnswer);
+});
+
+it("refuses an answer that names a key twice, the second of which would hide the first", async () => {
+  for (const text of [
+    '{"error":{"message":"no"},"error":null}',
+    '{"error":1,"\\u0065rror":null}',
+    '{"stats":{"state":"FAILED","state":"FINISHED"}}',
+    '{"skipped":1,"skipped":2}',
+  ]) {
+    await expect(around(text), text).rejects.toThrow(/names something twice/);
+  }
+  expect(await around('{"a":{"id":1},"b":[{"id":1},{"id":1}],"id":1}')).toMatchObject({ id: 1 });
+});
+
 it("says whether it found a list of rows, be it an empty one", async () => {
   for (const [text, found] of [
     ['{"data":[[1]],"id":1}', true],

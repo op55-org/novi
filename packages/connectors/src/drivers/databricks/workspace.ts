@@ -1,13 +1,13 @@
 import type http from "node:http";
 import https from "node:https";
 import type { Socket } from "node:net";
-import type { Readable } from "node:stream";
+import { Readable } from "node:stream";
 import type { TLSSocket } from "node:tls";
 import { NoviError } from "@novi/core";
 import { trustedBeside } from "../../authorities.ts";
 import { errorField, messageOf, networkMessage, tlsMessage, unavailable } from "../../errors.ts";
 import { checkedAgent } from "../../http-agent.ts";
-import { UnreadableAnswer } from "../../json-rows.ts";
+import { JsonRows, UnreadableAnswer } from "../../json-rows.ts";
 import { engineText, MESSAGE_BYTES, readMessage } from "../../message.ts";
 import { OutboundError, openOutbound, prepareOutbound, STORAGE_CALLER } from "../../outbound.ts";
 import { retryAfterSeconds } from "../../synced/fetch.ts";
@@ -95,7 +95,8 @@ export interface ApiRequest {
   bounded?: boolean;
   /**
    * Told whether the service may have done what it asks: true once it goes
-   * out on a connection that is up, and false again where it was refused.
+   * out on a connection that is up, and false again where the answer says
+   * that it was not done (`RefusedRequest.declined`).
    */
   taken?: (maybe: boolean) => void;
 }
@@ -255,8 +256,7 @@ export class Workspace {
       });
       if (answer.statusCode === 200) return answer;
       const refusal = await readRefusal(answer, { reading: request.method === "GET" });
-      // A server in between that failed does not say whether the service took the request in.
-      request.taken?.(refusal.status >= 500 && refusal.status !== 503);
+      request.taken?.(!refusal.declined);
       if (refusal.status !== 401 || renewed || this.#settings.credentials.kind === "token") {
         throw refusal;
       }
@@ -304,7 +304,7 @@ export class Workspace {
 
   /** Asks for what may be asked for twice, and waits until the answer has ended, whatever it says. */
   async tell(request: ApiRequest, signal?: AbortSignal): Promise<void> {
-    await readBody(await this.patiently({ ...request, bounded: true }, signal, true));
+    await readMessage(await this.patiently({ ...request, bounded: true }, signal, true));
   }
 
   /**
@@ -526,24 +526,34 @@ export function record(value: unknown): Record<string, unknown> {
     : {};
 }
 
-/** An answer's whole body, at most `SMALL_ANSWER_BYTES`. */
-async function readBody(answer: http.IncomingMessage): Promise<string> {
-  const pieces: Buffer[] = [];
-  let held = 0;
-  for await (const piece of answer as AsyncIterable<Buffer>) {
-    held += piece.length;
-    if (held > SMALL_ANSWER_BYTES) {
-      answer.destroy();
-      throw unreadable();
+/** The longest row read past that is no row of a result anybody asked for. */
+const PAST_ROW_BYTES = 32 * 1024 * 1024;
+
+/**
+ * An answer's whole document, without the rows of a result where it has
+ * some, which are read past. It is read as the answers with rows are
+ * (`JsonRows`): one that names something twice says one thing to one reader
+ * and another to the next, and is no answer.
+ */
+export async function readDocument(answer: Readable, documentBytes: number): Promise<unknown> {
+  const rows = new JsonRows(answer, { rows: ["result", "data_array"], documentBytes });
+  try {
+    for (;;) {
+      const row = await rows.next(PAST_ROW_BYTES);
+      if (row === null) break;
+      if (typeof row !== "string") throw unreadable();
+      // An answer that is no JSON says nothing, wherever it is none.
+      JSON.parse(row);
     }
-    pieces.push(piece);
+    return await rows.rest();
+  } finally {
+    rows.destroy();
   }
-  return Buffer.concat(pieces).toString("utf8");
 }
 
-/** The same as JSON. */
-const readSmall = async (answer: http.IncomingMessage): Promise<unknown> =>
-  JSON.parse(await readBody(answer));
+/** A small answer's document. */
+const readSmall = (answer: http.IncomingMessage): Promise<unknown> =>
+  readDocument(answer, SMALL_ANSWER_BYTES);
 
 /**
  * The refusal an answer carries: `{"error_code": …, "message": …}` from the
@@ -570,20 +580,22 @@ async function readRefusal(
     return new RefusedRequest({ ...request, status, message: text, waitMs, bytes: head.bytes });
   }
   try {
-    const body = record(JSON.parse(text));
-    const code = errorField(body, "error_code") ?? errorField(body, "error");
+    const body = record(await readDocument(Readable.from([Buffer.from(text)]), MESSAGE_BYTES));
+    const own = errorField(body, "error_code");
+    const code = own ?? errorField(body, "error");
     const message = errorField(body, "message") ?? errorField(body, "error_description");
     if (code !== undefined || message !== undefined) {
       return new RefusedRequest({
         ...request,
         status,
+        own: own !== undefined,
         code: String(code ?? ""),
         message: String(message ?? code),
         waitMs,
       });
     }
   } catch {
-    // Not JSON: its text.
+    // No JSON, or none to go by: its text.
   }
   return new RefusedRequest({ ...request, status, message: text, waitMs });
 }

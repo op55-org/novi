@@ -24,6 +24,13 @@ import {
 /** A code as the service writes its own (`BAD_REQUEST`); empty for anything else in its place. */
 const codeOf = (code: string): string => (/^[A-Z][A-Z0-9_]{0,63}$/.test(code) ? code : "");
 
+/** The service's codes for a workspace that answers later. */
+const AWAY_CODES = new Set([
+  "TEMPORARILY_UNAVAILABLE",
+  "SERVICE_UNDER_MAINTENANCE",
+  "WORKSPACE_TEMPORARILY_UNAVAILABLE",
+]);
+
 /** The codes a sign-in refuses with ("The OAuth 2.0 Authorization Framework", section 5.2). */
 const SIGN_IN_CODES = new Set([
   "invalid_request",
@@ -50,12 +57,23 @@ export class RefusedRequest extends Error {
   readonly waitMs: number | null;
   /** Whether it was to read a statement started before, not to start one. */
   readonly reading: boolean;
+  /**
+   * Whether it says that what was asked was not done. Only the API's own
+   * error does (JSON that names its `error_code`), where it is not one of
+   * the API failing; and a 401 from anybody, by what it means: a request
+   * with no credentials that count "has not been applied" (RFC 9110). A
+   * server in between may write anything else after the API took the request
+   * in and its answer was lost, or was not let through.
+   */
+  readonly declined: boolean;
   /** The bytes of the whole body, where the message is only its head. */
   readonly bytes: number | undefined;
   constructor(refusal: {
     status: number;
     reading?: boolean;
     signingIn?: boolean;
+    /** Whether the API itself wrote it, as its errors are written. */
+    own?: boolean;
     code?: string | undefined;
     message: string;
     waitMs?: number | null;
@@ -68,6 +86,9 @@ export class RefusedRequest extends Error {
     const { code = "" } = refusal;
     if (this.signingIn) this.code = SIGN_IN_CODES.has(code) ? code : "";
     else this.code = codeOf(code);
+    this.declined =
+      this.status === 401 ||
+      (refusal.own === true && (this.status < 500 || AWAY_CODES.has(this.code)));
     this.reading = refusal.reading ?? false;
     this.waitMs = refusal.waitMs ?? null;
     this.bytes = refusal.bytes;
@@ -103,13 +124,6 @@ const BUSY =
   "Databricks is too busy to take this query: it has as many requests, or queries waiting for the warehouse, as it allows. Try again in a moment.";
 const AWAY =
   "This Databricks workspace is not available at the moment. Try again in a few minutes.";
-
-/** The service's codes for a workspace that answers later. */
-const AWAY_CODES = new Set([
-  "TEMPORARILY_UNAVAILABLE",
-  "SERVICE_UNDER_MAINTENANCE",
-  "WORKSPACE_TEMPORARILY_UNAVAILABLE",
-]);
 
 /** A refused request as a person is told of it. */
 export function requestError(

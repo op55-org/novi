@@ -803,7 +803,7 @@ describe("a Databricks result", () => {
             total_row_count: 2,
             truncated: false,
           })}}`,
-        /not this query's/,
+        /cannot read/,
       ],
     ];
     for (const [name, instead, message] of cases) {
@@ -882,11 +882,13 @@ describe("a Databricks result", () => {
       ["a word there is not", /"truncated":/, '"note":tru,"truncated":'],
       ["a comma missing before what is not read", /("truncated": ?false)/, '$1 "note":1'],
       ["a second document", /$/, "{}"],
+      ["something said twice", /"truncated":/, '"truncated":true,"truncated":'],
     ];
     const cases: Record<string, [string, string | RegExp, string][]> = {
       workspace: [
         ["one before a part's rows", '{"chunk_index":1', '{"note":[1 2],"chunk_index":1'],
         ["one after them", '[["3"],["4"]]}', '[["3"],["4"]],"note":[1 2]}'],
+        ["a part's place said twice", '{"chunk_index":1', '{"chunk_index":0,"chunk_index":1'],
         ["a comma missing after them", '[["3"],["4"]]}', '[["3"],["4"]] "error":{}}'],
         ["a row that is none", '[["3"],["4"]]', '[["3" ""],["4"]]'],
         ["a comma too many in one", '[["3"],["4"]]', '[["3",],["4"]]'],
@@ -895,6 +897,7 @@ describe("a Databricks result", () => {
       storage: [
         ["one beside a part's link", '{"external_links":', '{"note":[1 2],"external_links":'],
         ["one after it", /(\}\])\}$/, '$1,"note":[1 2]}'],
+        ["links given twice", '{"external_links":', '{"external_links":[],"external_links":'],
         ["a comma missing after it", /(\}\])\}$/, '$1 "error":{}}'],
         ["a row that is none", '[["3"],["4"]]', '[["3" ""],["4"]]'],
         ["something after the rows", '[["3"],["4"]]', '[["3"],["4"]] x'],
@@ -1288,11 +1291,11 @@ describe("stopping a Databricks statement", () => {
   });
 
   /** Runs a statement that fails or runs out of time, and how its stops ended. */
-  async function lingering(connection: Connection, timeoutMs = 300) {
+  async function lingering(connection: Connection, timeoutMs = 300, text = "SELECT 1") {
     const stops: Promise<StopOutcome>[] = [];
     const error = await failure(
       connection.run(
-        sql("SELECT 1"),
+        sql(text),
         options({
           timeoutMs,
           lingering: (stop) => {
@@ -1312,46 +1315,90 @@ describe("stopping a Databricks statement", () => {
     // Received, and ignored: asked for once, and its state again and again.
     expect((await lingering(connection)).outcomes).toEqual(unconfirmed);
     expect(standin.count("/cancel")).toBe(1);
-    const id = () => standin.statements.at(-1)?.id ?? "";
-    const answers: [string, () => Interference][] = [
+    const state = (id: string, is: string, more: object = {}) =>
+      JSON.stringify({ statement_id: id, status: { state: is, ...more } });
+    /** An answer that says the statement is in a state, and goes on with `rest`. */
+    const going = (id: string, rest: string, is = "SUCCEEDED") =>
+      `${state(id, is).slice(0, -1)}${rest}`;
+    const answers: [string, (id: string) => Interference | string][] = [
       ["no such statement", () => ({ status: 404, body: { error_code: "NOT_FOUND" } })],
-      ["a state there is not", () => state(id(), "OTHER")],
-      ["no state", () => ({ instead: JSON.stringify({ statement_id: id(), status: {} }) })],
+      ["a state there is not", (id) => state(id, "OTHER")],
+      ["no state", (id) => JSON.stringify({ statement_id: id, status: {} })],
       ["another statement's end", () => state("01ef9999", "CANCELED")],
-      ["nobody's end", () => ({ instead: '{"status":{"state":"CANCELED"}}' })],
-      ["no JSON", () => ({ instead: "<html></html>" })],
-      ["its end, and then no JSON", () => ended(',"result":{"data_array":[["1"]] "more":1}}')],
-      ["its end among rows that are none", () => ended(',"result":{"data_array":[["1" "2"]]}}')],
-      ["its end, and no end of the answer", () => ended(',"result":{"data_array":[["1"]')],
+      ["nobody's end", () => '{"status":{"state":"CANCELED"}}'],
+      ["no JSON", () => "<html></html>"],
+      ["its end, then no JSON", (id) => going(id, ',"result":{"data_array":[["1"]] "more":1}}')],
+      ["its end, among no rows", (id) => going(id, ',"result":{"data_array":[["1" "2"]]}}')],
+      ["its end, in an answer without one", (id) => going(id, ',"result":{"data_array":[["1"]')],
       ["an answer that does not end", () => ({ hold: "body" })],
+      ["its state, then its end", (id) => going(id, ',"status":{"state":"CANCELED"}}', "RUNNING")],
+      ["its end, then its state", (id) => going(id, ',"status":{"state":"RUNNING"}}')],
+      ["another's name, then its own", (id) => going("01ef9999", `,"statement_id":"${id}"}`)],
+      ["its end, and why it failed", (id) => state(id, "SUCCEEDED", { error: { message: "No." } })],
     ];
-    for (const [name, answer] of answers) {
-      standin.interfere = ({ method, path }) =>
-        standin.count(`${id()}/cancel`) > 0 && method === "GET" && path.endsWith(id())
-          ? answer()
-          : undefined;
-      expect((await lingering(connection)).outcomes, name).toEqual(unconfirmed);
-      // Nothing is held for it any longer.
-      await until(() => standin.open === 0);
-    }
+    standin.interfere = ({ method, path }) => {
+      const sent = standin.statements.find(({ id }) => path.endsWith(id));
+      const at = /\nSELECT (\d+)$/.exec(sent?.text ?? "")?.[1];
+      if (sent === undefined || method !== "GET" || standin.count(`${sent.id}/cancel`) === 0) {
+        return undefined;
+      }
+      const given = answers[Number(at)]?.[1](sent.id);
+      return typeof given === "string" ? { instead: given } : given;
+    };
+    // At once, each over connections of its own: every one is asked until its time has passed.
+    await Promise.all(
+      answers.map(async ([name], at) => {
+        const own = await connect();
+        expect((await lingering(own, 300, `SELECT ${at}`)).outcomes, name).toEqual(unconfirmed);
+        expect(standin.statements.some(({ text }) => text.endsWith(`\nSELECT ${at}`))).toBe(true);
+      }),
+    );
+    // Nothing is held for them any longer.
+    await until(() => standin.open === 0);
     // Once it says so, it is.
     let asked = 0;
     standin.cancels = true;
-    standin.interfere = ({ method, path }) =>
-      standin.cancelled(id()) && method === "GET" && path.endsWith(id()) && ++asked < 3
+    standin.interfere = ({ method, path }) => {
+      const id = standin.statements.at(-1)?.id ?? "";
+      return standin.cancelled(id) && method === "GET" && path.endsWith(id) && ++asked < 3
         ? { status: 404 }
         : undefined;
+    };
     expect((await lingering(connection, 1000)).outcomes).toEqual([{ confirmed: true }]);
     expect(asked).toBe(3);
+  }, 30_000);
 
-    function state(statement: string, is: string): Interference {
-      return { instead: JSON.stringify({ statement_id: statement, status: { state: is } }) };
+  it("is confirmed by no answer that broke off, or contradicted itself, among a result's rows", async () => {
+    // The rows come before the answer's end: it has said that the statement succeeded by then.
+    const connection = await connect({ results: "workspace" });
+    standin.answer = () => ({ columns: NUMBERS, rows: numbers(2) });
+    for (const rest of [
+      ',"status":{"state":"RUNNING"}}',
+      ',"statement_id":"01ef9999"}',
+      ',"status":{"state":"FAILED","error":{"error_code":"UNKNOWN","message":"No."}}}',
+    ]) {
+      const cancels = standin.count("/cancel");
+      standin.rewrite = (body) =>
+        body.includes("data_array") && standin.count("/cancel") === cancels
+          ? `${body.slice(0, -1)}${rest}`
+          : body;
+      const stops: Promise<StopOutcome>[] = [];
+      const reading = connection
+        .run(
+          sql("SELECT 1"),
+          options({
+            lingering: (stop) => {
+              stops.push(stop);
+            },
+          }),
+        )
+        .then((handle) => collect(handle, LIMITS));
+      expect((await failure(reading)).message, rest).toMatch(/cannot read/);
+      expect(await Promise.all(stops), rest).toEqual([{ confirmed: true }]);
+      // Asked for, not taken from what could not be read.
+      expect(standin.count("/cancel") - cancels, rest).toBe(1);
     }
-    /** An answer that says it succeeded, and goes on with `rest`. */
-    function ended(rest: string): Interference {
-      return { instead: `${state(id(), "SUCCEEDED").instead?.slice(0, -1)}${rest}` };
-    }
-  }, 60_000);
+  });
 
   /** Ways a statement is taken in without its id coming back. */
   const losses: [string, Interference][] = [
@@ -1359,6 +1406,24 @@ describe("stopping a Databricks statement", () => {
     ["an answer cut short", { cutAt: 10 }],
     ["an answer that is no JSON", { instead: "<html></html>" }],
     ["an answer that names no statement", { instead: '{"status":{"state":"PENDING"}}' }],
+    [
+      "an answer that names it twice",
+      { instead: '{"statement_id":"1","statement_id":"2","status":{"state":"PENDING"}}' },
+    ],
+    // None of these is the API's own word that it did not start one.
+    ["a server in between that is away", { status: 503, done: true, body: "Service unavailable" }],
+    ["one that waited too long", { status: 504, done: true, body: "<html></html>" }],
+    ["one that lets no more through", { status: 429, done: true, body: "Too many requests" }],
+    ["one that lets no answer through", { status: 403, done: true, body: { message: "Blocked" } }],
+    ["one that knows no such path", { status: 404, done: true }],
+    [
+      "the service's own failure",
+      { status: 500, done: true, body: { error_code: "INTERNAL_ERROR", message: "Oops" } },
+    ],
+    [
+      "a refusal that says two things",
+      { status: 400, done: true, body: '{"error_code":"BAD_REQUEST","error_code":"UNKNOWN"}' },
+    ],
   ];
 
   it.each(losses)("finds one lost to %s by its label", async (_, lost) => {
@@ -1405,12 +1470,23 @@ describe("stopping a Databricks statement", () => {
     expect(standin.count("/history/queries")).toBeGreaterThan(3);
   }, 30_000);
 
-  it("is not sent for one that was refused, and is for one a server in between lost", async () => {
+  it("is not sent for one the service says it did not start", async () => {
     const connection = await connect();
-    for (const status of [400, 401, 403, 404, 503]) {
-      standin.interfere = () => ({ status });
-      expect((await lingering(connection)).outcomes, String(status)).toEqual([]);
+    for (const [status, code] of [
+      [400, "BAD_REQUEST"],
+      [401, "UNAUTHENTICATED"],
+      // By what the status means, whoever answers.
+      [401, undefined],
+      [403, "PERMISSION_DENIED"],
+      [404, "RESOURCE_DOES_NOT_EXIST"],
+      [503, "TEMPORARILY_UNAVAILABLE"],
+      [503, "SERVICE_UNDER_MAINTENANCE"],
+      [503, "WORKSPACE_TEMPORARILY_UNAVAILABLE"],
+    ] as const) {
+      standin.interfere = () => ({ status, body: { error_code: code, message: "No." } });
+      expect((await lingering(connection)).outcomes, `${status} ${code}`).toEqual([]);
     }
+    expect(standin.count("/cancel") + standin.count("/history/queries")).toBe(0);
     standin.interfere = ({ method }) => (method === "POST" ? { status: 502 } : undefined);
     expect((await lingering(connection)).outcomes).toEqual([
       { confirmed: false, reason: expect.stringMatching(/does not know its ID/) },
@@ -1433,11 +1509,11 @@ describe("stopping a Databricks statement", () => {
       await until(() => standin.open === 0);
     }
     // A refusal whose text never ends is a refusal all the same.
-    standin.interfere = () => ({ status: 403, body: "Forbidden", hold: "body" });
+    standin.interfere = () => ({ status: 401, body: "Unauthorized", hold: "body" });
     const { error, outcomes } = await lingering(connection, 20_000);
     expect(error).toMatchObject({
       code: "datasource-unavailable",
-      message: expect.stringMatching(/may not use this SQL warehouse/),
+      message: expect.stringMatching(/refused the access token/),
     });
     expect(outcomes).toEqual([]);
     await until(() => standin.open === 0);
@@ -1513,13 +1589,17 @@ describe("what a person is told when Databricks refuses", () => {
   const refusals: [string, { status: number; code?: string; text: string }, string, RegExp][] = [
     [
       "a token it does not take",
-      { status: 401, text: "Invalid token" },
+      { status: 401, code: "UNAUTHENTICATED", text: "Invalid token" },
       "datasource-unavailable",
       /refused the access token.*make a new one/,
     ],
     [
       "a token of too few scopes",
-      { status: 403, text: "Provided token does not have required scopes: sql" },
+      {
+        status: 403,
+        code: "PERMISSION_DENIED",
+        text: "Provided token does not have required scopes: sql",
+      },
       "datasource-unavailable",
       /scope “sql” at full access/,
     ],
@@ -1535,7 +1615,11 @@ describe("what a person is told when Databricks refuses", () => {
     ],
     [
       "an address its access list leaves out",
-      { status: 403, text: "Source IP address: 203.0.113.9 is blocked by Databricks IP ACL" },
+      {
+        status: 403,
+        code: "PERMISSION_DENIED",
+        text: "Source IP address: 203.0.113.9 is blocked by Databricks IP ACL",
+      },
       "datasource-unavailable",
       /IP access list/,
     ],
@@ -1562,11 +1646,16 @@ describe("what a person is told when Databricks refuses", () => {
   it.each(refusals)("%s", async (_, { status, code, text }, expected, words) => {
     const connection = await connect();
     standin.interfere = () => ({ status, body: { error_code: code, message: `${text} ${TOKEN}` } });
-    const error = await failure(connection.run(sql("SELECT 1"), options()));
+    const stops: Promise<StopOutcome>[] = [];
+    const lingering = (stop: Promise<StopOutcome>) => {
+      stops.push(stop);
+    };
+    const run = options({ timeoutMs: 100, lingering });
+    const error = await failure(connection.run(sql("SELECT 1"), run));
     expect(error).toMatchObject({ code: expected, message: expect.stringMatching(words) });
     holdsNoSecret(error);
-    // Refused outright: the statement holds no place.
-    expect(standin.count("/cancel")).toBe(0);
+    // What the service itself refused holds no place; what somebody else did may be running.
+    expect(stops).toHaveLength(code === undefined ? 1 : 0);
   });
 
   const failures: [string, NonNullable<Outcome["fails"]>, string, RegExp][] = [
@@ -1731,6 +1820,13 @@ describe("a Databricks service principal", () => {
     const error = await failure(rowsOf(connection));
     expect(error.details?.databaseMessage).toBe("Bad [hidden] [hidden]");
     holdsNoSecret(error);
+    // An answer that names two tokens gives none.
+    standin.interfere = ({ path }) =>
+      path === "/oidc/v1/token"
+        ? { instead: '{"access_token":"one","access_token":"two","expires_in":3600}' }
+        : undefined;
+    const twice = await failure(rowsOf(await connect(PRINCIPAL)));
+    expect(twice.message).toMatch(/an answer Novi cannot read/);
     // Refused for good: signed in again once, not for ever.
     standin.interfere = ({ path }) =>
       path.startsWith("/api/") ? { status: 401, body: { message: "Expired" } } : undefined;

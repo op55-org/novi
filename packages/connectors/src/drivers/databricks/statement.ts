@@ -1,5 +1,4 @@
 import { randomBytes } from "node:crypto";
-import type http from "node:http";
 import type { Readable } from "node:stream";
 import { NoviError, type ParamKind } from "@novi/core";
 import { JsonRows } from "../../json-rows.ts";
@@ -21,6 +20,7 @@ import {
   type ApiRequest,
   brokeOff,
   pause,
+  readDocument,
   record,
   StorageRefused,
   type Workspace,
@@ -263,9 +263,7 @@ function placed({ part, offset, rows, next }: Place, manifest: Manifest): void {
  */
 function heldTo(id: string, manifest: Manifest, part: Readonly<Record<string, unknown>>): void {
   if (part.statement_id !== undefined && part.statement_id !== id) throw mismatched();
-  if (part.status != null && (readState(part) !== "SUCCEEDED" || failureIn(part) !== null)) {
-    throw mismatched();
-  }
+  if (part.status != null && readState(part) !== "SUCCEEDED") throw mismatched();
   const said = record(part.manifest);
   const { columns, parts, rows, chunks, truncated } = manifest;
   for (const [field, read, held] of [
@@ -320,17 +318,15 @@ const never = (): Promise<never> => new Promise(() => undefined);
 /** Whether a statement in this state has ended, as the reference has it. */
 const terminal = (state: State): boolean => state !== "PENDING" && state !== "RUNNING";
 
-/** The state an answer gives its statement: one the reference has, and nothing is made of another. */
+/**
+ * The state an answer gives its statement: one the reference has, and
+ * nothing is made of another, nor of a success that also says why it failed.
+ */
 function readState(answer: Readonly<Record<string, unknown>>): State {
-  const state = STATES.find((each) => each === record(answer.status).state);
-  if (state === undefined) throw unreadable();
+  const { state: said, error } = record(answer.status);
+  const state = STATES.find((each) => each === said);
+  if (state === undefined || (state === "SUCCEEDED" && error != null)) throw unreadable();
   return state;
-}
-
-/** What an answer says of a failure; null where it says nothing of one. */
-function failureIn(answer: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
-  const { error } = record(answer.status);
-  return error == null ? null : record(error);
 }
 
 /** Reads what an answer says of statement `id`, which must be the one it is about. */
@@ -338,16 +334,15 @@ function readSaid(value: unknown, id: string): Said {
   const answer = record(value);
   if (answer.statement_id !== id) throw mismatched();
   const state = readState(answer);
-  const failure = failureIn(answer);
-  // One that succeeded has nothing to say of a failure.
-  if (state === "SUCCEEDED" && failure !== null) throw unreadable();
+  const status = record(answer.status);
+  const failure = record(status.error);
   return {
     state,
     error: {
-      code: text(failure?.error_code) ?? "",
-      message: text(failure?.message) ?? "",
+      code: text(failure.error_code) ?? "",
+      message: text(failure.message) ?? "",
     },
-    sqlState: text(record(answer.status).sql_state),
+    sqlState: text(status.sql_state),
     // Present where the statement succeeded, and nowhere else.
     manifest: state === "SUCCEEDED" ? readManifest(answer.manifest) : null,
   };
@@ -450,10 +445,11 @@ export class ServiceStatement {
         this.#ended = terminal(readState(answer));
         return;
       } catch (error) {
-        // Refused, or never sent: nothing runs. Without an answer that names it, it may.
+        // Declined, or never sent: nothing runs. Without an answer that names it, it may, and is
+        // not sent again.
         this.#sent = this.#id !== null || taken;
         const refusal = error instanceof RefusedRequest ? error : null;
-        if (refusal?.status !== 429 || attempt === START_TRIES) throw error;
+        if (this.#sent || refusal?.status !== 429 || attempt === START_TRIES) throw error;
         await pause(refusal.waitMs ?? 1000 * 2 ** attempt, signal);
       }
     }
@@ -478,10 +474,13 @@ export class ServiceStatement {
         const said = readSaid(head, this.#named());
         seen?.(said.state);
         if (!terminal(said.state)) continue;
-        this.#ended = true;
-        if (said.manifest === null) throw failureOf(said);
+        if (said.manifest === null) {
+          this.#ended = true;
+          throw failureOf(said);
+        }
         heldTo(this.#named(), said.manifest, record(head.result));
         const links = readLinks(this.#named(), said.manifest, head.result);
+        this.#ended = true;
         return this.#resultOf(said.manifest, signal, { links });
       } catch (error) {
         rows.destroy();
@@ -495,7 +494,8 @@ export class ServiceStatement {
    * succeeded, maybe before it says so. What it has said by then (`head`)
    * must be right already, its columns among it; all of it is held to that
    * once the rows are read, so rows of another statement, or of one that
-   * failed after them, never pass for this one's.
+   * failed after them, never pass for this one's. Nor has the statement
+   * ended before then: an answer says so once it is whole.
    */
   #begun(rows: JsonRows, head: Readonly<Record<string, unknown>>, signal: AbortSignal): Result {
     const id = this.#named();
@@ -503,19 +503,21 @@ export class ServiceStatement {
     if (head.status !== undefined) {
       const said = readSaid({ statement_id: id, ...head }, id);
       if (said.manifest === null) throw terminal(said.state) ? failureOf(said) : unreadable();
-      this.#ended = head.statement_id !== undefined;
     }
     const manifest = readManifest(head.manifest);
     const close = (whole: unknown): Place => {
       const said = readSaid(whole, id);
-      this.#ended = terminal(said.state);
-      if (said.manifest === null) throw terminal(said.state) ? failureOf(said) : unreadable();
-      if (JSON.stringify(said.manifest) !== JSON.stringify(manifest)) throw mismatched();
+      if (said.manifest === null) {
+        this.#ended = terminal(said.state);
+        throw this.#ended ? failureOf(said) : unreadable();
+      }
       const first = record(record(whole).result);
       heldTo(id, manifest, first);
       // Of no rows it need not give a place.
       const nowhere = manifest.rows === 0 && first.chunk_index == null;
-      return nowhere ? { part: 0, offset: 0, rows: 0, next: null } : readPlace(first);
+      const place = nowhere ? { part: 0, offset: 0, rows: 0, next: null } : readPlace(first);
+      this.#ended = true;
+      return place;
     };
     return this.#resultOf(manifest, signal, { rows, close });
   }
@@ -587,7 +589,9 @@ export class ServiceStatement {
           { method: "GET", path: this.#path(), lane: "control", bounded: true },
           signal,
         );
-        this.#ended = terminal(await this.#stateIn(response));
+        // Nobody asks for the rows of a statement that is being stopped, which are read past.
+        const said = record(await readDocument(response, AROUND_BYTES));
+        this.#ended = said.statement_id === this.#id && terminal(readState(said));
         if (this.#ended) return CONFIRMED;
       } catch {
         // No answer about this statement: it is asked for again.
@@ -646,28 +650,6 @@ export class ServiceStatement {
       query.set("page_token", next);
     }
     return null;
-  }
-
-  /** The state an answer gives it, which may come after the rows of its result, once all of it was read. */
-  async #stateIn(response: http.IncomingMessage): Promise<State> {
-    const rows = new JsonRows(response, {
-      rows: ["result", "data_array"],
-      documentBytes: AROUND_BYTES,
-    });
-    try {
-      for (;;) {
-        // Nobody asks for the rows of a statement that is being stopped, but an answer that is no
-        // JSON says nothing of it.
-        const row = await rows.next(INLINE_BYTES);
-        if (typeof row !== "string") break;
-        JSON.parse(row);
-      }
-      const said = record(await rows.rest());
-      if (said.statement_id !== this.#id) throw mismatched();
-      return readState(said);
-    } finally {
-      rows.destroy();
-    }
   }
 
   #named(): string {

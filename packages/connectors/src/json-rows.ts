@@ -32,6 +32,7 @@ const CLOSE_ARRAY = 0x5d;
 const OPEN_OBJECT = 0x7b;
 const CLOSE_OBJECT = 0x7d;
 const SMALL_N = 0x6e;
+const SMALL_U = 0x75;
 
 const isSpace = (byte: number): boolean =>
   byte === 0x20 || byte === 0x0a || byte === 0x0d || byte === 0x09;
@@ -43,9 +44,38 @@ const isSpace = (byte: number): boolean =>
  */
 const DEEPEST = 100;
 
+/**
+ * The most values within values that one read past may hold. Nothing parses
+ * it, so its depth costs a flag each; a query's plan nests two for a stage.
+ */
+const DEEPEST_SKIPPED = 10_000;
+
+/** A JSON value that is no string, object, or array. */
+const SCALAR = /^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)$/;
+/** The most characters of one: no service writes a number near as long. */
+const SCALAR_CHARACTERS = 1000;
+
+const isScalar = (byte: number): boolean =>
+  (byte >= 0x30 && byte <= 0x39) || // 0 to 9
+  (byte >= 0x61 && byte <= 0x7a) || // a to z
+  byte === 0x2d || // -
+  byte === 0x2b || // +
+  byte === 0x2e || // .
+  byte === 0x45; // E
+
+const isHex = (byte: number): boolean =>
+  (byte >= 0x30 && byte <= 0x39) ||
+  (byte >= 0x41 && byte <= 0x46) ||
+  (byte >= 0x61 && byte <= 0x66);
+
+/** What may follow a backslash in a text, but for the `u` of four hexadecimal digits. */
+const ESCAPES: ReadonlySet<number> = new Set(Buffer.from('"\\/bfnrt'));
+
 /** An object or array the document is inside of. */
 interface Frame {
   array: boolean;
+  /** An object's keys so far: one named again would hide what it said first. */
+  keys: Set<string>;
   /** An object's key whose value is being read. */
   key: string;
   /** Whether an object's next string is a key. */
@@ -55,6 +85,105 @@ interface Frame {
 const pathOf = (keys: readonly string[]): string => JSON.stringify(keys);
 
 const tooDeep = () => new UnreadableAnswer("An answer holds values nested deeper than Novi reads.");
+
+const notJson = () => new UnreadableAnswer("An answer is not JSON.");
+
+/**
+ * Reads past exactly one JSON value, however its pieces fall, and keeps
+ * nothing of it. It is held to JSON's grammar, the separators within it
+ * included: a value whose end is only guessed at takes what follows it along
+ * unseen, be it the error of the statement that was asked about.
+ */
+class ReadPast {
+  /** The containers open around the next byte: true for an array. */
+  readonly #open: boolean[] = [];
+  /** What may come next: a value, one or an array's end, a key, one or an object's end, a colon, or a comma or an end. */
+  #due: "value" | "first" | "key" | "keys" | "colon" | "comma" = "value";
+  #inText = false;
+  /** What an escape in a text still wants: its letter (5), or so many hexadecimal digits. */
+  #escape = 0;
+  /** The number or word being read. */
+  #scalar = "";
+
+  /** Reads `piece` from `at` on, and gives where the value ended in it; null where it goes on after it. */
+  read(piece: Buffer, from: number): number | null {
+    for (let at = from; at < piece.length; at++) {
+      const byte = piece[at] as number;
+      if (this.#inText) {
+        if (!this.#textEnds(byte)) continue;
+        if (this.#due === "key" || this.#due === "keys") this.#due = "colon";
+        else if (this.#valueEnds()) return at + 1;
+        continue;
+      }
+      if (this.#scalar !== "") {
+        if (isScalar(byte) && this.#scalar.length < SCALAR_CHARACTERS) {
+          this.#scalar += String.fromCharCode(byte);
+          continue;
+        }
+        if (!SCALAR.test(this.#scalar)) throw notJson();
+        this.#scalar = "";
+        // The byte after it is no part of it.
+        if (this.#valueEnds()) return at;
+      }
+      if (!isSpace(byte) && this.#take(byte)) return at + 1;
+    }
+    return null;
+  }
+
+  /** Takes a byte between texts and scalars; whether it ends the value. */
+  #take(byte: number): boolean {
+    const due = this.#due;
+    const array = this.#open.at(-1);
+    if (due === "comma") {
+      if (byte === COMMA) this.#due = array ? "value" : "key";
+      else return this.#closes(byte);
+    } else if (due === "colon") {
+      if (byte !== COLON) throw notJson();
+      this.#due = "value";
+    } else if (due === "key" || due === "keys") {
+      if (byte === QUOTE) this.#inText = true;
+      else if (due === "keys") return this.#closes(byte);
+      else throw notJson();
+    } else if (byte === QUOTE) this.#inText = true;
+    else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
+      if (this.#open.length >= DEEPEST_SKIPPED) throw tooDeep();
+      this.#open.push(byte === OPEN_ARRAY);
+      this.#due = byte === OPEN_ARRAY ? "first" : "keys";
+    } else if (due === "first" && byte === CLOSE_ARRAY) return this.#closes(byte);
+    else if (isScalar(byte)) this.#scalar = String.fromCharCode(byte);
+    else throw notJson();
+    return false;
+  }
+
+  /** Closes the innermost container, which `byte` has to be the end of; whether that ends the value. */
+  #closes(byte: number): boolean {
+    const array = this.#open.pop();
+    if (byte !== (array ? CLOSE_ARRAY : CLOSE_OBJECT)) throw notJson();
+    return this.#valueEnds();
+  }
+
+  /** Takes a byte of a text; whether it ends it. */
+  #textEnds(byte: number): boolean {
+    if (this.#escape === 5) {
+      if (byte !== SMALL_U && !ESCAPES.has(byte)) throw notJson();
+      this.#escape = byte === SMALL_U ? 4 : 0;
+    } else if (this.#escape > 0) {
+      if (!isHex(byte)) throw notJson();
+      this.#escape -= 1;
+    } else if (byte === BACKSLASH) this.#escape = 5;
+    else if (byte === QUOTE) {
+      this.#inText = false;
+      return true;
+    } else if (byte < 0x20) throw notJson();
+    return false;
+  }
+
+  /** Goes on after a value that ended; whether it was the whole of it. */
+  #valueEnds(): boolean {
+    this.#due = "comma";
+    return this.#open.length === 0;
+  }
+}
 
 /**
  * The rows of one JSON document whose rows are an array somewhere inside
@@ -71,10 +200,12 @@ const tooDeep = () => new UnreadableAnswer("An answer holds values nested deeper
  * bounded by `documentBytes`.
  *
  * An answer that is not such a document is refused (`UnreadableAnswer`), and
- * never read as one with fewer rows: rows that are no list or `null`, a
- * second list of them, two rows without a comma between them or a comma with
- * no row beside it, values nested past `DEEPEST`. A row's own text is only
- * told apart from the next; whoever parses it refuses what is no JSON.
+ * never read as one with fewer rows or without its error: rows that are no
+ * list or `null`, a second list of them, two rows without a comma between
+ * them or a comma with no row beside it, an object that names a key twice,
+ * values nested past `DEEPEST`, and what is skipped where it is not exactly
+ * one JSON value. A row's own text is only told apart from the next; whoever
+ * parses it refuses what is no JSON.
  */
 export class JsonRows {
   readonly #stream: Readable;
@@ -236,8 +367,8 @@ export class JsonRows {
     let escaped = false;
     /** The bytes of a key being read. */
     let key: number[] | null = null;
-    /** The containers open inside a value being skipped; null while none is. */
-    let skipped: number | null = null;
+    /** The value being skipped; null while none is. */
+    let skipped: ReadPast | null = null;
     /**
      * Whether a value of an object, or the document's own, starts at the
      * next byte that is no space.
@@ -257,6 +388,15 @@ export class JsonRows {
       /** Where what is kept of this piece starts; null while nothing is kept. */
       let from = skipped === null ? at : null;
       while (at < piece.length) {
+        if (skipped !== null) {
+          const end = skipped.read(piece, at);
+          if (end === null) break;
+          // What follows the value is the document's again.
+          skipped = null;
+          at = end;
+          from = end;
+          continue;
+        }
         const byte = piece[at] as number;
         const frame = frames[frames.length - 1];
         if (inText) {
@@ -264,26 +404,16 @@ export class JsonRows {
             inText = false;
             if (key !== null && frame !== undefined) {
               frame.key = String(parsed(`"${Buffer.from(key).toString("utf8")}"`));
+              if (frame.keys.has(frame.key)) {
+                throw new UnreadableAnswer("An answer names something twice.");
+              }
+              frame.keys.add(frame.key);
               key = null;
             }
           } else key?.push(byte);
           escaped = !escaped && byte === BACKSLASH;
           at += 1;
           continue;
-        }
-        if (skipped !== null) {
-          const opens = byte === OPEN_ARRAY || byte === OPEN_OBJECT;
-          const closes = byte === CLOSE_ARRAY || byte === CLOSE_OBJECT;
-          if (skipped > 0 || !(closes || byte === COMMA)) {
-            if (opens) skipped += 1;
-            else if (closes) skipped -= 1;
-            else if (byte === QUOTE) inText = true;
-            at += 1;
-            continue;
-          }
-          // What follows the value is the document's again.
-          skipped = null;
-          from = at;
         }
         if (isSpace(byte)) {
           at += 1;
@@ -293,13 +423,10 @@ export class JsonRows {
           valued = false;
           const path = pathOf(frames.filter((each) => !each.array).map((each) => each.key));
           if (this.#skip.has(path)) {
-            if (byte === COMMA || byte === CLOSE_OBJECT) {
-              throw new UnreadableAnswer("An answer names something and gives it no value.");
-            }
             this.#keep(piece.subarray(from ?? at, at));
             this.#keep(Buffer.from("null"));
             from = null;
-            skipped = 0;
+            skipped = new ReadPast();
             continue;
           }
           if (path === this.#rows) {
@@ -311,7 +438,7 @@ export class JsonRows {
             }
             if (byte === OPEN_ARRAY) {
               this.#keep(piece.subarray(from ?? at, at + 1));
-              frames.push({ array: true, key: "", naming: false });
+              frames.push({ array: true, keys: new Set(), key: "", naming: false });
               this.#offset = at + 1;
               this.#at = "rows";
               this.#found = true;
@@ -325,7 +452,7 @@ export class JsonRows {
         } else if (byte === OPEN_ARRAY || byte === OPEN_OBJECT) {
           const array = byte === OPEN_ARRAY;
           if (frames.length >= DEEPEST) throw tooDeep();
-          frames.push({ array, key: "", naming: !array });
+          frames.push({ array, keys: new Set(), key: "", naming: !array });
         } else if (byte === CLOSE_ARRAY || byte === CLOSE_OBJECT) frames.pop();
         else if (byte === COLON && frame !== undefined) {
           frame.naming = false;
@@ -395,6 +522,6 @@ function parsed(text: string): unknown {
   try {
     return JSON.parse(text);
   } catch {
-    throw new UnreadableAnswer("An answer is not JSON.");
+    throw notJson();
   }
 }

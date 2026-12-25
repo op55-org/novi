@@ -63,6 +63,8 @@ export interface Seen {
 export interface Interference {
   /** Answers this without doing anything, with `headers` and `body`; a string body is sent as it is. */
   status?: number;
+  /** Does what was asked all the same, as where a server in between answers for the service. */
+  done?: boolean;
   headers?: Record<string, string>;
   body?: string | object;
   /** Closes the connection without an answer; `after` the statement was taken in. */
@@ -306,11 +308,15 @@ export class DatabricksStandin {
       request.socket.destroy();
       return;
     }
-    const reply =
-      found.status === undefined
+    const own =
+      found.status === undefined || found.done === true
         ? handle(request, Buffer.concat(pieces).toString("utf8"))
+        : undefined;
+    const reply =
+      found.status === undefined && own !== undefined
+        ? own
         : {
-            status: found.status,
+            status: found.status ?? 200,
             body: typeof found.body === "object" ? JSON.stringify(found.body) : (found.body ?? ""),
           };
     if (found.hangUp === "after") {
