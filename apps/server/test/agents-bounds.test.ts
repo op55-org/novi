@@ -287,6 +287,7 @@ describe("an answer larger than one call may hold", () => {
     expect(small).not.toHaveProperty("part");
     expect(small.note).toBe("");
 
+    const now = new Date();
     const wide = Array.from({ length: 600 }, (_, index) => ({
       id: newId(),
       tableId: orders.id,
@@ -299,6 +300,8 @@ describe("an answer larger than one call may hold", () => {
       nullable: true,
       primaryKey: false,
       edited: [],
+      createdAt: now,
+      updatedAt: now,
     }));
     const fieldCount = small.data.table.fields.length + wide.length;
     await services.db.insert(fields).values(wide);

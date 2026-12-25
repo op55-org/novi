@@ -344,7 +344,7 @@ describe("a driver that throws what it was given", () => {
     admin = await server.setupAdmin();
     ids = [];
     for (const name of ["One", "Two", "Three", "Four"]) {
-      const body = { name, engine: "vault", settings };
+      const body = { name, engine: "vault", settings, access: "query" as const };
       ids.push((await admin.ok(datasourceRoutes.create, { body })).id);
     }
   }, 60_000);
