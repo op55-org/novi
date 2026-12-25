@@ -222,6 +222,36 @@ describe("a request the proxy passes on", () => {
     expect((await second.ok(meRoutes.get, {})).user.id).toBe(me.user.id);
   });
 
+  it("reads each value exactly, but for the spaces and tabs HTTP allows around it", async () => {
+    const sent = (text: string) => Buffer.from(text, "utf8").toString("latin1");
+    // The last byte of "à" is one that reads as a blank by itself.
+    const browser = world.behind(null, {
+      "x-acme-user": ` \t${sent("Adrià")}\t `,
+      "x-acme-email": "adria@example.com",
+      "x-acme-name": sent("Adrià Voltà"),
+      "x-acme-groups": sent("équipe à, \u00a0kept blank\u00a0 ,\tVoltà"),
+    });
+    const { revision } = await world.admin.ok(signInProviderRoutes.get, {
+      params: { id: world.provider.id },
+    });
+    const [name, value] = (world.admin.cookie ?? "").split("=");
+    browser.jar.set(name ?? "", { value: value ?? "", path: "/" });
+    const tried = await browser.ok(signInProviderRoutes.tryHere, {
+      params: { id: world.provider.id },
+      body: { revision },
+    });
+    expect(tried).toMatchObject({
+      status: "signed-in",
+      identity: { subject: "Adrià", name: "Adrià Voltà" },
+      claims: [
+        { name: "email", value: "adria@example.com" },
+        { name: "groups", value: ["équipe à", "\u00a0kept blank\u00a0", "Voltà"] },
+        { name: "name", value: "Adrià Voltà" },
+        { name: "user", value: "Adrià" },
+      ],
+    });
+  });
+
   it("gives the groups its header lists, by the mappings every provider has", async () => {
     const groupId = await makeGroup(world.admin, "Sales");
     const current = await world.admin.ok(signInProviderRoutes.get, {

@@ -198,6 +198,19 @@ describe("signing in", () => {
     });
   });
 
+  it("keeps a distinguished name as it was entered, a space at its end that belongs to it included", async () => {
+    // Escaped, as RFC 4514 has it: without the space this is another name, and no whole one.
+    const place = "o=Example\\ ";
+    const eve = { ...entryOf("eve", "eve's password"), dn: `uid=eve,${place}` };
+    const entries = [{ dn: place, attributes: {} }, eve];
+    await withWorld(entries, { base: place }, async (other) => {
+      expect(other.provider.settings.base).toBe(place);
+      expect((await other.signIn("eve", "eve's password")).status).toBe(200);
+      expect(other.directory.searches[0]?.base).toBe(place);
+      expect(other.directory.binds.at(-1)?.dn).toBe(eve.dn);
+    });
+  });
+
   it("finds people without an account where the directory lets anyone search and the administrator says so", async () => {
     const other = await ldapWorld({
       entries: [ada],
@@ -369,6 +382,9 @@ describe("Check", () => {
     ["an account that is no name", { bindDn: "novi" }, /distinguished name/],
     // Names the client library would take for ways to bind other than with a password.
     ["an account that is a mechanism", { bindDn: "EXTERNAL" }, /distinguished name/],
+    ["a name with a space after it", { base: `${PEOPLE} ` }, /begins or ends with a space/],
+    ["one whose backslash is itself escaped", { base: `${PEOPLE}\\\\ ` }, /begins or ends with/],
+    ["one with a space before it", { bindDn: ` ${SERVICE.dn}` }, /begins or ends with a space/],
     ["a directory that wants an account", { bindAs: "anonymous" }, /does not let Novi search/],
     ["a search base that is not there", { base: `ou=nowhere,${BASE}` }, /found nothing at/],
     ["a search base with no one", { base: GROUPS }, /found no one under .* with uid/],

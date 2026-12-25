@@ -136,6 +136,20 @@ function readSettings(value: FormValue): ProxySettings {
 const unbelievable = (said: string) => new SignInError("invalid-response", null, said);
 
 /**
+ * `value` without the spaces and tabs at its ends, which are HTTP's to add
+ * (RFC 9110, 5.5) and no part of it. Nothing else is taken off: before it
+ * is decoded, the second byte of a letter such as `à` reads as a blank.
+ */
+function unpadded(value: string): string {
+  const pads = (index: number) => value[index] === " " || value[index] === "\t";
+  let start = 0;
+  let end = value.length;
+  while (start < end && pads(start)) start++;
+  while (end > start && pads(end - 1)) end--;
+  return value.slice(start, end);
+}
+
+/**
  * A header's one value as text, null when it was not sent or is empty.
  * Node reads a header's bytes one character each; a name outside ASCII is
  * UTF-8, and bytes that are not are no name.
@@ -148,7 +162,7 @@ function textOf(arrival: Arrival, header: string | null): string | null {
       `The request carries ${header} ${values.length} times. The proxy must remove the header from what it receives and set it once.`,
     );
   }
-  const raw = (values[0] ?? "").trim();
+  const raw = unpadded(values[0] ?? "");
   if (raw === "") return null;
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(
@@ -171,7 +185,7 @@ function groupsIn(arrival: Arrival, settings: ProxySettings): string[] {
   if (value === null) return [];
   const groups = value
     .split(SEPARATORS[settings.groupsSeparator])
-    .map((group) => group.trim())
+    .map(unpadded)
     .filter((group) => group !== "");
   if (groups.length > MAX_GROUPS || groups.some(hasControlCharacters)) {
     throw unbelievable(`What ${groupsHeader} holds is not a list of up to ${MAX_GROUPS} groups.`);

@@ -274,10 +274,24 @@ export function isUsableDn(dn: unknown): dn is string {
   );
 }
 
+/** A blank at either end that belongs to no value: at the end, one that belongs is escaped (RFC 4514, 2.4). */
+const strayBlank = (name: string): boolean =>
+  name.startsWith(" ") || (name.endsWith(" ") && !/(?:^|[^\\])(?:\\\\)*\\ $/.test(name));
+
+/**
+ * A distinguished name exactly as entered: every character of it may be
+ * part of the name, so it is checked and never tidied.
+ */
 function dn(value: FormValue, field: string, what: string): string {
-  const name = text(value[field]);
-  if (name.length > MAX_TEXT || !isUsableDn(name)) {
+  const name = value[field];
+  if (!isUsableDn(name) || name.length > MAX_TEXT) {
     throw invalid(field, `Enter ${what} as a distinguished name, such as dc=example,dc=com.`);
+  }
+  if (strayBlank(name)) {
+    throw invalid(
+      field,
+      "This distinguished name begins or ends with a space. Take it out, or, where it is part of the name, write a backslash before it.",
+    );
   }
   return name;
 }
