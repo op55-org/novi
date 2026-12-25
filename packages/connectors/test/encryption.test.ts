@@ -1,42 +1,33 @@
 import type { FormControl } from "@novi/core";
 import { describe, expect, it } from "vitest";
 import { tlsMessage } from "../src/errors.ts";
-import {
-  clickhouseDriver,
-  duckdbDriver,
-  mysqlDriver,
-  postgresDriver,
-  redshiftDriver,
-  sqliteDriver,
-  sqlserverDriver,
-} from "../src/index.ts";
+import * as connectors from "../src/index.ts";
+import type { Driver } from "../src/types.ts";
+import { REGISTERED } from "./engines/index.ts";
 
 /** Every engine that connects over a network starts encrypted and verified. */
 
-const drivers = [
-  clickhouseDriver(),
-  duckdbDriver(),
-  mysqlDriver(),
-  postgresDriver(),
-  redshiftDriver(),
-  sqliteDriver(),
-  sqlserverDriver(),
-];
+/** The drivers of the engines the server registers: the package exports each as its id and `Driver`. */
+const drivers = REGISTERED.map(({ id }): Driver => {
+  const make = (connectors as Record<string, unknown>)[`${id}Driver`];
+  if (typeof make !== "function") throw new Error(`The package exports no ${id}Driver.`);
+  return make();
+});
 
-const control = (driver: (typeof drivers)[number], key: string): FormControl | undefined =>
+const control = (driver: Driver, key: string): FormControl | undefined =>
   driver.form.sections.flatMap((section) => section.controls).find((each) => each.key === key);
 
 describe("a new data source's encryption", () => {
-  const networked = drivers.filter((driver) => control(driver, "tls") !== undefined);
+  const networked = drivers.filter((driver) => control(driver, "host") !== undefined);
 
   it("is offered by every engine reached over a network", () => {
-    expect(networked.map((driver) => driver.id).sort()).toEqual([
-      "clickhouse",
-      "mysql",
-      "postgres",
-      "redshift",
-      "sqlserver",
-    ]);
+    expect(networked.length).toBeGreaterThan(0);
+    for (const driver of networked) {
+      expect({ id: driver.id, offered: control(driver, "tls") !== undefined }).toEqual({
+        id: driver.id,
+        offered: true,
+      });
+    }
   });
 
   it.each(networked.map((driver) => [driver.id, driver] as const))(
