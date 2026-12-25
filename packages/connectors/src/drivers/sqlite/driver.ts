@@ -25,7 +25,7 @@ const form: FormSpec = {
         {
           key: "maxConnections",
           kind: "number",
-          label: "Queries at once",
+          label: "Connections at most",
           min: 1,
           max: 16,
           integer: true,
@@ -75,7 +75,7 @@ export function readSettings(config: FormValue, context: ConnectContext) {
   const size = integerSetting(config, "maxConnections", 2, {
     min: 1,
     max: 16,
-    label: "Queries at once",
+    label: "Connections at most",
   });
   const missing = (context.session.functions ?? []).filter(
     (name) =>

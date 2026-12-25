@@ -151,7 +151,8 @@ function numberOf(
   const { range, problem } = NUMBERS[key];
   const value = /^\d{1,6}$/.test(text) ? Number(text) : Number.NaN;
   if (value >= range.min && value <= range.max) return value;
-  return { problem: problem(range.min.toLocaleString(), range.max.toLocaleString()) };
+  // In digits, as the field takes them: "1,000" is refused.
+  return { problem: problem(String(range.min), String(range.max)) };
 }
 
 /** What is wrong with the numbers a draft holds as typed, by property. */

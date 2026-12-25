@@ -27,7 +27,7 @@ const form: FormSpec = {
         {
           key: "maxConnections",
           kind: "number",
-          label: "Queries at once",
+          label: "Connections at most",
           min: 1,
           max: 16,
           integer: true,
@@ -157,7 +157,7 @@ export function readSettings(config: FormValue): Settings {
     size: integerSetting(config, "maxConnections", 2, {
       min: 1,
       max: 16,
-      label: "Queries at once",
+      label: "Connections at most",
     }),
     memoryLimitMb: integerSetting(config, "memoryLimitMb", 2048, {
       min: 64,
