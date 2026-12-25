@@ -1100,7 +1100,9 @@ Snowflake shows no more and does not say which it left out.
 
 **A sync takes the whole list of tables or none of it.** An answer that
 holds only part of the catalog, or whose pages do not follow one another,
-fails the sync, and the tables Novi knew stay as they were.
+fails the sync, and the tables Novi knew stay as they were. A single table
+whose columns Snowflake gives without a name or a type, twice, or not at
+all is listed as not read: what Novi knew of it stays, and the sync goes on.
 
 **Finding Novi's statements.** Each runs with its query tag set to
 `novi-run-<run id>`: `QUERY_TAG` in the query history. Novi's own

@@ -1,5 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { createPublicKey, generateKeyPairSync, type KeyObject } from "node:crypto";
+import {
+  createPrivateKey,
+  createPublicKey,
+  generateKeyPairSync,
+  type KeyObject,
+} from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -2194,6 +2199,129 @@ describe("listing Snowflake's tables", () => {
       message: expect.stringMatching(/more in one answer than Novi reads/),
     });
   }, 30_000);
+
+  /** `SALES` with the rows that hold columns changed, and the statements that asked for them. */
+  const columnsGiven = async (change: (row: Cell[]) => unknown[][]) => {
+    const asked: string[] = [];
+    const started = await service({
+      script: (submitted) => {
+        const answer = catalogAnswer(SALES, submitted);
+        if (!submitted.statement.includes(READS.columns) || !answer || "refusal" in answer) {
+          return answer;
+        }
+        asked.push(submitted.bindings.map((each) => each.value).join(" "));
+        return { ...answer, rows: (answer.rows as Cell[][]).flatMap(change) as Cell[][] };
+      },
+    });
+    return { connection: await connect(started), asked };
+  };
+
+  it("lists a table whose columns it cannot read as not read, and goes on", async () => {
+    // A row holds the table, the column, its type, and what else is known of it.
+    const live = (then: (row: Cell[]) => unknown[][]) => (row: Cell[]) =>
+      row[0] === "LIVE" ? then(row) : [row];
+    const cases: [string, (row: Cell[]) => unknown[][], RegExp][] = [
+      ["no type", live(([own, name, , ...rest]) => [[own, name, null, ...rest]]), /name or its type/],
+      ["no name", live(([own, , ...rest]) => [[own, null, ...rest]]), /name or its type/],
+      ["a short row", live((row) => [row, row.slice(0, 2)]), /in a form Novi cannot read/],
+      ["a long row", live((row) => [[...row, "more"]]), /in a form Novi cannot read/],
+      ["a cell of nothing", live(([own, name, ...rest]) => [[own, name, {}, ...rest.slice(1)]]), /in a form/],
+      ["a row of no table", live((row) => [row, [null, ...row.slice(1)]]), /in a form/],
+      ["one name twice", live((row) => [row, row]), /the same name/],
+      ["no columns", live(() => []), /gave no columns/],
+    ];
+    for (const [what, change, why] of cases) {
+      const { connection } = await columnsGiven(change);
+      const tables = (await listed(connection)).flat();
+      expect(tables.map(({ name }) => name), what).toEqual([
+        "KEPT",
+        "LIVE",
+        "ORDERS",
+        "OUTSIDE",
+        "SEEN",
+      ]);
+      for (const table of tables) {
+        // None of its fields, keys, or order: the rest of the table is what a sync has of it.
+        const unread = table.name === "LIVE";
+        expect(table.unread !== undefined, `${what}: ${table.name}`).toBe(unread);
+        expect(table.columns.length > 0, `${what}: ${table.name}`).toBe(!unread);
+        if (unread) expect(table.unread, what).toMatch(why);
+      }
+    }
+  });
+
+  it("tells a table's fault from the service's before it says that a table cannot be read", async () => {
+    // One table's row alone is short: the rest is found by halves, after a look at what no table has a part in.
+    const one = await columnsGiven((row) => (row[0] === "LIVE" ? [row.slice(0, 2)] : [row]));
+    await listed(one.connection);
+    expect(one.asked).toEqual([
+      "SALES KEPT SEEN",
+      "INFORMATION_SCHEMA COLUMNS COLUMNS",
+      "SALES KEPT LIVE",
+      "SALES KEPT KEPT",
+      "SALES LIVE LIVE",
+      "SALES ORDERS SEEN",
+    ]);
+    // Rows that no table's name explains end the listing, and nothing of it is given.
+    const started = await service({
+      script: (submitted) => {
+        if (!submitted.statement.includes(READS.columns)) return catalogAnswer(SALES, submitted);
+        const answer = catalogAnswer(SALES, { ...submitted, bindings: [
+          { type: "TEXT", value: "SALES" },
+          { type: "TEXT", value: "LIVE" },
+          { type: "TEXT", value: "LIVE" },
+        ] });
+        if (!answer || "refusal" in answer) return answer;
+        return { ...answer, rows: (answer.rows as Cell[][]).map((row) => row.slice(0, 2)) };
+      },
+    });
+    expect(await outcomeOf(await connect(started))).toEqual({ given: [], code: "query-failed" });
+  });
+
+  it("repeats no secret of the form, whichever name, message, or code holds one", async () => {
+    const passphrase = "open sesame, and quickly";
+    const locked = createPrivateKey(KEYS.privateKey).export({
+      type: "pkcs8",
+      format: "pem",
+      cipher: "aes-256-cbc",
+      passphrase,
+    }) as string;
+    const settings = { privateKey: locked, passphrase };
+    const secrets = [passphrase, locked, locked.split("\n")[1] ?? locked];
+    const holding = (value: unknown) => {
+      const text = JSON.stringify(value);
+      return secrets.filter((secret) => text.includes(JSON.stringify(secret).slice(1, -1)));
+    };
+    // A table named so, whose columns are not given: its name is its name, and nothing else repeats it.
+    const echoed: FixtureCatalog = {
+      ...SALES,
+      tables: [table("SALES", passphrase, { columns: [] }), table("SALES", "ORDERS")],
+    };
+    const [page] = await listed(
+      await connect(await service({ script: (submitted) => catalogAnswer(echoed, submitted) }), settings),
+    );
+    const named = page?.find(({ name }) => name === passphrase);
+    expect(named?.unread).toMatch(/gave no columns/);
+    expect(holding(page?.map((each) => ({ ...each, name: "" })))).toEqual([]);
+    // Said in what fails: a message, the head of a long one, a code, a state.
+    for (const secret of [passphrase, locked]) {
+      for (const refusal of [
+        { code: "000904", sqlState: "42000", message: `invalid identifier '${secret}'` },
+        { code: "000904", sqlState: "42000", message: `${secret} `.repeat(400) },
+        { code: secret, sqlState: secret, message: "It failed." },
+      ]) {
+        const started = await standIn({ script: () => ({ refusal }) });
+        const connection = await connect(started, settings);
+        for (const error of [
+          await runFailure(connection),
+          await failure(firstPage(connection)),
+        ]) {
+          expect(holding([error.toBody(), error.message, error.stack])).toEqual([]);
+          expect(JSON.stringify(error.toBody()).length).toBeLessThan(20_000);
+        }
+      }
+    }
+  });
 
   it("offers a key of one column as a link, and none of a key of several", async () => {
     const column = (name: string) => ({ name, type: "NUMBER", precision: 38, scale: 0 });

@@ -1645,7 +1645,7 @@ answers:
 | Does a collation change answers? | A column may have one that sets aside case, accents, or blanks; many text functions then refuse it; and the catalog does not say which have one (`COLLATION_NAME` is "not applicable") | Every text column is read through `COLLATE(column, '')` (`storedRead`), so no row policy lets through a value it does not name |
 | Are keys enforced? | In hybrid tables only | `primaryKey` there, `declaredPrimaryKey` elsewhere |
 | Does listing tables cost anything? | `INFORMATION_SCHEMA` needs a running warehouse and refuses unselective queries; `SHOW` needs none, and stops at 10,000 rows without a word | Views by schema and page; `SHOW` for keys, left out where it may have stopped; the cost documented |
-| How is a listing known to be whole? | An answer may say it holds only part (`391908`) | Refused, as is a page that does not follow the last: what a sync does not see it takes to be gone. |
+| How is a listing known to be whole? | An answer may say it holds only part (`391908`) | Refused, as is a page that does not follow the last: what a sync does not see it takes to be gone. One table whose columns cannot be read is found by halves and listed as `unread` |
 | What is a foreign key of several columns? | A row for each column, numbered within the key | No link: one of its columns alone joins rows the key keeps apart |
 | What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |
 

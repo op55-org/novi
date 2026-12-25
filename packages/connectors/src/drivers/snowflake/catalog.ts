@@ -5,6 +5,7 @@ import type {
   IntrospectOptions,
   SqlParam,
 } from "../../types.ts";
+import { UnreadableRow } from "./answer.ts";
 import { notPermitted } from "./failures.ts";
 import { catalogTypeName, snowflakeBaseType, snowflakeTemporalStorage } from "./types.ts";
 
@@ -20,6 +21,8 @@ import { catalogTypeName, snowflakeBaseType, snowflakeTemporalStorage } from "./
  * What is listed replaces what Novi knew, and what is not listed is taken to
  * be gone. So a listing is whole or it fails: `Ask` gives every row or
  * rejects, and a page that does not go on from the one before is refused.
+ * Only a table whose own columns cannot be read is listed as not read
+ * (`IntrospectedTable.unread`), and the listing goes on.
  */
 
 /** A row of Novi's own statements: values by column name, as the API writes them. */
@@ -92,6 +95,80 @@ interface Keys {
   foreign: Map<string, { column: string; schema: string; table: string; references: string }[]>;
 }
 
+/** The columns of tables by name; null for a table whose rows cannot be read. */
+type Columns = Map<string, CatalogRow[] | null>;
+
+/** A view of Novi's own asking, whose columns no table of the source has a part in. */
+const NO_TABLE = { schema: INFORMATION_SCHEMA, name: "COLUMNS" };
+
+/**
+ * The columns of the tables `names` of `schema`, which follow one another.
+ * Where a row of theirs cannot be read, the columns of `readable`, a table
+ * that was read before, are asked for again: if they cannot be read either
+ * it is no table's fault, and the listing ends with it. Else the tables are
+ * asked for by halves, until those with such a row are told from the others.
+ */
+async function columnsOf(
+  ask: Ask,
+  schema: string,
+  names: readonly string[],
+  readable: { schema: string; name: string },
+): Promise<Columns> {
+  const found: Columns = new Map();
+  /** Reads the columns of `some` in one statement; false where a row of them cannot be read. */
+  const read = async (some: readonly string[]): Promise<boolean> => {
+    try {
+      const rows = await ask(COLUMNS, [schema, some[0] ?? "", some.at(-1) ?? ""], COLUMN_NAMES);
+      const own = new Map<string, CatalogRow[]>();
+      for (const row of rows) {
+        // Which table it is of is not said, so none of these can be taken as whole.
+        if (!row.table) return false;
+        const columns = own.get(row.table);
+        if (columns === undefined) own.set(row.table, [row]);
+        else columns.push(row);
+      }
+      for (const [table, columns] of own) found.set(table, columns);
+      return true;
+    } catch (error) {
+      if (error instanceof UnreadableRow) return false;
+      throw error;
+    }
+  };
+  const apart = async (some: readonly string[]): Promise<void> => {
+    const [first] = some;
+    if (first !== undefined && some.length === 1) {
+      found.set(first, null);
+      return;
+    }
+    const half = some.length >> 1;
+    for (const part of [some.slice(0, half), some.slice(half)]) {
+      if (!(await read(part))) await apart(part);
+    }
+  };
+  if (!(await read(names))) {
+    await ask(COLUMNS, [readable.schema, readable.name, readable.name], COLUMN_NAMES);
+    await apart(names);
+  }
+  return found;
+}
+
+/**
+ * Why a table's fields cannot be told from what was given of its columns;
+ * undefined where they can. In words of Novi's own: what Snowflake gave may
+ * be anything.
+ */
+function faultOf(columns: readonly CatalogRow[] | null | undefined): string | undefined {
+  if (columns === null) return "Snowflake gave the columns of this table in a form Novi cannot read.";
+  if (columns === undefined || columns.length === 0) return "Snowflake gave no columns of this table.";
+  if (columns.some((column) => !column.name || !column.type)) {
+    return "Snowflake gave a column of this table without its name or its type.";
+  }
+  if (new Set(columns.map((column) => column.name)).size < columns.length) {
+    return "Snowflake gave two columns of this table the same name.";
+  }
+  return undefined;
+}
+
 /** The tables of `database`, a page of a schema at a time, in order of schema and then name. */
 export async function* listTables(
   ask: Ask,
@@ -107,24 +184,29 @@ export async function* listTables(
     const before = schemas[index - 1];
     if (before !== undefined && !comesAfter(name, before)) throw notWhole();
   });
+  /** The last table whose columns were read. */
+  let readable = NO_TABLE;
   for (const schema of schemas) {
     if (wanted !== null && !wanted.has(schema)) continue;
     let last = schema === after?.schema ? after.name : "";
     let keys: Keys | null = null;
     for (;;) {
       const listed = await ask(TABLES, [schema, last], TABLE_NAMES);
-      const [first] = listed;
-      if (first === undefined) break;
+      if (listed.length === 0) break;
       // Each comes after the one before, those of the last page included: the columns of a page
       // are asked for by its first and last names, and the next page by the last.
-      for (const row of listed) {
+      const names = listed.map((row) => {
         const name = given(row, "name");
         if (!comesAfter(name, last)) throw notWhole();
         last = name;
-      }
-      const columns = await ask(COLUMNS, [schema, given(first, "name"), last], COLUMN_NAMES);
+        return name;
+      });
+      const columns = await columnsOf(ask, schema, names, readable);
       keys ??= await declaredKeys(ask, database, schema);
-      yield pageOf(schema, listed, columns, keys);
+      const page = pageOf(schema, listed, columns, keys);
+      const read = page.findLast((table) => table.unread === undefined);
+      if (read !== undefined) readable = { schema, name: read.name };
+      yield page;
       if (listed.length < PAGE_SIZE) break;
     }
   }
@@ -133,22 +215,30 @@ export async function* listTables(
 function pageOf(
   schema: string,
   listed: readonly CatalogRow[],
-  columns: readonly CatalogRow[],
+  columns: Columns,
   keys: Keys,
 ): IntrospectedTable[] {
-  const byTable = new Map<string, CatalogRow[]>();
-  for (const column of columns) {
-    const table = given(column, "table");
-    const own = byTable.get(table);
-    if (own === undefined) byTable.set(table, [column]);
-    else own.push(column);
-  }
   return listed.map((row) => {
     const name = given(row, "name");
+    const unread = faultOf(columns.get(name));
+    if (unread !== undefined) {
+      return {
+        schema,
+        name,
+        kind: kindOf(row.type ?? ""),
+        description: null,
+        rowEstimate: null,
+        columns: [],
+        foreignKeys: [],
+        partitionKey: [],
+        sortKey: [],
+        unread,
+      };
+    }
     // Hybrid tables enforce the keys they declare; no other kind does.
     const enforced = row.hybrid === "YES";
     const primary = keys.primary.get(name);
-    const own = (byTable.get(name) ?? []).map((column, position) =>
+    const own = (columns.get(name) ?? []).map((column, position) =>
       columnOf(column, position, primary?.has(column.name ?? "") === true, enforced),
     );
     const count = Number(row.rows);

@@ -352,7 +352,7 @@ class SnowflakeConnection implements Connection {
         size,
         tokens,
         named: { host, where: `${host}:${port}`, user, role, warehouse },
-        secrets: [passphrase],
+        secrets: [settings.privateKey, passphrase],
       },
       context,
     );
