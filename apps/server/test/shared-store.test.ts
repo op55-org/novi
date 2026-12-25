@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { runRoutes } from "@novi/core";
+import { questionRoutes, ROOT_COLLECTION_ID, runRoutes } from "@novi/core";
 import { type Dialect, postgres } from "@novi/sql";
 import { sql } from "drizzle-orm";
 import { afterEach, describe, expect, it } from "vitest";
@@ -10,6 +10,7 @@ import { memoryLogger } from "../src/platform/logger.ts";
 import { createSecretBox } from "../src/platform/secret-box.ts";
 import { type Cluster, startCluster } from "./support/cluster.ts";
 import { opening, run, sleep, waitFor } from "./support/cluster-runs.ts";
+import { deleteForGood, trash } from "./support/deletions.ts";
 import { changeSource, TEST_KEY } from "./support/server.ts";
 
 /**
@@ -296,6 +297,39 @@ describe("the shared result store", () => {
     expect((await run(on, 0, "analyst", query)).result?.fromCache).toBe(false);
     expect((await run(on, 1, "analyst", query)).result?.fromCache).toBe(true);
     expect(on.source.received).toHaveLength(5);
+  });
+
+  it("counts what it would serve of a question deleted for good, which goes with it, and no other's", {
+    timeout: 60_000,
+  }, async () => {
+    cluster = await startCluster({ servers: 2, statementLimit: 5, cacheTtlSeconds: 600 });
+    const on = cluster;
+    const [first] = on.servers;
+    if (!first) throw new Error("The cluster has no server.");
+    const { store } = storeOn(on);
+    const asked = async (name: string) =>
+      (
+        await on.client(0, "admin").ok(questionRoutes.create, {
+          body: { name, collectionId: ROOT_COLLECTION_ID, query: on.byRegion() },
+        })
+      ).id;
+    const keep = async (key: string, questionId: string, kind: EntryMeta["kind"] = "cache") =>
+      store.write(key, resultOf(key), { ...(await metaOf(on, kind)), questionId });
+    const goes = await asked("Goes");
+    const stays = await asked("Stays");
+    await keep("one", goes);
+    await keep("another", goes);
+    await keep("beside", stays);
+    // Neither is served to who opens the question: one was handed to runs that waited, one ran out.
+    await keep("handed", goes, "handover");
+    const late = await keep("late", goes);
+    await on.db.execute(
+      sql`update stored_results set expires_at = now() - interval '1 second' where id = ${late?.id}`,
+    );
+    await trash(first.novi, on.client(0, "admin"), "question", goes);
+    expect((await deleteForGood(on.client(1, "admin"), "question", goes)).results).toBe(2);
+    expect(await count(on, sql`question_id = ${stays}`)).toBe(1);
+    expect(await count(on)).toBe(1);
   });
 
   it("tidies in the background, at most once in its interval, and a failed tidy fails no write", {
