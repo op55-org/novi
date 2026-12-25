@@ -678,19 +678,25 @@ describe("a measure on its own axis", () => {
     },
   );
 
-  it("writes a goal's name alone on a chart with no room for its measure, and says the measure", async () => {
-    const size = { width: 320, height: 200 };
-    const result = sales("names");
-    const stored = { y: ["revenue", "rate"], goal: 0.15, goalFor: "rate", goalLabel: "Target" };
-    const drawing = (await draw("line", result, stored, { ...staticContext(), ...size }))
-      .drawing as ChartDrawing;
-    expect(drawing.lines).toEqual([
-      { id: "goal", label: "Target", words: "Target for Conversion: 15.0%", described: false },
-    ]);
-    const read = readDrawing(chartToSVG(drawing, size));
-    expect(read.texts).toContain("Target");
-    expect(read.description).toContain("Target for Conversion: 15.0%.");
-  });
+  // Too narrow for the words, and wide enough for them but small, where charts write no names.
+  it.each([
+    { width: 320, height: 200 },
+    { width: 640, height: 200 },
+  ])(
+    "writes a goal's name alone on a chart with no room for its measure, and says the measure: $width by $height",
+    async (size) => {
+      const result = sales("names");
+      const stored = { y: ["revenue", "rate"], goal: 0.15, goalFor: "rate", goalLabel: "Target" };
+      const drawing = (await draw("line", result, stored, { ...staticContext(), ...size }))
+        .drawing as ChartDrawing;
+      expect(drawing.lines).toEqual([
+        { id: "goal", label: "Target", words: "Target for Conversion: 15.0%", described: false },
+      ]);
+      const read = readDrawing(chartToSVG(drawing, size));
+      expect(read.texts).toContain("Target");
+      expect(read.description).toContain("Target for Conversion: 15.0%.");
+    },
+  );
 
   it("leaves the name off a goal's own line among values written on the marks, and says it", async () => {
     const result = sales("names");

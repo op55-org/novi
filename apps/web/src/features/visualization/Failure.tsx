@@ -52,7 +52,7 @@ export function Failure({
         title={title}
         description={own ? undefined : advice}
         hideDetails={!signedIn}
-        error={signedIn ? error : undefined}
+        error={error}
         onRetry={onRetry}
       />
     </div>

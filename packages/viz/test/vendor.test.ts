@@ -150,6 +150,17 @@ describe("packing Herceg", { timeout: 60_000 }, () => {
     expect(existsSync(out)).toBe(false);
   });
 
+  it("refuses a compiler that does not say where it took imports from", () => {
+    const tsc = join(checkout, "node_modules/.bin/tsc");
+    rmSync(tsc);
+    const silent = `exec node "${join(TYPESCRIPT, "bin/tsc")}" "$@" > /dev/null`;
+    writeFileSync(tsc, `#!/bin/sh\n${silent}\n`, { mode: 0o755 });
+    const { status, stderr } = pack();
+    expect(status).toBe(1);
+    expect(stderr).toContain("The compiler did not say where imports resolve");
+    expect(existsSync(out)).toBe(false);
+  });
+
   it("says what does not compile, and packs nothing", () => {
     write("packages/react/src/index.ts", "export const height: string = 3;\n");
     const { status, stderr } = pack();

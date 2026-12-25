@@ -138,12 +138,21 @@ function Unsaid({ visualizations = builtin, children }: Parameters<typeof AppRoo
   );
 }
 
+/** Novi's visualizations and one that fails. */
+const withBroken = (broken: VisualizationDefinition) =>
+  createVisualizationRegistry([...builtins, rankedList, broken]);
+
 /** A card that fails beside one that does not, as a page draws them. */
-function cards(broken: VisualizationDefinition, root: Root, result: ResultSet) {
+function cards(
+  broken: VisualizationDefinition,
+  root: Root,
+  result: ResultSet,
+  visualizations = withBroken(broken),
+) {
   const run: VisualizationRun = { status: "done", result };
   const Page = ROOTS[root];
   return (
-    <Page visualizations={createVisualizationRegistry([...builtins, rankedList, broken])}>
+    <Page visualizations={visualizations}>
       <section aria-label="Failing">
         <Visualization run={run} type="broken" settings={{}} label="Failing" />
       </section>
@@ -189,10 +198,12 @@ describe("a drawing that fails", () => {
 
     if (way !== "loading what draws it") {
       it("is drawn again once its result can be", async () => {
-        const { rerender } = render(cards(broken, "published", many()));
+        // A page keeps its visualizations: with others, all of it would be drawn from the start.
+        const kept = withBroken(broken);
+        const { rerender } = render(cards(broken, "published", many(), kept));
         const failing = screen.getByRole("region", { name: "Failing" });
         await within(failing).findByRole("alert");
-        rerender(cards(broken, "published", few()));
+        rerender(cards(broken, "published", few(), kept));
         await waitFor(() => expect(within(failing).queryByRole("alert")).toBeNull());
         await waitFor(() =>
           expect(failing.querySelector("svg, canvas, [role=grid], ol")).not.toBeNull(),
