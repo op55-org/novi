@@ -354,7 +354,7 @@ export class WirePool {
         control === undefined
           ? await waitAtMost(connecting, POOL_WAIT_MS, () =>
               unavailable(
-                "Every connection to this data source is in use. Try again in a moment, or ask an administrator to allow more queries at once.",
+                "Every connection to this data source is in use. Try again in a moment, or ask an administrator to raise “Connections at most” for it.",
               ),
             )
           : await untilStopped(connecting, control);
