@@ -1,9 +1,6 @@
 import { NoviError, type SignInMethod, type TrialAnswer } from "@novi/core";
-import { and, asc, eq } from "drizzle-orm";
 import type { Context } from "hono";
 import { getCookie } from "hono/cookie";
-import { inTexts } from "../db/arrays.ts";
-import { signInProviders } from "../db/schema.ts";
 import { headerValues } from "../http/client-address.ts";
 import type { AppEnv } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
@@ -29,6 +26,7 @@ import {
   refusedSignIn,
   signInThrough,
 } from "./through.ts";
+import { isWayIn, waysIn } from "./ways-in.ts";
 
 /**
  * Signing in through a provider that reads each request (a proxy that has
@@ -55,38 +53,6 @@ const arrivalOf = (c: Context<AppEnv>): Arrival => ({
   header: (name) => headerValues(c.env, c.req.raw.headers, name),
 });
 
-/** Who a request says it is from, by one provider's settings; null when that provider may not be used here. */
-function readBy(
-  services: Services,
-  kind: PerRequestProvider,
-  settings: ProviderRow["settings"],
-  c: Context<AppEnv>,
-): ExternalIdentity | null {
-  // Asked again here, since what it depends on is the operator's to change.
-  if (kind.cannotUse?.(services, settings)) return null;
-  return kind.read(settings, arrivalOf(c));
-}
-
-/** The enabled providers that read requests, by name. */
-async function enabledReaders(
-  services: Services,
-): Promise<{ row: ProviderRow; kind: PerRequestProvider }[]> {
-  const types = services.signIn
-    .kinds()
-    .filter((kind) => kind.shape === "per-request")
-    .map((kind) => kind.type);
-  if (types.length === 0) return [];
-  const rows = await services.db
-    .select()
-    .from(signInProviders)
-    .where(and(eq(signInProviders.enabled, true), inTexts(signInProviders.type, types)))
-    .orderBy(asc(signInProviders.name));
-  return rows.flatMap((row) => {
-    const kind = services.signIn.perRequest(row.type);
-    return kind ? [{ row, kind }] : [];
-  });
-}
-
 /** What the first provider that recognizes a request makes of it. */
 interface Recognized {
   row: ProviderRow;
@@ -99,10 +65,11 @@ async function recognize(
   c: Context<AppEnv>,
   providerId?: string,
 ): Promise<Recognized | null> {
-  for (const { row, kind } of await enabledReaders(services)) {
-    if (providerId !== undefined && row.id !== providerId) continue;
+  for (const row of await waysIn(services, services.db)) {
+    const kind = services.signIn.perRequest(row.type);
+    if (!kind || (providerId !== undefined && row.id !== providerId)) continue;
     try {
-      const read = readBy(services, kind, row.settings, c);
+      const read = kind.read(row.settings, arrivalOf(c));
       if (read !== null) return { row, read };
     } catch (error) {
       if (!(error instanceof SignInError)) throw error;
@@ -192,7 +159,10 @@ export async function stillNames(
   if (!through || !kind) return true;
   let subject: string | null = null;
   try {
-    subject = readBy(services, kind, through.settings, c)?.subject ?? null;
+    // Asked at each request, since what it depends on is the operator's to change.
+    if (isWayIn(services, { enabled: true, ...through })) {
+      subject = kind.read(through.settings, arrivalOf(c))?.subject ?? null;
+    }
   } catch (error) {
     if (!(error instanceof SignInError)) throw error;
   }

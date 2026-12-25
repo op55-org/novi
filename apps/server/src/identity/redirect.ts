@@ -43,6 +43,7 @@ import {
   signInThrough,
   toldAs,
 } from "./through.ts";
+import { isWayIn } from "./ways-in.ts";
 
 /**
  * Signing in through a provider that redirects, for every kind of
@@ -90,8 +91,8 @@ export interface Begun {
 }
 
 /**
- * Begins an attempt at `providerId`. A sign-in needs it enabled; a trial,
- * by an administrator (`userId`), only saved.
+ * Begins an attempt at `providerId`. A sign-in needs it to be a way in
+ * (`isWayIn`); a trial, by an administrator (`userId`), only saved.
  */
 export async function beginAttempt(
   services: Services,
@@ -107,7 +108,7 @@ export async function beginAttempt(
   await takeAttempt(services, PROVIDER_START_PER_ADDRESS, addressKey(input.request.ipAddress));
   const row = await findProvider(services.db, input.providerId);
   const implementation = row ? implementationOf(services, row) : null;
-  if (!row || !implementation || (input.purpose === "sign-in" && !row.enabled)) {
+  if (!row || !implementation || (input.purpose === "sign-in" && !isWayIn(services, row))) {
     throw notOffered();
   }
   const state = newToken();
@@ -289,7 +290,7 @@ async function callback(services: Services, c: Context<AppEnv>): Promise<Respons
     return fail("changed", null, failTo("changed"));
   }
   const implementation = implementationOf(services, provider);
-  if (!implementation || (!trial && !provider.enabled)) {
+  if (!implementation || (!trial && !isWayIn(services, provider))) {
     return fail("unavailable", null, failTo("unavailable"));
   }
   if (trial) {

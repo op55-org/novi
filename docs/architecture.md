@@ -5560,6 +5560,14 @@ provider starts turned off; turning it on and off is apart from saving its
 settings, and refused with what to do where this server cannot use it
 (`cannotUse`).
 
+**A provider is a way in** while it is on and this server can use it.
+`identity/ways-in.ts` alone decides that, for every sign-in and for every
+count of who can sign in: the administrators a change would leave, the
+people requiring single sign-on would lock out, the last provider while it
+is required, and whether someone's tokens still act for them. One that is
+on where the operator has since taken away what it depends on signs no one
+in, so no one is counted as coming in by it.
+
 An OpenID Connect sign-in is the authorization code flow with PKCE
 (`S256`), state, and nonce; the client is confidential
 (`client_secret_basic`, or `client_secret_post` when that is all the
@@ -5810,13 +5818,13 @@ links, and reset links for everyone; the server's recovery command still
 makes a link that works ([Running Novi](running.md#locked-out)). Sessions
 already open, a password's included, go on until they end.
 
-- Only an administrator whose session began through a provider that is on
-  may turn it on, so they know it works; at least one provider must be on.
+- Only an administrator whose session began through a provider that is a
+  way in may turn it on, so they know it works.
 - Before it is turned on, the screen says who could not sign in: active
-  people without an identity at a provider that is on, whose address's
-  domain no such provider joins.
-- While it is on, the last provider that is on can be neither turned off
-  nor deleted.
+  people without an identity at a provider that is a way in, whose
+  address's domain no such provider joins.
+- While it is on, the last provider that is a way in can be neither turned
+  off nor deleted.
 
 ### Taking a way in away
 
@@ -6647,7 +6655,7 @@ logged by its kind alone.
 | At most | 50 live tokens per person, counted under a lock on the person; and 100 made by a person a day (`rate_limits`), revoked ones counted, so making and revoking in a loop cannot grow the rows of tokens (kept 30 days once revoked) and their audit events without bound. |
 | Made | Only once the person shows it is them, since a token outlasts the session it is made in: their password again when they may sign in with one (a password, and single sign-on not required), counted with changing it; otherwise a session begun in the last 10 minutes (`RECENT_SIGN_IN_MS`), and the page has them sign in through their provider again (there and back, or in the dialog). |
 | Ends | Revoked by its person or an administrator, at once on every server; expired; revoked with its person's deactivation or with **Disconnect** from a provider, for good; or revoked when the person signs out everywhere, changes their password, or sets one from a link, unless they uncheck it (`revokeTokens`; the API's default is to revoke). Revoked and expired tokens are deleted 30 days later. |
-| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is on; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
+| Acts | Only while its person could sign in at all (active, with a password or an identity at a provider that is a way in; whether single sign-on is required is not asked), and, once an administrator ended their sessions (`users.sessions_ended_at`: **Sign out everywhere** on their page, turning off or deleting the provider a session began through), only after they signed in since. Decided where a token becomes a subject, on every request. |
 
 ## Security
 

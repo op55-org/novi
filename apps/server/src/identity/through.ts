@@ -11,6 +11,7 @@ import { confirmDeliveryAddress } from "./delivery.ts";
 import type { ExternalIdentity } from "./providers.ts";
 import { createSession } from "./sessions.ts";
 import { type ProviderRow, rulesOf } from "./sign-in-providers.ts";
+import { isWayIn } from "./ways-in.ts";
 
 /**
  * What follows once a provider said who someone is, whatever its shape:
@@ -47,7 +48,7 @@ export async function signInThrough(
           .from(signInProviders)
           .where(eq(signInProviders.id, providerId))
           .for("share");
-        if (!row?.enabled) return refused("unavailable");
+        if (!row || !isWayIn(services, row)) return refused("unavailable");
         if (row.revision !== revision) return refused("changed");
         const rules = rulesOf(row);
         const plan = await planSignIn(tx, rules, identity, { lock: true });
@@ -102,7 +103,7 @@ export async function describeTrial(
     claims: Object.entries(identity.claims)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, value]) => ({ name, value })),
-    decision: await describePlan(services.db, rules, plan),
+    decision: await describePlan(services, rules, plan),
   };
 }
 

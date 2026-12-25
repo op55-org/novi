@@ -8,9 +8,9 @@ import {
   type SignInMethod,
   userRoutes,
 } from "@novi/core";
-import { asc, eq, sql } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { renamePersonalCollection } from "../content/personal.ts";
-import { signInProviders, users } from "../db/schema.ts";
+import { users } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import type { Router } from "../http/router.ts";
 import { audit } from "../services/audit.ts";
@@ -52,10 +52,11 @@ import {
 import { registerProviderRoutes } from "./provider-routes.ts";
 import { endSession, endUserSessions } from "./sessions.ts";
 import { signedInMe } from "./signed-in.ts";
+import { waysIn } from "./ways-in.ts";
 
 /** Health, setup, sign-in, the signed-in person, people, and groups. */
 
-/** The ways to sign in that need nothing of the request: passwords, and the providers that are on. */
+/** The ways to sign in that need nothing of the request: passwords, and providers. */
 async function signInMethods(services: Services): Promise<SignInMethod[]> {
   // While single sign-on is required, the sign-in page offers only providers.
   const required = await readSignInRequired(services.db);
@@ -63,12 +64,7 @@ async function signInMethods(services: Services): Promise<SignInMethod[]> {
   const methods: SignInMethod[] = passwords
     ? [{ id: passwords.id, name: passwords.displayName, shape: "credentials" }]
     : [];
-  const configured = await services.db
-    .select({ id: signInProviders.id, type: signInProviders.type, name: signInProviders.name })
-    .from(signInProviders)
-    .where(eq(signInProviders.enabled, true))
-    .orderBy(asc(signInProviders.name));
-  for (const { id, name, type } of configured) {
+  for (const { id, name, type } of await waysIn(services, services.db)) {
     const kind = services.signIn.kind(type);
     if (kind?.shape === "redirect") methods.push({ id, name, shape: kind.shape });
     if (kind?.shape === "credentials") {
@@ -245,7 +241,7 @@ export function registerIdentityRoutes(router: Router, services: Services): void
 
   router.route(userRoutes.list, async ({ query, subject }) => listUsers(services, subject, query));
   router.route(userRoutes.attributes, async () => ({ names: await attributeNames(services) }));
-  router.route(userRoutes.get, async ({ params }) => getUser(services.db, params.id));
+  router.route(userRoutes.get, async ({ params }) => getUser(services, services.db, params.id));
   router.route(userRoutes.create, async ({ body, actor }) => inviteUser(services, actor, body));
   router.route(userRoutes.update, async ({ params, body, actor }) =>
     updateUser(services, actor, params.id, body),

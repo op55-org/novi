@@ -1724,6 +1724,7 @@ Then:
 | | |
 | --- | --- |
 | Signing in | By opening Novi. There is nothing to press. |
+| Without `NOVI_SIGN_IN_PROXIES` | It signs no one in, even while it is on, and Novi counts on no one coming in by it: it keeps an administrator who can sign in another way. |
 | How long | While each request names the same person, and at most "Sign in again after". A request that names someone else, or no one, ends the session: someone the proxy no longer lets in is out at once. |
 | Signing out | Of Novi, in that browser, until they press "Continue with" the provider. It does not sign them out of the proxy: on a shared computer, sign out there. |
 | Other ways in | Go on beside it: passwords, other providers. Leave them reachable for an administrator, or keep to the [recovery command](#locked-out). |
@@ -2126,7 +2127,7 @@ sign in at all.
 | What happens to its person | Their tokens |
 | --- | --- |
 | Deactivated | Revoked, and stay so if they are reactivated. |
-| No way left to sign in: no password, and no identity at a provider that is on (turned off, deleted, or **Disconnect**) | Refused while that lasts. |
+| No way left to sign in: no password, and no identity at a provider that works (turned off, deleted, **Disconnect**, or a proxy no longer in `NOVI_SIGN_IN_PROXIES`) | Refused while that lasts. |
 | **Disconnect from** a provider, on their page | Revoked, and stay so when they sign in again. |
 | An administrator ends their sessions: **Sign out everywhere** on their page, or turning off or deleting the provider a session began through | Refused until they sign in again. |
 | They sign out everywhere themselves, change their password, or set one from a reset or invitation link | Revoked, unless they uncheck **Revoke your tokens for agents too**. The audit event says how many were revoked and how many were left live. |
@@ -2306,10 +2307,10 @@ other link and password sign-in: it signs the person in once, to fix the
 provider or stop requiring single sign-on.
 
 When no active administrator can sign in (none has a password they may
-use, nor an identity at a provider that is on), the command also makes
-its person an administrator, says so, and records it in the audit log.
-Run it for the person who should fix things, whoever they are; their
-password is set when they open the link.
+use, nor an identity at a provider that is on and that this server can
+use), the command also makes its person an administrator, says so, and
+records it in the audit log. Run it for the person who should fix things,
+whoever they are; their password is set when they open the link.
 
 ```sh
 # PostgreSQL mode: beside the running server

@@ -160,7 +160,8 @@ export interface ProviderKind {
   /**
    * Why a provider with these settings cannot be used on this server, in
    * words that say what to do; null when it can. Asked as one is turned
-   * on, and again wherever one that reads requests is used.
+   * on, at every sign-in, and wherever who can sign in is counted
+   * (`ways-in.ts`), so it reads what it is given and nothing slower.
    */
   cannotUse?(services: Pick<Services, "config">, settings: FormValue): string | null;
   /**

@@ -2,6 +2,7 @@ import { once } from "node:events";
 import { type AddressInfo, createConnection } from "node:net";
 import type { ServerType } from "@hono/node-server";
 import {
+  ADMIN_GROUP_ID,
   type AdmissionInput,
   authRoutes,
   collectionRoutes,
@@ -11,11 +12,16 @@ import {
   meRoutes,
   type SignInProvider,
   signInProviderRoutes,
+  signInSettingsRoutes,
+  tokenRoutes,
+  userRoutes,
 } from "@novi/core";
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
 import { auditEvents } from "../src/db/schema.ts";
+import { verifyAccessToken } from "../src/identity/access-tokens.ts";
+import { administratorsWhoCanSignIn } from "../src/identity/administrators.ts";
 import { createHttpServer } from "../src/start.ts";
 import { initializeMessage, makeToken, rawMcp, turnOnAgents } from "./support/agents.ts";
 import { Browser } from "./support/browser.ts";
@@ -331,6 +337,143 @@ describe("a header from anywhere but the listed proxy", () => {
     } finally {
       await other.stop();
     }
+  });
+});
+
+describe("one that is on, where the operator no longer lists the proxy", () => {
+  let other: ProxyWorld;
+  /** An administrator by the proxy's word, with no other way in. */
+  let dora: Browser;
+  let token: string;
+  beforeAll(async () => {
+    other = await proxyWorld();
+    await other.admin.ok(signInProviderRoutes.update, {
+      params: { id: other.provider.id },
+      body: {
+        revision: other.provider.revision,
+        groupMappings: [{ claim: "groups", value: "admins", groupId: ADMIN_GROUP_ID }],
+      },
+    });
+    await turnOnAgents(other.admin);
+    dora = other.behind("dora", { "x-acme-groups": "admins" });
+    expect((await arrive(dora)).signedIn).toBe(true);
+    token = (await dora.ok(tokenRoutes.create, { body: { name: "Dora's", scopes: [] } })).secret;
+  });
+  afterAll(() => other.stop());
+
+  /** Asks with no proxy listed, as once the operator has taken the setting away. */
+  async function unlisted<T>(ask: () => Promise<T>): Promise<T> {
+    const { signInProxies } = other.server.services.config;
+    const listed = signInProxies.splice(0);
+    try {
+      return await ask();
+    } finally {
+      signInProxies.push(...listed);
+    }
+  }
+  const impact = async (id = other.provider.id) =>
+    other.admin.ok(signInProviderRoutes.impact, { params: { id } });
+  const settings = () => other.admin.ok(signInSettingsRoutes.get, {});
+  const adminId = async () => (await other.admin.me()).user.id;
+
+  /** What is asked, and the answer while the proxy is listed and once it is not. */
+  const cases: [string, () => Promise<unknown>, unknown, unknown][] = [
+    [
+      "how many administrators can sign in",
+      async () => {
+        const { services } = other.server;
+        return (await administratorsWhoCanSignIn(services, services.db, null)).length;
+      },
+      2,
+      1,
+    ],
+    [
+      "whether the administrator with a password may be deactivated",
+      async () =>
+        (await other.admin.ok(userRoutes.get, { params: { id: await adminId() } })).canDeactivate,
+      true,
+      false,
+    ],
+    [
+      "whom requiring single sign-on would lock out",
+      async () => (await settings()).stranded.people.map((each) => each.email).sort(),
+      ["admin@example.com"],
+      ["admin@example.com", "dora@example.com"],
+    ],
+    [
+      "why single sign-on cannot be required",
+      async () => (await settings()).cannotRequire,
+      "not-through-provider",
+      "no-provider",
+    ],
+    ["who loses their way in with it", async () => (await impact()).loseWayIn, 1, 0],
+    [
+      "the ways the sign-in page offers someone the header names",
+      async () => (await other.behind("eve").ok(authRoutes.status, {})).methods.map((m) => m.shape),
+      ["per-request", "credentials"],
+      ["credentials"],
+    ],
+    [
+      "whether a token acts for someone with no other way in",
+      async () => (await verifyAccessToken(other.server.services, token)) !== null,
+      true,
+      false,
+    ],
+  ];
+  it.each(cases)("is no way in: %s", async (_what, ask, listed, after) => {
+    expect(await ask()).toEqual(listed);
+    expect(await unlisted(ask)).toEqual(after);
+  });
+
+  it("does not let the last administrator who can sign in be deactivated", async () => {
+    const id = await adminId();
+    const { revision } = await other.admin.ok(userRoutes.get, { params: { id } });
+    const refused = await unlisted(() =>
+      other.admin.fails(
+        userRoutes.update,
+        { params: { id }, body: { revision, active: false } },
+        "conflict",
+      ),
+    );
+    expect(refused.message).toMatch(/no administrator who can sign in/);
+  });
+
+  it("does not stand in for the last provider while single sign-on is required", async () => {
+    const directory = await other.admin.ok(signInProviderRoutes.create, {
+      body: {
+        type: "ldap",
+        slug: "ldap",
+        name: "Directory",
+        settings: {
+          host: "directory.example.com",
+          bindAs: "anonymous",
+          base: "dc=example,dc=com",
+          groups: "none",
+        },
+      },
+    });
+    await other.admin.ok(signInProviderRoutes.setEnabled, {
+      params: { id: directory.id },
+      body: { enabled: true },
+    });
+    const { revision } = await dora.ok(signInSettingsRoutes.get, {});
+    await dora.ok(signInSettingsRoutes.update, { body: { revision, required: true } });
+
+    const refusals = async () => ({
+      proxy: (await impact()).refused.turnOff,
+      directory: (await impact(directory.id)).refused.turnOff,
+    });
+    // Dora, the only administrator who can sign in, does so through the proxy.
+    expect(await refusals()).toEqual({ proxy: "last-administrator", directory: null });
+    expect(await unlisted(refusals)).toEqual({ proxy: null, directory: "required" });
+    const refused = await unlisted(() =>
+      other.admin.fails(
+        signInProviderRoutes.setEnabled,
+        { params: { id: directory.id }, body: { enabled: false } },
+        "conflict",
+      ),
+    );
+    expect(refused.message).toMatch(/^Single sign-on is required and this is the only provider/);
   });
 });
 

@@ -26,6 +26,7 @@ import {
   refusedSignIn,
   signInThrough,
 } from "./through.ts";
+import { isWayIn } from "./ways-in.ts";
 
 /**
  * Signing in with a name and a password typed on Novi's page and checked
@@ -186,7 +187,7 @@ async function personAt(
 }
 
 /**
- * Signs in with a name and password at an enabled provider. Refused with
+ * Signs in with a name and password at a provider. Refused with
  * `unauthenticated` when they are not someone's there, saying nothing of
  * which part was wrong.
  */
@@ -198,7 +199,7 @@ export async function signInWithCredentials(
 ): Promise<SignedIn> {
   const row = await findProvider(services.db, providerId);
   const kind = row ? services.signIn.credentials(row.type) : undefined;
-  if (!row?.enabled || !kind) throw notOffered();
+  if (!row || !kind || !isWayIn(services, row)) throw notOffered();
   let checked: Checked;
   try {
     checked = await check(services, row, kind, typed, request);

@@ -519,7 +519,7 @@ export async function recoveryLink(
       .limit(1);
     const madeAdministrator =
       already === undefined &&
-      (await administratorsWhoCanSignIn(tx, null)).length === 0 &&
+      (await administratorsWhoCanSignIn(services, tx, null)).length === 0 &&
       (
         await tx
           .insert(memberships)

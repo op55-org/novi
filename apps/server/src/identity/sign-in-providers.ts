@@ -43,6 +43,7 @@ import {
   isProviderSession,
   noteSessionsEnded,
 } from "./sessions.ts";
+import { wayInIds } from "./ways-in.ts";
 
 /**
  * Sign-in providers of every shape, for administrators: their rows, their
@@ -451,6 +452,7 @@ export async function updateProvider(
       const maps = (all: readonly GroupMapping[]) => all.some((m) => m.groupId === ADMIN_GROUP_ID);
       if (maps(current.groupMappings.mappings) && !maps(changes.groupMappings)) {
         await assertAdministratorRemains(
+          services,
           tx,
           { provider: { providerId: id, signIn: false, memberships: true } },
           `Mapping nothing to Administrators from ${current.name}`,
@@ -532,22 +534,28 @@ function labelOf(implementation: ConfiguredProvider, key: string): string {
 /** Serializes changes to which providers are enabled and whether one is required; an arbitrary constant. */
 export const SIGN_IN_LOCK = 7_366_840_114;
 
-/** Whether `id` is the last enabled provider while single sign-on is required. */
-async function isLastRequired(executor: Executor, id: string): Promise<boolean> {
+/** Whether `id` is the only provider people can sign in through while single sign-on is required. */
+async function isLastRequired(
+  services: Services,
+  executor: Executor,
+  id: string,
+): Promise<boolean> {
   if (!(await readSignInRequired(executor))) return false;
-  const [row] = await executor
-    .select({ count: sql<number>`count(*)::int` })
-    .from(signInProviders)
-    .where(and(eq(signInProviders.enabled, true), sql`${signInProviders.id} <> ${id}`));
-  return (row?.count ?? 0) === 0;
+  const ways = await wayInIds(services, executor);
+  return ways.length === 1 && ways[0] === id;
 }
 
-/** Refuses when `id` is the last enabled provider while single sign-on is required. */
-async function assertNotLastRequired(executor: Executor, id: string, verb: string): Promise<void> {
-  if (await isLastRequired(executor, id)) {
+/** Refuses when `id` is the only way in while single sign-on is required. */
+async function assertNotLastRequired(
+  services: Services,
+  executor: Executor,
+  id: string,
+  verb: string,
+): Promise<void> {
+  if (await isLastRequired(services, executor, id)) {
     throw new NoviError(
       "conflict",
-      `Single sign-on is required and this is the only provider enabled, so it cannot be ${verb}. Stop requiring single sign-on first.`,
+      `Single sign-on is required and this is the only provider people can sign in through, so it cannot be ${verb}. Stop requiring single sign-on first.`,
     );
   }
 }
@@ -565,7 +573,7 @@ async function lockProvider(executor: Executor, id: string): Promise<ProviderRow
 
 /**
  * Turns a provider on or off. Turning it off ends the sessions begun
- * through it, and is refused when it is the last one on while single
+ * through it, and is refused when it is the only way in while single
  * sign-on is required, or when no administrator who can sign in would be
  * left.
  */
@@ -588,8 +596,9 @@ export async function setProviderEnabled(
     }
     let signedOut = 0;
     if (!enabled && current.enabled) {
-      await assertNotLastRequired(tx, id, "turned off");
+      await assertNotLastRequired(services, tx, id, "turned off");
       await assertAdministratorRemains(
+        services,
         tx,
         { provider: { providerId: id, signIn: true, memberships: false } },
         `Turning ${current.name} off`,
@@ -618,7 +627,7 @@ export async function setProviderEnabled(
  * Deletes a provider. Its identities, attempts, the sessions begun through
  * it, and the memberships it gave go with it (each membership audited as
  * one removed by hand is); the attributes it gave are removed from their
- * people, whose revisions are raised. Refused when it is the last one on
+ * people, whose revisions are raised. Refused when it is the only way in
  * while single sign-on is required, or when no administrator who can sign
  * in would be left.
  */
@@ -628,7 +637,7 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
     // Locked in the order a sign-in and a change of a person lock them: the provider, the
     // people it changes, their memberships, and then the administrators' lock.
     const current = await lockProvider(tx, id);
-    if (current.enabled) await assertNotLastRequired(tx, id, "deleted");
+    await assertNotLastRequired(services, tx, id, "deleted");
     await tx
       .select({ id: users.id })
       .from(users)
@@ -647,6 +656,7 @@ export async function deleteProvider(services: Services, actor: Actor, id: strin
       .orderBy(asc(memberships.userId), asc(memberships.groupId))
       .for("update");
     await assertAdministratorRemains(
+      services,
       tx,
       { provider: { providerId: id, signIn: true, memberships: true } },
       `Deleting ${current.name}`,
@@ -719,6 +729,8 @@ export async function providerImpact(
     async (tx) => {
       const current = await loadProvider(tx, id);
       const required = await readSignInRequired(tx);
+      const ways = await wayInIds(services, tx);
+      const others = ways.filter((way) => way !== id);
       const [lose] = await tx
         .select({ count: sql<number>`count(distinct ${identities.userId})::int` })
         .from(identities)
@@ -728,9 +740,11 @@ export async function providerImpact(
             eq(identities.providerId, id),
             eq(users.active, true),
             required ? undefined : sql`${users.passwordHash} is null`,
+            // One that signs no one in now takes no way in with it.
+            ways.includes(id) ? undefined : sql`false`,
             sql`not exists (
-              select 1 from identities o join sign_in_providers p on p.id = o.provider_id
-              where o.user_id = ${identities.userId} and p.enabled and o.provider_id <> ${id})`,
+              select 1 from identities o
+              where o.user_id = ${identities.userId} and ${inIds(sql.raw("o.provider_id"), others)})`,
           ),
         );
       const given = await tx
@@ -745,15 +759,15 @@ export async function providerImpact(
         .from(providedAttributes)
         .where(eq(providedAttributes.providerId, id));
       // Counted without the administrators' lock: the change itself counts again under it.
-      const now = (await administratorsWhoCanSignIn(tx, null)).length;
+      const now = (await administratorsWhoCanSignIn(services, tx, null)).length;
       const strands = async (memberships: boolean) =>
         now > 0 &&
         (
-          await administratorsWhoCanSignIn(tx, {
+          await administratorsWhoCanSignIn(services, tx, {
             provider: { providerId: id, signIn: true, memberships },
           })
         ).length === 0;
-      const last = current.enabled && (await isLastRequired(tx, id));
+      const last = await isLastRequired(services, tx, id);
       const refusal = async (memberships: boolean): Promise<ProviderRefusal | null> =>
         last ? "required" : (await strands(memberships)) ? "last-administrator" : null;
       return {

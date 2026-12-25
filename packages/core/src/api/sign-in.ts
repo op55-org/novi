@@ -504,7 +504,11 @@ export const providerImpactSchema = z.strictObject({
   signedOut: z.number().int().min(0),
   /** Whether the session asking is one of them: confirming signs the administrator out too. */
   endsYourSession: z.boolean(),
-  /** People with an identity there and no other way in: no password they may use, no other enabled provider. */
+  /**
+   * People with an identity there and no other way in: no password they
+   * may use, no other provider they can sign in through. None while it is
+   * no way in itself.
+   */
   loseWayIn: z.number().int().min(0),
   /** Memberships it gave, which deleting it removes, and the groups they are in. */
   memberships: z.number().int().min(0),
@@ -513,9 +517,9 @@ export const providerImpactSchema = z.strictObject({
   attributes: z.number().int().min(0),
   /**
    * Why turning it off, or deleting it, is refused now, when it is:
-   * `required`, it is the last provider on while single sign-on is
-   * required; `last-administrator`, no administrator who can sign in would
-   * be left. Null when it is not.
+   * `required`, it is the last provider people can sign in through while
+   * single sign-on is required; `last-administrator`, no administrator who
+   * can sign in would be left. Null when it is not.
    */
   refused: z.strictObject({
     turnOff: providerRefusalSchema.nullable(),
@@ -677,15 +681,16 @@ export const signInSettingsSchema = z.strictObject({
   /** Raised by each change; a change names the revision it read. */
   revision: z.number().int().min(0),
   /**
-   * Why this administrator cannot turn the requirement on now: no
-   * provider is enabled, or this session did not begin through one. Null
-   * when they can, or it is on.
+   * Why this administrator cannot turn the requirement on now: there is
+   * no provider people can sign in through (enabled, and one this server
+   * can use), or this session did not begin through one. Null when they
+   * can, or it is on.
    */
   cannotRequire: z.enum(["no-provider", "not-through-provider"]).nullable(),
   /**
    * Active people who could not sign in were it required, as far as Novi
-   * can tell: no identity at an enabled provider, and no enabled provider
-   * that joins their address. The first of them, and how many in all.
+   * can tell: no identity at a provider people can sign in through, and
+   * no such provider that joins their address. The first of them, and how many in all.
    */
   stranded: z.strictObject({
     people: z.array(accountRefSchema),
