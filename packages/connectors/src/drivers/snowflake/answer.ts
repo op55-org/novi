@@ -1,3 +1,4 @@
+import type { Hash } from "node:crypto";
 import type { Readable } from "node:stream";
 import { NoviError } from "@novi/core";
 import { READ_SLACK } from "../../batch-bytes.ts";
@@ -11,9 +12,16 @@ import type { ApiColumn } from "./types.ts";
  * what describes them (`resultSetMetaData`). A partition may hold many
  * megabytes, so it is never built whole: a row's bytes are kept, parsed, and
  * dropped before the next row's are read.
+ *
+ * Every part of it is parsed, those nothing is made of too: one that was only
+ * passed over could take what follows it along, a code that says the
+ * statement failed among it. What is not the API's shape is refused.
  */
 
-/** The most bytes of an answer's description: some tens of thousands of columns. */
+/**
+ * The most bytes of an answer's description (some tens of thousands of
+ * columns), and of a row that comes before it.
+ */
 const DESCRIPTION_BYTES = 8 * 1024 * 1024;
 
 const QUOTE = 0x22;
@@ -43,12 +51,18 @@ export interface AnswerHead {
   rows: boolean;
 }
 
+const UNREADABLE =
+  "Snowflake sent an answer Novi cannot read. Try again; if it happens again, report it with the query's ID from Snowflake's query history.";
+
 /** An answer that is not the JSON the API documents. */
-export const unreadableAnswer = (): NoviError =>
-  new NoviError(
-    "query-failed",
-    "Snowflake sent an answer Novi cannot read. Try again; if it happens again, report it with the query's ID from Snowflake's query history.",
-  );
+export const unreadableAnswer = (): NoviError => new NoviError("query-failed", UNREADABLE);
+
+/** A row that is not a text or null for each column, in an answer that is otherwise as documented. */
+export class UnreadableRow extends NoviError {
+  constructor() {
+    super("query-failed", UNREADABLE);
+  }
+}
 
 /** An answer that repeats what Novi signed in with: no data of anyone's, and not shown. */
 const repeatsToken = (): NoviError =>
@@ -64,7 +78,11 @@ export const endedEarly = (): NoviError =>
     "Snowflake stopped sending this result before its end. Run the question again.",
   );
 
-const textOf = (value: unknown): string | null => (typeof value === "string" ? value : null);
+/** A text the API gives, or null where it says nothing; anything else is no answer of its. */
+function textOf(value: unknown): string | null {
+  if (value === null || typeof value === "string") return value;
+  throw unreadableAnswer();
+}
 const countOf = (value: unknown): number | null =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -155,6 +173,12 @@ export class AnswerReader {
   /** What Snowflake calls the statement the answer is of, once it was read. */
   handle: string | null = null;
 
+  /** What the answer says of the whole result, once it was read. */
+  description: Description | null = null;
+
+  /** Takes the text of each row given, where one is set. */
+  digest: Hash | null = null;
+
   /** Bytes of the row `NO_ROOM` was given for, as far as it had arrived. */
   dropped = 0;
 
@@ -168,32 +192,43 @@ export class AnswerReader {
    * for them again.
    */
   async head(described = false): Promise<AnswerHead> {
-    const head: AnswerHead = { description: null, rows: false };
     await this.#expect(OPEN_OBJECT);
     if ((await this.#peek()) === CLOSE_OBJECT) {
+      this.#offset++;
       await this.#end();
-      return head;
+      return { description: null, rows: false };
     }
     for (;;) {
       const name = await this.#name();
-      if (name === "data" && (described || head.description !== null)) {
-        if ((await this.#peek()) === OPEN_ARRAY) {
-          this.#offset++;
-          head.rows = true;
-          return head;
+      if (name === "data" && (await this.#peek()) === OPEN_ARRAY) {
+        this.#offset++;
+        if (described || this.description !== null) {
+          return { description: this.description, rows: true };
         }
-        await this.#skip();
-      } else if (name === "resultSetMetaData") {
-        head.description = readDescription(parse(await this.#small(DESCRIPTION_BYTES)));
+        await this.#passRows();
       } else await this.#member(name);
       const next = await this.#peek();
       this.#offset++;
       if (next === CLOSE_OBJECT) {
         await this.#end();
-        return head;
+        return { description: this.description, rows: false };
       }
       if (next !== COMMA) throw unreadableAnswer();
     }
+  }
+
+  /** Reads rows that come before what describes them, to their end, and gives none of them. */
+  async #passRows(): Promise<void> {
+    let next = await this.#peek();
+    while (next !== CLOSE_ARRAY) {
+      if (!Array.isArray(await this.#parsed(DESCRIPTION_BYTES))) throw unreadableAnswer();
+      next = await this.#peek();
+      if (next === CLOSE_ARRAY) break;
+      await this.#expect(COMMA);
+      // A comma has a row after it.
+      if ((await this.#peek()) !== OPEN_ARRAY) throw unreadableAnswer();
+    }
+    this.#offset++;
   }
 
   /**
@@ -220,9 +255,22 @@ export class AnswerReader {
     if (typeof text !== "string") return text;
     this.#between = true;
     this.given += text.length;
+    this.digest?.update(text);
     const row = parse(text);
     if (!Array.isArray(row)) throw unreadableAnswer();
     return row;
+  }
+
+  /**
+   * Reads the rows that are left and what follows them, and keeps none of
+   * it. A row longer than `limit` bytes is no part of an answer read so.
+   */
+  async toEnd(limit: number): Promise<void> {
+    for (;;) {
+      const row = await this.row(limit);
+      if (row === null) return;
+      if (row === TOO_LONG || row === NO_ROOM) throw unreadableAnswer();
+    }
   }
 
   /** Reads what follows the rows, to the end of the answer. */
@@ -238,18 +286,28 @@ export class AnswerReader {
 
   /** The name of the next member. One given twice would leave which of the two is meant unsaid. */
   async #name(): Promise<string> {
-    const name = parse(await this.#small());
+    const name = await this.#parsed();
     if (typeof name !== "string" || this.#names.has(name)) throw unreadableAnswer();
     this.#names.add(name);
     await this.#expect(COLON);
     return name;
   }
 
-  /** Reads a member that is neither the rows nor what describes them. */
+  /** Reads a member that is not the rows. */
   async #member(name: string): Promise<void> {
-    if (name === "code") this.code = textOf(parse(await this.#small()));
-    else if (name === "statementHandle") this.handle = textOf(parse(await this.#small()));
-    else await this.#skip();
+    if (name === "resultSetMetaData") {
+      const text = await this.#text(DESCRIPTION_BYTES);
+      if (text === null) {
+        throw new NoviError(
+          "query-failed",
+          "This query has more columns than Novi reads. Choose fewer.",
+        );
+      }
+      this.description = readDescription(parse(text));
+    } else if (name === "code") this.code = textOf(await this.#parsed());
+    else if (name === "statementHandle") this.handle = textOf(await this.#parsed());
+    // Nothing is made of the others, but each has to be there, and whole.
+    else await this.#parsed();
   }
 
   /**
@@ -290,29 +348,26 @@ export class AnswerReader {
     this.#offset++;
   }
 
-  /** The text of a value of the answer's description, of at most `limit` bytes. */
-  async #small(limit = READ_SLACK): Promise<string> {
+  /** The next value's text; null for one of more than `limit` bytes, or that the room could not take. */
+  async #text(limit: number): Promise<string | null> {
     await this.#peek();
     const text = await this.#value(limit);
-    if (typeof text === "string") return text;
-    throw new NoviError(
-      "query-failed",
-      "This query has more columns than Novi reads. Choose fewer.",
-    );
+    return typeof text === "string" ? text : null;
   }
 
-  /** Passes over a value of any size, keeping nothing of it. */
-  async #skip(): Promise<void> {
-    await this.#peek();
-    await this.#value(null);
+  /** The next value, of at most `limit` bytes: exactly one, as JSON writes it. */
+  async #parsed(limit = READ_SLACK): Promise<unknown> {
+    const text = await this.#text(limit);
+    if (text === null) throw unreadableAnswer();
+    return parse(text);
   }
 
   /**
-   * The JSON value that starts at the next byte, as text; with a `limit` of
-   * null, only passed over. Brackets are counted outside strings, and text
-   * the JSON grammar does not allow is left for the parser to refuse.
+   * The JSON value that starts at the next byte, as text. Brackets are
+   * counted outside strings, and text the JSON grammar does not allow is
+   * left for the parser to refuse, which reads every value.
    */
-  async #value(limit: number | null): Promise<string | typeof TOO_LONG | typeof NO_ROOM> {
+  async #value(limit: number): Promise<string | typeof TOO_LONG | typeof NO_ROOM> {
     let depth = 0;
     let inString = false;
     let escaped = false;
@@ -354,10 +409,9 @@ export class AnswerReader {
           }
         }
         const part = piece.subarray(from, end < 0 ? length : end);
-        if (limit !== null && this.#held + part.length > limit) return this.#stop(TOO_LONG);
+        if (this.#held + part.length > limit) return this.#stop(TOO_LONG);
         if (end >= 0) {
           this.#offset = end;
-          if (limit === null) return "";
           const whole = this.#pieces.length === 0 ? part : Buffer.concat([...this.#pieces, part]);
           this.#drop();
           // Everything of an answer that is kept passes here: names, codes, and rows alike.
@@ -367,7 +421,7 @@ export class AnswerReader {
           return whole.toString("utf8");
         }
         this.#piece = null;
-        if (limit !== null && part.length > 0) {
+        if (part.length > 0) {
           if (this.#room !== null && !this.#room.take(part.length)) {
             this.dropped = this.#held + part.length;
             return this.#stop(NO_ROOM);

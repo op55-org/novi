@@ -48,9 +48,10 @@ export class ServerError extends Error {
   }
 }
 
+/** A field of the API's: text, each of those read here. */
 const text = (value: unknown, key: string): string | null => {
   const found = errorField(value, key);
-  return found === undefined ? null : String(found);
+  return typeof found === "string" ? found : null;
 };
 
 /** Text only where it has the form it is read for: a code or a state may repeat anything else. */
@@ -62,6 +63,19 @@ const SQL_STATE = /^[0-9A-Z]{5}$/;
 /** A field of JSON whose end was not kept. */
 const cutField = (body: string, key: string): string | null =>
   new RegExp(`"${key}"\\s*:\\s*"([^"\\\\]{1,100})"`).exec(body)?.[1] ?? null;
+
+/**
+ * The message of an answer whose end was not kept, without JSON's escapes:
+ * a secret written with them is not found by who looks for it.
+ */
+function cutMessage(body: string): string {
+  const held = /"message"\s*:\s*"((?:[^"\\]|\\(?:u[0-9a-f]{4}|[^u]))*)/i.exec(body)?.[1];
+  try {
+    return held === undefined ? "" : String(JSON.parse(`"${held}"`));
+  } catch {
+    return "";
+  }
+}
 
 /**
  * Reads a small answer to its end, at most `MESSAGE_BYTES` of it kept, what
@@ -78,13 +92,14 @@ export async function readStatus(
   try {
     value = JSON.parse(body);
   } catch {
-    // Cut, or no JSON (a proxy's page): its codes are found where they can be.
+    // Cut, or no JSON (a proxy's page): its codes are found where they can be, to say what went
+    // wrong. Which statement it is of is not, since that would tell how the statement stands.
     return {
       status,
       code: formed(cutField(body, "code"), CODE),
       sqlState: formed(cutField(body, "sqlState"), SQL_STATE),
-      message: body.trim(),
-      statementHandle: cutField(body, "statementHandle"),
+      message: /^\s*\{/.test(body) ? strip(cutMessage(body)) : body.trim(),
+      statementHandle: null,
       ...(head.bytes > MESSAGE_BYTES ? { bytes: head.bytes } : {}),
     };
   }
@@ -92,7 +107,7 @@ export async function readStatus(
     status,
     code: formed(text(value, "code"), CODE),
     sqlState: formed(text(value, "sqlState"), SQL_STATE),
-    message: text(value, "message") ?? "",
+    message: strip(text(value, "message") ?? ""),
     statementHandle: text(value, "statementHandle"),
   };
 }
@@ -196,17 +211,28 @@ export function notPermitted(error: unknown): boolean {
 export const isTrouble = (code: string): boolean =>
   TROUBLES.some((each) => each.codes.includes(code));
 
+/** The API's code for a statement that succeeded ("ResultSet"). */
+export const SUCCEEDED = "090001";
+/** Its code for an answer that does not hold the whole result (status 200, "POST /api/v2/statements"). */
+export const TOO_LARGE = "391908";
+
+/** Whether the code of an answer that holds a result says how its statement ended. */
+export const saysHowItEnded = (code: string): boolean =>
+  code === SUCCEEDED || code === TOO_LARGE || isTrouble(code);
+
 /**
- * Whether a request was refused before anything came of it: by the API, or
- * by a proxy that would not pass it on (400 to 499). A gateway's failure
- * (500 and up) is no such word, since what it passed on may have arrived;
- * 503 is one only where the API says it.
+ * Whether the API refused a request before anything came of it, in its own
+ * words: with one of its codes. A page of something in between says nothing
+ * of what the API did with what it was passed.
  */
 export const refusedUnrun = ({ status, code }: Status): boolean =>
-  status === 503 ? code !== null : status < 500 && status !== 408;
+  code !== null && (status === 503 || (status < 500 && status !== 408));
 
 /** The code for a handle Snowflake does not find, or whose statement it cannot stop. */
 const NOT_FOUND = "000709";
+
+/** Whether an answer says that Snowflake knows no such statement: not now, though it may have accepted it. */
+export const saysUnknown = ({ code }: Status): boolean => code === NOT_FOUND;
 
 /**
  * Whether an answer is Snowflake's word that the statement `handle` is

@@ -6,7 +6,14 @@ import { CONFIRMED, unconfirmed, waitedOut } from "../../run-control.ts";
 import type { SqlParam, StopOutcome } from "../../types.ts";
 import { AnswerReader, unreadableAnswer } from "./answer.ts";
 import { type Api, bodyOf } from "./api.ts";
-import { refusedUnrun, ServerError, saysCancelled, saysOver } from "./failures.ts";
+import {
+  refusedUnrun,
+  ServerError,
+  saysCancelled,
+  saysHowItEnded,
+  saysOver,
+  saysUnknown,
+} from "./failures.ts";
 
 /**
  * One statement at Snowflake: sent to run on its own (`async=true`), so that
@@ -21,8 +28,10 @@ const STATEMENTS = "/api/v2/statements";
 const FIRST_POLL_MS = 60;
 const POLL_GROWTH = 1.5;
 const LONGEST_POLL_MS = 2000;
-/** How long the requests that stop a statement may take in all. */
+/** How long the requests of one attempt to stop a statement may take in all. */
 const STOP_MS = 30_000;
+/** The longest row of an answer that is read only for what it says of its statement. */
+const PASSED_ROW_BYTES = 16 * 1024 * 1024;
 /** The longest time limit the API takes for a statement: seven days, in seconds. */
 const MOST_SECONDS = 604_800;
 
@@ -173,6 +182,7 @@ export class Statement {
           running: true,
         });
       } catch (error) {
+        this.#checkRefusal(error);
         if (error instanceof ServerError && saysOver(error.answer, this.#handle)) this.over();
         throw error;
       }
@@ -184,11 +194,17 @@ export class Statement {
 
   /** The answer that holds the partition `index` of the rows, from 0. */
   async partition(index: number): Promise<http.IncomingMessage> {
-    const response = await this.#api.send({
-      method: "GET",
-      path: `${this.#path()}?partition=${index}`,
-      signal: this.#reading.signal,
-    });
+    let response: http.IncomingMessage;
+    try {
+      response = await this.#api.send({
+        method: "GET",
+        path: `${this.#path()}?partition=${index}`,
+        signal: this.#reading.signal,
+      });
+    } catch (error) {
+      this.#checkRefusal(error);
+      throw error;
+    }
     if (response.statusCode === 200) return response;
     response.destroy();
     throw unreadableAnswer();
@@ -210,7 +226,14 @@ export class Statement {
     throw unreadableAnswer();
   }
 
-  /** Told that Snowflake said the statement is over. */
+  /** Refuses a failure that is another statement's: what went wrong with it is not said of this one. */
+  #checkRefusal(error: unknown): void {
+    if (error instanceof ServerError && error.answer.statementHandle !== null) {
+      this.called(error.answer.statementHandle);
+    }
+  }
+
+  /** Told that Snowflake said, in an answer of this statement's, that it is over. */
   over(): void {
     this.#ended = true;
   }
@@ -246,11 +269,27 @@ export class Statement {
   }
 
   /**
-   * Asks Snowflake to stop the statement; true once it says it did. It
-   * refuses to stop one that has ended, and one it does not find, alike, so
-   * how the statement stands is asked for after any other answer.
+   * Asks Snowflake to stop the statement; true once it says it did. One it
+   * accepted and does not find may start yet: it is asked again to stop that
+   * one, a little less often each time, for as long as the statement may run.
    */
   async #cancel(): Promise<boolean> {
+    let wait = FIRST_POLL_MS;
+    for (;;) {
+      const over = await this.#cancelOnce();
+      if (over !== "unknown") return over;
+      if (Date.now() + wait >= this.#deadline) return false;
+      await pause(wait, undefined, { ref: false });
+      wait = Math.min(LONGEST_POLL_MS, wait * POLL_GROWTH);
+    }
+  }
+
+  /**
+   * One attempt. Snowflake refuses to stop a statement that has ended, and
+   * one it does not find, alike, so how the statement stands is asked for
+   * after any answer but that it was cancelled.
+   */
+  async #cancelOnce(): Promise<boolean | "unknown"> {
     const signal = AbortSignal.timeout(STOP_MS);
     try {
       const response = await this.#api.send({
@@ -267,8 +306,8 @@ export class Statement {
     return this.#standsOver(signal);
   }
 
-  /** Asks how the statement stands, once: true where Snowflake says it is over. */
-  async #standsOver(signal: AbortSignal): Promise<boolean> {
+  /** Asks how the statement stands, once: true where Snowflake says it is over, and `unknown` where it does not find it. */
+  async #standsOver(signal: AbortSignal): Promise<boolean | "unknown"> {
     let response: http.IncomingMessage;
     try {
       response = await this.#api.send({
@@ -279,17 +318,19 @@ export class Statement {
         running: true,
       });
     } catch (error) {
-      return error instanceof ServerError && saysOver(error.answer, this.#handle);
+      if (!(error instanceof ServerError)) return false;
+      return saysUnknown(error.answer) ? "unknown" : saysOver(error.answer, this.#handle);
     }
     if (response.statusCode !== 200) {
       response.destroy();
       return false;
     }
-    // Its rows, which only a statement that ended has, or a page of a proxy's.
+    // Its rows, which only a statement that ended has, or a page of a proxy's. Snowflake writes
+    // whose they are, and how the statement ended, after them.
     const reader = new AnswerReader(bodyOf(response), this.mark);
     try {
-      const { description } = await reader.head();
-      return description !== null && (reader.handle ?? this.#handle) === this.#handle;
+      if ((await reader.head()).rows) await reader.toEnd(PASSED_ROW_BYTES);
+      return reader.handle === this.#handle && reader.code !== null && saysHowItEnded(reader.code);
     } catch {
       return false;
     } finally {

@@ -53,8 +53,13 @@ export type Scripted =
       partitionRows?: number;
       /** How long it runs, in milliseconds; for ever with `Infinity`. */
       runsFor?: number;
+      /**
+       * How long after it was accepted it starts, in milliseconds: until then
+       * its handle is one the service does not find, to stop it included.
+       */
+      startsAfter?: number;
     }
-  | { refusal: Refusal; runsFor?: number };
+  | { refusal: Refusal; runsFor?: number; startsAfter?: number };
 
 export interface Refusal {
   code: string;
@@ -128,7 +133,8 @@ export interface StandInOptions {
   port?: number;
 }
 
-type State = "running" | "done" | "cancelled" | "timeout";
+/** `accepted`: its handle was given, and nothing else is known of it yet. */
+type State = "accepted" | "running" | "done" | "cancelled" | "timeout";
 
 interface Held {
   handle: string;
@@ -467,16 +473,25 @@ export async function startStandIn(options: StandInOptions): Promise<StandIn> {
       timer.unref();
       held.timers.push(timer);
     };
-    const { runsFor = 0 } = scripted;
-    if (runsFor === 0) held.state = "done";
-    else end("done", runsFor);
-    if (submitted.timeout) end("timeout", submitted.timeout * 1000);
+    const { runsFor = 0, startsAfter = 0 } = scripted;
+    const start = () => {
+      held.state = runsFor === 0 ? "done" : "running";
+      end("done", runsFor);
+      if (submitted.timeout) end("timeout", submitted.timeout * 1000);
+    };
+    if (startsAfter === 0) start();
+    else {
+      held.state = "accepted";
+      const timer = setTimeout(start, startsAfter);
+      timer.unref();
+      held.timers.push(timer);
+    }
     return running(held);
   };
 
   const heldOf = (handle: string): Held => {
     const held = everyHeld().find((each) => each.handle === handle);
-    if (held !== undefined) return held;
+    if (held !== undefined && held.state !== "accepted") return held;
     throw new Refused(422, "000709", `Statement ${handle} not found`, {
       sqlState: "02000",
       statementHandle: handle,

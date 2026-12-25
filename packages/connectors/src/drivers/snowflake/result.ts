@@ -1,18 +1,21 @@
+import { createHash } from "node:crypto";
 import type http from "node:http";
+import { isDeepStrictEqual } from "node:util";
 import { NoviError } from "@novi/core";
 import { NO_ROOM, TOO_LONG } from "../../lines.ts";
 import type { RunRoom } from "../../room.ts";
 import { COMPLETE, cutBy } from "../../run-control.ts";
 import type { RunEnd } from "../../types.ts";
-import { AnswerReader, type Description, endedEarly, unreadableAnswer } from "./answer.ts";
+import {
+  AnswerReader,
+  type Description,
+  endedEarly,
+  UnreadableRow,
+  unreadableAnswer,
+} from "./answer.ts";
 import { bodyOf } from "./api.ts";
-import { isTrouble, ServerError } from "./failures.ts";
+import { isTrouble, ServerError, SUCCEEDED, saysHowItEnded, TOO_LARGE } from "./failures.ts";
 import type { Statement } from "./statement.ts";
-
-/** The API's code for a statement that succeeded ("ResultSet"). */
-const SUCCEEDED = "090001";
-/** Its code for an answer that does not hold the whole result (status 200, "POST /api/v2/statements"). */
-const TOO_LARGE = "391908";
 
 /**
  * The rows of a statement that has ended, one partition after another: the
@@ -20,9 +23,17 @@ const TOO_LARGE = "391908";
  * once the one before it was read, so nothing is read ahead.
  *
  * Every answer is held to what it says of itself: it is of this statement,
- * by its handle; its code is the one for success; and its rows are as many
- * as were announced, for the partition and in all. A result with rows
- * missing, repeated, or another statement's is refused, not shown.
+ * by its handle; its code is the one for success; its rows are as many as
+ * were announced, for the partition and in all, each of them text or null
+ * for every column; and where a later partition describes the result, it is
+ * the same columns. A result with rows missing, repeated, or another
+ * statement's is refused, not shown.
+ *
+ * Partitions are asked for by number, each once, up to the last the first
+ * answer announced: no address an answer gives is followed. What Snowflake
+ * writes after the rows, its handle among it, is known only once they were
+ * read: a result found then to be another statement's fails, and until then
+ * nothing says that the statement is over.
  */
 export class Result {
   readonly #statement: Statement;
@@ -37,6 +48,8 @@ export class Result {
   #total = 0;
   /** Characters of the rows of the partitions before this one. */
   #before = 0;
+  /** The digests of the partitions read whose answers described the result, where it has several. */
+  readonly #given = new Set<string>();
   /** How the rows ended, once `row` gave null. */
   end: RunEnd | null = null;
   /** Whether reading was given up. */
@@ -74,11 +87,10 @@ export class Result {
         if (reader.code === TOO_LARGE) throw tooLarge();
         throw unreadableAnswer();
       }
-      // It described rows: the statement ran to its end.
-      statement.over();
       const result = new Result(statement, description, reader, most, room);
       // The rows came before what describes them, and were passed over.
-      if (!rows) await result.#open(0);
+      if (rows) result.#begin();
+      else await result.#open(0);
       return result;
     } catch (error) {
       reader.destroy();
@@ -110,6 +122,34 @@ export class Result {
     if (this.#destroyed) this.#reader.destroy();
     if (!(await this.#reader.head(true)).rows) throw unreadableAnswer();
     checkAnswer(this.#statement, this.#reader, false);
+    checkColumns(this.description, this.#reader);
+    this.#begin();
+  }
+
+  /**
+   * Set to tell a partition from one given again, by an address that ignores
+   * which was asked for and answers each time as it did at first. Only an
+   * answer that describes the result is held to it: Snowflake documents that
+   * later partitions do not, and rows alone may be the same in two of them.
+   */
+  #begin(): void {
+    const { partitions } = this.description;
+    if (partitions.length > 1 && this.#reader.description !== null) {
+      this.#reader.digest = createHash("sha256");
+    }
+  }
+
+  /** Holds a partition that was read to its end to what it has said by then. */
+  #checkEnd(): void {
+    const { digest } = this.#reader;
+    // The first answer has to say whose it is and how it ended; Snowflake
+    // documents that a later partition says neither.
+    checkAnswer(this.#statement, this.#reader, this.#partition === 0);
+    checkColumns(this.description, this.#reader);
+    if (digest === null || this.#read === 0) return;
+    const rows = digest.digest("base64");
+    if (this.#given.has(rows)) throw unreadableAnswer();
+    this.#given.add(rows);
   }
 
   /** The rows this partition was said to hold. */
@@ -139,16 +179,19 @@ export class Result {
       const row = await this.#reader.row(limit);
       if (row === TOO_LONG || row === NO_ROOM) return row;
       if (row !== null) {
-        if (row.length !== columns.length || this.#read >= this.#announced) {
-          throw unreadableAnswer();
+        if (this.#read >= this.#announced) throw unreadableAnswer();
+        // Read as a missing value, a cell that is neither would hide what is there.
+        if (
+          row.length !== columns.length ||
+          row.some((cell) => cell !== null && typeof cell !== "string")
+        ) {
+          throw new UnreadableRow();
         }
         this.#read++;
         this.#total++;
         return row;
       }
-      // The first answer has to say whose it is and how it ended; Snowflake
-      // documents that a later partition says neither.
-      checkAnswer(this.#statement, this.#reader, this.#partition === 0);
+      this.#checkEnd();
       if (this.#reader.code === TOO_LARGE) {
         this.end = cutBy("bytes");
         break;
@@ -171,16 +214,24 @@ export class Result {
   }
 }
 
+/** Refuses an answer that describes other columns than the result's: its values would stand under their names. */
+function checkColumns({ columns }: Description, { description }: AnswerReader): void {
+  if (description !== null && !isDeepStrictEqual(description.columns, columns)) {
+    throw unreadableAnswer();
+  }
+}
+
 /**
  * Holds an answer of status 200 to what it has said of itself so far: whose
  * it is, and how the statement ended, which it can say was not well (a
  * statement cancelled as its rows were sent). With `whole`, it has said all
- * it will.
+ * it will. The statement is over once an answer has said both of it.
  */
 function checkAnswer(statement: Statement, reader: AnswerReader, whole: boolean): void {
   const { code, handle } = reader;
   if (handle !== null) statement.called(handle);
   else if (whole) throw unreadableAnswer();
+  if (code !== null && handle !== null && saysHowItEnded(code)) statement.over();
   if (code !== null && code !== SUCCEEDED && code !== TOO_LARGE) {
     if (!isTrouble(code)) throw unreadableAnswer();
     // Said as the same code is in a refusal.

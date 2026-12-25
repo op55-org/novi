@@ -1624,7 +1624,9 @@ answers:
 | What if the request that submits it is lost? | A `requestId` sent again with `retry=true` does not run it twice | One id a statement, sent again a few times |
 | Does refusing to cancel mean it still runs? | It does not say: a statement that ended is refused as one that is not there | Its status is asked for, and decides where it names this statement as over; otherwise the place is held until the statement's own time limit |
 | How is a large result sent? | In partitions of one JSON document each, all but the first compressed | Read by a scanner that keeps one row at a time (`answer.ts`), up to the run's own limit of rows |
-| Can an answer of status 200 be wrong? | It names the statement, a code, and the rows of each partition | All three are checked, and nothing may be given twice or follow the end (`result.ts`): a mismatch is a refusal, not a result |
+| Can an answer of status 200 be wrong? | It names the statement, a code, and the rows of each partition, the first two after the rows | All three are checked, and nothing may be given twice or follow the end (`result.ts`): a mismatch is a refusal, not a result. Every part is parsed, one nothing is made of too, so that none hides what follows it |
+| Can a partition be the wrong one? | A later one describes nothing, by one page, and the whole result, by another's example | Asked for by number, each once; one that does describe the result has to have its columns, and rows that none before it had |
+| What does "not found" say of a statement? | That it is not known, be it over, or accepted and not yet started | Nothing: it is asked for again until the statement's own time limit |
 | What does a name without quotes mean? | The name in capitals | `identifierCase: "upper"`, so completion and `{{table}}` write quotes where a name needs them |
 | Are names compared alike everywhere? | The API's `role`, `warehouse`, and `database` are case-sensitive, where `USE` is not | The form lists them; a connection is refused until its session is seen to have the ones it names |
 | Can a setting change what quotes mean? | `QUOTED_IDENTIFIERS_IGNORE_CASE` | Seen by a column's own name before a connection is used, and refused |
@@ -1643,7 +1645,7 @@ answers:
 | Does a collation change answers? | A column may have one that sets aside case, accents, or blanks; many text functions then refuse it; and the catalog does not say which have one (`COLLATION_NAME` is "not applicable") | Every text column is read through `COLLATE(column, '')` (`storedRead`), so no row policy lets through a value it does not name |
 | Are keys enforced? | In hybrid tables only | `primaryKey` there, `declaredPrimaryKey` elsewhere |
 | Does listing tables cost anything? | `INFORMATION_SCHEMA` needs a running warehouse and refuses unselective queries; `SHOW` needs none, and stops at 10,000 rows without a word | Views by schema and page; `SHOW` for keys, left out where it may have stopped; the cost documented |
-| How is a listing known to be whole? | An answer may say it holds only part (`391908`) | Refused, as is a page that does not follow the last: what a sync does not see it takes to be gone |
+| How is a listing known to be whole? | An answer may say it holds only part (`391908`) | Refused, as is a page that does not follow the last: what a sync does not see it takes to be gone. |
 | What is a foreign key of several columns? | A row for each column, numbered within the key | No link: one of its columns alone joins rows the key keeps apart |
 | What does a warehouse bill? | Time, a minute at least | `billsByRead: false`; the bounds are the warehouse's own, documented |
 
