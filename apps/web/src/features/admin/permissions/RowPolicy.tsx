@@ -113,57 +113,56 @@ export function RowPolicy({
     </PhraseAdd>
   );
   if (conditions.length === 0) return <p className="perm-policy">{add}</p>;
-  const sentence = (
-    <p className="perm-policy">
-      <span>{t("only rows where")}</span>{" "}
-      {conditions.map((condition, index) => {
-        const text = conditionText(condition, relation, functions);
-        return (
-          <span key={`${index}:${text}`}>
-            {index > 0 ? <span> {t("and")} </span> : null}
-            <Phrase
-              kind={t("Row condition")}
-              label={
-                problems[index] === undefined
-                  ? t("Rows of {what}: {condition}", { what: label, condition: text })
-                  : t("Rows of {what}: {condition}, has a problem", {
-                      what: label,
-                      condition: text,
-                    })
-              }
-              describedBy={problems[index] === undefined ? undefined : problemId}
-              done={false}
-              onRemove={() => replace(index, null)}
-              editor={({ close }) => (
-                <ConditionEditor
-                  relation={relation}
-                  fields={fields}
-                  supports={supports}
-                  attributes={attributes}
-                  condition={condition}
-                  applyLabel={t("Update")}
-                  onApply={(next) => {
-                    replace(index, next);
-                    close();
-                  }}
-                />
-              )}
-            >
-              {text}
-            </Phrase>
-          </span>
-        );
-      })}{" "}
-      {add}
-    </p>
-  );
-  if (wrong === "") return sentence;
   return (
     <>
-      {sentence}
-      <p className="perm-policy__problem" id={problemId}>
-        {wrong}
+      <p className="perm-policy">
+        <span>{t("only rows where")}</span>{" "}
+        {conditions.map((condition, index) => {
+          const text = conditionText(condition, relation, functions);
+          return (
+            <span key={`${index}:${text}`}>
+              {index > 0 ? <span> {t("and")} </span> : null}
+              <Phrase
+                kind={t("Row condition")}
+                label={
+                  problems[index] === undefined
+                    ? t("Rows of {what}: {condition}", { what: label, condition: text })
+                    : t("Rows of {what}: {condition}, has a problem", {
+                        what: label,
+                        condition: text,
+                      })
+                }
+                className={problems[index] === undefined ? undefined : "perm-policy__wrong"}
+                describedBy={problems[index] === undefined ? undefined : problemId}
+                done={false}
+                onRemove={() => replace(index, null)}
+                editor={({ close }) => (
+                  <ConditionEditor
+                    relation={relation}
+                    fields={fields}
+                    supports={supports}
+                    attributes={attributes}
+                    condition={condition}
+                    applyLabel={t("Update")}
+                    onApply={(next) => {
+                      replace(index, next);
+                      close();
+                    }}
+                  />
+                )}
+              >
+                {text}
+              </Phrase>
+            </span>
+          );
+        })}{" "}
+        {add}
       </p>
+      {wrong === "" ? null : (
+        <p className="perm-policy__problem" id={problemId}>
+          {wrong}
+        </p>
+      )}
     </>
   );
 }

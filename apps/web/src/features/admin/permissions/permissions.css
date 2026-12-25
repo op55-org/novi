@@ -185,7 +185,13 @@
   color: var(--ink);
 }
 
-/* Why a condition of it cannot be computed. */
+/* A condition the source cannot compute, marked as a question marks a part, and why. */
+.perm-policy .perm-policy__wrong {
+  text-decoration-color: var(--danger);
+  text-decoration-style: wavy;
+  text-decoration-thickness: 2px;
+}
+
 .perm-policy__problem {
   color: var(--danger);
   font: var(--text-small);
