@@ -208,18 +208,18 @@ html.rp-dark {
   }
 }
 
-/* The chosen result: white on a light brand color cannot be read in the dark theme. */
+/*
+ * The chosen result: white on a light brand color cannot be read in the
+ * dark theme. The generator colors each part by two classes, and its sheet
+ * may be read after this one, so these rules are stronger by a class.
+ */
 .rp-dark .rp-suggest-item--current .rp-suggest-item__link,
-.rp-dark
-  .rp-suggest-item--current
-  :where(
-    .rp-suggest-item__icon,
-    .rp-suggest-item__statement,
-    .rp-suggest-item__mark,
-    .rp-suggest-item__title,
-    .rp-suggest-item__action-icon
-  ) {
-  color: #0d181b;
+.rp-dark .rp-suggest-item--current .rp-suggest-item__icon,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__statement,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__mark,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__title,
+.rp-dark .rp-suggest-item--current .rp-suggest-item__action-icon {
+  color: var(--rp-c-bg);
 }
 
 /* The page that is not there */
@@ -305,6 +305,16 @@ html.rp-dark {
     display: flex;
     align-items: center;
     min-height: 44px;
+  }
+  /* The generator only moves the closed drawer out of sight, where Tab still finds its links. */
+  .rp-doc-layout__sidebar:not(.rp-doc-layout__sidebar--open) {
+    visibility: hidden;
+  }
+}
+/* Where the pages are always shown they cover the button that opens them. */
+@media (min-width: 769px) {
+  .rp-sidebar-menu__left {
+    visibility: hidden;
   }
 }
 @media (prefers-reduced-motion: reduce) {
