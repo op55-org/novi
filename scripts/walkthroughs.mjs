@@ -295,6 +295,8 @@ const WALKTHROUGHS = [
     script: "subscriptions.mjs",
     serve: { cwd: SERVER, script: "test/support/smtp-serve.ts" },
   },
+  // Last: what it names is in the way on the others' screens.
+  { name: "long-text", script: "long-text.mjs" },
 ];
 
 function parseArgs(argv) {
