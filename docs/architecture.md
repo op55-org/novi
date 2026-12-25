@@ -4577,7 +4577,10 @@ to 2.1 s after a place). So:
 - A time or a date in a place is held as the engine wrote it, to its own
   precision, not as shown (to the millisecond), a date before the year 1
   included: each dialect's files write it as text and read it back
-  (`TimeDialect.exactTime`). A number is bound as the engine holds it: an
+  (`TimeDialect.exactTime`). One that is there and shows blank (an
+  infinity, a year past the calendar) keeps the place the order gives it:
+  only where the engine holds none is it missing there (`PLACE_MISSING`),
+  or it would be read again after every place. A number is bound as the engine holds it: an
   exact decimal as its digits, and a decimal column the engine holds as
   doubles (SQLite's `DECIMAL`, `Dialect.doubleDecimals`) as the double the
   answer carried, so a value a window showed always binds as a place and
