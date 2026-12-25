@@ -51,7 +51,10 @@ export class FakeReports {
   rows = new Map<string, Saved>();
   tokens = new Map<string, { id: string; userId: string }>();
   sizes: number[] = [];
-  /** When each person sent by hand, in milliseconds, by the person's id. */
+  /**
+   * When each person sent by hand, in milliseconds, by the person's id: those
+   * of one hour, which begins with the first of them, as the server counts.
+   */
   byHand = new Map<string, number[]>();
   /** The one copy of what an item holds: the page and the editor read it, and saving is judged by it. */
   item(id: string): Held {
@@ -333,16 +336,22 @@ export class FakeReports {
         const reason = this.#pauseReason(row);
         if (reason || row.running)
           return conflict(reason ?? "This subscription is already sending.");
-        const hour = (this.byHand.get(who) ?? []).filter((at) => at > Date.now() - 3_600_000);
+        const now = Date.now();
+        const sent = this.byHand.get(who) ?? [];
+        const left = (sent[0] ?? now) + 3_600_000 - now;
+        const hour = left > 0 ? sent : [];
         const max = REPORT_LIMITS.byHandPerHour;
-        if (hour.length >= max)
+        if (hour.length >= max) {
+          const retryAfterSeconds = Math.max(1, Math.ceil(left / 1000));
+          const minutes = Math.ceil(retryAfterSeconds / 60);
           return refuse(
             429,
             "rate-limited",
-            `You can send ${max} reports an hour with Send now. Try again in 60 minutes.`,
-            { retryAfterSeconds: 3600 },
+            `You can send ${max} reports an hour with Send now. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}.`,
+            { retryAfterSeconds },
           );
-        this.byHand.set(who, [...hour, Date.now()]);
+        }
+        this.byHand.set(who, [...hour, now]);
         this.#start(row, row.revision);
       } else {
         const pause = body.action === "pause";

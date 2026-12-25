@@ -154,6 +154,33 @@ it("says that a report which is due goes with the saved changes, whatever the sc
   await user.click(await button("Edit · Sales · Daily at 08:00 · Ada"));
   await screen.findByText(due);
   await user.click(screen.getByRole("combobox", { name: "Repeat" }));
+it("counts a person's hour from its first report by hand, as the server does", async () => {
+  const { api, id, admin } = example();
+  const pass = (minutes: number) => {
+    const times = api.reports.byHand.get(admin.id) ?? [];
+    const earlier = times.map((at) => at - minutes * 60_000);
+    api.reports.byHand.set(admin.id, earlier);
+  };
+  const send = async () => {
+    const answer = await api.fetch(`${routes.list.path}/${id}/change`, {
+      method: "POST",
+      body: JSON.stringify({ revision: 1, action: "send" }),
+    });
+    if (answer.status !== 200) return (await answer.json()).error;
+    api.reports.finish(id);
+    return "sent";
+  };
+  expect(await send()).toBe("sent");
+  pass(55);
+  for (let n = 1; n < REPORT_LIMITS.byHandPerHour; n++) expect(await send()).toBe("sent");
+  const refused = await send();
+  expect(refused.message).toMatch(/Try again in 5 minutes\.$/);
+  expect(refused.details.retryAfterSeconds).toBeGreaterThan(290);
+  expect(refused.details.retryAfterSeconds).toBeLessThanOrEqual(300);
+  // The hour is over for all ten together.
+  pass(6);
+  expect([await send(), await send()]).toEqual(["sent", "sent"]);
+});
   await user.click(await screen.findByRole("option", { name: "Hourly" }));
   await screen.findByText(due);
   await waitFor(() =>
