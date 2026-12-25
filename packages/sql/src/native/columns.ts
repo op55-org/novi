@@ -11,10 +11,12 @@ export interface NativeSource {
   text: Sql;
   columns: readonly QueryColumn[];
   used: Set<number>;
+  /** Whether the statement reads it in more than one place (`NativeColumns.again`). */
+  again?: boolean;
 }
 
 /** What to check at execution, once per SQL question even where the statement joins it to itself. */
-export interface NativeRead extends Omit<NativeSource, "cte"> {
+export interface NativeRead extends Omit<NativeSource, "cte" | "again"> {
   /** A used output can only be identified by its place in the ordered list. */
   positional: boolean;
   /** Occurrences in the statement, including each side of a self-join. */
@@ -82,8 +84,9 @@ export function bindNative(
 ): { ctes: Sql[]; reads: NativeRead[] } {
   const rules = dialect.nativeColumns;
   const reads = new Map<string, NativeRead>();
-  const ctes = sources.map(({ id, cte, text: statement, columns, used, prefix }, source) => {
+  const ctes = sources.map(({ id, cte, text: statement, columns, used, prefix, again }, source) => {
     const table = raw(`${prefix}d0`);
+    const as = raw(again && rules.again !== undefined ? `AS ${rules.again}` : "AS");
     // A dynamic value can be read for its kind, its bytes and its
     // projection. A volatile expression must supply one value to all three.
     const text =
@@ -141,7 +144,7 @@ export function bindNative(
     const layout = layouts?.get(id);
     if (!named.length && (positional || layout || (rules.uniqueRequired && repeated.size))) {
       const names = (layout ?? labels).map((_, index) => column(index));
-      return sql`${raw(cte)} (${join(names, ", ")}) AS (\n${text}\n)`;
+      return sql`${raw(cte)} (${join(names, ", ")}) ${as} (\n${text}\n)`;
     }
     if (positional || (select.length && rules.reference === "unqualified")) {
       const names = named.map(column);
@@ -150,11 +153,11 @@ export function bindNative(
         for (const index of columns.keys())
           names.push(positions.has(index) ? column(index) : raw(`${prefix}u${index}`));
       }
-      return sql`${raw(cte)} (${join(names, ", ")}) AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
+      return sql`${raw(cte)} (${join(names, ", ")}) ${as} (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
     }
     // COUNT(*) needs the rows alone.
     if (!select.length) select.push(sql`1 AS ${column(0)}`);
-    return sql`${raw(cte)} AS (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
+    return sql`${raw(cte)} ${as} (SELECT ${join(select, ", ")} FROM (\n${text}\n) AS ${table})`;
   });
   return { ctes, reads: [...reads.values()] };
 }

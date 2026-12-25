@@ -455,8 +455,8 @@ export const postgres: Dialect = {
       ? sql`(ISFINITE(${value}) AND ${within})`
       : within;
   },
-  // A B-tree gives a time in order from `-infinity`, the one value before
-  // every time that reads. The rest that read as missing come after them.
+  // A B-tree gives a time in order, from `-infinity`, the one blank value
+  // before those that read, to the ones past the calendar and `infinity`.
   keyAbsent(value, field, settings) {
     const past = calendarPast(value, field, settings);
     return past && sql`(${value} IS NULL OR ${value} = '-infinity' OR ${past})`;
@@ -536,6 +536,7 @@ export const postgres: Dialect = {
   defaultTemporalStorage: "instant",
   nativeColumns: {
     ...namedColumns,
+    again: "NOT MATERIALIZED",
     compatible: (type, before, after) =>
       type === "integer" && /^int[248]$/.test(before) && /^int[248]$/.test(after),
   },

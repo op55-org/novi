@@ -1170,6 +1170,8 @@ covers. What most often needs care:
   by name. Use `canPosition` for limits on reading by position. An engine that adds
   a qualifier to the second output of a repeated name needs
   `unqualifiedName` to recover the possible original spelling.
+  An engine that keeps the rows of a common table expression named twice
+  gives in `again` the words that have it read each time instead.
   The compiler reserves aliases across all the embedded SQL, folding
   case and applying `key`. Match the compiled outputs by position. Even
   `c0` can have a prefix. The compiler accounts for SQL Unicode escapes and, when
@@ -1393,7 +1395,7 @@ on every engine, or its default is never wrong, only slower:
 | `bindList` | Each choice bound as its own value | Never wrong: more parameters |
 | `quotient` | Every division guarded (`divide`) | Never wrong: a guard where none was needed |
 | `time.moveInstant` | A move as three calls | Never wrong: a longer statement |
-| `keyAbsent` | The first groups by a time read every row | Never wrong: slower on a large table. Where given, it must hold exactly where the time reads as missing: `postgres.test.ts` shows how to hold it to every limit |
+| `keyAbsent` | The first groups by a time read every row | Never wrong: slower on a large table. Where given, it must be true exactly where the time reads as missing and false elsewhere: `postgres.test.ts` shows how to hold it to every limit. An engine that keeps the rows of a common table expression read twice needs `nativeColumns.again` beside it |
 | A driver's `readingRevision` | 1 | Never wrong until a release changes what a value reads as, which must raise it |
 
 ### Stored column comparisons

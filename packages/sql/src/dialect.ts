@@ -583,12 +583,13 @@ export interface Dialect extends RenderTarget {
     reference?: JoinColumn,
   ) => Sql | undefined;
   /**
-   * Where an index gives a column of times in order, so a summary by it can
-   * stop at its limit: a condition that holds exactly where `keyPresent` or
-   * the column's reader takes the value as missing, a null included, written
-   * as ranges of the bare column for that index to serve. At most one value
-   * the engine keeps, such as `-infinity`, may come before every one that
-   * reads. Undefined elsewhere (`QueryCompiler.firstGroups`).
+   * Where an index gives a column of times in order, so a summary by it,
+   * alone or beside other values, can stop at its limit: a condition that is
+   * true exactly where `keyPresent` or the column's reader takes the value as
+   * missing, a null included, and false (never missing) elsewhere, written
+   * as ranges of the bare column for that index to serve. The engine must
+   * sort by the alias of a grouping. Undefined elsewhere
+   * (`QueryCompiler.firstGroups`).
    */
   keyAbsent?: (value: Sql, column: JoinColumn, settings: TimeSettings) => Sql | undefined;
   /** An exact comparison that keeps an implicit conversion off the target key. */
@@ -898,6 +899,12 @@ export interface NativeColumns {
   key(name: string): string;
   /** Output keys that subquery renaming can assign to a different column. Receives folded keys. */
   shadowed?: (keys: readonly string[]) => ReadonlySet<string>;
+  /**
+   * Written before the text of a SQL question the statement reads in more
+   * than one place, where the engine would else keep all its rows to read
+   * them twice, and not stop at a limit (`NOT MATERIALIZED`).
+   */
+  again?: string;
   /** An engine may qualify the later of two equally named outputs on its own. */
   unqualifiedName?: (name: string) => string | undefined;
   /** A subquery with any repeated names needs a column list, even if they are unused. */

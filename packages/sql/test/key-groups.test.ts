@@ -343,8 +343,10 @@ forEachEngine(({ engines, it, descriptor: d }) => {
       const joined: Stage = { joins, fields: [...shown, col("label", { join: "l" })] };
       const lookedUp: Stage = { fields: [...shown, col("label", { via: ["code"] })] };
       const same = { custom: [{ name: "same", expr: col("code") }] };
+      // With a limit, the first groups may be found another way (`Dialect.keyAbsent`).
       for (const [how, first] of [
         ["the key", { breakouts: [{ name: "code", expr: col("code") }] }],
+        ["the key, limited", { breakouts: [{ name: "code", expr: col("code") }], limit: 9 }],
         ["a column of one's own", { ...same, breakouts: [{ name: "code", expr: custom("same") }] }],
       ] as const) {
         const grouped: Stage = {
@@ -459,10 +461,15 @@ forEachEngine(({ engines, it, descriptor: d }) => {
           breakouts: [{ name: "day", expr: col("day") }],
           aggregations: [{ name: "n", expr: measure }],
         };
-        for (const before of [[], [passed]]) {
-          const label = `${engine.name}, ${measure.fn}, ${before.length} steps before`;
+        for (const [before, limited] of [
+          [[], {}],
+          [[passed], {}],
+          [[], { limit: 9 }],
+          [[passed], { limit: 9 }],
+        ] as const) {
+          const label = `${engine.name}, ${measure.fn}, ${before.length} steps before, ${JSON.stringify(limited)}`;
           const resolved = resolve(
-            tableQuery(engine.id, "facts", ...before, grouped, joined),
+            tableQuery(engine.id, "facts", ...before, { ...grouped, ...limited }, joined),
             metadata,
           );
           // Where grouping can bring two spellings of a day together, a later join is refused.

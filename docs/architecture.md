@@ -1634,17 +1634,30 @@ and the blank is in one group with the rows that hold nothing.
 | `is-null`, `not-null`, `coalesce`, a missing value in a list, `count`, `count-distinct`, `approx-distinct` | The value is read as missing where the test fails |
 | A choice between values (`case`) | Each result is read as missing where its own test fails, so what is chosen needs none |
 | A group by the column | Grouped as stored, which an index or a sort key serves, then each group tested once and the blank ones merged; for each row where an aggregate beside it does not merge (an average, a distinct count) |
-| The first groups by the column alone, sorted by it, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows of blank times are read again, by ranges of the column, only where two or more kinds of blank were reached before enough groups that read |
+| The first groups by the column, alone or beside others, sorted by the groupings in any order, with a limit | Grouped as stored, sorted and limited to one group more, which an index serves without reading on, then each group tested once. The rows are read again only where a blank time was reached too soon |
 | A group by a bucket of it | For each row |
 | The same column in a step a filter on it already narrows | Not again |
 
 Only PostgreSQL reads the first groups that way (`Dialect.keyAbsent`,
-`QueryCompiler.firstGroups`): its B-tree gives a time in order, with one
-value, `-infinity`, before those that read. The statement names its input
-twice, so only one step in it takes this form, and none over a SQL
-question, whose rows PostgreSQL would keep whole to read them twice. A
-grouping by more than the one column, and one sorted from the last, read
-every row.
+`QueryCompiler.firstGroups`), whose B-tree gives a time in order. Missing
+values sort last, so a blank time only ever moves a group later: groups
+reached with no blank time among them are the first ones, each whole. So
+are all of them where the limit is not reached, those that are one once
+read merged, and as many as asked for that read in the one time that
+sorts first, where `-infinity` comes before them.
+
+Elsewhere what was reached is left and the rows are read again, in two
+parts: the first groups of those whose every such time reads, which an
+index lets stop again, and the groups of those where one is blank or
+missing, found by ranges of the column. The second part reads every row
+where no index leads with the column.
+
+| Read | What stops at the limit |
+| --- | --- |
+| A table, its joins, or a saved question of them | Both readings, as above |
+| A SQL question | The first reading, its text written `NOT MATERIALIZED`, since PostgreSQL else keeps the rows of what is read twice. Where a blank time was reached too soon, every row is read: the text may take other rows each time (`LIMIT` without `ORDER BY`), and an answer is of one reading |
+| A step or question a limit has narrowed | Nothing: its rows are grouped once |
+| A step that groups with no limit of its own, such as one a later step filters by its count | Nothing: every row is read, since a blank group is whole only then |
 
 A later join on something grouped reads the column it came from, such as
 the UUID behind its text. That column goes through both groupings beside
