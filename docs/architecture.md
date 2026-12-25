@@ -1922,17 +1922,18 @@ for people who may read the whole source; the operator chooses the sync
 folder's path knowing that it shows.
 
 **Hosts.** Connections, tests, sync, and provider discovery refuse
-link-local and cloud metadata addresses, checked on the resolved address.
-An operator may list the hosts and networks sources may use
-(`NOVI_ALLOWED_HOSTS`). How an entry names a host, a domain, or a network is
-read in one place, `packages/connectors/src/host-rules.ts`, for that list and
-for a data source's own setting of hosts (SQL Server's). Requests over HTTP
-(a sign-in provider's, a synced source's service's) go through one module, `packages/connectors/src/outbound.ts`,
-which states each caller's rules in one table: what it reaches by default,
-what the operator adds, where plain `http` may go, and whether answers are
-decompressed and waits honoured. Each reaches this machine only by
-`localhost` or a loopback address as written, never by a name that
-resolves to one ([running.md](running.md#who-may-reach-what)).
+link-local and cloud metadata addresses, checked on the resolved
+address. An operator may list the hosts and networks sources may use
+(`NOVI_ALLOWED_HOSTS`). How an entry names a host, a domain, or a
+network is read in one place, `packages/connectors/src/host-rules.ts`,
+for that list and for a data source's own setting of hosts (SQL
+Server's). Requests over HTTP (a sign-in provider's, a synced source's
+service's) go through one module, `packages/connectors/src/outbound.ts`,
+which states each caller's rules in one table: what it reaches by
+default, what the operator adds, where plain `http` may go, and whether
+answers are decompressed and waits honoured. Each reaches this machine
+only by `localhost` or a loopback address as written, never by a name
+that resolves to one ([running.md](running.md#who-may-reach-what)).
 
 **Sample data.** A new installation starts with one data source, "Sample
 data": a SQLite database of a made-up online shop, written to the data
