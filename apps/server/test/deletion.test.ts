@@ -127,6 +127,57 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     stages: [{}],
   });
 
+  /** Keeps a result for a question, wherever this server keeps them; returns its rows as they are written. */
+  async function keepResult(questionId: string): Promise<string> {
+    const now = world.server.clock.now();
+    const result = newId();
+    const { cache } = world.server.services.pipeline;
+    // With one server, results are in its memory instead.
+    if (!cache.shared) {
+      const collected = { columns: [], rowCount: 0, truncated: false, bytes: 0 };
+      await cache.write(
+        result,
+        { collected, durationMs: 1, computedAt: now.getTime() },
+        {
+          datasourceId: world.ids.source,
+          questionId,
+          settingsVersion: 1,
+          metadataGeneration: 1,
+          expiresAt: now.getTime() + 60 * 60_000,
+          spread: 1,
+          kind: "cache",
+        },
+      );
+    }
+    await db.insert(storedResults).values({
+      id: result,
+      key: result,
+      kind: "cache",
+      datasourceId: world.ids.source,
+      questionId,
+      settingsVersion: 1,
+      metadataGeneration: 1,
+      resultBytes: 1,
+      storedBytes: 1,
+      chunks: 1,
+      computedAt: now,
+      // By the database's clock, which every time a result is kept with is.
+      expiresAt: sql`now() + interval '1 hour'`,
+      usedAt: now,
+    });
+    const data = Buffer.from(`rows of ${questionId}`);
+    await db.insert(storedResultChunks).values({ resultId: result, seq: 0, data });
+    return inHex(data);
+  }
+
+  /** How many results are kept for these questions. */
+  const keptFor = (questionIds: string[]): Promise<number> =>
+    world.server.services.pipeline.cache.keptFor(
+      questionIds,
+      world.server.clock.now().getTime(),
+      db,
+    );
+
   /** What names a question or dashboard from beside it: everything but what would hold it. */
   async function surround(target: { kind: "question" | "dashboard"; id: string }, shown: string[]) {
     const now = world.server.clock.now();
@@ -165,44 +216,9 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     const kept: string[] = [];
     const [first] = shown;
     if (first) {
-      const result = newId();
-      const { cache } = world.server.services.pipeline;
-      // With one server, results are in its memory instead.
-      if (!cache.shared) {
-        const collected = { columns: [], rowCount: 0, truncated: false, bytes: 0 };
-        await cache.write(
-          result,
-          { collected, durationMs: 1, computedAt: now.getTime() },
-          {
-            datasourceId: world.ids.source,
-            questionId: first,
-            settingsVersion: 1,
-            metadataGeneration: 1,
-            expiresAt: now.getTime() + 60 * 60_000,
-            spread: 1,
-            kind: "cache",
-          },
-        );
-      }
-      await db.insert(storedResults).values({
-        id: result,
-        key: result,
-        kind: "cache",
-        datasourceId: world.ids.source,
-        questionId: first,
-        settingsVersion: 1,
-        metadataGeneration: 1,
-        resultBytes: 1,
-        storedBytes: 1,
-        chunks: 1,
-        computedAt: now,
-        // By the database's clock, which every time a result is kept with is.
-        expiresAt: sql`now() + interval '1 hour'`,
-        usedAt: now,
-      });
-      const data = Buffer.from(`rows of ${first}`);
-      await db.insert(storedResultChunks).values({ resultId: result, seq: 0, data });
-      kept.push(inHex(data));
+      kept.push(await keepResult(first));
+      // One of a question that stays is neither counted nor dropped.
+      await keepResult(world.ids.ordersQuestion);
     }
     return { run, gone: [link.id, subscription, ...made, ...kept] };
   }
@@ -339,6 +355,9 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         ? await revisionOf(world.server, "dashboard", arranged.stays)
         : 0;
 
+      const keptBeside = await keptFor([world.ids.ordersQuestion]);
+      expect(keptBeside).toBeGreaterThan(0);
+
       const shown = await deleteForGood(world.analyst, kind, arranged.id);
 
       const kept = Object.entries(STORED_IDS).flatMap(([place, { content }]) =>
@@ -380,10 +399,8 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
         // Its next save starts from what is stored.
         await showOn(world.analyst, arranged.stays, world.ids.ordersQuestion);
       }
-      const { cache } = world.server.services.pipeline;
-      expect(
-        await cache.keptFor(arranged.goneQuestions, world.server.clock.now().getTime(), db),
-      ).toBe(0);
+      expect(await keptFor(arranged.goneQuestions)).toBe(0);
+      expect(await keptFor([world.ids.ordersQuestion])).toBe(keptBeside);
     },
     120_000,
   );
@@ -395,7 +412,6 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       db.update(dataSources).set({ cacheTtlSeconds }).where(eq(dataSources.id, world.ids.source));
     const answers = fake.runs;
     if (!answers) throw new Error("The world's tables hold no rows.");
-    const kept = async (id: string) => cache.keptFor([id], services.clock.now().getTime(), db);
     const run = (id: string) =>
       runResult(world.analyst, runRoutes.question, { params: { id }, body: {} });
     const stays = await question("Answered in time", world.ids.shared);
@@ -403,7 +419,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
     await caches(600);
     try {
       await run(stays);
-      expect(await kept(stays)).toBe(1);
+      expect(await keptFor([stays])).toBe(1);
       const held = cache.memoryBytes;
       let asked = () => {};
       let answer = () => {};
@@ -425,7 +441,7 @@ describe.each(DATABASES)("what goes with a deletion $name", ({ skipped, open }) 
       answer();
       // Who asked for it has their answer; nobody else will.
       expect((await running).fromCache).toBe(false);
-      expect(await kept(goes)).toBe(0);
+      expect(await keptFor([goes])).toBe(0);
       expect(cache.memoryBytes).toBe(held);
     } finally {
       fake.runs = answers;
