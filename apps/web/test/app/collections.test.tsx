@@ -486,7 +486,7 @@ describe("a list that could not be read", () => {
 });
 
 describe("the collection picker", () => {
-  it("says it failed and offers Retry, then shows the tree", async () => {
+  it("shows the place when the tree failed, with Retry where the choices would be", async () => {
     const user = userEvent.setup();
     const { api, sales } = office();
     const tab = openTab(api, `/collection/${sales}`);
@@ -498,16 +498,17 @@ describe("the collection picker", () => {
       tab.app.queryClient().resetQueries({ queryKey: ["api", "/api/v1/collections"] }),
     );
 
+    // The page's own read of Sales says its name and who can open it; only another cannot be chosen.
     const dialog = await newCollection(user, tab);
-    expect(await within(dialog).findByText("Novi could not load the collections.")).toBeTruthy();
-    recover();
-    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
     const picker = await within(dialog).findByRole("button", { name: /Where it goes/ });
-    await waitFor(() => expect((picker as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect(picker.textContent).toContain("Sales"));
     await user.click(picker);
-    // The tree as the sidebar shows it: the top, opened a level at a time.
     const tree = await screen.findByRole("dialog", { name: "Collections" });
-    expect(within(tree).getByRole("button", { name: "Our analytics" })).toBeTruthy();
+    expect(await within(tree).findByText("Novi could not load the collections.")).toBeTruthy();
+    recover();
+    await user.click(within(tree).getByRole("button", { name: "Retry" }));
+    // The tree as the sidebar shows it: the top, opened a level at a time.
+    expect(await within(tree).findByRole("button", { name: "Our analytics" })).toBeTruthy();
     await user.click(within(tree).getByRole("button", { name: "Show what is in Our analytics" }));
     expect(await within(tree).findByRole("button", { name: "Sales" })).toBeTruthy();
   });

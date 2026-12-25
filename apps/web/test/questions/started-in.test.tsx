@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { forgetRecentTables } from "../../src/features/questions/recent.ts";
 import { pickCollection } from "../pick.ts";
 import { useBoxes } from "../visualization/harness.tsx";
+import { refuse } from "../wire.ts";
 import { COLLECTION_ID, FakeQuestionApi, OTHER_COLLECTION_ID, openQuestion } from "./harness.tsx";
 
 /**
@@ -120,4 +121,98 @@ describe("a question started in a collection", () => {
       expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
     },
   );
+});
+
+/** The list of collections, which the picker's tree is made of. */
+const THE_LIST = /^\/api\/v1\/collections$/;
+/** Each collection's own read. */
+const ITS_OWN = /^\/api\/v1\/collections\/[^/]+$/;
+
+const REFUSED = () => refuse(403, "forbidden", "You do not have access to that.");
+const RESTARTING = () => refuse(503, "unavailable", "Novi's server is restarting. Try again.");
+
+/**
+ * Where a question goes decides who can open it, so a save acts only on a
+ * place the dialog shows: its name, and who can open what is in it. Two
+ * reads can say those, the list and the collection's own, and each may
+ * fail without the other.
+ */
+describe("where a question goes, when a read of the collections fails", () => {
+  useBoxes(1200, 800);
+
+  it.each([
+    ["is refused", REFUSED],
+    ["gets no answer", RESTARTING],
+  ])("shows the place its own read confirmed when the list %s, and saves there", async (_, why) => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    api.wire.failWhile("GET", THE_LIST, why);
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() => expect(place(dialog).textContent).toBe("Sales, Everyone"));
+    // What cannot be done is choose another: said where the choices would be, with Retry.
+    await user.click(place(dialog));
+    const choices = await screen.findByRole("dialog", { name: "Collections" });
+    expect(await within(choices).findByText("Novi could not load the collections.")).toBeTruthy();
+    expect(place(dialog).textContent).toBe("Sales, Everyone");
+    await user.keyboard("{Escape}");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(OTHER_COLLECTION_ID);
+  });
+
+  it("reads the list again from the choices, and takes another collection", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    const recover = api.wire.failWhile("GET", THE_LIST, REFUSED);
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() => expect(place(dialog).textContent).toBe("Sales, Everyone"));
+    await user.click(place(dialog));
+    const choices = await screen.findByRole("dialog", { name: "Collections" });
+    const retry = await within(choices).findByRole("button", { name: "Retry" });
+    recover();
+    await user.click(retry);
+    await pickCollection(user, ["My items"]);
+    expect(place(dialog).textContent).toBe("My items, Only you");
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
+  });
+
+  it("offers the person's own, as the list shows it, when the place's own read fails", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    api.wire.failWhile("GET", ITS_OWN, REFUSED);
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() => expect(place(dialog).textContent).toBe("My items, Only you"));
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
+  });
+
+  it("saves nowhere while neither says where, by the button or by Enter, until one does", async () => {
+    const user = userEvent.setup();
+    const api = new FakeQuestionApi();
+    const listAgain = api.wire.failWhile("GET", THE_LIST, REFUSED);
+    api.wire.failWhile("GET", ITS_OWN, REFUSED);
+    openQuestion(api, IN_SALES);
+    const dialog = await toSave(user);
+    await waitFor(() =>
+      expect(place(dialog).textContent).toBe("Novi could not load the collections."),
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Save" }));
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "{Enter}");
+    expect(await within(dialog).findByText("Choose where the question goes.")).toBeTruthy();
+    expect(api.callsTo("POST", /\/questions$/)).toEqual([]);
+
+    listAgain();
+    await user.click(within(dialog).getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(place(dialog).textContent).toBe("My items, Only you"));
+    expect(within(dialog).queryByText("Choose where the question goes.")).toBeNull();
+    await user.type(within(dialog).getByRole("textbox", { name: "Name" }), "{Enter}");
+    await waitFor(() => expect(api.created).toHaveLength(1));
+    expect(api.created[0]?.collectionId).toBe(COLLECTION_ID);
+  });
 });
