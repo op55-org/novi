@@ -140,7 +140,7 @@ function replaced(table: HercegTable, fields: readonly string[], shown: boolean[
 }
 
 /** Flows Herceg leaves out of a Sankey diagram: those that would close a cycle, in row order. */
-function cycles(table: HercegTable, source: string, target: string, shown: boolean[]): void {
+function cycles(endsOf: (row: number) => readonly [string, string], shown: boolean[]): void {
   const next = new Map<string, Set<string>>();
   const reaches = (from: string, to: string): boolean => {
     const queue = [from];
@@ -156,10 +156,9 @@ function cycles(table: HercegTable, source: string, target: string, shown: boole
     }
     return false;
   };
-  for (let row = 0; row < table.length; row++) {
+  for (let row = 0; row < shown.length; row++) {
     if (!shown[row]) continue;
-    const a = String(table.value(source, row));
-    const b = String(table.value(target, row));
+    const [a, b] = endsOf(row);
     if (a === b || reaches(b, a)) {
       shown[row] = false;
       continue;
@@ -168,6 +167,32 @@ function cycles(table: HercegTable, source: string, target: string, shown: boole
     ends.add(b);
     next.set(a, ends);
   }
+}
+
+/**
+ * A result as a mark adds its rows up: of a Sankey, without the flows that
+ * would close a cycle, which its nodes' totals leave out as its bands do;
+ * of any other mark, all of it.
+ */
+export function flowing(spec: Spec, result: ResultSet): ResultSet {
+  if (spec.type !== "sankey") return result;
+  const dataOf = (key: string) =>
+    result.data[result.columns.findIndex(({ name }) => name === fieldOf(spec, key))];
+  const [source, target, value] = [dataOf("source"), dataOf("target"), dataOf("value")];
+  if (source === undefined || target === undefined || value === undefined) return result;
+  const shown = Array.from(
+    { length: result.rowCount },
+    (_, row) => Number(valueAt(value, row)) > 0,
+  );
+  // An empty start and an empty end are two nodes.
+  const end = (data: ColumnData, row: number) => JSON.stringify(valueAt(data, row));
+  cycles((row) => [end(source, row), end(target, row).replace(/^null$/, "none")], shown);
+  const rows = [...shown.keys()].filter((row) => shown[row]);
+  return {
+    ...result,
+    data: result.data.map((data) => rows.map((row) => valueAt(data, row)) as ColumnData),
+    rowCount: rows.length,
+  };
 }
 
 /**
@@ -260,7 +285,7 @@ export function shownRows(spec: Spec, table: HercegTable, options: ChartConfig):
       if (source === undefined || target === undefined) break;
       each((row) => placed(table, source, row) && placed(table, target, row));
       if (value !== undefined) each((row) => amount(table, value, row, true));
-      cycles(table, source, target, shown);
+      cycles((row) => [String(table.value(source, row)), String(table.value(target, row))], shown);
       break;
     }
     case "graph": {

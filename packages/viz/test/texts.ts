@@ -3,7 +3,7 @@ import { type ChartConfig, renderToSVG } from "herceg";
 import { type ChartDrawing, columnNamed, EMPTY, type StoredSettings } from "../src/index.ts";
 import type { HercegTable } from "../src/table.ts";
 import { OTHER } from "../src/visualizations/pie/implementation.ts";
-import { aggregatedField, fieldOf, fieldsOf, type Spec } from "./accounting.ts";
+import { aggregatedField, fieldOf, fieldsOf, flowing, type Spec } from "./accounting.ts";
 import { addsUp } from "./adds.ts";
 import { branchRows, isBranching } from "./branches.ts";
 import type { DrawingRead, Writing } from "./drawn.ts";
@@ -362,8 +362,9 @@ export function markTextFaults(
       }
       // A part's whole: the amounts of its rows added (a node's flows, a group's leaves).
       for (const measure of fields) {
-        amounts.push(...partTotals(result, field, measure));
-        write(measure, partTotals(result, field, measure));
+        const totals = partTotals(flowing(spec, result), field, measure);
+        amounts.push(...totals);
+        write(measure, totals);
       }
     }
     if (type === "gauge") {
@@ -747,8 +748,8 @@ function titleNumberFaults(
     for (const measure of fields) {
       for (const group of groups) {
         const totals = [
-          ...groupTotals(result, group, measure, true),
-          ...groupTotals(result, group, measure, false),
+          ...groupTotals(flowing(spec, result), group, measure, true),
+          ...groupTotals(flowing(spec, result), group, measure, false),
         ];
         values.push(...totals);
         for (const total of totals) writings.add(naming.written(measure, total));
@@ -1078,7 +1079,7 @@ export function labelTooltipFaults(
       const values = [...valuesOf(result, [field])];
       for (const named of namedFields(spec)) {
         if (columnNamed(result.columns, named) !== undefined) {
-          values.push(...partTotals(result, named, field));
+          values.push(...partTotals(flowing(spec, result), named, field));
         }
       }
       if (type === "waterfall") values.push(...balances(spec, result, stored));
