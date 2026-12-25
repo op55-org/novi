@@ -114,9 +114,7 @@ export function SignInPage() {
 
   return (
     <AuthFrame
-      foot={
-        own && chosen === null ? t("Forgot your password? Ask an administrator.") : undefined
-      }
+      foot={own && chosen === null ? t("Forgot your password? Ask an administrator.") : undefined}
     >
       <div className="auth__head">
         <h1 className="auth__title">

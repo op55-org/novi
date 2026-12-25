@@ -99,10 +99,12 @@ const RESETTING: Record<string, readonly string[]> = {
 };
 
 /** The password of Novi's own account at a provider, by kind, and the setting that says there is none. */
-const ACCOUNTS: Record<string, { password: string; without: readonly [string, FormValue[string]] }> =
-  {
-    ldap: { password: "bindPassword", without: ["bindAs", "anonymous"] },
-  };
+const ACCOUNTS: Record<
+  string,
+  { password: string; without: readonly [string, FormValue[string]] }
+> = {
+  ldap: { password: "bindPassword", without: ["bindAs", "anonymous"] },
+};
 
 const changedAmong = (keys: readonly string[], from: FormValue, to: FormValue) =>
   keys.filter((key) => JSON.stringify(from[key] ?? null) !== JSON.stringify(to[key] ?? null));

@@ -202,17 +202,20 @@ describe("a kind that sends the browser nowhere", () => {
       ["a NUL", "s3cret\0"],
       ["half a character", "\ud83d"],
       ["none, in place of the stored one", null],
-    ])("refuses one that no directory could check, as the server does: %s", async (_name, given) => {
-      const { stored, ...answers } = await ask({ bindPassword: given });
-      expect(answers).toMatchObject({
-        checkedNew: cannot,
-        checkedSaved: cannot,
-        added: refused,
-        changed: refused,
-        providers: [["Acme", 1]],
-      });
-      expect(stored()).toEqual({ bindPassword: true });
-    });
+    ])(
+      "refuses one that no directory could check, as the server does: %s",
+      async (_name, given) => {
+        const { stored, ...answers } = await ask({ bindPassword: given });
+        expect(answers).toMatchObject({
+          checkedNew: cannot,
+          checkedSaved: cannot,
+          added: refused,
+          changed: refused,
+          providers: [["Acme", 1]],
+        });
+        expect(stored()).toEqual({ bindPassword: true });
+      },
+    );
 
     it("keeps the stored one when it is left out, which a new provider has none of", async () => {
       const { stored, ...answers } = await ask({});
@@ -443,6 +446,8 @@ describe("a kind that sends the browser nowhere", () => {
       await changedElsewhere();
       await shows("other.example.com");
       expect(screen.queryByText("Checking the provider…")).toBeNull();
+      // Nobody waits for it: it is stopped, and what might still come of it is no one's.
+      await waitFor(() => expect(held.count()).toBe(0));
       held.end();
       await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
       expect(screen.queryByText(GOOD)).toBeNull();

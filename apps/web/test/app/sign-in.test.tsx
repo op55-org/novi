@@ -558,8 +558,7 @@ describe("setting Novi up", () => {
     await user.type(await tab.page().findByLabelText("Your name"), "Ada");
     await user.type(tab.page().getByLabelText("Email"), "ada@example.com");
     const field = tab.page().getByLabelText("Password") as HTMLInputElement;
-    const send = () =>
-      user.click(tab.page().getByRole("button", { name: "Create administrator" }));
+    const send = () => user.click(tab.page().getByRole("button", { name: "Create administrator" }));
 
     const held = api.wire.hold("POST", /\/setup$/);
     await user.type(field, "baseball");

@@ -735,9 +735,7 @@ export class FakeBrowserNovi {
                 },
               ]
             : []),
-          ...(this.ssoRequired
-            ? []
-            : [{ ...this.ownMethod, shape: "credentials" as const }]),
+          ...(this.ssoRequired ? [] : [{ ...this.ownMethod, shape: "credentials" as const }]),
           ...this.providers
             .filter((provider) => provider.enabled && provider.shape !== "per-request")
             .map(({ id, name, shape = "redirect" }) => ({

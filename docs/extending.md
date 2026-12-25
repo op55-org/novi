@@ -2076,7 +2076,7 @@ A `CredentialsProvider`:
 | --- | --- |
 | `nameLabel` | What the sign-in page calls the name people type. |
 | `refusalTakesMs` | Refusals are answered after a whole number of these, so that one with less to do is not answered sooner. Longer than a refusal usually takes. |
-| `authenticate(services, provider, { name, password }, guess)` | Whose they are, as an `ExternalIdentity`. Before it sends a password on, it asks `guess.at(person, most)`, with the provider's own id for the person: null when it may not, or the guess, now counted, on which it calls `answered("right" \| "wrong" \| "not-judged")` before it asks the provider anything else. Nobody, more than one, a password not to be tried, and a wrong one all throw `refused`, having asked the provider for as much. |
+| `authenticate(services, provider, { name, password }, guess)` | Whose they are, as an `ExternalIdentity`. Before it sends a password on, it asks `guess.at(person, most)`, with the provider's own id for the person: null when it may not, or the guess, now counted, on which it calls `answered("right" \| "wrong" \| "not-judged")` before it asks the provider anything else. `wrong` is for an answer that says so of the password; a refusal for anything else (a locked account, a rule, a failure) is `not-judged` and counts nothing. Nobody, more than one, a password not to be tried, and a wrong one all throw `refused`, having asked the provider for as much. |
 
 An empty password, and one that could be taken for empty, never reaches
 `authenticate` (`core`'s `canSendPassword`); the limits by name and address
