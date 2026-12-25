@@ -25,6 +25,8 @@
   # Automatic comes first, with the unit it would take now, and the list starts on it.
   expect=role=listbox[name="Group by"] >> role=option >> nth=0 >> text=Automatic
   expect=role=option[name=/^Automatic\s+Suggested\s+Month$/]
+  # Every unit it can take can be chosen by name.
+  expect=role=listbox[name="Group by"] >> role=option[name="Minute"]
   tree=01-units::role=listbox[name="Group by"]
   wait=300
   shot=01-units
