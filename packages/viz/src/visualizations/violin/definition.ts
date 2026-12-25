@@ -44,5 +44,5 @@ export const violin: VisualizationDefinition = {
   suitability: fits,
   load: async () =>
     (await import("./implementation.ts")).implementation as VisualizationImplementation,
-  example: shopExample((shop) => shop.rawOrders(800), "800 orders"),
+  example: shopExample((shop) => shop.rawOrders(400), "400 orders"),
 };
