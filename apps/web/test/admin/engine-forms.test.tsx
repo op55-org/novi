@@ -8,9 +8,10 @@ import { FakeNovi, openApp } from "./harness.tsx";
 /**
  * Every engine's connection form, rendered by the one generic renderer and
  * filled in as a person would: each control found by its label, given a
- * value of its kind, and sent to the server's test exactly as given. The
- * renderer is the same for all, so only the made-up engine's form, which
- * has every kind of control, is typed key by key; the others are pasted.
+ * value of its kind, and sent to the server's test exactly as typed. Every
+ * form is typed key by key: a number with a minimum of its own, or a name
+ * with a detail beside it, is put together from keystrokes, and one engine
+ * alone may have it.
  */
 
 afterEach(() => {
@@ -89,34 +90,25 @@ function wantedValue(control: FormControl, all: FormControl[]): Json | undefined
   return dependent?.visibleWhen?.in[0];
 }
 
-type User = ReturnType<typeof userEvent.setup>;
-/** Puts `text` in a box: key by key, or pasted. */
-type Write = (user: User, box: HTMLElement, text: string) => Promise<void>;
-const typed: Write = (user, box, text) => user.type(box, text);
-const pasted: Write = async (user, box, text) => {
-  await user.click(box);
-  await user.paste(text);
-};
-
 /**
  * Fills one control as a person would and returns the value the form
  * should send for it.
  */
 async function fill(
-  user: User,
+  user: ReturnType<typeof userEvent.setup>,
   control: FormControl,
   all: FormControl[],
-  write: Write,
 ): Promise<Json> {
   switch (control.kind) {
     case "listed": {
       await user.click(screen.getByRole("combobox", { name: labelled(control.label) }));
       const name = `value-${control.key}`;
-      await write(user, screen.getByRole("combobox", { name: "Search or type a name" }), name);
-      await user.keyboard("{Enter}");
+      await user.type(
+        screen.getByRole("combobox", { name: "Search or type a name" }),
+        `${name}{Enter}`,
+      );
       if (!control.detailLabel) return name;
-      await write(
-        user,
+      await user.type(
         screen.getByRole("textbox", { name: `${control.detailLabel} · ${name}` }),
         "type",
       );
@@ -127,14 +119,14 @@ async function fill(
       const box = screen.getByLabelText(labelled(control.label));
       const text = control.multiline ? `line one ${control.key}\nline two` : `value-${control.key}`;
       await user.clear(box);
-      await write(user, box, text);
+      await user.type(box, text);
       return text;
     }
     case "number": {
       const box = screen.getByRole("spinbutton", { name: labelled(control.label) });
       const value = control.min ?? 3;
       await user.clear(box);
-      await write(user, box, String(value));
+      await user.type(box, String(value));
       return value;
     }
     case "toggle": {
@@ -170,12 +162,12 @@ const connectable = [...ENGINES, NEWCOMER].filter((each) => !each.synced?.manage
 describe.each(connectable.map((each) => [each.displayName, each] as const))(
   "the %s form",
   (_, engine) => {
-    it("labels every control, its help under it, and is filled in by label and tested as given", async () => {
+    it("labels every control, its help under it, and is filled in by label and tested as typed", async () => {
       const user = userEvent.setup();
       const api = new FakeNovi();
       api.engines = [...ENGINES, NEWCOMER];
       openApp(`/admin/datasources/new?engine=${engine.id}`, api);
-      await user.type(await screen.findByRole("textbox", { name: "Name" }), "Test source");
+      const name = await screen.findByRole("textbox", { name: "Name" });
 
       // Advanced controls wait behind their disclosure until asked for.
       const advanced = engine.form.sections.flatMap((section) =>
@@ -197,6 +189,8 @@ describe.each(connectable.map((each) => [each.displayName, each] as const))(
         }
       }
 
+      // What the form says is read before anything is put in it.
+      await user.type(name, "Test source");
       const all = engine.form.sections.flatMap((section) => section.controls);
       const expected: Record<string, Json> = {};
       /** What a control holds now: what was filled in, or its default. */
@@ -212,12 +206,7 @@ describe.each(connectable.map((each) => [each.displayName, each] as const))(
           expect(screen.queryByLabelText(labelled(control.label))).toBeNull();
           continue;
         }
-        expected[control.key] = await fill(
-          user,
-          control,
-          all,
-          engine === NEWCOMER ? typed : pasted,
-        );
+        expected[control.key] = await fill(user, control, all);
       }
 
       await user.click(screen.getByRole("button", { name: "Test connection" }));
