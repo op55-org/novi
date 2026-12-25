@@ -169,9 +169,9 @@ describe("SQLite specifics", () => {
     try {
       for (const [value, found, compiled] of [
         ["5", null, { data: [5] }],
-        ["'7 units'", "string", { data: [null], lossy: true }],
-        ["''", "string", { data: [null], lossy: true }],
-        ["x'07'", "binary", { data: [null], lossy: true }],
+        ["'7 units'", "string", { data: [null], lossy: true, unread: true }],
+        ["''", "string", { data: [null], lossy: true, unread: true }],
+        ["x'07'", "binary", { data: [null], lossy: true, unread: true }],
         ["9.99", "float", { data: [9.99] }],
         ["9e999", "float", { data: [null], nonFinite: true }],
       ] as const) {

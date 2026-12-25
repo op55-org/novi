@@ -109,12 +109,26 @@ export type QueryColumn = z.infer<typeof queryColumnSchema>;
 /** A column of a result: its description, and how its values travel. */
 export const resultColumnSchema = queryColumnSchema.extend({
   encoding: columnEncodingSchema,
-  /** Set when a number lost precision on the way (more digits than a double holds). */
+  /**
+   * Set when a value could not be held exactly: a number with more digits
+   * than a double holds, or a value that could not be read (`unread`).
+   */
   lossy: z.boolean().optional(),
+  /**
+   * Set beside `lossy` when a value could not be read as the column's type
+   * and arrived as null, as text in a column of numbers.
+   */
+  unread: z.boolean().optional(),
   /** Set when not-a-number or infinite values were replaced by null. */
   nonFinite: z.boolean().optional(),
 });
 export type ResultColumn = z.infer<typeof resultColumnSchema>;
+
+/** What a result's column is, without how the values of this one answer travelled. */
+export function asQueryColumn(column: ResultColumn): QueryColumn {
+  const { encoding: _e, lossy: _l, unread: _u, nonFinite: _n, ...described } = column;
+  return described;
+}
 
 /**
  * What the compiler promises about a column of a statement it wrote, so that

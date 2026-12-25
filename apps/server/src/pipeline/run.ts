@@ -20,6 +20,7 @@ import {
   stoppedError,
 } from "@novi/connectors";
 import {
+  asQueryColumn,
   type BaseType,
   baseTypeSchema,
   type ColumnDecoding,
@@ -1575,7 +1576,7 @@ function sealedColumnsOf(
     context.env.services.secrets,
     readerOf(subject.userId),
     statementOf(context),
-    columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    columns.map(asQueryColumn),
   );
   return sealed === null ? {} : { sealedColumns: sealed };
 }
@@ -2959,6 +2960,7 @@ function answerWindow(context: RunContext, asOf: number | null): void {
 function withEncoding(column: QueryColumn, collected: CollectedColumn): ResultColumn {
   const out: ResultColumn = { ...column, encoding: collected.encoding };
   if (collected.lossy) out.lossy = true;
+  if (collected.unread) out.unread = true;
   if (collected.nonFinite) out.nonFinite = true;
   return out;
 }
@@ -3287,7 +3289,7 @@ function normalizedView(context: RunContext): NormalizedView {
   const result = need(context.result, "normalize");
   return {
     ...executedView(context),
-    columns: result.columns.map(({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column),
+    columns: result.columns.map(asQueryColumn),
   };
 }
 
@@ -3316,9 +3318,7 @@ async function rememberColumns(context: RunContext): Promise<void> {
   if (!question || !result || context.error) return;
   if (context.spec.source.type !== "question" || context.spec.window !== undefined) return;
   if (Object.keys(context.bound?.tagValues ?? {}).length > 0) return;
-  const described = result.columns.map(
-    ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
-  );
+  const described = result.columns.map(asQueryColumn);
   const columns =
     question.query.type === "native"
       ? withReservations(

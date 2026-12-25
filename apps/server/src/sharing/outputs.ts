@@ -1,5 +1,6 @@
 import { EngineFailure } from "@novi/connectors";
 import {
+  asQueryColumn,
   isNoviError,
   type NativeQuery,
   NoviError,
@@ -99,9 +100,7 @@ async function observe(
         fresh: true,
       },
     );
-    const columns = result.columns.map(
-      ({ encoding: _e, lossy: _l, nonFinite: _n, ...column }) => column,
-    );
+    const columns = result.columns.map(asQueryColumn);
     if (!columns.length) return { kind: "failed", reason: "The SQL returned no columns." };
     return { kind: "observed", columns };
   } catch (error) {

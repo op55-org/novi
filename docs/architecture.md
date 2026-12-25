@@ -4001,7 +4001,7 @@ chosen per column, never per value:
 
 | Encoding | Values | Used for |
 | --- | --- | --- |
-| `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds. |
+| `f64` | Numbers or null | Numeric columns. `lossy` marks a column where a value had more digits than a double holds, or could not be read as a number; `unread` beside it marks the second. |
 | `epoch-ms` | Numbers or null | Dates and datetimes, as instants. |
 | `bool` | Booleans or null | |
 | `string` | Strings or null | Text; and whole numbers too large for a double, as digits. |
@@ -5307,9 +5307,10 @@ says how.
   A ratio is rounded to 17 significant digits before placement or formatting.
   A trend compares the amounts, and a goal or a dial end is compared to
   the amount even where the two coincide on screen. A result marked
-  lossy carries a notice naming the approximate column, and one whose
-  column is marked `nonFinite` a notice that some of its values are
-  infinite or cannot be shown and appear as missing, on every
+  lossy carries a notice naming the approximate column, one whose
+  column is marked `unread` a notice that some of its values could not be
+  read and appear as missing, and one marked `nonFinite` a notice that
+  some are infinite or cannot be shown and appear as missing, on every
   visualization. For a bounded
   table or pivot, each group, cell and total of a measure carried as
   digits has its own sum and display mapping (`grid-sums.ts`).
