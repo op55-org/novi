@@ -553,6 +553,14 @@ describe("a chart", () => {
       await edit(copy, world.native("SELECT 22 AS amount"));
       expect(await drawn(copy)).toBe(missing);
     }
+    // Nor does the copy's SQL, where the question's own does not give the name again.
+    const gone = await save(world.native("SELECT 300 AS amount"), number("amount"));
+    await run(gone);
+    await edit(gone, world.native("SELECT 1 AS rid"));
+    await run(gone);
+    const regained = await saveAsNew(gone, { query });
+    expect(await drawn(regained)).toBe(lost);
+    expect(await drawn(regained)).toBe(lost);
     // Chosen again, it is the column of the answer it was chosen in.
     const [chosen] = await draftOver(id, query);
     expect(await drawn(await saveAsNew(id, { visualization: number(chosen) }))).toBe(20);
