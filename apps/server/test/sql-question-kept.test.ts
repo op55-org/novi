@@ -883,7 +883,12 @@ describe("a chart", () => {
           revision,
           name: "Filtered",
           description: null,
-          parameters: names.map((name) => ({ id: name, name, slug: name, type: "number" })),
+          parameters: names.map((name) => ({
+            id: name,
+            name,
+            slug: name,
+            type: "number" as const,
+          })),
           tabs: [],
           cards: [
             {
@@ -895,7 +900,10 @@ describe("a chart", () => {
               y: 0,
               w: 12,
               h: 5,
-              wiring: names.map((name) => ({ parameterId: name, target: { type: "tag", name } })),
+              wiring: names.map((name) => ({
+                parameterId: name,
+                target: { type: "tag" as const, name },
+              })),
               overrides: { visualization: choice },
             },
           ],
