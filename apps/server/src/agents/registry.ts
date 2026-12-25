@@ -62,7 +62,10 @@ export interface ToolContext {
    * token's or the person's has fewer left.
    */
   takeStatements(count: number): Promise<void>;
-  /** Tells the registry what the call returned and read: rows and bytes. */
+  /**
+   * Tells the registry what the call returned and read: rows and bytes. What
+   * is known only once the call has ended is told then, and charged by itself.
+   */
   used(usage: Partial<Usage>): void;
 }
 
@@ -314,6 +317,7 @@ export async function callTool(
       throw refuse(error.code, error.message, error.details);
     });
     const usage: Usage = { ...NO_USAGE };
+    let ended = false;
     let answer: { output: Json; text: string };
     try {
       if (!tool || !available) {
@@ -353,6 +357,10 @@ export async function callTool(
             }
           },
           used(more) {
+            if (ended) {
+              void counted.charge({ ...NO_USAGE, ...more });
+              return;
+            }
             usage.rows += more.rows ?? 0;
             usage.bytes += more.bytes ?? 0;
             usage.bytesRead += more.bytesRead ?? 0;
@@ -375,6 +383,7 @@ export async function callTool(
       answer = { output: checked.data as Json, text };
     } finally {
       // What ran is charged whether or not the call ended well.
+      ended = true;
       await counted.charge(usage);
     }
     return { ok: true, ...answer };

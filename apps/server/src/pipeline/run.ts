@@ -308,6 +308,13 @@ export interface RunEnvironment {
    * them against its budgets.
    */
   statements?: ((count: number) => Promise<void>) | undefined;
+  /**
+   * Told what the run read in all, by the engine's account, where that came
+   * after the run was recorded: some engines say it only once a statement
+   * that was stopped or that failed has ended. May be told again. An
+   * agent's call counts it against its budgets.
+   */
+  readLater?: ((read: RunRead) => void) | undefined;
 }
 
 /** The data source a run reads, as the pipeline needs it. */
@@ -3053,12 +3060,18 @@ function readReporter(context: RunContext): (read: RunRead) => void {
 
 /**
  * Writes a run's final read to its record; for an input, to its own and,
- * summed again, to its question's. A failure is logged, never thrown.
+ * summed again, to its question's. Whoever counts what the question read is
+ * told. A failure is logged, never thrown.
  */
 async function updateRead(context: RunContext, read: RunRead): Promise<void> {
   const { services } = context.env;
+  const input = context.input;
+  if (input === null) context.env.readLater?.(read);
+  else if (input.parent.inputs !== null && input.parent.recorded) {
+    const all = inputsRead(input.parent.inputs);
+    if (all !== null) input.parent.env.readLater?.(all);
+  }
   try {
-    const input = context.input;
     if (input !== null) {
       await services.db
         .update(queryExecutionInputs)

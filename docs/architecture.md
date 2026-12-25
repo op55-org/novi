@@ -6415,7 +6415,10 @@ server's.
   left and how many it needs. Calls at once, on any servers, run no more
   statements than either budget holds.
 - What a call returned and read (rows, bytes returned, bytes read) is
-  added when it ends. Calls running at once when one of those budgets
+  added when it ends. What its data source says it read only later, as some
+  say it of a statement that was stopped or that failed, is added then, each
+  byte once (`RunEnvironment.readLater`). A server that is killed in between
+  adds nothing for it. Calls running at once when one of those budgets
   runs out finish, so those budgets can be passed by what they return.
 - A spent budget of statements or rows leaves an agent its metadata.
 - Once a budget is spent, a call is refused on a read of the counters and

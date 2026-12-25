@@ -1070,9 +1070,8 @@ cancelled has its job cancelled; the job also has a time limit of its own, a
 little above the question's ([Stopping queries](#stopping-queries)). That
 limit is best effort: BigQuery tries to end a job at it and may not succeed
 before the job completes, which then costs what it read. "Most one statement
-may read" holds whatever the time. A job is named `novi_` and a random
-number, which the run's record keeps, and which finds it in BigQuery's
-console.
+may read" holds whatever the time. Where Novi's server was killed before it
+could stop its statements, the label finds what they were billed for.
 
 **Checking Novi against an account.** With a key whose account may also make
 datasets (BigQuery Data Editor on the project, not `novi-reader`):

@@ -1,3 +1,4 @@
+import type { RunRead } from "@novi/connectors";
 import { newId, runQueryInput, runQueryOutput } from "@novi/core";
 import { eq } from "drizzle-orm";
 import { queryExecutions } from "../../db/schema.ts";
@@ -20,6 +21,13 @@ export const runQuery = defineTool({
   async handler(context, input) {
     const rowLimit = Math.min(input.limit ?? context.rowsPerCall, context.rowsPerCall);
     const runId = newId(context.now);
+    let charged = 0;
+    /** Charges what the run is known to have read: once, and what a later account adds to it. */
+    const charge = (bytes: number) => {
+      if (bytes <= charged) return;
+      context.used({ bytesRead: bytes - charged });
+      charged = bytes;
+    };
     const env = {
       services: context.services,
       subject: context.subject,
@@ -29,6 +37,8 @@ export const runQuery = defineTool({
       // Taken from the day's budgets once it is planned, before any runs, so calls at once
       // cannot pass them: one, or one for each input of a question over several data sources.
       statements: (count: number) => context.takeStatements(count),
+      // A stopped statement's data source may say only once the call has ended what it billed.
+      readLater: (read: RunRead) => charge(read.billedBytes ?? read.bytes ?? 0),
     };
     let held: Awaited<ReturnType<typeof runHeld>>;
     try {
@@ -54,7 +64,7 @@ export const runQuery = defineTool({
             },
       );
     } finally {
-      context.used({ bytesRead: await bytesReadBy(context.services, runId) });
+      charge(await bytesReadBy(context.services, runId));
     }
     try {
       const result = held.result;
