@@ -5,7 +5,8 @@ import { type Country, countryOf } from "../../maps/countries.ts";
 /**
  * Where the countries are: each one's outline, and the part of the earth
  * its main land takes. A country with no outline among the world's, or one
- * too small to see at the drawing's size, is a dot where it stands.
+ * too small to see at the drawing's size, is a dot where it stands, or
+ * beside it where another country's dot would hide one of the two.
  */
 
 type Ring = readonly (readonly number[])[];
@@ -75,34 +76,89 @@ const CORNERS = 24;
 const DOT = 2.5;
 const LEAST = 3;
 
-/** Whether a country is drawn as a dot: it has no outline, or one too small to see at `pixel` degrees a pixel. */
-export function isDot(country: Country, pixel: number): boolean {
-  const place = placeOf(country);
-  if (place === undefined) return false;
-  const { latitude, longitude } = place;
-  const least = LEAST * pixel;
-  return latitude.max - latitude.min < least && longitude.max - longitude.min < least;
+/** CSS pixels from the middle of a dot or of a small outline no other dot reaches into: as much of it stays clear as is seen at least. */
+const CLEAR = DOT + LEAST / 2;
+
+/** A place on the earth, in degrees. */
+interface Point {
+  north: number;
+  east: number;
 }
 
-/** A country's shape where a CSS pixel is `pixel` degrees: its outline, or a dot where it stands. */
-export function shapeOf(country: Country, pixel: number): GeoJsonGeometry | null {
-  if (!isDot(country, pixel)) {
-    const polygons = outlines().get(country);
-    return polygons === undefined ? null : { type: "MultiPolygon", coordinates: polygons };
+/** How much shorter than one of latitude a degree of longitude is drawn: it narrows towards the poles. */
+const narrowing = (north: number): number => Math.max(0.2, Math.cos(north * DEGREE));
+
+/** How far two places near each other are apart, in degrees of latitude. */
+const apart = (a: Point, b: Point): number =>
+  Math.hypot(a.north - b.north, (a.east - b.east) * narrowing(a.north));
+
+/**
+ * The shapes of some countries where a CSS pixel is `pixel` degrees: each
+ * one's outline, or a dot. A dot that would hide another, or an outline
+ * hardly larger than a dot, stands as near its place as leaves both clear,
+ * a dot's width off at most; the first countries keep their places. One
+ * with no such place has no shape.
+ */
+export function shapesOf(
+  countries: readonly Country[],
+  pixel: number,
+): Map<Country, { shape: GeoJsonGeometry; dot: boolean }> {
+  const shapes = new Map<Country, { shape: GeoJsonGeometry; dot: boolean }>();
+  const taken: Point[] = [];
+  const dots: { country: Country; at: Point }[] = [];
+  for (const country of countries) {
+    const place = placeOf(country);
+    if (place === undefined) continue;
+    const { latitude, longitude } = place;
+    const at = {
+      north: (latitude.min + latitude.max) / 2,
+      east: (longitude.min + longitude.max) / 2,
+    };
+    // Both ways, in pixels as a dot is drawn.
+    const size = Math.max(latitude.max - latitude.min, longitude.max - longitude.min) / pixel;
+    if (size < LEAST) {
+      dots.push({ country, at });
+      continue;
+    }
+    if (size < 2 * CLEAR) taken.push(at);
+    const coordinates = outlines().get(country);
+    if (coordinates)
+      shapes.set(country, { shape: { type: "MultiPolygon", coordinates }, dot: false });
   }
-  const place = placeOf(country);
-  if (place === undefined) return null;
-  const north = (place.latitude.min + place.latitude.max) / 2;
-  const east = (place.longitude.min + place.longitude.max) / 2;
-  const high = DOT * pixel;
-  // A degree of longitude narrows towards the poles.
-  const wide = high / Math.max(0.2, Math.cos(north * DEGREE));
-  const corner = (index: number) => {
-    const turn = (2 * Math.PI * (index % CORNERS)) / CORNERS;
-    return [east + wide * Math.cos(turn), north + high * Math.sin(turn)];
-  };
-  return {
-    type: "Polygon",
-    coordinates: [Array.from({ length: CORNERS + 1 }, (_, index) => corner(index))],
-  };
+  for (const { country, at } of dots) {
+    const free = freePlace(at, taken, pixel);
+    if (free === undefined) continue;
+    taken.push(free);
+    shapes.set(country, { shape: dotAt(free, pixel), dot: true });
+  }
+  return shapes;
+}
+
+/** The place nearest `at` clear of every one taken, at most a dot's width off; undefined where none is. */
+function freePlace(at: Point, taken: readonly Point[], pixel: number): Point | undefined {
+  const reach = 2 * DOT * pixel;
+  const near = taken.filter((other) => apart(at, other) < CLEAR * pixel + reach);
+  const clearOf = (point: Point) => Math.min(...near.map((other) => apart(point, other)));
+  for (let off = 0; off <= 2 * DOT; off += 0.5) {
+    const [best] = around(at, off * pixel)
+      .map((point) => ({ point, clear: clearOf(point) }))
+      .sort((a, b) => b.clear - a.clear);
+    if (best !== undefined && best.clear >= CLEAR * pixel) return best.point;
+  }
+  return undefined;
+}
+
+/** The corners of a dot of a radius, in degrees of latitude, about a place. */
+const around = ({ north, east }: Point, radius: number): Point[] =>
+  Array.from({ length: CORNERS }, (_, index) => {
+    const turn = (2 * Math.PI * index) / CORNERS;
+    return {
+      north: north + radius * Math.sin(turn),
+      east: east + (radius * Math.cos(turn)) / narrowing(north),
+    };
+  });
+
+function dotAt(at: Point, pixel: number): GeoJsonGeometry {
+  const ring = around(at, DOT * pixel).map(({ north, east }) => [east, north]);
+  return { type: "Polygon", coordinates: [[...ring, ...ring.slice(0, 1)]] };
 }

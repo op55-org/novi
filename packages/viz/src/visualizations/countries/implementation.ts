@@ -25,7 +25,7 @@ import {
 } from "../../settings.ts";
 import { isEmptyKey, keyText, MARK } from "../../table.ts";
 import { chromeColors } from "../../theme.ts";
-import { isDot, placeOf, shapeOf } from "./shapes.ts";
+import { placeOf, shapesOf } from "./shapes.ts";
 
 export interface CountriesSettings extends CommonSettings {
   /** The grouping naming the countries, by their names or their codes. */
@@ -130,12 +130,19 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
     }
     const view = viewFor([...drawn.keys()]);
     const pixel = 1 / pixelsPerDegree(view, context);
+    const placed = shapesOf([...drawn.keys()], pixel);
+    // Dots crowded out by the others around them are counted, never drawn under them.
+    issues.add(
+      "no-room",
+      country.name,
+      [...drawn].reduce((sum, [own, rows]) => sum + (placed.has(own) ? 0 : rows.length), 0),
+    );
     const shapes = (countries: readonly Country[]) => {
       const { codes, set } = fromGeoJSON({
         type: "FeatureCollection",
         features: countries.map((own) => ({
           type: "Feature",
-          geometry: shapeOf(own, pixel),
+          geometry: placed.get(own)?.shape ?? null,
           properties: null,
         })),
       }).geometries("geometry");
@@ -143,7 +150,10 @@ export const implementation: VisualizationImplementation<CountriesSettings> = {
     };
     // In the result's order, the dots after the outlines, so none is covered.
     const ordered = [...drawn]
-      .flatMap(([own, rows]) => rows.map((row) => ({ own, row, dot: isDot(own, pixel) })))
+      .flatMap(([own, rows]) => {
+        const shape = placed.get(own);
+        return shape ? rows.map((row) => ({ own, row, dot: shape.dot })) : [];
+      })
       .sort((a, b) => Number(a.dot) - Number(b.dot) || a.row - b.row);
     const merged = summed && shared;
     const rows = rowsOf(

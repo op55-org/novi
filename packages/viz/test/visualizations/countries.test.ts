@@ -4,6 +4,7 @@ import { WORLD } from "../../src/charts/world.ts";
 import * as fixtures from "../../src/fixtures.ts";
 import {
   type ChartDrawing,
+  chartToSVG,
   clickedValues,
   noticeTexts,
   resultStats,
@@ -285,5 +286,63 @@ describe("a map of countries", () => {
       ["Belgium", 9],
     ]);
     expect(await table(near)).toEqual(["Luxembourg", "Belgium"]);
+  });
+
+  /** The dots of a map drawn at a size: each one's middle, by its country as its tooltip names it. */
+  const dotsOf = (drawing: ChartDrawing, size: { width: number; height: number }) => {
+    const svg = chartToSVG(drawing, size);
+    return new Map(
+      [...svg.matchAll(/ d="([^"]*)"[^>]*><title>Orders\n([^<]*): \d+<\/title>/g)].flatMap(
+        ([, d = "", name = ""]) => {
+          const points = [...d.matchAll(/(-?[\d.]+)[ ,](-?[\d.]+)/g)].map(([, x, y]) => [
+            Number(x),
+            Number(y),
+          ]);
+          const middle = (side: number) => {
+            const own = points.map((point) => point[side] ?? 0);
+            return [Math.min(...own), Math.max(...own)] as const;
+          };
+          const [[left, right], [top, bottom]] = [middle(0), middle(1)];
+          return right - left < 8
+            ? [[name, { x: (left + right) / 2, y: (top + bottom) / 2 }] as const]
+            : [];
+        },
+      ),
+    );
+  };
+
+  it("sets dots that would hide each other beside each other, each to be seen and pointed at", async () => {
+    const size = { width: 320, height: 190 };
+    const result = byCountry([
+      ["Canada", 10],
+      ["Japan", 20],
+      ["Saint Martin", 3],
+      ["Sint Maarten", 26],
+    ]);
+    const { drawing, notices } = await seen(result, {}, size);
+    expect(notices).toEqual([]);
+    const dots = dotsOf(drawing, size);
+    const [one, other] = [dots.get("Saint Martin"), dots.get("Sint Maarten")];
+    if (one === undefined || other === undefined) throw new Error("a country has no dot");
+    const off = Math.hypot(one.x - other.x, one.y - other.y);
+    expect(off).toBeGreaterThan(3);
+    expect(off).toBeLessThan(8);
+  });
+
+  it("counts the countries its dots have no room for, and draws them all where they have", async () => {
+    const every = byCountry(allCountries().map(({ name }, index) => [name, index + 1]));
+    const size = { width: 320, height: 190 };
+    const { drawing, notices } = await seen(every, {}, size);
+    const drawn = drawing.marks.regions?.table.length ?? 0;
+    expect(drawn).toBeGreaterThan(220);
+    expect(drawn).toBeLessThan(every.rowCount);
+    expect(notices).toEqual([`${every.rowCount - drawn} rows are not shown, for want of room.`]);
+    const caribbean = byCountry(
+      ["Saint Martin", "Sint Maarten", "Anguilla", "Saint Kitts and Nevis"].map((name) => [
+        name,
+        1,
+      ]),
+    );
+    expect((await seen(caribbean, {}, size)).notices).toEqual([]);
   });
 });

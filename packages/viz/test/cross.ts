@@ -360,6 +360,19 @@ function byCountry(): { name: string; result: ResultSet }[] {
       ),
     },
     {
+      name: "count by country, of islands less than a pixel apart",
+      result: makeResult(
+        [country, COUNT],
+        [
+          ["Saint Martin", 3],
+          ["Sint Maarten", 26],
+          ["Anguilla", 4],
+          ["Canada", 10],
+          ["Japan", 20],
+        ],
+      ),
+    },
+    {
       name: "count by country, with what can go wrong",
       result: makeResult([country, COUNT], hard),
     },

@@ -17,7 +17,8 @@ import { type DataMark, keyOf, type Naming, rowValue } from "./placed.ts";
  * row gives it, with its rows' number (their sum where it adds up, else its
  * last row's), in the color that number takes on the scale, or the
  * ground's color where it has none; and it stands where that country does,
- * its outline drawn as the ground's is under it, or a dot of a few pixels.
+ * its outline drawn as the ground's is under it, or a dot of a few pixels,
+ * which no other dot hides. A country with no room for one is counted.
  */
 
 /** One shape an SVG draws. */
@@ -40,21 +41,27 @@ function shapesOf(svg: string): { painted: Shape[]; titled: { title: string; d: 
   return { painted, titled };
 }
 
-/** The pixels a path reaches across and down. */
-function extentOf(d: string): { wide: number; high: number } {
+/** The pixels a path reaches across and down, and its middle. */
+function extentOf(d: string): { wide: number; high: number; x: number; y: number } {
   const numbers = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
   const side = (from: number) => {
     const own = numbers.filter((_, index) => index % 2 === from);
-    return Math.max(...own) - Math.min(...own);
+    return [Math.min(...own), Math.max(...own)] as const;
   };
-  return { wide: side(0), high: side(1) };
+  const [[left, right], [top, bottom]] = [side(0), side(1)];
+  return { wide: right - left, high: bottom - top, x: (left + right) / 2, y: (top + bottom) / 2 };
 }
 
 /** Pixels a dot takes at most, across or down. */
 const DOT = 8;
 
+/** Pixels between the middles of two dots at least: nearer, one hides the other's middle. */
+const CLEAR = 2.5;
+
 /** What a country's region is to say and show. */
 interface Expected {
+  /** The rows it shows. */
+  rows: number;
   /** The names its rows give it, one of which it is drawn under. */
   names: string[];
   value: string;
@@ -90,6 +97,7 @@ function expectedOf(
       return [
         name,
         {
+          rows: shown.length,
           names: shown.map((row) => naming.value(place, keyOf(rowValue(result, place, row)))),
           value: sum === undefined ? (none === "(empty)" ? "–" : none) : naming.amount(color, sum),
           number: sum === undefined ? undefined : Number(sum),
@@ -139,6 +147,8 @@ export function regionFaults(
     const seen = new Set<string>();
     let astray = 0;
     let recolored = 0;
+    let hidden = 0;
+    const dots: { x: number; y: number }[] = [];
     for (const { title, d } of titled) {
       const found = [...expected].find(
         ([name, { names, value }]) =>
@@ -152,8 +162,11 @@ export function regionFaults(
       }
       const [name, { number }] = found;
       seen.add(name);
-      const { wide, high } = extentOf(d);
-      if (standing.get(name) !== d && (wide > DOT || high > DOT)) astray++;
+      const { wide, high, x, y } = extentOf(d);
+      const isDot = standing.get(name) !== d;
+      if (isDot && (wide > DOT || high > DOT)) astray++;
+      if (isDot && dots.some((dot) => Math.hypot(dot.x - x, dot.y - y) < CLEAR)) hidden++;
+      if (isDot) dots.push({ x, y });
       // The last shape painted along the path is the region over its ground.
       const drawn = painted.findLast((shape) => shape.d === d)?.fill ?? "";
       if (number === undefined) {
@@ -168,8 +181,16 @@ export function regionFaults(
         recolored++;
       }
     }
-    const lost = [...expected.keys()].filter((name) => !seen.has(name));
-    if (lost.length > 0) faults.push(`${lost.length} countries have no region (${lost[0]})`);
+    const lost = [...expected].filter(([name]) => !seen.has(name));
+    const said = (drawing.issues ?? [])
+      .filter(({ reason, column }) => reason === "no-room" && column === place)
+      .reduce((sum, { rows }) => sum + rows, 0);
+    if (lost.reduce((sum, [, { rows }]) => sum + rows, 0) !== said) {
+      faults.push(
+        `${lost.length} countries have no region (${lost[0]?.[0]}), and it says ${said} rows have no room`,
+      );
+    }
+    if (hidden > 0) faults.push(`${hidden} dots are drawn over another country's`);
     if (astray > 0) faults.push(`${astray} regions stand where another country does`);
     if (recolored > 0) {
       faults.push(`${recolored} regions are not drawn in the color their value takes on the scale`);
