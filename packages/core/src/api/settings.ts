@@ -130,8 +130,8 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
   // Reading ten million rows whole takes the slowest engine measured a second or two
   // (docs/architecture.md, "Proving it"); past that, opening a table is worth a period.
   largeTableRows: 10_000_000,
-  // Long enough to show weeks and a month-end. Of a table partitioned by month it reads two
-  // partitions, or three just after February (1 March reaches back to 30 January).
+  // Long enough to show weeks and a month-end. Its 31 days are in one to three of the partitions
+  // of a table kept by month: all in July on the 31st, and from 30 January on 1 March.
   largeTablePeriod: { amount: 30, unit: "day" },
 };
 

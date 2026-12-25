@@ -34,6 +34,7 @@ import { useAttempts } from "../../../app/saving.tsx";
 import { t } from "../../../i18n/index.ts";
 import { Button, IconButton, Link, NumberField, SegmentedControl } from "../../../ui/index.ts";
 import { DataList, type DataOption } from "../DataList.tsx";
+import { withTables } from "../metadata.ts";
 import { readOpening } from "../opening.ts";
 import { isWithheld, sourceFailure, useReadQuestion } from "../sources.ts";
 import { type Choice, ChoiceList } from "./ChoiceList.tsx";
@@ -493,7 +494,18 @@ export function SourceEditor({ close }: { close: () => void }) {
           : undefined;
       if (!attempt.current()) return;
       const result = await env.apply(
-        (query, context) => setSource(query, next, { ...context, opening: known?.opening }),
+        (query, context) =>
+          setSource(
+            query,
+            next,
+            // By the two answers this choice asked for, whatever the page has read since.
+            known
+              ? {
+                  ...withTables(context, known.tables, query.datasourceId),
+                  opening: known.opening,
+                }
+              : context,
+          ),
         attempt.signal,
       );
       if (!attempt.current() || result === undefined) return;

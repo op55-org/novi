@@ -299,6 +299,9 @@ const KEPT = "~";
 /** What starts a `q` that names the table a new question starts from. */
 const START = "start.";
 
+/** Whether an address's `q` starts a new question, and names no draft. */
+export const namesStart = (q: string): boolean => q.startsWith(START);
+
 const keptKey = (id: string) => `question-draft.${id}`;
 
 /**
@@ -380,7 +383,7 @@ export function keptKeyOf(keep: KeptWork, q: string | undefined): string | null 
 
 /** The draft an address's `q` names, as `DraftRead` says. */
 export function readDraftAddress(keep: KeptWork, q: string): DraftRead {
-  if (q.startsWith(START)) return readStart(q.slice(START.length));
+  if (namesStart(q)) return readStart(q.slice(START.length));
   if (!q.startsWith(KEPT)) return { kind: "foreign" };
   const dot = q.indexOf(".");
   const scope = q.slice(KEPT.length, dot);

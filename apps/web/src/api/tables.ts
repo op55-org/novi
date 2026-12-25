@@ -92,6 +92,45 @@ export function holdTable(queryClient: QueryClient, table: TableMetadata): void 
 }
 
 /**
+ * Asks the server for one table by itself, for a caller who acts on how it
+ * is now: neither an answer held, nor one already on its way for someone
+ * else. Null where it is not there for the person. The answer is the
+ * caller's alone; `holdAsked` gives it to the page.
+ */
+export async function askTable(
+  address: TableAddress,
+  signal: AbortSignal,
+): Promise<TableMetadata | null> {
+  const tables = [{ schema: address.schema, name: address.table }];
+  try {
+    const answer = await call(
+      metadataRoutes.tableFields,
+      { params: { id: address.datasourceId }, body: { tables } },
+      { signal },
+    );
+    const id = addressId(address);
+    return answer.tables.find((table) => addressId(addressOf(table)) === id) ?? null;
+  } catch (error) {
+    if (signal.aborted || !refused(error)) throw error;
+    return null;
+  }
+}
+
+/** Puts what `askTable` gave into the table's entry, over any read on its way since before. */
+export function holdAsked(
+  queryClient: QueryClient,
+  address: TableAddress,
+  table: TableMetadata | null,
+): void {
+  if (table) {
+    holdTable(queryClient, table);
+    return;
+  }
+  withdrawTable(queryClient, address);
+  absent(queryClient, tableKey(address));
+}
+
+/**
  * Query options for a table read by its id (a link names a table so), the
  * answer held in its entry too, where the screens that show it read it.
  */
@@ -415,16 +454,15 @@ export function useTables(addresses: readonly TableAddress[], options: { enabled
 }
 
 /**
- * Reads the entries of `addresses` that are not held or are stale, or with
- * `current` every one of them, and gives each: the table, or null where it
- * is not there for the person. When `signal` ends first, the answer is
- * disowned, and the reads nobody else waits for are stopped.
+ * Reads the entries of `addresses` that are not held or are stale, and
+ * gives each: the table, or null where it is not there for the person.
+ * When `signal` ends first, the answer is disowned, and the reads nobody
+ * else waits for are stopped.
  */
 export async function fetchTables(
   queryClient: QueryClient,
   addresses: readonly TableAddress[],
   signal?: AbortSignal,
-  { current = false }: { current?: boolean } = {},
 ): Promise<(TableMetadata | null)[]> {
   if (signal?.aborted) throw abortReason(signal);
   const waiting = waitersOf(queryClient);
@@ -448,12 +486,7 @@ export async function fetchTables(
     });
   };
   const reads = Promise.all(
-    addresses.map((address) =>
-      queryClient.fetchQuery({
-        ...tableQuery(queryClient, address),
-        ...(current ? { staleTime: 0 } : {}),
-      }),
-    ),
+    addresses.map((address) => queryClient.fetchQuery(tableQuery(queryClient, address))),
   );
   return new Promise((resolve, reject) => {
     const abort = () => {

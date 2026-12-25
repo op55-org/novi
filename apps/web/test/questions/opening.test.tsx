@@ -6,10 +6,11 @@ import {
   settingsForEveryone,
   settingsRoutes,
 } from "@novi/core";
+import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apiQuery, tableKey } from "../../src/api/index.ts";
+import { apiQuery, fetchTables, tableKey } from "../../src/api/index.ts";
 import { newQuestionSearch } from "../../src/features/questions/start.ts";
 import { column, resultOf } from "../dashboards/harness.tsx";
 import { useBoxes } from "../visualization/harness.tsx";
@@ -51,8 +52,9 @@ const recent = (period: { amount: number; unit: string } = { amount: 30, unit: "
   });
 
 const PHRASE = "Filter: Created at is in the previous 30 days and today";
+const ORDERS_AT = { datasourceId: DATASOURCE, schema: null, table: "orders" };
 /** Where the page holds Orders. */
-const ORDERS = tableKey({ datasourceId: DATASOURCE, schema: null, table: "orders" });
+const ORDERS = tableKey(ORDERS_AT);
 
 function shop(...tables: TableMetadata[]) {
   const api = new FakeQuestionApi();
@@ -63,6 +65,44 @@ function shop(...tables: TableMetadata[]) {
 
 /** What each run asked, by its first stage. */
 const asked = (api: FakeQuestionApi) => api.runs.map((run) => run.query?.stages[0]);
+
+/** The reads an opening makes, each as another part of the page may have asked for it before. */
+const READS = [
+  {
+    what: "the table",
+    method: "POST",
+    path: /\/tables\/fields$/,
+    ask: (client: QueryClient): Promise<unknown> => fetchTables(client, [ORDERS_AT]),
+  },
+  {
+    what: "the settings",
+    method: "GET",
+    path: /\/settings$/,
+    ask: (client: QueryClient): Promise<unknown> =>
+      client.fetchQuery({ ...apiQuery(settingsRoutes.get), staleTime: 0 }),
+  },
+];
+
+/** The shop as it was: Orders small, and large tables opening on nine months. */
+function before() {
+  const api = shop(orders, customers);
+  api.settings = { ...DEFAULT_INSTANCE_SETTINGS, largeTablePeriod: { amount: 9, unit: "month" } };
+  return api;
+}
+
+/** Has the page read Orders or the settings as they were, the answer still on its way, and then changes both. */
+async function askedBefore(
+  api: FakeQuestionApi,
+  client: QueryClient,
+  { method, path, ask }: (typeof READS)[number],
+) {
+  const held = api.wire.hold(method, path);
+  void ask(client).catch(() => undefined);
+  await waitFor(() => expect(held.count()).toBe(1));
+  api.tables = [large, customers];
+  api.settings = { ...DEFAULT_INSTANCE_SETTINGS };
+  return held;
+}
 
 /** The table a run read. */
 const sourceOf = (query: StructuredQuery | null | undefined) =>
@@ -218,6 +258,92 @@ describe("a new question on a large table", () => {
     },
   );
 
+  it.each(READS)(
+    "asks for $what itself, though an earlier read of it is on its way",
+    async (read) => {
+      const api = before();
+      const { router, queryClient } = openQuestion(api, "/question/new");
+      await screen.findByRole("option", { name: "Orders" });
+      const held = await askedBefore(api, queryClient, read);
+      await act(async () => router.history.push(address("orders")));
+      await screen.findByText("Opening the table");
+      await waitFor(() => expect(held.count()).toBe(2));
+      expect(api.runs).toHaveLength(0);
+      // Its own answer comes first, and the earlier one after it changes nothing.
+      held.release(1);
+      await screen.findByRole("button", { name: PHRASE });
+      await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
+      await act(async () => held.end());
+      expect(queryClient.getQueryData<TableMetadata>(ORDERS)?.large).toBe(true);
+      expect(screen.getByRole("button", { name: PHRASE })).toBeDefined();
+      expect(api.runs).toHaveLength(1);
+    },
+  );
+
+  it("asks for both again on Retry, and lets go of what the failed attempt asked for", async () => {
+    const api = before();
+    const held = api.wire.hold("POST", /\/tables\/fields$/);
+    const restore = api.wire.failWhile("GET", /\/settings$/, () =>
+      refuse(503, "unavailable", "The settings could not be read."),
+    );
+    openQuestion(api, address("orders"));
+    await screen.findByRole("heading", { name: "Novi could not open this table" });
+    // The other half of the pair is stopped with it.
+    expect(held.count()).toBe(0);
+    api.tables = [large, customers];
+    api.settings = { ...DEFAULT_INSTANCE_SETTINGS };
+    restore();
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(held.count()).toBe(1));
+    expect(api.runs).toHaveLength(0);
+    held.end();
+    await screen.findByRole("button", { name: PHRASE });
+    await waitFor(() => expect(asked(api)).toEqual([{ filters: [recent()] }]));
+  });
+
+  it("is a start of its own though one on the same table is open, and each comes back as it opened", async () => {
+    const api = shop(orders, customers);
+    const { router } = openQuestion(api, address("orders"));
+    const user = userEvent.setup();
+    await screen.findByRole("button", { name: "Data: Orders" });
+    await waitFor(() => expect(asked(api)).toEqual([{}]));
+
+    api.tables = [large, customers];
+    await user.click(screen.getByRole("button", { name: "New" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Question" }));
+    // The one used last is listed first.
+    const [again] = await screen.findAllByRole("option", { name: "Orders" });
+    await user.click(again as HTMLElement);
+    await screen.findByRole("button", { name: PHRASE });
+    await waitFor(() => expect(asked(api)).toEqual([{}, { filters: [recent()] }]));
+
+    /** How often an opening asked for the settings; what else shows them has them held. */
+    const openings = () => api.wire.callsTo("GET", /\/settings$/).length;
+    expect(openings()).toBe(2);
+    /** Goes `by` entries of the history, to a question with a period or without one. */
+    const go = async (by: number, period: boolean) => {
+      await act(async () => router.history.go(by));
+      await waitFor(() =>
+        expect([
+          screen.queryByRole("button", { name: "Data: Orders" }) !== null,
+          screen.queryByRole("button", { name: PHRASE }) !== null,
+        ]).toEqual([true, period]),
+      );
+    };
+    // Over the choice of data, from one start to the other, whose addresses are the same.
+    await go(-2, false);
+    await go(2, true);
+    // One at a time, and after another page.
+    await act(async () => router.history.back());
+    await screen.findByRole("heading", { name: "New question" });
+    await go(-1, false);
+    await act(() => router.navigate({ to: "/" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Data: Orders" })).toBeNull());
+    await go(-1, false);
+    // Neither was opened anew on the way.
+    expect(openings()).toBe(2);
+  });
+
   it("keeps the question it opened when a sync changes the table meanwhile", async () => {
     const api = shop();
     const { router, queryClient } = openQuestion(api, address("orders"));
@@ -279,6 +405,25 @@ describe("choosing a large table for a question already open", () => {
     await waitFor(() => expect(asked(api).at(-1)).toEqual({ filters: [recent()] }));
     expect(api.runs.filter((run) => sourceOf(run.query) === "orders")).toHaveLength(1);
   });
+
+  it.each(READS)(
+    "opens it by $what it asks for itself, though an earlier read of it is on its way",
+    async (read) => {
+      const api = before();
+      const { queryClient } = openQuestion(api, address("customers"));
+      await screen.findByRole("button", { name: "Data: Customers" });
+      await waitFor(() => expect(asked(api)).toEqual([{}]));
+      const held = await askedBefore(api, queryClient, read);
+      await choose(userEvent.setup(), "Customers", "Orders");
+      await waitFor(() => expect(held.count()).toBe(2));
+      held.release(1);
+      await screen.findByRole("button", { name: PHRASE });
+      await waitFor(() => expect(asked(api)).toEqual([{}, { filters: [recent()] }]));
+      await act(async () => held.end());
+      expect(screen.getByRole("button", { name: PHRASE })).toBeDefined();
+      expect(api.runs).toHaveLength(2);
+    },
+  );
 
   it("changes nothing when it cannot know how the table opens, and offers Retry", async () => {
     const api = shop();

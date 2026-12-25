@@ -3996,14 +3996,19 @@ the rule, and nothing else says what large means:
   question asks ends it. So a period the person removed stays removed on
   the next table, one they changed stays theirs though it is the setting's
   own by then, and a saved question of a whole table stays whole.
-- The page reads the table and the settings from the server for each
-  opening, whatever it holds of them from before (`readOpening`), and runs
-  nothing until then. When either cannot be read it says so, with Retry,
-  and does not open the whole table instead, nor by an earlier setting. A
-  question already open is left as it is. A new question's
-  address names the table alone (`?q=start.`), so someone else who opens
-  it gets the period their settings and access come to; for as long as
-  the page is open, back and forward find the question it opened as.
+- Each attempt at an opening asks the server for the table and the
+  settings itself (`readOpening`), whatever the page holds of them, and
+  whatever read of them is on its way from before, and runs nothing until
+  both have answered. It opens by that pair. When either cannot be read
+  the other is let go, and the page says so, with Retry, which asks for
+  both again: it does not open the whole table instead, nor by an earlier
+  setting. A question already open is left as it is.
+- A new question's address names the table alone (`?q=start.`), so
+  someone else who opens it gets the period their settings and access come
+  to. Two questions started from one table have the same address and are
+  two starts, told apart by their entries in the browser's history
+  (`usePlace`): each opens by what is so when it is started, and for as
+  long as the app stays loaded, back and forward find each as it opened.
 - An answer without rows whose only filter is a relative period on the
   main time column (`onlyPeriod`) says "No rows from the previous 30 days
   and today" and offers "Show all dates", which removes the filter.

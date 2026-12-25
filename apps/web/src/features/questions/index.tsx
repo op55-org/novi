@@ -28,7 +28,7 @@ import {
   savedDraft,
 } from "./draft.ts";
 import { useDatasources } from "./metadata.ts";
-import { type Opening, useOpening } from "./opening.ts";
+import { keepOpened, type Opening, openedAt, readPlace, useOpening, usePlace } from "./opening.ts";
 import { QuestionEditor, UnkeptLine } from "./QuestionEditor.tsx";
 import { useSqlSources } from "./sql/source.ts";
 import { firstLanguageOf, inLanguage } from "./sql/syntax.ts";
@@ -51,35 +51,36 @@ const newRoute = getRouteApi("/app/question/new");
  * saying nothing of it.
  *
  * A new question on a table opens once the table and the settings are
- * read (`useOpening`). From then on its address names the question it
- * opened as, for as long as the page is shown: going back to it finds the
- * same one, whatever sync or the settings say since.
+ * read (`useOpening`). From then on its place in the history names the
+ * question it opened as, for as long as the app stays loaded: going back to
+ * it finds the same one, whatever sync or the settings say since, and
+ * another question started from the same table is another (`usePlace`).
  */
 function useAddressedDraft(q: string | undefined): {
+  /** What names the address on this page. */
+  place: string | undefined;
   read: DraftRead | undefined;
   /** The draft being edited, kept while the address names nothing readable. */
   editing: QuestionDraft | undefined;
   /** How far a new question on a table has opened, while `read` is its start. */
   opening: Opening;
-  /** What any address names, a start this page has opened as the question it opened as. */
-  readAddress: (q: string) => DraftRead;
+  /** What a place names. */
+  readAddress: (place: string) => DraftRead;
 } {
   const keep = useKeptWork();
   const navigate = useNavigate();
+  const place = usePlace(keep, q);
   const asked = useMemo(() => (q === undefined ? undefined : readDraftAddress(keep, q)), [keep, q]);
-  const opened = useRef(new Map<string, DraftRead>());
-  const before = q === undefined ? undefined : opened.current.get(q);
+  // Once it has opened, a start is what it opened as, and is not read again.
+  const before = place === undefined ? undefined : openedAt(keep, place);
   const opening = useOpening(
     asked?.kind === "start" && before === undefined ? asked.start : undefined,
+    place,
   );
-  if (q !== undefined && opening.draft) {
-    opened.current.set(q, { kind: "draft", draft: opening.draft });
-  }
-  const readAddress = useCallback(
-    (address: string) => opened.current.get(address) ?? readDraftAddress(keep, address),
-    [keep],
-  );
-  const read = (q === undefined ? undefined : opened.current.get(q)) ?? asked;
+  if (place !== undefined && opening.draft) keepOpened(keep, place, opening.draft);
+  const started = before ?? opening.draft;
+  const readAddress = useCallback((named: string) => readPlace(keep, named), [keep]);
+  const read: DraftRead | undefined = started ? { kind: "draft", draft: started } : asked;
   const last = useRef<QuestionDraft | undefined>(undefined);
   if (read?.kind === "draft") last.current = read.draft;
   else if (read === undefined) last.current = undefined;
@@ -92,7 +93,7 @@ function useAddressedDraft(q: string | undefined): {
       replace: true,
     });
   }, [foreign, navigate]);
-  return { read, editing: last.current, opening, readAddress };
+  return { place, read, editing: last.current, opening, readAddress };
 }
 
 /** A new question on a table, until what it opens on is known; or why it cannot be. */
@@ -130,7 +131,7 @@ function QuestionSkeleton() {
 /** `/question/new`: what data, then the question; or the draft the address names. */
 export function NewQuestionPage() {
   const { q, mode, dashboard, owned } = newRoute.useSearch();
-  const { read, editing, opening, readAddress } = useAddressedDraft(q);
+  const { place, read, editing, opening, readAddress } = useAddressedDraft(q);
   const keep = useKeptWork();
   // The dashboard's draft, kept while a question is built for it: while it is held in memory
   // alone, choosing the data says so too, and asks before the tab unloads.
@@ -153,6 +154,7 @@ export function NewQuestionPage() {
         forDashboard={dashboard}
         editing={editing}
         owned={ownedQuestion ?? undefined}
+        place={place}
         readAddress={readAddress}
       />
     );
@@ -176,6 +178,7 @@ export function NewQuestionPage() {
       question={null}
       forDashboard={dashboard}
       owned={ownedQuestion ?? undefined}
+      place={place}
       readAddress={readAddress}
     />
   );
@@ -187,7 +190,7 @@ const savedRoute = getRouteApi("/app/question/$id");
 export function SavedQuestionPage() {
   const { id } = savedRoute.useParams();
   const { q } = savedRoute.useSearch();
-  const { read, editing, opening, readAddress } = useAddressedDraft(q);
+  const { place, read, editing, opening, readAddress } = useAddressedDraft(q);
   const question = useQuery(apiQuery(questionRoutes.get, { params: { id } }));
   // The question whose editor is open: from then on, the address is the editor's.
   const opened = useRef<string | null>(null);
@@ -236,7 +239,13 @@ export function SavedQuestionPage() {
   // it then meets the conflict of anything saved since, never writing over it.
   const initial = editing ? { ...editing, revision: editing.revision ?? 1 } : asSaved;
   return (
-    <QuestionEditor key={data.id} initial={initial} question={data} readAddress={readAddress} />
+    <QuestionEditor
+      key={data.id}
+      initial={initial}
+      question={data}
+      place={place}
+      readAddress={readAddress}
+    />
   );
 }
 
@@ -310,12 +319,14 @@ function NewSqlQuery({
   forDashboard,
   editing,
   owned,
+  place,
   readAddress,
 }: {
   forDashboard: string | undefined;
   editing: QuestionDraft | undefined;
   owned: OwnedQuestion | undefined;
-  readAddress: (q: string) => DraftRead;
+  place: string | undefined;
+  readAddress: (place: string) => DraftRead;
 }) {
   const sources = useSqlSources(null);
   const me = useMe();
@@ -376,6 +387,7 @@ function NewSqlQuery({
       question={null}
       forDashboard={forDashboard}
       owned={owned}
+      place={place}
       readAddress={readAddress}
     />
   );
