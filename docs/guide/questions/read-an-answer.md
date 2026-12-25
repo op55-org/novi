@@ -23,16 +23,16 @@ place.
 
 ## Limits
 
-| What | Limit |
+| What | Rule |
 | --- | --- |
-| Rows not summarized | The first 2,000, or as many as the question's own **Row limit** says, up to 10,000 |
-| Groups, and answers of SQL | Up to 10,000 |
-| Size of an answer | 64 MB. A longer one is cut, and says so. |
-| Time in the database | 5 minutes |
-| One person's questions at once | 4 on each server. The rest wait their turn, and one that has waited too long says to try again. |
+| Rows not summarized | The answer holds the first of them, as many as the line under it says. The question's own **Row limit** asks for another number, up to the most an answer may hold. |
+| Groups, and answers of SQL | The answer holds them all, up to that same most. |
+| Size | An answer too large is cut, and says so. |
+| Time in the database | A question that takes too long is stopped, and says so. |
+| One person's questions at once | A few run together. The rest wait their turn, and one that has waited too long says to try again. |
 
-Whoever runs Novi can change the size and the time
-([the settings](../reference/settings.md)).
+Size and time are [settings of the server](../reference/settings.md), with
+their numbers there.
 
 A chart drawn from the first rows of many shows only those. The notice
 under it says so. Group by something with fewer values, or filter.
