@@ -1,7 +1,7 @@
 import "./people.css";
 import { isNoviError, type OneTimeLink, type UserDetail, userRoutes } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Search, UserPlus, X } from "lucide-react";
+import { UserPlus } from "lucide-react";
 import { type FormEvent, useEffect, useState } from "react";
 import { apiQuery, call } from "../../../api/index.ts";
 import { isAbort, useLeaveSignal, useOneAtATime } from "../../../app/saving.tsx";
@@ -15,12 +15,12 @@ import {
   EmptyState,
   ErrorState,
   Field,
-  IconButton,
   Link,
   Loading,
   LoadMore,
   NoAccess,
   PageHeader,
+  SearchField as SearchInput,
   Skeleton,
   serverFieldErrors,
   Table,
@@ -114,7 +114,7 @@ export function PeoplePage() {
   );
 }
 
-/** A search box with a way to clear it, and how many it finds. */
+/** A list's search field, and how many it finds. */
 export function SearchField({
   value,
   onChange,
@@ -128,24 +128,11 @@ export function SearchField({
 }) {
   return (
     <div className="people-search">
-      <TextField
-        type="search"
-        icon={<Search />}
+      <SearchInput
         value={value}
-        onChange={(event) => onChange(event.target.value)}
+        onValueChange={onChange}
         aria-label={label}
         placeholder={label}
-        end={
-          value ? (
-            <IconButton
-              size="compact"
-              variant="quiet"
-              label={t("Clear the search")}
-              icon={<X />}
-              onClick={() => onChange("")}
-            />
-          ) : undefined
-        }
       />
       {count ? (
         <p className="people-search__count" aria-live="polite">

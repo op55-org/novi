@@ -475,6 +475,10 @@ alone, and its one action.
 | Rows not shown | Under a drawing, the rows it leaves out and why: "3 rows have no Created at and are not shown" |
 | Made by a newer version | A chart whose settings a newer version of Novi saved: "This chart was made by a newer version of Novi", "Update Novi to draw it.", and Show as table |
 
+Every list is searched by one field (`SearchField`). While it holds words
+it has a control to clear them, in place of the browser's own, which leaves
+the keyboard in the field and is 44 px on a touch screen.
+
 While a search waits for its answer, the list withdraws the previous
 choices, including from Enter. Each group has its own loading and failure
 state. Recently used comes first and names each table’s data source.

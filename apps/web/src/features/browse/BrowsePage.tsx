@@ -6,7 +6,6 @@ import {
   type TableSummary,
 } from "@novi/core";
 import { tableNames } from "@novi/query";
-import { Search, X } from "lucide-react";
 import { useState } from "react";
 import { type ListParts, searchWords, useListsParts, useMe } from "../../api/index.ts";
 import { Page } from "../../app/shell/Page.tsx";
@@ -15,7 +14,6 @@ import {
   ButtonLink,
   EmptyState,
   ErrorState,
-  IconButton,
   Link,
   LinkList,
   LinkListItem,
@@ -23,8 +21,8 @@ import {
   LoadMore,
   listEnd,
   PageHeader,
+  SearchField,
   SkeletonText,
-  TextField,
   useListPlace,
 } from "../../ui/index.ts";
 import { useDatasources } from "../questions/metadata.ts";
@@ -115,25 +113,11 @@ function Sources({ sources }: { sources: readonly DatasourceSummary[] }) {
     <>
       {building.length > 0 ? (
         <div className="browse__search">
-          <TextField
-            className="ui-list-search"
-            type="search"
-            icon={<Search />}
+          <SearchField
             value={search}
-            onChange={(event) => setSearch(event.target.value)}
+            onValueChange={setSearch}
             aria-label={t("Search tables")}
             placeholder={t("Search tables")}
-            end={
-              search ? (
-                <IconButton
-                  size="compact"
-                  variant="quiet"
-                  label={t("Clear the search")}
-                  icon={<X />}
-                  onClick={() => setSearch("")}
-                />
-              ) : undefined
-            }
           />
         </div>
       ) : null}

@@ -5,7 +5,7 @@ import {
   searchRoutes,
 } from "@novi/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronsUpDown, Folder, Search, UserRound } from "lucide-react";
+import { ChevronsUpDown, Folder, UserRound } from "lucide-react";
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { apiKey, apiQuery, searchWords, useListParts, useMe } from "../../api/index.ts";
 import { t } from "../../i18n/index.ts";
@@ -17,6 +17,7 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
+  SearchField,
   Skeleton,
   useFieldControl,
 } from "../../ui/index.ts";
@@ -182,18 +183,13 @@ export function CollectionPicker({
         </PopoverTrigger>
         <PopoverContent padding="none" className="app-picker-tree" aria-label={t("Collections")}>
           <div className="app-picker-tree__search">
-            <span className="ui-input ui-input--affixed" data-size="compact">
-              <span className="ui-input__icon" aria-hidden>
-                <Search />
-              </span>
-              <input
-                type="search"
-                value={typed}
-                onChange={(event) => setTyped(event.target.value)}
-                aria-label={t("Search collections")}
-                placeholder={t("Search collections")}
-              />
-            </span>
+            <SearchField
+              size="compact"
+              value={typed}
+              onValueChange={setTyped}
+              aria-label={t("Search collections")}
+              placeholder={t("Search collections")}
+            />
           </div>
           {typed.trim() === "" ? (
             <ul className="app-tree">

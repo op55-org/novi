@@ -366,6 +366,7 @@
   expect=text=No table matches “zebra”.
   shot=03-no-match
   click=role=button[name="Clear the search"]
+  expect-focus=role=searchbox[name="Search tables"]
   expect=role=link[name=/^Orders/]
   press=Control+k
   expect=role=combobox[name="Search and commands"]
