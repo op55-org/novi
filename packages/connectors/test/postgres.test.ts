@@ -1,9 +1,10 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { setTimeout as pause } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type FormValue, valueAt } from "@novi/core";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BATCH_BYTES,
   type Connection,
@@ -27,7 +28,7 @@ import { contextFor } from "./support/languages.ts";
 import { holdingRelay, watchOverlaps } from "./support/pg-statements.ts";
 import { RecordingRoom } from "./support/room.ts";
 import { TEST_RUN } from "./support/run-id.ts";
-import { until } from "./support/waiting.ts";
+import { soon, until } from "./support/waiting.ts";
 
 /**
  * The PostgreSQL driver against two engines, each with the fixture below:
@@ -143,15 +144,18 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
           },
         });
         try {
-          await expect(
-            list(fixture.settings({ host: "db.example" }), context, {
-              list: "schemas",
-              search: "",
-              limit: 1,
-              signal: controller.signal,
-              heldSecret: () => {},
-            }),
-          ).rejects.toThrow();
+          // While the address is still being looked up.
+          const answer = list(fixture.settings({ host: "db.example" }), context, {
+            list: "schemas",
+            search: "",
+            limit: 1,
+            signal: controller.signal,
+            heldSecret: () => {},
+          }).then(
+            () => "answered",
+            () => "ended",
+          );
+          expect(await soon(answer, "the end of the read")).toBe("ended");
         } finally {
           release();
         }
@@ -177,10 +181,15 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
             signal: controller.signal,
             heldSecret: () => {},
           });
+          const ended = answer.then(
+            () => "answered",
+            () => "ended",
+          );
           await relay.holding;
           controller.abort();
-          await expect(answer).rejects.toThrow();
-          await relay.disconnected;
+          // While the server's answer is still held.
+          expect(await soon(ended, "the end of the read")).toBe("ended");
+          await soon(relay.disconnected, "the end of its connection");
         } finally {
           await relay.close();
         }
@@ -332,9 +341,13 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         await looking.end();
       }
       controller.abort();
-      await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
+      await expect(soon(work, "the end of the run", 10)).rejects.toMatchObject({
+        code: "query-cancelled",
+      });
       // The server acts on the cancel request: the statement ended, and says so.
-      expect(await stopped).toMatchObject({ confirmed: true });
+      expect(await soon(Promise.resolve(stopped), "the server's word", 30)).toMatchObject({
+        confirmed: true,
+      });
       expect(await value("SELECT 1")).toBe(1);
     });
 
@@ -361,8 +374,9 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
         });
         await until(async () => (await running()) === 1, "the client's statement runs");
         child.kill("SIGKILL");
-        // An hour's statement, ended once the server sees its client is gone.
-        await until(async () => (await running()) === 0, "the server ends it");
+        // An hour's statement, ended once the server sees its client is gone: it looks every few
+        // seconds, so within as many looks of this test's as ten seconds have room for.
+        await until(async () => (await running()) === 0, "the server ends it", 500);
       } finally {
         child.kill("SIGKILL");
       }
@@ -406,36 +420,66 @@ function describeSpecifics(name: string, open: () => Promise<Fixture>, server: b
     );
 
     it.runIf(!server)("keeps a stopped run's place until its statement has ended", async () => {
-      const controller = new AbortController();
-      let stopped: Promise<StopOutcome> | undefined;
-      const started = Date.now();
-      const work = connection.run(
-        { kind: "sql", text: "SELECT pg_sleep(2)", params: [] },
-        {
-          runId: TEST_RUN,
-          signal: controller.signal,
-          timeoutMs: 3000,
-          lingering: (promise) => {
-            stopped = promise;
-          },
-        },
+      // The statement's answer is held, and time passes only as the test says.
+      const relay = await holdingRelay(Number(fixture.settings().port), "novi_held");
+      const source = await postgresDriver().connect(
+        fixture.settings({ port: relay.port }),
+        contextFor("postgres"),
       );
-      setTimeout(() => controller.abort(), 200);
-      await expect(work).rejects.toMatchObject({ code: "query-cancelled" });
-      // The run ends for its caller at once: its place is still kept.
-      expect(stopped).toBeDefined();
-      let settled = false;
-      void stopped?.then(() => {
-        settled = true;
-      });
-      await Promise.resolve();
-      expect(settled).toBe(false);
-      // PGlite ignores cancel requests, so the connection is cut after the
-      // grace period; nothing then says the statement ended, so the run keeps
-      // its place until PostgreSQL's own limit would have ended it (the run's
-      // 3 s and a margin of 2 s). Reported as what it is: not confirmed, and waited out.
-      expect(await stopped).toMatchObject({ confirmed: false, reason: /time limit/ });
-      expect(Date.now() - started).toBeGreaterThanOrEqual(4900);
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      try {
+        relay.arm();
+        const controller = new AbortController();
+        let stopped: Promise<StopOutcome> | undefined;
+        const work = source.run(
+          { kind: "sql", text: "SELECT 1 AS novi_held", params: [] },
+          {
+            runId: TEST_RUN,
+            signal: controller.signal,
+            timeoutMs: 3000,
+            lingering: (promise) => {
+              stopped = promise;
+            },
+          },
+        );
+        work.catch(() => undefined);
+        await soon(relay.holding, "the statement to be at the server");
+        controller.abort();
+        // The run ends for its caller at once, no time having passed; its place is still kept.
+        await expect(soon(work, "the end of the run")).rejects.toMatchObject({
+          code: "query-cancelled",
+        });
+        expect(stopped).toBeDefined();
+        let settled = false;
+        void stopped?.then(() => {
+          settled = true;
+        });
+        // The connection is cut once the server has had a second and a half to end the statement.
+        let cut = false;
+        void relay.disconnected.then(() => {
+          cut = true;
+        });
+        await vi.advanceTimersByTimeAsync(1_499);
+        await pause(50);
+        expect(cut).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await soon(relay.disconnected, "the end of its connection");
+        // Nothing then says the statement ended, so the run keeps its place until PostgreSQL's
+        // own limit would have ended it: the run's 3 s, and a margin of 2 s.
+        await vi.advanceTimersByTimeAsync(3_499);
+        await pause(50);
+        expect(settled).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        // Reported as what it is: not confirmed, and waited out.
+        expect(await soon(Promise.resolve(stopped), "the end of the wait")).toMatchObject({
+          confirmed: false,
+          reason: /time limit/,
+        });
+      } finally {
+        vi.useRealTimers();
+        await source.close();
+        await relay.close();
+      }
       expect(await value("SELECT 1")).toBe(1);
     });
 

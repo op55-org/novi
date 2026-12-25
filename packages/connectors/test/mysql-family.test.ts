@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { BATCH_BYTES, ByteMeter, READ_SLACK } from "../src/batch-bytes.ts";
 import { MARIADB_SERVER } from "../src/drivers/mariadb/driver.ts";
 import { MYSQL_SERVER } from "../src/drivers/mysql/driver.ts";
@@ -19,7 +19,7 @@ import {
   mysqlValue,
   namesADay,
 } from "../src/drivers/mysql-family/types.ts";
-import { type DriverValue, mariadbDriver, mysqlDriver } from "../src/index.ts";
+import { type DriverValue, mariadbDriver, mysqlDriver, type StopOutcome } from "../src/index.ts";
 import { type RunRoom, unboundedRoom } from "../src/room.ts";
 import { RunControl } from "../src/run-control.ts";
 import { contextFor } from "./support/languages.ts";
@@ -776,8 +776,25 @@ describe("stopping a statement", () => {
         "The database refused the request to stop the statement: Too many connections. Novi waited out the statement's own time limit.",
     });
     const silent = killer(() => new Promise<unknown[][]>(() => undefined), []);
-    // Its grace ends the wait: the answer never comes.
-    expect((await stopThread(silent.ask, 42, { graceMs: 50 })).confirmed).toBe(false);
+    // Its grace ends the wait, five seconds unless it is given another: the answer never comes.
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    try {
+      for (const [given, graceMs] of [
+        [{ graceMs: 50 }, 50],
+        [{}, 5_000],
+      ] as const) {
+        let outcome: StopOutcome | undefined;
+        void stopThread(silent.ask, 42, given).then((ended) => {
+          outcome = ended;
+        });
+        await vi.advanceTimersByTimeAsync(graceMs - 1);
+        expect(outcome).toBeUndefined();
+        await vi.advanceTimersByTimeAsync(1);
+        expect(outcome?.confirmed).toBe(false);
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("does not confirm a stop whose process list could not be read", async () => {

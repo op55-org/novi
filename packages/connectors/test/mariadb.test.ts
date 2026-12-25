@@ -19,7 +19,7 @@ import {
 } from "./engines/mysql-family.ts";
 import { contextFor } from "./support/languages.ts";
 import { RecordingRoom } from "./support/room.ts";
-import { until } from "./support/waiting.ts";
+import { soon, until } from "./support/waiting.ts";
 
 /**
  * The MariaDB driver against a real server, started for the run
@@ -444,10 +444,10 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
         .driver()
         .connect(settings(target, base.database, base.user, { maxConnections: 1 }), context());
       try {
-        // A run holds the pool's one connection until its rows are read.
+        // A run holds the pool's one connection until its rows are read, which no time of its own ends.
         const holding = await source.run(
           { kind: "sql", text: "SELECT 1 AS one", params: [], kinds: [] },
-          { runId: runId(), signal: signal(), timeoutMs: 30_000 },
+          { runId: runId(), signal: signal(), timeoutMs: 3_600_000 },
         );
         const controller = new AbortController();
         const listing = (async () => {
@@ -456,7 +456,8 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           }
         })();
         setTimeout(() => controller.abort(), 200);
-        await expect(listing).rejects.toMatchObject({
+        // While the connection it waits for is still held.
+        await expect(soon(listing, "the end of the cancelled read", 20)).rejects.toMatchObject({
           code: "query-cancelled",
           message: "Reading the tables was cancelled.",
         });
@@ -477,12 +478,15 @@ for (const target of [mariadbTarget(), mysqlTarget()]) {
           target.name === "MariaDB" ? ["max_statement_time", 0.3] : ["max_execution_time", 300];
         await admin.query(`SET SESSION ${name} = ${value}`);
         // Hours of work, but for its limit.
-        const error = await admin
-          .execute(
-            `SELECT COUNT(*) FROM ${["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map((letter) => `${base.database}.digits ${letter}`).join(", ")} WHERE a.d + b.d + c.d + d.d + e.d + f.d + g.d + h.d + i.d + j.d = ?`,
-            [95],
-          )
-          .catch((caught: unknown) => caught as { errno?: number });
+        const error = await soon(
+          admin
+            .execute(
+              `SELECT COUNT(*) FROM ${["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"].map((letter) => `${base.database}.digits ${letter}`).join(", ")} WHERE a.d + b.d + c.d + d.d + e.d + f.d + g.d + h.d + i.d + j.d = ?`,
+              [95],
+            )
+            .catch((caught: unknown) => caught as { errno?: number }),
+          "the end of the statement past its limit",
+        );
         expect((error as { errno?: number }).errno).toBe(target.name === "MariaDB" ? 1969 : 3024);
       } finally {
         await admin.end();
