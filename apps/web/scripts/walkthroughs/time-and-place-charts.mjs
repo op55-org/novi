@@ -429,6 +429,32 @@ async function tap(page, figure) {
   return "";
 }
 
+/**
+ * How far a finger drawn 120 pixels over a chart moves the page, up or, at
+ * the page's end, down: nothing where the chart keeps the finger to itself.
+ */
+async function swipe(page, figure) {
+  const session = await page.context().newCDPSession(page);
+  let moved = 0;
+  for (const yDistance of [-120, 120]) {
+    await figure.scrollIntoViewIfNeeded();
+    const box = await figure.boundingBox();
+    assert.ok(box);
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await session.send("Input.synthesizeScrollGesture", {
+      x,
+      y,
+      yDistance,
+      gestureSourceType: "touch",
+    });
+    moved = Math.abs(((await figure.boundingBox())?.y ?? box.y) - box.y);
+    if (moved > 0) break;
+  }
+  await session.detach();
+  return moved;
+}
+
 /** That the menu a tap opened is whole in the window: what is above or below it is out of reach. */
 async function inWindow(page, where) {
   const box = await page.getByRole("menu", { name: "Explore this value" }).boundingBox();
@@ -605,7 +631,13 @@ async function walkBoard(page, size) {
       console.log(
         `  ${Math.round(box?.width ?? 0)}×${Math.round(box?.height ?? 0)}: ${words.writes.join(" | ")}\n  ${words.notices}`,
       );
-      if (size === "phone") return shot(page, `phone-${chart.key.toLowerCase()}`);
+      if (size === "phone") {
+        await shot(page, `phone-${chart.key.toLowerCase()}`);
+        const moved = await swipe(page, figure);
+        console.log(`  swiped: the page moved ${Math.round(moved)} pixels`);
+        if (moved < 60) fault(where, `a finger over it moves the page ${moved} pixels of 120`);
+        return;
+      }
       const pointed = await hover(page, figure, chart.names);
       if (!pointed.found) fault(`${where}, pointed at`, `"${pointed.words}" names no row`);
     });
