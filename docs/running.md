@@ -314,8 +314,17 @@ row larger than 64 MB. Direct streams also end at their byte limit,
 1 GB. The last two are not settings. The file is then a valid file of
 the first rows, and Novi tells whoever downloaded it that there are more.
 Its run is recorded with what cut it in `query_executions.cut` (`rows`,
-`bytes` or `value`) and no `error_code`, for it did not fail. A download
-built on a SQL question that needs a final column check waits in a
+`bytes` or `value`) and no `error_code`, for it did not fail.
+
+A download that cannot go on breaks its connection instead, so its file is
+never taken for whole: at its time limit
+(`NOVI_DOWNLOAD_TIMEOUT_SECONDS`, 30 minutes unless set), when its
+database stops, or when Novi restarts. Its run is recorded with the
+`error_code` (`query-timeout`, `datasource-unavailable`,
+`query-cancelled`), which the page puts in words; one whose server was
+killed is not recorded.
+
+A download built on a SQL question that needs a final column check waits in a
 private file in the server's system temporary directory (Node's
 `os.tmpdir()`, usually `$TMPDIR` or `/tmp` on Unix). This includes
 emailed CSVs. Novi removes the directory entry before writing encrypted
