@@ -2,6 +2,7 @@ import { authRoutes, meRoutes, routeUrl, signInProviderRoutes } from "@novi/core
 import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { rowsOf } from "../src/db/database.ts";
+import type { ExternalIdentity } from "../src/identity/providers.ts";
 import { Browser } from "./support/browser.ts";
 import {
   CALLBACK,
@@ -25,11 +26,56 @@ import { elapse } from "./support/time.ts";
 let world: SamlWorld;
 let people = 0;
 
+/** Awaited between the checks of an answer and what follows them, where a server may be held up. */
+let between: ((identity: ExternalIdentity) => Promise<void>) | null = null;
+
 beforeAll(async () => {
-  world = await samlWorld({ admission: { newPeople: "anyone" } });
+  world = await samlWorld({
+    admission: { newPeople: "anyone" },
+    kind: (saml) => ({
+      ...saml,
+      complete: async (...given) => {
+        const identity = await saml.complete(...given);
+        await between?.(identity);
+        return identity;
+      },
+    }),
+  });
 });
 afterAll(() => world.stop());
-afterEach(() => world.idp.behave());
+afterEach(() => {
+  between = null;
+  world.idp.behave();
+});
+
+/**
+ * Holds the next answer once its checks have passed, for `ms`: what the
+ * server holds of it in memory moves back as `elapse` moves the database.
+ */
+function heldFor(ms: number, meanwhile: () => Promise<void> = async () => {}): void {
+  between = async (identity) => {
+    between = null;
+    await elapse(world.server, ms);
+    const back = (at: Date) => new Date(at.getTime() - ms);
+    if (identity.once) identity.once.until = back(identity.once.until);
+    if (identity.endsAt) identity.endsAt = back(identity.endsAt);
+    await meanwhile();
+  };
+}
+
+/** Runs the hourly pruning as the queue runs it. */
+async function prune(): Promise<void> {
+  const { jobs, db } = world.server.services;
+  await jobs.enqueue(db, { kind: "prune", dedupeKey: "prune", maxAttempts: 1 });
+  while (await jobs.runNext()) {}
+}
+
+const recorded = async (): Promise<number> =>
+  Number(
+    rowsOf(
+      await world.server.services.db.execute(sql`select count(*) as count from sign_in_answers`),
+    )[0]?.count,
+  );
 
 const someone = (attributes: SamlPerson["attributes"] = {}): SamlPerson => {
   const n = ++people;
@@ -126,6 +172,26 @@ describe("signing in", () => {
     expect(sessionIn(browser)).toBe(false);
     expect((await browser.call(meRoutes.get, {})).status).toBe(401);
     expect(world.idp.requests).toHaveLength(asked);
+  });
+
+  it("ends a session at the instant the provider says, and its cookie by then", async () => {
+    const began = Date.now();
+    const end = began + 30 * 60_000;
+    world.idp.say = { sessionEnds: end };
+    const { browser } = await world.signIn(someone());
+    const me = await browser.ok(meRoutes.get, {});
+    expect(me.sessionExpiresAt).toBe(new Date(end).toISOString());
+    const { maxAge = 0 } = browser.jar.get("__Host-novi_session") ?? {};
+    expect(maxAge * 1000).toBeLessThanOrEqual(end - began);
+    expect(maxAge * 1000).toBeGreaterThan(end - Date.now() - 1000);
+  });
+
+  it("starts no session past the provider's, though it was not when the answer came", async () => {
+    world.idp.say = { sessionEnds: Date.now() + 60_000 };
+    heldFor(2 * 60_000);
+    const before = await sessions();
+    expect(await world.signIn(someone())).toMatchObject({ failed: "expired", signedIn: false });
+    expect(await sessions()).toBe(before);
   });
 
   it("ends a session with the provider's, where that is sooner than its own", async () => {

@@ -1691,7 +1691,8 @@ provider changed first, sign-ins stop, and **Try it** says so.
 
 **Signing out** of Novi ends Novi's session alone. There is no single
 logout: signing out at the provider leaves Novi's session until **Sign in
-again after**, or until the provider's own session ends where it says when.
+again after**, or until the instant the provider's answer said its own
+session ends (`SessionNotOnOrAfter`), whichever comes first.
 
 **When it is refused**, the person is told only that Novi could not trust
 the answer. **Try it** says which check it did not pass and what to

@@ -5575,7 +5575,10 @@ provider takes) or public.
    refused), issuer, audience, expiry, and nonce.
    User information, when fetched, must be about the same subject.
 4. **Who gets in** (below), in one transaction with the session it
-   starts. The browser goes to the return path, signed in; or to
+   starts. Where the provider names an instant its own session ends by,
+   Novi's ends then at the latest, on the database's clock, and so does
+   its cookie; past it there is no session to start. The browser goes to
+   the return path, signed in; or to
    `/auth/sign-in?failed=<kind>&provider=<id>`, where the page says in
    Novi's words what happened and what to do (`SIGN_IN_FAILURES`). Every
    refusal by the provider's rules is told as `not-admitted`, so the words
@@ -5674,8 +5677,9 @@ refused. Email and name come from the attributes providers commonly use,
 or those named in the settings. Attributes are the claims of
 [who gets in](#who-gets-in), beside the name ID (as `NameID`). SAML has no
 word for a verified address, so one counts only where the provider's rules
-vouch for it. Where the provider says when its session ends
-(`SessionNotOnOrAfter`), Novi's ends then too, if that is sooner.
+vouch for it. The instant the provider's own session ends by is
+`SessionNotOnOrAfter`, with no allowance; the earliest, where it says
+several.
 
 **Started at the provider.** An answer nobody asked for is refused, with
 words that say to start at Novi, unless the provider's settings allow it:

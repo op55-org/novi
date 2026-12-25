@@ -9,7 +9,11 @@ import {
   signInProviderRoutes,
 } from "@novi/core";
 import type { DatabaseHandle } from "../../src/db/database.ts";
-import { createSignInRegistry, passwordProvider } from "../../src/identity/providers.ts";
+import {
+  createSignInRegistry,
+  passwordProvider,
+  type RedirectProvider,
+} from "../../src/identity/providers.ts";
 import { createSamlProvider, type SamlOptions } from "../../src/identity/saml/provider.ts";
 import { Browser, type Visit } from "./browser.ts";
 import { type SamlPerson, type SamlTestProvider, startSamlProvider } from "./saml-provider.ts";
@@ -100,14 +104,20 @@ export async function samlWorld(
     /** Settings beside where the provider's own come from. */
     settings?: FormValue;
     saml?: SamlOptions;
+    /** The kind as the server has it, for a test that stands between it and the shared code. */
+    kind?: (saml: RedirectProvider) => RedirectProvider;
+    /** Where Novi is, when not at `SITE`. */
+    site?: string;
     env?: Record<string, string>;
     database?: DatabaseHandle;
   } = {},
 ): Promise<SamlWorld> {
+  const { site = SITE, kind = (saml) => saml } = options;
+  const callback = `${site}/auth/saml/callback`;
   const serve = (database?: DatabaseHandle): Promise<TestServer> => {
     const registry = createSignInRegistry();
     registry.register(passwordProvider);
-    registry.register(createSamlProvider({ timeoutMs: 1500, ...options.saml }));
+    registry.register(kind(createSamlProvider({ timeoutMs: 1500, ...options.saml })));
     return createTestServer({
       env: { NOVI_SITE_URL: SITE, NOVI_SIGN_IN_LOOPBACK_HTTP: "true", ...options.env },
       signIn: registry,

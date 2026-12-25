@@ -9,9 +9,9 @@ import {
 import { and, eq, gt, isNotNull, isNull, sql } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { getCookie } from "hono/cookie";
-import { type Executor, olderServerMessage } from "../db/database.ts";
+import { type Executor, olderServerMessage, rowsOf } from "../db/database.ts";
 import { isUniqueViolation } from "../db/errors.ts";
-import { DB_NOW, interval } from "../db/now.ts";
+import { DB_CLOCK, DB_NOW, interval } from "../db/now.ts";
 import {
   type SignInPurpose,
   signInAnswers,
@@ -486,14 +486,7 @@ async function finish(
     if (attempt === null && !identity.once) {
       throw new Error("A kind took an answer nobody asked for and did not say how it is used up.");
     }
-    signedIn = await signInThrough(
-      services,
-      provider.id,
-      arrival.revision,
-      identity,
-      arrival.answer.at,
-      request,
-    );
+    signedIn = await signInThrough(services, provider.id, arrival.revision, identity, request);
   } catch (error) {
     if (error instanceof SignInError)
       return fail(error.failure, error.problem, failTo(error.failure));
@@ -557,19 +550,27 @@ async function useOnce(
   return rows.length > 0;
 }
 
+/** Whether `end` is past on the database's clock as it runs. */
+async function isPast(executor: Executor, end: Date): Promise<boolean> {
+  const [row] = rowsOf(
+    await executor.execute(sql`select ${end.toISOString()}::timestamptz <= ${DB_CLOCK} as past`),
+  );
+  return row?.past === true;
+}
+
 /**
  * Decides and acts on a sign-in in one transaction with its session, the
  * provider's row held so it cannot be turned off or changed meanwhile. A
  * first sign-in made twice at once meets the other's account or identity
  * and is decided again. An answer good for one use is used up whether or
- * not the rules let its person in.
+ * not the rules let its person in. The session ends by the instant the
+ * provider names (`ExternalIdentity.endsAt`), and there is none past it.
  */
 async function signInThrough(
   services: Services,
   providerId: string,
   revision: number,
   identity: ExternalIdentity,
-  at: Date,
   request: RequestInfo,
 ): Promise<SignedIn | Refused> {
   const refused = (failure: SignInFailure, byAddress = false): Refused => ({ failure, byAddress });
@@ -586,17 +587,23 @@ async function signInThrough(
         if (identity.once && !(await useOnce(tx, providerId, identity.once))) {
           return refused("used");
         }
-        const lifetimeMs = Math.min(
-          row.sessionHours * 60 * 60_000,
-          identity.endsAt ? identity.endsAt.getTime() - at.getTime() : Infinity,
-        );
-        if (lifetimeMs <= 0) return refused("expired");
+        // Judged only once the provider's row is had, which may have been waited for.
+        const endsAt = identity.endsAt ?? null;
+        if (endsAt !== null && (await isPast(tx, endsAt))) return refused("expired");
         const rules = rulesOf(row);
         const plan = await planSignIn(tx, rules, identity, { lock: true });
         if (!plan.admitted) return refused(plan.failure, plan.byAddress);
         const userId = await applyPlan(services, tx, rules, identity, plan, request);
         await confirmDeliveryAddress(tx, userId, plan.verifiedEmail);
-        const started = await createSession(services, tx, userId, row.id, request, lifetimeMs);
+        const started = await createSession(
+          services,
+          tx,
+          userId,
+          row.id,
+          request,
+          row.sessionHours * 60 * 60_000,
+          endsAt,
+        );
         await audit(
           services,
           tx,

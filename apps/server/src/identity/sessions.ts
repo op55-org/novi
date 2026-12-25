@@ -2,7 +2,7 @@ import { newId } from "@novi/core";
 import { and, desc, eq, lt, ne, notInArray, or, sql } from "drizzle-orm";
 import { inIds } from "../db/arrays.ts";
 import type { Executor } from "../db/database.ts";
-import { DB_NOW, interval } from "../db/now.ts";
+import { DB_CLOCK, DB_NOW, interval } from "../db/now.ts";
 import { sessions, users } from "../db/schema.ts";
 import { hashToken, newToken } from "../platform/tokens.ts";
 import { audit } from "../services/audit.ts";
@@ -36,15 +36,17 @@ export interface SessionInfo {
 /**
  * Starts a session and returns its token, which only the cookie holds. It
  * ends at the absolute lifetime, or at `lifetimeMs` when that is shorter
- * (a provider's own, after which the person signs in through it again).
- * Its times, and the person's last sign-in, are on the database's clock
+ * (a provider's own, after which the person signs in through it again),
+ * and never after `endsBy` (when the provider ends its own session). Its
+ * times, and the person's last sign-in, are on the database's clock
  * (`DB_NOW`). When it would pass `MAX_SESSIONS_PER_PERSON`, the person's
  * oldest session ends, and an audit event (`session.oldest-ended`) says
  * so. `executor` must be a transaction: the person's row is locked before
  * the oldest are counted (every sign-in locks it to check the person, and
  * writing their last sign-in here locks it too), so two sign-ins of one
  * person at once, on any servers, take turns and the ceiling holds.
- * `lifetimeMs` in the answer is how long it lasts from now, for the cookie.
+ * `lifetimeMs` in the answer is how long it lasts yet, for the cookie: to
+ * its end as written, on that same clock.
  */
 export async function createSession(
   services: Pick<Services, "clock" | "config">,
@@ -53,6 +55,7 @@ export async function createSession(
   method: string,
   request: RequestInfo | null,
   lifetimeMs?: number,
+  endsBy: Date | null = null,
 ): Promise<{ token: string; session: SessionInfo; lifetimeMs: number }> {
   const token = newToken();
   const lifetime = Math.min(services.config.sessions.absoluteMs, lifetimeMs ?? Infinity);
@@ -67,11 +70,17 @@ export async function createSession(
       method,
       createdAt: DB_NOW,
       lastSeenAt: DB_NOW,
-      expiresAt: sql`${DB_NOW} + ${interval(lifetime)}`,
+      // `least` passes over a null.
+      expiresAt: sql`least(${DB_NOW} + ${interval(lifetime)}, ${endsBy?.toISOString() ?? null}::timestamptz)`,
       ipAddress: request?.ipAddress ?? null,
       userAgent: request?.userAgent?.slice(0, 500) ?? null,
     })
-    .returning({ expiresAt: sessions.expiresAt });
+    .returning({
+      expiresAt: sessions.expiresAt,
+      lifetimeMs: sql`extract(epoch from (${sessions.expiresAt} - ${DB_CLOCK})) * 1000`.mapWith(
+        Number,
+      ),
+    });
   if (!started) throw new Error("A session was not written.");
   const ended = await executor
     .delete(sessions)
@@ -104,7 +113,11 @@ export async function createSession(
       },
     );
   }
-  return { token, session: { id, userId, expiresAt: started.expiresAt }, lifetimeMs: lifetime };
+  return {
+    token,
+    session: { id, userId, expiresAt: started.expiresAt },
+    lifetimeMs: Math.max(0, started.lifetimeMs),
+  };
 }
 
 /**

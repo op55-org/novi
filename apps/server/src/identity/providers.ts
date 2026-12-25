@@ -80,7 +80,7 @@ export interface ExternalIdentity {
    * server until then.
    */
   once?: { id: string; until: Date };
-  /** When the provider says the person must sign in again, where it does: the session ends by then. */
+  /** When the provider says the person must sign in again, where it does: the session never lasts longer. */
   endsAt?: Date | null;
 }
 

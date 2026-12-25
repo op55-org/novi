@@ -20,6 +20,8 @@ interface Cookie {
   path: string;
   /** In lower case; `lax` when absent. */
   sameSite?: string;
+  /** How long it was set to last, in seconds. */
+  maxAge?: number;
 }
 
 export interface Visit {
@@ -83,7 +85,15 @@ export class Browser {
       if (sameSite === "none" && !secure) continue;
       const gone = attributes.some((a) => /^\s*max-age=0\s*$/i.test(a)) || value === "";
       if (gone) this.jar.delete(name);
-      else this.jar.set(name, { value, path, sameSite });
+      else {
+        const maxAge = attribute("max-age");
+        this.jar.set(name, {
+          value,
+          path,
+          sameSite,
+          ...(maxAge === undefined ? {} : { maxAge: Number(maxAge) }),
+        });
+      }
     }
   }
 
