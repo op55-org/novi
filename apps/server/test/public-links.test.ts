@@ -12,6 +12,7 @@ import {
   publicLinkRoutes as manage,
   newId,
   type Parameter,
+  type ParameterTarget,
   type ParameterValue,
   type ParameterValues,
   permissionRoutes,
@@ -1017,6 +1018,56 @@ describe("a published copy", () => {
     // Of the four orders the other filter still keeps two.
     expect(await counts({ area: null })).toEqual([2, 4, "none", 4, "none"]);
     expect(await counts({})).not.toContain("none");
+  });
+
+  it("leaves out a card whose filter a later change of its SQL made unfit, and lists it", async () => {
+    const { admin, ids, server } = w;
+    const query = (tag: { multiple?: true }) => ({
+      type: "native" as const,
+      version: 1 as const,
+      language: "sql",
+      datasourceId: ids.source,
+      text: "select id from public.orders where region in ({{area}})",
+      tags: [{ name: "area", type: "text" as const, kind: "value" as const, ...tag }],
+    });
+    const byArea = await admin.ok(questionRoutes.create, {
+      body: { name: "By area", collectionId: ids.shared, query: query({ multiple: true }) },
+    });
+    const area = { id: "area", slug: "area", name: "Area", type: "text" as const };
+    const card = (questionId: string, y: number, target: ParameterTarget) => ({
+      id: newId(),
+      tabId: null,
+      kind: "question" as const,
+      questionId,
+      x: 0,
+      y,
+      w: 8,
+      h: 6,
+      wiring: [{ parameterId: area.id, target }],
+    });
+    const { id } = await admin.ok(boards.create, {
+      body: {
+        name: "Areas",
+        description: null,
+        collectionId: ids.shared,
+        tabs: [],
+        parameters: [{ ...area, multiple: true, default: ["EMEA"] }],
+        cards: [
+          card(ids.ordersQuestion, 0, { type: "column", stage: 0, column: col("region") }),
+          card(byArea.id, 6, { type: "tag", name: "area" }),
+        ],
+      },
+    });
+    const target = { kind: "dashboard" as const, id };
+    expect((await admin.ok(manage.preview, { body: target })).omitted).toEqual([]);
+    await admin.ok(questionRoutes.update, {
+      params: { id: byArea.id },
+      body: { revision: byArea.revision, query: query({}) },
+    });
+    const link = await makeLink(admin, target);
+    expect(link.preview.omitted).toEqual([{ text: "By area" }]);
+    const page = await server.client().ok(visit.page, {}, link.options);
+    expect(page.cards).toHaveLength(1);
   });
 
   it("opens the same address after replacing and then retiring the installation key", async () => {
