@@ -386,6 +386,9 @@ describe("trying a provider", () => {
         { name: "groups", value: ["sales", " field "] },
         { name: "address", value: { country: "HR" } },
       ],
+      warnings: [
+        { name: "several-addresses", words: "The provider sent more than one email address." },
+      ],
       decision: {
         admitted: false,
         failure: "not-admitted",
@@ -401,6 +404,8 @@ describe("trying a provider", () => {
     expect(app.router.state.location.hash).toBe("");
     const [completed] = api.callsTo("POST", /\/trial\/complete$/);
     expect(completed?.body).toEqual({ response: "state=t1&code=c0de" });
+    // What to mend at the provider, though the answer is good.
+    expect(screen.getByText("The provider sent more than one email address.")).toBeTruthy();
     // Values as written, blanks kept; what Novi would do, in its own words.
     expect(screen.getByText(" field ", { normalizer: (text) => text })).toBeTruthy();
     expect(screen.getByText('{"country":"HR"}')).toBeTruthy();

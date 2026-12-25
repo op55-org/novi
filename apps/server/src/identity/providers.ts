@@ -82,6 +82,12 @@ export interface ExternalIdentity {
   once?: { id: string; until: Date };
   /** When the provider says the person must sign in again, where it does: the session never lasts longer. */
   endsAt?: Date | null;
+  /**
+   * What an administrator should know of the answer although it is good:
+   * names of its kind's `problems`. A trial says them in words; a sign-in
+   * goes on.
+   */
+  warnings?: readonly string[];
 }
 
 /** A provider's addresses on this site. */

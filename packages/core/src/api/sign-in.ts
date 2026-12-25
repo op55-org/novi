@@ -91,8 +91,8 @@ export type SignInFailure = z.infer<typeof signInFailureSchema>;
 
 /**
  * What a trial found wrong with a response that did not pass the checks
- * (`invalid-response`), or with reaching the provider, for the
- * administrator who ran it. Each kind of provider names its own problems
+ * (`invalid-response`), or with reaching the provider, or doubtful in one
+ * that did, for the administrator who ran it. Each kind of provider names its own problems
  * and says each in Novi's words, never the provider's text.
  */
 export const trialProblemSchema = z.strictObject({
@@ -435,6 +435,8 @@ export const trialAnswerSchema = z.discriminatedUnion("status", [
     }),
     /** Every claim the provider gave, by name. */
     claims: z.array(z.strictObject({ name: z.string(), value: jsonSchema })),
+    /** What to mend at the provider although the answer is good, in its kind's words. */
+    warnings: z.array(trialProblemSchema),
     decision: trialDecisionSchema,
   }),
 ]);

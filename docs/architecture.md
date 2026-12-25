@@ -5683,7 +5683,8 @@ and block ciphers whose padding can be guessed at.
 **Who it is about** is the name ID, exactly as written, or an attribute
 the administrator names; a transient name ID identifies no one and is
 refused. Email and name come from the attributes providers commonly use,
-or those named in the settings. Attributes are the claims of
+or those named in the settings. Of several addresses the first is taken,
+and a trial warns of it. Attributes are the claims of
 [who gets in](#who-gets-in), beside the name ID (as `NameID`). SAML has no
 word for a verified address, so one counts only where the provider's rules
 vouch for it. The instant the provider's own session ends by is
@@ -5759,7 +5760,8 @@ sealed in the transaction, which completing it deletes), which the page
 takes out of the address and posts to
 `/api/v1/sign-in-providers/:id/trial/complete`; the server completes it
 once, for the administrator who began it, and answers with who the
-provider said signed in, every claim, and what Novi would do with them.
+provider said signed in, every claim, what to mend at the provider though
+the answer is good (its kind's warnings), and what Novi would do with it.
 It is shown once and stored nowhere. From the claims shown, a value can be
 mapped to a group or a claim to an attribute, as a change to save.
 

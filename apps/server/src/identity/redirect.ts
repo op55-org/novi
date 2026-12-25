@@ -705,6 +705,7 @@ export async function completeTrial(
     entityType: "sign-in-provider",
     entityId: providerId,
   });
+  const inWords = (name: string) => ({ name, words: implementation.problems[name] ?? name });
   let identity: ExternalIdentity;
   try {
     const config = configOf(services, row);
@@ -726,14 +727,10 @@ export async function completeTrial(
         failure: error.failure,
         problem: error.problem,
       });
-      const { problem } = error;
       return {
         status: "failed",
         failure: error.failure,
-        problem:
-          problem === null
-            ? null
-            : { name: problem, words: implementation.problems[problem] ?? problem },
+        problem: error.problem === null ? null : inWords(error.problem),
       };
     }
     throw error;
@@ -753,6 +750,7 @@ export async function completeTrial(
     claims: Object.entries(identity.claims)
       .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
       .map(([name, value]) => ({ name, value })),
+    warnings: (identity.warnings ?? []).map(inWords),
     decision: await describePlan(services.db, rules, plan),
   };
 }

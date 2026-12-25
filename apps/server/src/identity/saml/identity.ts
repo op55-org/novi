@@ -1,6 +1,6 @@
-import { emailSchema, type Json } from "@novi/core";
+import { emailSchema, type Json, normalizeEmail } from "@novi/core";
 import type { ExternalIdentity } from "../providers.ts";
-import { untrusted } from "./problems.ts";
+import { type SamlProblem, untrusted } from "./problems.ts";
 import type { Assertion } from "./response.ts";
 
 /**
@@ -47,23 +47,31 @@ const NAME_ID = "NameID";
 /** What the assertion says of the person. Throws a `SignInError` when it does not say who they are. */
 export function identityOf(assertion: Assertion, names: AttributeNames): ExternalIdentity {
   const { attributes, nameId } = assertion;
-  const named = (name: string) => first(attributes.get(name));
+  const named = (name: string) => filled(attributes.get(name));
   const lower = new Map([...attributes].map(([name, values]) => [name.toLowerCase(), values]));
-  const usual = (known: readonly string[]) => {
+  /** What the first of `known` that holds anything holds. */
+  const usual = (known: readonly string[]): string[] => {
     for (const name of known) {
-      const value = first(lower.get(name.toLowerCase()));
-      if (value !== null) return value;
+      const values = filled(lower.get(name.toLowerCase()));
+      if (values.length > 0) return values;
     }
-    return null;
+    return [];
   };
+  const first = (values: readonly string[]) => values[0] ?? null;
 
-  const given = names.email !== null ? named(names.email) : usual(USUAL.email);
+  const addresses = names.email !== null ? named(names.email) : usual(USUAL.email);
+  const given = first(addresses);
   // Held to the schema an invitation's address is, and normalized as it is.
   const email = emailSchema.safeParse(
     given ?? (names.email === null && nameId?.format === EMAIL_FORMAT ? nameId.value : null),
   );
-  const parts = [usual(USUAL.given), usual(USUAL.family)].filter((part) => part !== null);
+  const parts = [first(usual(USUAL.given)), first(usual(USUAL.family))].filter(
+    (part) => part !== null,
+  );
   const full = parts.length > 0 ? parts.join(" ") : null;
+
+  const warnings: SamlProblem[] =
+    new Set(addresses.map(normalizeEmail)).size > 1 ? ["several-addresses"] : [];
 
   // No prototype: an attribute may have any name, `__proto__` among them.
   const claims: Record<string, Json> = Object.create(null);
@@ -76,16 +84,17 @@ export function identityOf(assertion: Assertion, names: AttributeNames): Externa
     email: email.success ? email.data : null,
     // SAML has no word for it: the provider's rules may vouch for its addresses.
     emailVerified: null,
-    name: names.name !== null ? named(names.name) : (usual(USUAL.name) ?? full),
+    name: names.name !== null ? first(named(names.name)) : (first(usual(USUAL.name)) ?? full),
     claims,
     once: { id: assertion.id, until: assertion.until },
     endsAt: assertion.sessionEndsAt,
+    warnings,
   };
 }
 
-/** An attribute's one or first value with anything in it, without blanks at its ends. */
-function first(values: readonly string[] | undefined): string | null {
-  return values?.map((value) => value.trim()).find((value) => value !== "") ?? null;
+/** An attribute's values that hold anything, without blanks at their ends. */
+function filled(values: readonly string[] | undefined): string[] {
+  return (values ?? []).map((value) => value.trim()).filter((value) => value !== "");
 }
 
 /**

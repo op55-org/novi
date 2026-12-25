@@ -588,6 +588,31 @@ describe("a trial", () => {
     }
   });
 
+  it("warns where the provider sends several addresses, of which Novi takes the first", async () => {
+    const warned = async (email: string | string[]) => {
+      const { browser, response } = await tryAs(samlPerson("addressed", { email }));
+      const { body } = await complete(browser, response);
+      expect(body).toMatchObject({ status: "signed-in" });
+      const { identity, warnings } = body as {
+        identity: { email: string };
+        warnings: { name: string; words: string }[];
+      };
+      return { email: identity.email, warnings };
+    };
+    expect(await warned(["one@example.com", "two@example.com"])).toEqual({
+      email: "one@example.com",
+      warnings: [
+        {
+          name: "several-addresses",
+          words: expect.stringMatching(/more than one email address.*takes the first/),
+        },
+      ],
+    });
+    for (const same of ["one@example.com", ["one@example.com", "One@Example.com", ""]]) {
+      expect(await warned(same)).toEqual({ email: "one@example.com", warnings: [] });
+    }
+  });
+
   it("is completed by no one but the administrator who ran it", async () => {
     const another = await world.server.addUser(world.admin, {
       email: "second.admin@example.com",

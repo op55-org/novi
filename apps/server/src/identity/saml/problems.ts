@@ -43,6 +43,8 @@ export const SAML_PROBLEMS = {
     "The assertion does not say who signed in: it has no name ID, or lacks the identifier attribute set here.",
   "transient-subject":
     "The provider sends another name ID at each sign-in. Have it send one that stays the same, or set the attribute that does as the identifier.",
+  "several-addresses":
+    "The provider sent more than one email address, and Novi takes the first. Have it send one, or name another attribute for the address.",
   denied: "The provider would not sign the person in. Check that they may use Novi there.",
   "request-refused":
     "The provider did not accept Novi's request. Check that what is shown here is registered there exactly, and that it does not require signed requests.",
