@@ -17,16 +17,20 @@ import {
   ROOT_COLLECTION_ID,
   resultRows,
   runRoutes,
+  subscriptionRoutes,
   uploadRoutes,
 } from "@novi/core";
+import { sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { NoviApp } from "../src/app.ts";
+import { openEmbeddedDatabase } from "../src/db/database.ts";
 import { POSTGRES_PROGRAMS, POSTGRES_URL } from "./support/cluster.ts";
-import { serverVolume } from "./support/compose.ts";
+import { handedOn, serverVolume } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
 import { type FreshDatabase, freshDatabase, hasPostgres, testSession } from "./support/postgres.ts";
 import { runEvents, runResult } from "./support/sample-world.ts";
 import { TestClient } from "./support/server.ts";
+import { smtpServer } from "./support/smtp.ts";
 import { listedTables } from "./support/tables.ts";
 
 /**
@@ -34,6 +38,8 @@ import { listedTables } from "./support/tables.ts";
  * process, then follows the guide's own commands ("Backups" in
  * `docs/running.md`), read from the guide, and asks the restored server
  * what was asked of the first. A command the test does not know fails it.
+ * A report is due in the backup, and the restored server must send it to no
+ * one: its relay counts who connects.
  *
  * There is no Docker here: a container's command is run on this machine
  * instead, on the folder and the database that stand for the container's
@@ -120,6 +126,8 @@ const databases: FreshDatabase[] = [];
 let root = "";
 let service: { origin: string; token: string };
 let serviceProcess: ChildProcess;
+/** The mail relay reports go through. */
+let relay: Awaited<ReturnType<typeof smtpServer>>;
 
 /**
  * An Azure DevOps Server to sync from, as a program of its own: it is the
@@ -144,6 +152,7 @@ process.stdin.on("end", () => process.exit(0)).resume();
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "novi-backup-"));
+  relay = await smtpServer();
   const child = spawn(process.execPath, ["--input-type=module", "-e", SERVICE, STAND_IN], {
     env: OUTSIDE,
     stdio: ["pipe", "pipe", "inherit"],
@@ -162,6 +171,7 @@ beforeAll(async () => {
 afterAll(async () => {
   for (const child of servers) child.kill("SIGKILL");
   serviceProcess?.stdin?.end();
+  relay?.close();
   for (const database of databases) await database.drop();
   await rm(root, { recursive: true, force: true });
 });
@@ -174,6 +184,9 @@ interface Logged {
 
 /** What the compose file keeps of the server's container. */
 const KEPT = serverVolume();
+const COMPOSE = "docker compose -f deploy/compose.yaml ";
+/** A setting written before a command. */
+const GIVEN = /^(NOVI_[A-Z_]+)=(\S+)\s+/;
 
 /**
  * One installation: a server's process, and the folder and database that
@@ -216,7 +229,7 @@ class Installation {
     return `http://127.0.0.1:${this.#port}`;
   }
 
-  #spawn(): ChildProcess {
+  #spawn(settings: Record<string, string> = {}): ChildProcess {
     if (this.#child !== null) throw new Error("The server runs already.");
     this.#output = "";
     const child = spawn(process.execPath, [MAIN], {
@@ -231,6 +244,7 @@ class Installation {
         NOVI_SYNC_LOOPBACK_HTTP: new URL(service.origin).host,
         ...(this.#database === null ? {} : { NOVI_DATABASE_URL: this.#database.url.toString() }),
         ...(this.key === null ? {} : { NOVI_SECRET_KEY: this.key }),
+        ...settings,
       },
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -248,9 +262,9 @@ class Installation {
     return child;
   }
 
-  /** Starts the server and waits until it listens. */
-  async start(): Promise<void> {
-    const child = this.#spawn();
+  /** Starts the server, with `settings` beside its own, and waits until it listens. */
+  async start(settings: Record<string, string> = {}): Promise<void> {
+    const child = this.#spawn(settings);
     await until("Starting", async () => {
       if (child.exitCode !== null || child.signalCode !== null) {
         throw new Error(`The server ended as it started:\n${this.#output}`);
@@ -354,9 +368,32 @@ class Installation {
     if (wait) this.#db = "ready";
   }
 
-  /** Runs every command of a section of the guide, in order. */
+  /**
+   * Makes the reports it holds due an hour ago, as they are for a server
+   * that starts on a backup an hour after it was made.
+   */
+  async makeReportsDue(): Promise<void> {
+    await this.stop();
+    const due = "update subscriptions set next_at = now() - interval '1 hour'";
+    if (this.#database !== null) {
+      const session = await testSession(this.#database.url.toString());
+      await session.query(due);
+      await session.end();
+      return;
+    }
+    const database = await openEmbeddedDatabase(join(this.data, "db"));
+    await database.db.execute(sql.raw(due));
+    await database.close();
+  }
+
+  /**
+   * Runs the commands of a section of the guide, in order: every one, or
+   * where it has some for each kind of installation, those for this kind.
+   */
   async follow(heading: string): Promise<void> {
-    for (const command of guideCommands(heading)) {
+    const all = guideCommands(heading);
+    const ours = all.filter((each) => each.includes(COMPOSE) === (this.#database !== null));
+    for (const command of ours.length > 0 ? ours : all) {
       try {
         await this.#command(command);
       } catch (error) {
@@ -365,10 +402,19 @@ class Installation {
     }
   }
 
-  async #command(command: string): Promise<void> {
-    const COMPOSE = "docker compose -f deploy/compose.yaml ";
+  async #command(line: string): Promise<void> {
+    // Settings before a command are the shell's, for that command.
+    const shell: Record<string, string> = {};
+    let command = line;
+    for (let given = GIVEN.exec(command); given !== null; given = GIVEN.exec(command)) {
+      shell[given[1] ?? ""] = given[2] ?? "";
+      command = command.slice(given[0].length);
+    }
     const compose = command.startsWith(COMPOSE);
     if (!compose && !command.startsWith("docker ")) throw new Error("Not a command of Docker's.");
+    if (!compose && Object.keys(shell).length > 0) {
+      throw new Error("Docker hands a container nothing of the shell's.");
+    }
     const [verb = "", ...rest] = command
       .slice(compose ? COMPOSE.length : "docker ".length)
       .replaceAll('"', "")
@@ -388,10 +434,16 @@ class Installation {
         if (!compose || others.length > 0 || (service ?? "db") !== "db") break;
         // The server waits for the database by itself (`depends_on`).
         await this.#startDatabase(rest.includes("--wait") || service === undefined);
-        return service === undefined ? this.start() : undefined;
+        if (service !== undefined) return;
+        // A container whose settings are others is made anew.
+        await this.stop();
+        return this.start(handedOn(shell));
       }
-      case "run":
-        return rest.includes("--entrypoint") ? this.#inImage(rest, compose) : this.start();
+      case "run": {
+        if (rest.includes("--entrypoint")) return this.#inImage(rest, compose);
+        const given = rest.filter((_, index) => rest[index - 1] === "-e");
+        return this.start(Object.fromEntries(given.map((each) => each.split("=", 2))));
+      }
       case "exec": {
         const [flag, container, program = "", ...args] = rest;
         if (flag !== "-T" || container !== "db") break;
@@ -468,8 +520,9 @@ const WAREHOUSE = hasPostgres;
 /**
  * Fills a new installation with one of each thing a backup must keep: a
  * person, saved questions and a dashboard of them, an uploaded table, a
- * synced source with its token, and, where there is a PostgreSQL server, a
- * data source with a stored password.
+ * synced source with its token, a report of the dashboard sent by email,
+ * and, where there is a PostgreSQL server, a data source with a stored
+ * password.
  */
 async function fill(on: Installation): Promise<Filled> {
   const admin = await on.setUp();
@@ -590,7 +643,58 @@ async function fill(on: Installation): Promise<Filled> {
       })),
     },
   });
+  await admin.ok(subscriptionRoutes.test, {
+    body: {
+      id: "smtp",
+      revision: 0,
+      value: { host: "127.0.0.1", port: relay.port, security: "plain", from: "novi@example.com" },
+    },
+  });
+  await admin.ok(subscriptionRoutes.save, {
+    body: {
+      edit: null,
+      spec: {
+        version: 1,
+        item: { kind: "dashboard", id: dashboard.id },
+        channel: "smtp",
+        people: [(await admin.me()).user.id],
+        groups: [],
+        parameters: {},
+        tabId: null,
+        csv: false,
+        // Days away, so that the only one due is the one the test makes due.
+        schedule: {
+          frequency: "weekly",
+          hour: 12,
+          minute: 0,
+          days: [(new Date().getUTCDay() + 3) % 7],
+        },
+      },
+    },
+  });
   return { dashboard: dashboard.id, questions, sources };
+}
+
+/**
+ * Restores by the guide's `heading`, and checks that the report due in the
+ * backup is given up without the relay hearing of it, then or once the
+ * server is opened as the guide says.
+ */
+async function restoreSendingNothing(on: Installation, heading: string): Promise<void> {
+  await on.stop();
+  const before = relay.connections;
+  await on.follow(heading);
+  const refused = await until("Giving the report up", async () => {
+    if (relay.connections > before) throw new Error("The restored server reached the relay.");
+    return on.logged("warn").includes("A report could not be delivered.") || null;
+  });
+  expect(refused).toBe(true);
+  // An administrator can sign in, to go through what came back.
+  await on.signIn();
+  await on.follow("Opening a restored server");
+  // Long enough for it to look for reports that are due again.
+  await new Promise((resolve) => setTimeout(resolve, 35_000));
+  expect(relay.connections).toBe(before);
 }
 
 /** What the dashboard's cards show, by question: its one number, or the error's words. */
@@ -690,12 +794,13 @@ describe("a backup of one server", () => {
     const before = await shown(first, made);
     expectAnswered(before);
 
+    await on.makeReportsDue();
     await on.follow("Backing up one server");
     // It goes on as it was, and what comes after the backup is not in it.
     const later = await saveLater(await expectWhole(on, made, before), made);
 
     await on.lose();
-    await on.follow("Restoring one server");
+    await restoreSendingNothing(on, "Restoring one server");
     const restored = await expectWhole(on, made, before);
     await restored.fails(questionRoutes.get, { params: { id: later } }, "not-found");
     await on.lose();
@@ -703,6 +808,7 @@ describe("a backup of one server", () => {
     // In another folder, a data source on a file still names the first one.
     const other = await Installation.at("elsewhere");
     await other.follow("Restoring one server");
+    await other.follow("Opening a restored server");
     const admin = await other.signIn();
     const sample = { id: made.sources["Sample data"] ?? "" };
     expect(await shown(admin, made)).toEqual({ ...before, Orders: expect.any(String) });
@@ -752,11 +858,12 @@ describe.skipIf(!canDump)(
       const before = await shown(await on.signIn(), made);
       expectAnswered(before);
 
+      await on.makeReportsDue();
       await on.follow("Backing up with PostgreSQL");
       const later = await saveLater(await expectWhole(on, made, before), made);
 
       // Over a database that is still there and has more in it.
-      await on.follow("Restoring with PostgreSQL");
+      await restoreSendingNothing(on, "Restoring with PostgreSQL");
       const restored = await expectWhole(on, made, before);
       await restored.fails(questionRoutes.get, { params: { id: later } }, "not-found");
 
@@ -764,6 +871,7 @@ describe.skipIf(!canDump)(
       await on.lose();
       on.key = newKey();
       await on.follow("Restoring with PostgreSQL");
+      await on.follow("Opening a restored server");
       await expectWithoutSecrets(on, made, before);
       await on.stop();
       on.key = `${on.key},${key}`;

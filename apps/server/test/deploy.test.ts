@@ -3,9 +3,11 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { DEFAULT_COPY_LIMIT_GB } from "@novi/core";
 import { describe, expect, it } from "vitest";
+import { builtinChannels } from "../src/channels/registry.ts";
 import { loadConfig, settingNames, unknownSettings } from "../src/config.ts";
 import { composeFile, interpolate } from "./support/compose.ts";
 import { guideCommands } from "./support/guide.ts";
+import { smtpServer } from "./support/smtp.ts";
 import { parseYaml, type Yaml } from "./support/yaml.ts";
 
 /**
@@ -164,6 +166,40 @@ describe("the compose file", () => {
       }
     }
   });
+
+  it.each(["Restoring one server", "Restoring with PostgreSQL"])(
+    "is started by the guide's %s closed, and only then opened",
+    async (heading) => {
+      /** The commands that start a server, and the hosts each lets it reach; null where it says nothing. */
+      const starts = (section: string) =>
+        guideCommands(section)
+          .filter((each) => / up -d$| run --name /.test(each))
+          .map((each) => /NOVI_ALLOWED_HOSTS=(\S+)/.exec(each)?.[1] ?? null);
+      const [closed, ...more] = starts(heading);
+      expect(more).toEqual([]);
+      expect(starts("Opening a restored server")).toEqual([null, null]);
+      // A name no host has, so no relay is reached, the one on this machine neither.
+      expect(closed).toMatch(/^[a-z]+\.invalid$/);
+      const { allowedHosts } = loadConfig(
+        container(filled, { NOVI_ALLOWED_HOSTS: closed ?? "" }),
+        "/app",
+      );
+      const relay = await smtpServer();
+      try {
+        const smtp = builtinChannels(allowedHosts).get("smtp");
+        const person = { userId: "ada", name: "Ada", address: "ada@example.com" };
+        for (const host of ["127.0.0.1", "localhost"]) {
+          const value = { host, port: relay.port, security: "plain", from: "novi@example.com" };
+          await expect(
+            smtp?.test(value, person, new AbortController().signal),
+          ).rejects.toMatchObject({ details: { kind: "blocked" } });
+        }
+        expect(relay.connections).toBe(0);
+      } finally {
+        relay.close();
+      }
+    },
+  );
 
   describe("its example of settings", () => {
     const lines = example.split("\n");

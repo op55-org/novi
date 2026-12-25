@@ -2182,17 +2182,19 @@ From a checkout, stop Novi and keep the whole of `apps/server/.novi`.
 
 On the machine it was made on or another, into an empty volume. Keep people
 out until you have gone through [what came back](#after-restoring). The
-first two lines remove what is there:
+first two lines remove what is there; the last starts the server closed, so
+that it sends no report meanwhile:
 
 ```sh
 docker rm -f novi
 docker volume rm -f novi
 docker run --rm --user root --entrypoint tar -v novi:/data -v "$PWD":/backup \
   novi -C /data -xzf /backup/novi-data.tgz
-docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
+docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data -e NOVI_ALLOWED_HOSTS=closed.invalid novi
 ```
 
-From a checkout, put the folder back where it was and start Novi.
+From a checkout, put the folder back where it was and start Novi with
+`NOVI_ALLOWED_HOSTS=closed.invalid`.
 
 ### Backing up with PostgreSQL
 
@@ -2215,7 +2217,8 @@ Keep people out until you have gone through
 [what came back](#after-restoring): stop the proxy in front of Novi, and
 leave `NOVI_PUBLISH` at this machine only. Put `deploy/.env` back first:
 the servers need the same `NOVI_SECRET_KEY`. The database is made anew, so
-nothing of what was in it is left:
+nothing of what was in it is left. The last line starts one server, closed,
+so that it sends no report meanwhile:
 
 ```sh
 docker compose -f deploy/compose.yaml stop novi
@@ -2225,37 +2228,34 @@ docker compose -f deploy/compose.yaml exec -T db createdb -U novi novi
 docker compose -f deploy/compose.yaml exec -T db pg_restore -U novi --no-owner --exit-on-error -d novi < novi.dump
 docker compose -f deploy/compose.yaml run --rm -T --no-deps --user root --entrypoint tar -v "$PWD":/backup \
   novi -C /data -xzf /backup/novi-files.tgz
-docker compose -f deploy/compose.yaml up -d
+NOVI_ALLOWED_HOSTS=closed.invalid docker compose -f deploy/compose.yaml up -d
 ```
 
 ### After restoring
 
-Sign in, open a dashboard, open an uploaded table, and test a data source
-under **Admin → Data sources**. As it starts, a server names at `warn`
-each kind of stored secret it has no key for, and what it belongs to
-(*Password of the data source Shop; Client secret of the sign-in provider
-Acme*).
-
-| Restored without | What happens |
-| --- | --- |
-| `secret.key`, in embedded mode | The server does not start, and says so. Put the file back, or set `NOVI_SECRET_KEY` to the key. If the key is lost, set it to a new one (`openssl rand -base64 32`): what is lost then is in the next line. |
-| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts, and people sign in with their passwords; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions and signing in through a provider too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters the secret again. The form of a data source or a sign-in provider says which cannot be read. |
-| The files | Questions on uploaded tables and synced sources are refused, saying that the copy is not there. **Start the copy over** makes a synced source's again. Nothing makes an uploaded file's again, and new ones are refused while the installation looks for the old. |
-| The same folder | A data source on a file keeps the file's whole path, the sample's too. Restore to the same folder (`/data` in the image), or give each its new path under **Admin → Data sources**. |
+The restore starts the server closed, by
+`NOVI_ALLOWED_HOSTS=closed.invalid`, a name no host can have: it reaches no
+mail relay, database, service, or sign-in provider. That is what keeps its
+reports in, since keeping people out does not, and the reports of the
+backup go to those who received them then. A report whose time comes
+meanwhile, or came in the 6 hours before the start, is marked as not
+delivered and is not sent later.
 
 **Before people come back.** A restored installation is as it was when the
-backup was made, so what was ended or taken away since is back. Go
-through it while only you can reach the server:
+backup was made, so what was ended or taken away since is back. Sign in
+with your password (or by a [`recovery-link`](#locked-out)) and go through
+it while only you can reach the server:
 
 | Is back | What to do |
 | --- | --- |
-| Reports whose time was in the last 6 hours: a server that starts sends them, though the lost one did. Later ones go at their times. | Before its first start, set `NOVI_ALLOWED_HOSTS` to the hosts Novi needs without the relay's. Pause or stop reports under **Admin → Subscriptions**, then set it back. |
+| Accounts as they were: people deactivated since, administrators | Under **Admin → People**, deactivate them again. |
+| Passwords changed since | A reset link does not end the restored password: that signs in until the person opens the link and chooses another. Where someone else may know it, deactivate the person, and reactivate them when they are there to open the link you then make. |
+| Links to set a password that have not run out: a reset's for 24 hours | They stop working when the person is deactivated or is given another. |
+| Sessions, for as long as they last | **Sign out everywhere** on the page of each person who may have one. Turning a sign-in provider off ends every session begun through it. |
 | Tokens for agents, revoked ones too | Turn **Agents may connect** off under **Admin → Agents**: no token works until it is on again. Revoke those that should be gone in its list. |
 | Public links, stopped ones too | Turn sharing off under **Admin → Public links**, and choose **Stop sharing** for those that should be gone. |
-| Accounts as they were: people deactivated since, administrators, old passwords | Under **Admin → People**, deactivate them again. Give someone whose password had to change a reset link. |
-| Sessions, for as long as they last | **Sign out everywhere** on the page of each person who may have one. Turning a sign-in provider off ends every session begun through it. |
-| Links to set a password that have not run out: a reset's for 24 hours | They stop working when the person is deactivated or is given another. |
 | Groups, permissions, and row policies | Compare them with what you know was changed. **Admin → Activity** ends at the backup. |
+| Reports, with everyone who received them | Last, since they go to the people and groups above: under **Admin → Subscriptions**, pause or stop those that should not go out. |
 
 Novi has no one action that ends every session at once.
 
@@ -2264,6 +2264,35 @@ through a provider and its secret is lost, no one can. Run
 [`recovery-link`](#locked-out) for an administrator: the link signs them in
 once with a password, without the provider. Under **Admin → Sign-in**,
 they enter the provider's secret again.
+
+### Opening a restored server
+
+Once that is done, start it with the hosts it has otherwise. In a
+container of its own, with the settings you run it with:
+
+```sh
+docker rm -f novi
+docker run --name novi -p 127.0.0.1:3000:3000 -v novi:/data novi
+```
+
+With the compose file, which reads them from `deploy/.env`:
+
+```sh
+docker compose -f deploy/compose.yaml up -d
+```
+
+Open a dashboard and an uploaded table, and test a data source under
+**Admin → Data sources**, before you let people in. As it starts, a server
+names at `warn` each kind of stored secret it has no key for, and what it
+belongs to (*Password of the data source Shop; Client secret of the
+sign-in provider Acme*).
+
+| Restored without | What happens |
+| --- | --- |
+| `secret.key`, in embedded mode | The server does not start, and says so. Put the file back, or set `NOVI_SECRET_KEY` to the key. If the key is lost, set it to a new one (`openssl rand -base64 32`): what is lost then is in the next line. |
+| The key it was saved with (another `NOVI_SECRET_KEY`) | Novi starts, and people sign in with their passwords; questions, dashboards, and uploaded tables are there and answer. Lost are the passwords and tokens of data sources, the secrets of sign-in providers, and the password of the email relay: whatever needs one, a synced source's questions and signing in through a provider too, is refused until the key is added to `NOVI_SECRET_KEY`, after the new one, or an administrator enters the secret again. The form of a data source or a sign-in provider says which cannot be read. |
+| The files | Questions on uploaded tables and synced sources are refused, saying that the copy is not there. **Start the copy over** makes a synced source's again. Nothing makes an uploaded file's again, and new ones are refused while the installation looks for the old. |
+| The same folder | A data source on a file keeps the file's whole path, the sample's too. Restore to the same folder (`/data` in the image), or give each its new path under **Admin → Data sources**. |
 
 ### Backups on AWS
 
@@ -2298,11 +2327,14 @@ Before an upgrade, or for one that agrees:
    `--desired-count 2` in the first command.
 
 Restore while people cannot reach the site: allow only your own address
-in the load balancer's security group until you have gone through [what
-came back](#after-restoring). A snapshot of RDS is restored as a new
-instance, and AWS Backup restores files into a folder of their own
-(`aws-backup-restore_…`) on the file system. Moving the stack onto them
-is by hand and has not been tried: practice it before you need it.
+in the load balancer's security group. Start the servers on what was
+restored with `AllowedHosts=closed.invalid` in the stack's parameters,
+so that they send no report, until you have gone through [what came
+back](#after-restoring); then give it your own list, or nothing. A
+snapshot of RDS is restored as a new instance, and AWS Backup restores
+files into a folder of their own (`aws-backup-restore_…`) on the file
+system. Moving the stack onto them is by hand and has not been tried:
+practice it before you need it.
 
 ## Locked out
 
