@@ -12,10 +12,11 @@ is planned and in what order.
 
 | | |
 | --- | --- |
-| Data sources | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, Amazon Redshift, and InfluxDB 3 (SQL and InfluxQL). Azure DevOps Boards and Amazon DynamoDB as synced sources: Novi keeps a copy and queries it like any table. |
+| Data sources | PostgreSQL, MySQL, MariaDB, SQLite, DuckDB, ClickHouse, Amazon Redshift, and InfluxDB 3 (SQL and InfluxQL). Azure DevOps Boards and Amazon DynamoDB as synced sources: Novi keeps a copy and queries it like any table. Delimited text can be uploaded and asked about as a table. |
 | Questions | A question is built as a sentence: a table, filters, summaries, groupings, joins, columns by formula, questions built on other questions. A join may read another data source's table or saved question; Novi combines the two on its server, under a cap on what goes in. Or written in SQL, with variables. |
 | Charts | Table, pivot, number, trend, progress, gauge, line, area, bar, row, combined, waterfall, scatter, histogram, box plot, candlestick, heat map, pie, funnel, radar, Sankey, sunburst, treemap, and map. A click on a chart opens the rows behind it. |
 | Dashboards | Cards on a grid with tabs, text, and filters wired to cards. A click on a card sets a filter; a dashboard can refresh by itself. |
+| Sharing | A question or a dashboard can be sent by email on a schedule, and published at an address anyone can open. |
 | Access | People, groups, and collections. Access to content by collection and to data by table, with row policies that say which rows a group may read. Sign-in by password or OpenID Connect. |
 | Agents | An MCP endpoint (`/mcp`) with personal access tokens. An agent reads what its person may read, and what it makes arrives as a draft the person opens and saves. |
 | Large data | Every result is bounded, each data source has a limit on statements at once that several servers share, and results can be kept and shared for as long as you set. A table past its row limit reads on from the database as it is scrolled, sorted and totalled there. |

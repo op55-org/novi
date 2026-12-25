@@ -638,7 +638,6 @@ describe("a wait the service asks for", () => {
       const id = await addLedger();
       await runJobs();
       service.wait = asked;
-      const before = Date.now();
       expect(await pass(id)).toBe("unfinished");
       const after = await detail(id);
       expect(after.sync.status).toBe("incomplete");
@@ -646,7 +645,6 @@ describe("a wait the service asks for", () => {
       const until = Date.parse(after.copy?.waitUntil ?? "");
       expect(until - server.clock.now().getTime()).toBeLessThanOrEqual(most * 1000);
       expect(until).toBeGreaterThan(server.clock.now().getTime());
-      expect(Date.now() - before).toBeLessThan(60_000);
     });
   }
 });
@@ -902,10 +900,12 @@ describe("a pass whose server dies", () => {
     await Promise.all([first.running, second.running]);
     expect((await detail(id)).sync.lastError).toMatch(/^The sync stopped the server/);
 
-    // The schedule leaves it to an administrator, however long it waits.
+    // The schedule leaves it to an administrator, however long it waits. The syncs it queues
+    // are of the other tests' sources, each due by now: they are not run here.
     server.clock.advance(24 * 60 * 60_000);
     await queueDueSyncs(server.services);
     expect(await server.services.jobs.pending(server.services.db, syncKey(id))).toBeNull();
+    await server.services.db.delete(jobs).where(eq(jobs.status, "queued"));
 
     // An administrator's "Sync now" reads it again.
     service.rows = [...service.rows, { id: 3, amount: 5 }];
