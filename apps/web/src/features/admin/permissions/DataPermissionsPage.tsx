@@ -71,6 +71,7 @@ import {
   sourceChoices,
   sourceChoiceWords,
   sqlTakenWords,
+  sqlWords,
 } from "./words.ts";
 
 /** What each group may see and build on a data source, and within it on schemas and tables. */
@@ -419,6 +420,9 @@ function GroupGrants({
   // keeps SQL from a group whose grant on the source gives it.
   const whole = resolveGroupSourceAccess([...grants.values()], group.id, source.id);
   const sqlTaken = choice === "native" && !whole.native;
+  // One that does not write SQL still sees questions written in it, until a table is closed to
+  // it or its rows are limited.
+  const sqlHidden = (choice === "query" || choice === "view") && whole.level === "none";
   const all = [...grants.values()];
   const exceptions = all
     .filter((grant) => grant.groupId === group.id && grant.scope.kind !== "source")
@@ -479,7 +483,11 @@ function GroupGrants({
           />
         </span>
       </div>
-      {sqlTaken ? <p className="perm-group__note">{sqlTakenWords(whole)}</p> : null}
+      {sqlTaken || sqlHidden ? (
+        <p className="perm-group__note">
+          {sqlTaken ? sqlTakenWords(whole) : sqlWords(whole, source.name)}
+        </p>
+      ) : null}
       {exceptions.length > 0 ? (
         <ul
           className="perm-exceptions"

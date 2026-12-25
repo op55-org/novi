@@ -1,4 +1,10 @@
-import type { ContentLevel, DataGrant, DataLevel, GroupSourceAccess } from "@novi/core";
+import type {
+  ContentLevel,
+  DataGrant,
+  DataLevel,
+  GroupSourceAccess,
+  SourceAccess,
+} from "@novi/core";
 import { locale, t } from "../../../i18n/index.ts";
 import type { SourceChoice } from "./draft.ts";
 
@@ -23,6 +29,18 @@ export function dataLevelWords(level: DataLevel): string {
 /** A whole-source choice as a verb phrase; `native` adds SQL. */
 export function sourceChoiceWords(choice: SourceChoice): string {
   return choice === "native" ? t("can build questions and write SQL") : dataLevelWords(choice);
+}
+
+/**
+ * What SQL someone's access to a whole data source comes to, for a person
+ * and for a group alike: the whole source is what questions written in SQL
+ * need, whatever each table gives.
+ */
+export function sqlWords(access: SourceAccess, place: string): string {
+  if (access.level === "query" && access.native) return t("Can write SQL on {place}.", { place });
+  return access.level === "none"
+    ? t("Cannot see questions written in SQL on {place}.", { place })
+    : t("Can see questions written in SQL on {place}.", { place });
 }
 
 /**

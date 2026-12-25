@@ -1,4 +1,4 @@
-import { EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
+import { attr, call, col, EVERYONE_GROUP_ID, ROOT_COLLECTION_ID } from "@novi/core";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -114,6 +114,55 @@ describe("data permissions", () => {
     expect(level.textContent).toBe("can build questions");
     expect(customers).toBeTruthy();
   });
+
+  it.each([
+    { how: "a table is closed to it", differs: { level: "none" as const } },
+    {
+      how: "its rows of a table are limited",
+      differs: {
+        level: "query" as const,
+        rowPolicy: call("=", [col("country"), attr("country")]),
+      },
+    },
+  ])(
+    "says a group that writes no SQL stops seeing questions in it once $how",
+    async ({ differs }) => {
+      const user = userEvent.setup();
+      const { api, support, source, customers } = warehouse();
+      const held = api.dataGrants.get(source.id);
+      if (!held) throw new Error("No grants");
+      held.grants = [
+        {
+          groupId: support.id,
+          datasourceId: source.id,
+          scope: { kind: "source" },
+          level: "query",
+        },
+        {
+          groupId: support.id,
+          datasourceId: source.id,
+          scope: { kind: "table", tableId: customers },
+          ...differs,
+        },
+      ];
+      openApp("/admin/permissions", api);
+      const list = await screen.findByRole("list", { name: "Groups on Warehouse" });
+      expect(
+        within(list).getByRole("combobox", { name: "What Support may do on Warehouse" })
+          .textContent,
+      ).toBe("can build questions");
+      // In the words of One person.
+      expect(
+        within(list).getByText("Cannot see questions written in SQL on Warehouse."),
+      ).toBeTruthy();
+      await user.click(
+        within(list).getByRole("button", {
+          name: "Remove Support's different access to Customers",
+        }),
+      );
+      expect(within(list).queryByText(/written in SQL/)).toBeNull();
+    },
+  );
 
   it("shows a grant that gives what the wider one gives, marked, and removes it when asked", async () => {
     const user = userEvent.setup();
