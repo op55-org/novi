@@ -24,9 +24,13 @@ export const en: Catalog = {
     one: "{name} signed out everywhere and kept {count} token",
     other: "{name} signed out everywhere and kept {count} tokens",
   },
-  "Download up to {count} rows": {
-    one: "Download up to {count} row",
-    other: "Download up to {count} rows",
+  "Download up to {count} rows, {size} ({rowSize} a row), in {time}": {
+    one: "Download up to {count} row, {size} ({rowSize} a row), in {time}",
+    other: "Download up to {count} rows, {size} ({rowSize} a row), in {time}",
+  },
+  "“{file}” has {count} rows; the answer has more.": {
+    one: "“{file}” has {count} row; the answer has more.",
+    other: "“{file}” has {count} rows; the answer has more.",
   },
   "{count} questions built on it will not run while it is in the trash.": {
     one: "A question built on it will not run while it is in the trash.",

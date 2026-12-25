@@ -69,7 +69,6 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorState,
-  errorMessage,
   IconButton,
   isMac,
   Link,
@@ -88,7 +87,7 @@ import { PAGE_KEYS } from "../dashboards/filters.ts";
 import { keepStashedEditForSignIn, returnQuestion, stashedEditKey } from "../dashboards/stash.ts";
 import { useReportZone } from "../filters/index.ts";
 import { History } from "../history/History.tsx";
-import { type DownloadSort, downloadRun } from "../runs/index.ts";
+import { type DownloadSort, useDownloads } from "../runs/index.ts";
 import { Subscribe, useSubscriptionEntry } from "../subscriptions/Subscribe.tsx";
 import { preloadDrawing } from "../visualization/index.ts";
 import { takeChangedQuestion } from "./changes.ts";
@@ -128,7 +127,7 @@ import { carry, type EditNotice, editorReducer, initialEditor } from "./history.
 import { type QuestionMetadata, useQuestionMetadata } from "./metadata.ts";
 import { sentenceText } from "./naming.ts";
 import { PastQuestion } from "./PastQuestion.tsx";
-import { ResultArea } from "./result/ResultArea.tsx";
+import { ANSWER, ResultArea } from "./result/ResultArea.tsx";
 import { type RunRequest, useQuestionRun } from "./runs.ts";
 import { QuestionSentence } from "./sentence/QuestionSentence.tsx";
 import { SqlWorkspace } from "./sql/SqlWorkspace.tsx";
@@ -498,32 +497,29 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
       : t("New query")
     : t("New question");
   const name = question?.name ?? (suggestedName || newName);
+  const downloads = useDownloads();
   // Every row of what a request runs: the saved question by its route, a draft as a query, with
   // the values of a SQL question's tags, in the order its table on screen reads on in.
   const downloadRequest = useCallback(
     (ran: RunRequest, format: DownloadFormat, sort?: DownloadSort) => {
       const values = ran.parameters === undefined ? {} : { parameters: ran.parameters };
-      const download =
-        ran.kind === "question"
-          ? downloadRun(
-              routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
-              { format, revision: ran.revision, ...values, ...sort },
-              name,
-            )
-          : downloadRun(
-              routeUrl(runRoutes.downloadAdHoc.path),
-              { format, query: ran.query, ...values, ...sort },
-              name,
-            );
-      download.catch((error: unknown) =>
-        toast({
-          title: t("Novi could not download this question"),
-          description: errorMessage(error),
-          tone: "error",
-        }),
-      );
+      if (ran.kind === "question") {
+        downloads.start(
+          ANSWER,
+          routeUrl(runRoutes.downloadQuestion.path, { id: ran.questionId }),
+          { format, revision: ran.revision, ...values, ...sort },
+          name,
+        );
+      } else {
+        downloads.start(
+          ANSWER,
+          routeUrl(runRoutes.downloadAdHoc.path),
+          { format, query: ran.query, ...values, ...sort },
+          name,
+        );
+      }
     },
-    [name, toast],
+    [name, downloads],
   );
   const onDownload = useCallback(
     (format: DownloadFormat, sort?: DownloadSort) => {
@@ -1106,6 +1102,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
         onVisualizationChange={canChangeChart ? onVisualizationChange : undefined}
         label={name}
         onDownload={downloadRequest}
+        downloads={downloads}
         timeZone={timeZone}
       />
     ) : native && sql.loaded ? (
@@ -1183,6 +1180,7 @@ export function QuestionEditor({ initial, question, forDashboard, owned }: Quest
             onEdit={canQuery ? onEdit : undefined}
             onDrill={canQuery ? onDrill : undefined}
             onDownload={request && !stageNotice ? onDownload : undefined}
+            downloads={downloads}
             notice={stageNotice}
           />
         ) : null}

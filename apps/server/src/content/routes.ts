@@ -199,10 +199,16 @@ export function registerContentRoutes(router: Router, services: Services): void 
   }));
 
   // The limits a page says, from what this server holds runs to.
-  const limits = () => ({
-    downloadRows: services.pipeline.limits.downloadMaxRows,
-    combineValues: services.pipeline.limits.combineValues,
-  });
+  const limits = () => {
+    const held = services.pipeline.limits;
+    return {
+      downloadRows: held.downloadMaxRows,
+      downloadBytes: held.downloadMaxBytes,
+      downloadRowBytes: held.downloadMaxRowBytes,
+      downloadMs: held.downloadTimeoutMs,
+      combineValues: held.combineValues,
+    };
+  };
   router.publicRoute(settingsRoutes.baseMap, async () => ({
     baseMap: await readBaseMap(services.db, services.config),
   }));

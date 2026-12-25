@@ -37,7 +37,7 @@ import {
 } from "../../../ui/index.ts";
 import { FilterBar } from "../../dashboards/filterbar/FilterBar.tsx";
 import { fieldValuesSource, type ValuesSource } from "../../filters/index.ts";
-import type { DownloadSort } from "../../runs/index.ts";
+import type { Downloads, DownloadSort } from "../../runs/index.ts";
 import { ResultArea } from "../result/ResultArea.tsx";
 import { answersRequest, type QuestionRunner, type RunRequest, type RunSnapshot } from "../runs.ts";
 import type { EditorHandle } from "./CodeEditor.tsx";
@@ -94,6 +94,8 @@ export interface SqlWorkspaceProps {
   /** The question's name: the answer's accessible name. */
   label: string;
   onDownload: (request: RunRequest, format: DownloadFormat, sort?: DownloadSort) => void;
+  /** The page's downloads, for what is said of them under the answer. */
+  downloads: Downloads;
   /** The report's zone, the one answers are in. */
   timeZone: string;
 }
@@ -134,6 +136,7 @@ export function SqlWorkspace({
   onVisualizationChange,
   label,
   onDownload,
+  downloads,
   timeZone,
 }: SqlWorkspaceProps) {
   const phone = useMediaQuery(PHONE);
@@ -462,6 +465,7 @@ export function SqlWorkspace({
               }
             : undefined
         }
+        downloads={downloads}
         notice={errorView}
       />
     );

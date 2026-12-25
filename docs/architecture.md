@@ -3074,9 +3074,10 @@ cancellation or shutdown. The driver byte budget and a hard limit of
 checked download before the first byte. See
 [temporary storage for downloads](running.md#temporary-storage-for-downloads).
 In the web app a
-dashboard's card and the question page offer the same "Download up to 1,000,000 rows" menu (CSV,
-JSON lines), its number the server's download limit as the instance's
-settings say it (`GET /api/v1/settings`, `limits.downloadRows`), and a
+dashboard's card and the question page offer the same menu (CSV, JSON
+lines), headed by every limit that can end the file, "Download up to
+1,000,000 rows, 1 GB (64 MB a row), in 30 min", as the instance's
+settings say them (`GET /api/v1/settings`, `limits`), and a
 table cut short offers all its rows: the question
 page downloads a saved question by its route, and a draft as the query
 it is. A download of a saved question names the revision the page shows,
@@ -3128,6 +3129,12 @@ is what was on screen.
   else's, an administrator asking included, the answer is `not-found` in
   one wording (`access/downloads.ts`). An agent and a public link's
   visitor download nothing, and are told of no one's.
+- The web app asks as soon as it has the file, saves the file without
+  waiting for the answer, and says a cut one in one line under the answer
+  it was downloaded from (`features/runs/downloads.tsx`): the file's name,
+  how many rows it holds, that there are more, and what to do about the
+  limit it met. If that place has gone from the page meanwhile, a toast
+  says it. If how the file ended cannot be learned, that is said too.
 - A report attaches a whole CSV or none: at any limit the attachment is
   refused, and the message says it could not be attached.
 - A refusal before the file starts answers as any route does. After that a

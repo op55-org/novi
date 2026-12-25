@@ -1,4 +1,5 @@
 import {
+  DOWNLOAD_ID_HEADER,
   errorBodySchema,
   type Json,
   NoviError,
@@ -68,15 +69,16 @@ export interface ApiClient {
   runStream(url: string, body: unknown, options: RunStreamOptions): Promise<void>;
   /**
    * Asks a route that answers with a file (`stream: "file"`) and reads it
-   * whole: its bytes, and the name the server gives it (null when it gives
-   * none). `accept` is the type of file asked for.
+   * whole: its bytes, the name the server gives it, and the download's id,
+   * to ask how it ended (each null when the server gives none). `accept` is
+   * the type of file asked for.
    */
   file(
     url: string,
     body: unknown,
     accept: string,
     options?: CallOptions,
-  ): Promise<{ blob: Blob; name: string | null }>;
+  ): Promise<{ blob: Blob; name: string | null; download: string | null }>;
   /**
    * Stops every request on its way, which rejects as aborted with `reason`;
    * requests sent afterwards are not affected. For when the session they
@@ -330,7 +332,11 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
       }
       // The session ended while the file was read: it is no one's to keep.
       if (aborted(signal)) throw signal.reason;
-      return { blob, name: fileName(response.headers.get("Content-Disposition")) };
+      return {
+        blob,
+        name: fileName(response.headers.get("Content-Disposition")),
+        download: response.headers.get(DOWNLOAD_ID_HEADER),
+      };
     },
 
     endRequests(reason = sessionEnded()) {

@@ -90,6 +90,12 @@ export const DEFAULT_INSTANCE_SETTINGS: InstanceSettings = {
 export const instanceLimitsSchema = z.strictObject({
   /** The most rows a download writes. */
   downloadRows: z.number().int().min(1),
+  /** About the most bytes a download reads of its answer. */
+  downloadBytes: z.number().int().min(1),
+  /** About the most bytes one row of a download holds: its file ends before a larger one. */
+  downloadRowBytes: z.number().int().min(1),
+  /** How long a download may take, in milliseconds: past it, its file breaks. */
+  downloadMs: z.number().int().min(1),
   /**
    * The most values (rows times columns) the inputs of one question over
    * several data sources hand, together, to the step that combines them.
