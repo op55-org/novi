@@ -1636,11 +1636,12 @@ written in, registered with the server as one entry
   InfluxDB closes the run's request, which it notices and stops the
   statement on, but cannot say that it did. Databricks is sent a cancel
   request and asked for the statement's state until that is one the API
-  documents as an end; a statement it does not know, or a state nobody
-  documented, confirms nothing. A statement stopped while its start is on
-  its way is stopped once that is answered, since the answer names it; one
-  whose answer never came is looked for by its label in the query history,
-  where the credentials may read it. Every request that starts, stops, or
+  documents as an end; a statement it does not know, a state nobody
+  documented, or an answer that says two things confirms nothing. A
+  statement stopped while its start is on its way is stopped once that is
+  answered, since the answer names it; one whose answer never came, or is
+  neither that nor the API's own refusal, is looked for by its label in the
+  query history, where the credentials may read it. Every request that starts, stops, or
   refuses is bounded to the last byte of its answer, and closed as the
   bound of the stop passes.
   A stop not confirmed within 5 seconds, or whose connection was cut,
