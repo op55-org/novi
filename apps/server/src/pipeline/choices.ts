@@ -23,7 +23,7 @@ import { resolveSources, type SourceGraph } from "./sources.ts";
 type Resolving = Pick<Services, "db" | "pipeline" | "engines">;
 
 /** Whether a graph leaves a choice to Novi, in its query or in a question it reads. */
-const choosing = (graph: SourceGraph): boolean =>
+export const choosing = (graph: SourceGraph): boolean =>
   leavesChoices(graph.root.query) ||
   [...graph.questions.values()].some(({ row }) => leavesChoices(row.query));
 

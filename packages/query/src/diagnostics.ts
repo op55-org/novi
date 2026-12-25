@@ -24,6 +24,8 @@ export const DIAGNOSTIC_CODES = [
   /** An argument of the wrong type, or arguments that cannot be compared. */
   "type-mismatch",
   "invalid-option",
+  /** A number of bins for a column whose range nothing at hand says, so their width cannot be. */
+  "unknown-range",
   "invalid-literal",
   /** An aggregate where only row values are allowed (filters, groupings, custom columns, joins). */
   "aggregate-not-allowed",

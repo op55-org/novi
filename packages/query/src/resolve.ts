@@ -1124,7 +1124,7 @@ class Resolver {
     if (range === null) {
       this.report(
         [...path, "options"],
-        "invalid-option",
+        "unknown-range",
         "The range of this column is not known: filter it to a range, or give a bin width.",
       );
       return undefined;

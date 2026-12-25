@@ -479,7 +479,7 @@ describe("a number of bins in a question", () => {
       binning: { width: 10, origin: 0 },
     });
     expect(binning(bins({}, "quantity"))).toEqual({
-      codes: [["invalid-option", "error"]],
+      codes: [["unknown-range", "error"]],
       binning: undefined,
     });
   });

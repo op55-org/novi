@@ -20,6 +20,7 @@ import {
   linkDestinations,
   listsTargets,
   outputColumns,
+  type ParameterWiring,
   queryWords,
   sameExpr,
   templateTags,
@@ -34,12 +35,20 @@ import { dashboardSnapshot, questionSnapshot } from "../content/revisions.ts";
 import { knownColumns, type StoredColumns } from "../db/result-columns.ts";
 import { queryLanguage } from "../engines.ts";
 import type { UserSubject } from "../identity/subject.ts";
+import { choosing } from "../pipeline/choices.ts";
+import { sourceOptions } from "../pipeline/combine.ts";
+import { bindValues } from "../pipeline/parameters.ts";
 import { digestOf } from "../pipeline/readings.ts";
 import { scopeFor } from "../pipeline/scope.ts";
-import { graphTable, type SourceGraph } from "../pipeline/sources.ts";
+import {
+  graphTable,
+  resolveSources,
+  type SourceGraph,
+} from "../pipeline/sources.ts";
 import type { Services } from "../services.ts";
 import { publishedFields } from "./fields.ts";
 import { type NativeOutputs, requestOutputs } from "./outputs.ts";
+import { ReviewedScope } from "./scope.ts";
 import { publishedLayout } from "./visit.ts";
 
 type Candidate = Extract<Publication, { version: 2 }>;
@@ -392,6 +401,23 @@ export async function publication(
       }
     }
   const authorized = new Map<string, SourceGraph>();
+  const visitors = new ReviewedScope(scope);
+  /** Refuses a question whose bins only the whole table's range would size, which visitors are not given. */
+  const requireSized = async (q: QuestionRow, graph: SourceGraph, wiring: ParameterWiring[]) => {
+    if (!choosing(graph)) return;
+    const shown = await resolveSources(visitors, bindValues(q.query, wiring, {}).query, {
+      rootQuestionId: q.id,
+      rootScope: "all",
+      resolve: ({ engine }) => sourceOptions(services, services.engines.get(engine)?.dialect),
+    });
+    const resolved = [shown.root, ...shown.questions.values()].map((node) => node.resolved);
+    if (resolved.some((each) => each?.diagnostics.some(({ code }) => code === "unknown-range")))
+      throw new NoviError(
+        "invalid-query",
+        `Give the bins of “${q.name}” a width, or filter them to a range, before you share it.`,
+        { details: { questionId: q.id } },
+      );
+  };
   const include = async (id: string, card?: Extract<CardInput, { kind: "question" }>) => {
     let label =
       card && board ? card.overrides?.title || `Card ${board.cards.indexOf(card) + 1}` : name;
@@ -416,6 +442,7 @@ export async function publication(
           graph: await authorizeWire(services, checker, q.query, parameter, wire.target),
         });
       }
+      await requireSized(q, graph, wires);
       remember(q, graph, graph.root.resolved);
       inspect(graph);
       for (const wire of wires) {

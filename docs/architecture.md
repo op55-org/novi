@@ -332,6 +332,9 @@ until an administrator reviews and publishes each one again.
   affected cards and either the fixed choices or the fields that supply
   them. Keep distinct fields by source, schema, table and column. Qualify
   matching paths with the data source and, if needed, the card title.
+  A question in a number of bins that nothing on the page gives a range
+  is not published: its card is left out, or, shared by itself, its bins
+  are asked for a width or a range (`ReviewedScope`).
   The comparison above the disclosure covers changes alone. Keep the
   builder sentences and SQL variable descriptions drawn from the
   authorized queries for future comparisons.
@@ -381,7 +384,11 @@ until an administrator reviews and publishes each one again.
   by filter id. A failed read or another conflict waits for Reload.
   Saved queries resolve only inside the copy. Project live metadata onto
   approved fields before expanding builders, joins, filter choices and
-  inputs from other sources. Direct SQL runs intact and returns its
+  inputs from other sources. A field's profile is left behind: it is made
+  from every row, and a unit or a width chosen from it would tell of rows
+  the page does not show. So a grouping by time takes the unit that fits
+  the period the page shows, or a month, and bins divide a range it shows
+  or have a width of their own. Direct SQL runs intact and returns its
   current kinds. Before caching or sending a result, keep only approved
   outputs by exact reported name. Refuse an ambiguous match or no
   matching names. On ClickHouse, adding or losing a qualified sibling
@@ -613,7 +620,9 @@ statement is run to find out.
   is. So the same period takes the same unit at any time, and the runs of
   it share a statement and its answer.
 - **A column's own range is known** only from a profile that read the whole
-  table ([Sync](#sync)); someone given no profile takes the default.
+  table ([Sync](#sync)). Someone whose rows are limited is given no
+  profile, nor is a [public page](#public-links): there the unit is the
+  default, and bins need a range or a width.
 - **What is stored of a question says what it asks**, and nothing chosen:
   its columns are kept as "Created at: Automatic", with no unit, and
   "Total: 10 bins", with no width (`unchosenColumns`). What is chosen
