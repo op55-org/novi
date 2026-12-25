@@ -141,6 +141,7 @@
   margin: 0;
 }
 
+/* A plus alone is as wide as it is tall; with words, a prompt is spaced as Add is. */
 .question-sentence__prompt:not(:has(> span)) {
   padding: 0;
 }
