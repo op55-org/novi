@@ -342,8 +342,10 @@ until an administrator reviews and publishes each one again.
   authorized queries for future comparisons.
   List the approved output names, including each addition on replacement.
   Review and confirmation each discover SQL names with one fresh
-  single-row run per distinct SQL question through the pipeline, outside
-  the transaction. Before running anything, ask for required variables
+  run per distinct SQL question through the pipeline, outside the
+  transaction. One row is enough where the engine declares its kinds.
+  Where they are read from the values (SQLite) the run is an ordinary
+  one, so the review knows as much of a column as its owner does. Before running anything, ask for required variables
   without defaults, grouped by question. A dashboard must wire them to
   filters. Show the administrator every review value, including each item
   of a multiple selection, and bind them into the seal. Check the exact
@@ -353,7 +355,8 @@ until an administrator reviews and publishes each one again.
   and tags before using any observation. An interruption requires a retry.
   SQL that fails or yields no columns prevents publication. An observation
   never edits the question or substitutes remembered columns for a failure.
-  Only the fresh result supplies names and kinds. Assign its builder keys
+  Only the fresh result supplies names, and kinds but for what it could
+  not see ([below](#native-queries)). Assign its builder keys
   as on a signed-in rerun, so a review cannot move a saved reference to
   another output.
   A variable shows its name, kind, field and alias when bound, type,
@@ -1195,6 +1198,11 @@ even unused duplicates can prevent the engine from reading the rows.
   A builder checks against the kind saved from the SQL question's
   answer, even when it reads past that answer's limit. A mixed column
   cannot supply a numeric sum. Convert the values in SQL first.
+- A smaller look never narrows a kind known of the same output of the
+  same SQL. An answer with no value in the column keeps the kind there
+  was. Whole numbers in an answer cut short keep the floating point a
+  fraction gave it before. This holds for a run of the SQL question and
+  for a publication's review alike.
 - The two descriptions must match in full, including unused outputs.
   None of the connection interfaces promises one database snapshot
   across these requests. A change made and undone between checks can

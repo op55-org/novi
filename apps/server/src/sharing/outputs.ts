@@ -58,8 +58,8 @@ type Observation =
   | { kind: "failed"; reason: string };
 
 // Never run a data source statement inside a transaction on the application
-// database. A single-row run still uses the ordinary time, memory and turn
-// limits. No result is written back to the saved question.
+// database. The run uses the ordinary time, memory and turn limits. No
+// result is written back to the saved question.
 async function observe(
   services: Services,
   subject: UserSubject,
@@ -84,7 +84,7 @@ async function observe(
         origin: "composed",
         source: { type: "query", query },
         values,
-        rowLimit: 1,
+        describes: true,
         reviewKeys,
         fresh: true,
       },

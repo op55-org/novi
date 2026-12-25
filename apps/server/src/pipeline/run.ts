@@ -90,7 +90,12 @@ import { unseen, unseenSource } from "../access/checker.ts";
 import type { QuestionRow } from "../content/items.ts";
 import type { PoolLease } from "../datasources/connections.ts";
 import { isApplicationDatabaseError, momentaryFailure } from "../db/errors.ts";
-import { type Reservations, type StoredColumns, withReservations } from "../db/result-columns.ts";
+import {
+  currentLayout,
+  type Reservations,
+  type StoredColumns,
+  withReservations,
+} from "../db/result-columns.ts";
 import { dataSources, queryExecutionInputs, queryExecutions, questions } from "../db/schema.ts";
 import { transaction } from "../db/transactions.ts";
 import { languageNames, queryLanguage } from "../engines.ts";
@@ -254,6 +259,13 @@ export interface RunSpec {
   values?: ParameterValues | undefined;
   /** At most this many rows, within the limits. */
   rowLimit?: number | undefined;
+  /**
+   * Only the columns are wanted. One row tells them where the engine
+   * declares their kinds. Where it reads a kind from the values
+   * (`NativeColumns.checkValue`) the run is an ordinary one, so it learns
+   * as much of a column as a run of the question does.
+   */
+  describes?: true | undefined;
   /** The run's id, when the caller has already announced it (a `started` event). */
   runId?: string | undefined;
   /** A shorter time limit than the server's, in milliseconds. */
@@ -1306,6 +1318,7 @@ async function prepare(context: RunContext): Promise<void> {
     if (last && !last.grouped && last.limit === undefined) maxRows = limits.defaultRows;
   }
   if (spec.rowLimit !== undefined) maxRows = Math.max(1, Math.min(maxRows, spec.rowLimit));
+  if (spec.describes && !context.dialect?.nativeColumns.checkValue) maxRows = 1;
   // A window holds what it asks for, within the server's limit; totals are one row.
   if (window !== undefined)
     maxRows = window.window.part === "totals" ? 1 : Math.min(limits.maxRows, window.window.limit);
@@ -2902,11 +2915,34 @@ function nativeName(name: string, index: number): string {
   return blankColumn(name) ? `column_${index + 1}` : name;
 }
 
+/**
+ * An output as this run read it, or with the kind already known of the
+ * same output of the same SQL where this run saw less: no value to read a
+ * kind from says nothing, and whole numbers in an answer cut short do not
+ * rule out the fraction seen before.
+ */
+function withKnownKind(
+  column: CollectedColumn,
+  known: QueryColumn | undefined,
+  truncated: boolean,
+): CollectedColumn {
+  if (column.inferredFrom === undefined || !known || known.databaseType) return column;
+  const { baseType } = known;
+  if (column.inferredFrom === 0) {
+    const encoding = baseType === "integer" || baseType === "float" ? "f64" : column.encoding;
+    return { ...column, baseType, encoding };
+  }
+  const cut = truncated && column.encoding === "f64" && column.baseType === "integer";
+  return cut && baseType === "float" ? { ...column, baseType } : column;
+}
+
 /** Names used in a result are the same ones a saved question will remember. */
 function nativeColumns(collected: Collected, context: RunContext): ResultColumn[] {
+  const before = context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [];
+  const known = new Map(currentLayout(before).map((column) => [column.name, column]));
   const { keys, state } = nativeNames(
     collected.columns.map((c) => c.name),
-    context.question?.resultColumns ?? context.spec.reviewKeys?.columns ?? [],
+    before,
     context.dialect,
     context.question?.id ?? context.spec.reviewKeys?.id ?? "",
     () =>
@@ -2917,9 +2953,10 @@ function nativeColumns(collected: Collected, context: RunContext): ResultColumn[
     context.question?.visualization.settings,
   );
   context.reservations = state;
-  return collected.columns.map((column, index) => {
+  return collected.columns.map((read, index) => {
     const name = keys[index];
     if (name === undefined) throw Error("Missing native column name");
+    const column = withKnownKind(read, known.get(name), collected.truncated);
     const base = nativeName(column.name, index);
     const description: QueryColumn = {
       name,
